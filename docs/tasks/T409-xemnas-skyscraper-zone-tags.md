@@ -24,13 +24,14 @@ Both. The 0 itself is the game's rule. The fight could not leave that state beca
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --locked` | PASS |
-| `cargo test --locked` | PASS: 1276 passed, 1 ignored |
+| `cargo test --locked` | PASS: 1280 passed, 1 ignored (on T416's base) |
 | Smoke, `cargo run -p main --locked -- --frames 180` | PASS (exit 0) |
 | eh19 before (`s-xemnas`, T404) | 44 hits, all 0; no reaction offer; Sora drained the whole run |
 | Zone tags only (`x1`, `x2`) | Sora and Xemnas tagged 49 in the arena; Sora 48 at the skyscraper's base; signal 83 posted; still no offer (the actor's offer was dropped) |
 | With the actor offer (`x3`) | 561 offered at tick 2984 and taken at 2990; afterwards the pair drifted away (the push) |
 | With the push rule (`x4`, `x5`) | `x5`: 561 taken at 2990; Sora's hit at 4268 does 6 (Xemnas held at 1 HP by the tour, now 0); mission clears at 4456 |
 | Rebased onto T405 (`x6`, 4800 ticks) | PASS: same as `x5` (561 at 2984 and 2990, hit for 6 at 4268, clear at 4456) |
+| Rebased onto T416 (`x7`, 4800 ticks) | Did not clear: as in `x1`, Sora reached Xemnas before his warp. His combo knocked Xemnas down at 0 damage every time he started the warp, so neither reached the skyscraper. The tour's timing decides which way a run goes |
 | Against the installed game | NOT RUN |
 | By hand | NOT RUN |
 
@@ -40,7 +41,7 @@ Both. The 0 itself is the game's rule. The fight could not leave that state beca
 - Party members and the objects scripts make are not tagged. Sora's spawn serial in his zone signals is taken as 0. The player gate of FUN_1403a4f90 (+0x9b8 bit 2) is not modelled.
 - The push rule for captured or riding pairs is inferred. FUN_14040ad70 was not read for it.
 - `trap_sheet_set_element_rate` stores the given rate. The game scales it by the ENMP row's own weakness (`base * rate / 100`, truncated to a byte). This is the same for B_EX170, whose rates are all 100, but not for every enemy.
-- In `x1`, Sora's combo flinched Xemnas at 0 damage before he could warp, and the tour never reached the skyscraper's base. Whether a 0-damage hit plays its reaction in the game was not checked.
+- In `x1` and `x7`, Sora's combo knocked Xemnas down at 0 damage before he could warp, and the tour never reached the skyscraper's base. FUN_140410d60 has no zero-damage test before the reaction (vt+200), so a player who keeps attacking probably can hold him down too. The reaction routine itself was not read.
 
 ## Verdict
 
