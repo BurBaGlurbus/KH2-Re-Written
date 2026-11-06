@@ -1089,6 +1089,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     random: rows[row].hit_effect_random,
                     contact: body_at + across + Vec3::Y * y,
                     direction,
+                    sora: true,
                 });
             }
             if vitals.hp == 0 && player.die(clips).is_some() {

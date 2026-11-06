@@ -628,6 +628,13 @@ pub fn tick(
             }
         }
     }
+    // Effects an owner fades out (a victim element replaced by the next,
+    // FUN_1402be6a0); a new one asked for this tick starts after this.
+    for (owner, frames) in std::mem::take(&mut game.fx_fade) {
+        for r in fx.running.iter_mut().filter(|r| r.owner == owner) {
+            r.instance.fade_out(frames);
+        }
+    }
     // A Wisdom bullet's element: killed with a hit, faded over 8 frames when
     // its life runs out (`effect_fadeout(fx, 8.0, 0)`).
     let mut ends = game

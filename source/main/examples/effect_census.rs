@@ -126,6 +126,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // FUN_1403d12c0's rows: a hit's effect bound to its victim, category
+    // 0x400 for a player-character victim, 0x800 for any other.
+    lines.push(String::new());
+    lines.push("VICTIM EFFECTS container\tpax\telement\tcategory".into());
+    for (name, paxes) in &containers {
+        for pax in paxes {
+            for e in &pax.elements {
+                if e.category & 0xc00 != 0 && e.category >> 32 != 0 {
+                    lines.push(format!("{name}\t{}\t{}\t{:#x}", pax.name, e.id, e.category));
+                }
+            }
+        }
+    }
     lines.push(String::new());
     lines.push("TOTALS kind\telements\tcontainers".into());
     for (kind, (n, c)) in &totals {

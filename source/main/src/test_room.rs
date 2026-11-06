@@ -392,6 +392,9 @@ pub enum EffectRequest {
         random: u8,
         contact: Vec3,
         direction: Vec3,
+        /// The victim is Sora: FUN_1403d12c0 also binds the attacker's
+        /// victim element to him (see [`VICTIM_OWNER`]).
+        sora: bool,
     },
     /// A battle enemy's motion frame trigger 1: element `id` of its own
     /// container, bound to the actor.
@@ -460,6 +463,15 @@ impl SparkRing {
 
 /// Frames a displaced hit effect takes to fade out (`DAT_140623b90`).
 pub const SPARK_FADE: f32 = 4.;
+
+/// FUN_1403d12c0 -> FUN_1403d3dc0: a hit on Sora starts the attacker's row
+/// of category `(1 << (32 + EffOnHit - 1)) | 0x400` (0x400 for a
+/// player-character victim, 0x800 for any other) bound to him, held at his
+/// +0xd34. The one before it fades out over `VICTIM_FADE` frames
+/// (FUN_1402be6a0, `DAT_140623bb4`); a finished one is only let go
+/// (FUN_1403d3730).
+pub const VICTIM_OWNER: u8 = 0xf4;
+pub const VICTIM_FADE: f32 = 10.;
 /// The effect owner id of an enemy attack's hit spark.
 pub const ENEMY_HIT_OWNER: u8 = 0xf9;
 /// Sora's key in the object sound banks (the PLAYER objentry id 0x236) and
@@ -1498,6 +1510,8 @@ pub struct Game {
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
     /// Effect owners whose running instances are to be released.
     pub fx_release: Vec<u8>,
+    /// Effect owners whose running instances fade out over the frames.
+    pub fx_fade: Vec<(u8, f32)>,
     /// Map effect groups to end (None = all of them).
     pub fx_clear_map: Vec<Option<u8>>,
     /// The area's map effects still to be started (a new area).
@@ -9513,6 +9527,7 @@ pub fn effects_tick(
                 random,
                 contact,
                 direction,
+                sora,
             } => {
                 let pax = if object == 0 {
                     fx.enemy.clone()
@@ -9520,6 +9535,23 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
+                // FUN_1403d12c0: the victim element, bound to Sora.
+                if sora
+                    && effect != 0
+                    && let Some(row) = pax.by_category((1u64 << (32 + effect as u64 - 1)) | 0x400)
+                {
+                    game.fx_fade.push((VICTIM_OWNER, VICTIM_FADE));
+                    game.fx_queue.push(drive_fx::Placed {
+                        req: drive_fx::FxRequest {
+                            pax: pax.clone(),
+                            id: row.id,
+                            owner: VICTIM_OWNER,
+                        },
+                        anchor: drive_fx::Anchor::Sora,
+                    });
+                    game.event(serde_json::json!({"event":"victim_effect","tick":tick,
+                        "object":object,"element":row.id}));
+                }
                 if random != 0 {
                     game.event(serde_json::json!({"event":"effect_random_unmodelled","tick":tick,"count":random}));
                 }
@@ -11764,6 +11796,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 random: rows[row].hit_effect_random,
                 contact: body_at + across + Vec3::Y * y,
                 direction: heading.normalize_or(Vec3::Z),
+                sora: true,
             });
         }
         let ab = &player.abilities;
@@ -16204,6 +16237,7 @@ pub fn run(
         trail_length: [None; 2],
         weapon2_pax: None,
         fx_release: Vec::new(),
+        fx_fade: Vec::new(),
         fx_clear_map: Vec::new(),
         map_fx_pending: true,
         sound_stops: Vec::new(),

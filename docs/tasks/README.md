@@ -335,3 +335,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T410](T410-actor-body-centres.md) | A battle actor's body-centre codes use its own collision | PASS for the rule as traced; no run reached it. |
 | [T411](T411-guard-own-spark.md) | Sora's guard starts its own spark too | PASS to compile and regress; no run has shown the spark. |
 | [T412](T412-head-bump.md) | A jump into a ceiling ends its rise | PASS for the rule as traced; no run has shown it on a real map. |
+| [T413](T413-victim-hit-effect.md) | A hit on Sora binds the attacker's victim element to him | PASS for Sora as the victim; the other victims are open. |
