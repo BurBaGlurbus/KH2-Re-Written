@@ -1,0 +1,51 @@
+# T409 — Xemnas's skyscraper fight in eh19: zone tags and his reaction command
+
+Owner Claude, 2026-11-06, requested by burba through the coordinator ("fix the boss fight issue for Xemnas in the skyscraper room eh19, where Sora's hits do 0 damage", after T404). Gate: development of boss fights; no final gate is inferred. Prerequisites: T383, T404, T405. Build identity: branch `fix/xemnas-eh19-damage` from local `main` at `14c3848`, rebased onto `363802e` (T405), release. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
+
+Private evidence (outside the checkout): decompiles under `%LOCALAPPDATA%\KH2FinalRewrite\research\xemnas-20261106\out\` (`d1` element rate and damage, `d2` zone task, `d3` signal and helpers, `cf4.txt` the users of +0xcf4); tours `x1` to `x6` under `%USERPROFILE%\kh2-xemnas-out\runs\` (`bossrun.sh eh 19 59 208 <name> <ticks>`, `KH2RW_TOUR_LOW=1500`); T404's `s-xemnas` under `%USERPROFILE%\kh2-1.0-out\runs\`; B_EX170's script listing in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.
+
+## Was the 0 damage a bug or the test?
+
+Both. The 0 itself is the game's rule. The fight could not leave that state because of two gaps in the rewrite.
+
+- FUN_1403c12f0 multiplies every hit by the sheet's byte +0x1ae, the "general" element rate (rate index 6). `trap_sheet_set_element_rate` (FUN_140431200 -> FUN_1403c2650) writes +0x1a8 + index. B_EX170 sets rate 6 to 0 at the start of each warp and of `atk_dark`, and back to 100 at the end of each warp and in `rc_invitation_to_dark`. While its dark grab holds Sora (work +108 set on motion effect 26, the thread that drains 1 HP every 40 ticks), warps change nothing. So once the grab lands, Xemnas takes 0 until the reaction command. The rewrite already did this the same way.
+- The command (561) is offered only by OBJ_MAIN, with `trap_command_override` on record 1. It needs Xemnas at the building front (work +148) and Sora's `trap_obj_touch_zone` to be 48. That trap reads +0xcf4. Every frame the area's zone task (FUN_1403a4f90 -> FUN_1403ff000, spawn points of type 4) writes into +0xcf4 the id of the type-4 point holding each battle object, or 0xffffffff. A changed tag also posts the point's +0x1c word as an event signal (FUN_1403aabe0, argument the object's spawn serial, FUN_1403b5bf0). The rewrite skipped type-4 points, so Sora's tag was always 0. eh19's points are 47 (no zones), 48 (the skyscraper's base, signal 82) and 49 (the arena, signal 83).
+- A battle actor's `command_override` offers were recorded but never reached the reaction search. Only party limits and summons fed the manager's record 1.
+
+## Changes
+
+- `area::Area::zone_tag`: the type-4 pass for one object, with the signal codes, and `NO_ZONE`. Unit test `a_zone_tag_point_tags_objects_inside_and_signals_on_entry`.
+- The room's zone task tags Sora and every script battle actor each tick (`Game::sora_zone`, `Game::actor_zones`). Each actor's +0xcf4 (`rtn_time[7]`; FUN_140418820 confirms that `set_rtn_time_param` covers +0xcd8..+0xcfc) and Sora's stand-in (`Env::player_zone_tag`) get the tag. New tags post their signals to the mission queue. The `zone_tag` and `zone_tag_points` events log them. An object starts with tag 0xffffffff, as in FUN_1403d2da0.
+- `reaction_command`: a battle actor's record-1 offer joins the search as `Source::Offered` with the actor as the target. Taking it runs the actor's trigger 11 (FUN_1403b5fa0), as a shape's command does. The area tour presses it the way it presses shapes.
+- [I] Sora and an actor do not push each other while the actor's script holds Sora in a capture or rides on him (`obj_attach` to Sora). Without this, the grab after 561 pushed Sora 83 units a tick with Xemnas following, x −140000 by the end of `x3`.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --locked` | PASS |
+| `cargo test --locked` | PASS: 1276 passed, 1 ignored |
+| Smoke, `cargo run -p main --locked -- --frames 180` | PASS (exit 0) |
+| eh19 before (`s-xemnas`, T404) | 44 hits, all 0; no reaction offer; Sora drained the whole run |
+| Zone tags only (`x1`, `x2`) | Sora and Xemnas tagged 49 in the arena; Sora 48 at the skyscraper's base; signal 83 posted; still no offer (the actor's offer was dropped) |
+| With the actor offer (`x3`) | 561 offered at tick 2984 and taken at 2990; afterwards the pair drifted away (the push) |
+| With the push rule (`x4`, `x5`) | `x5`: 561 taken at 2990; Sora's hit at 4268 does 6 (Xemnas held at 1 HP by the tour, now 0); mission clears at 4456 |
+| Rebased onto T405 (`x6`, 4800 ticks) | PASS: same as `x5` (561 at 2984 and 2990, hit for 6 at 4268, clear at 4456) |
+| Against the installed game | NOT RUN |
+| By hand | NOT RUN |
+
+## Uncertainty
+
+- After 561, Sora stays in Xemnas's capture motion for about 1000 ticks (2991 to 4007), and the follow-up commands 562 to 564 (TR11 branches, motions 253-255 / 214-216) are never offered. The rewrite does not yet carry out the run up the skyscraper that the game plays there. Hook 525 on Sora and the detach were not traced.
+- Party members and the objects scripts make are not tagged. Sora's spawn serial in his zone signals is taken as 0. The player gate of FUN_1403a4f90 (+0x9b8 bit 2) is not modelled.
+- The push rule for captured or riding pairs is inferred. FUN_14040ad70 was not read for it.
+- `trap_sheet_set_element_rate` stores the given rate. The game scales it by the ENMP row's own weakness (`base * rate / 100`, truncated to a byte). This is the same for B_EX170, whose rates are all 100, but not for every enemy.
+- In `x1`, Sora's combo flinched Xemnas at 0 damage before he could warp, and the tour never reached the skyscraper's base. Whether a 0-damage hit plays its reaction in the game was not checked.
+
+## Verdict
+
+PASS for the zone tags, for the actor's reaction command and for this fight's clear in the 1-HP tour. The rest of the skyscraper sequence after 561 is open.
+
+## Next
+
+Xemnas's reaction chain after 561: the follow-up offers, Sora's run up the building and the detach. Then the element-rate scaling for every enemy.
