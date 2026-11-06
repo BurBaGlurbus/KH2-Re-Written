@@ -17,7 +17,9 @@
 //! (FUN_1403ac000): here the room reloads at the place Sora left with
 //! `--story-resume`.
 //!
-//! Not here yet: events over a running field (`evtp` flags bit 0 clear).
+//! An event over a running field (`evtp` flags bit 0 clear) plays the same
+//! way [I]: the field stops while the event program runs and comes back in
+//! place, without 0x4c. In the game the field keeps running beneath it.
 use super::*;
 use crate::area::{Fired, SignalJump};
 use save::slots::field;
@@ -44,26 +46,33 @@ fn event_name(name: u32) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-/// An entry this step can carry out: an event that takes the field over,
-/// with a jump to a place or with none (it comes back in place and raises
+/// An entry this step can carry out: an event with a jump to a place or
+/// with none (it comes back in place; one that took the field over raises
 /// 0x4c, FUN_1403ac000).
-fn playable(mode: i16, jump: &Option<SignalJump>) -> bool {
+fn playable(jump: &Option<SignalJump>) -> bool {
     matches!(jump, Some(SignalJump::Field { .. }) | None)
-        && !OVER_THE_FIELD.contains(&(mode & 0x3f))
+}
+
+/// `evtp` flags bit 0 (FUN_1403ac750 case 0): the event takes the field
+/// over; clear (modes 11-15 and 17), it plays over the running field.
+fn takes_field(mode: i16) -> bool {
+    !OVER_THE_FIELD.contains(&(mode & 0x3f))
 }
 
 /// The event signal FUN_1403ac000 raises when a field-holding event ends
 /// (`DAT_142a11480` counts them).
 pub const EVENT_END: i32 = 0x4c;
 
-/// `--story-resume x,y,z,yaw` (scene coordinates and yaw).
-pub fn parse_resume(v: &str) -> Option<([f32; 3], f32)> {
+/// `--story-resume x,y,z,yaw[,end]` (scene coordinates and yaw; `end` 1 when
+/// the event held the field and its end raises 0x4c, the default).
+pub fn parse_resume(v: &str) -> Option<([f32; 3], f32, bool)> {
     let n: Vec<f32> = v
         .split(',')
         .map(|t| t.trim().parse().ok())
         .collect::<Option<_>>()?;
     match n.as_slice() {
-        &[x, y, z, yaw] => Some(([x, y, z], yaw)),
+        [x, y, z, yaw] => Some(([*x, *y, *z], *yaw, true)),
+        [x, y, z, yaw, end] => Some(([*x, *y, *z], *yaw, *end != 0.)),
         _ => None,
     }
 }
@@ -106,10 +115,12 @@ pub fn tick(
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
     // stands for the arrival's signal 0.
-    if let Some((position, yaw)) = game.story_resume.take() {
+    if let Some((position, yaw, end)) = game.story_resume.take() {
         game.sora.player.position = position;
         game.sora.player.yaw = yaw;
-        game.story_signals.push((EVENT_END, 0));
+        if end {
+            game.story_signals.push((EVENT_END, 0));
+        }
         let record = serde_json::json!({"event":"story_resume","tick":game.tick,
             "world":a.current.world,"area":a.current.area,"position":position});
         game.event(record);
@@ -193,9 +204,7 @@ fn run_entry(
         _ => a.source.entry_jump(&entry),
     };
     let jump = resolve(a);
-    if let Some((_, mode)) = entry.event
-        && !playable(mode, &jump)
-    {
+    if entry.event.is_some() && !playable(&jump) {
         game.event(serde_json::json!({"event":"story_event_left","tick":tick,
             "world":here.0,"area":here.1,"signal":signal,"mode":entry.event.map(|e| e.1),
             "jump":format!("{jump:?}")}));
@@ -247,7 +256,15 @@ fn run_entry(
             super::area_reset::apply(game, kind.into());
         }
         let p = game.sora.player.position;
-        let resume = format!("{},{},{},{}", p[0], p[1], p[2], game.sora.player.yaw);
+        let held = entry.event.is_some_and(|(_, mode)| takes_field(mode));
+        let resume = format!(
+            "{},{},{},{},{}",
+            p[0],
+            p[1],
+            p[2],
+            game.sora.player.yaw,
+            u8::from(held)
+        );
         start_event(
             game,
             camp,
@@ -450,7 +467,11 @@ mod tests {
 
     #[test]
     fn a_resume_place_reads_four_numbers() {
-        assert_eq!(parse_resume("1,2.5,-3,0.5"), Some(([1., 2.5, -3.], 0.5)));
+        assert_eq!(
+            parse_resume("1,2.5,-3,0.5"),
+            Some(([1., 2.5, -3.], 0.5, true))
+        );
+        assert_eq!(parse_resume("1,2,3,4,0"), Some(([1., 2., 3.], 4., false)));
         assert_eq!(parse_resume("1,2,3"), None);
         assert_eq!(parse_resume("a,b,c,d"), None);
     }

@@ -349,4 +349,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T422](T422-meshes-for-every-body.md) | Enemies and the party meet the objects' meshes | PASS for the meshes in every body's solve. |
 | [T423](T423-area-resets-jump-fades.md) | The area resets and a jump's fade word | PASS for the resets and the fade word; the form-on paths haven't been seen in a run. |
 | [T424](T424-event-with-no-jump.md) | An event with no jump gives the field back and raises 0x4c | PASS for the chain through an event with no jump. |
+| [T425](T425-events-over-the-field.md) | Events over a running field play, and their end raises nothing | PASS for the rule; no installed entry exercises it. |
 | [T430](T430-lighter-effect-renderer.md) | A lighter effect renderer, with the same pictures | PASS: about 24 MiB less commit in battle, effect batches bit-identical; CPU unchanged. |

@@ -1421,7 +1421,7 @@ pub struct Game {
     /// comes back in place (FUN_1403ac750 state 9 with kind 0): Sora where
     /// he stood, and FUN_1403ac000 raises 0x4c in place of the arrival's
     /// signal 0 (story_events.rs).
-    pub story_resume: Option<([f32; 3], f32)>,
+    pub story_resume: Option<([f32; 3], f32, bool)>,
     pub items: Option<item_room::ItemRt>,
     /// Drive forms (None when the form tables could not be read).
     pub drive: Option<drive_room::DriveRt>,
