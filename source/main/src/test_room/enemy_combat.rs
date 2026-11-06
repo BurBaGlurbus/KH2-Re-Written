@@ -181,6 +181,30 @@ pub struct EnemyCombat {
     /// (+0x50): Sora and it push each other apart (FUN_14040ad70).
     pub obj_shapes: Vec<object_collision::Entry>,
     pub weight: f32,
+    /// Bone codes 0x4001 / 0x4009: see [`centre_offsets`].
+    pub centres: [Vec3; 2],
+}
+
+/// Bone codes 0x4001 / 0x4009 (FUN_1403b50f0): the centre of the first
+/// kind-1 (OBJ) or kind-9 entry whose group is on (FUN_1403c9b80 and
+/// FUN_1403ba550, here the groups on by default), placed by FUN_1403c9c00:
+/// the entry's offset on its bone, lifted by its height offset. Given as
+/// offsets from the object's origin in its turned scene frame (see
+/// [`origin_offset`]). Without such an entry 0x4001 takes the object's
+/// position and 0x4009 its matrix, so no offset. [I] An entry on a skeleton
+/// bone is taken as if on the origin, its bone not posed here;
+/// FUN_1403c9c00 itself zeroes such a centre unless the object's +0x9b8
+/// bit 10 is set.
+pub fn centre_offsets(entries: &[object_collision::Entry], groups: u32) -> [Vec3; 2] {
+    [1, 9].map(|kind| {
+        entries
+            .iter()
+            .find(|e| e.kind == kind && groups >> (e.group & 31) & 1 != 0)
+            .map_or(Vec3::ZERO, |e| {
+                origin_offset(Vec3::from_array(e.position.map(f32::from)))
+                    + Vec3::Y * f32::from(e.position_height)
+            })
+    })
 }
 
 /// The map body of a battle object: FUN_1403b3200 reads the first
@@ -310,6 +334,7 @@ impl EnemyCombat {
             .copied()
             .collect();
         let weight = object.weight();
+        let centres = centre_offsets(&collision, default_groups);
         let reactions = reaction_shapes(&collision, kind.model.skinning.bones.len());
         let (body, targets, attacks) =
             collision_shapes(&collision, kind.model.skinning.bones.len())?;
@@ -462,6 +487,7 @@ impl EnemyCombat {
             map_body,
             obj_shapes,
             weight,
+            centres,
         })
     }
 
@@ -836,6 +862,35 @@ fn collision_shapes(entries: &[object_collision::Entry], bones: usize) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_body_centre_codes_take_the_first_live_obj_and_kind_nine_entries() {
+        let entry =
+            |kind: u8, group: u8, position: [i16; 3], height: i16| object_collision::Entry {
+                kind,
+                group,
+                bone: 0x4000,
+                position,
+                position_height: height,
+                parts: 0,
+                argument: 0,
+                shape: 0,
+                radius: 50,
+                height: 0,
+            };
+        let entries = [
+            entry(1, 1, [0, 0, 0], 300),
+            entry(1, 0, [10, -20, 30], 90),
+            entry(9, 0, [0, 0, 0], 120),
+        ];
+        // Group 1 is off, so the second OBJ entry is the body centre; the
+        // engine's +y down and x flip become the scene frame.
+        let [body, heal] = centre_offsets(&entries, 1);
+        assert_eq!(body, Vec3::new(-10., 110., 30.));
+        assert_eq!(heal, Vec3::new(0., 120., 0.));
+        // Without the entries both stay on the origin.
+        assert_eq!(centre_offsets(&entries[..1], 1), [Vec3::ZERO; 2]);
+    }
     fn entry(kind: u8, shape: u8) -> object_collision::Entry {
         object_collision::Entry {
             group: 0,
@@ -954,6 +1009,7 @@ mod tests {
             map_body: None,
             obj_shapes: Vec::new(),
             weight: 100.,
+            centres: [Vec3::ZERO; 2],
             sheets: EnmpSheets {
                 enmp: Default::default(),
                 lvpm: Default::default(),

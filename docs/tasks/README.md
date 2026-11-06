@@ -332,3 +332,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T402](T402-attack-ray-polygon.md) | The attack ray reports its polygon to scripts | PASS for the record's polygon. |
 | [T403](T403-party-guard-spark.md) | A party member's guard shows the attacker's own spark | PASS to compile and regress; the spark itself has not been seen in a run. |
 | [T404](T404-five-open-boss-fights.md) | Where the five open boss fights stop | Diagnosis: Marluxia falls with no floor, Axel deals and takes 0; three need finishers or commands. |
+| [T410](T410-actor-body-centres.md) | A battle actor's body-centre codes use its own collision | PASS for the rule as traced; no run reached it. |

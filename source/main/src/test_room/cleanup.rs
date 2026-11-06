@@ -336,6 +336,7 @@ pub fn run(
         if plan.actors {
             game.actor_poses.clear();
             game.actor_bones.clear();
+            game.actor_centres.clear();
             game.actor_scan.clear();
             game.victim_hits.clear();
             game.enemy_voice_slots.clear();

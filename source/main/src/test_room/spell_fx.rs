@@ -129,8 +129,10 @@ struct MemberFrame {
     pos: Vec3,
     yaw: f32,
     staff: Option<Mat4>,
-    body_lift: f32,
-    heal_lift: f32,
+    /// Bone codes 0x4001 / 0x4009: the body centre and heal point as offsets
+    /// from the root in its own (turned) frame.
+    body: Vec3,
+    heal: Vec3,
 }
 
 impl Frames {
@@ -169,8 +171,8 @@ impl Frames {
                     pos: Vec3::from_array(m.follower.position),
                     yaw: m.follower.yaw,
                     staff,
-                    body_lift: m.kind.body_lift,
-                    heal_lift: m.kind.heal_lift,
+                    body: Vec3::Y * m.kind.body_lift,
+                    heal: Vec3::Y * m.kind.heal_lift,
                 }
             })
             .collect();
@@ -180,23 +182,25 @@ impl Frames {
             pos,
             yaw,
             staff: None,
-            body_lift: 85.,
-            heal_lift: 105.,
+            body: Vec3::Y * 85.,
+            heal: Vec3::Y * 105.,
         });
-        // A battle actor: its root and heading, and its bones of this tick
-        // (`actor_bones`); [I] Sora's heights for the body-centre codes.
+        // A battle actor: its root and heading, its bones of this tick
+        // (`actor_bones`) and its own OBJ and kind-9 centres for the
+        // body-centre codes (`actor_centres`).
         let actors = game
             .actor_poses
             .iter()
             .map(|(&id, &(pos, yaw))| {
+                let [body, heal] = game.actor_centres.get(&id).copied().unwrap_or_default();
                 (
                     id,
                     MemberFrame {
                         pos,
                         yaw,
                         staff: None,
-                        body_lift: 85.,
-                        heal_lift: 105.,
+                        body,
+                        heal,
                     },
                 )
             })
@@ -247,9 +251,10 @@ impl Frames {
             Some(m) => Mat4::from_rotation_translation(Quat::from_rotation_y(m.yaw), m.pos),
             None => self.root,
         };
-        let (body_lift, heal_lift) = member.map_or((self.body_lift, self.heal_lift), |m| {
-            (m.body_lift, m.heal_lift)
-        });
+        let (body, heal) = member
+            .map_or((Vec3::Y * self.body_lift, Vec3::Y * self.heal_lift), |m| {
+                (m.body, m.heal)
+            });
         let own = matches!(anchor, Anchor::Caster | Anchor::Party(0));
         // A battle actor's own bone (FUN_1403b50f0): its model-space matrix
         // with the root its position already carries taken out, read with
@@ -265,23 +270,23 @@ impl Frames {
         }
         match bone {
             0x4000 => root,
-            0x4001 => root * Mat4::from_translation(Vec3::new(0., body_lift, 0.)),
-            0x4009 => root * Mat4::from_translation(Vec3::new(0., heal_lift, 0.)),
+            0x4001 => root * Mat4::from_translation(body),
+            0x4009 => root * Mat4::from_translation(heal),
             // FUN_1403b50f0's weapon codes, as Sora's own effects read them.
             0x4003..=0x4008 if own => match self.slots[(bone - 0x4003) as usize % 2] {
                 Some((m, reach)) => {
                     root * super::drive_fx::slot_matrix(m, reach, bone)
                         * Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.))
                 }
-                None => root * Mat4::from_translation(Vec3::new(0., body_lift, 0.)),
+                None => root * Mat4::from_translation(body),
             },
             // A party member's weapon slot 0 top (FUN_1403b5450): the
             // staff's bone 2 with its top vertex.
             0x4003 | 0x4004 => match member.and_then(|m| m.staff) {
                 Some(staff) => root * staff,
-                None => root * Mat4::from_translation(Vec3::new(0., body_lift, 0.)),
+                None => root * Mat4::from_translation(body),
             },
-            0x4003..=0x4009 => root * Mat4::from_translation(Vec3::new(0., body_lift, 0.)),
+            0x4003..=0x4009 => root * Mat4::from_translation(body),
             b if b >= 0 && own => match self.bones.as_ref().and_then(|m| m.get(&(b as usize))) {
                 // The bone read through FUN_1401a7af0 negates its y and z
                 // columns.
@@ -893,8 +898,8 @@ mod tests {
                 pos: Vec3::new(-200., 0., 0.),
                 yaw: 0.,
                 staff: None,
-                body_lift: 70.,
-                heal_lift: 90.,
+                body: Vec3::Y * 70.,
+                heal: Vec3::Y * 90.,
             }],
             summon: None,
             actors: HashMap::new(),
@@ -989,8 +994,8 @@ mod tests {
                 pos: Vec3::new(300., 0., -50.),
                 yaw: 0.,
                 staff: None,
-                body_lift: 85.,
-                heal_lift: 105.,
+                body: Vec3::new(0., 150., 20.),
+                heal: Vec3::Y * 105.,
             },
         );
         let m = element_world(
@@ -1003,7 +1008,7 @@ mod tests {
             None,
             &f,
         );
-        close(pos(&m), [300., 85., -50.]);
+        close(pos(&m), [300., 150., -30.]);
         // Its bone 3, less the root translation its position already has.
         f.actor_bones.insert(
             7,

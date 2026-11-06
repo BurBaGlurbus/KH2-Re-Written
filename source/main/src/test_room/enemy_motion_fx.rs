@@ -16,6 +16,7 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
     game.actor_poses
         .insert(actor.id, (actor.position, actor.yaw));
     game.actor_bones.insert(actor.id, battle.bones.clone());
+    game.actor_centres.insert(actor.id, battle.assets.centres);
     let from = match game.actor_scan.get(&actor.id) {
         Some(&(s, f)) if s == serial && f <= frame => Some(f),
         _ => None,
