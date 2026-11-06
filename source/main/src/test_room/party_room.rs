@@ -234,6 +234,9 @@ pub struct PartyKind {
     /// reads (FUN_1403f9130).
     pub object_type: u8,
     pub weight: f32,
+    /// The push shapes (kind-1 collision entries in the groups on by
+    /// default, obj+0xa00), for FUN_14040ad70 with `weight`.
+    pub obj_shapes: Vec<object_collision::Entry>,
     /// The character record a new game starts the member with.
     pub new_game: party_members::Save,
     /// SSTM +0x164: the Item Boost each equipped Item Boost adds.
@@ -1222,11 +1225,18 @@ pub fn load(
         data::object_effect::read_file_pax(library, &format!("obj/{weapon_name}.a.us"))
             .map(Arc::new);
     let (mut body_lift, mut heal_lift) = (85f32, 105f32);
+    let mut obj_shapes = Vec::new();
     if let Some(found) = library.find(&format!("obj/{name}.mdlx"))
         && let Ok(archive) = library.read_found(&found)
         && let Ok(entry) = bar_entry_typed(&archive, 23)
         && let Ok(shapes) = object_collision::read(entry)
     {
+        let groups = object_collision::default_groups(entry).unwrap_or(0);
+        obj_shapes = shapes
+            .iter()
+            .filter(|c| c.kind == 1 && groups >> (c.group & 31) & 1 != 0)
+            .copied()
+            .collect();
         if let Some(c) = shapes.iter().find(|c| c.kind == 1 && c.group == 0) {
             body_lift = c.position_height as f32;
         }
@@ -1352,6 +1362,7 @@ pub fn load(
         blade_clips,
         object_type: entry.object_type,
         weight: entry.weight(),
+        obj_shapes,
         new_game,
         item_boost_rate,
         field,
@@ -2907,6 +2918,78 @@ pub fn place_member(game: &mut Game, member: usize, at: Vec3, yaw: f32) {
 pub fn set_hp(game: &mut Game, member: usize, hp: i32) {
     if let Some(m) = game.party.get_mut(member) {
         m.hp = hp.clamp(0, m.max_hp);
+    }
+}
+
+/// A member's push body (FUN_14040ad70's side of it): its kind-1 shapes
+/// around it and its objentry weight. None for a member off the field or
+/// without shapes (FUN_1403ba970's push-shape count).
+pub fn push_body(m: &MemberRt) -> Option<player::body_push::Body> {
+    if m.stored || m.kind.obj_shapes.is_empty() {
+        return None;
+    }
+    Some(player::body_push::Body {
+        shapes: super::actor_push::shapes(&m.kind.obj_shapes, m.follower.position, m.follower.yaw),
+        weight: m.kind.weight,
+        fixed: false,
+    })
+}
+
+/// FUN_1403b9090 -> FUN_14040ad70 for each member's move: the member and
+/// Sora, and the member and each later member, part by weight. [I] Once a
+/// tick after the members moved, the pushed positions skipping the wall
+/// sweep, as T260's Sora push does.
+pub fn push_party(game: &mut Game, tick: u64) {
+    for i in 0..game.party.len() {
+        let Some(mut mine) = push_body(&game.party[i]) else {
+            continue;
+        };
+        let mut pushes = Vec::new();
+        if !game.sora.player.dead() {
+            let mut sora = super::actor_push::sora(
+                &game.sora_obj_shapes,
+                game.sora_weight,
+                &game.sora.player,
+                &game.clips,
+            );
+            let (moved, back) = player::body_push::resolve(&mut mine, &mut sora, [0.; 3]);
+            if moved != [0.; 3] || back != [0.; 3] {
+                let p = &mut game.sora.player.position;
+                p[0] += moved[0];
+                p[2] += moved[2];
+                pushes.push(("Sora".to_owned(), moved, back));
+            }
+            let m = &mut game.party[i].follower.position;
+            m[0] -= back[0];
+            m[2] -= back[2];
+        }
+        for j in i + 1..game.party.len() {
+            let Some(mine) = push_body(&game.party[i]) else {
+                break;
+            };
+            let mut mine = mine;
+            let Some(mut theirs) = push_body(&game.party[j]) else {
+                continue;
+            };
+            let (moved, back) = player::body_push::resolve(&mut mine, &mut theirs, [0.; 3]);
+            if moved == [0.; 3] && back == [0.; 3] {
+                continue;
+            }
+            let p = &mut game.party[j].follower.position;
+            p[0] += moved[0];
+            p[2] += moved[2];
+            let m = &mut game.party[i].follower.position;
+            m[0] -= back[0];
+            m[2] -= back[2];
+            pushes.push((game.party[j].kind.name.to_owned(), moved, back));
+        }
+        let name = game.party[i].kind.name;
+        for (other, moved, back) in pushes {
+            game.event(
+                serde_json::json!({"event":"body_push","tick":tick,"member":name,
+                "other":other,"moved":moved,"back":back}),
+            );
+        }
     }
 }
 

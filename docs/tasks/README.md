@@ -339,3 +339,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T413](T413-victim-hit-effect.md) | A hit on Sora binds the attacker's victim element to him | PASS for Sora as the victim; the other victims are open. |
 | [T414](T414-member-victim-effect.md) | A hit on a party member binds the victim element to them | PASS to compile and regress; the member path has not been seen in a run. |
 | [T415](T415-enemy-body-push.md) | Battle enemies push each other apart | PASS for the pushes in the room. |
+| [T416](T416-party-body-push.md) | Donald and Goofy join the body pushes | PASS for the pushes in the room. |

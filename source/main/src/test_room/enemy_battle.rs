@@ -1507,6 +1507,33 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                         game.event(serde_json::json!({"event":"body_push","tick":tick,
                             "actor":actor.id,"other":id,"moved":moved,"back":back}));
                     }
+                    // And each party member on the field.
+                    for m in 0..game.party.len() {
+                        let Some(mut theirs) = super::party_room::push_body(&game.party[m]) else {
+                            continue;
+                        };
+                        let mut mine = player::body_push::Body {
+                            shapes: super::actor_push::shapes(
+                                &battle.assets.obj_shapes,
+                                battle.brain.position(),
+                                battle.brain.yaw(),
+                            ),
+                            weight: battle.assets.weight,
+                            fixed: false,
+                        };
+                        let (moved, back) =
+                            player::body_push::resolve(&mut mine, &mut theirs, [0.; 3]);
+                        if moved == [0.; 3] && back == [0.; 3] {
+                            continue;
+                        }
+                        let p = &mut game.party[m].follower.position;
+                        p[0] += moved[0];
+                        p[2] += moved[2];
+                        battle.brain.nudge([-back[0], 0., -back[2]]);
+                        let name = game.party[m].kind.name;
+                        game.event(serde_json::json!({"event":"body_push","tick":tick,
+                            "actor":actor.id,"member":name,"moved":moved,"back":back}));
+                    }
                 }
                 actor.position = Vec3::from_array(battle.brain.position());
                 actor.yaw = battle.brain.yaw();

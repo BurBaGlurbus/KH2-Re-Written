@@ -9159,6 +9159,7 @@ pub fn simulate(
             party_anim_tour::drive(&mut game, tick);
         }
         party_room::tick(&mut game, tick);
+        party_room::push_party(&mut game, tick);
         party_limit::hand_over(&mut game);
         // Drive: requests, the form change, the form gauge (after the player
         // tick, like FUN_1403a92c0 / FUN_140404a40).
