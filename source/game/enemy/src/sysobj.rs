@@ -405,6 +405,10 @@ pub struct Sysobj {
     /// FUN_1403cf830, FUN_1403ce740), [crate::traps::target::PLAYER_TARGET]
     /// for Sora.
     pub damage_attacker: Option<u32>,
+    /// The damage record's amount (+0x28, `trap_damage_damage`), and how
+    /// many hits have been recorded (for the mission's OBJ_DAMAGE).
+    pub damage_amount: i32,
+    pub damage_count: u32,
     /// The reaction value of the damage record being handled (+0x26).
     pub damage_reaction: u32,
     /// The damage record's direction (+0, attack toward object) and whether
@@ -816,6 +820,8 @@ impl Sysobj {
             entry_fly: false,
             last_attacker: None,
             damage_attacker: None,
+            damage_amount: 0,
+            damage_count: 0,
             damage_direction: [0.; 3],
             damage_high: true,
             flinch_next: 0,
@@ -2274,6 +2280,11 @@ impl Sysobj {
             0x34 => Some(self.scale[1].to_bits()),
             0x38 => Some(self.scale[2].to_bits()),
             0x3c => Some(self.scale_w.to_bits()),
+            // The move request (+0x10): direction, then speed.
+            0x10..=0x18 if offset.is_multiple_of(4) => {
+                Some(self.move_direction[((offset - 0x10) / 4) as usize].to_bits())
+            }
+            0x1c => Some(self.move_speed.to_bits()),
             0x20..=0x2c if offset.is_multiple_of(4) => {
                 Some(self.velocity[((offset - 0x20) / 4) as usize].to_bits())
             }
@@ -2307,6 +2318,10 @@ impl Sysobj {
             0x34 => self.scale[1] = f32::from_bits(value),
             0x38 => self.scale[2] = f32::from_bits(value),
             0x3c => self.scale_w = f32::from_bits(value),
+            0x10..=0x18 if offset.is_multiple_of(4) => {
+                self.move_direction[((offset - 0x10) / 4) as usize] = f32::from_bits(value)
+            }
+            0x1c => self.move_speed = f32::from_bits(value),
             0x20..=0x2c if offset.is_multiple_of(4) => {
                 self.velocity[((offset - 0x20) / 4) as usize] = f32::from_bits(value)
             }

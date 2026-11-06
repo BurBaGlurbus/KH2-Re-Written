@@ -191,12 +191,17 @@ fn list(
     }
 }
 
-/// The catalog entry of an object that can fight.
-fn fighter(gallery: &enemy_gallery::EnemyGallery, object: u32) -> Option<usize> {
+/// The catalog entry of an object that can fight. Sephiroth is left to the
+/// room that places him itself (`--sephiroth`).
+fn fighter(
+    gallery: &enemy_gallery::EnemyGallery,
+    object: u32,
+    own_sephiroth: bool,
+) -> Option<usize> {
     gallery.catalog.entries.iter().position(|e| {
         e.object_id == object
             && enemy_battle::supported(e)
-            && e.object_id != enemy_battle::SEPHIROTH
+            && (e.object_id != enemy_battle::SEPHIROTH || !own_sephiroth)
             && e.model_available
             && (e.motions_available || e.animation_name.is_empty())
     })
@@ -208,8 +213,9 @@ fn place(
     gallery: &mut enemy_gallery::EnemyGallery,
     s: &::area::Spawn,
     at: Option<Vec3>,
+    own_sephiroth: bool,
 ) -> Option<serde_json::Value> {
-    let entry = fighter(gallery, s.entity.object)?;
+    let entry = fighter(gallery, s.entity.object, own_sephiroth)?;
     if gallery.actors.len() >= enemy_gallery::MAX_ACTORS {
         return None;
     }
@@ -271,12 +277,12 @@ pub fn tick(
         }
         let placed: Vec<_> = spawns
             .iter()
-            .filter_map(|s| place(&mut gallery, s, None))
+            .filter_map(|s| place(&mut gallery, s, None, game.sephiroth))
             .collect();
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
             .iter()
-            .filter(|s| fighter(&gallery, s.entity.object).is_none())
+            .filter(|s| fighter(&gallery, s.entity.object, game.sephiroth).is_none())
             .map(|s| {
                 let object = area.source.object(s.entity.object);
                 let row = gallery
@@ -402,7 +408,7 @@ pub fn tick(
                 .object(g.spawn.entity.object)
                 .is_some_and(|o| o.flags >> 3 & 1 != 0);
             let at = free_point(&mut state, &env, flying, g.place, Vec3::new(x, -y, -z));
-            placed.extend(place(&mut gallery, &g.spawn, Some(at)));
+            placed.extend(place(&mut gallery, &g.spawn, Some(at), game.sephiroth));
         }
         if !placed.is_empty() {
             let wave = area.current.state.objects[object].wave;
@@ -426,7 +432,7 @@ pub fn tick(
         if gallery.actors.len() >= enemy_gallery::MAX_ACTORS {
             break;
         }
-        if let Some(entry) = fighter(&gallery, object) {
+        if let Some(entry) = fighter(&gallery, object, game.sephiroth) {
             state.summon_serial = state.summon_serial.wrapping_add(1);
             gallery.queue_spawn(
                 entry,

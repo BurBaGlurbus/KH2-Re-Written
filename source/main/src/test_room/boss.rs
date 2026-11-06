@@ -508,6 +508,10 @@ pub struct Mission {
     /// FUN_1403a35c0's state after the clear started: 3 the boss overlay
     /// runs, 4 the clear overlay runs, 5 done (signal 0x10).
     pub state: u8,
+    /// The kind-6 sub-records' gauges (FUN_1403a31a0 case 5, FUN_1403fc230):
+    /// +4 the first value, +8 the maximum, +0xc the warning level, +0x13
+    /// the gauge's number.
+    pub gauges: Vec<enemy::world::Gauge>,
 }
 
 /// An overlay event (camera type 2) as the clear runs it: its timeline
@@ -677,13 +681,30 @@ impl Mission {
         // Sub-records from +0x1c: {u16 kind, u16 count, count * 4 bytes}
         // up to kind 0; kind 2 names the boss overlay's entry (FUN_1403a31a0).
         let mut boss_entry = None;
+        let mut gauges = Vec::new();
         let mut at = 0x1c;
+        let i32_at = |o: usize| u32_at(o).map(|v| v as i32);
         while let (Some(kind), Some(count)) = (u16_at(at), u16_at(at + 2)) {
             if kind == 0 {
                 break;
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
+            }
+            if kind == 6
+                && let (Some(value), Some(max), Some(warning), Some(&index)) = (
+                    i32_at(at + 4),
+                    i32_at(at + 8),
+                    i32_at(at + 0xc),
+                    rec.get(at + 0x13),
+                )
+            {
+                gauges.push(enemy::world::Gauge {
+                    index,
+                    value: value as f32,
+                    max,
+                    warning,
+                });
             }
             at += 4 + 4 * count as usize;
         }
@@ -701,6 +722,7 @@ impl Mission {
             boss_event,
             clear_event,
             state: 0,
+            gauges,
         })
     }
 
@@ -748,6 +770,10 @@ pub fn mission_tick(
                     game.event(serde_json::json!({"event":"mission_start","id":id,"name":name,
                         "flags":m.flags,"bonus":m.bonus,"clear_sound":m.clear_sound,
                         "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some()}));
+                    if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
+                        t.gauges.clone_from(&m.gauges);
+                        t.gauge_signals.clear();
+                    }
                     game.mission = Some(m);
                 }
                 None => {
@@ -758,6 +784,16 @@ pub fn mission_tick(
     }
     medal_tick(&mut game, &mut gallery);
     reserved_signals(&mut game, &mut gallery);
+    // The gauges' ends (FUN_1403fa310) are signals like any other.
+    if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
+        let fired = std::mem::take(&mut t.gauge_signals);
+        if game.tick.is_multiple_of(300) && game.mission.is_some() && !t.gauges.is_empty() {
+            let values: Vec<_> = t.gauges.iter().map(|g| (g.index, g.value)).collect();
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"mission_gauges","tick":tick,"gauges":values}));
+        }
+        game.mission_signals.extend(fired);
+    }
     let tick = game.tick;
     // `KH2RW_TOUR_SIGNAL=<tick>:<code>[:<arg>]`: FUN_1403aabe0 is called then.
     if let Ok(v) = std::env::var("KH2RW_TOUR_SIGNAL") {
@@ -778,24 +814,66 @@ pub fn mission_tick(
     // The mission's script: the signals reach its trigger 10, then its main
     // thread and the threads it started run, with the fighters' objects in its
     // list. Its calls come after.
+    let sora_damages = std::mem::take(&mut game.sora_damages);
     if let Some(mut script) = game.mission.as_mut().and_then(|m| m.script.take()) {
         let mut rng = game
             .enemy
             .as_mut()
             .map_or_else(Default::default, |e| std::mem::take(&mut e.rng));
         let player = game.sora.player.position;
+        // The fighters hit since the last tick.
+        let mut struck = Vec::new();
         for actor in &mut gallery.actors {
             if let Some(other) = enemy_battle::fighter_brain(actor) {
+                let (id, count) = other.damage_count();
+                let seen = game.mission_damage_seen.insert(id, count).unwrap_or(0);
+                if count != seen {
+                    struck.push(id);
+                }
                 other.lend_objects(&mut script);
             }
         }
+        let broadcast = signals.clone();
         for (code, arg) in signals {
             script.mission_signal(&game.world, player, &mut rng, code, arg);
+        }
+        for damage in sora_damages {
+            script.mission_damage(
+                &game.world,
+                player,
+                &mut rng,
+                (
+                    enemy::world::PLAYER_HANDLE,
+                    enemy::world::PLAYER_DAMAGE_RECORD,
+                ),
+                Some(damage),
+            );
+        }
+        for id in struck {
+            script.mission_damage(
+                &game.world,
+                player,
+                &mut rng,
+                (
+                    enemy::world::object_handle(id),
+                    enemy::damage::damage_handle(id),
+                ),
+                None,
+            );
         }
         let calls = script.mission_tick(&game.world, player, &mut rng);
         for actor in &mut gallery.actors {
             if let Some(other) = enemy_battle::fighter_brain(actor) {
                 other.take_back_objects(&mut script);
+            }
+        }
+        // FUN_1403aabe0 -> FUN_1403b4270: every object on the list gets the
+        // signal too (vt+0x60), after the mission (FUN_1403f4980).
+        for &(code, arg) in &broadcast {
+            for actor in &mut gallery.actors {
+                if let Some(other) = enemy_battle::fighter_brain(actor) {
+                    other.mission_signal(&game.world, player, &mut rng, code, arg);
+                }
             }
         }
         if let Some(e) = game.enemy.as_mut() {

@@ -1210,6 +1210,10 @@ pub struct Game {
     pub badge_tour: bool,
     pub hero_hit_tick: Option<u64>,
     pub enemy_incoming_hits: u64,
+    /// Hits Sora took this tick (amount, attack type), for the mission's
+    /// OBJ_DAMAGE; and the hit counts of the fighters it has seen.
+    pub sora_damages: Vec<(i32, u8)>,
+    pub mission_damage_seen: HashMap<u32, u32>,
     pub enemy_outgoing_hits: u64,
     pub lock_queued: bool,
     pub cycle_queued: bool,
@@ -15924,6 +15928,8 @@ pub fn run(
         journal_tour,
         hero_hit_tick: None,
         enemy_incoming_hits: 0,
+        sora_damages: Vec::new(),
+        mission_damage_seen: HashMap::new(),
         enemy_outgoing_hits: 0,
         lock_queued: false,
         cycle_queued: false,

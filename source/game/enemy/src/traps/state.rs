@@ -42,6 +42,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 221) => can_decide_command,
         (1, 227) => jump_direct,
         (1, 292) => search_by_unit_arg,
+        (1, 309) => is_player,
+        (2, 46) => damage_damage,
+        (2, 72) => damage_is_cure,
         (2, 1) => exec_damage_blow,
         (2, 2) => exec_damage_small,
         (2, 3) => exec_damage_hitback,
@@ -200,6 +203,42 @@ fn search_by_unit_arg(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) ->
             .is_some_and(|a| *a == value)
     });
     finish_search(ctx, m, args[0].value, "unit_arg", value, index, found)
+}
+
+/// A damage record's amount and attack type: Sora's from the host, an
+/// object's from its last recorded hit.
+fn damage_record(ctx: &mut Ctx<'_>, handle: u32) -> Result<(i32, u8), Fault> {
+    if handle == crate::world::PLAYER_DAMAGE_RECORD {
+        return Ok(ctx.world.player_damage);
+    }
+    let id = handle
+        .checked_sub(crate::damage::DAMAGE_RECORD_OFFSET)
+        .and_then(crate::world::object_from_handle)
+        .ok_or(Fault::Memory(handle))?;
+    let sys = &ctx.object(id)?.sys;
+    Ok((sys.damage_amount, sys.damage_attack_type))
+}
+
+/// 2:46 FUN_1404320d0: the damage record's amount (+0x28).
+fn damage_damage(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (amount, _) = damage_record(ctx, args[0].value)?;
+    args[0] = Slot::int(amount);
+    Ok(())
+}
+
+/// 2:72 FUN_140432130: the record's attack (+0x20) is a cure, attack type 5
+/// or 6 (its +4).
+fn damage_is_cure(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (_, kind) = damage_record(ctx, args[0].value)?;
+    args[0] = Slot::int(i32::from(matches!(kind, 5 | 6)));
+    Ok(())
+}
+
+/// 1:309 FUN_14042b260: the engine object is the player (+0x6c8 bit 7).
+fn is_player(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let player = ctx.sys_of(args[0].value) == Ok(crate::world::PLAYER_OBJECT);
+    args[0] = Slot::int(i32::from(player));
+    Ok(())
 }
 
 /// 1:222 FUN_14042bb10 -> FUN_1403b5770: the first word of the object entry.

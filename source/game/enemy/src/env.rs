@@ -310,10 +310,6 @@ pub trait Env {
     fn action_param(&self, _object: u32, _id: i32) -> Option<[u32; 32]> {
         None
     }
-    /// How full mission gauge `index` is, 0 to 1 (FUN_1403fb690).
-    fn mission_gauge_ratio(&self, _index: i32) -> f32 {
-        0.0
-    }
     /// The light cycles' speed parameter (DAT_142af7bc8 + 4).
     fn lightcycle_speed(&self) -> f32 {
         0.0

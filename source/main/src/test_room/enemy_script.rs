@@ -732,6 +732,51 @@ impl ScriptBrain {
     }
 
     /// A signal reaches the mission's trigger (FUN_1403aabe0 -> FUN_1403f4980).
+    /// A hit taken, for a mission's OBJ_DAMAGE (trigger 6): the struck
+    /// object's AI object and its damage record. [I] The executable's hand-off
+    /// was not traced; the hits reach the mission once per tick, after its
+    /// signals.
+    pub fn mission_damage(
+        &mut self,
+        room: &RoomWorld,
+        player: Vec3,
+        rng: &mut ScriptRandom,
+        (struck, record): (u32, u32),
+        player_damage: Option<(i32, u8)>,
+    ) {
+        self.world.rng.0 = rng.0;
+        if let Some(d) = player_damage {
+            self.world.player_damage = d;
+        }
+        let env = BrainEnv {
+            room: Some(room),
+            clips: ClipView {
+                base: &self.clips,
+                captured: &self.captured,
+            },
+            player,
+            player_yaw: self.player_yaw,
+            facts: self.facts,
+            commands: &self.commands,
+            fx: &self.fx,
+        };
+        let ai = self.world.static_cell(0xfffe, 6, 0);
+        self.world.static_write(ai + 4, struck);
+        let args = [
+            enemy::script::Slot::address(ai),
+            enemy::script::Slot::address(record),
+        ];
+        self.object
+            .fire(&mut self.world, &env, enemy::object::DAMAGE, &args);
+        rng.0 = self.world.rng.0;
+        self.record_faults();
+    }
+
+    /// This object's id and how many hits its damage record has taken.
+    pub fn damage_count(&self) -> (u32, u32) {
+        (self.object.id, self.object.sys.damage_count)
+    }
+
     pub fn mission_signal(
         &mut self,
         room: &RoomWorld,

@@ -122,6 +122,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         log,
         hero_hit_tick,
         enemy_incoming_hits,
+        sora_damages,
         enemy_outgoing_hits,
         world,
         wall,
@@ -1033,6 +1034,9 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 combat::apply_damage(vitals.hp, 0, vitals.target.max_hp, damage, veto && counted);
             if vitals.hp < hp_before {
                 *enemy_incoming_hits += 1;
+            }
+            if counted && sora_damages.len() < 32 {
+                sora_damages.push((damage, attack.attack_type));
             }
             let direction = ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
             let hit = player::Hit {

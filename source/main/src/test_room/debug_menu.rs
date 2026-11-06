@@ -230,6 +230,8 @@ enum Page {
     Preview(PreviewTab),
     /// One world's rooms.
     Rooms(u8),
+    /// The sandbox's boss fights (`crate::sandbox::BOSSES`).
+    Bosses,
 }
 
 impl Default for Page {
@@ -250,6 +252,7 @@ impl Page {
                 | Self::Preview(PreviewTab::Motions | PreviewTab::Actions)
                 | Self::Home(HomeTab::Warp)
                 | Self::Rooms(_)
+                | Self::Bosses
         )
     }
 
@@ -309,7 +312,7 @@ impl Page {
             }
             Self::Roster(_) | Self::Actors => Some(Self::Home(HomeTab::Enemies)),
             Self::Preview(_) => Some(Self::Actors),
-            Self::Rooms(_) => Some(Self::Home(HomeTab::Warp)),
+            Self::Rooms(_) | Self::Bosses => Some(Self::Home(HomeTab::Warp)),
         }
     }
 
@@ -325,6 +328,7 @@ impl Page {
             Self::Actors => "Summoned Enemies".into(),
             Self::Preview(_) => "Enemy Preview".into(),
             Self::Rooms(world) => area::world_name(world).into(),
+            Self::Bosses => "Boss Fights".into(),
         }
     }
 
@@ -338,6 +342,7 @@ impl Page {
             Self::Roster(_) => "Enemies / Summon".into(),
             Self::Actors => "Enemies / Summoned".into(),
             Self::Rooms(world) => format!("Warp / {}", area::world_name(world)),
+            Self::Bosses => "Warp / Boss Fights".into(),
         }
     }
 
@@ -363,7 +368,7 @@ impl Page {
                 "Enter/A use   Left/Right change   Tab, LB/RB tabs   F3 hide"
             }
             Self::Preview(_) => "Enter/A use   Tab, LB/RB tabs   Esc/B back   F3 hide",
-            Self::Rooms(_) => "Enter/A warp   type to search   Esc/B back",
+            Self::Rooms(_) | Self::Bosses => "Enter/A warp   type to search   Esc/B back",
         }
     }
 }
@@ -424,6 +429,8 @@ enum Action {
     RemoveActor,
     ClearActors,
     Warp(u8, u8),
+    /// A fight of `crate::sandbox::bosses()`, by index.
+    BossWarp(usize),
     /// The current room becomes its world's launcher start.
     SaveStart,
 }
@@ -465,6 +472,7 @@ impl Action {
                 Page::Actors => "The enemies summoned so far. Pick one to preview it.",
                 Page::Preview(_) => "Play, step and inspect the selected enemy's motions.",
                 Page::Rooms(_) => "Show this world's installed rooms.",
+                Page::Bosses => "Fight a boss in its own area, placed by its battle program.",
                 Page::Home(_) => "",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
@@ -508,6 +516,7 @@ impl Action {
             Self::RemoveActor => "Remove this enemy from the room.",
             Self::ClearActors => "Remove every summoned enemy.",
             Self::Warp(..) => "Warp to this room.",
+            Self::BossWarp(_) => "Warp to this fight. Its mission starts with the area.",
             Self::SaveStart => "The launcher starts this world in this room next time.",
         }
     }
@@ -1359,6 +1368,7 @@ fn rows(
                         saved.is_some(),
                     )
                 },
+                row("Boss fights", Action::Page(Page::Bosses), !busy),
                 section("Worlds"),
             ];
             list.extend(
@@ -1699,6 +1709,22 @@ fn rows(
                     row("Choose another enemy", Action::Page(Page::Actors), true),
                 ],
             }
+        }
+        Page::Bosses => {
+            let busy = area.is_none_or(|a| a.transition.is_some() || a.pending.is_some());
+            let mut list = Vec::new();
+            let mut index = 0;
+            for (group, fights) in crate::sandbox::BOSSES {
+                list.push(section(group));
+                for b in fights {
+                    list.push(Row {
+                        value: text(&format!("{}{:02}", b.world, b.area)),
+                        ..row(b.name, Action::BossWarp(index), !busy)
+                    });
+                    index += 1;
+                }
+            }
+            list
         }
         Page::Rooms(world) => {
             let Some(area) = area else {
@@ -2091,17 +2117,33 @@ fn act(
             menu.open = false;
             None
         }
+        Action::BossWarp(index) => {
+            let area = area?;
+            if area.transition.is_some() || area.pending.is_some() {
+                return None;
+            }
+            let b = crate::sandbox::bosses().nth(index)?;
+            let world = ::area::progress::world_index(b.world)?;
+            warp_with(area, (world, b.area, 0), b.programs);
+            menu.open = false;
+            None
+        }
     }
 }
 
 /// Starts the fade to `target`, a room with its entrance.
 pub fn warp_to(area: &mut AreaRes, target: (u8, u8, u8)) {
+    warp_with(area, target, [-1; 3]);
+}
+
+/// `warp_to` with a jump by program id's programs (-1 keeps the area's).
+pub fn warp_with(area: &mut AreaRes, target: (u8, u8, u8), programs: [i16; 3]) {
     area.transition = Some(Transition {
         stage: Stage::Closing,
         iris: None,
         fade: Fade::default(),
         target,
-        job: start_area_job(&area.source, target),
+        job: start_area_job_with(&area.source, target, programs),
     });
 }
 

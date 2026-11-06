@@ -26,7 +26,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 269) => lightcycle_movement,
         (1, 305) => camera_eye,
         (1, 306) => camera_at,
-        (4, 12) => mission_gauge_ratio,
         _ => return None,
     })
 }
@@ -121,17 +120,6 @@ fn apply_bone_matrix(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
         ctx.write_f32(m, cell + 4 * k as u32, *lane);
     }
     args[0] = Slot::address(cell);
-    Ok(())
-}
-
-/// 4:12 FUN_140433770 -> FUN_1403fb690: the mission gauge's fill (0 to 1).
-fn mission_gauge_ratio(
-    ctx: &mut Ctx<'_>,
-    _: &mut Memory<'_>,
-    args: &mut Args,
-) -> Result<(), Fault> {
-    let index = args[0].as_int();
-    args[0] = Slot::float(ctx.env.mission_gauge_ratio(index));
     Ok(())
 }
 

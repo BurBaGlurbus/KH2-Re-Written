@@ -326,3 +326,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T380](T380-guard-explosion-finishing-leap.md) | Sora's guard arm, Explosion and Finishing Leap | PASS in the test room: timed constraint activations, origin attack shapes, the leap's climb. |
 | [T381](T381-sandbox-title-continue.md) | The 1.0 sandbox: title, Continue, every world, no story flags | PASS: launcher to title to map to field; spawns from the story tables. |
 | [T382](T382-spawn-arguments-final-xemnas.md) | Spawn arguments reach the objects; the final Xemnas fights | PASS for the fixes; the whole fight is not verified. |
+| [T383](T383-boss-fights-page-mission-gauges.md) | Boss fights page; mission gauges, OBJ_DAMAGE and signals to every fighter | PARTIAL: Sephiroth, Luxord, Saix paths work; not every fight run to its end. |

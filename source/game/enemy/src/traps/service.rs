@@ -137,8 +137,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (6, 70) => play_se_loop,
         (6, 71) => fadeout_se,
         (1, 277) => reraise,
-        (4, 8) => mission_set_gauge,
-        (4, 10) => mission_set_gauge_ratio,
         (4, 14) => mission_activate2d,
         (4, 17) => mission_set_timer_param,
         (4, 18) => mission_set_count_param,
@@ -186,7 +184,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 33) => message_close,
         (4, 4) => mission_information,
         (4, 6) => mission_increment_count,
-        (4, 9) => mission_add_gauge,
         (4, 48) => mission_set_count_figure,
         (4, 29) => mission_get_count,
         (4, 40) => mission_get_timer_second,
@@ -274,7 +271,6 @@ forward_traps! {
     message_close = "message_close", None, None, None;
     mission_information = "mission_information", None, None, None;
     mission_increment_count = "mission_increment_count", None, None, None;
-    mission_add_gauge = "mission_add_gauge", None, None, None;
     mission_set_count_figure = "mission_set_count_figure_num", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
@@ -328,8 +324,6 @@ forward_traps! {
     // 1:277 FUN_14042e1e0 -> FUN_1403aa8d0: the object (Sora, by Tinker
     // Bell) stands up again with its sheet's HP; the host revives it.
     reraise = "obj_reraise", Some(0), None, None;
-    mission_set_gauge = "mission_set_gauge", None, None, None;
-    mission_set_gauge_ratio = "mission_set_gauge_ratio", None, None, None;
     mission_activate2d = "mission_activate2d", None, None, None;
     mission_set_timer_param = "mission_set_timer_param", None, None, None;
     mission_set_count_param = "mission_set_count_param", None, None, None;

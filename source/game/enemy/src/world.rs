@@ -286,6 +286,70 @@ pub struct Teamwork {
     pub medals: Medals,
     /// Signals waiting on an object's HP (the list at DAT_142a112b8).
     pub reserved: Vec<ReservedSignal>,
+    /// The mission's gauges (mission +0x250 + 0x48 n) and the signals their
+    /// ends raised, for the host to post.
+    pub gauges: Vec<Gauge>,
+    pub gauge_signals: Vec<(i32, i32)>,
+}
+
+/// A mission gauge: a record of kind 6 (FUN_1403fc230) gives its first value,
+/// its maximum and its warning level.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Gauge {
+    pub index: u8,
+    pub value: f32,
+    pub max: i32,
+    pub warning: i32,
+}
+
+/// Signals a gauge raises (FUN_1403fa310): 0x88 when it runs out, 0x89
+/// when it fills.
+pub const GAUGE_EMPTY: i32 = 0x88;
+pub const GAUGE_FULL: i32 = 0x89;
+
+impl Teamwork {
+    /// FUN_1403fbcb0 -> FUN_1403fa310: gauge `index` takes `value`, held
+    /// within 0 and its maximum; running out raises 0x88 and filling 0x89,
+    /// with the gauge's number. [I] The signal flag (+0x18 bit 2) and the
+    /// number (+0x1c) are taken as set for every gauge a record makes.
+    pub fn set_gauge(&mut self, index: i32, value: f32) {
+        let Some(g) = self.gauges.iter_mut().find(|g| i32::from(g.index) == index) else {
+            return;
+        };
+        let max = g.max as f32;
+        let before = g.value;
+        let value = if value > 0. {
+            if value >= max {
+                if before < max {
+                    self.gauge_signals.push((GAUGE_FULL, index));
+                }
+                max
+            } else {
+                value
+            }
+        } else {
+            if before > 0. {
+                self.gauge_signals.push((GAUGE_EMPTY, index));
+            }
+            0.
+        };
+        g.value = value;
+    }
+
+    /// FUN_1403fb690: how full the gauge is, 0 when there is none.
+    pub fn gauge_ratio(&self, index: i32) -> f32 {
+        self.gauges
+            .iter()
+            .find(|g| i32::from(g.index) == index && g.max != 0)
+            .map_or(0., |g| g.value / g.max as f32)
+    }
+
+    pub fn gauge(&self, index: i32) -> Option<Gauge> {
+        self.gauges
+            .iter()
+            .copied()
+            .find(|g| i32::from(g.index) == index)
+    }
 }
 
 /// A signal `signal_reserve_min_hp` holds back (FUN_1403ab150) until its object's
@@ -501,6 +565,9 @@ pub struct World {
     pub player_notify: crate::friend::PlayerNotify,
     /// Every trap called, newest last, when `trace` is on (development aid).
     pub trace: Option<Vec<(u16, u16)>>,
+    /// Sora's last damage record as the host gives it: amount and the
+    /// attack's type (`PLAYER_DAMAGE_RECORD`).
+    pub player_damage: (i32, u8),
     /// The object searches scripts made, when `trace` is on.
     pub searches: Vec<SearchRecord>,
     /// The act names scripts started or queued, when tracing.
@@ -646,6 +713,7 @@ impl Default for World {
             player_attackers: Vec::new(),
             player_notify: crate::friend::PlayerNotify::default(),
             trace: None,
+            player_damage: (0, 0),
             searches: Vec::new(),
             act_log: None,
             events: Vec::new(),
@@ -1194,6 +1262,8 @@ const TEAMWORK_SPAN: u32 = 0x0010_0000;
 
 /// Sora's handle (the player is not one of the script-driven objects).
 pub const PLAYER_HANDLE: u32 = script::EXTERN_SEGMENT + 0x00f0_0000;
+/// Sora's damage record, as a mission's OBJ_DAMAGE receives it.
+pub const PLAYER_DAMAGE_RECORD: u32 = PLAYER_HANDLE + crate::damage::DAMAGE_RECORD_OFFSET;
 /// Effect handles scripts keep, and copies of target records.
 pub const EFFECT_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0200_0000;
 pub const ATTACK_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0700_0000;

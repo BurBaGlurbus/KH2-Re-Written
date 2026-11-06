@@ -10,6 +10,10 @@ type Args = [Slot; 16];
 pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
     Some(match (table, index) {
         (1, 41) => signal_call,
+        (4, 8) => set_gauge,
+        (4, 9) => add_gauge,
+        (4, 10) => set_gauge_ratio,
+        (4, 12) => gauge_ratio,
         (1, 142) => signal_reserve_min_hp,
         (1, 332) => is_battle_npc,
         (4, 3) => complete,
@@ -185,5 +189,85 @@ mod tests {
                 argument: 1036
             }]
         ));
+    }
+}
+
+/// The mission's gauges are kept in the store every script shares.
+fn with_gauges<T>(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut crate::world::Teamwork) -> T,
+) -> Option<T> {
+    ctx.world.teamwork.lock().ok().map(|mut t| f(&mut t))
+}
+
+/// 4:8 FUN_140433740 -> FUN_1403fa310: gauge `args[1]` takes the value.
+fn set_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (value, index) = (args[0].as_float(), args[1].as_int());
+    with_gauges(ctx, |t| t.set_gauge(index, value));
+    Ok(())
+}
+
+/// 4:9 FUN_140433750 -> FUN_1403fbcb0: gauge `args[1]` moves by the value.
+/// [I] Below a frame time threshold the executable scales the change for
+/// PO01_MS501, TT12_WORK_BOX, HB32_FM_VEX, TR04_MS104/TR07_MS203 and
+/// EH15_MS104; not carried over.
+fn add_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (delta, index) = (args[0].as_float(), args[1].as_int());
+    with_gauges(ctx, |t| {
+        if let Some(g) = t.gauge(index) {
+            t.set_gauge(index, g.value + delta);
+        }
+    });
+    Ok(())
+}
+
+/// 4:10 FUN_140433760: gauge `args[1]` takes its maximum times the ratio.
+fn set_gauge_ratio(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (ratio, index) = (args[0].as_float(), args[1].as_int());
+    with_gauges(ctx, |t| {
+        if let Some(g) = t.gauge(index) {
+            t.set_gauge(index, g.max as f32 * ratio);
+        }
+    });
+    Ok(())
+}
+
+/// 4:12 FUN_140433770 -> FUN_1403fb690: how full gauge `args[0]` is.
+fn gauge_ratio(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    let ratio = with_gauges(ctx, |t| t.gauge_ratio(index)).unwrap_or(0.);
+    args[0] = Slot::float(ratio);
+    Ok(())
+}
+
+#[cfg(test)]
+mod gauge_tests {
+    use crate::world::{GAUGE_EMPTY, GAUGE_FULL, Gauge, Teamwork};
+
+    #[test]
+    fn a_gauge_holds_within_its_range_and_signals_its_ends() {
+        let mut t = Teamwork {
+            gauges: vec![Gauge {
+                index: 1,
+                value: 100.,
+                max: 100,
+                warning: 20,
+            }],
+            ..Default::default()
+        };
+        t.set_gauge(1, 40.);
+        assert_eq!(t.gauge_ratio(1), 0.4);
+        assert!(t.gauge_signals.is_empty());
+        t.set_gauge(1, -5.);
+        assert_eq!(t.gauge(1).unwrap().value, 0.);
+        assert_eq!(t.gauge_signals, vec![(GAUGE_EMPTY, 1)]);
+        // Empty again: no second signal.
+        t.set_gauge(1, 0.);
+        t.set_gauge(1, 150.);
+        assert_eq!(t.gauge(1).unwrap().value, 100.);
+        assert_eq!(t.gauge_signals, vec![(GAUGE_EMPTY, 1), (GAUGE_FULL, 1)]);
+        // No such gauge: nothing.
+        t.set_gauge(0, 10.);
+        assert_eq!(t.gauge_ratio(0), 0.);
     }
 }

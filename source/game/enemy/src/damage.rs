@@ -334,7 +334,9 @@ impl Object {
             ..combat::TargetState::full(self.sys.stats.max_hp)
         };
         let mut d = combat::damage_with(hit.attacker, hit.attack, &self.sys.stats, &state);
+        self.sys.damage_count = self.sys.damage_count.wrapping_add(1);
         if matches!(hit.attack.attack_type, 5 | 6) {
+            self.sys.damage_amount = d;
             self.change_hp(world, env, d, pool);
             return d;
         }
@@ -345,6 +347,7 @@ impl Object {
         if d > 1 && self.sys.active_patterns() & 1 << 15 != 0 && normal && !hit.by_leader {
             d = 1;
         }
+        self.sys.damage_amount = d;
         self.change_hp(world, env, -d, pool);
         d
     }

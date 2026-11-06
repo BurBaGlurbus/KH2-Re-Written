@@ -1,11 +1,13 @@
 //! One launcher for the rewrite's programs. Started without arguments (a
-//! double-click) it opens the launcher window: choose the game folder, then
-//! a test. `kh2fm title|room|talk|play|tt|eh [arguments]` runs one directly
-//! with the program's own arguments (none = its launch file; `play` is the
-//! room with both the Shadow and Axel, `tt` Twilight Town, `eh` The World
-//! That Never Was). The model and image viewers run inside it too:
-//! `model_inspector` / `image_inspector` with install, manifest, selection
-//! and log paths (and their own options).
+//! double-click) it is the game: after the first-launch guide and the folder
+//! check it starts the title, whose Continue opens the world map
+//! (`crate::sandbox`). `kh2fm --tests` opens the developer test list.
+//! `kh2fm title|room|talk|play|tt|eh [arguments]` runs one directly with the
+//! program's own arguments (none = its launch file; `play` is the room with
+//! both the Shadow and Axel, `tt` Twilight Town, `eh` The World That Never
+//! Was); `--sandbox` runs it as the game does. The model and image viewers
+//! run inside it too: `model_inspector` / `image_inspector` with install,
+//! manifest, selection and log paths (and their own options).
 //!
 //! A Windows-subsystem program, so no console window opens behind the
 //! launcher; output still reaches a pipe or redirect (the launcher reads

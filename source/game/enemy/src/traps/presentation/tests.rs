@@ -80,9 +80,6 @@ impl Env for Host {
         m[12] = 10.0 * bone as f32;
         Some(m)
     }
-    fn mission_gauge_ratio(&self, index: i32) -> f32 {
-        index as f32 / 4.0
-    }
 }
 
 fn run_with(
@@ -121,14 +118,6 @@ fn the_host_answers_the_camera_the_bones_and_the_gauge() {
         f32::from_bits(world.static_read(none.value + 12).unwrap()),
         1.0
     );
-    let ratio = run_with(
-        &Host,
-        &mut world,
-        &mut f,
-        mission_gauge_ratio,
-        &[Slot::int(3)],
-    );
-    assert_eq!(ratio.as_float(), 0.75);
     let base = f.inst.work_base() + 64;
     {
         let mut memory = Memory::new(&mut f.inst, &mut f.th);
