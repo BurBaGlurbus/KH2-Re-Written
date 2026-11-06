@@ -78,6 +78,9 @@ struct Event {
     /// `--resume`: Sora's place for a room that comes back in place after an
     /// event with no jump (`--story-resume` there).
     resume: Option<PathBuf>,
+    /// `--then-map <field config>`: the world map starts after the event
+    /// (a jump of kind 4), on the hand-off save.
+    then_map: Option<[PathBuf; 3]>,
     captures: Vec<f32>,
     captures_taken: usize,
     capture_pending: bool,
@@ -1045,6 +1048,19 @@ fn finish(
             }
             crate::save_files::start_next(args);
         }
+        if !window_closed && let Some([root, manifest, config]) = &event.then_map {
+            crate::save_files::start_next(vec![
+                "wm".into(),
+                root.to_string_lossy().into_owned(),
+                manifest.to_string_lossy().into_owned(),
+                "--field".into(),
+                config.to_string_lossy().into_owned(),
+                "--load-image".into(),
+                crate::save_files::handoff_path()
+                    .to_string_lossy()
+                    .into_owned(),
+            ]);
+        }
         exit.write(AppExit::Success);
     }
 }
@@ -1064,6 +1080,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
     let mut then_room = None;
     let mut party_notice = None;
     let mut resume = None;
+    let mut then_map = None;
     let mut bg_mask = u64::MAX;
     let mut autoplay = None;
     let mut pause_at = None;
@@ -1083,6 +1100,10 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
                 party_notice = options.next().cloned();
             }
             Some("--resume") => resume = options.next().cloned(),
+            Some("--then-map") => {
+                let config = options.next().cloned().ok_or("field config absent")?;
+                then_map = Some([args[0].clone(), args[1].clone(), config]);
+            }
             Some("--pause-at") => {
                 pause_at = Some(
                     options
@@ -1211,6 +1232,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
         autoplay,
         then_room,
         resume,
+        then_map,
         party_notice,
         captures,
         captures_taken: 0,

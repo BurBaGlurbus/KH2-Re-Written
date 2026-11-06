@@ -50,7 +50,10 @@ fn event_name(name: u32) -> String {
 /// with none (it comes back in place; one that took the field over raises
 /// 0x4c, FUN_1403ac000).
 fn playable(jump: &Option<SignalJump>) -> bool {
-    matches!(jump, Some(SignalJump::Field { .. }) | None)
+    matches!(
+        jump,
+        Some(SignalJump::Field { .. } | SignalJump::WorldMap(_)) | None
+    )
 }
 
 /// `evtp` flags bit 0 (FUN_1403ac750 case 0): the event takes the field
@@ -274,7 +277,36 @@ fn run_entry(
             a.current.programs,
             notice,
             Some(resume),
+            false,
         );
+        return true;
+    }
+    // Kind 4: the world map beside its world (FUN_140154e20), after the
+    // event when there is one.
+    if let Some(SignalJump::WorldMap(map)) = jump {
+        match name {
+            Some(name) => {
+                let code = ::area::progress::WORLDS
+                    .get(here.0 as usize)
+                    .copied()
+                    .unwrap_or("zz");
+                start_event(
+                    game,
+                    camp,
+                    a,
+                    &format!("{code}:{}:{name}", here.1),
+                    (map, 0, 0),
+                    [-1; 3],
+                    notice,
+                    None,
+                    true,
+                );
+            }
+            None => {
+                game.party_notice = notice;
+                game_save::jump_to_world_map(game, camp, Some(&*a));
+            }
+        }
         return true;
     }
     let Some(SignalJump::Field {
@@ -301,6 +333,7 @@ fn run_entry(
                 programs,
                 notice,
                 None,
+                false,
             );
         }
         // No event: the jump as a gate's (FUN_1403a46e0 → FUN_140152990).
@@ -389,8 +422,17 @@ fn start_event(
     programs: [i16; 3],
     notice: Option<([u8; 4], i16)>,
     resume: Option<String>,
+    then_map: bool,
 ) {
     let mut image = game_save::capture(game, c, Some(a));
+    // A world-map jump: the save holds the map's entrance beside `world`
+    // (FUN_140154e20) and the event program starts the map after it.
+    let (world, number, entrance) = if then_map {
+        let t = ::area::world_state::world_map_entry(world);
+        (t.world, t.area, t.entrance)
+    } else {
+        (world, number, entrance)
+    };
     image.set_u8(field::WORLD, world);
     image.set_u8(field::AREA, number);
     image.set_u8(field::ENTRANCE, entrance);
@@ -402,15 +444,19 @@ fn start_event(
         eprintln!("Save dump rejected: {e}");
     }
     let args = game.save.args.clone();
-    let config = ::area::progress::WORLDS
-        .get(world as usize)
-        .zip(args.get(2))
-        .and_then(|(code, arena)| {
-            let programs = (programs != [-1; 3]).then_some(programs);
-            crate::launcher::landing_room_config(arena, code, number, entrance, programs, &[])
-                .map_err(|e| eprintln!("The next field could not start: {e}"))
-                .ok()
-        });
+    let config = if then_map {
+        args.get(2).cloned()
+    } else {
+        ::area::progress::WORLDS
+            .get(world as usize)
+            .zip(args.get(2))
+            .and_then(|(code, arena)| {
+                let programs = (programs != [-1; 3]).then_some(programs);
+                crate::launcher::landing_room_config(arena, code, number, entrance, programs, &[])
+                    .map_err(|e| eprintln!("The next field could not start: {e}"))
+                    .ok()
+            })
+    };
     // An unattended run stops at the hand-over: its captures are the room's.
     let started = (game.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
@@ -422,7 +468,12 @@ fn start_event(
                     manifest.to_string_lossy().into_owned(),
                     "--event".into(),
                     event.to_owned(),
-                    "--then-room".into(),
+                    if then_map {
+                        "--then-map"
+                    } else {
+                        "--then-room"
+                    }
+                    .into(),
                     config.to_string_lossy().into_owned(),
                 ]
                 .into_iter()
@@ -447,7 +498,7 @@ fn start_event(
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,
         "world":world,"area":number,"entrance":entrance,"programs":programs,"started":started,
-        "resume":resume}),
+        "resume":resume,"then_map":then_map}),
     );
 }
 

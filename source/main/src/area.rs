@@ -1061,11 +1061,36 @@ impl AreaSource {
     }
 
     pub fn signal_jump(&self, events: &[EventEntry], signal: i32) -> Option<SignalJump> {
-        self.redirect(signal_jump(events, &self.program_areas, signal))
+        self.redirect(self.world_map_place(signal_jump(events, &self.program_areas, signal)))
+    }
+
+    /// FUN_1403a46e0's kind 4: with 0x8cd clear and 0x3834 or 0x1c1c set,
+    /// program 0x40 of world 0x12 in place of the world map, unless 0x1071
+    /// is set, 0x1072 clear and one of 0x140f, 0x1822, 0x200b set, which
+    /// picks world 4 with area and entrance 0xff. [U] That target's meaning
+    /// isn't traced, so the world map stays for it.
+    fn world_map_place(&self, jump: Option<SignalJump>) -> Option<SignalJump> {
+        let Some(SignalJump::WorldMap(_)) = jump else {
+            return jump;
+        };
+        let p = &self.progress;
+        let hollow = p.test(0x1071)
+            && !p.test(0x1072)
+            && (p.test(0x140f) || p.test(0x1822) || p.test(0x200b));
+        if hollow || p.test(0x8cd) || !(p.test(0x3834) || p.test(0x1c1c)) {
+            return jump;
+        }
+        let t = world_state::resolve_program(&self.program_areas, 0x12, 0x40)?;
+        Some(SignalJump::Field {
+            world: t.world,
+            area: t.area,
+            entrance: t.entrance,
+            programs: [0x40; 3],
+        })
     }
 
     pub fn entry_jump(&self, entry: &EventEntry) -> Option<SignalJump> {
-        self.redirect(entry_jump(entry, &self.program_areas))
+        self.redirect(self.world_map_place(entry_jump(entry, &self.program_areas)))
     }
 
     /// FUN_1403a46e0: once flags 0x86e to 0x871 are all set and 0x872 isn't,
