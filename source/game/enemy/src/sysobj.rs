@@ -550,6 +550,9 @@ pub struct Sysobj {
     pub hitback: [f32; 4],
     /// +0x9d8: the object that rides this one (0 = none).
     pub rider: u32,
+    /// The objentry's type byte (+4), which FUN_1403b5dc0 reads for any
+    /// object but the leader.
+    pub objentry_type: u8,
     /// +0xac0 == 1 with the entry's pirate bit: a pirate shade
     /// (`obj_is_pirate_shade`, FUN_1403baa90).
     pub pirate_entry: bool,
@@ -895,6 +898,7 @@ impl Sysobj {
             presents: 0,
             hitback: [0.; 4],
             rider: 0,
+            objentry_type: 0,
             pirate_entry: false,
             shade_state: 0,
             stop_requests: Vec::new(),
@@ -1132,6 +1136,7 @@ impl Sysobj {
     /// ZAKO and 0x15 L_ZAKO the ordinary-enemy bit 11. [U] The f32 2000.0
     /// the boss constructor stores at +0x8e0 has no reader found.
     pub fn set_class(&mut self, objentry_type: u8) {
+        self.objentry_type = objentry_type;
         match objentry_type {
             3 | 0xc => {
                 self.class_flags = self.class_flags & !class_flag::ZAKO | class_flag::BOSS;
@@ -1197,13 +1202,16 @@ impl Sysobj {
     }
 
     /// FUN_1403bab20: a grounded object that may not step off an edge: range
-    /// 0x1d (`+0x18c` bit 23), or a battle object still knocked back
-    /// (`+0xd30` > 0). [U] Riding another object (+0x9d8) and the mode
-    /// FUN_1403b5dc0 calls 0xf are not modelled.
+    /// 0x1d (`+0x18c` bit 23), a battle object still knocked back
+    /// (`+0xd30` > 0), or one whose type FUN_1403b5dc0 reads as 0xf (the
+    /// objentry type byte, for anything but the leader). [U] The branch for
+    /// an object carrying a rider (+0x9d8) needs the rider's flags, and no
+    /// object here rides another.
     fn refuses_edges(&self) -> bool {
         self.motion.flags.word & 0x80_0000 != 0
             || self.class_flags & class_flag::BATTLE != 0
                 && self.knock.is_some_and(|k| k.speed > 0.)
+            || self.class_flags & class_flag::LEADER == 0 && self.objentry_type == 0xf
     }
 
     /// Applies a requested displacement through the collision world.
@@ -1211,18 +1219,21 @@ impl Sysobj {
         let from = self.position;
         let mut wished = wished;
         // FUN_1403b9090's grounded step: an object that refuses edges probes
-        // its move lengthened by 0.2 x its body radius (DAT_14074b060) with a
-        // body solve (FUN_1403ba750); no floor there, and it stays where it is
-        // and a battle object's knock-back (+0xd24..+0xd30) ends. [I] The
-        // probe is the horizontal move, not its projection on the floor.
+        // its move, turned into the floor plane keeping its length (the body
+        // solve projects a grounded move the same way), lengthened by 0.2 x
+        // its body radius (DAT_14074b060), with a body solve (FUN_1403ba750);
+        // no floor there, and it stays where it is and a battle object's
+        // knock-back (+0xd24..+0xd30) ends. The probe adds the ride's
+        // displacement (FUN_14040a0a0), none here.
         if let Some(body) = self.map_body.as_ref()
             && !self.air_query()
             && self.refuses_edges()
         {
-            let len = hlen(wished);
+            let len =
+                (wished[0] * wished[0] + wished[1] * wished[1] + wished[2] * wished[2]).sqrt();
             if len > 0. {
                 let k = (EDGE_PROBE * body.radius + len) / len;
-                let probe = [wished[0] * k, 0., wished[2] * k];
+                let probe = wished.map(|v| v * k);
                 if env
                     .collide(body, from, probe, false, self.floor_normal)
                     .is_some_and(|m| m.no_floor)

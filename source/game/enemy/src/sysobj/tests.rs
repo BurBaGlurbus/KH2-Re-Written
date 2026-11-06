@@ -522,6 +522,26 @@ fn an_edge_refusing_object_does_not_step_where_the_probe_finds_no_floor() {
     assert!(close(free.position[0], 95.) && !free.is_jump());
 }
 
+#[test]
+fn an_objentry_type_0xf_refuses_edges_unless_it_leads() {
+    // FUN_1403bab20 -> FUN_1403b5dc0: the objentry type byte 0xf.
+    let walk = |leader: bool| {
+        let mut s = Sysobj::bare();
+        s.map_body = Some(BODY);
+        s.set_class(0xf);
+        if leader {
+            s.class_flags |= class_flag::LEADER;
+        }
+        s.position = [90., 0., 0.];
+        s.move_direction = [1., 0., 0.];
+        s.move_speed = 5.;
+        s.end_tick(&BodyFloor);
+        s
+    };
+    assert!(close(walk(false).position[0], 90.));
+    assert!(close(walk(true).position[0], 95.));
+}
+
 struct TakeoffAtZero(crate::motion::MotionEvents);
 
 impl Clips for TakeoffAtZero {
