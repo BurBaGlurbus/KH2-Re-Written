@@ -129,6 +129,9 @@ pub fn prty_offset(offsets: &[u32], index: i32) -> Option<u32> {
 /// FUN_1403e9360 from 03system pref/sstm).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sstm {
+    /// +0x00: the head bump (FUN_1403b89a0): a rising move that keeps less
+    /// than this share of its wanted rise sets obj+0x120 bit 22.
+    pub ceiling_stop: f32,
     /// +0x14 FallMax.
     pub fall_max: f32,
     /// +0x18 BlowBrakeXZ.
@@ -169,6 +172,7 @@ impl Sstm {
                 .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         };
         Some(Sstm {
+            ceiling_stop: f(0x00)?,
             fall_max: f(0x14)?,
             blow_brake_xz: f(0x18)?,
             blow_min_xz: f(0x1c)?,
@@ -295,6 +299,12 @@ impl Arc {
     /// FUN_1403cb680: true once `rise ≤ t + 5`, when the fall motion plays.
     pub fn falling_motion(&self) -> bool {
         self.rise <= self.t + FALL_MOTION_LEAD
+    }
+
+    /// FUN_1403cb680: a head bump (obj+0x120 bit 22) ends the rise while
+    /// `6 < t < rise`.
+    pub fn bumpable(&self) -> bool {
+        JUMP_CUT_AFTER < self.t && self.t < self.rise
     }
 
     /// FUN_1403cb680: a released jump (obj+0x120 bit 18) is cut while
@@ -584,6 +594,7 @@ mod tests {
         let k = Knock::new(d, 200., 0.).unwrap();
         assert_eq!(k.direction, d.map(|c| c * (1. / len)));
         let s = Sstm {
+            ceiling_stop: 0.,
             fall_max: 16.,
             blow_brake_xz: 1.,
             blow_min_xz: 0.,
@@ -607,6 +618,7 @@ mod tests {
     #[test]
     fn blow_brakes_to_its_floor_and_falls() {
         let s = Sstm {
+            ceiling_stop: 0.,
             fall_max: 16.,
             blow_brake_xz: 0.8,
             blow_min_xz: 0.1,

@@ -5626,6 +5626,7 @@ pub fn area_transition(
     fresh.mp = old.mp;
     fresh.drive = old.drive;
     fresh.shoot = old.shoot;
+    fresh.ceiling_stop = old.ceiling_stop;
     game.sora.player = fresh;
     rig.collision = CameraCollision::new(&room);
     rig.camera = FollowCamera::new(
@@ -15754,6 +15755,7 @@ pub fn run(
     });
     let talk_room = loaded.npc.is_some();
     let mut player = Player::new(loaded.spawn.to_array(), loaded.yaw);
+    player.ceiling_stop = loaded.sstm.ceiling_stop;
     let equipment = room_equipment();
     let ability_slots = loaded.abilities.inventory.slots.clone();
     let tour = if ability_tour {

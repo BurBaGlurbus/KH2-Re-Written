@@ -514,6 +514,9 @@ pub struct Sysobj {
     /// The jump's last tick was held by a gravity range, and its vertical
     /// step (FUN_1403b4780's re-seed when the range ends).
     jump_float: (bool, f32),
+    /// The head bump, +0x120 bit 22 (FUN_1403b89a0): the last move rose less
+    /// than SSTM +0x00 of what it wanted.
+    head_bump: bool,
     /// Physics mode 9 (hop), and the hop armed for the next take-off.
     pub(crate) hop: Option<Hop>,
     pub(crate) pending_hop: Option<PendingHop>,
@@ -758,6 +761,7 @@ impl Sysobj {
             weakness: [100; 7],
         };
         let sstm = actor_physics::Sstm {
+            ceiling_stop: 0.,
             fall_max: 20.,
             blow_brake_xz: 0.,
             blow_min_xz: 0.,
@@ -871,6 +875,7 @@ impl Sysobj {
             steer_moving: false,
             jump: None,
             jump_float: (false, 0.),
+            head_bump: false,
             hop: None,
             pending_hop: None,
             blow: None,
@@ -1238,6 +1243,9 @@ impl Sysobj {
         }
         self.wished = wished;
         self.moved = sub(self.position, from);
+        // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
+        // SSTM +0x00 of its rise bumped the head.
+        self.head_bump = wished[1] > 0. && self.moved[1] / wished[1] < self.sstm.ceiling_stop;
     }
 
     /// The floor an air move came down on this tick, if it did. With a map
@@ -1804,6 +1812,21 @@ impl Sysobj {
         if self.mode7 {
             self.update_mode7(arc, velocity, clips, env);
             return;
+        }
+        // FUN_1403cb680: a head bump while still rising (6 < t < rise) plays
+        // the armed fall motion (FUN_1403cb610) and relaunches the mode's jump
+        // slot with height 0, a fall from here.
+        if std::mem::take(&mut self.head_bump) && arc.bumpable() {
+            if self.state_flags & state_flag::GROUND_ARMED != 0 && self.jump_motions.fall >= 0 {
+                self.state_flags &= !state_flag::GROUND_ARMED;
+                self.motion_change(
+                    self.jump_motions.fall as usize,
+                    actor_physics::MOTION_BLEND,
+                    clips,
+                );
+            }
+            arc = actor_physics::Arc::launch(self.position[1], 0.);
+            self.sampler.reset();
         }
         if self.sampler.due(0.) {
             let dt = actor_physics::PHYSICS_STEP;

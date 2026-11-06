@@ -546,6 +546,12 @@ pub struct Player {
     pub pending_jump: Option<(f32, [f32; 2])>,
     /// The variable-height jump flags obj+0x120 bits 16–18.
     pub jump_cut: JumpCut,
+    /// The head bump, obj+0x120 bit 22 (FUN_1403b89a0): the last move rose
+    /// less than `ceiling_stop` of what it wanted.
+    pub head_bump: bool,
+    /// SSTM +0x00 (`actor_physics::Sstm::ceiling_stop`); 0 until the room
+    /// sets it, which only a move pushed downward would pass.
+    pub ceiling_stop: f32,
     pub action: Action,
     /// Ticks since the current action started.
     pub frame: u32,
@@ -745,6 +751,7 @@ impl Player {
         self.air_velocity = fresh.air_velocity;
         self.pending_jump = fresh.pending_jump;
         self.jump_cut = fresh.jump_cut;
+        self.head_bump = fresh.head_bump;
         self.action = fresh.action;
         self.frame = fresh.frame;
         self.blend = fresh.blend;
@@ -764,6 +771,8 @@ impl Player {
             sampler: actor_physics::Sampler::default(),
             pending_jump: None,
             jump_cut: JumpCut::default(),
+            head_bump: false,
+            ceiling_stop: 0.,
             action: Action::Idle,
             frame: 0,
             prior_frame: 0,
@@ -2292,6 +2301,8 @@ impl Player {
         disp[0] += push[0];
         disp[2] += push[2];
         let airborne = self.in_air();
+        // FUN_1403b89a0 clears the head bump before each move.
+        self.head_bump = false;
         if airborne || disp[0] != 0. || disp[2] != 0. {
             let body = Body {
                 radius: p.radius,
@@ -2299,6 +2310,10 @@ impl Player {
                 step: p.step_height,
             };
             let moved = world.collide(self.position, disp, airborne, &body);
+            // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
+            // SSTM +0x00 of its rise bumped the head.
+            self.head_bump = disp[1] > 0.
+                && (moved.position[1] - self.position[1]) / disp[1] < self.ceiling_stop;
             self.position = moved.position;
             // An attack that hops from the ground (FUN_1403d78d0 → the
             // mode's jump slot) enters mode 1 at the arc's start; the mode's
@@ -2903,7 +2918,18 @@ impl Player {
         // of g × 12.5 (mode vt+0x20, FUN_140409b00 → FUN_1403cbc30, then
         // the mode re-entry clears the flags); within 5 ticks of the apex
         // the jump stops being cuttable.
-        if self.jump_cut.released && self.arc.cuttable() {
+        // FUN_1403cb680: a head bump while still rising (6 < t < rise) plays
+        // FALL like a cut and relaunches the mode's jump slot with height 0,
+        // a fall from here, clearing bits 17 and 18.
+        if std::mem::take(&mut self.head_bump) && self.arc.bumpable() {
+            if matches!(self.action, Action::Jump | Action::HighJump) {
+                self.start(Action::Fall, step);
+            }
+            self.launch_arc(0.);
+            self.sampler.reset();
+            self.jump_cut.held = false;
+            self.jump_cut.released = false;
+        } else if self.jump_cut.released && self.arc.cuttable() {
             if matches!(self.action, Action::Jump | Action::HighJump) {
                 self.start(Action::Fall, step);
             }
@@ -4532,6 +4558,7 @@ mod tests {
 
     fn sstm() -> actor_physics::Sstm {
         actor_physics::Sstm {
+            ceiling_stop: 0.,
             fall_max: 16.,
             blow_brake_xz: 0.8,
             blow_min_xz: 0.1,
@@ -4925,6 +4952,54 @@ mod tests {
         assert!(tap < mid && mid < full, "{tap} {mid} {full}");
         let late = jump_peak(Some(40));
         assert!((late - full).abs() < 1e-3, "{late} vs {full}");
+    }
+
+    /// A flat floor at 0 under a ceiling at 60.
+    struct Ceiling;
+    impl World for Ceiling {
+        fn floor(&self, _x: f32, _z: f32, top: f32) -> Option<f32> {
+            (top >= -1e-3).then_some(0.)
+        }
+        fn resolve_walls(&self, p: [f32; 2], _r: f32, _l: f32, _h: f32) -> [f32; 2] {
+            p
+        }
+        fn collide(&self, start: Vec3, d: Vec3, airborne: bool, _b: &Body) -> Collided {
+            let y = if airborne {
+                (start[1] + d[1]).clamp(0., 60.)
+            } else {
+                0.
+            };
+            Collided {
+                position: [start[0] + d[0], y, start[2] + d[2]],
+                on_floor: !airborne || (d[1] <= 0. && y == 0.),
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_bump_ends_the_rise() {
+        // The tick Sora lands again after a jump into the ceiling.
+        let land = |ceiling_stop: f32| {
+            let (p, c) = (params(), clips());
+            let mut player = Player::new([0.; 3], 0.);
+            player.ceiling_stop = ceiling_stop;
+            let press = Input {
+                jump: true,
+                ..Input::default()
+            };
+            player.tick(&press, &p, &c, &Ceiling);
+            (1..200)
+                .find(|_| {
+                    player.tick(&Input::default(), &p, &c, &Ceiling);
+                    player.position[1] == 0. && !player.in_air()
+                })
+                .expect("lands")
+        };
+        // SSTM +0x00 (0.49 installed): the bump relaunches a fall of height 0,
+        // so Sora comes down well before the arc's own apex would have let
+        // him; with 0 he stays under the ceiling until the arc turns.
+        let (bumped, pinned) = (land(0.49), land(0.));
+        assert!(bumped + 10 < pinned, "{bumped} vs {pinned}");
     }
 
     #[test]
