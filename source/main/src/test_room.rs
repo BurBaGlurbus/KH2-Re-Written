@@ -1417,6 +1417,11 @@ pub struct Game {
     /// pass through skippable entries (story_events.rs) until the field
     /// starts.
     pub event_skipped: bool,
+    /// `--story-resume x,y,z,yaw`: an event with no jump ended and the field
+    /// comes back in place (FUN_1403ac750 state 9 with kind 0): Sora where
+    /// he stood, and FUN_1403ac000 raises 0x4c in place of the arrival's
+    /// signal 0 (story_events.rs).
+    pub story_resume: Option<([f32; 3], f32)>,
     pub items: Option<item_room::ItemRt>,
     /// Drive forms (None when the form tables could not be read).
     pub drive: Option<drive_room::DriveRt>,
@@ -15360,6 +15365,7 @@ pub fn run(
     let mut load_image: Option<save::data::SaveData> = None;
     let mut party_notice = None;
     let mut event_skipped = false;
+    let mut story_resume = None;
     let mut save_dump: Option<PathBuf> = None;
     // Capture ticks replacing the unattended run's own list (research).
     let mut capture_at: Option<Vec<u64>> = None;
@@ -15415,6 +15421,10 @@ pub fn run(
                 party_notice = party_room::parse_notice(&v.to_string_lossy());
             }
             Some("--event-skipped") => event_skipped = true,
+            Some("--story-resume") => {
+                let v = options.next().ok_or("story resume place absent")?;
+                story_resume = story_events::parse_resume(&v.to_string_lossy());
+            }
             Some("--save-dump") => {
                 save_dump = Some(options.next().cloned().ok_or("save dump file absent")?);
             }
@@ -16189,6 +16199,7 @@ pub fn run(
         reserve: None,
         party_notice,
         event_skipped,
+        story_resume,
         party: loaded
             .party
             .into_iter()

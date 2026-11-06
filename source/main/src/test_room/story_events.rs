@@ -13,8 +13,11 @@
 //! After a skipped event (`--event-skipped`) arrivals pass through skippable
 //! entries without their events (FUN_1403a55b0).
 //!
-//! Not here yet: events with no jump (signal 0x4c) and those over a running
-//! field (`evtp` flags bit 0 clear).
+//! An event with no jump gives the field back in place and raises 0x4c
+//! (FUN_1403ac000): here the room reloads at the place Sora left with
+//! `--story-resume`.
+//!
+//! Not here yet: events over a running field (`evtp` flags bit 0 clear).
 use super::*;
 use crate::area::{Fired, SignalJump};
 use save::slots::field;
@@ -41,9 +44,28 @@ fn event_name(name: u32) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-/// An entry this step can carry out.
+/// An entry this step can carry out: an event that takes the field over,
+/// with a jump to a place or with none (it comes back in place and raises
+/// 0x4c, FUN_1403ac000).
 fn playable(mode: i16, jump: &Option<SignalJump>) -> bool {
-    matches!(jump, Some(SignalJump::Field { .. })) && !OVER_THE_FIELD.contains(&(mode & 0x3f))
+    matches!(jump, Some(SignalJump::Field { .. }) | None)
+        && !OVER_THE_FIELD.contains(&(mode & 0x3f))
+}
+
+/// The event signal FUN_1403ac000 raises when a field-holding event ends
+/// (`DAT_142a11480` counts them).
+pub const EVENT_END: i32 = 0x4c;
+
+/// `--story-resume x,y,z,yaw` (scene coordinates and yaw).
+pub fn parse_resume(v: &str) -> Option<([f32; 3], f32)> {
+    let n: Vec<f32> = v
+        .split(',')
+        .map(|t| t.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    match n.as_slice() {
+        &[x, y, z, yaw] => Some(([x, y, z], yaw)),
+        _ => None,
+    }
 }
 
 /// Once per arrival, when the area is up.
@@ -81,6 +103,18 @@ pub fn tick(
     }
     game.story_signals.clear();
     *arrived = Some(a.loads);
+    // An event with no jump ended: the field is back in place (here a reload
+    // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
+    // stands for the arrival's signal 0.
+    if let Some((position, yaw)) = game.story_resume.take() {
+        game.sora.player.position = position;
+        game.sora.player.yaw = yaw;
+        game.story_signals.push((EVENT_END, 0));
+        let record = serde_json::json!({"event":"story_resume","tick":game.tick,
+            "world":a.current.world,"area":a.current.area,"position":position});
+        game.event(record);
+        return;
+    }
     let record = serde_json::json!({"event":"story_arrival","tick":game.tick,
         "world":a.current.world,"area":a.current.area,"programs":a.current.programs,
         "loads":a.loads});
@@ -198,6 +232,34 @@ fn run_entry(
         "area":here.1,"programs":a.current.programs,"flag":flag,"story_event":name,"skipped":skip,
         "jump":format!("{jump:?}")}),
     );
+    // FUN_1403ac750 state 9 with kind 0: an event with no jump gives the
+    // field back in place.
+    if jump.is_none()
+        && let Some(name) = name
+    {
+        let code = ::area::progress::WORLDS
+            .get(here.0 as usize)
+            .copied()
+            .unwrap_or("zz");
+        // FUN_1403a46e0 with no target: the reset kind runs on its own
+        // (FUN_1403a5650), here as the event starts [I].
+        if let Some(kind) = entry.party_reset.filter(|&k| k != 0) {
+            super::area_reset::apply(game, kind.into());
+        }
+        let p = game.sora.player.position;
+        let resume = format!("{},{},{},{}", p[0], p[1], p[2], game.sora.player.yaw);
+        start_event(
+            game,
+            camp,
+            a,
+            &format!("{code}:{}:{name}", here.1),
+            (here.0, here.1, 0),
+            a.current.programs,
+            notice,
+            Some(resume),
+        );
+        return true;
+    }
     let Some(SignalJump::Field {
         world,
         area: place,
@@ -221,6 +283,7 @@ fn run_entry(
                 (world, place, entrance),
                 programs,
                 notice,
+                None,
             );
         }
         // No event: the jump as a gate's (FUN_1403a46e0 → FUN_140152990).
@@ -299,6 +362,7 @@ fn jump_mode(word: i16) -> (Leave, Option<u8>) {
 
 /// The image at the jump's place, and the event program, which starts the next
 /// field when it ends (`--then-room`).
+#[allow(clippy::too_many_arguments)]
 fn start_event(
     game: &mut Game,
     c: &CampRes,
@@ -307,6 +371,7 @@ fn start_event(
     (world, number, entrance): (u8, u8, u8),
     programs: [i16; 3],
     notice: Option<([u8; 4], i16)>,
+    resume: Option<String>,
 ) {
     let mut image = game_save::capture(game, c, Some(a));
     image.set_u8(field::WORLD, world);
@@ -350,6 +415,11 @@ fn start_event(
                         party_room::notice_arg(old, mode),
                     ]
                 }))
+                .chain(
+                    resume
+                        .iter()
+                        .flat_map(|r| ["--resume".to_owned(), r.clone()]),
+                )
                 .collect::<Vec<_>>(),
             ),
             _ => false,
@@ -359,7 +429,8 @@ fn start_event(
     }
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,
-        "world":world,"area":number,"entrance":entrance,"programs":programs,"started":started}),
+        "world":world,"area":number,"entrance":entrance,"programs":programs,"started":started,
+        "resume":resume}),
     );
 }
 
@@ -375,5 +446,12 @@ mod tests {
         assert_eq!(jump_mode(0), (Leave::Iris, None));
         assert_eq!(jump_mode(-1), (Leave::Iris, None));
         assert_eq!(jump_mode(0x4002), (Leave::Cut, Some(2)));
+    }
+
+    #[test]
+    fn a_resume_place_reads_four_numbers() {
+        assert_eq!(parse_resume("1,2.5,-3,0.5"), Some(([1., 2.5, -3.], 0.5)));
+        assert_eq!(parse_resume("1,2,3"), None);
+        assert_eq!(parse_resume("a,b,c,d"), None);
     }
 }

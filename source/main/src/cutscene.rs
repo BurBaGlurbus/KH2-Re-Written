@@ -75,6 +75,9 @@ struct Event {
     then_room: Option<[PathBuf; 3]>,
     /// Passed on to the room: an event's change of party.
     party_notice: Option<PathBuf>,
+    /// `--resume`: Sora's place for a room that comes back in place after an
+    /// event with no jump (`--story-resume` there).
+    resume: Option<PathBuf>,
     captures: Vec<f32>,
     captures_taken: usize,
     capture_pending: bool,
@@ -1036,6 +1039,10 @@ fn finish(
             if event.skipped {
                 args.push("--event-skipped".into());
             }
+            if let Some(resume) = &event.resume {
+                args.push("--story-resume".into());
+                args.push(resume.to_string_lossy().into_owned());
+            }
             crate::save_files::start_next(args);
         }
         exit.write(AppExit::Success);
@@ -1056,6 +1063,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
     let mut load_only = false;
     let mut then_room = None;
     let mut party_notice = None;
+    let mut resume = None;
     let mut bg_mask = u64::MAX;
     let mut autoplay = None;
     let mut pause_at = None;
@@ -1074,6 +1082,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
             Some("--party-notice") => {
                 party_notice = options.next().cloned();
             }
+            Some("--resume") => resume = options.next().cloned(),
             Some("--pause-at") => {
                 pause_at = Some(
                     options
@@ -1201,6 +1210,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
         voices_started: 0,
         autoplay,
         then_room,
+        resume,
         party_notice,
         captures,
         captures_taken: 0,
