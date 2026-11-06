@@ -339,7 +339,7 @@ pub fn alpha_report(dpd: &object_effect::Dpd) -> String {
                 ));
                 let _ = image::save_buffer(
                     path,
-                    &hd.rgba,
+                    &hd.rgba(),
                     hd.width,
                     hd.height,
                     image::ExtendedColorType::Rgba8,
@@ -357,6 +357,7 @@ pub fn alpha_report(dpd: &object_effect::Dpd) -> String {
         }
         let (mut a_ps2, mut a_hd, mut n, mut rgb_ps2, mut rgb_hd) = (0u64, 0u64, 0u64, 0u64, 0u64);
         let mut max_hd = 0u8;
+        let texels = hd.rgba();
         for y in 0..t.height {
             for x in 0..t.width {
                 let s = ((y * t.width + x) * 4) as usize;
@@ -366,10 +367,10 @@ pub fn alpha_report(dpd: &object_effect::Dpd) -> String {
                 }
                 let d = ((hy * hd.width + hx) * 4) as usize;
                 a_ps2 += t.rgba[s + 3] as u64;
-                a_hd += hd.rgba[d + 3] as u64;
+                a_hd += texels[d + 3] as u64;
                 rgb_ps2 += t.rgba[s] as u64 + t.rgba[s + 1] as u64 + t.rgba[s + 2] as u64;
-                rgb_hd += hd.rgba[d] as u64 + hd.rgba[d + 1] as u64 + hd.rgba[d + 2] as u64;
-                max_hd = max_hd.max(hd.rgba[d + 3]);
+                rgb_hd += texels[d] as u64 + texels[d + 1] as u64 + texels[d + 2] as u64;
+                max_hd = max_hd.max(texels[d + 3]);
                 n += 1;
             }
         }

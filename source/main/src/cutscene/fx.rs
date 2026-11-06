@@ -19,6 +19,7 @@ use data::{
 use event::{Timeline, event_camera};
 use std::{collections::HashMap, sync::Arc};
 use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
 
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
 /// layer rank.
@@ -26,12 +27,8 @@ type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
 
 type ParsedModel = (OmdHeader, Vec<OmdMesh>);
 
-#[derive(Default)]
-struct Batch {
-    positions: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    colors: Vec<[f32; 4]>,
-}
+/// A batch's vertices, kept between ticks.
+type Batch = Vertices;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BatchKey {
@@ -175,7 +172,7 @@ pub struct Fx {
     images: PageCache,
     materials: HashMap<BatchKey, Handle<EffectMaterial>>,
     missing: Vec<(usize, u16)>,
-    spawned: Vec<Entity>,
+    meshes: EffectMeshes<BatchKey>,
     reported: Vec<u32>,
     pub log: Vec<serde_json::Value>,
 }
@@ -238,7 +235,7 @@ impl Fx {
             images: PageCache::default(),
             missing: Vec::new(),
             materials: HashMap::new(),
-            spawned: Vec::new(),
+            meshes: EffectMeshes::default(),
             reported: Vec::new(),
             log: Vec::new(),
         }
@@ -431,7 +428,7 @@ impl Fx {
             self.run(&c, frame);
         }
         self.fire_triggers(frame, timeline, actors);
-        self.batches.clear();
+        clear_batches(&mut self.batches);
         self.dirty = true;
         let Some((cam, _)) = camera_pose(timeline, frame) else {
             return;
@@ -610,10 +607,10 @@ impl Fx {
                 })
                 .or_default();
             for t in &mesh.triangles {
-                let Some(p) = t.index.map(vertex).into_iter().collect::<Option<Vec<_>>>() else {
+                let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
                     continue;
                 };
-                for (k, point) in p.iter().enumerate() {
+                for (k, point) in [a, b, c].iter().enumerate() {
                     batch.positions.push(*point);
                     let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
                     let su = d.scroll[0] >> shift;
@@ -648,24 +645,24 @@ impl Fx {
     }
 }
 
-/// Rebuilds the effect meshes whenever a tick produced new geometry.
+/// Puts a tick's new geometry on the batches' meshes (kept between ticks,
+/// see [`EffectMeshes`]).
 pub fn present(
     mut commands: Commands,
     mut fx: ResMut<Fx>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<EffectMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut seen: Query<&mut Visibility, With<EffectMesh>>,
 ) {
     if !fx.dirty {
         return;
     }
     fx.dirty = false;
-    for e in std::mem::take(&mut fx.spawned) {
-        commands.entity(e).despawn();
-    }
+    fx.meshes.begin();
     let batches = std::mem::take(&mut fx.batches);
     for (key, batch) in &batches {
-        if batch.positions.is_empty() {
+        if batch.is_empty() || fx.meshes.show(key, batch, &mut meshes, &mut seen) {
             continue;
         }
         let material = match fx.materials.get(key) {
@@ -682,19 +679,9 @@ pub fn present(
                 m
             }
         };
-        let mesh = visual::room::mesh(
-            batch.positions.clone(),
-            batch.uvs.clone(),
-            batch.colors.clone(),
-        );
-        let entity = commands
-            .spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(material),
-                Transform::default(),
-                Visibility::default(),
-            ))
-            .id();
-        fx.spawned.push(entity);
+        fx.meshes
+            .spawn(*key, batch, material, None, &mut commands, &mut meshes);
     }
+    fx.batches = batches;
+    fx.meshes.finish(&mut commands, &mut seen);
 }

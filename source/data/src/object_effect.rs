@@ -4,7 +4,14 @@
 //! PDATA program block stay raw: the VM reads keyframes and the words after
 //! them exactly where the exe does (FUN_1404b06d0 relocates the same
 //! fields, FUN_1402c1610 registers shapes/models/VSFs).
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 fn invalid(m: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.to_owned())
@@ -292,11 +299,111 @@ pub struct DpdTexture {
 /// A PC remaster texture page (BC3 / BGRA DDS stored after the file's
 /// original bytes): straight RGBA8 covering the texture's whole TEX0 page
 /// (2^TW × 2^TH texels), usually at twice the PS2 resolution.
+///
+/// A loaded container keeps every page of every effect it has, and a session
+/// draws few of them: a page stays in its file's encoding (a quarter of the
+/// texels' size for BC3) and is decoded when a draw first binds it, with the
+/// decoder the load checked it with, so its texels are the same.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HdPage {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    texels: Texels,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Texels {
+    /// The replacement's own bytes, its logical length (DDS or PNG).
+    Encoded(Vec<u8>),
+    /// Straight RGBA8 (synthetic pages).
+    Rgba(Vec<u8>),
+}
+
+/// Bytes the live remaster pages hold, and the pages decoded for draws with
+/// the longest decode (the census).
+static HD_HELD: AtomicUsize = AtomicUsize::new(0);
+/// What the same pages hold decoded (width × height × 4).
+static HD_TEXELS: AtomicUsize = AtomicUsize::new(0);
+static HD_DECODES: AtomicUsize = AtomicUsize::new(0);
+static HD_DECODE_MAX_US: AtomicUsize = AtomicUsize::new(0);
+
+/// What every live [`HdPage`] holds, in bytes, and what they would hold
+/// decoded.
+pub fn hd_bytes_held() -> (usize, usize) {
+    (
+        HD_HELD.load(Ordering::Relaxed),
+        HD_TEXELS.load(Ordering::Relaxed),
+    )
+}
+
+/// How many pages draws have decoded, and the longest decode in µs.
+pub fn hd_decodes() -> (usize, usize) {
+    (
+        HD_DECODES.load(Ordering::Relaxed),
+        HD_DECODE_MAX_US.load(Ordering::Relaxed),
+    )
+}
+
+impl HdPage {
+    /// A page of straight RGBA8 texels.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self::holding(width, height, Texels::Rgba(rgba))
+    }
+
+    /// A page kept in its file's encoding: `bytes` decode to `width` ×
+    /// `height` with [`crate::hd_image::decode_hd_image`].
+    pub fn encoded(width: u32, height: u32, bytes: Vec<u8>) -> Self {
+        Self::holding(width, height, Texels::Encoded(bytes))
+    }
+
+    fn holding(width: u32, height: u32, texels: Texels) -> Self {
+        let page = HdPage {
+            width,
+            height,
+            texels,
+        };
+        HD_HELD.fetch_add(page.held(), Ordering::Relaxed);
+        HD_TEXELS.fetch_add(page.texel_bytes(), Ordering::Relaxed);
+        page
+    }
+
+    /// The bytes this page keeps.
+    pub fn held(&self) -> usize {
+        match &self.texels {
+            Texels::Encoded(b) | Texels::Rgba(b) => b.len(),
+        }
+    }
+
+    fn texel_bytes(&self) -> usize {
+        self.width as usize * self.height as usize * 4
+    }
+
+    /// The page's straight RGBA8 texels (width × height × 4).
+    pub fn rgba(&self) -> Vec<u8> {
+        match &self.texels {
+            Texels::Rgba(p) => p.clone(),
+            Texels::Encoded(b) => {
+                let start = std::time::Instant::now();
+                let size = self.texel_bytes();
+                let pixels = crate::hd_image::decode_hd_image(b, b.len())
+                    .ok()
+                    .map(|d| d.pixels_rgba)
+                    .filter(|p| p.len() == size)
+                    .unwrap_or_else(|| vec![0; size]);
+                HD_DECODES.fetch_add(1, Ordering::Relaxed);
+                HD_DECODE_MAX_US.fetch_max(start.elapsed().as_micros() as usize, Ordering::Relaxed);
+                pixels
+            }
+        }
+    }
+}
+
+impl Drop for HdPage {
+    fn drop(&mut self) {
+        let n = self.held();
+        HD_HELD.fetch_sub(n, Ordering::Relaxed);
+        HD_TEXELS.fetch_sub(self.texel_bytes(), Ordering::Relaxed);
+    }
 }
 
 /// A file's remaster pages by the file offset their record names (the low
@@ -332,15 +439,17 @@ fn pages_of<'a>(
     let list: Vec<_> = replacements.collect();
     let page = |r: &crate::replacement_payload::ReplacementSample| {
         let m = &r.metadata;
-        let d = crate::hd_image::decode_hd_image(&r.bytes, m.declared_decompressed_length as usize)
-            .ok()?;
+        let declared = m.declared_decompressed_length as usize;
+        // Decoded once here, so a record that does not decode is still left
+        // out, then kept encoded.
+        let d = crate::hd_image::decode_hd_image(&r.bytes, declared).ok()?;
         Some((
             m.original_asset_offset as u32 & 0x1fff_ffff,
-            Arc::new(HdPage {
-                width: d.width,
-                height: d.height,
-                rgba: d.pixels_rgba,
-            }),
+            Arc::new(HdPage::encoded(
+                d.width,
+                d.height,
+                r.bytes[..declared].to_vec(),
+            )),
         ))
     };
     // The images decode on several threads; they are kept in their order,
@@ -875,6 +984,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_page_kept_encoded_decodes_to_the_texels_its_load_checked() {
+        let bytes = crate::hd_image::tests::dds();
+        let d = crate::hd_image::decode_hd_image(&bytes, bytes.len()).unwrap();
+        let page = HdPage::encoded(d.width, d.height, bytes.clone());
+        assert_eq!(page.held(), bytes.len());
+        assert_eq!(page.rgba(), d.pixels_rgba);
+        // A synthetic page hands its texels back as they are.
+        assert_eq!(HdPage::new(1, 1, vec![1, 2, 3, 4]).rgba(), [1, 2, 3, 4]);
+    }
+
+    #[test]
     fn remaster_pages_follow_the_buffer_groups() {
         // Textures 0, 2 and 3 share buffer 0x3000; 1 is alone at 0x3020.
         let mut dpd = Dpd {
@@ -891,13 +1011,7 @@ mod tests {
                 test_texture(0x3000, 0x400),
             ],
         };
-        let page = |w: u32| {
-            Arc::new(HdPage {
-                width: w,
-                height: 1,
-                rgba: vec![0; 4 * w as usize],
-            })
-        };
+        let page = |w: u32| Arc::new(HdPage::new(w, 1, vec![0; 4 * w as usize]));
         // The file holds the DPD at 0x40: the group's own page, a page for
         // its second member, and texture 1's page.
         let pages: HashMap<u32, Arc<HdPage>> =

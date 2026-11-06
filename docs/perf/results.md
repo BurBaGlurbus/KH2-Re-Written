@@ -199,3 +199,15 @@ Measured 2026-11-06, the scripted battle at 60, release `perf-diag` builds of `1
 | After | 36.5%, 35.9% | none | 14.9%, 14.6% | 128, 94 MiB | 16.75, 16.71 ms |
 
 About 1 ms of CPU a frame is saved; the frame time stays at the cap.
+## Lighter effect renderer (T430)
+
+Measured 2026-11-06 on the same PC with other sessions' builds running (system 12 to 74% busy). Release builds with Skate 3: before is `14c3848`, after is the T430 change. CPU is the share of all 8 cores; memory in MiB, Task Manager's Memory column (private working set), then commit (private bytes, the average over the sample). Scripted battle 4 runs each, alternating; Station Plaza capped at 60, one run each.
+
+| Scene | | CPU, all cores | Task Manager | Commit |
+|---|---|---|---|---|
+| Scripted battle | before | 3.5%, 3.6%, 4.5%, 3.7% | 215, 203, 203, 203 | 1,015, 1,012, 1,011, 1,014 |
+| | after | 3.9%, 3.8%, 3.2%, 4.1% | 206, 193, 196, 194 | 995, 988, 992, 980 |
+| Station Plaza at 60 | before | 3.6% | 143 | 1,267 |
+| | after | 3.6% | 140 | 1,270 |
+
+In battle commit falls by about 24 MiB and Task Manager by about 9 MiB. The census accounts for it: the loaded containers' remaster pages took 21.6 MB decoded and now 5.6 MB encoded, and the page images' main-memory copies (4.1 to 4.7 MB) are gone. CPU did not move beyond the spread between runs. Station Plaza has no effects running and does not change.

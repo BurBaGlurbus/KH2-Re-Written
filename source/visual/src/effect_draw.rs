@@ -94,11 +94,12 @@ impl TexKey {
 
 /// The page image of `key` from its DPD: the remastered page when there is
 /// one, else the PS2 texture alone at its place in its page, through its
-/// own palette.
+/// own palette. Only the GPU keeps its texels: a page is never read back,
+/// and once uploaded its main-memory copy is let go.
 pub fn page_image(dpd: &Dpd, key: TexKey, repeat: bool) -> Image {
     let [w, h] = key.size();
     let (size, pixels) = match dpd.textures.get(key.index) {
-        Some(DpdTexture { hd: Some(page), .. }) => ([page.width, page.height], page.rgba.clone()),
+        Some(DpdTexture { hd: Some(page), .. }) => ([page.width, page.height], page.rgba()),
         Some(t) => ([w, h], ps2_page(t, [w, h])),
         None => ([w, h], vec![0; (w * h * 4) as usize]),
     };
@@ -112,7 +113,7 @@ pub fn page_image(dpd: &Dpd, key: TexKey, repeat: bool) -> Image {
         pixels,
         // The stored values, as the PC samples them (no sRGB decode).
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
     let mode = if repeat {
         ImageAddressMode::Repeat
@@ -146,6 +147,18 @@ impl PageCache {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The census: the bytes these pages keep in main memory, and their
+    /// texels' size (what the GPU holds).
+    pub fn bytes(&self, images: &Assets<Image>) -> (usize, usize) {
+        self.0
+            .values()
+            .filter_map(|h| images.get(h))
+            .fold((0, 0), |(cpu, gpu), i| {
+                let texels = (i.width() * i.height()) as usize * 4;
+                (cpu + i.data.as_ref().map_or(0, Vec::len), gpu + texels)
+            })
     }
 
     /// Forgets the pages of these DPDs (by address); returns how many.
@@ -187,7 +200,7 @@ pub fn transparent_image() -> Image {
         TextureDimension::D2,
         vec![0; 4],
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     )
 }
 

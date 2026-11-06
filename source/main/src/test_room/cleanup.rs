@@ -56,6 +56,18 @@ fn sora_line(slot: u8, drive: Option<&drive_room::DriveRt>) -> serde_json::Value
         "bullets":d.bullets.len(),"requests":d.fx_requests.len()})
 }
 
+/// The effect textures' bytes: the remaster pages every loaded container
+/// holds, and the presenters' page images in main memory and as texels.
+fn effect_memory(census: &Census) -> serde_json::Value {
+    let (spell_cpu, spell_texels) = census.spell.pages().bytes(&census.images);
+    let (drive_cpu, drive_texels) = census.drive.pages().bytes(&census.images);
+    let (decodes, decode_max_us) = data::object_effect::hd_decodes();
+    let (held, texels) = data::object_effect::hd_bytes_held();
+    serde_json::json!({"hd_pages":held,"hd_page_texels":texels,
+        "hd_decodes":decodes,"hd_decode_max_us":decode_max_us,
+        "page_images":spell_cpu + drive_cpu,"page_texels":spell_texels + drive_texels})
+}
+
 /// Writes a `census` line every few seconds of real time.
 pub fn census(
     census: Census,
@@ -88,7 +100,8 @@ pub fn census(
     let effects = serde_json::json!({"drive":census.drive.count().json(),
         "owners":census.drive.owners(),"spell":census.spell.count().json(),
         "legacy":census.effects.running.len(),"enemy_paxes":census.effects.enemy_paxes.len(),
-        "enemy_banks":census.effects.enemy_banks.len()});
+        "enemy_banks":census.effects.enemy_banks.len(),
+        "memory":effect_memory(&census)});
     let sound = serde_json::json!({"banks":banks,"bank_bytes":bank_bytes,"clips":clips,
         "clip_bytes":clip_bytes,"voices":voices});
     let place = serde_json::json!({"actors":census.gallery.actors.len(),

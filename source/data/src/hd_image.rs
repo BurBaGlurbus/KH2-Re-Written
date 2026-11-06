@@ -493,7 +493,7 @@ impl DecodedHdImage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
@@ -520,7 +520,7 @@ mod tests {
         bytes.extend(crc32fast::hash(&bytes[4..]).to_be_bytes());
         bytes
     }
-    fn dds() -> Vec<u8> {
+    pub(crate) fn dds() -> Vec<u8> {
         let mut bytes = vec![0; 144];
         bytes[..4].copy_from_slice(b"DDS ");
         for (offset, value) in [

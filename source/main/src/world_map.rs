@@ -2952,6 +2952,7 @@ fn present_effects(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<visual::effect_draw::EffectMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut seen: Query<&mut Visibility, With<visual::effect_mesh::EffectMesh>>,
 ) {
     effects::present(
         &mut commands,
@@ -2960,6 +2961,7 @@ fn present_effects(
         &mut meshes,
         &mut materials,
         &mut images,
+        &mut seen,
     );
 }
 

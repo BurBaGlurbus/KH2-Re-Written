@@ -22,7 +22,7 @@ use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
 use player::magic::{Anchor, Fx, FxLive};
 use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
 
 /// A script's effect call with the PAX of the spell it belongs to.
 pub struct Call {
@@ -36,12 +36,8 @@ type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
 
 type ParsedModel = (OmdHeader, Vec<OmdMesh>);
 
-#[derive(Default)]
-struct Batch {
-    positions: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    colors: Vec<[f32; 4]>,
-}
+/// A batch's vertices, kept between ticks.
+type Batch = Vertices;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BatchKey {
@@ -423,6 +419,11 @@ impl SpellFx {
         out
     }
 
+    /// The pages this presenter made (the census).
+    pub fn pages(&self) -> &PageCache {
+        &self.images
+    }
+
     /// How many of this presenter's things are alive (the census).
     pub fn count(&self) -> super::cleanup::FxCount {
         super::cleanup::FxCount {
@@ -581,7 +582,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
     let fx = &mut *fx;
-    fx.batches.clear();
+    clear_batches(&mut fx.batches);
     fx.dirty = true;
     let mut quads: Vec<Drawn<Quad>> = Vec::new();
     let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
@@ -734,8 +735,14 @@ fn model(
     if d.depth_only {
         return;
     }
-    let cached = fx
-        .models
+    let SpellFx {
+        models,
+        batches,
+        missing,
+        common,
+        ..
+    } = fx;
+    let cached = models
         .entry((Arc::as_ptr(dpd) as usize, d.model))
         .or_insert_with(|| {
             let m = dpd.models.get(&d.model)?;
@@ -757,17 +764,10 @@ fn model(
     let blend = Blend::of(model_alpha(header.alpha, d.mode));
     let repeat = header.flags & 4 != 0;
     let part = d.rgba.map(|c| c as f32 / 128.);
-    let common = fx.common.clone();
-    let mut out_batches: Vec<(BatchKey, Batch)> = Vec::new();
     for mesh in meshes {
         let texture = if mesh.textured {
             let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
-                report_missing(
-                    &mut fx.missing,
-                    Arc::as_ptr(dpd) as usize,
-                    mesh.tex0,
-                    "spell model",
-                );
+                report_missing(missing, Arc::as_ptr(dpd) as usize, mesh.tex0, "spell model");
                 continue;
             };
             Some(t)
@@ -775,12 +775,21 @@ fn model(
             None
         };
         let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-        let mut batch = Batch::default();
+        // The mesh's triangles follow the batch's earlier ones, as they did
+        // when each mesh made its own batch first.
+        let batch = batches
+            .entry(BatchKey {
+                texture,
+                blend,
+                repeat,
+                layer,
+            })
+            .or_default();
         for t in &mesh.triangles {
-            let Some(p) = t.index.map(vertex).into_iter().collect::<Option<Vec<_>>>() else {
+            let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
                 continue;
             };
-            for (k, point) in p.iter().enumerate() {
+            for (k, point) in [a, b, c].iter().enumerate() {
                 batch.positions.push(*point);
                 let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
                 let su = d.scroll[0] >> shift;
@@ -796,21 +805,6 @@ fn model(
                 batch.colors.push(out);
             }
         }
-        out_batches.push((
-            BatchKey {
-                texture,
-                blend,
-                repeat,
-                layer,
-            },
-            batch,
-        ));
-    }
-    for (key, b) in out_batches {
-        let e = fx.batches.entry(key).or_default();
-        e.positions.extend(b.positions);
-        e.uvs.extend(b.uvs);
-        e.colors.extend(b.colors);
     }
 }
 
@@ -840,19 +834,15 @@ pub fn present(
     }
     fx.dirty = false;
     fx.meshes.begin();
+    // (Kept, with their room, for the next tick.)
     let batches = std::mem::take(&mut fx.batches);
-    for (key, batch) in batches {
-        if batch.positions.is_empty() || fx.meshes.shown() >= super::cleanup::MAX_EFFECT_ENTITIES {
+    for (&key, batch) in &batches {
+        if batch.is_empty() || fx.meshes.shown() >= super::cleanup::MAX_EFFECT_ENTITIES {
             continue;
         }
-        let vertices = Vertices {
-            positions: batch.positions,
-            uvs: batch.uvs,
-            colors: batch.colors,
-        };
-        let Some(vertices) = fx.meshes.show(&key, vertices, &mut meshes, &mut seen) else {
+        if fx.meshes.show(&key, batch, &mut meshes, &mut seen) {
             continue;
-        };
+        }
         let material = match fx.materials.get(&key) {
             Some(m) => m.clone(),
             None => {
@@ -871,8 +861,9 @@ pub fn present(
         };
         let parent = scene.as_ref().map(|s| s.0);
         fx.meshes
-            .spawn(key, vertices, material, parent, &mut commands, &mut meshes);
+            .spawn(key, batch, material, parent, &mut commands, &mut meshes);
     }
+    fx.batches = batches;
     fx.meshes.finish(&mut commands, &mut seen);
 }
 

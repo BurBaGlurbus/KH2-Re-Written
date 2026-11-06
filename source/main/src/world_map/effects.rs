@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use data::object_effect::{self, Dpd, OmdHeader, OmdMesh, Pax};
 use std::{collections::HashMap, sync::Arc};
 use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
 
 /// The particle heap's size (FUN_1402bdb50's allocation, 0x80000 bytes at
 /// start-up; the area start may pass another, which is not traced).
@@ -39,12 +40,8 @@ type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
 
 type ParsedModel = (OmdHeader, Vec<OmdMesh>);
 
-#[derive(Default)]
-struct Batch {
-    positions: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    colors: Vec<[f32; 4]>,
-}
+/// A batch's vertices, kept between ticks.
+type Batch = Vertices;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BatchKey {
@@ -122,7 +119,7 @@ pub struct Effects {
     images: PageCache,
     materials: HashMap<BatchKey, Handle<EffectMaterial>>,
     missing: Vec<(usize, u16)>,
-    spawned: Vec<Entity>,
+    meshes: EffectMeshes<BatchKey>,
     dpds: Vec<Arc<Dpd>>,
     reported: Vec<u32>,
     /// The draw groups whose map elements run.
@@ -291,7 +288,7 @@ impl Effects {
             r.instance.heap_limit = Some(u + PARTICLE_HEAP.saturating_sub(total));
         }
         let view_inverse = Mat4::from_cols_array_2d(view).inverse();
-        self.batches.clear();
+        clear_batches(&mut self.batches);
         self.dirty = true;
         let mut quads: Vec<Drawn<Quad>> = Vec::new();
         let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
@@ -401,8 +398,14 @@ impl Effects {
         if d.depth_only {
             return;
         }
-        let cached = self
-            .models
+        let Self {
+            models,
+            batches,
+            missing,
+            common,
+            ..
+        } = self;
+        let cached = models
             .entry((Arc::as_ptr(dpd) as usize, d.model))
             .or_insert_with(|| {
                 let m = dpd.models.get(&d.model)?;
@@ -424,13 +427,11 @@ impl Effects {
         let blend = Blend::of(model_alpha(header.alpha, d.mode));
         let repeat = header.flags & 4 != 0;
         let part = d.rgba.map(|c| c as f32 / 128.);
-        let common = self.common.clone();
-        let mut out: Vec<(BatchKey, Batch)> = Vec::new();
         for mesh in meshes {
             let texture = if mesh.textured {
                 let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
                     let at = Arc::as_ptr(dpd) as usize;
-                    report_missing(&mut self.missing, at, mesh.tex0, "world map model");
+                    report_missing(missing, at, mesh.tex0, "world map model");
                     continue;
                 };
                 Some(t)
@@ -438,12 +439,21 @@ impl Effects {
                 None
             };
             let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-            let mut batch = Batch::default();
+            // The mesh's triangles follow the batch's earlier ones, as they
+            // did when each mesh made its own batch first.
+            let batch = batches
+                .entry(BatchKey {
+                    texture,
+                    blend,
+                    repeat,
+                    layer,
+                })
+                .or_default();
             for t in &mesh.triangles {
-                let Some(p) = t.index.map(vertex).into_iter().collect::<Option<Vec<_>>>() else {
+                let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
                     continue;
                 };
-                for (k, point) in p.iter().enumerate() {
+                for (k, point) in [a, b, c].iter().enumerate() {
                     batch.positions.push(*point);
                     let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
                     let su = d.scroll[0] >> shift;
@@ -459,21 +469,6 @@ impl Effects {
                     batch.colors.push(o);
                 }
             }
-            out.push((
-                BatchKey {
-                    texture,
-                    blend,
-                    repeat,
-                    layer,
-                },
-                batch,
-            ));
-        }
-        for (key, b) in out {
-            let e = self.batches.entry(key).or_default();
-            e.positions.extend(b.positions);
-            e.uvs.extend(b.uvs);
-            e.colors.extend(b.colors);
         }
     }
 
@@ -488,7 +483,8 @@ impl Effects {
     }
 }
 
-/// Rebuilds the effect meshes from this tick's batches under `parent`.
+/// Puts this tick's batches on their meshes under `parent` (kept between
+/// ticks, see [`EffectMeshes`]).
 pub fn present(
     commands: &mut Commands,
     fx: &mut Effects,
@@ -496,17 +492,16 @@ pub fn present(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<EffectMaterial>,
     images: &mut Assets<Image>,
+    seen: &mut Query<&mut Visibility, With<EffectMesh>>,
 ) {
     if !fx.dirty {
         return;
     }
     fx.dirty = false;
-    for e in std::mem::take(&mut fx.spawned) {
-        commands.entity(e).despawn();
-    }
+    fx.meshes.begin();
     let batches = std::mem::take(&mut fx.batches);
     for (key, batch) in &batches {
-        if batch.positions.is_empty() {
+        if batch.is_empty() || fx.meshes.show(key, batch, meshes, seen) {
             continue;
         }
         let material = match fx.materials.get(key) {
@@ -523,20 +518,9 @@ pub fn present(
                 m
             }
         };
-        let mesh = visual::room::mesh(
-            batch.positions.clone(),
-            batch.uvs.clone(),
-            batch.colors.clone(),
-        );
-        let mut e = commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material),
-            Transform::default(),
-            Visibility::default(),
-        ));
-        if let Some(p) = parent {
-            e.insert(ChildOf(p));
-        }
-        fx.spawned.push(e.id());
+        fx.meshes
+            .spawn(*key, batch, material, parent, commands, meshes);
     }
+    fx.batches = batches;
+    fx.meshes.finish(commands, seen);
 }

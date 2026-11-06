@@ -331,6 +331,11 @@ fn write(
             Packed::Triangles(vertices) => (bytemuck::cast_slice(vertices), 36),
             Packed::Other { vertex_size, bytes } => (bytes, *vertex_size),
         };
+        // Never past the mesh's own vertices.
+        let room = u64::from(slice.range.end - slice.range.start) * vertex_size;
+        if bytes.len() as u64 > room {
+            continue;
+        }
         // (Buffer writes come in multiples of four bytes.)
         let padded = (bytes.len() as u64).next_multiple_of(4);
         let Some(size) = BufferSize::new(padded) else {

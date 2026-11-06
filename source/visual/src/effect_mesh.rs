@@ -1,8 +1,10 @@
 //! One entity and one mesh for each effect batch, kept between ticks. A batch
 //! that spawned its own entity and mesh every tick cost a spawn and despawn, a
 //! mesh allocated, uploaded and freed, and a pipeline looked up, for what is a
-//! new set of vertices. Here only the vertices change (`mesh_upload`); a batch
-//! not drawn this tick is hidden, and leaves after a while unused.
+//! new set of vertices. Here only the vertices change (`mesh_upload`), written
+//! over the mesh's own in place, so a tick allocates nothing: the presenters
+//! keep their batches' room between ticks too. A batch not drawn this tick is
+//! hidden, and leaves after a while unused.
 use crate::room;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -18,7 +20,9 @@ const IDLE_TICKS: u32 = 600;
 #[derive(Component)]
 pub struct EffectMesh;
 
-/// A batch's triangles for this tick.
+/// A batch's triangles for this tick. A presenter keeps its batches between
+/// ticks and clears them, so their room is allocated once.
+#[derive(Default, Clone)]
 pub struct Vertices {
     pub positions: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
@@ -26,14 +30,55 @@ pub struct Vertices {
 }
 
 impl Vertices {
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.positions.clear();
+        self.uvs.clear();
+        self.colors.clear();
+    }
+
     /// The mesh's vertices keep their number while a batch grows and shrinks:
     /// the unused ones repeat the first position, so their triangles have no
     /// area and the bounds stay the batch's.
-    fn fill(&mut self, room: usize) {
+    fn filled(&self, room: usize) -> Mesh {
         let first = self.positions.first().copied().unwrap_or_default();
-        self.positions.resize(room, first);
-        self.uvs.resize(room, [0.; 2]);
-        self.colors.resize(room, [0.; 4]);
+        let mut positions = Vec::with_capacity(room);
+        positions.extend_from_slice(&self.positions);
+        positions.resize(room, first);
+        let mut uvs = Vec::with_capacity(room);
+        uvs.extend_from_slice(&self.uvs);
+        uvs.resize(room, [0.; 2]);
+        let mut colors = Vec::with_capacity(room);
+        colors.extend_from_slice(&self.colors);
+        colors.resize(room, [0.; 4]);
+        room::mesh(positions, uvs, colors)
+    }
+
+    /// `filled` over a mesh it made, in place (no new allocation).
+    fn fill(&self, mesh: &mut Mesh, room: usize) {
+        let first = self.positions.first().copied().unwrap_or_default();
+        if let Some(VertexAttributeValues::Float32x3(p)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        {
+            p.clear();
+            p.extend_from_slice(&self.positions);
+            p.resize(room, first);
+        }
+        if let Some(VertexAttributeValues::Float32x2(u)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
+        {
+            u.clear();
+            u.extend_from_slice(&self.uvs);
+            u.resize(room, [0.; 2]);
+        }
+        if let Some(VertexAttributeValues::Float32x4(c)) = mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+        {
+            c.clear();
+            c.extend_from_slice(&self.colors);
+            c.resize(room, [0.; 4]);
+        }
     }
 }
 
@@ -73,75 +118,58 @@ impl<K: Hash + Eq> EffectMeshes<K> {
         self.shown
     }
 
-    /// Puts the vertices on `key`'s entity; without one, hands them back for
-    /// `spawn`.
+    /// Puts the vertices on `key`'s entity; false when it has none yet (for
+    /// `spawn`).
     pub fn show(
         &mut self,
         key: &K,
-        mut vertices: Vertices,
+        vertices: &Vertices,
         meshes: &mut Assets<Mesh>,
         visibility: &mut Query<&mut Visibility, With<EffectMesh>>,
-    ) -> Option<Vertices> {
+    ) -> bool {
         let Some(slot) = self.slots.get_mut(key) else {
-            return Some(vertices);
+            return false;
         };
         let Ok(mut seen) = visibility.get_mut(slot.entity) else {
             // Its scene went away.
             self.slots.remove(key);
-            return Some(vertices);
+            return false;
         };
         seen.set_if_neq(Visibility::Inherited);
         slot.shown = true;
         slot.idle = 0;
         self.shown += 1;
-        if vertices.positions.len() > slot.room {
-            slot.room = room_for(vertices.positions.len());
-            vertices.fill(slot.room);
+        let n = vertices.positions.len();
+        if n > slot.room {
+            slot.room = room_for(n);
             if let Some(mut mesh) = meshes.get_mut(&slot.mesh) {
-                *mesh = room::mesh(vertices.positions, vertices.uvs, vertices.colors);
+                *mesh = vertices.filled(slot.room);
             }
-            return None;
+            return true;
         }
-        vertices.fill(slot.room);
-        if crate::mesh_upload::active()
-            && let Some(mesh) = meshes.get_mut_untracked(&slot.mesh)
-        {
-            mesh.insert_attribute(
-                Mesh::ATTRIBUTE_POSITION,
-                VertexAttributeValues::Float32x3(vertices.positions),
-            );
-            mesh.insert_attribute(
-                Mesh::ATTRIBUTE_UV_0,
-                VertexAttributeValues::Float32x2(vertices.uvs),
-            );
-            mesh.insert_attribute(
-                Mesh::ATTRIBUTE_COLOR,
-                VertexAttributeValues::Float32x4(vertices.colors),
-            );
-            crate::mesh_upload::changed(slot.mesh.id());
+        if crate::mesh_upload::active() {
+            if let Some(mesh) = meshes.get_mut_untracked(&slot.mesh) {
+                vertices.fill(mesh, slot.room);
+                crate::mesh_upload::changed(slot.mesh.id());
+            }
         } else if let Some(mut mesh) = meshes.get_mut(&slot.mesh) {
-            *mesh = room::mesh(vertices.positions, vertices.uvs, vertices.colors);
+            vertices.fill(&mut mesh, slot.room);
         }
-        None
+        true
     }
 
     /// `key`'s first batch: its entity and mesh, the material made once.
     pub fn spawn<M: Material>(
         &mut self,
         key: K,
-        mut vertices: Vertices,
+        vertices: &Vertices,
         material: Handle<M>,
         parent: Option<Entity>,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
     ) {
         let room = room_for(vertices.positions.len());
-        vertices.fill(room);
-        let mesh = meshes.add(room::mesh(
-            vertices.positions,
-            vertices.uvs,
-            vertices.colors,
-        ));
+        let mesh = meshes.add(vertices.filled(room));
         let mut e = commands.spawn((
             EffectMesh,
             Mesh3d(mesh.clone()),
@@ -212,10 +240,26 @@ impl<K: Hash + Eq> EffectMeshes<K> {
     }
 }
 
+/// A presenter's batches between ticks: the last tick's keep their room, the
+/// rest go, and every batch starts the tick empty.
+pub fn clear_batches<K: Hash + Eq>(batches: &mut HashMap<K, Vertices>) {
+    batches.retain(|_, b| !b.is_empty());
+    batches.values_mut().for_each(Vertices::clear);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::primitives::MeshAabb;
     use bevy::ecs::system::SystemState;
+    use bevy::mesh::VertexAttributeValues;
+
+    fn positions(mesh: &Mesh) -> &[[f32; 3]] {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(p)) => p,
+            _ => panic!("positions"),
+        }
+    }
 
     fn triangle(x: f32) -> Vertices {
         Vertices {
@@ -242,8 +286,9 @@ mod tests {
         // The first tick spawns it.
         let (mut commands, mut seen) = state.get_mut(&mut world).unwrap();
         pool.begin();
-        let v = pool.show(&1, triangle(2.), &mut meshes, &mut seen).unwrap();
-        pool.spawn(1, v, material, None, &mut commands, &mut meshes);
+        let v = triangle(2.);
+        assert!(!pool.show(&1, &v, &mut meshes, &mut seen));
+        pool.spawn(1, &v, material, None, &mut commands, &mut meshes);
         pool.finish(&mut commands, &mut seen);
         state.apply(&mut world);
         assert_eq!(pool.shown(), 1);
@@ -253,10 +298,7 @@ mod tests {
         // The next draws on it, with no new mesh.
         let (mut commands, mut seen) = state.get_mut(&mut world).unwrap();
         pool.begin();
-        assert!(
-            pool.show(&1, triangle(3.), &mut meshes, &mut seen)
-                .is_none()
-        );
+        assert!(pool.show(&1, &triangle(3.), &mut meshes, &mut seen));
         pool.finish(&mut commands, &mut seen);
         state.apply(&mut world);
         assert_eq!(meshes.len(), 1);
@@ -290,12 +332,40 @@ mod tests {
 
     #[test]
     fn unused_vertices_have_no_area_and_stay_on_the_batch() {
-        let mut v = triangle(2.);
-        v.fill(room_for(3));
-        assert_eq!(v.positions.len(), MIN_ROOM);
-        assert_eq!(v.uvs.len(), MIN_ROOM);
-        assert_eq!(v.colors.len(), MIN_ROOM);
-        assert!(v.positions[3..].iter().all(|p| *p == [2., 0., 0.]));
+        let mesh = triangle(2.).filled(room_for(3));
+        assert_eq!(mesh.count_vertices(), MIN_ROOM);
+        assert!(positions(&mesh)[3..].iter().all(|p| *p == [2., 0., 0.]));
+    }
+
+    #[test]
+    fn a_mesh_rewritten_in_place_is_the_mesh_made_new() {
+        // Two triangles, then one, on the same mesh: the room as a new mesh
+        // of that one holds it.
+        let mut two = triangle(2.);
+        two.positions
+            .extend([[5., 5., 5.], [6., 5., 5.], [5., 6., 5.]]);
+        two.uvs.extend([[0.25; 2]; 3]);
+        two.colors.extend([[0.5; 4]; 3]);
+        let one = triangle(3.);
+        let room = room_for(6);
+        let mut kept = two.filled(room);
+        one.fill(&mut kept, room);
+        let whole = one.filled(room);
+        let bytes = whole.create_packed_vertex_buffer_data();
+        assert_eq!(kept.create_packed_vertex_buffer_data(), bytes);
+        assert_eq!(kept.compute_aabb(), whole.compute_aabb());
+        let p = positions(&kept);
+        assert!(p[3..].iter().all(|q| *q == p[0]));
+    }
+
+    #[test]
+    fn a_tick_starts_with_last_tick_s_batches_empty() {
+        let mut batches: HashMap<u8, Vertices> = HashMap::new();
+        batches.insert(1, triangle(1.));
+        batches.insert(2, Vertices::default());
+        clear_batches(&mut batches);
+        assert_eq!(batches.len(), 1);
+        assert!(batches[&1].is_empty() && batches[&1].positions.capacity() >= 3);
     }
 
     #[test]
