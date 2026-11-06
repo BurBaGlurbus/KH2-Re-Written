@@ -11532,6 +11532,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 if let Some(rows) = rt.steps.get(&(atkp, 0)) {
                     claw_samples.push(party_room::ClawSample {
                         instance,
+                        object: 0,
                         atkp,
                         aid,
                         group: group_id,

@@ -2166,6 +2166,9 @@ pub enum Attacker {
 #[derive(Clone, Debug)]
 pub struct ClawSample {
     pub instance: u64,
+    /// The attacker's objentry id (0 for the room's own enemy): its
+    /// container holds the attack's own guard spark (FUN_1403d10c0).
+    pub object: u32,
     pub atkp: u16,
     pub aid: u8,
     pub group: i32,
@@ -2646,8 +2649,13 @@ pub fn receive<W: player::World>(
             let sstm = kind.sstm;
             let has = |mo: u16| kind.motions.contains_key(&mo);
             let recoil = s != 2 && t != 2 && (s != 0 || t != 0) && !m.follower.airborne(world);
-            effect_queue.push(EffectRequest::System {
-                id: if recoil { 12 } else { 13 },
+            // FUN_1403d10c0: the attacker's own spark when its container has
+            // one, else (or with RefactSelf 2 as well) the system element.
+            effect_queue.push(EffectRequest::ClashSpark {
+                object: claw.object,
+                effect: rows[0].hit_effect,
+                own: rows[0].refact_self == 2,
+                element: if recoil { 12 } else { 13 },
                 at: contact,
             });
             if recoil {
@@ -2798,6 +2806,7 @@ pub fn probe_claw(game: &mut Game, member: usize, atkp: u16, shield: bool) -> bo
     let instance = (1u64 << 62) | aid as u64;
     rt.claws_now.push(ClawSample {
         instance,
+        object: 0,
         atkp,
         aid,
         group,

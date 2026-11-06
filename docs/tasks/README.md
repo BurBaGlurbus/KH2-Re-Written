@@ -328,3 +328,6 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T382](T382-spawn-arguments-final-xemnas.md) | Spawn arguments reach the objects; the final Xemnas fights | PASS for the fixes; the whole fight is not verified. |
 | [T383](T383-boss-fights-page-mission-gauges.md) | Boss fights page; mission gauges, OBJ_DAMAGE and signals to every fighter | PARTIAL: Sephiroth, Luxord, Saix paths work; not every fight run to its end. |
 | [T384](T384-1-0-performance-baseline.md) | The 1.0 performance baseline | Measured: 3.1% at 60 FPS in Station Plaza; the HUD gauge rasterizer leads in battle. |
+| [T401](T401-wall-push-on-real-maps.md) | The wall push works on real maps | PASS for the helper and its callers getting walls on real maps. |
+| [T402](T402-attack-ray-polygon.md) | The attack ray reports its polygon to scripts | PASS for the record's polygon. |
+| [T403](T403-party-guard-spark.md) | A party member's guard shows the attacker's own spark | PASS to compile and regress; the spark itself has not been seen in a run. |

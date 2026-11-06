@@ -790,6 +790,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 }
                 member_samples.push(party_room::ClawSample {
                     instance: ids.0 as u64,
+                    object: battle.assets.object_id,
                     atkp: w_id,
                     aid: ids.0,
                     group: ids.1,
