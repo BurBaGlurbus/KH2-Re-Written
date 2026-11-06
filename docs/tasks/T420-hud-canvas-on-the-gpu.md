@@ -28,26 +28,29 @@ The "gauge" cost in T384 is the whole field HUD canvas, not only the gauge: Sora
 | Unit tests on generated data: placement and uvs, batching in order, exact and ordered depths, sheet copies and drops | PASS |
 | GPU against software canvas, scripted battle, 12 frames (`cmp1`) | PASS: no pixel differs by more than 2/255 as the screen sees it (colour x alpha, and alpha); 16-20k pixels of ~92-128k drawn differ by 1-2. Large straight-colour differences occur only where alpha is near 0 |
 | The GPU HUD by eye (`gpu-005`, battle with a level-up panel) | PASS: gauges, ring fill, party faces, command menu, panel, status line |
-| CPU and memory, scripted battle at 60, 20 s each, before and after | Measured, see below |
-| Frame time before and after | See below |
+| CPU, memory and frame time, scripted battle, before and after | Measured, see below |
+| Frame time with no frame cap | NOT RUN: the uncapped runs stayed at 60 |
 | A person playing with it | NOT RUN |
 
 ## Results
 
-Scripted battle (`scene.ps1 -Scene battle`), release `perf-diag` builds, one run each, other sessions' builds keeping the PC at 100% busy for every run:
+Scripted battle (`scene.ps1 -Scene battle`), release `perf-diag` builds, 20 s samples, two pairs run alternately (before, after, then after, before), other sessions' builds and tours keeping the PC 85 to 100% busy for every run. CPU is of one core; at 60 FPS, 6% of a core is 1 ms a frame.
 
 | | Before (`14c3848`) | After |
 |---|---|---|
-| Process CPU, one core = 100% | 27.3% | 20.4% |
-| `hud canvas` thread | 4.65% | none |
-| `main` thread | 9.9% | 8.7% |
-| Private working set | 184 MiB | 106 MiB |
+| Process CPU, pair 1 / pair 2 | 42.0% / 42.5% | 36.5% / 35.9% |
+| CPU time per frame at 60 FPS | about 7.0 ms | about 6.0 ms |
+| `hud canvas` thread | 8.0% / 8.1% (about 1.3 ms a frame) | none |
+| Render thread (unnamed) | 13.7% / 13.0% | 14.9% / 14.6% |
+| `main` thread | 13.5% / 15.6% | 14.6% / 15.7% |
+| Private working set | 177 / 183 MiB | 128 / 94 MiB |
+| Frame time, median / mean | 16.74 / 17.63 ms, 16.69 / 18.49 ms | 16.75 / 18.22 ms, 16.71 / 18.55 ms |
 
-FRAME_TIMES
+The frame time is the 60 FPS cap's in both builds (the runs asked `--uncapped` stayed at 60 as well), so it does not move; what the change saves is CPU: about 1 ms a frame, the HUD thread's 1.3 ms less about 0.2 ms more on the render thread for the two passes. An earlier pair at 100% busy (both builds at 25 to 31 FPS) showed the same: 27.3% to 20.4%, the HUD thread's 4.7% gone.
 
 ## Uncertainty
 
-- Every run shared the PC with other sessions' builds and runs; one run each. The CPU split by thread is the firmest number: the HUD's thread is gone and nothing took its place.
+- Every run shared the PC with other sessions' builds and runs. The CPU split by thread is the firmest number: the HUD's thread is gone and the render thread grew a little.
 - Edge pixels differ by up to 2/255: GPU coverage follows the top-left rule where the software canvas drew pixel centres on an edge twice, and the GPU's bilinear weights and 8-bit blending round differently from the software canvas's floats.
 - The GPU canvas draws every HUD frame in full; it costs GPU time the software canvas did not (two passes over a 1366x832 target here), not measured.
 - Only the scripted battle's HUD was compared; menus seen only in other rooms (shops, Gummi, the camp's HUD use) were not.

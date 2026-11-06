@@ -188,3 +188,14 @@ Measured 2026-11-06 on the same PC, other sessions' builds and runs on it (syste
 | Scripted battle | 60 | 4.1% | 168 | 978 |
 
 A stack profile of the scripted battle (20 s, a `perf-diag` build) puts the HUD gauge's software rasterizer first: about 1.0 ms a frame on its own thread (7 to 8% of one core), redrawing 14 to 114 of its 4,472 tiles a frame, with 15% of them found in the drawn-tile cache. Effect mesh writes and uploads come to about 0.27 ms, skinning 0.14 ms. Nothing was changed for these numbers.
+
+## The HUD canvas on the GPU (T420)
+
+Measured 2026-11-06, the scripted battle at 60, release `perf-diag` builds of `14c3848` and of T420, two alternating pairs, other sessions' work keeping the PC 85 to 100% busy. CPU is of one core.
+
+| Build | Process CPU | `hud canvas` thread | Render thread | Private working set | Frame time, median |
+|---|---|---|---|---|---|
+| Before | 42.0%, 42.5% | 8.0%, 8.1% | 13.7%, 13.0% | 177, 183 MiB | 16.74, 16.69 ms |
+| After | 36.5%, 35.9% | none | 14.9%, 14.6% | 128, 94 MiB | 16.75, 16.71 ms |
+
+About 1 ms of CPU a frame is saved; the frame time stays at the cap.
