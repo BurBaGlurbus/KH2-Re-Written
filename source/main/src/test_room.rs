@@ -92,6 +92,7 @@ pub mod extension;
 pub use extension::{RoomExtension, RoomHooks, RoomSet, hooks};
 pub mod fighter;
 pub use fighter::{Fighter, Vitals};
+pub mod area_reset;
 pub mod boss_fight;
 pub mod game_over;
 pub mod game_save;
@@ -1021,6 +1022,10 @@ pub struct Transition {
     /// The next area, decoded on a worker thread while the iris closes
     /// (the screen holds black until it is done).
     pub job: Option<std::thread::JoinHandle<AreaJob>>,
+    /// A jump's arrival mode (FUN_140152990 stores it in DAT_140abad88 and
+    /// FUN_1401561b0 plays it): 1 fades in from black and 2 from white over
+    /// 15; None (mode 0, a door's) opens the iris (FUN_14015f560).
+    pub arrival: Option<u8>,
 }
 
 /// The decoded area, the fork that decoded it and the decode time (ms).
@@ -5735,11 +5740,22 @@ pub fn area_transition(
     trim.after_load();
     if let Some(t) = area.transition.as_mut() {
         t.stage = Stage::Opening;
-        t.iris = hud
-            .as_ref()
-            .and_then(|h| h.iris.as_ref())
-            .map(|s| sprite_sequence::Player::new(&s.sequence, 0));
-        t.fade.fade_in(1, false);
+        match t.arrival {
+            // FUN_1401561b0: a jump's mode 1 or 2 fades in over 15 with no
+            // iris, mode 0 opens at once.
+            Some(mode) => {
+                t.iris = None;
+                // [I] Mode 3 (a task's fade) is played as mode 1.
+                t.fade.fade_in(15, mode == 2);
+            }
+            None => {
+                t.iris = hud
+                    .as_ref()
+                    .and_then(|h| h.iris.as_ref())
+                    .map(|s| sprite_sequence::Player::new(&s.sequence, 0));
+                t.fade.fade_in(1, false);
+            }
+        }
     }
 }
 
@@ -9131,6 +9147,7 @@ pub fn simulate(
                             iris: None,
                             fade: Fade::default(),
                             target: (world, area, entrance),
+                            arrival: None,
                             job: start_area_job(&a.source, (world, area, entrance)),
                         });
                     }
@@ -9202,6 +9219,7 @@ pub fn simulate(
                         iris: None,
                         fade,
                         target: (world, place, entrance),
+                        arrival: None,
                         job: (!new_world)
                             .then(|| {
                                 start_area_job_with(&a.source, (world, place, entrance), programs)
@@ -15877,6 +15895,7 @@ pub fn run(
                     iris: None,
                     fade,
                     target: here,
+                    arrival: None,
                     job: None,
                 }
             }),
@@ -16974,6 +16993,7 @@ impl Plugin for RoomPlugin {
                             chest::count_journal,
                             chest::sync_holdings,
                             story_events::tick,
+                            area_reset::tick,
                         )
                             .chain(),
                         talk_tick,

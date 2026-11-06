@@ -228,18 +228,73 @@ fn run_entry(
             // [I] FUN_140152a90 waits for the camp: the notice opens as the
             // next room starts here, where no camp waits for the jump.
             game.party_notice = notice;
+            // FUN_1403a46e0's mode from the jump's fade word (s5), then
+            // FUN_140156520: bit 31 only stores the arrival, 1 fades out to
+            // black and 2 to white over 15, 0 closes the iris.
+            let (leave, arrival) = jump_mode(entry.jump.map_or(-1, |j| j[5]));
             let mut fade = Fade::default();
-            fade.fade_out(15, false);
+            let stage = match leave {
+                Leave::Iris => Stage::Closing,
+                Leave::Fade { white } => {
+                    fade.fade_out(15, white);
+                    Stage::Black
+                }
+                Leave::Cut => {
+                    fade.fade_out(1, false);
+                    Stage::Black
+                }
+            };
+            // FUN_140152990 keeps the jump's reset kind for FUN_140152a90.
+            if let Some(kind) = entry.party_reset.filter(|&k| k != 0) {
+                super::area_reset::apply(game, kind.into());
+            }
             a.transition = Some(Transition {
-                stage: Stage::Black,
+                stage,
                 iris: None,
                 fade,
                 target: (world, place, entrance),
+                arrival,
                 job: start_area_job_with(&a.source, (world, place, entrance), programs),
             });
         }
     }
     true
+}
+
+/// How a jump leaves the field (FUN_140156520 by the mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leave {
+    /// Mode 0: the iris closes (FUN_14015f770, the door's sequence).
+    Iris,
+    /// Modes 1 and 2: a fade to black or white over 15.
+    Fade { white: bool },
+    /// Bit 31: no fade-out, the arrival mode only.
+    Cut,
+}
+
+/// FUN_1403a46e0's fade word (s5) into how the field is left and the arrival
+/// FUN_1401561b0 plays (None, mode 0, is the iris opening, FUN_14015f560). A
+/// word with bit 14 has no fade-out (bit 31); a negative one counts as 0.
+/// Mode 3, a task's own fade, is played as black [I].
+fn jump_mode(word: i16) -> (Leave, Option<u8>) {
+    let mut f = i32::from(word);
+    if f < 0 {
+        f = 0;
+    } else if f & 0x4000 != 0 {
+        f = (f & !0x4000) | i32::MIN;
+    }
+    let mode = (f & 0x3fff_ffff) as u8;
+    let arrival = (mode != 0).then_some(mode);
+    let leave = if f < 0 {
+        Leave::Cut
+    } else {
+        match mode {
+            0 => Leave::Iris,
+            2 => Leave::Fade { white: true },
+            _ => Leave::Fade { white: false },
+        }
+    };
+    (leave, arrival)
 }
 
 /// The image at the jump's place, and the event program, which starts the next
@@ -306,4 +361,19 @@ fn start_event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,
         "world":world,"area":number,"entrance":entrance,"programs":programs,"started":started}),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_jump_fade_word_picks_the_fade_out_and_the_arrival() {
+        // 1 black, 2 white, 0 the iris; bit 14 keeps only the arrival.
+        assert_eq!(jump_mode(1), (Leave::Fade { white: false }, Some(1)));
+        assert_eq!(jump_mode(2), (Leave::Fade { white: true }, Some(2)));
+        assert_eq!(jump_mode(0), (Leave::Iris, None));
+        assert_eq!(jump_mode(-1), (Leave::Iris, None));
+        assert_eq!(jump_mode(0x4002), (Leave::Cut, Some(2)));
+    }
 }

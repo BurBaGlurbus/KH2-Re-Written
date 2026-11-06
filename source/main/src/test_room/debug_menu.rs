@@ -2143,6 +2143,7 @@ pub fn warp_with(area: &mut AreaRes, target: (u8, u8, u8), programs: [i16; 3]) {
         iris: None,
         fade: Fade::default(),
         target,
+        arrival: None,
         job: start_area_job_with(&area.source, target, programs),
     });
 }

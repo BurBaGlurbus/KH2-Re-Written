@@ -80,6 +80,7 @@ fn start_warp(area: &mut AreaRes, target: (u8, u8)) {
         iris: None,
         fade: Fade::default(),
         target,
+        arrival: None,
         job: start_area_job(&area.source, target),
     });
 }
