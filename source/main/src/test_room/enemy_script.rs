@@ -28,6 +28,8 @@ struct BrainEnv<'a> {
     /// Each command's (+0x22 chain, +0x1f decider, +0xc flags).
     commands: &'a CommandWindows,
     fx: &'a BrainFx,
+    /// The object's own collider id (its collision meshes, CB+0x80).
+    own_collider: Option<u32>,
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -247,8 +249,14 @@ impl Env for BrainEnv<'_> {
             mode: body.mode,
             class: body.class,
         };
-        let (position, no_floor, normal) =
-            map.body_move(&body, from, displacement, airborne, normal);
+        let (position, no_floor, normal) = map.body_move(
+            &body,
+            from,
+            displacement,
+            airborne,
+            normal,
+            self.own_collider,
+        );
         Some(enemy::env::MapMove {
             position,
             no_floor,
@@ -644,6 +652,9 @@ pub struct ScriptBrain {
     pub presentations: Vec<(&'static str, Option<u32>, [u32; 8])>,
     /// See [`ScriptReports::occ`].
     pub occ: Vec<(Option<i32>, bool)>,
+    /// Its own collider id once its meshes joined the map (the host sets
+    /// it): its body never meets them.
+    pub collider: Option<u32>,
 }
 
 pub fn script_payload(source: &ProbeSource, model: &str) -> Result<Vec<u8>, String> {
@@ -802,6 +813,7 @@ impl ScriptBrain {
             self.world.player_damage = d;
         }
         let env = BrainEnv {
+            own_collider: self.collider,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -840,6 +852,7 @@ impl ScriptBrain {
     ) {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
+            own_collider: self.collider,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -870,6 +883,7 @@ impl ScriptBrain {
     ) -> Vec<enemy::world::MissionCall> {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
+            own_collider: self.collider,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -936,6 +950,7 @@ impl ScriptBrain {
             sora_mpdrive: Vec::new(),
             presentations: Vec::new(),
             occ: Vec::new(),
+            collider: None,
         }
     }
 
@@ -954,6 +969,7 @@ impl ScriptBrain {
         self.fresh_world();
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1059,6 +1075,7 @@ impl ScriptBrain {
         self.offer_targets = [None; 8];
         self.fx.fresh = self.world.effect_watermark();
         let env = BrainEnv {
+            own_collider: self.collider,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1184,6 +1201,7 @@ impl ScriptBrain {
     /// script's hit callback runs (FUN_1403d1730).
     pub fn mark_attack_hit(&mut self, slot: usize) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1221,6 +1239,7 @@ impl ScriptBrain {
     /// reflected and the script's reflect callback runs (FUN_1403d2140).
     pub fn mark_attack_reflected(&mut self, slot: usize) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1390,6 +1409,7 @@ impl ScriptBrain {
             return;
         };
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1823,6 +1843,7 @@ impl ScriptBrain {
     /// object (`slot`) or a motion window's attack `param_id`.
     pub fn attack_reached_player(&mut self, slot: Option<usize>, param_id: i32) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1997,6 +2018,7 @@ impl ScriptBrain {
         record: super::enemy_battle::HitRecordInfo,
     ) -> Option<i32> {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2075,6 +2097,7 @@ impl ScriptBrain {
     /// Flare's thread reads as the orb struck back).
     pub fn hit_made(&mut self, id: u32, hit: &enemy::damage::Hit<'_>) -> Option<i32> {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2099,6 +2122,7 @@ impl ScriptBrain {
 
     pub fn reflect(&mut self, motion: usize, back: f32) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2164,6 +2188,7 @@ impl ScriptBrain {
     /// hit callback runs (FUN_1403d1730).
     pub fn mark_attack_hit_on(&mut self, slot: usize, target: u32) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2202,6 +2227,7 @@ impl ScriptBrain {
             self.world.static_write(record + k as u32 * 4, word);
         }
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2267,6 +2293,7 @@ impl ScriptBrain {
     /// and the queue end first.
     pub fn start_act(&mut self, name: &[u8]) {
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2297,6 +2324,7 @@ impl ScriptBrain {
         }
         self.object.sys.hp = 0;
         let env = BrainEnv {
+            own_collider: self.collider,
             room: None,
             clips: ClipView {
                 base: &self.clips,

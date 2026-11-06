@@ -9235,8 +9235,17 @@ pub fn simulate(
         if game.party_anim_tour {
             party_anim_tour::drive(&mut game, tick);
         }
+        // The members move through the same map solver: what Sora rides
+        // stays his.
+        let riding = match &game.world {
+            RoomWorld::Map(map) => map.riding(),
+            RoomWorld::Triangles(_) => None,
+        };
         party_room::tick(&mut game, tick);
         party_room::push_party(&mut game, tick);
+        if let RoomWorld::Map(map) = &game.world {
+            map.set_riding(riding);
+        }
         party_limit::hand_over(&mut game);
         // Drive: requests, the form change, the form gauge (after the player
         // tick, like FUN_1403a92c0 / FUN_140404a40).

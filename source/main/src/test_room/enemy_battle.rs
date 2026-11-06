@@ -1634,6 +1634,10 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                         for &(bone, on) in &reports.occ {
                             map.switch_colliders(actor.id, bone, on);
                         }
+                        // Its own meshes stay out of its body's solve (CB+0x80).
+                        if let Brain::Script(a) = &mut battle.brain {
+                            a.collider = map.collider_id(actor.id);
+                        }
                     }
                     for &(id, _) in &reports.sounds {
                         if let Ok(id) = u32::try_from(id) {

@@ -1649,6 +1649,15 @@ impl MapWorld {
             .collect()
     }
 
+    /// What Sora rides, kept across another body's moves through this map
+    /// (the party members move through the same solver).
+    pub fn riding(&self) -> Option<(u64, usize)> {
+        *self.riding.lock().expect("riding")
+    }
+    pub fn set_riding(&self, riding: Option<(u64, usize)>) {
+        *self.riding.lock().expect("riding") = riding;
+    }
+
     /// An object's collider id, if it has meshes.
     pub fn collider_id(&self, owner: u64) -> Option<u32> {
         self.colliders
@@ -1703,6 +1712,8 @@ impl MapWorld {
     /// coordinates; the floor normal stays in the engine's frame and is
     /// the caller's to keep (obj+0x758). Returns the feet, CB+0x74 bit 0
     /// and the new normal.
+    /// `own` is the body's own collider id (CB+0x80): its meshes are left
+    /// out of its solve.
     pub fn body_move(
         &self,
         body: &Body,
@@ -1710,23 +1721,57 @@ impl MapWorld {
         displacement: [f32; 3],
         airborne: bool,
         normal: [f32; 3],
+        own: Option<u32>,
     ) -> ([f32; 3], bool, [f32; 3]) {
         let mut d = engine(displacement);
         if !airborne {
             d = collision::project_on_floor(d, [-normal[0], -normal[1], -normal[2]]);
         }
-        let s = collision::solve(
-            &self.world,
-            body,
-            &Query {
-                start: engine(start),
-                displacement: d,
-                airborne,
-                extra_snap: 0.,
-            },
-        );
-        let floor = collision::floor_info(&self.world, &s);
-        (engine(s.position), s.no_floor, floor.normal)
+        self.with_colliders(|colliders, _| {
+            let s = collision::solve_with(
+                &self.world,
+                colliders,
+                own,
+                body,
+                &Query {
+                    start: engine(start),
+                    displacement: d,
+                    airborne,
+                    extra_snap: 0.,
+                },
+            );
+            let floor = collision::floor_info_with(&self.world, colliders, &s);
+            (engine(s.position), s.no_floor, floor.normal)
+        })
+    }
+
+    /// The objects' meshes that are switched on (the list at
+    /// DAT_140abccc0), with each one's owner and mesh index.
+    fn with_colliders<R>(
+        &self,
+        f: impl FnOnce(&[collision::Collider<'_>], &[(u64, usize)]) -> R,
+    ) -> R {
+        let list = self.colliders.lock().expect("colliders");
+        let mut owners = Vec::new();
+        let colliders: Vec<collision::Collider<'_>> = list
+            .iter()
+            .flat_map(|c| {
+                c.meshes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| !m.off)
+                    .map(move |(i, m)| (c, i, m))
+            })
+            .map(|(c, i, m)| {
+                owners.push((c.owner, i));
+                collision::Collider {
+                    id: c.id,
+                    world: &m.world,
+                    solid: c.solid,
+                }
+            })
+            .collect();
+        f(&colliders, &owners)
     }
 
     /// A script's map-line query (FUN_14040c2b0 -> FUN_140171350) in scene
@@ -1810,49 +1855,30 @@ impl player::World for MapWorld {
             let n = *self.floor_normal.lock().expect("floor normal");
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
-        // FUN_14016fec0 with the objects' meshes that are switched on (the
-        // list at DAT_140abccc0).
-        let list = self.colliders.lock().expect("colliders");
-        let mut owners = Vec::new();
-        let colliders: Vec<collision::Collider<'_>> = list
-            .iter()
-            .flat_map(|c| {
-                c.meshes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| !m.off)
-                    .map(move |(i, m)| (c, i, m))
-            })
-            .map(|(c, i, m)| {
-                owners.push((c.owner, i));
-                collision::Collider {
-                    id: c.id,
-                    world: &m.world,
-                    solid: c.solid,
-                }
-            })
-            .collect();
-        let s = collision::solve_with(
-            &self.world,
-            &colliders,
-            None,
-            &SORA_BODY,
-            &Query {
-                start: engine(start),
-                displacement: d,
-                airborne,
-                extra_snap: 0.,
-            },
-        );
-        let floor = collision::floor_info_with(&self.world, &colliders, &s);
-        // FUN_140409f30 then FUN_140409e70: a grounded move that ends on an
-        // object's mesh rides it next tick.
-        *self.riding.lock().expect("riding") = s
-            .collider
-            .filter(|_| s.floor_from_collider && !airborne && !s.no_floor)
-            .and_then(|i| owners.get(i).copied());
-        drop(colliders);
-        drop(list);
+        // FUN_14016fec0 with the objects' meshes that are switched on.
+        let (s, floor, riding) = self.with_colliders(|colliders, owners| {
+            let s = collision::solve_with(
+                &self.world,
+                colliders,
+                None,
+                &SORA_BODY,
+                &Query {
+                    start: engine(start),
+                    displacement: d,
+                    airborne,
+                    extra_snap: 0.,
+                },
+            );
+            let floor = collision::floor_info_with(&self.world, colliders, &s);
+            // FUN_140409f30 then FUN_140409e70: a grounded move that ends on
+            // an object's mesh rides it next tick.
+            let riding = s
+                .collider
+                .filter(|_| s.floor_from_collider && !airborne && !s.no_floor)
+                .and_then(|i| owners.get(i).copied());
+            (s, floor, riding)
+        });
+        *self.riding.lock().expect("riding") = riding;
         *self.floor_normal.lock().expect("floor normal") = floor.normal;
         self.floor_ground
             .store(floor.ground, std::sync::atomic::Ordering::Relaxed);

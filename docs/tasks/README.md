@@ -346,4 +346,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T418](T418-edge-refusal.md) | Edge refusal: the floor-projected probe and type 0xf | PASS for the probe and the type rule. |
 | [T420](T420-hud-canvas-on-the-gpu.md) | The field HUD canvas is drawn on the GPU | PASS: same picture within 2/255; the HUD's CPU thread is gone. |
 | [T421](T421-object-collision-meshes.md) | Objects' own collision meshes: stand on them, ride them | PASS for the solver, the meshes and Sora's side; standing and riding haven't been seen in a run. |
+| [T422](T422-meshes-for-every-body.md) | Enemies and the party meet the objects' meshes | PASS for the meshes in every body's solve. |
 | [T430](T430-lighter-effect-renderer.md) | A lighter effect renderer, with the same pictures | PASS: about 24 MiB less commit in battle, effect batches bit-identical; CPU unchanged. |
