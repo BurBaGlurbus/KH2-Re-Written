@@ -16,6 +16,9 @@ use super::*;
 const TOUR_ZONE_TICKS: u64 = 450;
 /// How often the tour puts Sora near the nearest enemy.
 const TOUR_CLOSE_TICKS: u64 = 120;
+/// [Tour setup] How far from its boss a reaction shape may stand for the tour
+/// to put Sora on it (B_BB100's is 150 behind him).
+const TOUR_REACTION_REACH: f32 = 400.;
 
 #[derive(Resource, Default)]
 pub struct AreaEnemies {
@@ -360,23 +363,28 @@ pub fn tick(
             });
         // A boss's reaction command on offer comes first: it can stand behind
         // the boss (B_BB100's), where a walk from the front does not reach.
+        // Only a shape by the boss with floor under it: B_EX110's origin-bound
+        // group 21 stands about 680 out, and off the tt20 floor as he turns,
+        // where Sora fell for the rest of the run and no hit could land.
+        let world = &game.world;
         let offered = fighting().filter(boss).find_map(|a| {
             let b = a.battle.as_ref()?;
-            b.pose
-                .reactions
-                .iter()
-                .find(|(shape, kind, argument)| {
-                    *kind == data::object_collision::REACTION
-                        && b.brain.reaction_offered(
-                            i32::from(*argument),
-                            i32::from(shape.group),
-                            b.assets.default_groups,
-                        )
-                })
-                .map(|(shape, ..)| shape.centre)
+            let boss_at = Vec3::from_array(b.brain.position());
+            b.pose.reactions.iter().find_map(|(shape, kind, argument)| {
+                let at = shape.centre;
+                let near = ((at - boss_at) * Vec3::new(1., 0., 1.)).length() <= TOUR_REACTION_REACH;
+                let offered = *kind == data::object_collision::REACTION
+                    && b.brain.reaction_offered(
+                        i32::from(*argument),
+                        i32::from(shape.group),
+                        b.assets.default_groups,
+                    );
+                let floor = world.floor(at.x, at.z, boss_at.y + 200.)?;
+                (near && offered).then_some([at.x, floor, at.z])
+            })
         });
         if let Some(at) = offered {
-            game.sora.player.position = [at.x, sora.y, at.z];
+            game.sora.player.position = at;
         } else if let Some(at) = nearest
             && at.distance(sora) > 300.
         {

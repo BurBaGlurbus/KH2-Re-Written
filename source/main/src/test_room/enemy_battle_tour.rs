@@ -279,7 +279,16 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
         .iter()
         .map(|a| {
             let battle = a.battle.as_ref().map(|b| {
+                let centres = |shapes: &mut dyn Iterator<Item = &enemy_combat::WorldShape>| {
+                    shapes
+                        .map(|s| [s.group as f32, s.centre.x, s.centre.y, s.centre.z, s.radius])
+                        .collect::<Vec<_>>()
+                };
+                let p = &b.pose;
                 serde_json::json!({"hp":b.brain.hp(),"alive":b.brain.alive(),
+                    "body":centres(&mut p.body.iter()),"targets":centres(&mut p.targets.iter()),
+                    "reactions":centres(&mut p.reactions.iter().map(|(s, ..)| s)),
+                    "attacks":centres(&mut p.attacks.values().flatten()),
                     "act":b.brain.description(),"motion":b.brain.motion(),
                     "position":b.brain.position(),"error":b.error,"state":b.brain.boss_state()})
             });
@@ -288,8 +297,9 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
         })
         .collect();
     let (incoming, outgoing) = (game.enemy_incoming_hits, game.enemy_outgoing_hits);
+    let sora = game.sora.player.position;
     game.event(serde_json::json!({"event":"area_enemies_checkpoint","tick":tick,
-        "actors":actors,"positive_damage_to_player":incoming,"positive_damage_to_enemies":outgoing}));
+        "actors":actors,"sora":sora,"positive_damage_to_player":incoming,"positive_damage_to_enemies":outgoing}));
     if tick == end() {
         let pass = !gallery.actors.is_empty()
             && gallery
