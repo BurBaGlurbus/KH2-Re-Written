@@ -8964,6 +8964,7 @@ pub fn simulate(
         } else if let Some(step) = (room_hooks.sora_step)(&mut game, &input, buttons, tick) {
             step
         } else {
+            let mut rode = None;
             let Game {
                 sora,
                 params,
@@ -8971,7 +8972,23 @@ pub fn simulate(
                 world,
                 ..
             } = &mut *game;
-            sora.player.tick(&input, params, clips, world)
+            // FUN_1403b89a0 -> FUN_14040a0a0: standing on an object's mesh,
+            // its last move carries Sora along and turns him with it.
+            if let RoomWorld::Map(map) = world
+                && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
+            {
+                sora.player.push[0] += carry.x;
+                sora.player.push[2] += carry.z;
+                sora.player.yaw += turn;
+                rode = Some((carry, turn));
+            }
+            let step = sora.player.tick(&input, params, clips, world);
+            if let Some((carry, turn)) = rode {
+                let record = serde_json::json!({"event":"sora_rides","tick":tick,
+                    "carry":carry.to_array(),"turn":turn});
+                game.event(record);
+            }
+            step
         }
     };
     keyblade_tick(&mut game, tick);

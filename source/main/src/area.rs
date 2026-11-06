@@ -1498,7 +1498,40 @@ pub struct MapWorld {
     /// Material of the floor polygon last hit (poly byte 0, 0 without one):
     /// the footstep sound's material (obj+0x780).
     floor_ground: std::sync::atomic::AtomicU8,
+    /// The objects' own collision meshes (obj+0x9c0, FUN_14040a2b0), each
+    /// object's in one record.
+    colliders: std::sync::Mutex<Vec<ObjectColliders>>,
+    /// What Sora stood on after his last move (obj+0x9d8, FUN_140409e70):
+    /// the owner and mesh.
+    riding: std::sync::Mutex<Option<(u64, usize)>>,
 }
+
+/// One object's collision meshes, placed every tick by its bones
+/// (FUN_14040a380).
+pub struct ObjectColliders {
+    /// The host's key for the object (a battle actor's id).
+    pub owner: u64,
+    /// Its collider id (`DAT_142ae9de0` at creation): its own body never
+    /// meets them (CB+0x80).
+    pub id: u32,
+    /// Objentry +0x12 bit 6: they push bodies; without it they can only be
+    /// stood on (FUN_140163b80 sets +0x10 bit 0).
+    pub solid: bool,
+    pub meshes: Vec<ObjectMesh>,
+}
+
+pub struct ObjectMesh {
+    /// The bone code its matrix follows (FUN_1403b50f0).
+    pub bone: i32,
+    pub world: collision::World,
+    /// +0x10 bit 1: switched off by a script (`obj_disable_occ`).
+    pub off: bool,
+    /// The matrix before the last placement: a rider moves by the change.
+    pub previous: Option<[f32; 16]>,
+}
+
+/// The next collider id (`DAT_142ae9de0`).
+static NEXT_COLLIDER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 impl MapWorld {
     /// The visible collision polygons as scene-coordinate triangles.
@@ -1522,7 +1555,123 @@ impl MapWorld {
             world,
             floor_normal: std::sync::Mutex::new(FLOOR_NONE.0),
             floor_ground: std::sync::atomic::AtomicU8::new(FLOOR_NONE.1),
+            colliders: std::sync::Mutex::new(Vec::new()),
+            riding: std::sync::Mutex::new(None),
         }
+    }
+
+    /// FUN_14040a2b0: an object's meshes join the solve (replacing any it
+    /// had); returns their collider id.
+    pub fn add_colliders(
+        &self,
+        owner: u64,
+        solid: bool,
+        meshes: Vec<(i32, collision::World)>,
+    ) -> u32 {
+        let id = NEXT_COLLIDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut list = self.colliders.lock().expect("colliders");
+        list.retain(|c| c.owner != owner);
+        list.push(ObjectColliders {
+            owner,
+            id,
+            solid,
+            meshes: meshes
+                .into_iter()
+                .map(|(bone, world)| ObjectMesh {
+                    bone,
+                    world,
+                    off: false,
+                    previous: None,
+                })
+                .collect(),
+        });
+        id
+    }
+
+    /// FUN_140409de0: the meshes of objects `keep` refuses leave the solve.
+    pub fn retain_colliders(&self, keep: impl Fn(u64) -> bool) {
+        self.colliders
+            .lock()
+            .expect("colliders")
+            .retain(|c| keep(c.owner));
+    }
+
+    /// FUN_14040a380: each mesh of `owner` takes the engine matrix its bone
+    /// code gives (`place`, None leaves it where it was).
+    pub fn place_colliders(&self, owner: u64, place: impl Fn(i32) -> Option<[f32; 16]>) {
+        let mut list = self.colliders.lock().expect("colliders");
+        for c in list.iter_mut().filter(|c| c.owner == owner) {
+            for m in &mut c.meshes {
+                if let Some(matrix) = place(m.bone) {
+                    m.previous = Some(m.world.matrix());
+                    m.world.set_matrix(matrix);
+                }
+            }
+        }
+    }
+
+    /// `obj_disable_occ` / `obj_enable_occ` (all of an object's meshes,
+    /// FUN_140409fc0 / FUN_14040a060) and their `_bone` forms (FUN_140409f60
+    /// / FUN_14040a000).
+    pub fn switch_colliders(&self, owner: u64, bone: Option<i32>, on: bool) {
+        let mut list = self.colliders.lock().expect("colliders");
+        for c in list.iter_mut().filter(|c| c.owner == owner) {
+            for m in c
+                .meshes
+                .iter_mut()
+                .filter(|m| bone.is_none_or(|b| b == m.bone))
+            {
+                m.off = !on;
+            }
+        }
+    }
+
+    /// `obj_clear_occ` (FUN_14042c500): the object no longer has meshes.
+    pub fn clear_colliders(&self, owner: u64) {
+        self.retain_colliders(|o| o != owner);
+    }
+
+    /// For each of `owner`'s meshes, the share of its polygons that face up
+    /// (a walkable floor) as it stands now.
+    pub fn collider_floors(&self, owner: u64) -> Vec<f32> {
+        let list = self.colliders.lock().expect("colliders");
+        list.iter()
+            .filter(|c| c.owner == owner)
+            .flat_map(|c| &c.meshes)
+            .map(|m| {
+                let n = m.world.polygons().len().max(1);
+                let up = (0..n as u16)
+                    .filter_map(|i| m.world.polygon_normal(i))
+                    .filter(|v| v[1] < -0.5)
+                    .count();
+                up as f32 / n as f32
+            })
+            .collect()
+    }
+
+    /// An object's collider id, if it has meshes.
+    pub fn collider_id(&self, owner: u64) -> Option<u32> {
+        self.colliders
+            .lock()
+            .expect("colliders")
+            .iter()
+            .find(|c| c.owner == owner)
+            .map(|c| c.id)
+    }
+
+    /// FUN_14040a0a0 for Sora: when his last move left him on an object's
+    /// mesh, where that mesh's last placement carries a point at `at`
+    /// (scene) and by how much it turns his heading (scene yaw).
+    pub fn ride(&self, at: Vec3) -> Option<(Vec3, f32)> {
+        let (owner, mesh) = (*self.riding.lock().expect("riding"))?;
+        let list = self.colliders.lock().expect("colliders");
+        let m = list.iter().find(|c| c.owner == owner)?.meshes.get(mesh)?;
+        let previous = m.previous?;
+        let p = engine(at.to_array());
+        let carried = m.world.carried(&previous, p);
+        let d = engine([carried[0] - p[0], carried[1] - p[1], carried[2] - p[2]]);
+        // Engine yaw Y = pi - scene yaw: an engine turn is the opposite one.
+        Some((Vec3::from_array(d), -m.world.carried_turn(&previous)))
     }
 
     /// Puts another body's previous floor normal and material in place of
@@ -1661,8 +1810,32 @@ impl player::World for MapWorld {
             let n = *self.floor_normal.lock().expect("floor normal");
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
-        let s = collision::solve(
+        // FUN_14016fec0 with the objects' meshes that are switched on (the
+        // list at DAT_140abccc0).
+        let list = self.colliders.lock().expect("colliders");
+        let mut owners = Vec::new();
+        let colliders: Vec<collision::Collider<'_>> = list
+            .iter()
+            .flat_map(|c| {
+                c.meshes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| !m.off)
+                    .map(move |(i, m)| (c, i, m))
+            })
+            .map(|(c, i, m)| {
+                owners.push((c.owner, i));
+                collision::Collider {
+                    id: c.id,
+                    world: &m.world,
+                    solid: c.solid,
+                }
+            })
+            .collect();
+        let s = collision::solve_with(
             &self.world,
+            &colliders,
+            None,
             &SORA_BODY,
             &Query {
                 start: engine(start),
@@ -1671,7 +1844,15 @@ impl player::World for MapWorld {
                 extra_snap: 0.,
             },
         );
-        let floor = collision::floor_info(&self.world, &s);
+        let floor = collision::floor_info_with(&self.world, &colliders, &s);
+        // FUN_140409f30 then FUN_140409e70: a grounded move that ends on an
+        // object's mesh rides it next tick.
+        *self.riding.lock().expect("riding") = s
+            .collider
+            .filter(|_| s.floor_from_collider && !airborne && !s.no_floor)
+            .and_then(|i| owners.get(i).copied());
+        drop(colliders);
+        drop(list);
         *self.floor_normal.lock().expect("floor normal") = floor.normal;
         self.floor_ground
             .store(floor.ground, std::sync::atomic::Ordering::Relaxed);

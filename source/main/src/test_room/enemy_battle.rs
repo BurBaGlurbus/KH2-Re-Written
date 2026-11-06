@@ -1345,6 +1345,16 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
         team.keys.clear();
         team.words.clear();
     }
+    // FUN_140409de0 with the object: a removed actor's meshes leave the
+    // solve.
+    if let RoomWorld::Map(map) = &game.world {
+        map.retain_colliders(|owner| {
+            gallery
+                .actors
+                .iter()
+                .any(|a| a.id == owner && a.battle.as_ref().is_some_and(|b| !b.brain.gone()))
+        });
+    }
     for k in 0..gallery.actors.len() {
         let (before, rest) = gallery.actors.split_at_mut(k);
         let Some((actor, after)) = rest.split_first_mut() else {
@@ -1574,8 +1584,57 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     Ok(_) => {}
                 }
                 super::enemy_motion_fx::scan(&mut game, actor);
+                // FUN_14040a2b0 at the object's creation, then FUN_14040a380
+                // every update: its own collision meshes follow its bones.
+                let mut joined = None;
+                if let Some(battle) = actor.battle.as_ref()
+                    && let Some(meshes) = battle.assets.meshes.as_ref()
+                    && let RoomWorld::Map(map) = &game.world
+                {
+                    let (position, yaw) = (actor.position, actor.yaw);
+                    let place =
+                        |bone| super::enemy_combat::mesh_matrix(bone, &battle.bones, position, yaw);
+                    let fresh = map.collider_id(actor.id).is_none();
+                    if fresh {
+                        map.add_colliders(actor.id, meshes.solid, meshes.meshes.clone());
+                    }
+                    if fresh || tick.is_multiple_of(600) {
+                        // Where each mesh's frame stands, scene side.
+                        let at: Vec<[f32; 4]> = meshes
+                            .meshes
+                            .iter()
+                            .filter_map(|(bone, world)| {
+                                let m = place(*bone)?;
+                                // The mesh's highest corner, scene side.
+                                let top = world
+                                    .polygons()
+                                    .iter()
+                                    .flat_map(|p| p.corners.clone())
+                                    .map(|v| -(v[0] * m[1] + v[1] * m[5] + v[2] * m[9] + m[13]))
+                                    .fold(f32::MIN, f32::max);
+                                Some([m[12], -m[13], -m[14], top])
+                            })
+                            .collect();
+                        joined = Some((meshes.meshes.len(), meshes.solid, at, Vec::new()));
+                    }
+                    map.place_colliders(actor.id, place);
+                    if let Some(j) = joined.as_mut() {
+                        j.3 = map.collider_floors(actor.id);
+                    }
+                }
+                if let Some((meshes, solid, at, floors)) = joined {
+                    let record = serde_json::json!({"event":"object_colliders","tick":tick,
+                        "actor":actor.id,"meshes":meshes,"solid":solid,"frames":at,"floors":floors,
+                        "position":actor.position.to_array()});
+                    game.event(record);
+                }
                 if let Some(battle) = actor.battle.as_mut() {
                     let reports = battle.brain.take_script_reports();
+                    if let RoomWorld::Map(map) = &game.world {
+                        for &(bone, on) in &reports.occ {
+                            map.switch_colliders(actor.id, bone, on);
+                        }
+                    }
                     for &(id, _) in &reports.sounds {
                         if let Ok(id) = u32::try_from(id) {
                             game.sound_queue.push((id, "enemy_script_se"));

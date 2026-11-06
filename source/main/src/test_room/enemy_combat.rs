@@ -183,6 +183,61 @@ pub struct EnemyCombat {
     pub weight: f32,
     /// Bone codes 0x4001 / 0x4009: see [`centre_offsets`].
     pub centres: [Vec3; 2],
+    /// Its own collision meshes (see [`ObjectMeshes`]).
+    pub meshes: Option<std::sync::Arc<ObjectMeshes>>,
+}
+
+/// An object's own collision meshes (`obj/<model>.a.us` BAR type 0x26,
+/// FUN_1403da940 -> FUN_14040a2b0), unplaced.
+pub struct ObjectMeshes {
+    /// Objentry +0x48 bit 6: they push bodies, not only hold them up.
+    pub solid: bool,
+    /// Each mesh's bone code and collision.
+    pub meshes: Vec<(i32, collision::World)>,
+}
+
+/// Reads an object's collision meshes, if its effect archive has them.
+pub fn object_meshes(library: &mut Library, model: &str, flags: u16) -> Option<ObjectMeshes> {
+    let name = format!("obj/{model}.a.us");
+    library.find(&name)?;
+    let archive = library.read(&name).ok()?;
+    let table = bar::read_bar(&archive).ok()?;
+    let e = table
+        .entries
+        .iter()
+        .find(|e| e.entry_type == data::object_collision_meshes::ENTRY_TYPE && e.size > 8)?;
+    let bytes = archive.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+    let meshes = data::object_collision_meshes::read(bytes)
+        .ok()?
+        .into_iter()
+        // FUN_1401722f0(coct, .., -1): every group on.
+        .filter_map(|m| Some((m.bone, collision::World::new(&m.collision, !0).ok()?)))
+        .collect();
+    Some(ObjectMeshes {
+        solid: flags >> 6 & 1 != 0,
+        meshes,
+    })
+}
+
+/// FUN_1403b50f0's matrix for a collision mesh, in the engine's frame as a
+/// row-vector array (`p' = p · M`, glam's column array): the object's frame
+/// (0x4000) or a posed bone, both on the object's place and heading. The
+/// scene is (x, -y, -z) of the engine. None for codes the meshes don't use.
+pub fn mesh_matrix(bone: i32, bones: &ActorBones, position: Vec3, yaw: f32) -> Option<[f32; 16]> {
+    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
+    let root = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), position);
+    // As `transform_shapes` places a shape: the origin's offsets turned by
+    // [`origin_offset`], a bone's through its matrix less the root its
+    // position already carries.
+    let local = match bone {
+        0x4000 => Mat4::from_diagonal(Vec4::new(-1., -1., 1., 1.)),
+        b if b >= 0 => {
+            Mat4::from_translation(-bones.removed_root) * *bones.matrices.get(b as usize)?
+        }
+        _ => return None,
+    };
+    let m = flip * root * local;
+    m.is_finite().then(|| m.to_cols_array())
 }
 
 /// Bone codes 0x4001 / 0x4009 (FUN_1403b50f0): the centre of the first
@@ -335,6 +390,8 @@ impl EnemyCombat {
             .collect();
         let weight = object.weight();
         let centres = centre_offsets(&collision, default_groups);
+        let meshes =
+            object_meshes(&mut library, &entry.model_name, object.flags).map(std::sync::Arc::new);
         let reactions = reaction_shapes(&collision, kind.model.skinning.bones.len());
         let (body, targets, attacks) =
             collision_shapes(&collision, kind.model.skinning.bones.len())?;
@@ -488,6 +545,7 @@ impl EnemyCombat {
             obj_shapes,
             weight,
             centres,
+            meshes,
         })
     }
 
@@ -1010,6 +1068,7 @@ mod tests {
             obj_shapes: Vec::new(),
             weight: 100.,
             centres: [Vec3::ZERO; 2],
+            meshes: None,
             sheets: EnmpSheets {
                 enmp: Default::default(),
                 lvpm: Default::default(),

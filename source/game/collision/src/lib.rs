@@ -5,7 +5,11 @@
 //! FUN_140172640), driven by FUN_14016fec0 for the static map.
 //!
 //! Coordinates are the engine's (Y down: "up" is −y). The static map's
-//! world matrix is the identity (W+0xe5 = 1), so no transforms are applied.
+//! world matrix is the identity (W+0xe5 = 1). An object's own collision
+//! meshes (`collider`) carry a world matrix (FUN_140174470): queries move
+//! into the mesh's space through its inverse (W+0xa4) and their results come
+//! back through the matrix (W+0x64), as FUN_1401752e0, FUN_140173b30,
+//! FUN_140172640 and FUN_140173500 do when W+0xe5 is 0.
 use data::room_collision::RoomCollision;
 
 pub type V3 = [f32; 3];
@@ -72,6 +76,7 @@ pub const PUSH_LIMIT: u32 = 9;
 const NEXT3: [usize; 3] = [1, 2, 0];
 const NEXT4: [usize; 4] = [1, 2, 3, 0];
 
+#[derive(Clone)]
 struct Poly {
     verts: [u16; 4],
     plane: u16,
@@ -80,6 +85,7 @@ struct Poly {
     ground: u8,
 }
 
+#[derive(Clone)]
 struct Mesh {
     bbox: [i16; 6],
     polys: [u16; 2],
@@ -87,6 +93,7 @@ struct Mesh {
     group: u8,
 }
 
+#[derive(Clone)]
 struct Node {
     children: [i16; 8],
     bbox: [i16; 6],
@@ -94,6 +101,7 @@ struct Node {
 }
 
 /// A collision world `W` (one COCT) with its mesh visibility.
+#[derive(Clone)]
 pub struct World {
     nodes: Vec<Node>,
     meshes: Vec<Mesh>,
@@ -103,6 +111,94 @@ pub struct World {
     bboxes: Vec<[i16; 6]>,
     /// COCT+0x0c: int16 box quantisation index.
     quant: usize,
+    /// FUN_140174470: the world matrix (W+0x64) and its inverse (W+0xa4),
+    /// row vectors (`p' = [x y z 1] · M`); None while it is the identity
+    /// (W+0xe5 = 1).
+    transform: Option<Box<([f32; 16], [f32; 16])>>,
+}
+
+/// `p · m` for a row vector with w = 1 (FUN_14013f900).
+fn mul_point(m: &[f32; 16], p: V3) -> V3 {
+    [
+        p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12],
+        p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13],
+        p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14],
+    ]
+}
+
+/// FUN_1401a9890: a general 4×4 inverse; None for a singular matrix.
+fn invert(m: &[f32; 16]) -> Option<[f32; 16]> {
+    let a = m.map(f64::from);
+    let mut inv = [0f64; 16];
+    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15]
+        + a[9] * a[7] * a[14]
+        + a[13] * a[6] * a[11]
+        - a[13] * a[7] * a[10];
+    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15]
+        - a[8] * a[7] * a[14]
+        - a[12] * a[6] * a[11]
+        + a[12] * a[7] * a[10];
+    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15]
+        + a[8] * a[7] * a[13]
+        + a[12] * a[5] * a[11]
+        - a[12] * a[7] * a[9];
+    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14]
+        - a[8] * a[6] * a[13]
+        - a[12] * a[5] * a[10]
+        + a[12] * a[6] * a[9];
+    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15]
+        - a[9] * a[3] * a[14]
+        - a[13] * a[2] * a[11]
+        + a[13] * a[3] * a[10];
+    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15]
+        + a[8] * a[3] * a[14]
+        + a[12] * a[2] * a[11]
+        - a[12] * a[3] * a[10];
+    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15]
+        - a[8] * a[3] * a[13]
+        - a[12] * a[1] * a[11]
+        + a[12] * a[3] * a[9];
+    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14]
+        + a[8] * a[2] * a[13]
+        + a[12] * a[1] * a[10]
+        - a[12] * a[2] * a[9];
+    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15]
+        + a[5] * a[3] * a[14]
+        + a[13] * a[2] * a[7]
+        - a[13] * a[3] * a[6];
+    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15]
+        - a[4] * a[3] * a[14]
+        - a[12] * a[2] * a[7]
+        + a[12] * a[3] * a[6];
+    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15]
+        + a[4] * a[3] * a[13]
+        + a[12] * a[1] * a[7]
+        - a[12] * a[3] * a[5];
+    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14]
+        - a[4] * a[2] * a[13]
+        - a[12] * a[1] * a[6]
+        + a[12] * a[2] * a[5];
+    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11]
+        - a[5] * a[3] * a[10]
+        - a[9] * a[2] * a[7]
+        + a[9] * a[3] * a[6];
+    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11]
+        + a[4] * a[3] * a[10]
+        + a[8] * a[2] * a[7]
+        - a[8] * a[3] * a[6];
+    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11]
+        - a[4] * a[3] * a[9]
+        - a[8] * a[1] * a[7]
+        + a[8] * a[3] * a[5];
+    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10]
+        + a[4] * a[2] * a[9]
+        + a[8] * a[1] * a[6]
+        - a[8] * a[2] * a[5];
+    let det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    if det == 0. || !det.is_finite() {
+        return None;
+    }
+    Some(inv.map(|v| (v / det) as f32))
 }
 
 /// A camera segment hit (see `World::camera_ray`).
@@ -197,7 +293,109 @@ impl World {
             planes: c.plane_bits.iter().map(|p| p.map(f32::from_bits)).collect(),
             bboxes: c.bounding_boxes.clone(),
             quant: (c.kind.clamp(0, 3)) as usize,
+            transform: None,
         })
+    }
+
+    /// FUN_140174470: the mesh's world matrix (row vectors, engine space).
+    /// The identity marks the world untransformed (W+0xe5 = 1).
+    pub fn set_matrix(&mut self, m: [f32; 16]) {
+        const IDENTITY: [f32; 16] = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        self.transform = if m == IDENTITY {
+            None
+        } else {
+            // A singular matrix keeps no usable inverse; FUN_140173ef0 then
+            // leaves the mesh out of the solve (see `degenerate`).
+            Some(Box::new((m, invert(&m).unwrap_or([0.; 16]))))
+        };
+    }
+
+    /// FUN_140173ef0: a matrix whose rows are shorter than the face
+    /// tolerance (a mesh scaled to nothing) takes no part in a solve.
+    pub fn degenerate(&self) -> bool {
+        let Some(t) = &self.transform else {
+            return false;
+        };
+        let m = &t.0;
+        let row = |i: usize| (m[i] * m[i] + m[i + 1] * m[i + 1] + m[i + 2] * m[i + 2]).sqrt();
+        row(0) < FACE_TOLERANCE || row(4) < FACE_TOLERANCE || row(8) < FACE_TOLERANCE
+    }
+
+    /// A world point in the mesh's own space (W+0xa4).
+    fn local(&self, p: V3) -> V3 {
+        match &self.transform {
+            Some(t) => mul_point(&t.1, p),
+            None => p,
+        }
+    }
+
+    /// A mesh-space point in the world (W+0x64).
+    fn world(&self, p: V3) -> V3 {
+        match &self.transform {
+            Some(t) => mul_point(&t.0, p),
+            None => p,
+        }
+    }
+
+    /// FUN_140173500's normal: the mesh-space normal turned by the matrix's
+    /// 3×3 part and normalised.
+    /// A world point through the matrix's change from `previous` to the
+    /// current one (FUN_14040a0a0): where a rider at `p` is carried.
+    pub fn carried(&self, previous: &[f32; 16], p: V3) -> V3 {
+        match (invert(previous), &self.transform) {
+            (Some(inv), Some(t)) => mul_point(&t.0, mul_point(&inv, p)),
+            (Some(inv), None) => mul_point(&inv, p),
+            (None, _) => p,
+        }
+    }
+
+    /// FUN_14040a0a0's turn: the angle (atan2(x, z), engine) of the world
+    /// +z direction carried from `previous` to the current matrix.
+    pub fn carried_turn(&self, previous: &[f32; 16]) -> f32 {
+        let dir = |m: &[f32; 16], v: V3| -> V3 {
+            [
+                v[0] * m[0] + v[1] * m[4] + v[2] * m[8],
+                v[0] * m[1] + v[1] * m[5] + v[2] * m[9],
+                v[0] * m[2] + v[1] * m[6] + v[2] * m[10],
+            ]
+        };
+        let Some(inv) = invert(previous) else {
+            return 0.;
+        };
+        let local = dir(&inv, [0., 0., 1.]);
+        let d = match &self.transform {
+            Some(t) => dir(&t.0, local),
+            None => local,
+        };
+        d[0].atan2(d[2])
+    }
+
+    /// The current world matrix (the identity when untransformed).
+    pub fn matrix(&self) -> [f32; 16] {
+        match &self.transform {
+            Some(t) => t.0,
+            None => [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+        }
+    }
+
+    fn world_normal(&self, n: V3) -> V3 {
+        match &self.transform {
+            Some(t) => {
+                let m = &t.0;
+                let mut v = [
+                    n[0] * m[0] + n[1] * m[4] + n[2] * m[8],
+                    n[0] * m[1] + n[1] * m[5] + n[2] * m[9],
+                    n[0] * m[2] + n[1] * m[6] + n[2] * m[10],
+                ];
+                normalize(&mut v);
+                v
+            }
+            None => n,
+        }
     }
 
     /// FUN_1401715a0 / FUN_140174440: switch a background group's meshes.
@@ -251,7 +449,7 @@ impl World {
         let p = self.polys.get(poly as usize)?;
         let [x, y, z, _] = self.plane(p);
         let l = (x * x + y * y + z * z).sqrt();
-        (l > 0.).then(|| [x / l, y / l, z / l])
+        (l > 0.).then(|| self.world_normal([x / l, y / l, z / l]))
     }
 
     /// FUN_1401741c0 with the body filter `(attr & 0xf) != 4`
@@ -370,7 +568,7 @@ impl World {
         let plane = self.plane(p);
         Some(CameraHit {
             point,
-            normal: [plane[0], plane[1], plane[2]],
+            normal: self.world_normal([plane[0], plane[1], plane[2]]),
             surface: p.attr & 0xf,
         })
     }
@@ -386,7 +584,7 @@ impl World {
         let plane = self.plane(p);
         Some(AttackHit {
             point,
-            normal: [plane[0], plane[1], plane[2]],
+            normal: self.world_normal([plane[0], plane[1], plane[2]]),
             material: p.attr & 0xf,
             polygon: poly,
         })
@@ -476,6 +674,18 @@ impl World {
     }
 
     fn ray_filtered(&self, p0: V3, p1: V3, class: u32, skip_nibble4: bool) -> Option<(V3, u16)> {
+        // FUN_140173b30: the segment moves into the mesh's space and the hit
+        // comes back.
+        if self.transform.is_some() {
+            let (a, b) = (self.local(p0), self.local(p1));
+            return self
+                .ray_local(a, b, class, skip_nibble4)
+                .map(|(p, poly)| (self.world(p), poly));
+        }
+        self.ray_local(p0, p1, class, skip_nibble4)
+    }
+
+    fn ray_local(&self, p0: V3, p1: V3, class: u32, skip_nibble4: bool) -> Option<(V3, u16)> {
         let lo = [p0[0].min(p1[0]), p0[1].min(p1[1]), p0[2].min(p1[2])];
         let hi = [p0[0].max(p1[0]), p0[1].max(p1[1]), p0[2].max(p1[2])];
         let bx = self.quantize([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
@@ -576,6 +786,25 @@ pub struct Solved {
     /// Contacts with attribute bit 11 / 12 polygons (CB+0x40 / +0x50).
     pub touch_11: Option<(u16, V3)>,
     pub touch_12: Option<(u16, V3)>,
+    /// CB+0x78: the collider (index into the solve's list) whose floor the
+    /// feet came to, or whose floor ray hit last without a floor (only
+    /// `solve_with`).
+    pub collider: Option<usize>,
+    /// The floor polygon belongs to `collider`'s mesh.
+    pub floor_from_collider: bool,
+}
+
+/// An object's collision mesh for one solve (FUN_1401639b0's records in the
+/// list at `DAT_140abccc0`).
+#[derive(Clone, Copy)]
+pub struct Collider<'a> {
+    /// +0x00: the owner's collider id (`DAT_142ae9de0` when its meshes were
+    /// made); a body never meets its own (CB+0x80).
+    pub id: u32,
+    pub world: &'a World,
+    /// +0x10 bit 0 clear: it pushes bodies (FUN_1401638f0). Every live mesh
+    /// can be stood on (FUN_140163750); objentry +0x12 bit 6 sets this.
+    pub solid: bool,
 }
 
 /// Floor information (FUN_140170c10, obj+0x758) for the next tick.
@@ -624,6 +853,107 @@ pub fn solve(w: &World, body: &Body, q: &Query) -> Solved {
     out
 }
 
+/// FUN_14016fec0 with the objects' meshes: the colliders' sweep
+/// (FUN_1401638f0), each push restarting the displacement from the result;
+/// the map's sweep; then the colliders' floor probe (FUN_140163750), where
+/// the highest floor wins and the map is swept again from it, else the map's
+/// floor probe. `own` is the body's own collider id (CB+0x80). Callers pass
+/// only meshes that are switched on (+0x10 bit 1 clear).
+pub fn solve_with(
+    map: &World,
+    colliders: &[Collider<'_>],
+    own: Option<u32>,
+    body: &Body,
+    q: &Query,
+) -> Solved {
+    let mut cb = Cb {
+        body: *body,
+        q: *q,
+        result: q.start,
+        res: 0,
+        touch_11: None,
+        touch_12: None,
+    };
+    let live = |c: &Collider<'_>| Some(c.id) != own && !c.world.degenerate();
+    let mut touched = false;
+    for c in colliders.iter().filter(|c| c.solid && live(c)) {
+        if sweep(c.world, &mut cb) {
+            touched = true;
+            cb.q.displacement = sub(cb.result, cb.q.start);
+        }
+    }
+    touched |= sweep(map, &mut cb);
+    let mut out = Solved {
+        floor_y: NO_FLOOR,
+        ..Default::default()
+    };
+    // FUN_140163750: the highest floor among the colliders. The feet's
+    // height goes back after every probe; the best probe's state is kept.
+    let y0 = cb.result[1];
+    let mut best: Option<(f32, V3, u32, f32, Option<u16>, usize)> = None;
+    let mut low_floor = NO_FLOOR;
+    for (i, c) in colliders.iter().enumerate().filter(|(_, c)| live(c)) {
+        let mut probe = Solved {
+            floor_y: NO_FLOOR,
+            ..Default::default()
+        };
+        let res = cb.res;
+        let hit = floor_probe(c.world, &mut cb, &mut probe);
+        if hit.is_some() {
+            out.collider = Some(i);
+            if cb.res & 1 == 0 {
+                if best.is_none_or(|b| cb.result[1] < b.0) {
+                    best = Some((cb.result[1], cb.result, cb.res, probe.floor_y, hit, i));
+                }
+            } else if probe.floor_y < low_floor {
+                low_floor = probe.floor_y;
+            }
+        }
+        cb.result[1] = y0;
+        cb.res = res;
+    }
+    let floor = match best {
+        Some((_, result, res, floor_y, poly, i)) => {
+            cb.result = result;
+            cb.res = res;
+            out.floor_y = floor_y;
+            out.collider = Some(i);
+            out.floor_from_collider = true;
+            cb.q.displacement = sub(cb.result, cb.q.start);
+            touched |= sweep(map, &mut cb);
+            poly
+        }
+        None => {
+            let floor = floor_probe(map, &mut cb, &mut out);
+            if floor.is_some() {
+                out.collider = None;
+            }
+            floor
+        }
+    };
+    if low_floor != NO_FLOOR {
+        cb.res &= !2;
+        out.floor_y = low_floor;
+    }
+    out.floor_polygon = floor;
+    out.position = cb.result;
+    out.no_floor = cb.res & 1 != 0;
+    out.ray_missed = cb.res & 2 != 0;
+    out.touched = touched || cb.res & 4 != 0;
+    out.touch_11 = cb.touch_11;
+    out.touch_12 = cb.touch_12;
+    out
+}
+
+/// FUN_140170c10 for a solve with colliders: the floor polygon's world is
+/// the collider's when the floor came from one.
+pub fn floor_info_with(map: &World, colliders: &[Collider<'_>], s: &Solved) -> FloorInfo {
+    match s.collider.filter(|_| s.floor_from_collider) {
+        Some(i) => floor_info(colliders[i].world, s),
+        None => floor_info(map, s),
+    }
+}
+
 /// FUN_140170c10 for the map world.
 pub fn floor_info(w: &World, s: &Solved) -> FloorInfo {
     match s.floor_polygon {
@@ -636,7 +966,7 @@ pub fn floor_info(w: &World, s: &Solved) -> FloorInfo {
             let p = &w.polys[pi as usize];
             let pl = w.plane(p);
             FloorInfo {
-                normal: [pl[0], pl[1], pl[2]],
+                normal: w.world_normal([pl[0], pl[1], pl[2]]),
                 ground: p.ground,
                 slide: p.attr >> 16 & 1 != 0,
             }
@@ -651,8 +981,11 @@ fn sweep(w: &World, cb: &mut Cb) -> bool {
         cb.res = cb.res & !2 | 4;
     }
     let r = cb.body.radius;
-    let c0 = [cb.q.start[0], cb.q.start[1] - cb.body.offset, cb.q.start[2]];
-    let c1 = add(c0, cb.q.displacement);
+    let c0w = [cb.q.start[0], cb.q.start[1] - cb.body.offset, cb.q.start[2]];
+    // A collider's sweep runs in its own space (W+0xa4) and its result comes
+    // back through its matrix (W+0x64).
+    let c0 = w.local(c0w);
+    let c1 = w.local(add(c0w, cb.q.displacement));
     let d = sub(c1, c0);
     let n = ((dot(d, d).sqrt() / r) as i32 + 1) as u32;
     let step = if n == 1 { d } else { scale(d, 1.0 / n as f32) };
@@ -669,7 +1002,7 @@ fn sweep(w: &World, cb: &mut Cb) -> bool {
     let mut list = Vec::new();
     w.gather(0, &bx, class, true, &mut list);
     let ret = if list.is_empty() {
-        cb.result = c1;
+        cb.result = w.world(c1);
         false
     } else {
         let mut p = c0;
@@ -691,7 +1024,8 @@ fn sweep(w: &World, cb: &mut Cb) -> bool {
             }
             p = cb.result;
         }
-        if class != 6 && cb.result != c0 && w.ray(c0, cb.result, class).is_some() {
+        cb.result = w.world(cb.result);
+        if class != 6 && cb.result != c0w && w.ray(c0w, cb.result, class).is_some() {
             cb.result = cb.q.start;
             return false;
         }
@@ -923,10 +1257,11 @@ fn floor_probe(w: &World, cb: &mut Cb, out: &mut Solved) -> Option<u16> {
                 }
                 cb.res &= !1;
             } else {
-                // FUN_14018b3b0: the side of the floor plane the feet are on.
+                // FUN_14018b3b0: the side of the floor plane the feet are on,
+                // in the mesh's space (FUN_140172640 turns the feet into it).
                 let pl = w.plane(p);
                 let v0 = w.verts[p.verts[0] as usize];
-                let s = dot(sub(v0, cb.result), [pl[0], pl[1], pl[2]]);
+                let s = dot(sub(v0, w.local(cb.result)), [pl[0], pl[1], pl[2]]);
                 let side = if s < -0.001 {
                     1
                 } else if 0.001 < s {

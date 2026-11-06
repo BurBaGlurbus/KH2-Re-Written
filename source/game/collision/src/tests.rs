@@ -304,3 +304,89 @@ fn push_walls_moves_a_circle_sideways_out_of_walls_only() {
     // A class whose bit the wall lacks passes through it.
     assert_eq!(w.push_walls([280., 50.], 30., -200., -100., 1), [280., 50.]);
 }
+
+/// A translation by (x, y, z) in the engine's row-vector form.
+fn moved(x: f32, y: f32, z: f32) -> [f32; 16] {
+    [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.]
+}
+
+#[test]
+fn a_moved_mesh_answers_rays_and_normals_in_the_world() {
+    let mut w = World::new(&room(WALL | 0x80), !0).unwrap();
+    // The wall at x = 300 moves to x = 400.
+    w.set_matrix(moved(100., 0., 0.));
+    let hit = w
+        .attack_ray([350., -100., 0.], [450., -100., 0.])
+        .expect("the moved wall is hit");
+    assert!((hit.point[0] - 400.).abs() < 1e-3, "{hit:?}");
+    assert_eq!(hit.normal, [-1., 0., 0.]);
+    assert!(w.attack_ray([250., -100., 0.], [350., -100., 0.]).is_none());
+    // The identity puts it back.
+    w.set_matrix(moved(0., 0., 0.));
+    assert!(w.attack_ray([250., -100., 0.], [350., -100., 0.]).is_some());
+}
+
+#[test]
+fn a_raised_collider_floor_wins_and_names_its_collider() {
+    // The map's floor at y = 0 and a platform copy raised 200 (Y down).
+    let map = World::new(&room(WALL), 1).unwrap();
+    let mut platform = World::new(&room(WALL), 1).unwrap();
+    platform.set_matrix(moved(0., -200., 0.));
+    let colliders = [Collider {
+        id: 7,
+        world: &platform,
+        solid: false,
+    }];
+    // Falling onto it from above.
+    let q = Query {
+        start: [0., -220., 0.],
+        displacement: [0., 30., 0.],
+        airborne: true,
+        extra_snap: 0.,
+    };
+    let s = solve_with(&map, &colliders, None, &SORA, &q);
+    assert_eq!(s.collider, Some(0));
+    assert!(s.floor_from_collider);
+    assert!(!s.no_floor, "{s:?}");
+    assert!((s.position[1] + 200.).abs() < 1e-3, "{s:?}");
+    assert_eq!(floor_info_with(&map, &colliders, &s).normal, [0., -1., 0.]);
+    // Its own collider is left out: the fall goes on toward the map.
+    let s = solve_with(&map, &colliders, Some(7), &SORA, &q);
+    assert_eq!(s.collider, None);
+    assert!(s.position[1] > -200.);
+}
+
+#[test]
+fn a_solid_moved_wall_pushes_and_a_floor_only_one_does_not() {
+    // The map has only its floor (the wall group hidden); a collider copy's
+    // wall moves to x = 400.
+    let map = World::new(&room(WALL), 1).unwrap();
+    let mut wall = World::new(&room(WALL), !0).unwrap();
+    wall.set_matrix(moved(100., 0., 0.));
+    let q = Query {
+        start: [280., 0., 0.],
+        displacement: [60., 0., 0.],
+        airborne: false,
+        extra_snap: 0.,
+    };
+    for (solid, stops) in [(true, true), (false, false)] {
+        let colliders = [Collider {
+            id: 3,
+            world: &wall,
+            solid,
+        }];
+        // A body without the knee sphere (mode 0): FUN_1401638f0 keeps a
+        // collider's push only when the sweep reports a touch, and knee
+        // pushes are not counted.
+        let body = Body { mode: 0, ..SORA };
+        let s = solve_with(&map, &colliders, None, &body, &q);
+        if stops {
+            assert!(
+                (s.position[0] - (400. - 90. - CLEARANCE)).abs() < 1e-3,
+                "{s:?}"
+            );
+        } else {
+            assert_eq!(s.position[0], 340.);
+        }
+    }
+}

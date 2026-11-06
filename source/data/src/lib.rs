@@ -42,6 +42,7 @@ pub mod motion_eval;
 pub mod motion_trigger;
 pub mod name_hash;
 pub mod object_collision;
+pub mod object_collision_meshes;
 pub mod object_effect;
 pub mod objentry;
 pub mod ogg;

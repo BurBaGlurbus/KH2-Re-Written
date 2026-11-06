@@ -423,6 +423,9 @@ pub struct ScriptReports {
     pub voices: Vec<(i32, i32)>,
     pub services: Vec<&'static str>,
     pub unsupported: Vec<&'static str>,
+    /// `obj_enable_occ` / `obj_disable_occ` and their `_bone` forms on the
+    /// script's own object: the bone (None for all its meshes) and on/off.
+    pub occ: Vec<(Option<i32>, bool)>,
 }
 
 /// The attack objects a world's scripts have placed.
@@ -639,6 +642,8 @@ pub struct ScriptBrain {
     /// Presentation requests for the host: the trap's name, the object it
     /// names and its argument words.
     pub presentations: Vec<(&'static str, Option<u32>, [u32; 8])>,
+    /// See [`ScriptReports::occ`].
+    pub occ: Vec<(Option<i32>, bool)>,
 }
 
 pub fn script_payload(source: &ProbeSource, model: &str) -> Result<Vec<u8>, String> {
@@ -930,6 +935,7 @@ impl ScriptBrain {
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
             presentations: Vec::new(),
+            occ: Vec::new(),
         }
     }
 
@@ -1537,6 +1543,22 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.presentations.push((name, object, words)),
+                // 1:255 / 1:256 (FUN_14042c440 / FUN_14042c470) switch all of
+                // the object's meshes, 1:335 / 1:336 (FUN_14042c4a0 /
+                // FUN_14042c4d0) those on one bone (the second argument).
+                Event::Service {
+                    name:
+                        name @ ("obj_disable_occ"
+                        | "obj_enable_occ"
+                        | "obj_disable_occ_bone"
+                        | "obj_enable_occ_bone"),
+                    object,
+                    words,
+                    ..
+                } if object == Some(self.object.id) => {
+                    let bone = name.ends_with("_bone").then_some(words[1] as i32);
+                    self.occ.push((bone, name.starts_with("obj_enable")));
+                }
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }
@@ -1596,6 +1618,7 @@ impl ScriptBrain {
             voices: std::mem::take(&mut self.voices),
             services: new(&self.services, &mut self.reported),
             unsupported: new(&self.unsupported, &mut self.reported),
+            occ: std::mem::take(&mut self.occ),
         }
     }
 
