@@ -249,6 +249,7 @@ fn attack_ray_hits_only_class_four_polygons() {
     assert!((hit.point[0] - 300.).abs() < 1e-3);
     assert_eq!(hit.normal, [-1., 0., 0.]);
     assert_eq!(hit.material, 2);
+    assert_eq!(hit.polygon, 1);
     // Without bit 7 the wall does not stop an attack.
     let plain = World::new(&room(WALL), !0).unwrap();
     assert!(

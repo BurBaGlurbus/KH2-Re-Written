@@ -78,9 +78,9 @@ impl enemy::env::Env for MapEnv<'_> {
         class: u32,
     ) -> Option<([f32; 3], i32)> {
         match self.room {
-            RoomWorld::Map(map) if class >> 16 & 1 != 0 => {
-                map.attack_hit(from, to).map(|h| (h.point, -1))
-            }
+            RoomWorld::Map(map) if class >> 16 & 1 != 0 => map
+                .attack_hit(from, to)
+                .map(|h| (h.point, i32::from(h.polygon))),
             RoomWorld::Map(map) => map
                 .line(from, to, class)
                 .map(|(p, poly)| (p, i32::from(poly))),

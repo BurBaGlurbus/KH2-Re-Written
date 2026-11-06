@@ -122,6 +122,8 @@ pub struct AttackHit {
     /// The polygon's surface nibble (`attr & 0xf`, FUN_140170910); 1 picks
     /// the hit effect's category 0x100, any other 2.
     pub material: u32,
+    /// The polygon hit (the script's map-line record keeps it).
+    pub polygon: u16,
 }
 
 /// One polygon for presentation (collision overlays).
@@ -386,6 +388,7 @@ impl World {
             point,
             normal: [plane[0], plane[1], plane[2]],
             material: p.attr & 0xf,
+            polygon: poly,
         })
     }
 

@@ -841,8 +841,8 @@ fn bghit_check_line(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
         for (k, lane) in native([at[0], at[1], at[2], 1.0]).iter().enumerate() {
             ctx.write_f32(m, record + 4 * k as u32, *lane);
         }
-        // [I] A host that cannot name the polygon (the generated arena, the
-        // attack ray) records polygon 0, so the record still reads as a hit.
+        // [I] A host that cannot name the polygon (the generated arena)
+        // records polygon 0, so the record still reads as a hit.
         ctx.write_u32(m, record + RECORD_POLYGON, polygon.max(0) as u32);
     }
     args[0] = Slot::int(hit.is_some() as i32);
