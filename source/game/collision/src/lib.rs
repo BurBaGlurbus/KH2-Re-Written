@@ -63,6 +63,9 @@ pub const RAY_RISE_MAX: f32 = 100.0;
 pub const NO_FLOOR: f32 = 320000.0;
 /// Most polygons one gather collects (`0x3fe < count` stops).
 pub const GATHER_MAX: usize = 0x3ff;
+/// [I] `World::push_walls`: polygons with a normal |y| of at least this are
+/// floors, not walls (the test room's triangle split uses the same 0.5).
+pub const WALL_MAX_Y: f32 = 0.5;
 /// Pushes past which a grounded sub-step is reverted.
 pub const PUSH_LIMIT: u32 = 9;
 /// Edge successor tables DAT_14071ba50 (triangle) / DAT_14071ba60 (quad).
@@ -384,6 +387,89 @@ impl World {
             normal: [plane[0], plane[1], plane[2]],
             material: p.attr & 0xf,
         })
+    }
+
+    /// The rewrite's sideways wall push for callers that have no solver of
+    /// their own (spell and attack centres, summon spots, bodiless objects).
+    /// [I] Not an exe routine: spheres of `radius` stacked over the vertical
+    /// span from `top` to `bottom` (engine Y, so `top` is the smaller) are
+    /// pushed out of the class's wall polygons by FUN_140174640's face and
+    /// edge push, as an airborne body (no push limit). Polygons whose normal
+    /// has |y| of at least `WALL_MAX_Y` count as floors and are left out,
+    /// so the push stays sideways, as the test room's triangle walls do.
+    /// Returns the pushed (x, z).
+    pub fn push_walls(
+        &self,
+        xz: [f32; 2],
+        radius: f32,
+        top: f32,
+        bottom: f32,
+        class: u32,
+    ) -> [f32; 2] {
+        if radius.is_nan() || radius <= 0. {
+            return xz;
+        }
+        let (top, bottom) = (top.min(bottom), top.max(bottom));
+        let half = radius * QUERY_SCALE;
+        let bx = self.quantize([
+            xz[0] - half,
+            top - half,
+            xz[1] - half,
+            xz[0] + half,
+            bottom + half,
+            xz[1] + half,
+        ]);
+        let mut list = Vec::new();
+        self.gather(0, &bx, class, true, &mut list);
+        list.retain(|&pi| self.plane(&self.polys[pi as usize])[1].abs() < WALL_MAX_Y);
+        if list.is_empty() {
+            return xz;
+        }
+        // Sphere centres at most a radius apart, the first and last a radius
+        // inside the span (the middle alone when the span is shorter than 2r).
+        let span = bottom - top;
+        let heights: Vec<f32> = if span <= 2. * radius {
+            vec![top + span / 2.]
+        } else {
+            let n = ((span - 2. * radius) / radius).ceil() as usize;
+            (0..=n)
+                .map(|i| top + radius + (span - 2. * radius) * i as f32 / n as f32)
+                .collect()
+        };
+        let mut cb = Cb {
+            body: Body {
+                radius,
+                height: 0.,
+                offset: 0.,
+                mode: 0,
+                class,
+            },
+            q: Query {
+                airborne: true,
+                ..Default::default()
+            },
+            result: [xz[0], 0., xz[1]],
+            res: 0,
+            touch_11: None,
+            touch_12: None,
+        };
+        let mut at = xz;
+        // FUN_140175190 retests up to five times.
+        for _ in 0..5 {
+            let mut moved = false;
+            for &y in &heights {
+                let mut c = [at[0], y, at[1]];
+                let qbox = box_around(c, half);
+                if push(self, &list, &mut c, radius, &qbox, &mut cb) > 0 {
+                    moved |= c[0] != at[0] || c[2] != at[1];
+                    at = [c[0], c[2]];
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        at
     }
 
     fn ray_filtered(&self, p0: V3, p1: V3, class: u32, skip_nibble4: bool) -> Option<(V3, u16)> {

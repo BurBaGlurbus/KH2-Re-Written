@@ -287,3 +287,19 @@ fn the_script_segment_keeps_nibble_four_polygons_of_its_class_only() {
     assert_eq!(w.segment(from, to, 1).unwrap().0, [300., -100., 0.]);
     assert!(w.segment(from, to, 2).is_none());
 }
+
+#[test]
+fn push_walls_moves_a_circle_sideways_out_of_walls_only() {
+    let w = World::new(&room(WALL), !0).unwrap();
+    // Overlapping the wall at x = 300 over its height: pushed to r + 0.008
+    // off the plane, z untouched.
+    let [x, z] = w.push_walls([280., 50.], 30., -200., -100., 0);
+    assert!((x - (300. - 30. - CLEARANCE)).abs() < 1e-3, "{x}");
+    assert_eq!(z, 50.);
+    // Clear of the wall, or above its top (y < -400), nothing moves; the
+    // floor under the circle never pushes.
+    assert_eq!(w.push_walls([0., 0.], 30., -60., 10., 0), [0., 0.]);
+    assert_eq!(w.push_walls([280., 50.], 30., -600., -500., 0), [280., 50.]);
+    // A class whose bit the wall lacks passes through it.
+    assert_eq!(w.push_walls([280., 50.], 30., -200., -100., 1), [280., 50.]);
+}

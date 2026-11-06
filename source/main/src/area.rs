@@ -1633,10 +1633,18 @@ impl player::World for MapWorld {
         self.world.ray(p0, p1, SORA_BODY.class).map(|(p, _)| -p[1])
     }
 
-    fn resolve_walls(&self, position: [f32; 2], _radius: f32, _low: f32, _high: f32) -> [f32; 2] {
-        // Only the single collide call moves Sora; other callers get the
-        // wanted point back.
-        position
+    fn resolve_walls(&self, position: [f32; 2], radius: f32, low: f32, high: f32) -> [f32; 2] {
+        // Sora moves through `collide` alone; this serves the callers with
+        // no solver of their own (spell and attack centres, summon spots,
+        // bodiless objects) against Sora's collision class [I].
+        let [x, z] = self.world.push_walls(
+            [position[0], -position[1]],
+            radius,
+            -high,
+            -low,
+            SORA_BODY.class,
+        );
+        [x, -z]
     }
 
     fn collide(
