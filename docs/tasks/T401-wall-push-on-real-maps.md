@@ -26,7 +26,7 @@ This is a rewrite helper, not an exe routine: none of these callers is a transla
 | --- | --- |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `cargo build --locked` | PASS |
 | Unit test `push_walls_moves_a_circle_sideways_out_of_walls_only` (generated collision) | PASS: pushed to r + 0.008 off the wall, z kept; no push in the open, above the wall's top, from the floor, or for a class the wall lacks |
-| Real map, sandbox tt area 13 `--enemy-combat-tour` (`w1`) | see the run below |
+| Real map, sandbox tt area 13 `--enemy-combat-tour`, 3000 ticks, release build (`w1`) | PASS: exit 0, 11 Nobodies in four group spawns ran their scripts with no faults, traded hits with Sora; the wall push's callers ran on the real map without trouble. No log record shows a push itself |
 | Against the installed game | NOT RUN |
 
 ## Uncertainty
