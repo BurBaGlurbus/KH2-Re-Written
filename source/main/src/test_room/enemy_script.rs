@@ -162,6 +162,8 @@ pub struct HostFacts {
     /// How far above his feet the centre of Sora's OBJ shape is (his
     /// bone 0x4001).
     pub player_centre: f32,
+    /// Sora's zone tag (+0xcf4) from the area's zone task, when one runs.
+    pub player_zone: Option<u32>,
 }
 
 /// The id of the room's enemy as a stand-in in a script's world.
@@ -185,6 +187,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_hp(&self) -> Option<(i32, i32)> {
         self.facts.player_hp
+    }
+    fn player_zone_tag(&self) -> Option<u32> {
+        self.facts.player_zone
     }
     fn player_mp(&self) -> Option<(i32, i32)> {
         self.facts.player_mp
@@ -1616,6 +1621,15 @@ impl ScriptBrain {
 
     pub fn position(&self) -> Vec3 {
         self.object.sys.position
+    }
+    /// The area's zone task (FUN_1403a4f90) tagged the object: +0xcf4, the
+    /// word `touch_zone` reads.
+    pub fn set_zone_tag(&mut self, tag: u32) {
+        self.object.sys.rtn_time[7] = tag;
+    }
+    /// The spawn record's serial (FUN_1403b5bf0; 0 without one).
+    pub fn spawn_serial(&self) -> u16 {
+        self.object.sys.spawn_serial
     }
     /// Where an object of the script's world stands (its own, or one its
     /// script made).

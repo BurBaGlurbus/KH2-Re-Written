@@ -486,7 +486,9 @@ pub struct Sysobj {
     /// has no spawn record.
     pub spawn_serial: u16,
     /// +0xccc: routine option flags (`rtn_option_flag`), and +0xcd8..+0xcfc:
-    /// the routine time parameters (`set_rtn_time_param`; word 7 is `touch_zone`).
+    /// the routine time parameters (`set_rtn_time_param`, FUN_140418820). Word
+    /// 7 is +0xcf4, the zone tag `touch_zone` reads, which the area's zone
+    /// task (FUN_1403a4f90) rewrites every frame.
     pub rtn_flags: Vec<u32>,
     pub rtn_time: [u32; 9],
     /// +0x20: the steering velocity (four lanes; mode 5 moves by it).
@@ -867,7 +869,8 @@ impl Sysobj {
             entry_part: 0,
             spawn_serial: 0,
             rtn_flags: Vec::new(),
-            rtn_time: [0; 9],
+            // FUN_1403d2da0: +0xcf4 (word 7, the zone tag) starts 0xffffffff.
+            rtn_time: [0, 0, 0, 0, 0, 0, 0, u32::MAX, 0],
             scale_w: 1.,
             velocity: [0.; 4],
             entry_group: 0,

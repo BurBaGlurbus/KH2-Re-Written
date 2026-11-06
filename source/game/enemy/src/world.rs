@@ -1381,6 +1381,9 @@ impl Ctx<'_> {
                 proxy.sys.hp = hp;
                 proxy.sys.stats.max_hp = max;
             }
+            if let Some(tag) = self.env.player_zone_tag() {
+                proxy.sys.rtn_time[7] = tag;
+            }
             return Ok(proxy);
         }
         if let Some(k) = self.world.held.iter().position(|o| o.id == id) {

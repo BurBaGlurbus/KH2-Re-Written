@@ -368,6 +368,11 @@ pub trait Env {
     fn player_hp(&self) -> Option<(i32, i32)> {
         None
     }
+    /// Sora's zone tag (+0xcf4, `touch_zone`) from the area's zone task, when
+    /// the host runs one.
+    fn player_zone_tag(&self) -> Option<u32> {
+        None
+    }
     /// Sora's sheet MP and maximum MP (+0x180 / +0x184).
     fn player_mp(&self) -> Option<(i32, i32)> {
         None

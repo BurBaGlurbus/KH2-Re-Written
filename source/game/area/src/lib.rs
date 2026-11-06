@@ -355,9 +355,8 @@ impl Area {
                 continue;
             }
             if o.point.kind == 4 {
-                // Zone-tag points act on every object, not the player
-                // (FUN_1403ff000 type 4); objects other than the player are
-                // not modelled here.
+                // Zone-tag points tag every battle object and make no
+                // request (FUN_1403ff000 type 4): see `zone_tag`.
                 continue;
             }
             if o.timer > 0. {
@@ -396,7 +395,43 @@ impl Area {
         }
         out
     }
+
+    /// FUN_1403a4f90's pass over the zone-tag points (FUN_1403ff000 type 4)
+    /// for one battle object at `position` whose tag (+0xcf4,
+    /// `trap_obj_touch_zone`) was `previous`. Each activated, enabled type-4
+    /// point with a zone holding the object writes its id (record +2); one
+    /// whose id differs from the tag so far also posts the event signal of
+    /// its +0x1c word (FUN_1403aabe0, the object's spawn serial as the
+    /// argument). An object no point holds is tagged [`NO_ZONE`]. The pass
+    /// runs whatever the event gate (FUN_1403abc80 guards the other types
+    /// only). Returns the tag and the signal codes, in point order.
+    pub fn zone_tag(&self, position: [f32; 3], previous: u32) -> (u32, Vec<u32>) {
+        const PASS: u32 = 0x1_0000;
+        let mut tag = previous | PASS;
+        let mut signals = Vec::new();
+        for o in &self.objects {
+            if o.flags & 2 == 0 || o.flags & 1 != 0 || o.point.kind != 4 {
+                continue;
+            }
+            if !o.zones.iter().any(|z| z.contains(position)) {
+                continue;
+            }
+            let id = u32::from(o.point.id);
+            if tag & !PASS != id {
+                signals.push(o.point.header_word());
+            }
+            tag = id;
+        }
+        if tag & PASS != 0 {
+            tag = NO_ZONE;
+        }
+        (tag, signals)
+    }
 }
+
+/// The zone tag of an object no type-4 point holds (the object constructor
+/// FUN_1403d2da0 and FUN_1403a4f90 write 0xffffffff).
+pub const NO_ZONE: u32 = u32::MAX;
 
 /// FUN_1403feb50: once the living entities of the point weigh no more than
 /// its limit (header +0x22), the wave steps on (header +0x23 sends it back to
@@ -728,6 +763,21 @@ mod tests {
         let made = a.group_spawn(0, &mut seen);
         assert_eq!(made[0].spawn.entity.serial, 41);
     }
+    #[test]
+    fn a_zone_tag_point_tags_objects_inside_and_signals_on_entry() {
+        // FUN_1403ff000 type 4 through FUN_1403a4f90: the point's id (40)
+        // while inside, its +0x1c word (0x306) posted once on entry, and
+        // 0xffffffff outside every point.
+        let mut a = area(vec![point(4, vec![], vec![box_zone(0)])], 0);
+        a.activate(|_| Some(1));
+        assert_eq!(a.zone_tag([0., 0., 100.], NO_ZONE), (40, vec![0x306]));
+        assert_eq!(a.zone_tag([0., 0., 100.], 40), (40, vec![]));
+        assert_eq!(a.zone_tag([0., 0., 300.], 40), (NO_ZONE, vec![]));
+        // A disabled point tags nothing.
+        a.objects[0].flags |= 1;
+        assert_eq!(a.zone_tag([0., 0., 100.], NO_ZONE), (NO_ZONE, vec![]));
+    }
+
     #[test]
     fn wrap_matches_the_fmod_form() {
         assert!((wrap(PI - 1.7802) - (PI - 1.7802)).abs() < 1e-6);

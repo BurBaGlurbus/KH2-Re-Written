@@ -1588,6 +1588,11 @@ pub struct Game {
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
+    /// The area's zone task (FUN_1403a4f90): Sora's zone tag (+0xcf4,
+    /// `touch_zone`; `None` without an area) and each battle actor's, by
+    /// actor id. Scripts read them the frame after.
+    pub sora_zone: Option<u32>,
+    pub actor_zones: Vec<(u64, u32)>,
     /// The same signals, after the mission's, for the area's event entries
     /// (story_events.rs; only with the switch on).
     pub story_signals: Vec<(i32, i32)>,
@@ -9015,6 +9020,55 @@ pub fn simulate(
             } else {
                 a.guide = None;
             }
+            // The zone-tag points (FUN_1403ff000 type 4) tag Sora and the
+            // battle actors; a tag newly taken posts the point's signal.
+            // [U] The party members and the objects scripts made are not
+            // tagged; Sora's spawn serial is taken as 0.
+            let zones = &a.current.state;
+            if game.sora_zone.is_none() {
+                let points: Vec<_> = zones
+                    .objects
+                    .iter()
+                    .filter(|o| o.point.kind == 4)
+                    .map(|o| {
+                        serde_json::json!({"id":o.point.id,"signal":o.point.header_word(),
+                            "flags":o.flags,"zones":o.zones.iter().map(|z| (z.center, z.half)).collect::<Vec<_>>()})
+                    })
+                    .collect();
+                game.event(
+                    serde_json::json!({"event":"zone_tag_points","tick":tick,"points":points}),
+                );
+            }
+            let (tag, signals) =
+                zones.zone_tag(probe.position, game.sora_zone.unwrap_or(::area::NO_ZONE));
+            if game.sora_zone != Some(tag) {
+                game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":"sora","tag":tag as i32}));
+            }
+            game.sora_zone = Some(tag);
+            let mut posted: Vec<(i32, i32)> = signals.iter().map(|&c| (c as i32, 0)).collect();
+            let mut tags = Vec::new();
+            for actor in &gallery.actors {
+                let Some(enemy_battle::Brain::Script(brain)) =
+                    actor.battle.as_ref().map(|b| &b.brain)
+                else {
+                    continue;
+                };
+                let p = brain.position();
+                let previous = game
+                    .actor_zones
+                    .iter()
+                    .find(|(id, _)| *id == actor.id)
+                    .map_or(::area::NO_ZONE, |&(_, t)| t);
+                let (tag, signals) = zones.zone_tag([p[0], -p[1], -p[2]], previous);
+                if tag != previous {
+                    game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":actor.id,"tag":tag as i32}));
+                }
+                let serial = i32::from(brain.spawn_serial());
+                posted.extend(signals.iter().map(|&c| (c as i32, serial)));
+                tags.push((actor.id, tag));
+            }
+            game.actor_zones = tags;
+            game.mission_signals.extend(posted);
             let blocked = a.source.blocked_destinations();
             let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
             for request in area::requests(&mut a.current.state, &probe, is_blocked) {
@@ -16293,6 +16347,8 @@ pub fn run(
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
+        sora_zone: None,
+        actor_zones: Vec::new(),
         story_signals: Vec::new(),
         mission_cleared: false,
         game_speed: 1.,

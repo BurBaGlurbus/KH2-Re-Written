@@ -1383,6 +1383,13 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             a.facts.battle = true;
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
+            a.facts.player_zone = game.sora_zone;
+            a.set_zone_tag(
+                game.actor_zones
+                    .iter()
+                    .find(|(id, _)| *id == actor.id)
+                    .map_or(::area::NO_ZONE, |&(_, tag)| tag),
+            );
             a.facts.player_hp = game
                 .enemy
                 .as_ref()

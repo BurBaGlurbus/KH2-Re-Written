@@ -786,7 +786,9 @@ fn inputs(
             })
         });
     // The manager's record 1: whichever of a limit scene (a party limit or,
-    // since T210, a Limit Form limit) or a summon offered last tick.
+    // since T210, a Limit Form limit), a summon or a battle actor's script
+    // (`command_override` on record 1, FUN_1403b2850; the record names the
+    // actor) offered last tick.
     let offered = game
         .party_limit
         .as_ref()
@@ -801,6 +803,20 @@ fn inputs(
                         ..Default::default()
                     },
                 )
+            })
+        })
+        .or_else(|| {
+            actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
+                enemy_battle::Brain::Script(s) => s.offers[1].map(|c| {
+                    (
+                        c,
+                        rc::Target {
+                            owner: a.id as u32,
+                            ..Default::default()
+                        },
+                    )
+                }),
+                _ => None,
             })
         });
     rc::Inputs {
@@ -914,6 +930,12 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         rc::Source::Offered if c.target.owner == SUMMON => {
             game.summon_tour && summon_tour::mash(tick)
         }
+        // The area tour takes a battle actor's offer as it does its shapes'.
+        rc::Source::Offered
+            if c.target.owner < SORA && game.enemy_battle_tour && area_enemies::enabled() =>
+        {
+            tick.is_multiple_of(10)
+        }
         rc::Source::Offered => game.autoplay.is_some(),
         rc::Source::Shape if c.target.owner == TALK => {
             game.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
@@ -942,7 +964,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
 /// from [`State::press`].
 fn carry_out(game: &mut Game, actors: &mut [GalleryActor], c: rc::Candidate, tick: u64) {
     match c.source {
-        rc::Source::Shape | rc::Source::Partner if c.target.owner < SORA => {
+        rc::Source::Shape | rc::Source::Partner | rc::Source::Offered if c.target.owner < SORA => {
             // Sora's update (FUN_1403a89a0) runs the request the same tick
             // (FUN_1403d6fc0 → vt+0x138 → FUN_1403a8b10); the press already
             // tested his windows (FUN_1403b6950). FUN_1401b15f0, which takes
