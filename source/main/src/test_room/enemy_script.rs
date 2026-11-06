@@ -621,6 +621,11 @@ pub struct ScriptBrain {
     pub sora_falls: Vec<(i32, i32)>,
     /// `method_obj_jump` on Sora: heading, apex height and speed.
     pub sora_jumps: Vec<([f32; 3], f32, f32)>,
+    /// Where the script put Sora and the heading it gave him
+    /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
+    /// puts him at the arena's centre before its capture).
+    pub sora_placed: Option<Vec3>,
+    pub sora_faced: Option<f32>,
     proxy_falling: bool,
     /// HP changes (`obj_add_hp`: delta) and MP charges
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
@@ -914,6 +919,8 @@ impl ScriptBrain {
             sora_pushed: Vec::new(),
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
+            sora_placed: None,
+            sora_faced: None,
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
@@ -1803,6 +1810,12 @@ impl ScriptBrain {
         if self.limit.is_some() || self.world.limit.is_some() {
             return;
         }
+        if let Some(p) = self.world.player_placed.take() {
+            self.sora_placed = Some(p);
+        }
+        if let Some(y) = self.world.player_faced.take() {
+            self.sora_faced = Some(y);
+        }
         if let Some(p) = self.world.player_proxy.as_mut() {
             self.sora_pushed.append(&mut p.sys.motion_queue);
             // `method_obj_jump` on Sora (FUN_1403cbb00).
@@ -1878,6 +1891,12 @@ impl ScriptBrain {
     }
     pub fn alive(&self) -> bool {
         !self.object.sys.gone && !self.object.acts.locked()
+    }
+    /// Whether its body and Sora's push each other apart: not while it is
+    /// carried by him (`obj_attach`, Marluxia's opening), see
+    /// [`enemy::sysobj::Sysobj::pushes_against`].
+    pub fn pushes_player(&self) -> bool {
+        self.object.sys.pushes_against(PLAYER_OBJECT)
     }
     pub fn targetable(&self) -> bool {
         self.object.targetable()

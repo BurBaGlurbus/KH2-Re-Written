@@ -421,3 +421,22 @@ fn a_line_check_fills_the_scripts_hit_record_and_the_getters_read_it() {
         0
     );
 }
+
+#[test]
+fn a_script_moving_sora_is_kept_for_the_host_outside_a_limit() {
+    let mut w = World::default();
+    w.place_player(5, [1., 2., 3.]);
+    w.face_player(5, 1.);
+    assert_eq!((w.player_placed, w.player_faced), (None, None), "not Sora");
+    w.place_player(crate::world::PLAYER_OBJECT, [0.; 3]);
+    w.face_player(crate::world::PLAYER_OBJECT, 0.5);
+    assert_eq!(
+        (w.player_placed, w.player_faced),
+        (Some([0.; 3]), Some(0.5))
+    );
+    // A limit scene drives his stand-in itself.
+    let mut w = World::default();
+    w.player_scripted = true;
+    w.place_player(crate::world::PLAYER_OBJECT, [0.; 3]);
+    assert_eq!(w.player_placed, None);
+}

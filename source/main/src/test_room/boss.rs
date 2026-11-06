@@ -254,6 +254,8 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
+        let placed = a.sora_placed.take();
+        let faced = a.sora_faced.take();
         // FUN_1403aabe0's signals go to the mission's trigger 10.
         game.mission_signals.append(&mut a.signals);
         if !captures.is_empty() {
@@ -264,6 +266,18 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             game.reaction.captor = Some(actor.id as u32);
         }
         play_on_sora(game, object, &captures, &pushed);
+        // `obj_set_dir` / `obj_reset_pos` on Sora (FUN_1403b6420,
+        // FUN_1403b6100): he faces and stands where the script says, as a
+        // capture after them expects (its root motion starts there).
+        if let Some(yaw) = faced {
+            game.sora.player.yaw = yaw;
+        }
+        if let Some(p) = placed {
+            game.sora.player.position = p;
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"boss_sora_placed","tick":tick,
+                "object":object,"position":p,"yaw":faced}));
+        }
         // After the capture, which starts on the ground: the jump puts him in
         // the air under it.
         for (direction, height, speed) in jumps {

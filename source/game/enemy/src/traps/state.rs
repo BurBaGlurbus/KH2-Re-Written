@@ -355,6 +355,8 @@ fn set_pos(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
     let sys = &mut ctx.object(id)?.sys;
     let v = native_own(sys.camera_space, v);
     sys.position = [v[0], v[1], v[2]];
+    let p = sys.position;
+    ctx.world.place_player(id, p);
     Ok(())
 }
 
@@ -1179,6 +1181,8 @@ fn reset_pos(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(
     let v = native_own(sys.camera_space, v);
     sys.position = [v[0], v[1], v[2]];
     sys.knock = None;
+    let p = sys.position;
+    ctx.world.place_player(id, p);
     Ok(())
 }
 

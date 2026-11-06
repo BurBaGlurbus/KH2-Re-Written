@@ -667,6 +667,12 @@ pub struct World {
     /// traps then read its own position and heading instead of the host's
     /// player.
     pub player_scripted: bool,
+    /// Where a script put Sora (`obj_set_pos`, `obj_reset_pos`,
+    /// `obj_move_to_space` on him) and the heading it gave him
+    /// (`obj_set_dir`), for the host to carry out after the tick. Until then
+    /// his stand-in keeps them instead of taking the host's again.
+    pub player_placed: Option<crate::sysobj::Vec3>,
+    pub player_faced: Option<f32>,
     /// The limit hover's spec (DAT_142b59470, `obj_limit_hover_set_spec`):
     /// walk, run, turn, steering inertia, fast and slow inertia, the speed
     /// between them, hover height and climb speed.
@@ -759,6 +765,8 @@ impl Default for World {
             limit: None,
             mission: MissionState::default(),
             player_scripted: false,
+            player_placed: None,
+            player_faced: None,
             hover_spec: [0.; 9],
             patn: Vec::new(),
             sheets: None,
@@ -767,6 +775,21 @@ impl Default for World {
 }
 
 impl World {
+    /// A trap moved object `id`; when it is Sora outside a limit scene, the
+    /// host is to put him there ([`World::player_placed`]).
+    pub fn place_player(&mut self, id: ObjId, p: crate::sysobj::Vec3) {
+        if id == PLAYER_OBJECT && !self.player_scripted {
+            self.player_placed = Some(p);
+        }
+    }
+
+    /// A trap turned object `id`; the same for Sora's heading.
+    pub fn face_player(&mut self, id: ObjId, yaw: f32) {
+        if id == PLAYER_OBJECT && !self.player_scripted {
+            self.player_faced = Some(yaw);
+        }
+    }
+
     /// The C library's `rand()` (Microsoft's generator): 15 bits.
     pub fn crt_rand(&mut self) -> i32 {
         self.crt_seed = self.crt_seed.wrapping_mul(214_013).wrapping_add(2_531_011);
@@ -1346,8 +1369,12 @@ impl Ctx<'_> {
                 .player_proxy
                 .get_or_insert_with(|| Box::new(Object::bare(PLAYER_OBJECT)));
             if !self.world.player_scripted {
-                proxy.sys.position = self.env.player_position();
-                proxy.sys.yaw = self.env.player_yaw();
+                if self.world.player_placed.is_none() {
+                    proxy.sys.position = self.env.player_position();
+                }
+                if self.world.player_faced.is_none() {
+                    proxy.sys.yaw = self.env.player_yaw();
+                }
             }
             // Sora's sheet as scripts read it (`sheet_hp`, `sheet_hp_rate`).
             if let Some((hp, max)) = self.env.player_hp() {

@@ -684,3 +684,22 @@ fn a_part_colour_fades_in_on_its_groups_and_its_record_goes_when_it_fades_out() 
     assert_eq!(s.part_colors[7], PartColor::default());
     assert_eq!(s.part_tint(3), [1.; 4]);
 }
+
+#[test]
+fn a_carried_object_does_not_push_its_holder() {
+    let holder = crate::world::PLAYER_OBJECT;
+    let mut s = Sysobj::bare();
+    assert!(s.pushes_against(holder));
+    s.attached = Some(Attach {
+        to: holder,
+        bone: 0x4002,
+        flags: 0,
+        callback: None,
+    });
+    assert!(!s.pushes_against(holder));
+    // Another object still pushes it.
+    assert!(s.pushes_against(7));
+    s.attached = None;
+    s.flags |= 2;
+    assert!(!s.pushes_against(holder));
+}

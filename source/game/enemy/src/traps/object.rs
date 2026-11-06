@@ -516,6 +516,8 @@ fn set_dir(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
     let v = native_own(sys.camera_space, v);
     sys.yaw = wrap_angle(v[0].atan2(v[2]));
     sys.wish_yaw = Some(sys.yaw);
+    let yaw = sys.yaw;
+    ctx.world.face_player(id, yaw);
     Ok(())
 }
 

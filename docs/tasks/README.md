@@ -333,6 +333,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T403](T403-party-guard-spark.md) | A party member's guard shows the attacker's own spark | PASS to compile and regress; the spark itself has not been seen in a run. |
 | [T404](T404-five-open-boss-fights.md) | Where the five open boss fights stop | Diagnosis: Marluxia falls with no floor, Axel deals and takes 0; three need finishers or commands. |
 | [T405](T405-axel-fight-damage.md) | Axel's fight in tt20: damage both ways | PASS: the tour left Sora off the floor; damage lands both ways and the 1-HP run clears. |
+| [T407](T407-marluxia-stays-on-his-arena.md) | Marluxia and Sora stay on Marluxia's arena; the fight clears | PASS in the 1-HP tour: no push while carried, scripts' moves of Sora carried out; clears at tick 4669. |
 | [T410](T410-actor-body-centres.md) | A battle actor's body-centre codes use its own collision | PASS for the rule as traced; no run reached it. |
 | [T411](T411-guard-own-spark.md) | Sora's guard starts its own spark too | PASS to compile and regress; no run has shown the spark. |
 | [T412](T412-head-bump.md) | A jump into a ceiling ends its rise | PASS for the rule as traced; no run has shown it on a real map. |

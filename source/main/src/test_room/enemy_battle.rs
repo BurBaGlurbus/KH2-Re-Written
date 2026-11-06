@@ -45,6 +45,14 @@ impl Brain {
             Self::Soldier(a) => a.position,
         }
     }
+    /// FUN_1403b9090's pair test for Sora and this object (the hand ports
+    /// always push).
+    pub fn pushes_sora(&self) -> bool {
+        match self {
+            Self::Script(a) => a.pushes_player(),
+            _ => true,
+        }
+    }
     pub fn yaw(&self) -> f32 {
         match self {
             Self::Script(a) => a.yaw(),
@@ -1436,7 +1444,11 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 // FUN_1403b9090 → FUN_14040ad70: Sora and the actor push
                 // each other apart by weight. [I] Once a tick after the
                 // actor moved; the pushed positions skip the wall sweep.
-                if battle.brain.alive() && !battle.brain.gone() && !game.sora.player.dead() {
+                if battle.brain.alive()
+                    && !battle.brain.gone()
+                    && battle.brain.pushes_sora()
+                    && !game.sora.player.dead()
+                {
                     let mut sora = super::actor_push::sora(
                         &game.sora_obj_shapes,
                         game.sora_weight,

@@ -2151,6 +2151,15 @@ impl Sysobj {
             || self.flags >> 23 & 1 != 0
     }
 
+    /// Whether FUN_1403b9090 pushes this object's body against `other`'s
+    /// (FUN_14040ad70): not when +0x120 bit 1 is set (FUN_1403ba970), and
+    /// not between a carried object and its holder (+0x6a0 names the
+    /// other). [I] FUN_1403ba970's +0x9b8 bit 12 is left out: what clears
+    /// it after `obj_set_pos_trans` is not traced.
+    pub fn pushes_against(&self, other: crate::world::ObjId) -> bool {
+        self.flags & 2 == 0 && self.attached.is_none_or(|a| a.to != other)
+    }
+
     /// +0x18c bit 9: the playing clip holds the actor out of control.
     pub fn no_control(&self) -> bool {
         self.motion.flags.word & motion::flag::NO_CONTROL != 0

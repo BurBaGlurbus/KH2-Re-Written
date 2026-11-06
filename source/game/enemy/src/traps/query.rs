@@ -193,6 +193,8 @@ fn move_to_space(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
     let sys = &mut ctx.object(id)?.sys;
     sys.position = [0, 1, 2].map(|k| sys.position[k] + d[k]);
     sys.knock = None;
+    let p = sys.position;
+    ctx.world.place_player(id, p);
     Ok(())
 }
 
