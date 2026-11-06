@@ -154,6 +154,12 @@ pub struct Progress {
     pub area_seen: [u64; 19],
     /// DAT_142ae7cc8: the Port Royal ship stage (FUN_1403a5540, FUN_1403a5330).
     pub stage: u32,
+    /// While set, every battle program a flag script writes, per area, in
+    /// order (`open_sandbox` reads it).
+    pub(crate) battle_log: Option<Vec<Vec<i16>>>,
+    /// The sandbox's battle programs per area, in the order the story gave
+    /// them (`open_sandbox`).
+    pub(crate) sandbox_battles: Vec<Vec<i16>>,
 }
 
 impl Progress {
@@ -176,6 +182,8 @@ impl Progress {
             taken: Vec::new(),
             area_seen: [0; 19],
             stage: 0,
+            battle_log: None,
+            sandbox_battles: Vec::new(),
         }
     }
 
@@ -392,6 +400,19 @@ impl Progress {
         for (to, from) in self.dsa_state.iter_mut().zip(words) {
             *to = *from;
         }
+    }
+
+    /// The battle programs the story gives an area, latest first, without
+    /// repeats (empty unless `open_sandbox` ran).
+    pub fn sandbox_battles(&self, world: u8, area: u8) -> Vec<i16> {
+        let mut out: Vec<i16> = Vec::new();
+        let index = world as usize * AREAS_PER_WORLD + area as usize;
+        for &b in self.sandbox_battles.get(index).into_iter().flatten().rev() {
+            if !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        out
     }
 
     pub fn programs(&self, world: u8, area: u8) -> [i16; 3] {
@@ -630,6 +651,9 @@ impl Progress {
         }
         if btl != -1 {
             entry[1] = btl;
+            if let Some(log) = self.battle_log.as_mut().and_then(|l| l.get_mut(index)) {
+                log.push(btl);
+            }
         }
         if evt != -1 {
             entry[2] = evt;
@@ -708,6 +732,18 @@ mod tests {
         // Slot 1's op 7 cleared the flag that started the chain.
         assert!(!p.test(0x800));
         assert!(!p.test(0xffff));
+    }
+
+    #[test]
+    fn the_sandbox_takes_the_story_end_programs_and_sets_no_flag() {
+        let mut p = Progress::new(scripts());
+        p.open_sandbox();
+        assert_eq!(p.programs(2, 8), [4, 22, 18]);
+        assert_eq!(p.arif_set[2], 1);
+        assert!(!p.test(0x800) && !p.test(0x801));
+        // The one battle program the story writes for tt08.
+        assert_eq!(p.sandbox_battles(2, 8), vec![22]);
+        assert!(p.sandbox_battles(2, 9).is_empty());
     }
 
     #[test]

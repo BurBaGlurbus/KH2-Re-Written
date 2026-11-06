@@ -29,8 +29,9 @@ const OTHER_HANDLERS: [i32; 32] = [
     0x75, 0x83, 0x84, 0x85, 0x8a, 0x16, 0x46, 0x4f, 0x57, 0x58, 0x59, 0x62, 0x64, 0x65, 0x76, 0x81,
 ];
 
+/// Never in the sandbox, which has no story (crate::sandbox).
 pub fn enabled() -> bool {
-    std::env::var_os("KH2RW_STORY_EVENTS").is_some()
+    !crate::sandbox::on() && std::env::var_os("KH2RW_STORY_EVENTS").is_some()
 }
 
 /// The event name's bytes (a type-22 entry's name).

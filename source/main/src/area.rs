@@ -348,6 +348,8 @@ impl AreaSource {
             progress.set_world_tables(Arc::new(tables));
             progress.start_world_events();
         }
+        // The sandbox sets no story flag (crate::sandbox).
+        let story = if crate::sandbox::on() { &[] } else { story };
         for &(first, last) in story {
             for flag in first..=last {
                 if !progress.test(flag) {
@@ -357,6 +359,9 @@ impl AreaSource {
         }
         // Every area is reachable: no story-blocked destination.
         progress.unblock_all();
+        if crate::sandbox::on() {
+            progress.open_sandbox();
+        }
         let objects = objentry::read(&library.read("00objentry.bin")?)?;
         let object_index = objects
             .iter()
@@ -600,7 +605,43 @@ impl AreaSource {
                 break;
             }
         }
-        let (state, spawns, location) = chosen.ok_or("area scripts did not run")?;
+        let (mut state, mut spawns, mut location) = chosen.ok_or("area scripts did not run")?;
+        // The sandbox: an area the finished story leaves without enemies
+        // takes the latest battle program the story gave it that has some
+        // (crate::sandbox).
+        let enemy = |object: u32| types.get(&object).is_some_and(|&t| t == 4 || t == 21);
+        let has_enemies = |a: &Area| {
+            a.objects
+                .iter()
+                .any(|o| o.point.entities.iter().any(|e| enemy(e.object)))
+        };
+        if crate::sandbox::on() && request[1] == -1 && !has_enemies(&state) {
+            for battle in self.progress.sandbox_battles(world, area) {
+                if battle == location.programs[1] {
+                    continue;
+                }
+                let mut programs = location.programs;
+                programs[1] = battle;
+                let tried = Location {
+                    world,
+                    area,
+                    entrance,
+                    programs,
+                };
+                let mut game = Flags(&self.progress);
+                let Ok(setup) = script::run(&tried, scripts, &mut self.rng, &mut game) else {
+                    continue;
+                };
+                let mut next = Area::new(world, area, entrance, setup, |n| {
+                    entry(12, n).and_then(|d| ard::spawn_set(d).ok())
+                });
+                if has_enemies(&next) {
+                    spawns = next.activate(|id| types.get(&id).copied()).to_vec();
+                    (state, location) = (next, tried);
+                    break;
+                }
+            }
+        }
         timer.mark("area: area scripts");
         let programs = location.programs;
         // The map's remaster images: its textures' (and its effects').

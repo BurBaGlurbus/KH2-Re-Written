@@ -12,7 +12,8 @@
 //! its tests' output that way).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use kh2rw::{
-    cutscene, image_inspector, launcher, model_inspector, sephiroth, test_room, title, world_map,
+    cutscene, image_inspector, launcher, model_inspector, sandbox, sephiroth, test_room, title,
+    world_map,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -45,6 +46,8 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
         "wm" => world_map::main(args, false),
         "model_inspector" => model_inspector::main(args),
         "image_inspector" => image_inspector::main(args),
+        // The developer launcher: the test list after the folder check.
+        "--tests" => launcher::main_with(true),
         "--version" => {
             println!("KH2RW {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -64,5 +67,8 @@ fn main() -> ExitCode {
         return launcher::main();
     }
     let program = args.remove(0);
+    if sandbox::take_flag(&mut args) {
+        sandbox::enable();
+    }
     run(&program.to_string_lossy(), args)
 }

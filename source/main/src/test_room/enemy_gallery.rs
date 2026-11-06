@@ -87,6 +87,9 @@ pub struct GalleryActor {
     shown_serial: Option<u64>,
     /// The spawn record serial an area placed it with (0: summoned by hand).
     pub spawn_serial: u16,
+    /// The spawn record's arguments 1 and 2 (entity +0x20, +0x24), which the
+    /// object's unit arguments 1 and 2 hold (FUN_1403b3080).
+    pub spawn_args: [i32; 2],
 }
 
 /// A motion's playable range, in source key frames.
@@ -284,6 +287,7 @@ enum Request {
         position: Vec3,
         yaw: f32,
         serial: u16,
+        args: [i32; 2],
         /// It is drawn for an object its maker's script runs.
         made: Option<(u64, u32)>,
     },
@@ -358,6 +362,18 @@ impl EnemyGallery {
     /// A summon an area's spawn record placed: its serial goes to the
     /// object (`obj_search_by_serial` finds it by that).
     pub fn queue_spawn(&mut self, entry: usize, position: Vec3, yaw: f32, serial: u16) {
+        self.queue_spawn_with(entry, position, yaw, serial, [0; 2]);
+    }
+
+    /// `queue_spawn` with the spawn record's arguments 1 and 2.
+    pub fn queue_spawn_with(
+        &mut self,
+        entry: usize,
+        position: Vec3,
+        yaw: f32,
+        serial: u16,
+        args: [i32; 2],
+    ) {
         if self.pending.len() >= MAX_PENDING {
             self.status = "Inspection request queue is full".into();
         } else if position.is_finite() && yaw.is_finite() {
@@ -366,6 +382,7 @@ impl EnemyGallery {
                 position,
                 yaw,
                 serial,
+                args,
                 made: None,
             });
         } else {
@@ -643,7 +660,10 @@ pub fn service(
                     actor.yaw,
                     rt.battle_level,
                     rt.difficulty,
-                    actor.spawn_serial,
+                    super::enemy_battle::Spawned {
+                        serial: actor.spawn_serial,
+                        args: actor.spawn_args,
+                    },
                     adopted,
                 )?;
                 // A boss's captures of Sora last as long as his kit's clips.
@@ -673,6 +693,7 @@ pub fn service(
                 position,
                 yaw,
                 serial,
+                args,
                 made,
             } => summon(
                 &mut commands,
@@ -688,6 +709,7 @@ pub fn service(
             .map(|()| {
                 if let Some(a) = gallery.actors.last_mut() {
                     a.spawn_serial = serial;
+                    a.spawn_args = args;
                     a.made = made;
                     if made.is_some() {
                         let actor = a.id;
@@ -835,6 +857,7 @@ fn summon(
         blend_from: None,
         shown_serial: None,
         spawn_serial: 0,
+        spawn_args: [0; 2],
         made: None,
         made_shown: (1., false),
     });
@@ -1167,6 +1190,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
                 position: Vec3::from_array(m.position),
                 yaw: m.yaw,
                 serial: 0,
+                args: [0; 2],
                 made: Some(link),
             });
         }
@@ -1526,6 +1550,7 @@ mod tests {
             blend_from: None,
             shown_serial: None,
             spawn_serial: 0,
+            spawn_args: [0; 2],
             made: None,
             made_shown: (1., false),
         }

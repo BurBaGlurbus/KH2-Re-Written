@@ -370,9 +370,24 @@ macro_rules! forward_object_traps {
 forward_object_traps! {
     show_picture = "obj_show_picture", Some(0);
     friend_get = "friend_get", None;
-    xemnas_get_obj = "xemnas_get_obj", None;
     party_get_weapon = "party_get_weapon", Some(0);
     score_get = "score_get", None;
+}
+
+/// The final Xemnas' character id (objentry +0x4c, `B_EX170_LAST`).
+const LAST_XEMNAS: u16 = 0xfa7;
+
+/// 6:59 FUN_14053ed70 -> FUN_14053ab50: the first object on the object list
+/// (FUN_1403bf4f0) whose character is 0xfa7; with argument 0 the one whose
+/// unit argument 1 is 1, otherwise one whose unit argument 1 is not. The
+/// script gets its engine handle (FUN_1404ad240; 0 when there is none) and
+/// wraps it in an AI object of its own.
+fn xemnas_get_obj(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let which = args[0].as_int();
+    let found = ctx
+        .search(|o| o.sys.entry_part == LAST_XEMNAS && (o.sys.spawn_args[1] == 1) == (which == 0));
+    args[0] = Slot::address(found.map_or(0, crate::world::object_handle));
+    Ok(())
 }
 
 /// 10:35 FUN_140536d20 -> FUN_1401cc770: the address of the friend's action

@@ -3477,7 +3477,10 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
             _ => return Err("unknown world map option".into()),
         }
     }
-    if story.is_empty() && load_image.is_none() {
+    let sandbox = crate::sandbox::on();
+    if sandbox {
+        story.clear();
+    } else if story.is_empty() && load_image.is_none() {
         story.push(DEFAULT_STORY);
     }
     // A save's clock, and the world the player left (FUN_140154e20 keeps it
@@ -3516,7 +3519,8 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         crate::test_room::game_save::apply_progress(src.progress_mut(), image);
     }
     // --all-worlds opens every world, on top of a loaded save's state too.
-    if all_worlds {
+    // The sandbox is already open, with no flag (`AreaSource::open`).
+    if all_worlds && !sandbox {
         src.progress_mut().finish_story();
         story = src.progress().story_ranges();
     }

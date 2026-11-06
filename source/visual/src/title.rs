@@ -34,6 +34,8 @@ pub const SCREEN_FADE: u32 = 0x3c;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// The sandbox's one row [rewrite design]: leaves like New Game.
+    Continue,
     NewGame,
     Load,
     Theater,
@@ -77,6 +79,8 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
+    /// The sandbox's title: one row, Continue [rewrite design].
+    pub continue_only: bool,
 }
 
 impl Title {
@@ -95,10 +99,14 @@ impl Title {
             state: State::Menu,
             timer: 0.,
             leaving: false,
+            continue_only: false,
         }
     }
 
     pub fn count(&self) -> usize {
+        if self.continue_only {
+            return 1;
+        }
         3 + self.theater as usize
     }
 
@@ -178,7 +186,9 @@ impl Title {
                 self.cursor + 1
             };
         } else if trig & bits::DECIDE != 0 {
-            let rows: &[Action] = if self.theater {
+            let rows: &[Action] = if self.continue_only {
+                &[Action::Continue]
+            } else if self.theater {
                 &[Action::NewGame, Action::Load, Action::Theater, Action::Back]
             } else {
                 &[Action::NewGame, Action::Load, Action::Back]
@@ -186,6 +196,11 @@ impl Title {
             let action = rows[self.cursor];
             self.action = Some(action);
             match action {
+                // Straight out, as a confirmed New Game leaves.
+                Action::Continue => {
+                    ev.push(Event::Sound(SOUND_DECIDE));
+                    leave = true;
+                }
                 Action::NewGame => {
                     self.state = State::NewGameDialog;
                     ev.push(Event::Sound(SOUND_DECIDE));
@@ -264,8 +279,131 @@ impl Title {
     }
 }
 
+/// The sandbox's Continue row [rewrite design]: title.2ld has no such
+/// label, so it is set from the letters of its own row labels, in image 8's
+/// texels: the `(left, right)` columns of each letter, the label band it is
+/// cut from and its scale (the I and U come from the smaller SQUARE ENIX
+/// line, scaled to the rows' cap height).
+pub mod continue_row {
+    use data::sprite_sequence::Quad;
+
+    /// The image the rows are drawn from (title.2ld image 8).
+    pub const IMAGE: usize = 8;
+    /// The NEW GAME label's texel band: the quads that draw it become
+    /// CONTINUE.
+    pub const NEW_GAME_UV: [i32; 4] = [0, 33, 255, 53];
+    /// The other rows' screen band (LOAD, THEATER and BACK at 341 and below,
+    /// sliding lower as the title leaves): a one-row title draws nothing
+    /// there.
+    pub const OTHER_ROWS: [f32; 2] = [335., 480.];
+    /// A label band of image 8: top and bottom texel rows, and the scale
+    /// that brings its letters to the rows' cap height.
+    type Band = (i32, i32, f32);
+    /// A letter: left and right texel columns, its band, and a widening.
+    type Letter = (i32, i32, Band, f32);
+    const ROW: Band = (33, 53, 1.);
+    const LOAD: Band = (57, 77, 1.);
+    const THEATER: Band = (81, 101, 1.);
+    const BACK: Band = (133, 153, 1.);
+    /// SQUARE ENIX: letters 12.25 texels tall against the rows' 14.
+    const SMALL: Band = (114, 127, 14. / 12.25);
+    /// Where a row's letters start in its band, and the gap between them.
+    const START: f32 = 3.25;
+    const GAP: f32 = 5.5;
+    /// Top of a row letter in its band (37.75 - 33).
+    const CAP_TOP: f32 = 4.75;
+    /// Top of a SQUARE ENIX letter in its band (114.5 - 114).
+    const SMALL_TOP: f32 = 0.5;
+
+    /// Each letter: columns, band, and a widening that gives the small
+    /// line's narrower I and U the rows' stroke and letter widths.
+    #[rustfmt::skip]
+    const LETTERS: [Letter; 8] = [
+        (39, 52, BACK, 1.),     // C
+        (19, 32, LOAD, 1.),     // O
+        (3, 16, ROW, 1.),       // N
+        (2, 15, THEATER, 1.),   // T
+        (96, 99, SMALL, 1.3),   // I
+        (3, 16, ROW, 1.),       // N
+        (25, 34, SMALL, 1.2),   // U
+        (21, 33, ROW, 1.),      // E
+    ];
+
+    /// The CONTINUE letters in place of one NEW GAME quad (same colours and
+    /// blend; its left edge and band top are the label's).
+    pub fn letters(label: &Quad) -> Vec<Quad> {
+        let x0 = label.corners[0][0];
+        let y0 = label.corners[0][1];
+        let mut x = x0 + START;
+        let mut out = Vec::with_capacity(LETTERS.len());
+        for (left, right, (top, bottom, scale), widen) in LETTERS {
+            let w = (right - left) as f32 * scale * widen;
+            let h = (bottom - top) as f32 * scale;
+            let y = if scale == 1. {
+                y0
+            } else {
+                y0 + CAP_TOP - SMALL_TOP * scale
+            };
+            let (l, r, t, b) = (x, x + w, y, y + h);
+            out.push(Quad {
+                corners: [[l, t], [r, t], [l, b], [r, b]],
+                uv: [left, top, right, bottom],
+                colors: label.colors,
+                blend: label.blend,
+            });
+            x = r + GAP;
+        }
+        out
+    }
+
+    /// One batch of image 8 as the one-row title draws it.
+    pub fn apply(quads: &mut Vec<Quad>) {
+        let mut out = Vec::with_capacity(quads.len() + 8);
+        for q in quads.drain(..) {
+            let mid = q.corners.iter().map(|c| c[1]).sum::<f32>() / 4.;
+            if (OTHER_ROWS[0]..OTHER_ROWS[1]).contains(&mid) {
+                continue;
+            }
+            if q.uv == NEW_GAME_UV {
+                out.extend(letters(&q));
+            } else {
+                out.push(q);
+            }
+        }
+        *quads = out;
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_continue_row_replaces_the_new_game_label_and_drops_the_other_rows() {
+        use data::sprite_sequence::Quad;
+        let quad = |uv: [i32; 4], y: f32| Quad {
+            corners: [[-41., y], [214., y], [-41., y + 20.], [214., y + 20.]],
+            uv,
+            colors: [[0., 0., 0., 1.]; 4],
+            blend: 0,
+        };
+        let mut quads = vec![
+            quad(super::continue_row::NEW_GAME_UV, 303.),
+            quad([0, 57, 255, 77], 341.),
+            quad([3, 3, 5, 5], 300.),
+        ];
+        super::continue_row::apply(&mut quads);
+        assert_eq!(quads.len(), 9);
+        assert!(quads.iter().all(|q| q.corners[0][1] < 335.));
+        // C, cut from BACK, starts where the label's first letter did.
+        assert_eq!(quads[0].uv, [39, 133, 52, 153]);
+        assert_eq!(quads[0].corners[0], [-37.75, 303.]);
+        // The letters advance left to right without overlapping.
+        assert!(
+            quads[..8]
+                .windows(2)
+                .all(|w| w[0].corners[1][0] < w[1].corners[0][0])
+        );
+    }
+
     use super::*;
     use data::menu_layout::{Prop, Scene};
     use data::sprite_sequence::{Animation, AnimationGroup, Sequence};

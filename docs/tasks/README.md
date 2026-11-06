@@ -324,3 +324,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T378](T378-gummi-save-write.md) | The Gummi result's save write (issue #142) | PASS in the world map program: unlocks and record write on the loaded save. |
 | [T379](T379-gummi-stage-reader.md) | The Gummi stage file reader (issue #142) | PASS: all 27 installed stages read. |
 | [T380](T380-guard-explosion-finishing-leap.md) | Sora's guard arm, Explosion and Finishing Leap | PASS in the test room: timed constraint activations, origin attack shapes, the leap's climb. |
+| [T381](T381-sandbox-title-continue.md) | The 1.0 sandbox: title, Continue, every world, no story flags | PASS: launcher to title to map to field; spawns from the story tables. |
+| [T382](T382-spawn-arguments-final-xemnas.md) | Spawn arguments reach the objects; the final Xemnas fights | PASS for the fixes; the whole fight is not verified. |

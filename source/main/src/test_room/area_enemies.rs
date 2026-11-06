@@ -142,7 +142,9 @@ fn free_point(
 }
 
 pub fn enabled() -> bool {
-    enemy_battle::boss_fight() || std::env::var_os("KH2RW_AREA_ENEMIES").is_some()
+    enemy_battle::boss_fight()
+        || crate::sandbox::on()
+        || std::env::var_os("KH2RW_AREA_ENEMIES").is_some()
 }
 
 /// The group point's view of the room's objects.
@@ -213,11 +215,12 @@ fn place(
     }
     let [x, y, z] = s.entity.position;
     let at = at.unwrap_or(Vec3::new(x, -y, -z));
-    gallery.queue_spawn(
+    gallery.queue_spawn_with(
         entry,
         at,
         ::area::wrap(std::f32::consts::PI - s.yaw),
         s.entity.serial,
+        [s.entity.arg1 as i32, s.entity.arg2 as i32],
     );
     Some(
         serde_json::json!({"model":gallery.catalog.entries[entry].model_name,

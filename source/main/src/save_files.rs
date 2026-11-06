@@ -58,10 +58,9 @@ pub fn start_next(args: Vec<String>) -> bool {
     let extra = args.first().map(|p| chain_args(p)).unwrap_or_default();
     std::env::current_exe()
         .and_then(|exe| {
-            std::process::Command::new(exe)
-                .args(&args)
-                .args(extra)
-                .spawn()
+            let mut command = std::process::Command::new(exe);
+            crate::sandbox::mark(&mut command);
+            command.args(&args).args(extra).spawn()
         })
         .inspect_err(|e| eprintln!("The next program could not start: {e}"))
         .is_ok()

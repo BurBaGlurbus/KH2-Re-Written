@@ -466,6 +466,9 @@ pub struct ScriptSetup {
     /// The spawn record's serial (+0x9f0 -> +0x1e) when an area placed the
     /// object; 0 otherwise.
     pub spawn_serial: u16,
+    /// The spawn record's arguments 1 and 2 (entity +0x20 and +0x24), which
+    /// FUN_1403b3080 copies to unit arguments 1 and 2 (+0x9f8, +0x9fc).
+    pub spawn_args: [i32; 2],
     /// The objentry character id (+0x4c).
     pub character: u16,
     /// The objentry's +0x48 word (bit 3: it flies, `obj_is_entry_fly`).
@@ -698,6 +701,7 @@ impl ScriptBrain {
             sheets: None,
             patn: Vec::new(),
             spawn_serial: 0,
+            spawn_args: [0; 2],
             character: 0,
             entry_flags: 0,
             object_id: next_fighter_id(),
@@ -882,6 +886,8 @@ impl ScriptBrain {
         // Objentry +0x4c, what `obj_search_by_part` looks for.
         sys.entry_part = self.setup.character;
         sys.spawn_serial = self.setup.spawn_serial;
+        sys.spawn_args[1] = self.setup.spawn_args[0];
+        sys.spawn_args[2] = self.setup.spawn_args[1];
         sys.entry_fly = self.setup.entry_flags >> 3 & 1 != 0;
         // FUN_140411700, which every battle object's constructor starts
         // with (types 3, 4, 12, 13, 21): team 2 (+0x4dc) unless

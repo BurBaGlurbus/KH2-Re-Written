@@ -16,6 +16,7 @@ pub mod npcs;
 pub mod pc_controls;
 #[cfg(feature = "perf-diag")]
 pub mod perf;
+pub mod sandbox;
 pub mod save_files;
 pub mod sephiroth;
 pub mod skate;

@@ -613,6 +613,27 @@ impl Progress {
         self.unblock_all();
     }
 
+    /// The sandbox's state [rewrite design]: no story flag is set, yet the
+    /// world map stands as `finish_story` leaves it (every symbol and route
+    /// open, every world point touched) and every area runs the map, battle
+    /// and event programs the story's last flag scripts give it, so the
+    /// enemies are the ones the finished game places there. Every battle
+    /// program the story gives an area is kept too (`sandbox_battles`), for
+    /// an area the finished game leaves empty. Items the flag scripts would
+    /// take, battle levels and the flags stay as they are.
+    pub fn open_sandbox(&mut self) {
+        let mut end = self.clone();
+        end.battle_log = Some(vec![Vec::new(); end.programs.len()]);
+        end.finish_story();
+        self.sandbox_battles = end.battle_log.take().unwrap_or_default();
+        self.programs = end.programs;
+        self.arif_set = end.arif_set;
+        self.world = end.world;
+        self.area_seen = end.area_seen;
+        self.stage = end.stage;
+        self.unblock_all();
+    }
+
     /// FUN_14038dc60 (the world map's first task): the queued events' scripts
     /// run at once, then the distinct world map events they name, in
     /// priority order. Returns those event ids and the last draw-group set

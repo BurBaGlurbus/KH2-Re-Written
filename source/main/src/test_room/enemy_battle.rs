@@ -1047,6 +1047,15 @@ fn build_clip(
     }
 }
 
+/// What an area's spawn record gives the object it places.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spawned {
+    /// The record's serial (0: not placed by an area).
+    pub serial: u16,
+    /// Its arguments 1 and 2 (unit arguments 1 and 2).
+    pub args: [i32; 2],
+}
+
 impl BattleActor {
     #[allow(clippy::too_many_arguments)]
     pub fn load(
@@ -1057,7 +1066,7 @@ impl BattleActor {
         yaw: f32,
         level: u16,
         difficulty: combat::Difficulty,
-        spawn_serial: u16,
+        spawned: Spawned,
         adopted: Option<Box<enemy::world::Object>>,
     ) -> Result<Self, String> {
         if !supported(entry) {
@@ -1116,7 +1125,8 @@ impl BattleActor {
                     entry_id: entry.object_id,
                     sheets: Some(assets.sheets.clone()),
                     patn: assets.patn.clone(),
-                    spawn_serial,
+                    spawn_serial: spawned.serial,
+                    spawn_args: spawned.args,
                     character: entry.character,
                     entry_flags: entry.flags,
                     object_id: adopted

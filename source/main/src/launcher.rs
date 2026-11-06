@@ -42,6 +42,9 @@ pub const ACCENT: u32 = 0x2f63d6;
 pub const ACCENT_DEEP: u32 = 0x1c3f99;
 pub const GOLD: u32 = 0xe9c45f;
 
+/// The name the game's runs go by on the loading screen.
+const GAME_NAME: &str = "Kingdom Hearts II";
+
 pub const MARGIN: f32 = 96.;
 pub const LIST_TOP: f32 = 196.;
 pub const LIST_BOTTOM: f32 = 630.;
@@ -162,6 +165,9 @@ struct Launcher {
     paint: Option<Paint>,
     auto_run: Option<String>,
     auto_started: bool,
+    /// The developer launcher (`kh2fm --tests`): the test list after the
+    /// folder check. Otherwise the game starts on the title (the sandbox).
+    debug: bool,
 }
 
 impl Launcher {
@@ -249,10 +255,12 @@ impl Launcher {
             Screen::Problem { retry, .. } => {
                 let mut items = Vec::new();
                 if let Some(b) = retry {
-                    items.push(Item::new(
-                        "Back to the tests",
-                        Action::UseFolder(b.folder.clone()),
-                    ));
+                    let label = if self.debug {
+                        "Back to the tests"
+                    } else {
+                        "Try again"
+                    };
+                    items.push(Item::new(label, Action::UseFolder(b.folder.clone())));
                 }
                 items.push(Item::new("Choose another folder", Action::Pick));
                 items.push(Item::new("Quit", Action::Quit));
@@ -492,6 +500,7 @@ pub fn spawn(name: String, exe: PathBuf, args: Vec<String>) -> Result<Running, S
         .map(|p| crate::save_files::chain_args(p))
         .unwrap_or_default();
     let mut command = Command::new(exe);
+    crate::sandbox::mark(&mut command);
     command
         .args(&args)
         .args(extra)
@@ -861,7 +870,43 @@ fn checked(l: &mut Launcher, result: Result<Bound, String>, folder: &Path) {
         eprintln!("Viewer selections not made: {e}");
     }
     l.viewers = install::viewers(&l.dir);
-    l.go(Screen::Tests(b));
+    if l.debug {
+        l.go(Screen::Tests(b));
+    } else {
+        start_game(l, b);
+    }
+}
+
+/// The game: the title, whose Continue goes on to the world map.
+fn start_game(l: &mut Launcher, b: Bound) {
+    let started = install::test_args(&l.dir, "title", &b).and_then(|args| {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        spawn(GAME_NAME.into(), exe, args)
+    });
+    match started {
+        Ok(running) => l.go(Screen::Loading(running, b)),
+        Err(why) => l.go(Screen::Problem {
+            title: "The game could not start".into(),
+            lines: vec![why],
+            retry: Some(b),
+        }),
+    }
+}
+
+/// The world map with every world open (the title's Continue).
+fn start_world_map(l: &mut Launcher, b: Bound) {
+    let started = install::test_args(&l.dir, "wm", &b).and_then(|args| {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        spawn(GAME_NAME.into(), exe, args)
+    });
+    match started {
+        Ok(running) => l.go(Screen::Loading(running, b)),
+        Err(why) => l.go(Screen::Problem {
+            title: "The world map could not start".into(),
+            lines: vec![why],
+            retry: Some(b),
+        }),
+    }
 }
 
 /// Developer check: with `KH2RW_LAUNCHER_SHOT` naming a PNG, F12 saves a
@@ -913,6 +958,19 @@ fn update(
                 Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
                 None => l.go(Screen::Pick),
             }
+        }
+    }
+    // The game opens with no launcher window: it shows only for a choice to
+    // make, a problem, or a folder scan long enough to need its progress.
+    if !l.debug && !window.visible {
+        let quiet = match &l.screen {
+            Screen::Boot | Screen::Loading(..) => true,
+            Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
+            _ => false,
+        };
+        if !quiet {
+            window.visible = true;
+            window.focused = true;
         }
     }
     let mut lines = 0.;
@@ -1016,6 +1074,15 @@ fn update(
                     retry: Some(b),
                 }),
             }
+        } else if next == Some("Continue") {
+            start_world_map(l, b);
+        } else if !l.debug && matches!(next, Some("Demo" | "Title")) {
+            // The attract demo is not built: the title starts again.
+            start_game(l, b);
+        } else if !l.debug && status.success() {
+            // The game was closed.
+            exit.write(AppExit::Success);
+            return;
         } else if let (Some("NewGame"), Some(room)) = (next, run_of("play")) {
             // New Game on the title continues straight into the test room.
             launch(l, &Action::Run(room), b);
@@ -1544,9 +1611,24 @@ pub fn skate3_cache() -> std::path::PathBuf {
     install::data_dir().join("skate3")
 }
 
+/// Started without arguments: the game (`KH2RW_TESTS`: the test list).
 pub fn main() -> std::process::ExitCode {
+    // The launcher's own chain test (`KH2RW_LAUNCHER_RUN`) runs from the list.
+    main_with(
+        std::env::var_os("KH2RW_TESTS").is_some()
+            || std::env::var_os("KH2RW_LAUNCHER_RUN").is_some(),
+    )
+}
+
+/// The launcher; `debug` keeps the test list (`kh2fm --tests`).
+pub fn main_with(debug: bool) -> std::process::ExitCode {
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
+    if !debug {
+        crate::sandbox::enable();
+    }
+    // A remembered folder past the guide starts the game without a window.
+    let quiet = !debug && settings.guide_seen && settings.game_folder.is_some();
     App::new()
         .insert_resource(Launcher {
             dir,
@@ -1568,6 +1650,7 @@ pub fn main() -> std::process::ExitCode {
             paint: None,
             auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),
             auto_started: false,
+            debug,
         })
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(WinitSettings::game())
@@ -1580,6 +1663,7 @@ pub fn main() -> std::process::ExitCode {
                             env!("CARGO_PKG_VERSION")
                         ),
                         resolution: WindowResolution::new(1280, 720),
+                        visible: !quiet,
                         ..default()
                     }),
                     ..default()

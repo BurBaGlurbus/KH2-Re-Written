@@ -369,7 +369,10 @@ fn tick(
     s.snapshot.clear();
     if let Some(t) = &s.title {
         for task in std::iter::once(&t.main).chain(t.cursor_layout.as_ref()) {
-            for b in menu_screen::draw(&s.menu, task, [0, 0]) {
+            for mut b in menu_screen::draw(&s.menu, task, [0, 0]) {
+                if t.continue_only && b.image == visual::title::continue_row::IMAGE {
+                    visual::title::continue_row::apply(&mut b.quads);
+                }
                 s.snapshot.push((s.image_sheets[b.image], b.quads));
             }
         }
@@ -446,7 +449,8 @@ fn tick(
         && s.fade.state == fade::State::Idle
         && !music_pending
     {
-        let t = Title::new(&s.menu.layout, s.first_boot, false);
+        let mut t = Title::new(&s.menu.layout, s.first_boot, false);
+        t.continue_only = crate::sandbox::on();
         let scene = t.main.scene;
         s.title = Some(t);
         s.event(serde_json::json!({"event":"title_start","tick":tick,"scene":scene}));
