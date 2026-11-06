@@ -860,6 +860,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                                     object: battle.assets.object_id,
                                     effect: rows[0].hit_effect,
                                     own: rows[0].refact_self == 2,
+                                    guard: Some((guard_row.hit_effect, guard_row.refact_self == 2)),
                                     element: 13,
                                     at: contact,
                                 });
@@ -870,6 +871,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                                     object: battle.assets.object_id,
                                     effect: rows[0].hit_effect,
                                     own: rows[0].refact_self == 2,
+                                    guard: Some((guard_row.hit_effect, guard_row.refact_self == 2)),
                                     element: 11,
                                     at: contact,
                                 });
@@ -882,6 +884,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                                     object: battle.assets.object_id,
                                     effect: rows[0].hit_effect,
                                     own: rows[0].refact_self == 2,
+                                    guard: Some((guard_row.hit_effect, guard_row.refact_self == 2)),
                                     element: 13,
                                     at: contact,
                                 });

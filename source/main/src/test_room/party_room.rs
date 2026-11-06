@@ -2655,6 +2655,7 @@ pub fn receive<W: player::World>(
                 object: claw.object,
                 effect: rows[0].hit_effect,
                 own: rows[0].refact_self == 2,
+                guard: None,
                 element: if recoil { 12 } else { 13 },
                 at: contact,
             });
