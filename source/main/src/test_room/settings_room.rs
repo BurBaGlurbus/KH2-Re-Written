@@ -320,7 +320,7 @@ impl SettingsRes {
             ms.menu.reload(&ms.sheet.sequence);
             ms.layout = None;
             ms.language = to.clone();
-            h.canvas.forget();
+            h.forget = true;
             h.updated = true;
         }
         self.loaded = to;

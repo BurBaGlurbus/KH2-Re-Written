@@ -48,7 +48,7 @@ pub use visual::controller::{self, Pad};
 pub use visual::enemy_gauge::EnemyGauge;
 pub use visual::fade::{self, Fade};
 pub use visual::field_command_menu::{self, CommandMenu, Decision, Item};
-pub use visual::gauge::{Canvas, Draw, FriendGauge, FriendStats, Gauge, GaugeStats, Texture};
+pub use visual::gauge::{Draw, FriendGauge, FriendStats, Gauge, GaugeStats, Texture};
 pub use visual::hud::{self, Sheet, SystemFont};
 pub use visual::input;
 pub use visual::menu_screen::{self, Menu2ld};
@@ -97,6 +97,7 @@ pub mod game_over;
 pub mod game_save;
 pub mod gear;
 pub mod gear_tour;
+pub mod hud_compare;
 pub mod item_drop_view;
 pub mod item_room;
 pub mod journal_model;
@@ -1626,8 +1627,8 @@ pub struct MenuState {
     pub language: String,
 }
 
-/// Sora's field gauge: the translated GAUGE_PLAYER logic, drawn into a
-/// software canvas shown as a full-window overlay.
+/// Sora's field gauge: the translated GAUGE_PLAYER logic, drawn into the
+/// HUD canvas (`visual::hud_canvas`) shown as a full-window overlay.
 #[derive(Resource)]
 pub struct Hud {
     /// Gauge sheet, then the face sheet when configured.
@@ -1656,9 +1657,14 @@ pub struct Hud {
     /// target), bound to his aim point.
     pub limit_reticle: Option<visual::lock_on::LockOn>,
     pub stats: GaugeStats,
-    pub canvas: visual::gauge::CanvasWorker,
+    /// The canvas image and its pixels per layout unit.
     pub image: Handle<Image>,
+    pub scale: f32,
     pub updated: bool,
+    /// The next draw sends every sheet again (one was replaced in place).
+    pub forget: bool,
+    /// `KH2RW_HUD_COMPARE`: the software canvas beside the GPU one.
+    pub compare: Option<hud_compare::HudCompare>,
     /// The form level-up panels (sprite priority 9000, after the gauge).
     pub panels: visual::level_up::Panels,
     /// The windows that name an obtained item.
@@ -6780,27 +6786,25 @@ pub fn setup(
             form_time: 0.,
             form_max_time: 0.,
         };
-        let canvas = Canvas::new(sheets[0].texel_scale as f32);
+        let scale = sheets[0].texel_scale as f32;
+        let [width, height] = visual::hud_canvas::canvas_size(scale);
         let mut image = Image::new(
             Extent3d {
-                width: canvas.width as u32,
-                height: canvas.height as u32,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
-            canvas.rgba.clone(),
+            vec![0; (width * height * 4) as usize],
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         );
         image.sampler = ImageSampler::linear();
+        visual::hud_canvas::prepare_target(&mut image);
         let image = images.add(image);
         // The 16:9 HUD canvas over the whole window, composed in gamma space
         // after the scene.
-        compose.hud_sheet = Some(frame.add_image(
-            image.clone(),
-            [canvas.width as u32, canvas.height as u32],
-            true,
-        ));
+        compose.hud_sheet = Some(frame.add_image(image.clone(), [width, height], true));
         if let Some(i) = &iris {
             compose.iris_sheet = Some(frame.add_sheet(
                 &mut images,
@@ -6857,9 +6861,11 @@ pub fn setup(
                 }
             }),
             stats,
-            canvas: visual::gauge::CanvasWorker::new(canvas),
             image,
+            scale,
             updated: true,
+            forget: false,
+            compare: hud_compare::HudCompare::from_env(scale),
         });
     }
     // Scene data stays in source coordinates under one root. The exe maps
@@ -10899,27 +10905,17 @@ pub fn hud_present(
     skate: Res<crate::skate::Skate>,
     debug: Res<debug_menu::DebugMenu>,
     gallery: Res<enemy_gallery::EnemyGallery>,
-    mut writes: ResMut<visual::texel_upload::TexelWrites>,
+    mut canvas: ResMut<visual::hud_canvas::HudCanvas>,
+    mut commands: Commands,
 ) {
     let Some(mut hud) = hud else { return };
-    // The canvas draws on its own thread; what it finished goes to the GPU
-    // (the image asset keeps its first pixels).
-    if let Some(tiles) = hud.canvas.take_tiles() {
-        let id = hud.image.id();
-        writes.0.extend(
-            tiles
-                .into_iter()
-                .map(|(rect, rgba)| visual::texel_upload::TexelWrite {
-                    image: id,
-                    rect,
-                    rgba,
-                }),
-        );
-    }
-    if !hud.updated || hud.canvas.busy() {
+    if !hud.updated {
         return;
     }
     hud.updated = false;
+    if std::mem::take(&mut hud.forget) {
+        canvas.forget();
+    }
     let Hud {
         sheets,
         gauge,
@@ -10927,7 +10923,9 @@ pub fn hud_present(
         enemy_gauge,
         field,
         reticle_draw,
-        canvas,
+        image,
+        scale,
+        compare,
         menu,
         panels,
         limit_hud,
@@ -11118,9 +11116,10 @@ pub fn hud_present(
         });
         draws.extend(debug_menu::draws(&debug.view, white, *sheet, widths));
     }
-    // An unchanged HUD keeps its texture; only the tiles that changed come
-    // back.
-    canvas.draw(draws, &textures);
+    canvas.draw(image.id(), *scale, &draws, &textures);
+    if let Some(c) = compare {
+        c.frame(&draws, &textures, image, &mut commands);
+    }
 }
 
 /// One tick of the Keyblade's attack windows against the enemy, then the
@@ -16829,7 +16828,7 @@ pub fn run(
         .add_plugins(visual::mesh_upload::MeshUploadPlugin)
         .add_plugins(FogPlugin)
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
-        .add_plugins(visual::texel_upload::TexelUploadPlugin)
+        .add_plugins(visual::hud_canvas::HudCanvasPlugin)
         .add_plugins(visual::smoothing::SmoothingPlugin)
         .add_plugins(visual::effect_draw::EffectPlugin)
         .add_plugins(visual::glow::GlowPlugin)
