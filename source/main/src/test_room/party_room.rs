@@ -2738,9 +2738,7 @@ pub fn receive<W: player::World>(
                 random: rows[row].hit_effect_random,
                 contact: body.0 + across + Vec3::Y * y,
                 direction: ((body.0 - src.from) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
-                // [U] A member's own victim element (category 0x800) isn't
-                // bound: the effects have no anchor on a member.
-                sora: false,
+                victim: HitVictim::Member(index),
             });
         }
         log_event(

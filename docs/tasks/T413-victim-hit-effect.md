@@ -29,8 +29,8 @@ The census lists 73 victim rows over 1060 containers: bosses such as B_EX110 (Ax
 
 ## Uncertainty
 
-- A party member as victim (category 0x800) isn't built: the effect system has no anchor on a member.
-- An enemy as victim of Sora's or the party's hits (the Keyblade's and spells' own 0x800 rows) isn't built.
+- A party member as victim (category 0x800): built in T414.
+- An enemy as victim of Sora's hits gets nothing: the census finds no victim rows in his or the Keyblades' containers.
 - The guard-state test before it (victim +0xd10..+0xd18 bit 13) is taken as met by every counted body hit [I].
 
 ## Verdict

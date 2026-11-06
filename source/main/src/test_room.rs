@@ -392,9 +392,9 @@ pub enum EffectRequest {
         random: u8,
         contact: Vec3,
         direction: Vec3,
-        /// The victim is Sora: FUN_1403d12c0 also binds the attacker's
-        /// victim element to him (see [`VICTIM_OWNER`]).
-        sora: bool,
+        /// Who was hit: FUN_1403d12c0 also binds the attacker's victim
+        /// element to them (see [`VICTIM_OWNER`]).
+        victim: HitVictim,
     },
     /// A battle enemy's motion frame trigger 1: element `id` of its own
     /// container, bound to the actor.
@@ -472,6 +472,17 @@ pub const SPARK_FADE: f32 = 4.;
 /// (FUN_1403d3730).
 pub const VICTIM_OWNER: u8 = 0xf4;
 pub const VICTIM_FADE: f32 = 10.;
+/// The same for party member `i` (category 0x800, a victim that isn't the
+/// player character), each holding its own.
+pub const MEMBER_VICTIM_OWNER: u8 = 0xe8;
+
+/// Who an enemy's hit landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitVictim {
+    Sora,
+    /// A party member by its index in `Game::party`.
+    Member(usize),
+}
 /// The effect owner id of an enemy attack's hit spark.
 pub const ENEMY_HIT_OWNER: u8 = 0xf9;
 /// Sora's key in the object sound banks (the PLAYER objentry id 0x236) and
@@ -9527,7 +9538,7 @@ pub fn effects_tick(
                 random,
                 contact,
                 direction,
-                sora,
+                victim,
             } => {
                 let pax = if object == 0 {
                     fx.enemy.clone()
@@ -9535,22 +9546,30 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
-                // FUN_1403d12c0: the victim element, bound to Sora.
-                if sora
-                    && effect != 0
-                    && let Some(row) = pax.by_category((1u64 << (32 + effect as u64 - 1)) | 0x400)
+                // FUN_1403d12c0: the victim element, bound to whoever was hit
+                // (0x400 the player character, 0x800 anyone else).
+                let (class, owner, anchor) = match victim {
+                    HitVictim::Sora => (0x400, VICTIM_OWNER, drive_fx::Anchor::Sora),
+                    HitVictim::Member(i) => (
+                        0x800,
+                        MEMBER_VICTIM_OWNER.wrapping_add(i as u8),
+                        drive_fx::Anchor::Member(i),
+                    ),
+                };
+                if effect != 0
+                    && let Some(row) = pax.by_category((1u64 << (32 + effect as u64 - 1)) | class)
                 {
-                    game.fx_fade.push((VICTIM_OWNER, VICTIM_FADE));
+                    game.fx_fade.push((owner, VICTIM_FADE));
                     game.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax: pax.clone(),
                             id: row.id,
-                            owner: VICTIM_OWNER,
+                            owner,
                         },
-                        anchor: drive_fx::Anchor::Sora,
+                        anchor,
                     });
                     game.event(serde_json::json!({"event":"victim_effect","tick":tick,
-                        "object":object,"element":row.id}));
+                        "object":object,"element":row.id,"victim":format!("{victim:?}")}));
                 }
                 if random != 0 {
                     game.event(serde_json::json!({"event":"effect_random_unmodelled","tick":tick,"count":random}));
@@ -11796,7 +11815,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 random: rows[row].hit_effect_random,
                 contact: body_at + across + Vec3::Y * y,
                 direction: heading.normalize_or(Vec3::Z),
-                sora: true,
+                victim: HitVictim::Sora,
             });
         }
         let ab = &player.abilities;

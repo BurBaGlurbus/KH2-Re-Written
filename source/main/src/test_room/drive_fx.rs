@@ -46,6 +46,9 @@ pub enum Anchor {
     Map { index: usize },
     /// A battle enemy (by gallery actor id): a bound element follows it.
     Actor(u64),
+    /// A party member (by its index in `Game::party`): a bound element
+    /// follows its root and heading.
+    Member(usize),
     /// A weapon slot (0 or 1): a trail element (BonePos pair) follows its
     /// blade bone.
     Weapon(usize),
@@ -191,6 +194,8 @@ struct Running {
     enemy_element: Option<object_effect::Element>,
     /// The battle actor an element follows, with the element.
     actor_element: Option<(u64, object_effect::Element)>,
+    /// The party member an element follows, with the element.
+    member_element: Option<(usize, object_effect::Element)>,
     /// The weapon slot and BonePos pair a swing trail follows on that
     /// slot's blade bone.
     trail: Option<(usize, object_effect::BonePos)>,
@@ -743,6 +748,7 @@ pub fn tick(
         };
         let mut enemy_element = None;
         let mut actor_element = None;
+        let mut member_element = None;
         let mut bullet = None;
         let mut rival = None;
         let mut camera = None;
@@ -809,6 +815,24 @@ pub fn tick(
                 bullet = Some((key, scale));
                 (None, aimed(pos, dir, scale))
             }
+            Anchor::Member(i) => {
+                let Some(m) = game.party.get(i) else {
+                    continue;
+                };
+                let (position, yaw) = (m.follower.position, m.follower.yaw);
+                if element.flags & 1 != 0 {
+                    member_element = Some((i, element.clone()));
+                    (None, super::bound_world(position, yaw, element))
+                } else {
+                    (
+                        None,
+                        ::effect::math::mul(
+                            &::effect::instance_matrix(to_world(position), [0., -yaw, 0.], [1.; 3]),
+                            &local,
+                        ),
+                    )
+                }
+            }
             Anchor::Enemy => {
                 let Some((position, yaw)) = enemy_at else {
                     continue;
@@ -861,6 +885,7 @@ pub fn tick(
                 end: MotionEnd::of(element),
                 enemy_element,
                 actor_element,
+                member_element,
                 bullet,
                 trail: match anchor {
                     Anchor::Weapon(slot) | Anchor::RivalWeapon(_, slot)
@@ -961,6 +986,11 @@ pub fn tick(
             && let Some(&(position, yaw)) = game.actor_poses.get(id)
         {
             r.instance.world = super::bound_world(position.to_array(), yaw, element);
+        }
+        if let Some((i, element)) = &r.member_element
+            && let Some(m) = game.party.get(*i)
+        {
+            r.instance.world = super::bound_world(m.follower.position, m.follower.yaw, element);
         }
         if let (Some(element), Some((position, yaw))) = (&r.enemy_element, enemy_at) {
             r.instance.world = super::bound_world(position, yaw, element);
@@ -1349,6 +1379,7 @@ mod tests {
             owner,
             enemy_element: None,
             actor_element: None,
+            member_element: None,
             trail: None,
             group,
             sound_id: None,
