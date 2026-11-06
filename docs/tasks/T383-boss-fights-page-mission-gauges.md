@@ -30,6 +30,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | Luxord (`eh14-lux4`) | PASS for the path: both gauges fall with hits (Sora's 100 to 99.7, Luxord's to 97.8 in 2400 ticks); 14 acts against 5 before, card soldiers come. The gauge was not run to empty |
 | Saix (`eh15-saix2`, 1-HP tour) | PASS: gauge signals 136 and 137 now reach the fight, clear at tick 3038, no fault (the claymore's fault at word 481 fixed) |
 | Demyx (`hb04-demyx`, 1-HP tour) | PASS: still clears |
+| The six fights that did not end in T322's sweep, 1-HP tour, 4800 ticks (`s-*`) | Lingering Will now clears (dead boss 3470, clear 3657). Axel (no hits either way), Xemnas in the skyscraper (hits do no damage), Lexaeus and data Xaldin (held at 1 HP; a finisher must land), Marluxia (still after his capture) do not end: FAIL for those five |
 | The debug menu's new page on screen | NOT RUN (no input on the owner's desktop) |
 | Against the installed game | NOT RUN |
 
@@ -39,7 +40,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 - 4:9's slow-frame scaling for a few named missions is not carried over.
 - The mission gets hits once per tick after its signals; the executable's exact hand-off point was not traced.
 - Signals reach fighters' main objects, not the objects they made.
-- Axel, Xemnas in the skyscraper, Lexaeus, Marluxia, Lingering Will and data Xaldin did not end in the earlier 1-HP sweep (T322); not re-swept here.
+- The rest of the page's rows were not re-run after this change; Demyx and Saix were, and still clear.
 
 ## Verdict
 

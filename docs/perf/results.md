@@ -176,3 +176,15 @@ Measured 2026-10-31 on the same PC, other programs running (system about 30% bus
 | | after | 1.8%, 1.2% | 111 | 548, 533 | 203 | | |
 
 The FPS figures include the start's load. Draw calls were not counted. What each change moved is in [the task record](../tasks/T316-render-cost.md).
+
+## The 1.0 baseline (T384)
+
+Measured 2026-11-06 on the same PC, other sessions' builds and runs on it (system 11 to 31% busy). Release build of `01968ba` with Skate 3. CPU is the share of all 8 cores; memory in MiB is Task Manager's Memory column (private working set), then commit (private bytes). One run each.
+
+| Scene | Frame rate | CPU, all cores | Task Manager | Commit |
+|---|---|---|---|---|
+| Station Plaza, the owner's settings file (200% scale, anti-aliasing) | Unlimited, as saved | 17.0% | 231 | 1,268 |
+| Station Plaza, the same with the cap at 60 | 60 | 3.1% | 141 | 1,264 |
+| Scripted battle | 60 | 4.1% | 168 | 978 |
+
+A stack profile of the scripted battle (20 s, a `perf-diag` build) puts the HUD gauge's software rasterizer first: about 1.0 ms a frame on its own thread (7 to 8% of one core), redrawing 14 to 114 of its 4,472 tiles a frame, with 15% of them found in the drawn-tile cache. Effect mesh writes and uploads come to about 0.27 ms, skinning 0.14 ms. Nothing was changed for these numbers.
