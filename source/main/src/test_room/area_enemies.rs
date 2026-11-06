@@ -217,6 +217,7 @@ fn place(
     s: &::area::Spawn,
     at: Option<Vec3>,
     own_sephiroth: bool,
+    world: u8,
 ) -> Option<serde_json::Value> {
     let entry = fighter(gallery, s.entity.object, own_sephiroth)?;
     if gallery.actors.len() >= enemy_gallery::MAX_ACTORS {
@@ -224,17 +225,21 @@ fn place(
     }
     let [x, y, z] = s.entity.position;
     let at = at.unwrap_or(Vec3::new(x, -y, -z));
+    let carried = super::enemy_script::Carried::of(world, s.entity.raw[0x31]);
     gallery.queue_spawn_with(
         entry,
         at,
         ::area::wrap(std::f32::consts::PI - s.yaw),
         s.entity.serial,
         [s.entity.arg1 as i32, s.entity.arg2 as i32],
+        // FUN_1403b3080: the record's byte +0x31 by world.
+        carried,
     );
     Some(
         serde_json::json!({"model":gallery.catalog.entries[entry].model_name,
         "serial":s.entity.serial,"set":format!("{:x}", s.set),
-        "spawn_type":s.entity.spawn_type,"position":at.to_array()}),
+        "spawn_type":s.entity.spawn_type,"position":at.to_array(),
+        "medals":carried.medals,"presents":carried.presents}),
     )
 }
 
@@ -280,7 +285,7 @@ pub fn tick(
         }
         let placed: Vec<_> = spawns
             .iter()
-            .filter_map(|s| place(&mut gallery, s, None, game.sephiroth))
+            .filter_map(|s| place(&mut gallery, s, None, game.sephiroth, here.0))
             .collect();
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
@@ -416,7 +421,14 @@ pub fn tick(
                 .object(g.spawn.entity.object)
                 .is_some_and(|o| o.flags >> 3 & 1 != 0);
             let at = free_point(&mut state, &env, flying, g.place, Vec3::new(x, -y, -z));
-            placed.extend(place(&mut gallery, &g.spawn, Some(at), game.sephiroth));
+            let world = area.current.world;
+            placed.extend(place(
+                &mut gallery,
+                &g.spawn,
+                Some(at),
+                game.sephiroth,
+                world,
+            ));
         }
         if !placed.is_empty() {
             let wave = area.current.state.objects[object].wave;

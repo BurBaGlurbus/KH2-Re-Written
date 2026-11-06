@@ -454,6 +454,34 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
         .collect()
 }
 
+/// The spawn record's byte +0x31 as FUN_1403b3080 hands it out by world
+/// (`DAT_140717008`): Halloween Town's presents, Port Royal's medals. [U]
+/// Port Royal's byte on an object that isn't a battle object scatters medals
+/// at it (FUN_14040b6c0), which isn't built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Carried {
+    pub medals: i32,
+    pub presents: i32,
+}
+
+impl Carried {
+    /// World 0x0e (nm) and 0x10 (ca) read the byte; the others ignore it.
+    pub fn of(world: u8, byte: u8) -> Self {
+        match (world, byte) {
+            (_, 0) => Self::default(),
+            (0x0e, n) => Self {
+                presents: n.into(),
+                medals: 0,
+            },
+            (0x10, n) => Self {
+                medals: n.into(),
+                presents: 0,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
 /// How the engine builds the object around its script (FUN_1403df930):
 /// the class from the objentry type, the entry id, and the tables its traps
 /// read.
@@ -469,6 +497,8 @@ pub struct ScriptSetup {
     /// The spawn record's arguments 1 and 2 (entity +0x20 and +0x24), which
     /// FUN_1403b3080 copies to unit arguments 1 and 2 (+0x9f8, +0x9fc).
     pub spawn_args: [i32; 2],
+    /// What the spawn record's byte +0x31 hands the object (FUN_1403b3080).
+    pub carried: Carried,
     /// The objentry character id (+0x4c).
     pub character: u16,
     /// The objentry's +0x48 word (bit 3: it flies, `obj_is_entry_fly`).
@@ -702,6 +732,7 @@ impl ScriptBrain {
             patn: Vec::new(),
             spawn_serial: 0,
             spawn_args: [0; 2],
+            carried: Carried::default(),
             character: 0,
             entry_flags: 0,
             object_id: next_fighter_id(),
@@ -724,6 +755,13 @@ impl ScriptBrain {
     /// FUN_1403aaf30's test, kind 1: pool 0's HP is at or below its floor.
     pub fn hp_at_floor(&self) -> bool {
         self.object.sys.pool(0).is_some_and(|p| p.hp <= p.min)
+    }
+
+    /// FUN_1403dd770's side-panel test: a battle object (+0x6c8 bit 1)
+    /// holding medals (+0xd1c) or presents (+0xd20).
+    pub fn carries(&self) -> bool {
+        let s = &self.object.sys;
+        s.class_flags & enemy::sysobj::class_flag::BATTLE != 0 && (s.medal >= 1 || s.presents >= 1)
     }
 
     /// FUN_14040b9e0: a medal reached this object (+0xd1c).
@@ -933,6 +971,12 @@ impl ScriptBrain {
         sys.spawn_serial = self.setup.spawn_serial;
         sys.spawn_args[1] = self.setup.spawn_args[0];
         sys.spawn_args[2] = self.setup.spawn_args[1];
+        // FUN_1403b3080: in Halloween Town the presents (+0xd20); in Port
+        // Royal a battle object's medals (+0xd1c).
+        sys.presents = self.setup.carried.presents;
+        if sys.class_flags & enemy::sysobj::class_flag::BATTLE != 0 {
+            sys.medal = self.setup.carried.medals;
+        }
         sys.entry_fly = self.setup.entry_flags >> 3 & 1 != 0;
         // FUN_140411700, which every battle object's constructor starts
         // with (types 3, 4, 12, 13, 21): team 2 (+0x4dc) unless

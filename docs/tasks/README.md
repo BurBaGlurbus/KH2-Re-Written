@@ -340,4 +340,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T414](T414-member-victim-effect.md) | A hit on a party member binds the victim element to them | PASS to compile and regress; the member path has not been seen in a run. |
 | [T415](T415-enemy-body-push.md) | Battle enemies push each other apart | PASS for the pushes in the room. |
 | [T416](T416-party-body-push.md) | Donald and Goofy join the body pushes | PASS for the pushes in the room. |
+| [T417](T417-reticle-side-panel-carriers.md) | The lock-on reticle's side panel over medal and present carriers | PASS for the rule; no run has shown the panel yet. |
 | [T420](T420-hud-canvas-on-the-gpu.md) | The field HUD canvas is drawn on the GPU | PASS: same picture within 2/255; the HUD's CPU thread is gone. |

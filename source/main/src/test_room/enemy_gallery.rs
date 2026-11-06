@@ -90,6 +90,8 @@ pub struct GalleryActor {
     /// The spawn record's arguments 1 and 2 (entity +0x20, +0x24), which the
     /// object's unit arguments 1 and 2 hold (FUN_1403b3080).
     pub spawn_args: [i32; 2],
+    /// The spawn record's byte +0x31 by world (FUN_1403b3080).
+    pub spawn_carried: super::enemy_script::Carried,
 }
 
 /// A motion's playable range, in source key frames.
@@ -288,6 +290,7 @@ enum Request {
         yaw: f32,
         serial: u16,
         args: [i32; 2],
+        carried: super::enemy_script::Carried,
         /// It is drawn for an object its maker's script runs.
         made: Option<(u64, u32)>,
     },
@@ -362,7 +365,7 @@ impl EnemyGallery {
     /// A summon an area's spawn record placed: its serial goes to the
     /// object (`obj_search_by_serial` finds it by that).
     pub fn queue_spawn(&mut self, entry: usize, position: Vec3, yaw: f32, serial: u16) {
-        self.queue_spawn_with(entry, position, yaw, serial, [0; 2]);
+        self.queue_spawn_with(entry, position, yaw, serial, [0; 2], Default::default());
     }
 
     /// `queue_spawn` with the spawn record's arguments 1 and 2.
@@ -373,6 +376,7 @@ impl EnemyGallery {
         yaw: f32,
         serial: u16,
         args: [i32; 2],
+        carried: super::enemy_script::Carried,
     ) {
         if self.pending.len() >= MAX_PENDING {
             self.status = "Inspection request queue is full".into();
@@ -383,6 +387,7 @@ impl EnemyGallery {
                 yaw,
                 serial,
                 args,
+                carried,
                 made: None,
             });
         } else {
@@ -663,6 +668,7 @@ pub fn service(
                     super::enemy_battle::Spawned {
                         serial: actor.spawn_serial,
                         args: actor.spawn_args,
+                        carried: actor.spawn_carried,
                     },
                     adopted,
                 )?;
@@ -694,6 +700,7 @@ pub fn service(
                 yaw,
                 serial,
                 args,
+                carried,
                 made,
             } => summon(
                 &mut commands,
@@ -710,6 +717,7 @@ pub fn service(
                 if let Some(a) = gallery.actors.last_mut() {
                     a.spawn_serial = serial;
                     a.spawn_args = args;
+                    a.spawn_carried = carried;
                     a.made = made;
                     if made.is_some() {
                         let actor = a.id;
@@ -858,6 +866,7 @@ fn summon(
         shown_serial: None,
         spawn_serial: 0,
         spawn_args: [0; 2],
+        spawn_carried: Default::default(),
         made: None,
         made_shown: (1., false),
     });
@@ -1191,6 +1200,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
                 yaw: m.yaw,
                 serial: 0,
                 args: [0; 2],
+                carried: Default::default(),
                 made: Some(link),
             });
         }
@@ -1551,6 +1561,7 @@ mod tests {
             shown_serial: None,
             spawn_serial: 0,
             spawn_args: [0; 2],
+            spawn_carried: Default::default(),
             made: None,
             made_shown: (1., false),
         }

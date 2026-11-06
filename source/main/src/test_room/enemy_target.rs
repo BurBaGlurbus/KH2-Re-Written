@@ -401,6 +401,18 @@ fn hp_events(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> Vec<i32> {
 }
 
 /// Whether the shape's HP pool is the primary one (TARGET record byte 1 is 0).
+fn flagged(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> bool {
+    match id {
+        TargetId::Gallery(actor, _) => gallery
+            .actors
+            .iter()
+            .find(|a| a.id == actor)
+            .and_then(|a| a.battle.as_ref())
+            .is_some_and(|b| b.brain.carries()),
+        TargetId::Legacy(_) | TargetId::Rival(_) => false,
+    }
+}
+
 fn primary_pool(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> bool {
     match id {
         TargetId::Gallery(actor, ordinal) => gallery
@@ -511,8 +523,10 @@ pub fn reticle_view(
             key,
             manual: state.holder.state == State::Locked,
             primary_pool: primary_pool(gallery, id),
-            // No supported actor carries the side-panel counters or the
+            // FUN_1403dd770: the side panel for a battle object holding
+            // medals or presents. [U] Nothing the room runs sets the
             // manager's hide flag.
+            flagged: flagged(gallery, id),
             ..visual::lock_on::Held::default()
         },
         to_world(centre),
@@ -576,6 +590,27 @@ impl ScanTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spawn_byte_is_presents_in_halloween_town_and_medals_in_port_royal() {
+        use super::super::enemy_script::Carried;
+        assert_eq!(
+            Carried::of(0x0e, 1),
+            Carried {
+                presents: 1,
+                medals: 0
+            }
+        );
+        assert_eq!(
+            Carried::of(0x10, 3),
+            Carried {
+                presents: 0,
+                medals: 3
+            }
+        );
+        assert_eq!(Carried::of(0x02, 5), Carried::default());
+        assert_eq!(Carried::of(0x10, 0), Carried::default());
+    }
 
     #[test]
     fn queued_cycle_direction_survives_release_before_fixed_update() {

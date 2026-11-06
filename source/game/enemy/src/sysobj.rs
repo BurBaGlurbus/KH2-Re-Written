@@ -542,6 +542,9 @@ pub struct Sysobj {
     pub stealth_color: [u8; 3],
     /// +0xd1c: the medal count (`obj_set_medal`, `obj_get_medal`).
     pub medal: i32,
+    /// +0xd20: the presents it carries (Halloween Town; spawn byte +0x31,
+    /// FUN_1403b3080).
+    pub presents: i32,
     /// +0xd24..+0xd33: the knock-back request (`obj_hitback` writes the
     /// direction and strength, `obj_clear_hitback` zeroes it).
     pub hitback: [f32; 4],
@@ -889,6 +892,7 @@ impl Sysobj {
             scissoring: false,
             stealth_color: [0; 3],
             medal: 0,
+            presents: 0,
             hitback: [0.; 4],
             rider: 0,
             pirate_entry: false,

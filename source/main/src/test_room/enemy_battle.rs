@@ -53,6 +53,10 @@ impl Brain {
             Self::Soldier(a) => a.yaw,
         }
     }
+    /// The reticle's side panel shows (see `ScriptActor::carries`).
+    pub fn carries(&self) -> bool {
+        matches!(self, Self::Script(a) if a.carries())
+    }
     pub fn hp(&self) -> i32 {
         match self {
             Self::Script(a) => a.hp(),
@@ -1054,6 +1058,8 @@ pub struct Spawned {
     pub serial: u16,
     /// Its arguments 1 and 2 (unit arguments 1 and 2).
     pub args: [i32; 2],
+    /// Its byte +0x31 by world.
+    pub carried: super::enemy_script::Carried,
 }
 
 impl BattleActor {
@@ -1127,6 +1133,7 @@ impl BattleActor {
                     patn: assets.patn.clone(),
                     spawn_serial: spawned.serial,
                     spawn_args: spawned.args,
+                    carried: spawned.carried,
                     character: entry.character,
                     entry_flags: entry.flags,
                     object_id: adopted
