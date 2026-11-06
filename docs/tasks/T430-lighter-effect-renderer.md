@@ -1,6 +1,6 @@
 # T430 — A lighter effect renderer, with the same pictures
 
-Owner Claude, 2026-11-06, requested by burba through the project coordinator: redo the effects and particle renderer so the game is lighter, keeping the 1:1 look already matched. Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T312, T313, T316, T384. Build: branch `fx/light-effects` from local `main` `14c3848`, package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
+Owner Claude, 2026-11-06, requested by burba through the project coordinator: redo the effects and particle renderer so the game is lighter, keeping the 1:1 look already matched. Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T312, T313, T316, T384. Build: branch `fx/light-effects` from local `main` `14c3848` (measured there), rebased onto `81deca4` to land, package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#lighter-effect-renderer-t430). Private evidence stays outside the checkout (`%USERPROFILE%\kh2-fx-out`: builds, `runs\*` captures and logs, batch dumps; `%USERPROFILE%\kh2-lowcost-out\fx-*` samples).
 
@@ -30,7 +30,7 @@ A direct path that packed each batch once at present time and handed the bytes t
 |---|---|
 | `cargo fmt --all --check` | PASS |
 | `cargo clippy --all-targets --locked -- -D warnings` | PASS |
-| `cargo test --locked` | PASS: 1,278 passed, 0 failed, with new tests: an encoded page decodes to the texels its load checked; a mesh rewritten in place is the mesh made new; a tick starts with last tick's batches empty |
+| `cargo test --locked` | PASS: 1,278 passed, 0 failed on the branch, and 1,287 after rebasing onto main `81deca4`, with new tests: an encoded page decodes to the texels its load checked; a mesh rewritten in place is the mesh made new; a tick starts with last tick's batches empty |
 | `cargo build --locked` | PASS |
 | `cargo run -p main --locked -- --frames 180` | PASS |
 | Every spell and Drive batch, base against new: a private copy of each build printed each drawn batch's key, vertex count and a checksum of its positions, colours and UVs, over the full magic tour, the scripted battle and the prize tour | PASS: 15,418 (tick, presenter) pairs drawn by both builds, 56,113 batches, all identical. The builds draw some different ticks (two ticks in one frame); none drawn by both differs |
