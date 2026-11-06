@@ -1457,6 +1457,57 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                         game.event(record);
                     }
                 }
+                // FUN_1403b9090 walks every other active object with push
+                // shapes (FUN_1403bf4f0, FUN_1403ba970; FUN_140549690 lets
+                // every pair through outside its special mode): the moving
+                // actor and each other battle actor part by weight too.
+                if battle.brain.alive()
+                    && !battle.brain.gone()
+                    && !battle.assets.obj_shapes.is_empty()
+                {
+                    for other in before.iter_mut().chain(after.iter_mut()) {
+                        let id = other.id;
+                        let Some(o) = other.battle.as_mut() else {
+                            continue;
+                        };
+                        if !o.started
+                            || o.error.is_some()
+                            || !o.brain.alive()
+                            || o.brain.gone()
+                            || o.assets.obj_shapes.is_empty()
+                        {
+                            continue;
+                        }
+                        let mut mine = player::body_push::Body {
+                            shapes: super::actor_push::shapes(
+                                &battle.assets.obj_shapes,
+                                battle.brain.position(),
+                                battle.brain.yaw(),
+                            ),
+                            weight: battle.assets.weight,
+                            fixed: false,
+                        };
+                        let mut theirs = player::body_push::Body {
+                            shapes: super::actor_push::shapes(
+                                &o.assets.obj_shapes,
+                                o.brain.position(),
+                                o.brain.yaw(),
+                            ),
+                            weight: o.assets.weight,
+                            fixed: false,
+                        };
+                        let (moved, back) =
+                            player::body_push::resolve(&mut mine, &mut theirs, [0.; 3]);
+                        if moved == [0.; 3] && back == [0.; 3] {
+                            continue;
+                        }
+                        o.brain.nudge([moved[0], 0., moved[2]]);
+                        other.position = Vec3::from_array(o.brain.position());
+                        battle.brain.nudge([-back[0], 0., -back[2]]);
+                        game.event(serde_json::json!({"event":"body_push","tick":tick,
+                            "actor":actor.id,"other":id,"moved":moved,"back":back}));
+                    }
+                }
                 actor.position = Vec3::from_array(battle.brain.position());
                 actor.yaw = battle.brain.yaw();
                 match actor.battle_pose(choice, key, forward_kinematics_only) {
