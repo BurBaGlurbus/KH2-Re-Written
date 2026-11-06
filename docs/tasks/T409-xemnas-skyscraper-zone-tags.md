@@ -1,6 +1,6 @@
 # T409 — Xemnas's skyscraper fight in eh19: zone tags and his reaction command
 
-Owner Claude, 2026-11-06, requested by burba through the coordinator ("fix the boss fight issue for Xemnas in the skyscraper room eh19, where Sora's hits do 0 damage", after T404). Gate: development of boss fights; no final gate is inferred. Prerequisites: T383, T404, T405. Build identity: branch `fix/xemnas-eh19-damage` from local `main` at `14c3848`, rebased onto `363802e` (T405), release. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
+Owner Claude, 2026-11-06, requested by burba through the coordinator ("fix the boss fight issue for Xemnas in the skyscraper room eh19, where Sora's hits do 0 damage", after T404). Gate: development of boss fights; no final gate is inferred. Prerequisites: T383, T404, T405. Build identity: branch `fix/xemnas-eh19-damage` from local `main` at `14c3848`, rebased onto local `main` at `95092c1` (T418), release. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
 
 Private evidence (outside the checkout): decompiles under `%LOCALAPPDATA%\KH2FinalRewrite\research\xemnas-20261106\out\` (`d1` element rate and damage, `d2` zone task, `d3` signal and helpers, `cf4.txt` the users of +0xcf4); tours `x1` to `x6` under `%USERPROFILE%\kh2-xemnas-out\runs\` (`bossrun.sh eh 19 59 208 <name> <ticks>`, `KH2RW_TOUR_LOW=1500`); T404's `s-xemnas` under `%USERPROFILE%\kh2-1.0-out\runs\`; B_EX170's script listing in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.
 
@@ -24,7 +24,7 @@ Both. The 0 itself is the game's rule. The fight could not leave that state beca
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --locked` | PASS |
-| `cargo test --locked` | PASS: 1280 passed, 1 ignored (on T420's base) |
+| `cargo test --locked --no-fail-fast` | PASS: 1284 passed, 1 ignored on T418's base, 1283 on T407's (once earlier, on T417's, the real-time `visual::frame_limit` test failed under load: 58 ticks in 66 tick times; it passed in every other run) |
 | Smoke, `cargo run -p main --locked -- --frames 180` | PASS (exit 0) |
 | eh19 before (`s-xemnas`, T404) | 44 hits, all 0; no reaction offer; Sora drained the whole run |
 | Zone tags only (`x1`, `x2`) | Sora and Xemnas tagged 49 in the arena; Sora 48 at the skyscraper's base; signal 83 posted; still no offer (the actor's offer was dropped) |
