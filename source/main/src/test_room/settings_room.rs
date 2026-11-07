@@ -359,11 +359,16 @@ pub fn apply_settings(
     audio: Res<Audio>,
 ) {
     let focused = windows.single().map(|w| w.focused).unwrap_or(true);
-    let s = settings.current.clone();
-    let key = (s.clone(), focused);
-    if settings.applied.as_ref() == Some(&key) {
+    // (Compared before cloning: this runs every frame.)
+    if settings
+        .applied
+        .as_ref()
+        .is_some_and(|(s, f)| *f == focused && *s == settings.current)
+    {
         return;
     }
+    let s = settings.current.clone();
+    let key = (s.clone(), focused);
     if let Ok(mut w) = windows.single_mut() {
         let mode = match s.display {
             1 => WindowMode::BorderlessFullscreen(MonitorSelection::Current),

@@ -2264,7 +2264,7 @@ const PARTY_FADE: u32 = 16;
 pub fn motion_effects(game: &mut Game) {
     let key = (game.action_started, game.sora.player.action);
     let frame = game.sora.player.frame;
-    let clip = game.sora.player.clip(&game.clips).clone();
+    let clip = game.sora.player.clip(&game.clips);
     let dash = game.sora.player.quick_run_effect.take();
     let Some(d) = game.drive.as_mut() else { return };
     let from = match d.fx_scan {

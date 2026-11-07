@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, Metadata},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::UNIX_EPOCH,
 };
 use validation::SourceManifest;
@@ -19,10 +20,19 @@ pub struct ProbeSource {
     // Set only by `bind_session`: one admission (full scan, or the session
     // check with per-chunk verification of every read) serves the session.
     session: Option<std::sync::OnceLock<()>>,
+    /// Each index as last opened and checked: its bytes (hashed against the
+    /// bound manifest) and their parsed records.
+    indexes: Mutex<Vec<OpenedIndex>>,
+}
+
+struct OpenedIndex {
+    relative: String,
+    bytes: Vec<u8>,
+    inventory: Arc<IndexInventory>,
 }
 
 pub struct CheckedIndex {
-    pub inventory: IndexInventory,
+    pub inventory: Arc<IndexInventory>,
     pub reader: SourceReader,
     package: PathBuf,
     before: Metadata,
@@ -44,10 +54,68 @@ pub struct SourceReader {
     /// A chunk was recorded since the reader opened.
     recorded: bool,
     /// Verified chunks kept for reuse (index, bytes), most recent last.
-    cache: Vec<(u64, Vec<u8>)>,
+    cache: Vec<(u64, Arc<Vec<u8>>)>,
 }
 
-const CACHED_CHUNKS: usize = 32;
+const CACHED_CHUNKS: usize = 8;
+
+/// Chunks already checked against their recorded digest, shared by every
+/// reader in the process, by digest, most recent last. A reader still reads
+/// each chunk from its file; when the bytes read equal bytes stored here
+/// under the digest it expects, they hash to that digest and need not be
+/// hashed again. Loads read the same chunks from many readers (one chunk of
+/// the first package 85 times in one area load), and a chunk's SHA-256
+/// costs far more than comparing it. The chunks are let go once reads have
+/// stopped for a while (`release_idle_chunks`), so play holds none.
+static CHECKED: Mutex<Checked> = Mutex::new(Checked {
+    chunks: Vec::new(),
+    used: None,
+});
+
+struct Checked {
+    chunks: Vec<([u8; 32], Arc<Vec<u8>>)>,
+    /// When a chunk was last looked up or added.
+    used: Option<std::time::Instant>,
+}
+
+const CHECKED_CHUNKS: usize = 24;
+
+/// How long after the last chunk read the shared chunks are kept.
+const CHECKED_IDLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn checked_chunk(digest: &[u8; 32]) -> Option<Arc<Vec<u8>>> {
+    let mut checked = CHECKED.lock().ok()?;
+    checked.used = Some(std::time::Instant::now());
+    let i = checked.chunks.iter().position(|(d, _)| d == digest)?;
+    let hit = checked.chunks.remove(i);
+    let bytes = hit.1.clone();
+    checked.chunks.push(hit);
+    Some(bytes)
+}
+
+fn note_checked(digest: [u8; 32], bytes: &Arc<Vec<u8>>) {
+    if let Ok(mut checked) = CHECKED.lock() {
+        checked.used = Some(std::time::Instant::now());
+        if checked.chunks.iter().any(|(d, _)| *d == digest) {
+            return;
+        }
+        if checked.chunks.len() == CHECKED_CHUNKS {
+            checked.chunks.remove(0);
+        }
+        checked.chunks.push((digest, bytes.clone()));
+    }
+}
+
+/// Lets the shared checked chunks go once no chunk has been read for
+/// `CHECKED_IDLE` (a load has ended). Cheap enough to call every frame.
+pub fn release_idle_chunks() {
+    if let Ok(mut checked) = CHECKED.lock()
+        && !checked.chunks.is_empty()
+        && checked.used.is_none_or(|t| t.elapsed() >= CHECKED_IDLE)
+    {
+        checked.chunks = Vec::new();
+    }
+}
 
 fn digest_bytes(hex: &str) -> Option<[u8; 32]> {
     let mut out = [0; 32];
@@ -140,6 +208,12 @@ impl SourceReader {
         let mut bytes = vec![0; size];
         self.file.seek(SeekFrom::Start(start))?;
         self.file.read_exact(&mut bytes)?;
+        if let Some(Some(digest)) = self.expected.get(k as usize)
+            && let Some(known) = checked_chunk(digest)
+            && *known == bytes
+        {
+            return Ok(self.keep(k, known));
+        }
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
         match self.expected.get_mut(k as usize) {
             Some(Some(d)) if *d == digest => {}
@@ -154,11 +228,18 @@ impl SourceReader {
                 ));
             }
         }
+        let bytes = Arc::new(bytes);
+        note_checked(digest, &bytes);
+        Ok(self.keep(k, bytes))
+    }
+
+    /// Keeps verified chunk `k`; returns its place in the cache.
+    fn keep(&mut self, k: u64, bytes: Arc<Vec<u8>>) -> usize {
         if self.cache.len() == CACHED_CHUNKS {
             self.cache.remove(0);
         }
         self.cache.push((k, bytes));
-        Ok(self.cache.len() - 1)
+        self.cache.len() - 1
     }
 }
 
@@ -241,6 +322,7 @@ impl ProbeSource {
             root,
             manifest,
             session: None,
+            indexes: Mutex::new(Vec::new()),
         })
     }
 
@@ -376,11 +458,20 @@ impl ProbeSource {
         {
             return Err("index exceeds inspection limit before hashing".into());
         }
-        let observed = validation::inspect_file(&self.root, relative, "index_check")?;
-        if observed.sha256 != expected.sha256
-            || observed.size != expected.size
-            || observed.modified_unix_nanos != expected.modified_unix_nanos
-        {
+        // One read per open, and the bytes checked are the bytes parsed.
+        // Bytes equal to an earlier open's (hashed against the manifest
+        // then) reuse its records; other bytes are hashed and parsed.
+        let read = validation::read_file_whole(&self.root, relative, MAX_INDEX_BYTES as u64)?;
+        if read.size != expected.size || read.modified_unix_nanos != expected.modified_unix_nanos {
+            return Err("index differs from bound source manifest".into());
+        }
+        let known = self.indexes.lock().ok().and_then(|indexes| {
+            indexes
+                .iter()
+                .find(|o| o.relative == relative && o.bytes == read.bytes)
+                .map(|o| o.inventory.clone())
+        });
+        if known.is_none() && format!("{:x}", Sha256::digest(&read.bytes)) != expected.sha256 {
             return Err("index differs from bound source manifest".into());
         }
         let package_relative = relative
@@ -409,11 +500,21 @@ impl ProbeSource {
         {
             return Err("package metadata differs from source manifest; rescan fully".into());
         }
-        let mut bytes = Vec::new();
-        File::open(hed)?
-            .take((MAX_INDEX_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        let inventory = read_hed(&bytes, before.len())?;
+        let inventory = match known {
+            Some(inventory) => inventory,
+            None => {
+                let inventory = Arc::new(read_hed(&read.bytes, before.len())?);
+                if let Ok(mut indexes) = self.indexes.lock() {
+                    indexes.retain(|o| o.relative != relative);
+                    indexes.push(OpenedIndex {
+                        relative: relative.to_owned(),
+                        bytes: read.bytes,
+                        inventory: inventory.clone(),
+                    });
+                }
+                inventory
+            }
+        };
         Ok(CheckedIndex {
             inventory,
             reader,
@@ -679,5 +780,71 @@ mod tests {
                 .to_string()
                 .contains("explicit profiles invalid")
         );
+    }
+
+    /// Writes `bytes` to `path` and gives it back its old modification time.
+    fn write_keeping_time(path: &Path, bytes: &[u8]) {
+        let time = fs::metadata(path).unwrap().modified().unwrap();
+        fs::write(path, bytes).unwrap();
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    #[test]
+    fn an_index_opened_again_reuses_its_records_only_while_its_bytes_match() {
+        let fixture = Fixture::new();
+        let source = ProbeSource::bind_session(&fixture.root, &fixture.manifest).unwrap();
+        source.verify_session().unwrap();
+        let first = source.open_index("Image/dt/kh2_first.hed").unwrap();
+        let again = source.open_index("Image/dt/kh2_first.hed").unwrap();
+        assert!(Arc::ptr_eq(&first.inventory, &again.inventory));
+        // Same size and time, different bytes: the open fails, as it did
+        // when every open hashed the index.
+        let hed = fixture.root.join("Image/dt/kh2_first.hed");
+        let original = fs::read(&hed).unwrap();
+        let mut changed = original.clone();
+        changed[0] ^= 1;
+        write_keeping_time(&hed, &changed);
+        assert!(source.open_index("Image/dt/kh2_first.hed").is_err());
+        // The original bytes open again, with the same records.
+        write_keeping_time(&hed, &original);
+        let back = source.open_index("Image/dt/kh2_first.hed").unwrap();
+        assert!(Arc::ptr_eq(&first.inventory, &back.inventory));
+        assert_eq!(back.inventory.record_count, 1);
+    }
+
+    #[test]
+    fn readers_share_a_checked_chunk_and_still_check_what_they_read() {
+        let dir = std::env::temp_dir().join(format!("kh2-shared-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pkg");
+        // Bytes no other test writes, so the digest is this test's own.
+        let len = validation::CHUNK_SIZE + 5;
+        let bytes: Vec<u8> = (0..len).map(|i| (i * 13 % 241) as u8 ^ 0x5a).collect();
+        fs::write(&path, &bytes).unwrap();
+        let digests: Vec<String> = bytes
+            .chunks(validation::CHUNK_SIZE as usize)
+            .map(|c| format!("{:x}", Sha256::digest(c)))
+            .collect();
+        let mut a = SourceReader::new(File::open(&path).unwrap(), len, &digests).unwrap();
+        let mut got = vec![0; 8];
+        a.read_exact(&mut got).unwrap();
+        let mut b = SourceReader::new(File::open(&path).unwrap(), len, &digests).unwrap();
+        b.read_exact(&mut got).unwrap();
+        assert_eq!(got, bytes[..8]);
+        // The second reader read its chunk and found it equal to the one
+        // the first had hashed: both hold the same bytes.
+        assert!(Arc::ptr_eq(&a.cache[0].1, &b.cache[0].1));
+        // A changed file (same size and time) fails a new reader.
+        let mut changed = bytes.clone();
+        changed[100] ^= 1;
+        write_keeping_time(&path, &changed);
+        let mut c = SourceReader::new(File::open(&path).unwrap(), len, &digests).unwrap();
+        assert!(c.read_exact(&mut got).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

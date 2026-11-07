@@ -269,15 +269,21 @@ impl EnvRegion {
 }
 
 /// Uploads with the exe's sampler: linear filtering and the region's
-/// address modes.
+/// address modes. Only an image that is `animated` (its texels rewritten
+/// later) keeps a copy of its pixels in main memory.
 pub fn region_image(
     width: u32,
     height: u32,
     pixels: Vec<u8>,
     wrap: [bool; 2],
+    animated: bool,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let handle = rgba_image(width, height, pixels, images);
+    let handle = if animated {
+        rgba_image(width, height, pixels, images)
+    } else {
+        static_rgba_image(width, height, pixels, images)
+    };
     if let Some(mut image) = images.get_mut(&handle) {
         let mode = |w: bool| {
             if w {
@@ -793,6 +799,15 @@ pub fn mesh(positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, colors: Vec<[f32; 4]>)
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// `mesh` for triangles that never change after upload (a map's chunks):
+/// the vertices live only on the GPU. Its bounds are taken in the frame it
+/// is added, before the main world lets go of it.
+pub fn static_mesh(positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, colors: Vec<[f32; 4]>) -> Mesh {
+    let mut mesh = mesh(positions, uvs, colors);
+    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    mesh
 }
 
 /// A model part's triangles, where `corners` names each corner's model vertex:

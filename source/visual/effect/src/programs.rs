@@ -800,8 +800,7 @@ fn draw_shape(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
 /// frame `index` of the shape at `anim`, through matrix `m`, modulated by
 /// the packet colour bytes (0x80 = 1.0).
 pub(crate) fn emit_sprites(ctx: &mut Ctx, anim: usize, index: usize, m: &Mat, packet: [u8; 4]) {
-    let quads = sprite_quads(&ctx.dpd.bytes, anim, index, m, packet);
-    ctx.quads.extend(quads);
+    push_sprite_quads(&ctx.dpd.bytes, anim, index, m, packet, &mut ctx.quads);
 }
 
 /// The quads of flip-book frame `index` of the shape at `anim` (see
@@ -814,10 +813,24 @@ pub(crate) fn sprite_quads(
     packet: [u8; 4],
 ) -> Vec<Quad> {
     let mut out = Vec::new();
+    push_sprite_quads(b, anim, index, m, packet, &mut out);
+    out
+}
+
+/// [`sprite_quads`] appended to `out`.
+fn push_sprite_quads(
+    b: &[u8],
+    anim: usize,
+    index: usize,
+    m: &Mat,
+    packet: [u8; 4],
+    out: &mut Vec<Quad>,
+) {
     let packet: [f32; 4] = packet.map(|c| c as f32 / 128.);
     let Ok(sprites) = object_effect::shape_frame(b, anim, index) else {
-        return out;
+        return;
     };
+    out.reserve(sprites.len());
     let address = i16_at(b, anim + 0x10 + index * 8).unwrap_or(0) as isize;
     let frame = (anim as isize + address) as usize;
     let tex0 = u32_at(b, frame + 0x10).unwrap_or(0) as u64
@@ -854,7 +867,6 @@ pub(crate) fn sprite_quads(
             tex0,
         });
     }
-    out
 }
 
 /// FUN_1404d4ea0 → FUN_1404e1780 → FUN_1404d4f80: every `interval` ticks

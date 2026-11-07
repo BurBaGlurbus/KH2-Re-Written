@@ -474,7 +474,9 @@ pub fn update(
             .is_some_and(|s| s.key == (v.object, v.motion))
     });
     for mut camera in cameras.iter_mut() {
-        camera.is_active = want.is_some();
+        if camera.is_active != want.is_some() {
+            camera.is_active = want.is_some();
+        }
     }
     let visible = if want.is_some() {
         Visibility::Visible
