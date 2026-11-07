@@ -14,6 +14,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 9) => add_gauge,
         (4, 10) => set_gauge_ratio,
         (4, 12) => gauge_ratio,
+        (4, 19) => define_gauge,
         (1, 142) => signal_reserve_min_hp,
         (1, 332) => is_battle_npc,
         (4, 3) => complete,
@@ -232,6 +233,19 @@ fn set_gauge_ratio(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Re
     Ok(())
 }
 
+/// 4:19 FUN_1404337a0: gauge `args[3]` takes a first value, a maximum and
+/// a warning level (vtable +0x30, FUN_1403fa410).
+fn define_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (first, max, warning, index) = (
+        args[0].as_int(),
+        args[1].as_int() as u32,
+        args[2].as_int(),
+        args[3].as_int(),
+    );
+    with_gauges(ctx, |t| t.define_gauge(index, first, max, warning));
+    Ok(())
+}
+
 /// 4:12 FUN_140433770 -> FUN_1403fb690: how full gauge `args[0]` is.
 fn gauge_ratio(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let index = args[0].as_int();
@@ -252,6 +266,8 @@ mod gauge_tests {
                 value: 100.,
                 max: 100,
                 warning: 20,
+                first: 100,
+                warned: false,
             }],
             ..Default::default()
         };
@@ -269,5 +285,36 @@ mod gauge_tests {
         // No such gauge: nothing.
         t.set_gauge(0, 10.);
         assert_eq!(t.gauge_ratio(0), 0.);
+    }
+
+    #[test]
+    fn a_draining_gauge_warns_at_its_level_and_a_filling_one_above_it() {
+        let gauge = |first, warning| Gauge {
+            index: 0,
+            value: first as f32,
+            max: 100,
+            warning,
+            first,
+            warned: false,
+        };
+        let mut t = Teamwork {
+            gauges: vec![gauge(100, 20)],
+            ..Default::default()
+        };
+        t.set_gauge(0, 21.);
+        assert!(!t.gauge(0).unwrap().warned);
+        t.set_gauge(0, 20.);
+        assert!(t.gauge(0).unwrap().warned);
+        t.set_gauge(0, 60.);
+        assert!(!t.gauge(0).unwrap().warned);
+        t.gauges = vec![gauge(0, 80)];
+        t.set_gauge(0, 79.);
+        assert!(!t.gauge(0).unwrap().warned);
+        t.set_gauge(0, 80.);
+        assert!(t.gauge(0).unwrap().warned);
+        // 4:19 redefines the levels; the value stays.
+        t.define_gauge(0, 100, 0x4000_0000 | 200, 10);
+        let g = t.gauge(0).unwrap();
+        assert_eq!((g.first, g.max, g.warning, g.value), (100, 200, 10, 80.));
     }
 }

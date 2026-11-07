@@ -525,6 +525,22 @@ pub struct Mission {
     /// +4 the first value, +8 the maximum, +0xc the warning level, +0x13
     /// the gauge's number.
     pub gauges: Vec<enemy::world::Gauge>,
+    /// The gauges that have a layout, drawn while the mission runs.
+    pub widgets: Vec<GaugeWidget>,
+}
+
+/// A mission gauge's HUD widget (FUN_1403fc150): the record's +0x10 names
+/// the BAR entry pair (IMGD at +0x10 - 1, its SEQD after it) of the
+/// mission's own BAR (mission +0x60, FUN_1403f9d00); +0x12 is its side and
+/// its slot is 3 plus the widget records before it (+0x418), every kind 4,
+/// 5, 6, 7 and 9 record counting (FUN_1403fa400). It shows when the mission
+/// starts (FUN_1403a35c0 state 0 -> FUN_1403fc080, vtable +0x10 =
+/// FUN_1403f9e40, which makes a dk::MISSION_GAUGE with FUN_14017b750).
+pub struct GaugeWidget {
+    pub index: u8,
+    pub side: u8,
+    pub slot: usize,
+    pub sheet: Arc<visual::hud::Sheet>,
 }
 
 /// An overlay event (camera type 2) as the clear runs it: its timeline
@@ -695,6 +711,9 @@ impl Mission {
         // up to kind 0; kind 2 names the boss overlay's entry (FUN_1403a31a0).
         let mut boss_entry = None;
         let mut gauges = Vec::new();
+        // (gauge number, side, slot, layout entry) of the gauges with one.
+        let mut layouts = Vec::new();
+        let mut widget_records = 0;
         let mut at = 0x1c;
         let i32_at = |o: usize| u32_at(o).map(|v| v as i32);
         while let (Some(kind), Some(count)) = (u16_at(at), u16_at(at + 2)) {
@@ -717,10 +736,50 @@ impl Mission {
                     value: value as f32,
                     max,
                     warning,
+                    first: value,
+                    warned: false,
                 });
+                if let (Some(layout), Some(&side)) = (u16_at(at + 0x10), rec.get(at + 0x12))
+                    && layout != 0
+                {
+                    layouts.push((index, side, 3 + widget_records, layout as usize));
+                }
+            }
+            if matches!(kind, 4 | 5 | 6 | 7 | 9) {
+                widget_records += 1;
             }
             at += 4 + 4 * count as usize;
         }
+        let found = library.find(&format!("msn/us/{name}.bar"));
+        let widgets = layouts
+            .into_iter()
+            .filter_map(|(index, side, slot, layout)| {
+                let found = found.as_ref()?;
+                let image = table.entries.get(layout - 1)?;
+                let nth = table.entries[..layout - 1]
+                    .iter()
+                    .filter(|e| {
+                        e.entry_type == image.entry_type && e.name_bytes == image.name_bytes
+                    })
+                    .count();
+                let sheet = visual::hud::load_nth(
+                    source,
+                    found.index,
+                    found.ordinal,
+                    found.name_hash,
+                    &image.name_bytes,
+                    Some(nth),
+                )
+                .map_err(|e| eprintln!("{name} gauge {index}: {e}"))
+                .ok()?;
+                Some(GaugeWidget {
+                    index,
+                    side,
+                    slot,
+                    sheet: Arc::new(sheet),
+                })
+            })
+            .collect();
         let boss_event = boss_entry.and_then(entry).and_then(Overlay::read);
         let clear_event = library.read("00battle.bin").ok().and_then(|b| {
             let t = data::bar::read_bar(&b).ok()?;
@@ -736,6 +795,7 @@ impl Mission {
             clear_event,
             state: 0,
             gauges,
+            widgets,
         })
     }
 
@@ -780,9 +840,15 @@ pub fn mission_tick(
                     if m.flags & 1 != 0 {
                         game.battle_style = 2;
                     }
+                    let widgets: Vec<_> = m
+                        .widgets
+                        .iter()
+                        .map(|w| serde_json::json!([w.index, w.side, w.slot]))
+                        .collect();
                     game.event(serde_json::json!({"event":"mission_start","id":id,"name":name,
                         "flags":m.flags,"bonus":m.bonus,"clear_sound":m.clear_sound,
-                        "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some()}));
+                        "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some(),
+                        "gauge_widgets":widgets}));
                     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
                         t.gauges.clone_from(&m.gauges);
                         t.gauge_signals.clear();

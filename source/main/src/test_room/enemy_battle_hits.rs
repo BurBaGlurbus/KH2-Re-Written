@@ -503,7 +503,14 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     },
                 )
             {
-                battle.hp_events.push(battle.brain.hp());
+                // The struck shape's pool and its HP after the hit.
+                let after = match target.parts {
+                    0 => Some(battle.brain.hp()),
+                    pool => battle.brain.pool(usize::from(pool)).map(|p| p.0),
+                };
+                if let Some(after) = after {
+                    battle.hp_events.push((target.parts, after));
+                }
                 // A member's volume that landed (Goofy's Bash keeps his shield
                 // on the enemy through its hit callback).
                 if let Some(member) = v.member {

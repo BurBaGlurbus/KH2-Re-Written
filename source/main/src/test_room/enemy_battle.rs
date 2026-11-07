@@ -61,6 +61,13 @@ impl Brain {
             Self::Soldier(a) => a.yaw,
         }
     }
+    /// HP pool `index` of a script object (pools above 0 are only theirs).
+    pub fn pool(&self, index: usize) -> Option<(i32, i32)> {
+        match self {
+            Self::Script(a) => a.pool(index),
+            _ => None,
+        }
+    }
     /// The reticle's side panel shows (see `ScriptActor::carries`).
     pub fn carries(&self) -> bool {
         matches!(self, Self::Script(a) if a.carries())
@@ -646,7 +653,7 @@ pub struct BattleActor {
     pub contacts: ContactState,
     /// The HP after each hit applied this tick, in order: the damage events
     /// the lock manager hands the Scan gauge (FUN_1403d2eb0 / FUN_1403d2c50).
-    pub hp_events: Vec<i32>,
+    pub hp_events: Vec<(u8, i32)>,
     clips: Arc<Clips>,
     pub paused: bool,
     pub error: Option<String>,

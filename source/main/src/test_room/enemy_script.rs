@@ -1933,6 +1933,10 @@ impl ScriptBrain {
     pub fn hp(&self) -> i32 {
         self.object.sys.hp
     }
+    /// HP pool `index` (the object's sheet, `index * 12`: HP and maximum).
+    pub fn pool(&self, index: usize) -> Option<(i32, i32)> {
+        self.object.sys.pool(index).map(|p| (p.hp, p.max))
+    }
     /// A boss-class object (+0x6c8 bit 10).
     pub fn boss(&self) -> bool {
         self.object.sys.class_flags & enemy::sysobj::class_flag::BOSS != 0

@@ -245,6 +245,14 @@ impl LimitGauge {
         self.shown = self.value;
     }
 
+    /// A mission gauge's warning: FUN_14018c8f0 plays the frame's group 0
+    /// and the cap's group 6, FUN_14018ce90 their groups 4 and 10.
+    pub fn warn(&mut self, seq: &Sequence, on: bool) {
+        let (frame, cap) = if on { (0, 6) } else { (4, 10) };
+        self.elements[0].set_group(seq, frame);
+        self.elements[4].set_group(seq, cap);
+    }
+
     /// FUN_14018cf00.
     pub fn update(&mut self, seq: &Sequence, slots: &HudSlots) {
         self.stack.follow(slots);

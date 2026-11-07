@@ -300,6 +300,10 @@ pub struct Gauge {
     pub value: f32,
     pub max: i32,
     pub warning: i32,
+    /// +0x20: the first value, which says which side of `warning` warns.
+    pub first: i32,
+    /// +0x18 bit 3: the warning is on (FUN_1403fa510 / FUN_1403fa200).
+    pub warned: bool,
 }
 
 /// Signals a gauge raises (FUN_1403fa310): 0x88 when it runs out, 0x89
@@ -333,7 +337,31 @@ impl Teamwork {
             }
             0.
         };
+        // The warning (FUN_1403fa310's end): with a level, below it for a
+        // gauge that starts above it, else at or above it.
+        if g.warning > 0 {
+            let warn = if g.warning < g.first {
+                value as i32 <= g.warning
+            } else {
+                g.warning <= value as i32
+            };
+            g.warned = warn;
+        }
         g.value = value;
+    }
+
+    /// 4:19 FUN_1404337a0 -> FUN_1403fa410: gauge `index` takes a first
+    /// value, a maximum (when not 0; bit 30 is a flag, +0x18 bit 1 [U]) and
+    /// a warning level. Its value stays.
+    pub fn define_gauge(&mut self, index: i32, first: i32, max: u32, warning: i32) {
+        let Some(g) = self.gauges.iter_mut().find(|g| i32::from(g.index) == index) else {
+            return;
+        };
+        g.first = first;
+        g.warning = warning;
+        if max != 0 {
+            g.max = (max & 0xbfff_ffff) as i32;
+        }
     }
 
     /// FUN_1403fb690: how full the gauge is, 0 when there is none.

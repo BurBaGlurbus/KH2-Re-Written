@@ -360,9 +360,26 @@ pub fn untargetable_but_present(
     }
 }
 
-/// A target's primary HP pool, live: current and maximum HP of an enabled,
-/// targetable actor.
+/// The HP pool a target shape names (its TARGET record's byte 1): 0 the
+/// object's own HP.
+fn pool_index(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> u8 {
+    match id {
+        TargetId::Gallery(actor, ordinal) => gallery
+            .actors
+            .iter()
+            .find(|a| a.id == actor)
+            .and_then(|a| a.battle.as_ref())
+            .and_then(|battle| battle.pose.targets.iter().find(|s| s.ordinal == ordinal))
+            .map_or(0, |shape| shape.parts),
+        TargetId::Legacy(_) | TargetId::Rival(_) => 0,
+    }
+}
+
+/// A target's HP pool, live: current and maximum HP of an enabled,
+/// targetable actor; a shape naming a pool above 0 reads that pool
+/// (FUN_1403dd440: the target sheet's pool `index * 12`, +0 HP, +4 max).
 fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> Option<(i32, i32)> {
+    let pool = pool_index(gallery, id);
     match id {
         TargetId::Legacy(_) => {
             let rt = game
@@ -377,7 +394,10 @@ fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> 
                 .battle
                 .as_ref()
                 .filter(|battle| battle.brain.targetable())?;
-            Some((battle.brain.hp(), battle.assets.stats.max_hp))
+            match pool {
+                0 => Some((battle.brain.hp(), battle.assets.stats.max_hp)),
+                pool => battle.brain.pool(usize::from(pool)),
+            }
         }
         TargetId::Rival(slot) => {
             let r = game.rivals.iter().find(|r| r.slot == slot)?;
@@ -387,14 +407,24 @@ fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> 
     }
 }
 
+/// The held pool's damage events: FUN_1403d2eb0 / FUN_1403d2c50 pass a hit
+/// on only when the lock manager's target and pool index are the hit's.
 fn hp_events(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> Vec<i32> {
+    let pool = pool_index(gallery, id);
     match id {
         TargetId::Gallery(id, _) => gallery
             .actors
             .iter()
             .find(|actor| actor.id == id)
             .and_then(|actor| actor.battle.as_ref())
-            .map(|battle| battle.hp_events.clone())
+            .map(|battle| {
+                battle
+                    .hp_events
+                    .iter()
+                    .filter(|(p, _)| *p == pool)
+                    .map(|(_, hp)| *hp)
+                    .collect()
+            })
             .unwrap_or_default(),
         TargetId::Legacy(_) | TargetId::Rival(_) => Vec::new(),
     }
@@ -414,28 +444,21 @@ fn flagged(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> bool {
 }
 
 fn primary_pool(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> bool {
-    match id {
-        TargetId::Gallery(actor, ordinal) => gallery
-            .actors
-            .iter()
-            .find(|a| a.id == actor)
-            .and_then(|a| a.battle.as_ref())
-            .and_then(|battle| battle.pose.targets.iter().find(|s| s.ordinal == ordinal))
-            .is_some_and(|shape| shape.parts == 0),
-        TargetId::Legacy(_) | TargetId::Rival(_) => true,
-    }
+    pool_index(gallery, id) == 0
 }
 
 /// What FUN_1403dd440 would show for the current target: the owner has Scan
-/// (ability word bit 19, equipped through the selected source's item table),
-/// the target is a live actor, and the shape's HP pool is the primary one
-/// (secondary pools of multi-part targets are not modelled and show nothing).
+/// (ability word bit 19, equipped through the selected source's item table)
+/// and the target is a live actor; the gauge shows the HP pool the held
+/// shape names.
 pub struct ScanView {
     pub id: TargetId,
     /// Manual lock (state 2) rather than the automatic target (state 1).
     pub manual: bool,
     pub hp: i32,
     pub max_hp: i32,
+    /// The HP pool the held shape names (0 the object's own).
+    pub pool: u8,
     /// The HP after each hit this tick (empty when the actor reports none);
     /// every one is its own damage event, a zero-damage hit included.
     pub events: Vec<i32>,
@@ -457,6 +480,7 @@ pub fn scan_view(
             manual: false,
             hp: v.hp.max(0),
             max_hp: v.target.max_hp,
+            pool: 0,
             events: Vec::new(),
         });
     }
@@ -470,15 +494,13 @@ pub fn scan_view(
         return None;
     }
     let id = state.holder.target?;
-    if !primary_pool(gallery, id) {
-        return None;
-    }
     let (hp, max_hp) = hp_pool(game, gallery, id)?;
     Some(ScanView {
         id,
         manual: state.holder.state == State::Locked,
         hp,
         max_hp,
+        pool: pool_index(gallery, id),
         events: hp_events(gallery, id),
     })
 }
@@ -544,6 +566,11 @@ pub struct ScanTracker {
 }
 
 impl ScanTracker {
+    /// The target the gauge shows.
+    pub fn shown_id(&self) -> Option<TargetId> {
+        self.shown.map(|s| s.0)
+    }
+
     pub fn step(
         &mut self,
         gauge: &mut EnemyGauge,
@@ -689,6 +716,7 @@ mod tests {
             manual: false,
             hp,
             max_hp: 300,
+            pool: 0,
             events: Vec::new(),
         })
     }

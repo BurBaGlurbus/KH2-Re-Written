@@ -1754,6 +1754,9 @@ pub struct Hud {
     pub treasure: visual::treasure_info::TreasureInfo,
     /// A party limit's gauge and combo counter while it runs.
     pub limit_hud: Option<party_limit::LimitHud>,
+    /// The running mission's gauges (boss::GaugeWidget), made once as it
+    /// starts.
+    pub mission_gauges: Option<Vec<MissionGaugeHud>>,
     /// The limit whose `comd` sheet the command menu wears while its
     /// special deck is up (FUN_14015de90).
     pub menu_skin: Option<(Arc<party_limit::LimitSource>, usize)>,
@@ -7026,6 +7029,7 @@ pub fn setup(
             panels: Default::default(),
             treasure: Default::default(),
             limit_hud: None,
+            mission_gauges: None,
             menu_skin: None,
             gauge: Gauge::new(
                 &sheets.iter().map(|s| &s.sequence).collect::<Vec<_>>(),
@@ -10987,12 +10991,20 @@ pub fn hud_tick(
     }
     // The Scan gauge follows the lock manager's target (priority 7000, after
     // the player's gauge).
-    scan.step(
-        enemy_gauge,
-        &sheets[0].sequence,
-        slots,
-        enemy_target::scan_view(&game, &gallery, &targeting),
-    );
+    let view = enemy_target::scan_view(&game, &gallery, &targeting);
+    // Unattended runs log each target the gauge starts showing, with the
+    // pool its shape names.
+    let logged = view
+        .as_ref()
+        .filter(|v| game.autoplay.is_some() && scan.shown_id() != Some(v.id))
+        .map(|v| {
+            serde_json::json!({"event":"scan_gauge","tick":game.tick,"target":format!("{:?}", v.id),
+                "pool":v.pool,"hp":v.hp,"max_hp":v.max_hp})
+        });
+    scan.step(enemy_gauge, &sheets[0].sequence, slots, view);
+    if let Some(record) = logged {
+        game.event(record);
+    }
     // The reticle (priority 4000) follows the held target's TARGET shape,
     // projected through the camera as last applied.
     let camera = rig.as_ref().map(|rig| rig.camera);
@@ -11171,7 +11183,76 @@ pub fn hud_tick(
             }
         }
     }
+    mission_gauges(&game, &mut hud);
     hud.updated = true;
+}
+
+/// A mission gauge on the HUD: dk::MISSION_GAUGE drawn from the mission's
+/// own sheet, following its gauge in the mission's shared store.
+pub struct MissionGaugeHud {
+    index: u8,
+    sheet: Arc<visual::hud::Sheet>,
+    gauge: visual::limit_hud::LimitGauge,
+    warned: bool,
+}
+
+/// The mission's gauges: shown as the mission starts (FUN_1403fc080), each
+/// following its value and warning (FUN_1403fa310), and gone with the
+/// mission (their slots emptied).
+fn mission_gauges(game: &Game, hud: &mut Hud) {
+    let Hud {
+        mission_gauges,
+        slots,
+        ..
+    } = hud;
+    let Some(mission) = game.mission.as_ref() else {
+        for g in mission_gauges.take().into_iter().flatten() {
+            g.gauge.release(slots);
+        }
+        return;
+    };
+    let gauges: Vec<enemy::world::Gauge> = enemy_script::fighters_teamwork()
+        .lock()
+        .map(|t| t.gauges.clone())
+        .unwrap_or_default();
+    let shown = mission_gauges.get_or_insert_with(|| {
+        mission
+            .widgets
+            .iter()
+            .filter_map(|w| {
+                let g = gauges.iter().find(|g| g.index == w.index)?;
+                let side = match w.side {
+                    0 => visual::limit_hud::Side::Left,
+                    1 => visual::limit_hud::Side::Right,
+                    _ => visual::limit_hud::Side::Centre,
+                };
+                let gauge = visual::limit_hud::LimitGauge::new(
+                    &w.sheet.sequence,
+                    side,
+                    w.slot,
+                    g.max as f32,
+                    g.value,
+                    slots,
+                )?;
+                Some(MissionGaugeHud {
+                    index: w.index,
+                    sheet: w.sheet.clone(),
+                    gauge,
+                    warned: false,
+                })
+            })
+            .collect()
+    });
+    for h in shown.iter_mut() {
+        if let Some(g) = gauges.iter().find(|g| g.index == h.index) {
+            h.gauge.set(g.value);
+            if g.warned != h.warned {
+                h.warned = g.warned;
+                h.gauge.warn(&h.sheet.sequence, g.warned);
+            }
+        }
+        h.gauge.update(&h.sheet.sequence, slots);
+    }
 }
 
 /// The command menu's sheet: a limit's `comd` while it wears one.
@@ -11218,6 +11299,7 @@ pub fn hud_present(
         limit_hud,
         menu_skin,
         treasure,
+        mission_gauges,
         ..
     } = &mut *hud;
     // The limit file whose sheets the texture list borrows while a limit's
@@ -11307,6 +11389,16 @@ pub fn hud_present(
                 }
             }
             draws.extend(h.draw(at[0], at[1]));
+        }
+        // The mission's gauges (dk::MISSION_GAUGE), each from its sheet.
+        for g in mission_gauges.iter_mut().flatten() {
+            let at = textures.len();
+            textures.push(Texture {
+                rgba: &g.sheet.texture_rgba,
+                size: g.sheet.texture_size.map(|v| v as usize),
+                texel_scale: g.sheet.texel_scale as f32,
+            });
+            draws.extend(g.gauge.draw(&g.sheet.sequence, at));
         }
         if let Some((font_sheet, widths)) = menu_font.as_ref() {
             let font = field_command_menu::Font { widths, pad: 1 };
