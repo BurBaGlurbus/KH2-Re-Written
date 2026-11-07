@@ -2177,9 +2177,10 @@ pub fn spell_spark(
     contact: [f32; 3],
     direction: [f32; 3],
     key: u64,
+    context: u64,
 ) -> Option<Vec<spell_fx::Call>> {
-    // mask = (1 << (32 + hitEffect - 1)) | 1 (a normal target).
-    let mask = (1u64 << (32 + effect as u64 - 1)) | 1;
+    // mask = (0x100000000 << (hitEffect - 1)) | context (FUN_1403d1b40).
+    let mask = super::hit_bits(effect.wrapping_sub(1)) | context;
     let element = pax.by_category(mask)?;
     Some(vec![
         spell_fx::Call {
@@ -2341,6 +2342,9 @@ pub struct OutVolume {
     pub spell: bool,
     /// The member's effect container, for a spell's hit spark.
     pub pax: Option<Arc<data::object_effect::Pax>>,
+    /// A running limit's container (FUN_1403d8a40), for its attacks whose
+    /// ATKP flags bit 1 is set; `None` for Sora's own.
+    pub container: Option<Arc<data::object_effect::Pax>>,
 }
 
 /// The keys of a limit scene's attack objects among the party's volumes.
@@ -2874,6 +2878,7 @@ pub fn receive<W: player::World>(
                 contact: body.0 + across + Vec3::Y * y,
                 direction: ((body.0 - src.from) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
                 victim: HitVictim::Member(index),
+                context: 1,
             });
         }
         log_event(
@@ -3717,6 +3722,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                 origin: Vec3::from_array(m.follower.position),
                 spell: true,
                 pax: kind.pax.clone(),
+                container: None,
             });
             if let Some(rt) = enemy.as_mut() {
                 let stats = attacker(&kind, &m.gear, &m.abilities);
@@ -3742,6 +3748,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                             at.to_array(),
                             dir.to_array(),
                             1 << 62 | tick << 8 | (index as u64) << 4 | 8,
+                            1,
                         )
                     {
                         fx_calls.extend(calls);
@@ -3832,6 +3839,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                     origin: Vec3::from_array(pos),
                     spell: true,
                     pax: kind.pax.clone(),
+                    container: None,
                 });
             }
             // FUN_1403d08e0: the shot (Type 1) clashes with another team's
@@ -3880,6 +3888,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                             at.to_array(),
                             dir.to_array(),
                             1 << 62 | tick << 8 | (index as u64) << 4,
+                            1,
                         )
                     {
                         fx_calls.extend(calls);
@@ -3939,6 +3948,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                     origin: at,
                     spell: false,
                     pax: kind.weapon_pax.clone(),
+                    container: None,
                 });
             }
         }
@@ -4032,6 +4042,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                         contact.to_array(),
                         dir.to_array(),
                         1 << 62 | tick << 8 | (index as u64) << 4 | 9,
+                        1,
                     ) {
                         fx_calls.extend(calls);
                     }

@@ -561,6 +561,15 @@ pub struct MadeFighter {
     pub hidden: bool,
 }
 
+fn gate_of(sys: &Sysobj) -> super::enemy_battle::HitGate {
+    super::enemy_battle::HitGate {
+        ignores: sys.active_patterns() & 1 << 13 != 0,
+        invulnerable: sys.invulnerable(),
+        weakness: sys.stats.weakness,
+        no_damage_effect: sys.flags & 0x200 != 0,
+    }
+}
+
 pub struct ScriptBrain {
     setup: ScriptSetup,
     world: EnemyWorld,
@@ -1963,6 +1972,18 @@ impl ScriptBrain {
     }
     pub fn record_mut(&mut self) -> &mut combat::HitRecord {
         &mut self.object.sys.record
+    }
+    /// The object's [`super::enemy_battle::HitGate`].
+    pub fn hit_gate(&self) -> super::enemy_battle::HitGate {
+        gate_of(&self.object.sys)
+    }
+    /// The gate of a made object (`None` when it is gone).
+    pub fn made_hit_gate(&self, id: u32) -> Option<super::enemy_battle::HitGate> {
+        self.world
+            .objects
+            .get(id as usize)?
+            .as_ref()
+            .map(|o| gate_of(&o.sys))
     }
     /// The motion's control word (+0x18c).
     pub fn motion_flags(&self) -> u32 {
