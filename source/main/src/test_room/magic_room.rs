@@ -259,12 +259,13 @@ pub fn spark(
     effect: u8,
     contact: [f32; 3],
     direction: [f32; 3],
+    context: u64,
 ) -> Option<Vec<Call>> {
     // Volume keys are `serial << 8 | slot`; the Wisdom shots' and others
     // are not.
     let pax = m.pax_of.get(&(volume >> 8))?.clone();
-    // mask = (1 << (32 + hitEffect − 1)) | 1 (a normal target).
-    let mask = (1u64 << (32 + effect as u64 - 1)) | 1;
+    // mask = (0x100000000 << (hitEffect − 1)) | context (FUN_1403d1b40).
+    let mask = super::hit_bits(effect.wrapping_sub(1)) | context;
     let element = pax.by_category(mask)?;
     m.sparks += 1;
     let key = 1 << 63 | m.sparks;

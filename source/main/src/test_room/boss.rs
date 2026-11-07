@@ -12,8 +12,11 @@ const CAPTURE_SLOT: usize = 240;
 /// (Roxas), 0200 in B_LK120's (lion Sora), 0080 in one slot of B_CA010's; their
 /// skeletons are not the kit's, so they are left out.
 const CAPTURE_NAME: &[u8; 4] = b"0010";
-/// The objects whose captured motions fit Sora's kit's ids.
-const CAPTURE_OBJECTS: usize = 8;
+/// The slots after [`CAPTURE_SLOT`] each object keeps ids for: the
+/// installed sets' capture slots of Sora's rig run 252..=276.
+const CAPTURE_SPAN: usize = 64;
+/// The objects whose captured motions fit Sora's kit's ids (0x7000..0x7800).
+const CAPTURE_OBJECTS: usize = 0x800 / CAPTURE_SPAN;
 
 /// The objects of this room whose motion sets capture Sora, and the slots that
 /// hold him (Sephiroth: N_HB630.mset 252 AQ90 the Block pose, 253 AQ90 the
@@ -65,7 +68,7 @@ pub fn capture_clip(object: u32, slot: i32) -> Option<u16> {
 }
 
 fn clip_id(index: usize, slot: usize) -> u16 {
-    0x7000 | (index as u16) << 8 | (slot - CAPTURE_SLOT) as u16
+    0x7000 | (index * CAPTURE_SPAN + slot - CAPTURE_SLOT) as u16
 }
 
 /// Sora's captured motions for his kit, from Sephiroth's motion set and those
@@ -97,6 +100,19 @@ pub fn capture_motions(
     else {
         return out;
     };
+    // The roster tour summons its models into a room that spawns none of
+    // them [tour setup].
+    if super::enemy_battle_tour::roster() {
+        for model in super::enemy_battle_tour::roster_models() {
+            if let Some(o) = objects
+                .iter()
+                .find(|o| o.object_type > 1 && o.model_name == model.as_bytes())
+                && !wanted.contains(&o.object_id)
+            {
+                wanted.push(o.object_id);
+            }
+        }
+    }
     // The chests' capture motions: any area's chest may be opened later.
     let chests = chest_objects(&objects);
     let _ = CHEST_OBJECTS.set(chests.clone());
@@ -140,7 +156,7 @@ pub fn capture_motions(
         };
         let mut slots = Vec::new();
         let is_chest = chests.iter().any(|&(_, id)| id == object);
-        for slot in CAPTURE_SLOT..table.entries.len() {
+        for slot in CAPTURE_SLOT..table.entries.len().min(CAPTURE_SLOT + CAPTURE_SPAN) {
             let clip = clip_id(captures.len(), slot);
             let Some(anb) = Some(&table.entries[slot])
                 .filter(|e| e.offset > 0 && e.size > 0)
@@ -435,12 +451,18 @@ pub fn map_tint(
 }
 
 /// Camera mode 3's anchor (FUN_1403bdbe0): the watched actor's kind-7
-/// shape of group 0, else its first TARGET shape; Sora's target point. The
-/// watch ends when its object is gone. [U] What else ends mode 3
-/// (FUN_1401656f0's other callers) is not traced; the lock button does
-/// here.
+/// shape of group 0, else its first TARGET shape; Sora's target point.
+/// None ends the watch: mode 3's update (FUN_140176380) cancels it
+/// (FUN_1401656f0) when its object is gone, or when the camera's followed
+/// object, Sora, is in a command range 0..2 again (FUN_1403bfb30; his
+/// class's vt+0x78 is a bare `ret`, [I] taken as true). The lock button also
+/// changes mode here.
 pub fn watch_anchor(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Option<[f32; 3]> {
-    match game.camera_watch? {
+    let watch = game.camera_watch?;
+    if game.sora.player.in_command_range(&game.clips) {
+        return None;
+    }
+    match watch {
         Watch::Sora => {
             let p = game.sora.player.position;
             Some([p[0], p[1] + SORA_OBJ[2], p[2]])

@@ -1500,6 +1500,17 @@ struct Strike {
 /// HP drain, and the attack connects; the same attacks reach the battle
 /// enemies through `enemy_battle_hits` (`hand_over`).
 fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u64) {
+    // FUN_1403d8a40: the container of the limit's own attacks (ATKP flags
+    // bit 1) is the limit file's, unless its `limt` row needs no ability
+    // (+0x2a = 0, FUN_1403e82b0), which leaves Sora's (+0x80).
+    let container = {
+        let l = &game.party_limits.limits[run.limit];
+        if l.row.ability == 0 {
+            None
+        } else {
+            l.pax.clone()
+        }
+    };
     let world = run.scene.world();
     let mut volumes: Vec<_> = super::enemy_script::script_attacks(world)
         .into_iter()
@@ -1562,6 +1573,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             origin: bevy::math::Vec3::from_array(centre),
             spell: true,
             pax: None,
+            container: container.clone(),
         });
         let v = player::magic::Volume {
             key,
@@ -1607,8 +1619,14 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
                     random: row.hit_effect_random,
                     contact: at,
                     direction,
-                    own: true,
-                    second: false,
+                    container: match &container {
+                        Some(p) if row.flags & 2 != 0 => super::HitContainer::Pax(p.clone()),
+                        _ => super::HitContainer::Own,
+                    },
+                    // [I] The legacy Shadow has no "cannot be damaged"
+                    // state or zero resist.
+                    context: 1,
+                    zero: false,
                 });
             }
             let p = &mut game.sora.player;

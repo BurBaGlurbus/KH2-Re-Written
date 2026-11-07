@@ -129,7 +129,7 @@ impl WallHit {
 /// The effect category of a map hit: the hit effect's bit above bit 32 and
 /// the surface class (FUN_1403d1960: material 1 is 0x100, any other 2).
 pub fn category(effect: u8, material: u32) -> u64 {
-    (1u64 << (32 + effect as u64 - 1)) | if material == 1 { 0x100 } else { 2 }
+    super::hit_bits(effect.wrapping_sub(1)) | if material == 1 { 0x100 } else { 2 }
 }
 
 /// One frame: Sora's Keyblade volumes test the map, a hit plays and recoils.
@@ -182,17 +182,18 @@ pub fn tick(game: &mut Game, tick: u64) {
                 .wall
                 .test(&game.world, instance, row, previous, current)
             {
-                found = Some((contact, row));
+                found = Some((contact, row, hand));
             }
         }
     }
     game.wall.previous.retain(|k, _| seen.contains(k));
     game.wall.done.retain(|k| seen.contains(k));
-    let Some((contact, row)) = found else {
+    let Some((contact, row, hand)) = found else {
         return;
     };
     if row.effect != 0 {
         game.effect_queue.push(EffectRequest::Wall {
+            second: hand == 1,
             effect: row.effect,
             material: contact.material,
             contact: contact.point,

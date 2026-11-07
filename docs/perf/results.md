@@ -255,3 +255,15 @@ Measured 2026-11-06, release builds of T427, the unattended battle tour in the t
 | GPU | 29.2 s, 29.4 s | 1.3 | 5,366 | 2.01 MiB |
 
 The unattended run keeps to real time, so frame times stayed at 60 FPS either way; the saving shows as CPU time, about a tenth of it here. See [T427](../tasks/T427-gpu-skinning.md).
+
+## Menu screen changes (T437)
+
+Measured 2026-11-07, release builds of `53fb83e` (before) and of T437 (after), one run each, the room's unattended camp script (5,300 ticks at 60, `KH2RW_MENU_TIMING=1`). A hop is from the frame a screen starts closing to the frame the next one's entry runs.
+
+| Hop | Before | After |
+|---|---|---|
+| Top level → any screen | 9 frames (150 ms) | 9 frames (150 ms) |
+| Any hop that closes the info panel (Abilities list, Items ↔ Abilities, Items → Equip, Customize list, Status pages, back to the top level) | 62 frames (about 1.05 s) | 9 frames (150 ms) |
+| Pick lists and popups | 9 frames | 9 frames |
+
+The panel's close group carries a loop end past its 7-frame fade, which the layout player had taken as the group's length; the executable only lets a loop end shorten a group. See [T437](../tasks/T437-menu-screens-without-a-wait.md).

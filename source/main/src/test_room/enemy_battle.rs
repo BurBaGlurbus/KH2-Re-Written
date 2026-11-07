@@ -642,6 +642,70 @@ pub struct HitRecordInfo {
     pub by_party: bool,
 }
 
+/// What the hit routines read from the victim before the hit lands.
+#[derive(Clone, Copy, Debug)]
+pub struct HitGate {
+    /// Pattern bit 13 on (`(+0xd10 | +0xd14) & !+0xd18`): FUN_1403d1730
+    /// starts no spark, FUN_1403d12c0 plays no sound, FUN_140410d60 does
+    /// nothing.
+    pub ignores: bool,
+    /// BTLOBJ vt+0xb8 ("cannot be damaged", FUN_1403d3570): the spark's
+    /// context is 4.
+    pub invulnerable: bool,
+    /// The resists at status +0x1a8 (by element) and +0x1ae (general)
+    /// that FUN_1403ce740 multiplies.
+    pub weakness: [i32; 7],
+    /// +0x120 bit 9: FUN_1403d1b40 starts no damage effect on it.
+    pub no_damage_effect: bool,
+}
+
+impl HitGate {
+    pub const OPEN: HitGate = HitGate {
+        ignores: false,
+        invulnerable: false,
+        weakness: [100; 7],
+        no_damage_effect: false,
+    };
+
+    /// FUN_1403ce740: `+0x1a8[element] * +0x1ae == 0` sets the hit's flag
+    /// bit 2 (no damage, sound, victim or damage effect; the zero spark).
+    pub fn zero(&self, element: u8) -> bool {
+        let w = self
+            .weakness
+            .get(usize::from(element))
+            .copied()
+            .unwrap_or(1);
+        w * self.weakness[6] == 0
+    }
+
+    /// FUN_1403d1730's spark context for a hit the record `counted`.
+    pub fn context(&self, counted: bool) -> u64 {
+        if !self.invulnerable && counted { 1 } else { 4 }
+    }
+}
+
+impl Brain {
+    /// [`HitGate`] of this victim (the hand ports are always open but for
+    /// their resists).
+    pub fn hit_gate(&self) -> HitGate {
+        match self {
+            Self::Script(a) => a.hit_gate(),
+            Self::Shadow(a) => HitGate {
+                weakness: a.stats.weakness,
+                ..HitGate::OPEN
+            },
+            Self::Dusk(a) => HitGate {
+                weakness: a.stats.weakness,
+                ..HitGate::OPEN
+            },
+            Self::Soldier(a) => HitGate {
+                weakness: a.stats.weakness,
+                ..HitGate::OPEN
+            },
+        }
+    }
+}
+
 pub struct BattleActor {
     pub brain: Brain,
     pub assets: EnemyCombat,

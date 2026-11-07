@@ -376,18 +376,27 @@ pub enum EffectRequest {
         at: Vec3,
     },
     /// Keyblade hit spark (FUN_1403d1b40): ATKP hit effect and random
-    /// count, contact point and hit direction in scene coordinates. `own`:
-    /// the window is in Sora's own motion set, so the container is his
-    /// shown object's PAX (form-effects spec §2), not the Keyblade's.
+    /// count, contact point and hit direction in scene coordinates, from
+    /// the attack's container (ATTACK+0x28, see [`HitContainer`]).
     Hit {
         effect: u8,
         random: u8,
         contact: Vec3,
         direction: Vec3,
-        own: bool,
-        /// A window of the form's second Keyblade: its own container.
-        second: bool,
+        container: HitContainer,
+        /// The category's low bits (FUN_1403d1730): 1 for a hit that
+        /// counts on a target that can be damaged, else 4.
+        context: u64,
+        /// The hit record's flag bit 2 (FUN_1403ce740: the target's resist
+        /// to the element, or its general resist, is 0): 00effect element
+        /// 0x12 replaces the container's spark.
+        zero: bool,
     },
+    /// The victim's own damage effect (FUN_1403d1b40's second half): ATKP
+    /// DamageEffect (+0x24) on the victim's container (`object`, as in
+    /// `EnemyHit`), category `(1 << (32 + effect - 1)) | 0x200`, one unit
+    /// above the contact point, unrotated and outside the hit ring.
+    Damage { object: u32, effect: u8, at: Vec3 },
     /// An enemy attack landing on Sora (FUN_1403d1b40 with the attacker's
     /// own container): `object` is the attacker's objentry id (0 = the
     /// room's enemy); the spark starts at the contact point.
@@ -400,6 +409,8 @@ pub enum EffectRequest {
         /// Who was hit: FUN_1403d12c0 also binds the attacker's victim
         /// element to them (see [`VICTIM_OWNER`]).
         victim: HitVictim,
+        /// FUN_1403d1730's context bits, as in `Hit`.
+        context: u64,
     },
     /// A battle enemy's motion frame trigger 1: element `id` of its own
     /// container, bound to the actor.
@@ -417,14 +428,56 @@ pub enum EffectRequest {
     VictimSound { object: u32, reaction: u8, key: u64 },
     /// A Keyblade swing that met the map (FUN_1403d1960): the weapon's hit
     /// element of the ATKP effect on this surface class at the contact,
-    /// turned by the polygon normal's pitch and yaw (engine space).
+    /// turned by the polygon normal's pitch and yaw (engine space). The
+    /// container is the swinging Keyblade's (ATTACK+0x28): `second` for the
+    /// form's second Keyblade.
     Wall {
+        second: bool,
         effect: u8,
         material: u32,
         contact: Vec3,
         pitch: f32,
         yaw: f32,
     },
+}
+
+/// Whose effect container a hit spark comes from: ATTACK+0x28, which
+/// FUN_1403cf830 sets to the attacking object's +0x80 (the object that plays
+/// the motion with the window), the running limit's (ATKP flags bit 1,
+/// FUN_1403d8a40) or the owner's partner's (bit 3, owner +0x2b0).
+#[derive(Clone)]
+pub enum HitContainer {
+    /// The Keyblade object (a window of W_EX010.mset).
+    Weapon,
+    /// The form's second Keyblade.
+    Second,
+    /// Sora's shown kit (a window of his own motion set).
+    Own,
+    /// A container the hit names itself (a limit's file).
+    Pax(Arc<object_effect::Pax>),
+}
+
+/// FUN_1403d1b40's pick of a hit effect among `random` neighbours: ATKP
+/// hit effect − 1 plus a uniform draw from the shared 32-bit LCG
+/// `DAT_140783ca0` (×0x10dcd per draw, 1 at load). [U] More than a hundred
+/// routines advance the same state, so its value at a given hit is not the
+/// original's; the draw itself is.
+pub fn hit_pick(lcg: &mut u32, effect: u8, random: u8) -> u8 {
+    let base = effect.wrapping_sub(1);
+    if random == 0 {
+        return base;
+    }
+    *lcg = lcg.wrapping_mul(0x10dcd);
+    let n = u64::from(random);
+    // ((n − 1) + 2^32) / n, i.e. ceil(2^32 / n).
+    let step = (1u64 << 32).div_ceil(n);
+    base.wrapping_add((u64::from(*lcg) / step) as u8)
+}
+
+/// The category bits of hit effect index `pick` (0-based): `0x100000000 <<
+/// (pick & 0x3f)`, so an index past 31 leaves only the context bits.
+pub fn hit_bits(pick: u8) -> u64 {
+    (1u64 << 32) << (pick & 0x3f)
 }
 
 pub struct RunningEffect {
@@ -513,6 +566,8 @@ pub struct Effects {
     pub view_inverse: Mat4,
     pub uv_scale: [f32; 2],
     pub reported: Vec<u32>,
+    /// `DAT_140783ca0` as the hit routine draws from it ([`hit_pick`]).
+    pub hit_lcg: u32,
 }
 
 #[derive(Component)]
@@ -2306,6 +2361,58 @@ impl AbilitySource {
 #[cfg(test)]
 mod ability_source_tests {
     use super::*;
+
+    #[test]
+    fn a_hit_effect_with_no_random_count_is_its_own_number() {
+        let mut lcg = 1;
+        assert_eq!(hit_pick(&mut lcg, 2, 0), 1);
+        assert_eq!(lcg, 1, "no draw without a count");
+    }
+
+    #[test]
+    fn a_random_count_draws_uniformly_from_the_shared_lcg() {
+        // DAT_140783ca0 × 0x10dcd from 1; the pick is state / ceil(2^32 / n).
+        let mut lcg = 1;
+        let picks: Vec<u8> = (0..6).map(|_| hit_pick(&mut lcg, 1, 3)).collect();
+        assert_eq!(picks, [0, 0, 1, 1, 2, 2]);
+        assert_eq!(lcg, 4_238_970_681);
+    }
+
+    #[test]
+    fn the_category_bit_is_the_shifted_high_word() {
+        assert_eq!(hit_bits(0), 0x1_0000_0000);
+        assert_eq!(hit_bits(1), 0x2_0000_0000);
+        // 0x100000000 << 32 leaves nothing above the context bits.
+        assert_eq!(hit_bits(32), 0);
+        assert_eq!(hit_bits(0) | 4, 0x1_0000_0004);
+    }
+
+    #[test]
+    fn the_hit_gate_picks_the_context_and_the_zero_spark() {
+        use enemy_battle::HitGate;
+        let open = HitGate::OPEN;
+        assert_eq!(open.context(true), 1);
+        assert_eq!(open.context(false), 4);
+        let guarded = HitGate {
+            invulnerable: true,
+            ..HitGate::OPEN
+        };
+        assert_eq!(guarded.context(true), 4);
+        let mut weakness = [100; 7];
+        weakness[0] = 0;
+        let immune = HitGate {
+            weakness,
+            ..HitGate::OPEN
+        };
+        assert!(immune.zero(0) && !immune.zero(1));
+        weakness = [100; 7];
+        weakness[6] = 0;
+        let general = HitGate {
+            weakness,
+            ..HitGate::OPEN
+        };
+        assert!(general.zero(3));
+    }
 
     #[test]
     fn the_ninth_hit_effect_fades_the_first_and_so_on_round_the_ring() {
@@ -8098,6 +8205,13 @@ pub fn simulate(
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
     let tick = game.tick;
+    // Preloading: every Drive form's kit is built ahead, one at a time, so
+    // a form change never waits on its load (`crate::preload`).
+    if crate::preload::wanted()
+        && let Some(d) = game.drive.as_mut()
+    {
+        d.preload();
+    }
     let deck_buttons = if game.deck_tour {
         deck_tour::press(tick)
     } else if game.summon_tour {
@@ -9757,45 +9871,81 @@ pub fn effects_tick(
                 random,
                 contact,
                 direction,
-                own,
-                second,
+                container,
+                context,
+                zero,
             } => {
-                // The attack's owner holds the container (ATTACK+0x28): the
-                // weapon object for a Keyblade window, Sora's shown kit for
-                // his own (a form with no matching element shows nothing).
-                let pax = if own {
-                    game.drive
-                        .as_ref()
-                        .and_then(|d| d.paxes.get(&d.shown).cloned())
-                } else if second {
-                    game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
-                } else {
-                    fx.weapon.clone()
-                };
-                let Some(pax) = pax else {
-                    continue;
-                };
-                // mask = (1 << (32 + hitEffect − 1)) | 1. A random count
-                // adds an LCG pick (DAT_140783ca0 × 0x10dcd) whose seed is
-                // untraced; Sora's rows have none, so those hits are exact.
-                if random != 0 {
-                    game.event(serde_json::json!({"event":"effect_random_unmodelled","tick":tick,"count":random}));
-                }
-                let b = effect as u64 - 1;
-                let mask = (1u64 << (32 + b)) | 1;
-                let Some(element) = pax.by_category(mask).cloned() else {
-                    game.event(serde_json::json!({"event":"effect_missing","tick":tick,"mask":format!("{mask:#x}")}));
-                    continue;
-                };
+                // FUN_1403b7710: the hit direction's pitch and yaw replace
+                // the element's rotation; the contact its translation.
                 let d = to_world(direction.to_array());
                 let pitch = (-d[1]).atan2((d[0] * d[0] + d[2] * d[2]).sqrt());
                 let yaw = d[0].atan2(d[2]);
+                let (pax, element) = if zero {
+                    // A zero-damage hit: 00effect element 0x12
+                    // (FUN_1402c6b30(DAT_142ae7508, 0x12, 1, 1, 10000, 0)).
+                    let Some(pax) = fx.system.clone() else {
+                        continue;
+                    };
+                    let Some(element) = pax.by_id(0x12).cloned() else {
+                        continue;
+                    };
+                    (pax, element)
+                } else {
+                    // The attack's owner holds the container (ATTACK+0x28):
+                    // the weapon object for a Keyblade window, Sora's shown
+                    // kit for his own (a form with no matching element
+                    // shows nothing), a limit's file for its attacks.
+                    let pax = match container {
+                        HitContainer::Own => game
+                            .drive
+                            .as_ref()
+                            .and_then(|d| d.paxes.get(&d.shown).cloned()),
+                        HitContainer::Second => {
+                            game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
+                        }
+                        HitContainer::Weapon => fx.weapon.clone(),
+                        HitContainer::Pax(p) => Some(p),
+                    };
+                    let Some(pax) = pax else {
+                        continue;
+                    };
+                    // mask = (0x100000000 << pick) | context, the first
+                    // element holding every bit (FUN_1402c6730).
+                    let pick = hit_pick(&mut fx.hit_lcg, effect, random);
+                    let mask = hit_bits(pick) | context;
+                    let Some(element) = pax.by_category(mask).cloned() else {
+                        game.event(serde_json::json!({"event":"effect_missing","tick":tick,"mask":format!("{mask:#x}")}));
+                        continue;
+                    };
+                    (pax, element)
+                };
                 let world = ::effect::instance_matrix(
                     to_world(contact.to_array()),
                     [pitch, yaw, 0.],
                     element.scale,
                 );
                 (pax, element, world, "hit", None)
+            }
+            EffectRequest::Damage { object, effect, at } => {
+                let pax = if object == 0 {
+                    fx.enemy.clone()
+                } else {
+                    fx.enemy_paxes.get(&object).cloned()
+                };
+                let Some(pax) = pax else { continue };
+                let mask = hit_bits(effect.wrapping_sub(1)) | 0x200;
+                let Some(element) = pax.by_category(mask).cloned() else {
+                    continue;
+                };
+                // FUN_1403f6410 at the contact + (0, DAT_140623c48 = -1, 0)
+                // in the engine's y-down space; the element keeps its own
+                // rotation and scale.
+                let mut p = to_world(at.to_array());
+                p[1] -= 1.;
+                let world = ::effect::instance_matrix(p, element.rotation, element.scale);
+                game.event(serde_json::json!({"event":"damage_effect","tick":tick,
+                    "object":object,"element":element.id}));
+                (pax, element, world, "damage", None)
             }
             EffectRequest::VictimSound {
                 object,
@@ -9810,13 +9960,19 @@ pub fn effects_tick(
                 continue;
             }
             EffectRequest::Wall {
+                second,
                 effect,
                 material,
                 contact,
                 pitch,
                 yaw,
             } => {
-                let Some(pax) = fx.weapon.clone() else {
+                let pax = if second {
+                    game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
+                } else {
+                    fx.weapon.clone()
+                };
+                let Some(pax) = pax else {
                     continue;
                 };
                 let mask = wall_hit::category(effect, material);
@@ -9838,6 +9994,7 @@ pub fn effects_tick(
                 contact,
                 direction,
                 victim,
+                context,
             } => {
                 let pax = if object == 0 {
                     fx.enemy.clone()
@@ -9870,12 +10027,10 @@ pub fn effects_tick(
                     game.event(serde_json::json!({"event":"victim_effect","tick":tick,
                         "object":object,"element":row.id,"victim":format!("{victim:?}")}));
                 }
-                if random != 0 {
-                    game.event(serde_json::json!({"event":"effect_random_unmodelled","tick":tick,"count":random}));
-                }
-                // mask = (1 << (32 + hitEffect − 1)) | 1 on the attacker's
+                // mask = (0x100000000 << pick) | context on the attacker's
                 // own container; a hit with no such element starts nothing.
-                let mask = (1u64 << (32 + effect as u64 - 1)) | 1;
+                let pick = hit_pick(&mut fx.hit_lcg, effect, random);
+                let mask = hit_bits(pick) | context;
                 let Some(element) = pax.by_category(mask) else {
                     game.event(serde_json::json!({"event":"effect_missing","tick":tick,"object":object,"mask":format!("{mask:#x}")}));
                     continue;
@@ -11892,7 +12047,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 // A spell's spark comes from the spell's own PAX.
                 let spell_spark = key.and_then(|k| {
                     magic.as_mut().and_then(|m| {
-                        magic_room::spark(m, k, effect, contact.to_array(), dir.to_array())
+                        magic_room::spark(m, k, effect, contact.to_array(), dir.to_array(), 1)
                     })
                 });
                 match spell_spark {
@@ -11902,8 +12057,16 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                         random,
                         contact,
                         direction: dir,
-                        own: key.is_none() && (instance >> 5) & 3 == 2,
-                        second: key.is_none() && (instance >> 5) & 3 == 1,
+                        container: match (key, (instance >> 5) & 3) {
+                            (None, 2) => HitContainer::Own,
+                            (None, 1) => HitContainer::Second,
+                            _ => HitContainer::Weapon,
+                        },
+                        // [I] The legacy Shadow sparks only on a counted,
+                        // damaging hit; it has no "cannot be damaged" state
+                        // or zero resist.
+                        context: 1,
+                        zero: false,
                     }),
                 }
             }
@@ -12209,6 +12372,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 contact: body_at + across + Vec3::Y * y,
                 direction: heading.normalize_or(Vec3::Z),
                 victim: HitVictim::Sora,
+                context: 1,
             });
         }
         let ab = &player.abilities;
@@ -14146,7 +14310,13 @@ pub fn camp_tick(
             .map(|(&id, _)| id)
             .collect();
         let time = game.save.play_frames(tick);
+        let t0 = std::time::Instant::now();
         sounds = menu.frame(layout, c.pad.pressed, c.pad.repeat, time);
+        if menu_timing() {
+            game.event(serde_json::json!({"event":"camp_timing","tick":tick,
+                "state":format!("{:?}",menu.state),"sub":menu.substate,
+                "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
+        }
         game.tick += 1;
         // The settings pages apply as they change.
         if let Some(s) = &menu.data.settings {
@@ -15417,6 +15587,24 @@ pub fn load_wanted_notice(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
 /// The camp over the frozen field (the field HUD is hidden meanwhile
 /// [inferred]), the curtain (0x7554) over it, the journal (0x7557 up) over
 /// that.
+/// `KH2RW_MENU_TIMING` set: every camp tick logs a `camp_timing` record
+/// (state, substate, buttons, wall-clock ms and the menu's own cost), for
+/// timing screen changes. Off by default: logs stay free of wall time.
+pub fn menu_timing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_TIMING").is_some())
+}
+
+/// Milliseconds since the first call.
+pub fn wall_ms() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.
+}
+
 pub fn camp_present(
     camp: Option<ResMut<CampRes>>,
     model: Option<Res<MenuModel>>,
@@ -17017,6 +17205,7 @@ fn prepare_with(
                     view_inverse: Mat4::IDENTITY,
                     uv_scale: [1. / size[0] as f32, 1. / size[1] as f32],
                     reported: Vec::new(),
+                    hit_lcg: 1,
                 },
                 Some(e.atlas),
             )
@@ -17035,6 +17224,7 @@ fn prepare_with(
                 view_inverse: Mat4::IDENTITY,
                 uv_scale: [1.; 2],
                 reported: Vec::new(),
+                hit_lcg: 1,
             },
             None,
         ),

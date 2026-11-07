@@ -4,7 +4,7 @@ Baseline: Steam app 2552430 build 15194255 candidate - supported profile unquali
 
 | Measure | Accepted / tracked | Percentage |
 |---|---:|---:|
-| Complete functions decompiled and checked | 0 / 228 (inventory incomplete) | Unmeasured |
+| Complete functions decompiled and checked | 0 / 230 (inventory incomplete) | Unmeasured |
 | Required behavior scenarios verified 1:1 | 0 / 9 (inventory incomplete) | Unmeasured |
 | Final roadmap gates accepted | 0 / 32 | 0.00% |
 
@@ -279,6 +279,8 @@ A PASS counts one reviewed unit. All other statuses count zero. Unknown required
 | NATIVE-T227-01 | Battle actor bone matrices for bound effects - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T227-actor-effect-bones.md) |
 | NATIVE-T228-01 | Effect texture binding, remastered pages, sprite page coordinates, blends, depth-only model draws and the prize heal effect's end - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T228-effect-textures-uvs-blends.md) |
 | NATIVE-T229-01 | Effect shading and blends in the PC's gamma space - texel times colour, alpha test, add, alpha, replace and subtract - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T229-effect-blending-gamma-space.md) |
+| NATIVE-T436-01 | Sora's side of an executed reaction command (combo counters, the record's action, knock-slide, camera on execute, the watch camera's end) - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T436-enemy-reaction-commands.md) |
+| NATIVE-T436-02 | Reaction command refused in the air for a no-control record - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T436-enemy-reaction-commands.md) |
 
 Accepted share of the tracked subset: 0.00%. This is not a whole-game percentage.
 

@@ -821,6 +821,42 @@ impl Player {
         self.start_motion_id(motion, blend, clips)
     }
 
+    /// Sora's side of a reaction command he carries out on another object
+    /// (FUN_1403a8b10's default branch, before FUN_1403b5fa0 sends the
+    /// target its trigger 11): the combo counters go back to one
+    /// (FUN_1403d7c60 writes +0xd74 = 0x101), then the record's +0x25:
+    /// - 1: FUN_1403b4da0(obj, 0) when the physics mode is not mode 0 (the
+    ///   mode object's id, +8, of the table at 0x140750d30): the ground
+    ///   mode, whose enter and the air mode's exit change no motion. A blow
+    ///   or a flight ends; in the air he keeps falling from where he is
+    ///   with no speed [I: mode 0's own update finding no floor].
+    /// - 2: the velocity (+0x20..+0x2f) zeroed, then the mode's vt+0x18 with
+    ///   a zero vector (FUN_140409ad0 → FUN_1403cbb00, then mode 1): a
+    ///   take-off with no height and no speed, so in the air a fall from
+    ///   where he is; on the ground he stands [I: the zero take-off lands at
+    ///   once].
+    ///
+    /// Both clear the knock-slide (+0xd24..+0xd33); 0 leaves it.
+    pub fn reaction_executed(&mut self, action: u8) {
+        self.combo = ptya::Combo { step: 1, finish: 1 };
+        if !matches!(action, 1 | 2) {
+            return;
+        }
+        self.flight = None;
+        self.knock = None;
+        if action == 2 {
+            self.pending_jump = None;
+        }
+        if action == 2 || self.in_air() {
+            self.air_velocity = [0.; 2];
+        }
+        if self.in_air() {
+            self.arc = actor_physics::Arc::fall(self.position[1], 0.);
+            self.sampler.reset();
+            self.vertical_speed = 0.;
+        }
+    }
+
     /// A script's `method_obj_jump` on him (FUN_1403cbb00): the apex above where
     /// he stands and a speed along the heading, under the motion he plays.
     pub fn script_jump(&mut self, direction: [f32; 3], height: f32, speed: f32) {
@@ -1154,10 +1190,12 @@ impl Player {
         self.combo = ptya::Combo::default();
     }
 
-    /// FUN_1403ba9a0's motion part: a "no gravity" range holds (obj+0x18c
-    /// & 0x1000020). [I] Range 24 (bit 6) is in the same list here.
+    /// FUN_1403ba9a0, which FUN_1403ba070 also runs for a record with flag
+    /// bit 1: an air physics mode (the mode object's +0xc bit 0) or a "no
+    /// gravity" range (obj+0x18c & 0x1000020). [I] Range 24 (bit 6) is in the
+    /// same list here; [U] the third test, obj+0x120 bit 23, is not kept.
     pub fn no_control(&self, clips: &Clips) -> bool {
-        Clip::within(&self.clip(clips).no_gravity, self.frame)
+        self.in_air() || Clip::within(&self.clip(clips).no_gravity, self.frame)
     }
 
     /// An obj_motion_capture (FUN_1403c6cc0) took Sora over: the captor's
@@ -1456,6 +1494,12 @@ impl Player {
     /// An ANB range 0, 1 or 2 covers the current motion frame.
     fn actionable(&self, clips: &Clips) -> bool {
         Clip::within(&self.clip(clips).actionable, self.motion_frame(clips))
+    }
+
+    /// An ANB range 0, 1 or 2 covers the motion frame (obj+0x18c & 0x1c),
+    /// the test FUN_1403bfb30 makes of the camera's followed object.
+    pub fn in_command_range(&self, clips: &Clips) -> bool {
+        self.actionable(clips)
     }
 
     /// Motion range 41 holds now (obj+0x18c bit 31): the stick moves the
@@ -3836,6 +3880,35 @@ mod tests {
         }
         // The first tick steps from frame 0 to 2.
         assert_eq!(blocked, [true, true, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_reaction_command_resets_the_combo_and_applies_its_action() {
+        let mut player = Player::new([0., 0., 0.], 0.);
+        player.combo = ptya::Combo { step: 4, finish: 2 };
+        player.knock = Some(actor_physics::Knock {
+            direction: [1., 0., 0.],
+            speed: 2.,
+        });
+        player.air_velocity = [3., 4.];
+        // Action 0 leaves the knock-slide and the velocity alone.
+        player.reaction_executed(0);
+        assert_eq!(player.combo, ptya::Combo { step: 1, finish: 1 });
+        assert!(player.knock.is_some());
+        assert_eq!(player.air_velocity, [3., 4.]);
+        // Action 2 stops him; action 1 on the ground keeps his velocity.
+        player.reaction_executed(1);
+        assert!(player.knock.is_none());
+        assert_eq!(player.air_velocity, [3., 4.]);
+        player.reaction_executed(2);
+        assert_eq!(player.air_velocity, [0., 0.]);
+        // In the air either falls from where he is with no speed.
+        player.action = Action::Jump;
+        player.position[1] = 120.;
+        player.air_velocity = [5., 0.];
+        player.reaction_executed(1);
+        assert_eq!(player.air_velocity, [0., 0.]);
+        assert_eq!(player.arc, actor_physics::Arc::fall(120., 0.));
     }
 
     #[test]

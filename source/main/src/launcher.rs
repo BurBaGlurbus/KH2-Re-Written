@@ -1,15 +1,24 @@
 //! The launcher window `kh2fm` opens without arguments: pick the game
-//! folder (found in Steam's libraries, browsed, or dropped on the window),
-//! check it against the supported build, then choose a test. The choice is
-//! remembered, so later launches open on the test list. The first launch
-//! opens on a short quick start guide (F1 brings it back).
+//! folder (found in Steam's libraries, chosen in File Explorer's folder
+//! picker, or dropped on the window), check it against the supported build,
+//! then start the game. The choice is remembered, so later launches start
+//! the game at once.
 //!
-//! Before a folder is chosen there are no game files, so the launcher is
-//! drawn from plain shapes and a system font: a dark screen and one list
-//! [launcher design, not the original's menus]. A test runs as a child
-//! `kh2fm <program> ...` process; this window waits hidden and comes back
-//! when the test closes.
+//! The first launch opens on a quick start: the game folder, then whether
+//! to preload every asset (`crate::preload`). Holding Shift while the game
+//! starts opens the settings instead (game folder, preloading, the quick
+//! start and the controls guide); F1 opens the controls guide.
+//!
+//! The menus are drawn in KINGDOM HEARTS HD 1.5+2.5 ReMIX's own launcher
+//! style, its art, font and sounds read from the chosen install
+//! (`collection_menu`). Before a folder is chosen there are no game files,
+//! so the same layout is drawn from plain shapes and a system font. A
+//! developer test runs as a child `kh2fm <program> ...` process; this window
+//! waits hidden and comes back when the test closes.
+mod collection_menu;
+mod folder_dialog;
 pub mod install;
+mod menu_screens;
 pub mod paint;
 mod test_configs;
 
@@ -19,7 +28,7 @@ use bevy::prelude::*;
 use bevy::window::{FileDragAndDrop, PrimaryWindow};
 use bevy::winit::{UpdateMode, WinitSettings};
 use install::{BOSS_FIGHTS, BOSSES, Bound, CheckError, Settings, TESTS};
-use paint::{Face, Paint, Rgba, rgba, with_alpha};
+use paint::{Face, Paint, Rgba, rgba};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -34,22 +43,33 @@ pub use install::{
     set_data_dir,
 };
 
-// Palette.
+// Palette: the plain look's, and the 1.5+2.5 menus' ink.
 pub const TEXT: u32 = 0xf2f5fb;
 pub const MUTED: u32 = 0x9aa6bd;
-pub const FAINT: u32 = 0x5d6880;
+pub const FAINT: u32 = 0x8a8474;
 pub const ACCENT: u32 = 0x2f63d6;
 pub const ACCENT_DEEP: u32 = 0x1c3f99;
 pub const GOLD: u32 = 0xe9c45f;
+const INK: u32 = 0xe8e2d0;
+const INK_DIM: u32 = 0x8a8474;
 
 /// The name the game's runs go by on the loading screen.
 const GAME_NAME: &str = "Kingdom Hearts II";
 
-pub const MARGIN: f32 = 96.;
-pub const LIST_TOP: f32 = 196.;
-pub const LIST_BOTTOM: f32 = 630.;
-pub const LIST_WIDTH: f32 = 620.;
-pub const GUIDE_LIST_TOP: f32 = 572.;
+/// Layout in the 1280x720 design space.
+const BANNER: [f32; 4] = [0., 34., 560., 40.];
+const BANNER_TEXT: f32 = 24.;
+const ROW_X: f32 = 96.;
+const ROW_TOP: f32 = 120.;
+const ROW_W: f32 = 420.;
+const ROW_H: f32 = 40.;
+const ROW_GAP: f32 = 8.;
+const ROW_TEXT: f32 = 20.;
+const ROW_BOTTOM: f32 = 600.;
+const VALUE_X: f32 = ROW_X + ROW_W + 40.;
+const DESCRIPTION_Y: f32 = 622.;
+const HINTS_Y: f32 = 684.;
+const GUIDE_LIST_TOP: f32 = 540.;
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
     UseFolder(PathBuf),
@@ -66,11 +86,33 @@ enum Action {
     RunBoss(usize),
     /// A developer viewer (index into `Launcher::viewers`).
     View(usize),
-    /// Open the quick start guide.
+    /// Open the controls guide.
     Guide,
     /// Leave the guide.
     CloseGuide,
+    /// File Explorer's folder picker (the in-window browser where there is
+    /// none).
+    PickFolder,
+    /// The quick start's answer to "Preload all assets?".
+    SetPreload(bool),
+    /// The settings' Preload row.
+    TogglePreload,
+    Settings,
+    /// The quick start again, from its first step.
+    QuickStart,
+    StartGame,
+    /// Stop preloading and start the game.
+    SkipPreload,
     Quit,
+}
+
+/// Where the controls guide goes back to.
+#[derive(Clone)]
+enum Back {
+    Tests(Bound),
+    Settings(Bound),
+    /// The quick start's or the folder list's first step.
+    Pick,
 }
 
 #[derive(Clone)]
@@ -126,9 +168,16 @@ pub struct Running {
 
 enum Screen {
     Boot,
-    /// The quick start guide; the tests screen to return to, if any.
-    Guide(Option<Bound>),
+    /// The controls guide, and where it goes back to.
+    Guide(Back),
+    /// The game folder: the quick start's first step, or "Change game
+    /// folder".
     Pick,
+    /// The quick start's second step: preload or not.
+    Ask(Bound),
+    Settings(Bound),
+    /// Reading the game files before the game starts.
+    Preloading(crate::preload::Preload, Bound),
     Browse(Option<PathBuf>),
     /// Browsing for the Skate 3 disc; the tests screen to return to.
     BrowseIso(Option<PathBuf>, Bound),
@@ -170,6 +219,14 @@ struct Launcher {
     /// The developer launcher (`kh2fm --tests`): the test list after the
     /// folder check. Otherwise the game starts on the title (the sandbox).
     debug: bool,
+    /// In the quick start (its steps lead on to the next).
+    quick: bool,
+    /// The settings were asked for (Shift held as the game started).
+    to_settings: bool,
+    /// File Explorer's folder picker, while it is open.
+    picker: Option<folder_dialog::Picker>,
+    /// The 1.5+2.5 menus' art and sounds.
+    menu: collection_menu::CollectionMenu,
 }
 
 impl Launcher {
@@ -185,6 +242,7 @@ impl Launcher {
         self.glow = vec![0.; self.items.len()];
         self.entered = self.now;
         self.repeat = None;
+        self.menu.new_screen();
     }
 
     fn build_items(&self) -> Vec<Item> {
@@ -207,7 +265,6 @@ impl Launcher {
                         .tag("STEAM")
                     })
                     .collect();
-                items.push(Item::new("Browse for the folder", Action::Browse(None)));
                 if let Some(remembered) = &self.settings.game_folder
                     && !self.detected.contains(remembered)
                 {
@@ -216,10 +273,42 @@ impl Launcher {
                             .detail(plain(remembered)),
                     );
                 }
-                items.push(Item::new("Quick start guide", Action::Guide));
+                items.push(if folder_dialog::AVAILABLE {
+                    Item::new("Choose a folder", Action::PickFolder)
+                        .detail("Opens File Explorer's folder picker")
+                } else {
+                    Item::new("Browse for the folder", Action::Browse(None))
+                });
+                items.push(Item::new("Controls", Action::Guide));
                 items.push(Item::new("Quit", Action::Quit));
                 items
             }
+            Screen::Ask(_) => vec![
+                Item::new("Yes", Action::SetPreload(true)).detail(
+                    "The game files are read once before the game starts. Starting takes longer",
+                ),
+                Item::new("No", Action::SetPreload(false))
+                    .detail("Files are read when they are first needed"),
+            ],
+            Screen::Settings(b) => vec![
+                Item::new("Start the game", Action::StartGame),
+                Item::new("Game folder", Action::Pick).detail(plain(&b.folder)),
+                Item::new("Preload all assets", Action::TogglePreload)
+                    .detail(if self.settings.preload == Some(true) {
+                        "The game files are read once before the game starts"
+                    } else {
+                        "Files are read when they are first needed"
+                    })
+                    .tag(if self.settings.preload == Some(true) {
+                        "ON"
+                    } else {
+                        "OFF"
+                    }),
+                Item::new("Controls", Action::Guide),
+                Item::new("Quick start", Action::QuickStart),
+                Item::new("Quit", Action::Quit),
+            ],
+            Screen::Preloading(..) => vec![Item::new("Skip", Action::SkipPreload)],
             Screen::Browse(path) => browse_items(path.as_deref()),
             Screen::BrowseIso(path, b) => browse_iso_items(path.as_deref(), b),
             Screen::Tests(_) => {
@@ -244,8 +333,9 @@ impl Launcher {
                     Item::new("Skate 3 ISO", Action::BrowseIso(None))
                         .detail(iso.map_or("Not set: needed for the J skateboard".into(), plain)),
                 );
+                items.push(Item::new("Settings", Action::Settings));
                 items.push(Item::new("Change game folder", Action::Pick));
-                items.push(Item::new("Quick start guide", Action::Guide));
+                items.push(Item::new("Controls", Action::Guide));
                 items.push(Item::new("Quit", Action::Quit));
                 items
             }
@@ -268,7 +358,7 @@ impl Launcher {
                 items.push(Item::new("Quit", Action::Quit));
                 items
             }
-            Screen::Guide(_) => vec![Item::new("Continue", Action::CloseGuide)],
+            Screen::Guide(_) => vec![Item::new("Back", Action::CloseGuide)],
             Screen::Boot | Screen::Check(_) | Screen::Loading(..) => Vec::new(),
         }
     }
@@ -518,6 +608,7 @@ pub fn spawn(name: String, exe: PathBuf, args: Vec<String>) -> Result<Running, S
         .args(&args)
         .args(extra)
         .env(crate::save_files::UNDER_LAUNCHER, "1")
+        .envs(crate::preload::wanted().then_some((crate::preload::ENV, "1")))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -584,6 +675,9 @@ struct Pressed {
     back: bool,
     change: bool,
     guide: bool,
+    /// The move is a new press, not a repeat: only it wraps past the list's
+    /// ends (0x140164710).
+    fresh: bool,
 }
 
 fn read_input(
@@ -619,7 +713,9 @@ fn read_input(
         p.page += g.just_pressed(GamepadButton::RightTrigger) as i32
             - g.just_pressed(GamepadButton::LeftTrigger) as i32;
     }
-    // Held directions repeat after a pause.
+    // Held directions repeat after 20 updates, then every 4 (the settings
+    // menu's pad, 0x140177450, at 60 updates a second).
+    let mut fresh = false;
     let step = match (held, l.repeat) {
         (0, _) => {
             l.repeat = None;
@@ -627,21 +723,27 @@ fn read_input(
         }
         (d, Some((was, at))) if was == d => {
             if l.now >= at {
-                l.repeat = Some((d, l.now + 0.075));
+                l.repeat = Some((d, l.now + REPEAT_EVERY));
                 d
             } else {
                 0
             }
         }
         (d, _) => {
-            l.repeat = Some((d, l.now + 0.38));
+            l.repeat = Some((d, l.now + REPEAT_AFTER));
+            fresh = true;
             d
         }
     };
     // A tap shorter than a frame still moves once.
     let tap = keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) as i32
         - keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) as i32;
-    let step = if step == 0 { tap } else { step };
+    let step = if step == 0 {
+        fresh |= tap != 0;
+        tap
+    } else {
+        step
+    };
     let wheel_step = if wheel > 0. {
         -1
     } else if wheel < 0. {
@@ -651,37 +753,46 @@ fn read_input(
     };
     p.up = step < 0 || wheel_step < 0;
     p.down = step > 0 || wheel_step > 0;
+    p.fresh = fresh || wheel_step != 0;
     p
 }
 
-/// Rows of the current list: height, gap, label size.
-fn row_metrics(l: &Launcher) -> (f32, f32, f32) {
-    match l.screen {
-        Screen::Browse(_) | Screen::BrowseIso(..) => (40., 4., 20.),
-        _ if l.items.iter().any(|i| i.detail.is_some()) => (66., 6., 24.),
-        _ => (48., 6., 24.),
-    }
-}
+/// The longest a screen waits on black for the install's menus.
+const ART_WAIT: f32 = 2.;
+
+const REPEAT_AFTER: f32 = 20. / 60.;
+const REPEAT_EVERY: f32 = 4. / 60.;
 
 fn visible_rows(l: &Launcher) -> usize {
-    let (h, gap, _) = row_metrics(l);
-    (((LIST_BOTTOM - list_top(l) + gap) / (h + gap)) as usize).max(1)
+    if l.menu.art.is_some() {
+        return menu_screens::slots(l).0.len().max(1);
+    }
+    (((ROW_BOTTOM - list_top(l) + ROW_GAP) / (ROW_H + ROW_GAP)) as usize).max(1)
 }
 
 fn row_rect(l: &Launcher, i: usize) -> [f32; 4] {
-    let (h, gap, _) = row_metrics(l);
+    if l.menu.art.is_some() {
+        return i
+            .checked_sub(l.scroll)
+            .and_then(|k| menu_screens::slot_rect(l, k))
+            .unwrap_or([-1.; 4]);
+    }
     let k = i as f32 - l.scroll as f32;
-    [MARGIN, list_top(l) + k * (h + gap), LIST_WIDTH, h]
+    [ROW_X, list_top(l) + k * (ROW_H + ROW_GAP), ROW_W, ROW_H]
 }
 
-fn move_cursor(l: &mut Launcher, by: i32) {
+fn move_cursor(l: &mut Launcher, by: i32, wrap: bool) {
     let n = l.items.len() as i32;
     if n == 0 {
         return;
     }
     let mut c = l.cursor as i32;
     for _ in 0..n {
-        c = (c + by.signum()).rem_euclid(n);
+        let next = c + by.signum();
+        if !wrap && !(0..n).contains(&next) {
+            return;
+        }
+        c = next.rem_euclid(n);
         if l.items[c as usize].action.is_some() {
             break;
         }
@@ -706,25 +817,78 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
         }
         Action::Pick => l.go(Screen::Pick),
         Action::Guide => {
-            let tests = match &l.screen {
-                Screen::Tests(b) => Some(b.clone()),
-                _ => None,
+            let back = match &l.screen {
+                Screen::Tests(b) => Back::Tests(b.clone()),
+                Screen::Settings(b) => Back::Settings(b.clone()),
+                _ => Back::Pick,
             };
-            l.go(Screen::Guide(tests));
+            l.go(Screen::Guide(back));
         }
         Action::CloseGuide => {
-            let Screen::Guide(tests) = &l.screen else {
+            let Screen::Guide(back) = &l.screen else {
                 return;
             };
-            // The fewest steps on: back to the tests, the remembered
-            // folder, the one Steam install found, or the folder list.
-            let next = match (tests, &l.settings.game_folder, l.detected.as_slice()) {
-                (Some(b), ..) => return l.go(Screen::Tests(b.clone())),
-                (None, Some(folder), _) => Action::UseFolder(folder.clone()),
-                (None, None, [only]) => Action::UseFolder(only.clone()),
-                _ => Action::Pick,
-            };
-            act(l, next, exit);
+            match back.clone() {
+                Back::Tests(b) => l.go(Screen::Tests(b)),
+                Back::Settings(b) => l.go(Screen::Settings(b)),
+                Back::Pick => l.go(Screen::Pick),
+            }
+        }
+        Action::PickFolder => {
+            if !folder_dialog::AVAILABLE {
+                return act(l, Action::Browse(None), exit);
+            }
+            if l.picker.is_none() {
+                let start = l
+                    .settings
+                    .game_folder
+                    .clone()
+                    .or_else(|| l.detected.first().cloned());
+                l.picker = Some(folder_dialog::open(
+                    "Select the KINGDOM HEARTS HD 1.5+2.5 ReMIX folder",
+                    start.as_deref(),
+                ));
+            }
+        }
+        Action::SetPreload(on) => {
+            let Screen::Ask(b) = &l.screen else { return };
+            let b = b.clone();
+            l.settings.preload = Some(on);
+            l.settings.guide_seen = true;
+            l.quick = false;
+            save(l);
+            begin(l, b);
+        }
+        Action::TogglePreload => {
+            l.settings.preload = Some(l.settings.preload != Some(true));
+            save(l);
+            let cursor = l.cursor;
+            l.items = l.build_items();
+            l.cursor = cursor;
+        }
+        Action::Settings => {
+            if let Screen::Tests(b) | Screen::Problem { retry: Some(b), .. } = &l.screen {
+                let b = b.clone();
+                l.go(Screen::Settings(b));
+            }
+        }
+        Action::QuickStart => {
+            l.quick = true;
+            l.go(Screen::Pick);
+        }
+        Action::StartGame => {
+            if let Screen::Settings(b) = &l.screen {
+                let b = b.clone();
+                l.to_settings = false;
+                begin(l, b);
+            }
+        }
+        Action::SkipPreload => {
+            if let Screen::Preloading(job, b) = &l.screen {
+                job.cancel();
+                let b = b.clone();
+                start_game(l, b);
+            }
         }
         Action::Browse(path) => {
             let from = match &l.screen {
@@ -837,6 +1001,10 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
         Screen::Tests(_) => Some(Action::Quit),
         Screen::Bosses(b) => Some(Action::UseFolder(b.folder.clone())),
         Screen::Guide(_) => Some(Action::CloseGuide),
+        Screen::Ask(_) => Some(Action::Pick),
+        Screen::Settings(b) if l.debug => Some(Action::UseFolder(b.folder.clone())),
+        Screen::Settings(_) => Some(Action::StartGame),
+        Screen::Preloading(..) => Some(Action::SkipPreload),
         _ => None,
     };
     if let Some(a) = to {
@@ -874,21 +1042,51 @@ fn checked(l: &mut Launcher, result: Result<Bound, String>, folder: &Path) {
     }
     l.settings.game_folder = Some(b.folder.clone());
     l.settings.manifest = Some(b.manifest.clone());
-    if let Err(e) = install::save_settings(&l.dir, &l.settings) {
-        eprintln!("Launcher settings not saved: {e}");
-    }
+    save(l);
     // The viewers' selections are made from the install with the tests'
     // configs, so a new data folder lists them too.
     if let Err(e) = install::make_configs(&l.dir, &b) {
         eprintln!("Viewer selections not made: {e}");
     }
     l.viewers = install::viewers(&l.dir);
-    if l.debug {
-        l.go(Screen::Tests(b));
+    // The menus take the install's own look from here on.
+    l.menu.load(&b.folder, b.language.as_deref());
+    if l.quick || l.settings.preload.is_none() {
+        // The quick start's next step (asked once of a folder chosen before
+        // preloading was a setting).
+        l.go(Screen::Ask(b));
+    } else if l.to_settings {
+        l.go(Screen::Settings(b));
     } else {
-        start_game(l, b);
+        begin(l, b);
     }
 }
+
+fn save(l: &Launcher) {
+    if let Err(e) = install::save_settings(&l.dir, &l.settings) {
+        eprintln!("Launcher settings not saved: {e}");
+    }
+}
+
+/// Past the folder and the quick start: the test list for a developer,
+/// otherwise the game, after preloading when that is on.
+fn begin(l: &mut Launcher, b: Bound) {
+    let preload = l.settings.preload == Some(true);
+    crate::preload::set_wanted(preload);
+    if l.debug {
+        return l.go(Screen::Tests(b));
+    }
+    if preload && !PRELOADED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        match crate::preload::start(&b.folder) {
+            Ok(job) => return l.go(Screen::Preloading(job, b)),
+            Err(e) => eprintln!("Preload not started: {e}"),
+        }
+    }
+    start_game(l, b);
+}
+
+/// Preloading runs once a run (the launcher comes back after a problem).
+static PRELOADED: AtomicBool = AtomicBool::new(false);
 
 /// The game: the title, whose Continue goes on to the world map. It loads
 /// in this window (`crate::host`); the hand-overs after it follow
@@ -956,13 +1154,47 @@ fn start_world_map(l: &mut Launcher, b: Bound) {
     }
 }
 
+/// Shift held as the game starts (asked of the system: a key held before
+/// the window had the keyboard sends no key event), or `KH2RW_SETTINGS`.
+fn settings_key_held() -> bool {
+    if std::env::var_os("KH2RW_SETTINGS").is_some() {
+        return true;
+    }
+    audio::memory::shift_held()
+}
+
 /// Developer check: with `KH2RW_LAUNCHER_SHOT` naming a PNG, F12 saves a
 /// picture of the launcher there (a window capture of the GPU surface comes
-/// out black).
-fn screenshot(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>) {
-    if keys.just_pressed(KeyCode::F12)
-        && let Some(path) = std::env::var_os("KH2RW_LAUNCHER_SHOT")
+/// out black). `KH2RW_LAUNCHER_SHOT_AT=<seconds>` saves one by itself after
+/// that long on the current screen, then closes the launcher.
+fn screenshot(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    l: Res<Launcher>,
+    mut taken: Local<u8>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let at: Option<f32> = std::env::var("KH2RW_LAUNCHER_SHOT_AT")
+        .ok()
+        .and_then(|s| s.parse().ok());
+    if let Some(at) = at
+        && l.shown
+        && l.now - l.entered > at
     {
+        if *taken == 0 {
+            *taken = 1;
+        } else {
+            *taken += 1;
+            // A few frames after the request: the picture is written.
+            if *taken > 30 {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
+    } else if !keys.just_pressed(KeyCode::F12) {
+        return;
+    }
+    if let Some(path) = std::env::var_os("KH2RW_LAUNCHER_SHOT") {
         commands
             .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
             .observe(bevy::render::view::screenshot::save_to_disk(PathBuf::from(
@@ -994,18 +1226,34 @@ fn update(
         l.supported = install::supported_identity(&l.dir);
         l.detected = install::detect_installs();
         l.viewers = install::viewers(&l.dir);
-        if !l.settings.guide_seen {
-            l.settings.guide_seen = true;
-            if let Err(e) = install::save_settings(&l.dir, &l.settings) {
-                eprintln!("Launcher settings not saved: {e}");
+        l.to_settings |= settings_key_held();
+        match l.settings.game_folder.clone() {
+            // The first launch: the quick start, on the game folder.
+            _ if !l.settings.guide_seen => {
+                l.quick = true;
+                l.go(Screen::Pick);
             }
-            l.go(Screen::Guide(None));
-        } else {
-            match l.settings.game_folder.clone() {
-                Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
-                None => l.go(Screen::Pick),
+            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
+            None => {
+                l.quick = true;
+                l.go(Screen::Pick);
             }
         }
+    }
+    // File Explorer's answer.
+    if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
+        l.picker = None;
+        window.focused = true;
+        match answer {
+            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
+            None => l.menu.play(collection_menu::Cue::Back),
+        }
+    }
+    if let Screen::Preloading(job, b) = &l.screen
+        && job.is_finished()
+    {
+        let b = b.clone();
+        start_game(l, b);
     }
     // The game opens with no launcher window: it shows only for a choice to
     // make, a problem, or a folder scan long enough to need its progress.
@@ -1193,16 +1441,17 @@ fn update(
         }
     }
 
-    // Input on lists.
-    if l.items.is_empty() {
+    // Input on lists (none while File Explorer's picker is open).
+    if l.items.is_empty() || l.picker.is_some() {
         return;
     }
     let p = read_input(l, &keys, &pads, lines);
+    let was = l.cursor;
     if p.up {
-        move_cursor(l, -1);
+        move_cursor(l, -1, p.fresh);
     }
     if p.down {
-        move_cursor(l, 1);
+        move_cursor(l, 1, p.fresh);
     }
     if p.page != 0 {
         let rows = visible_rows(l) as i32;
@@ -1236,19 +1485,40 @@ fn update(
             }
         }
     }
+    if l.cursor != was {
+        l.menu.play(collection_menu::Cue::Cursor);
+    }
     if mouse.just_pressed(MouseButton::Right) {
+        l.menu.play(collection_menu::Cue::Back);
         back(l, &mut exit);
         return;
     }
     if p.accept || clicked {
-        if let Some(a) = l.items.get(l.cursor).and_then(|i| i.action.clone()) {
-            act(l, a, &mut exit);
+        match l.items.get(l.cursor).and_then(|i| i.action.clone()) {
+            Some(a) => {
+                let cue = match a {
+                    Action::CloseGuide | Action::SetPreload(false) => collection_menu::Cue::Back,
+                    Action::PickFolder => collection_menu::Cue::Open,
+                    _ => collection_menu::Cue::Decide,
+                };
+                l.menu.play(cue);
+                act(l, a, &mut exit);
+            }
+            None => l.menu.play(collection_menu::Cue::Refused),
         }
     } else if p.back {
+        l.menu.play(collection_menu::Cue::Back);
         back(l, &mut exit);
     } else if p.change && matches!(l.screen, Screen::Tests(_)) {
+        l.menu.play(collection_menu::Cue::Decide);
         act(l, Action::Pick, &mut exit);
-    } else if p.guide && matches!(l.screen, Screen::Tests(_) | Screen::Pick) {
+    } else if p.guide
+        && matches!(
+            l.screen,
+            Screen::Tests(_) | Screen::Pick | Screen::Settings(_)
+        )
+    {
+        l.menu.play(collection_menu::Cue::Decide);
         act(l, Action::Guide, &mut exit);
     }
 }
@@ -1280,6 +1550,21 @@ fn draw(
     }
     let mut paint = l.paint.take().expect("paint");
     let (p, f) = (&mut paint, &mut *frame);
+    if l.menu.ready(&mut images, f) {
+        menu_screens::draw(l, p, f, dt);
+    } else if l.menu.waiting() && l.now - l.entered < ART_WAIT {
+        // Black for the moment the install's menus take to read.
+        l.fade = 1.;
+    } else {
+        draw_plain(l, p, f);
+    }
+    overlays(l, p, f);
+    p.flush(&mut images, f);
+    l.paint = Some(paint);
+}
+
+/// The plain look: before the install's own menus are read.
+fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
     let (top, bottom) = (rgba(0x0b0f1a, 1.), rgba(0x05070c, 1.));
     p.rect(
         f,
@@ -1287,84 +1572,121 @@ fn draw(
         [top, top, bottom, bottom],
         false,
     );
-    p.text(
-        f,
-        Face::Heading,
-        20.,
-        [MARGIN, 56.],
-        0.,
-        "KINGDOM HEARTS II FINAL MIX",
-        [rgba(MUTED, 1.); 2],
-        0.,
-    );
     let heading = match &l.screen {
         Screen::Boot => String::new(),
-        Screen::Guide(_) => "Quick start".into(),
-        Screen::Pick => "Select the game folder".into(),
-        Screen::Browse(path) => path
-            .as_deref()
-            .map_or_else(|| browse_heading().into(), plain),
-        Screen::BrowseIso(path, _) => path
-            .as_deref()
-            .map_or_else(|| "Find your Skate 3 ISO".into(), plain),
-        Screen::Check(_) => "Checking the game folder".into(),
-        Screen::Tests(_) => "Choose a test".into(),
-        Screen::Bosses(_) => "Choose a boss".into(),
-        Screen::Loading(run, _) => format!("Loading {}", run.name),
-        Screen::Problem { title, .. } => title.clone(),
+        Screen::Guide(_) => "CONTROLS".into(),
+        Screen::Pick if l.quick => "QUICK START".into(),
+        Screen::Browse(None) => browse_heading().to_uppercase(),
+        Screen::Pick | Screen::Browse(_) => "GAME FOLDER".into(),
+        Screen::Ask(_) => "QUICK START".into(),
+        Screen::Settings(_) => "SETTINGS".into(),
+        Screen::Preloading(..) => "PRELOADING".into(),
+        Screen::BrowseIso(..) => "SKATE 3 DISC".into(),
+        Screen::Check(_) => "CHECKING THE GAME".into(),
+        Screen::Tests(_) => "TESTS".into(),
+        Screen::Bosses(_) => "BOSSES".into(),
+        Screen::Loading(..) => "LOADING".into(),
+        Screen::Problem { title, .. } => title.to_uppercase(),
     };
-    let heading = p.fit(Face::Heading, 34., &heading, paint::W - 2. * MARGIN);
-    p.text(
-        f,
-        Face::Heading,
-        34.,
-        [MARGIN, 96.],
-        0.,
-        &heading,
-        [rgba(TEXT, 1.); 2],
-        0.,
-    );
+    if !heading.is_empty() {
+        let heading = p.fit(Face::Heading, BANNER_TEXT, &heading, 900.);
+        let [x, y, w, h] = BANNER;
+        let w = w.max(p.measure(Face::Heading, BANNER_TEXT, &heading) + 150.);
+        p.plate(
+            f,
+            [x - 40., y, w + 40., h],
+            h / 2.,
+            0.,
+            [rgba(ACCENT, 1.); 4],
+            false,
+        );
+        let ink = TEXT;
+        p.text(
+            f,
+            Face::Heading,
+            BANNER_TEXT,
+            [x + 96., y + (h - BANNER_TEXT * 1.3) / 2.],
+            0.,
+            &heading,
+            [rgba(ink, 1.); 2],
+            0.,
+        );
+    }
+    let ink = |c: u32| [rgba(c, 1.); 2];
+    let mut y = ROW_TOP;
+    // What a screen says above its list.
+    let mut say = |p: &mut Paint, f: &mut Ui2dFrame, text: &str, color: u32| {
+        for line in wrap(p, Face::Body, 19., text, paint::W - 2. * ROW_X) {
+            p.text(f, Face::Body, 19., [ROW_X, y], 0., &line, ink(color), 0.);
+            y += 27.;
+        }
+        y += 6.;
+    };
     match &l.screen {
+        Screen::Pick if l.quick => say(
+            p,
+            f,
+            "Step 1 of 2. Select the folder KINGDOM HEARTS -HD 1.5+2.5 ReMIX- is installed in.",
+            INK,
+        ),
+        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), _) => {
+            say(p, f, &plain(path), MUTED)
+        }
+        Screen::Ask(_) => {
+            say(p, f, "Step 2 of 2. Preload all assets for less lag?", INK);
+        }
+        Screen::Problem { lines, .. } => {
+            for line in lines {
+                say(p, f, line, INK);
+            }
+        }
         Screen::Check(job) => check_screen(job, p, f),
+        Screen::Preloading(job, _) => preload_screen(job, p, f),
         Screen::Loading(..) => {
             let dots = ".".repeat(1 + (l.now * 3.) as usize % 3);
             p.text(
                 f,
                 Face::Body,
-                19.,
-                [MARGIN, 160.],
+                20.,
+                [ROW_X, ROW_TOP],
                 0.,
                 &dots,
-                [rgba(MUTED, 1.); 2],
+                ink(INK),
                 0.,
             );
         }
-        Screen::Boot => {}
-        _ => {
-            if let Screen::Guide(_) = &l.screen {
-                guide(p, f);
-            }
-            if let Screen::Problem { lines, .. } = &l.screen {
-                let mut y = 152.;
-                for para in lines {
-                    for line in wrap(p, Face::Body, 18., para, paint::W - 2. * MARGIN) {
-                        p.text(
-                            f,
-                            Face::Body,
-                            18.,
-                            [MARGIN, y],
-                            0.,
-                            &line,
-                            [rgba(MUTED, 1.); 2],
-                            0.,
-                        );
-                        y += 26.;
-                    }
-                }
-            }
-            list(l, p, f);
-            footer(l, p, f);
-        }
+        Screen::Guide(_) => guide(p, f),
+        _ => {}
+    }
+    if !matches!(
+        l.screen,
+        Screen::Boot | Screen::Check(_) | Screen::Loading(..)
+    ) {
+        list(l, p, f);
+        footer(l, p, f);
+    }
+}
+
+/// What covers any screen: the folder picker's note, a drop, the fade.
+fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
+    let ink = |c: u32| [rgba(c, 1.); 2];
+    if l.picker.is_some() {
+        p.rect(
+            f,
+            [0., 0., paint::W, paint::H],
+            [rgba(0x000000, 0.7); 4],
+            false,
+        );
+        p.text(
+            f,
+            Face::Body,
+            22.,
+            [paint::W / 2., 340.],
+            0.5,
+            "Choose the game folder in the window that opened",
+            ink(TEXT),
+            0.,
+        );
     }
     if l.hover_drop {
         p.rect(
@@ -1380,7 +1702,7 @@ fn draw(
             [paint::W / 2., 340.],
             0.5,
             "Drop to use this game folder",
-            [rgba(TEXT, 1.); 2],
+            ink(TEXT),
             0.,
         );
     }
@@ -1392,65 +1714,94 @@ fn draw(
             false,
         );
     }
-    p.flush(&mut images, f);
-    l.paint = Some(paint);
+}
+
+/// The lines a screen writes above its list.
+fn said_lines(l: &Launcher) -> usize {
+    match &l.screen {
+        Screen::Pick if l.quick => 2,
+        Screen::Browse(Some(_)) | Screen::BrowseIso(Some(_), _) | Screen::Ask(_) => 1,
+        Screen::Problem { lines, .. } => {
+            lines.len() + lines.iter().filter(|s| s.len() > 90).count()
+        }
+        Screen::Preloading(..) => 3,
+        _ => 0,
+    }
 }
 
 fn list_top(l: &Launcher) -> f32 {
     match &l.screen {
-        Screen::Problem { lines, .. } => LIST_TOP + 26. * lines.len() as f32 + 24.,
         Screen::Guide(_) => GUIDE_LIST_TOP,
-        _ => LIST_TOP,
+        _ => ROW_TOP + 33. * said_lines(l) as f32 + if said_lines(l) > 0 { 12. } else { 0. },
     }
 }
 
+/// The bars and their labels, each row's setting right of its bar, the
+/// pointing hand at the cursor's.
 fn list(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
-    let (h, _, size) = row_metrics(l);
     let rows = visible_rows(l);
     for i in l.scroll..(l.scroll + rows).min(l.items.len()) {
         let item = &l.items[i];
-        let g = l.glow.get(i).copied().unwrap_or(0.);
-        let [x, y, w, _] = row_rect(l, i);
-        if g > 0.01 {
-            let (a, b) = (rgba(ACCENT, g), rgba(ACCENT_DEEP, g));
-            p.plate(f, [x - 18., y, w + 18., h], 7., 0., [a, b, a, b], false);
-        }
-        let (ink, sub) = match (item.action.is_some(), g > 0.5) {
-            (false, _) => (rgba(FAINT, 1.), rgba(FAINT, 1.)),
-            (true, true) => (rgba(TEXT, 1.), rgba(0xc9d6f2, 1.)),
-            (true, false) => (rgba(0xc2cad9, 1.), rgba(FAINT, 1.)),
-        };
-        let tag_w = item.tag.map_or(0., |t| p.measure(Face::Body, 15., t) + 24.);
-        let detail = item.detail.as_ref().filter(|_| h > 48.);
-        let label_y = if detail.is_some() {
-            y + 5.
+        let on = i == l.cursor;
+        let enabled = item.action.is_some();
+        let [x, y, w, h] = row_rect(l, i);
+        let alpha = if enabled { 1. } else { 0.55 };
+        let (edge, fill) = if on {
+            (ACCENT, ACCENT_DEEP)
         } else {
-            y + (h - size * 1.33) / 2.
+            (0x1a2234, 0x121826)
         };
-        let label = p.fit(Face::Body, size, &item.label, w - 20. - tag_w);
-        p.text(f, Face::Body, size, [x, label_y], 0., &label, [ink; 2], 0.);
-        if let Some(d) = detail {
-            let d = p.fit(Face::Body, 15., d, w - 20. - tag_w);
-            p.text(f, Face::Body, 15., [x, y + 39.], 0., &d, [sub; 2], 0.);
-        }
+        p.plate(f, [x, y, w, h], 8., 0., [rgba(edge, alpha); 4], false);
+        p.plate(
+            f,
+            [x + 2., y + 2., w - 4., h - 4.],
+            6.,
+            0.,
+            [rgba(fill, alpha); 4],
+            false,
+        );
+        let color = match (enabled, on) {
+            (false, _) => INK_DIM,
+            (true, true) => TEXT,
+            (true, false) => INK,
+        };
+        let label = p.fit(Face::Body, ROW_TEXT, &item.label, w - 56.);
+        p.text(
+            f,
+            Face::Body,
+            ROW_TEXT,
+            [x + 30., y + (h - ROW_TEXT * 1.33) / 2.],
+            0.,
+            &label,
+            [rgba(color, 1.); 2],
+            0.,
+        );
         if let Some(tag) = item.tag {
-            let ty = y + (h - 20.) / 2.;
             p.text(
                 f,
                 Face::Body,
-                15.,
-                [x + w - 16., ty],
-                1.,
+                ROW_TEXT,
+                [VALUE_X, y + (h - ROW_TEXT * 1.33) / 2.],
+                0.,
                 tag,
-                [rgba(GOLD, 1.); 2],
+                [rgba(if on { GOLD } else { INK }, 1.); 2],
                 0.,
             );
         }
+        if on {
+            let (px, py) = (x + 8., y + h / 2.);
+            triangle(
+                f,
+                p,
+                [[px - 18., py - 8.], [px - 18., py + 8.], [px, py]],
+                rgba(TEXT, 1.),
+            );
+        }
     }
-    let c = rgba(MUTED, 0.8);
-    let mid = MARGIN + LIST_WIDTH / 2.;
+    let c = rgba(INK, 0.8);
+    let mid = ROW_X + ROW_W / 2.;
     if l.scroll > 0 {
-        let y = list_top(l) - 14.;
+        let y = list_top(l) - 12.;
         triangle(
             f,
             p,
@@ -1459,7 +1810,7 @@ fn list(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         );
     }
     if l.scroll + rows < l.items.len() {
-        let y = LIST_BOTTOM + 10.;
+        let y = ROW_BOTTOM + 8.;
         triangle(
             f,
             p,
@@ -1482,60 +1833,76 @@ pub fn triangle(f: &mut Ui2dFrame, p: &Paint, pts: [[f32; 2]; 3], c: Rgba) {
     ));
 }
 
+/// The cursor's description under a gold rule, and the keys.
 fn footer(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
-    let y = 668.;
+    p.rect(
+        f,
+        [ROW_X, DESCRIPTION_Y - 12., paint::W - 2. * ROW_X, 1.],
+        [rgba(0x5d6880, 1.); 4],
+        false,
+    );
+    let description = l
+        .items
+        .get(l.cursor)
+        .and_then(|i| i.detail.clone())
+        .unwrap_or_default();
+    let mut y = DESCRIPTION_Y;
+    for line in wrap(p, Face::Body, 18., &description, paint::W - 2. * ROW_X)
+        .into_iter()
+        .take(2)
+    {
+        p.text(
+            f,
+            Face::Body,
+            18.,
+            [ROW_X, y],
+            0.,
+            &line,
+            [rgba(INK, 1.); 2],
+            0.,
+        );
+        y += 24.;
+    }
     let hints = match l.screen {
         Screen::Tests(_) => {
-            "Enter / A  start      F2 / Y  change folder      F1 / Back  guide      Esc / B  quit"
+            "Enter / A  start      F2 / Y  change folder      F1  controls      Esc / B  quit"
         }
-        Screen::Pick => "Enter / A  select      F1 / Back  guide      Esc / B  back",
-        Screen::Guide(_) => "Enter / A  continue      F1 / Back  open this guide again later",
-        _ => "Enter / A  select      Esc / B  back",
+        Screen::Pick | Screen::Settings(_) => {
+            "Enter / A  decide      F1  controls      Esc / B  back"
+        }
+        Screen::Preloading(..) => "Enter / A  skip",
+        _ => "Enter / A  decide      Esc / B  back",
     };
     p.text(
         f,
         Face::Body,
-        16.,
-        [MARGIN, y],
-        0.,
+        15.,
+        [paint::W - ROW_X, HINTS_Y],
+        1.,
         hints,
         [rgba(FAINT, 1.); 2],
         0.,
     );
-    if let Screen::Tests(b) = &l.screen {
+    if let Screen::Tests(b) | Screen::Settings(b) = &l.screen {
         let build = b
             .build_id
             .as_deref()
-            .map_or_else(String::new, |id| format!("   build {id}"));
-        let status = p.fit(
-            Face::Body,
-            16.,
-            &format!("{}{build}", plain(&b.folder)),
-            320.,
-        );
+            .map_or_else(String::new, |id| format!("build {id}"));
         p.text(
             f,
             Face::Body,
-            16.,
-            [paint::W - MARGIN, y],
-            1.,
-            &status,
+            15.,
+            [ROW_X, HINTS_Y],
+            0.,
+            &build,
             [rgba(FAINT, 1.); 2],
             0.,
         );
     }
 }
 
-/// The quick start steps [launcher text, not the original's].
-const GUIDE_STEPS: [&str; 4] = [
-    "You need your own Steam copy of KINGDOM HEARTS -HD 1.5+2.5 ReMIX-, installed. Only Kingdom Hearts II Final Mix is used.",
-    "Choose the game folder. A Steam install is found for you. If it is not, browse to it or drop the folder on this window.",
-    "Optional: on the test list, set your Skate 3 disc (an Xbox 360 ISO) to ride a skateboard with J.",
-    "Choose Title screen and pick New Game, or Test room to start playing straight away.",
-];
-
 /// Action, keyboard, controller (the room's bindings, `input::read_devices`).
-const GUIDE_CONTROLS: [[&str; 3]; 10] = [
+const GUIDE_CONTROLS: [[&str; 3]; 11] = [
     ["Move", "WASD", "Left stick"],
     ["Walk", "Hold Left Alt", "Tilt slightly"],
     ["Camera", "Mouse", "Right stick"],
@@ -1545,77 +1912,77 @@ const GUIDE_CONTROLS: [[&str; 3]; 10] = [
     ["Talk", "F", "Y"],
     ["Shortcuts", "Hold Left Shift", "LB"],
     ["Skateboard", "J", ""],
-    ["Leave the test", "Esc", ""],
+    ["Pause", "Esc", "Start"],
+    ["Settings", "Hold Shift as the game starts", ""],
 ];
 
 fn guide(p: &mut Paint, f: &mut Ui2dFrame) {
-    let mut y = 152.;
-    for (i, step) in GUIDE_STEPS.iter().enumerate() {
-        p.text(
-            f,
-            Face::Body,
-            18.,
-            [MARGIN, y],
-            0.,
-            &format!("{}.", i + 1),
-            [rgba(TEXT, 1.); 2],
-            0.,
-        );
-        for line in wrap(p, Face::Body, 18., step, 470.) {
-            p.text(
-                f,
-                Face::Body,
-                18.,
-                [MARGIN + 28., y],
-                0.,
-                &line,
-                [rgba(MUTED, 1.); 2],
-                0.,
-            );
-            y += 26.;
-        }
-        y += 16.;
-    }
-    let columns = [680., 870., 1080.];
-    for (x, head) in columns.iter().zip(["Controls", "Keyboard", "Controller"]) {
+    let columns = [ROW_X + 30., ROW_X + 250., ROW_X + 580.];
+    for (x, head) in columns.iter().zip(["", "Keyboard", "Controller"]) {
         p.text(
             f,
             Face::Body,
             16.,
-            [*x, 152.],
+            [*x, ROW_TOP],
             0.,
             head,
-            [rgba(FAINT, 1.); 2],
+            [rgba(MUTED, 1.); 2],
             0.,
         );
     }
     for (row, cells) in GUIDE_CONTROLS.iter().enumerate() {
-        let y = 184. + row as f32 * 32.;
-        for ((x, cell), ink) in columns.iter().zip(cells).zip([TEXT, MUTED, MUTED]) {
+        let y = ROW_TOP + 32. + row as f32 * 32.;
+        for ((x, cell), color) in columns.iter().zip(cells).zip([TEXT, INK, INK]) {
             p.text(
                 f,
                 Face::Body,
-                17.,
+                18.,
                 [*x, y],
                 0.,
                 cell,
-                [rgba(ink, 1.); 2],
+                [rgba(color, 1.); 2],
                 0.,
             );
         }
     }
 }
 
-pub fn check_screen(job: &Job, p: &mut Paint, f: &mut Ui2dFrame) {
-    let path = p.fit(Face::Body, 18., &plain(&job.folder), paint::W - 2. * MARGIN);
+/// A progress bar under `line`, at `y`.
+fn progress(p: &mut Paint, f: &mut Ui2dFrame, y: f32, t: f32, line: &str) {
+    let bar = [ROW_X, y, paint::W - 2. * ROW_X, 6.];
+    p.rect(f, bar, [rgba(0x1a1a1a, 0.9); 4], false);
+    p.rect(
+        f,
+        [bar[0], bar[1], bar[2] * t.clamp(0., 1.), bar[3]],
+        [rgba(GOLD, 1.); 4],
+        false,
+    );
     p.text(
         f,
         Face::Body,
         18.,
-        [MARGIN, 152.],
+        [ROW_X, y + 18.],
+        0.,
+        line,
+        [rgba(INK, 1.); 2],
+        0.,
+    );
+}
+
+fn gb(b: u64) -> f64 {
+    b as f64 / (1u64 << 30) as f64
+}
+
+pub fn check_screen(job: &Job, p: &mut Paint, f: &mut Ui2dFrame) {
+    let path = p.fit(Face::Body, 18., &plain(&job.folder), paint::W - 2. * ROW_X);
+    p.text(
+        f,
+        Face::Body,
+        18.,
+        [ROW_X, ROW_TOP],
         0.,
         &path,
-        [rgba(MUTED, 1.); 2],
+        [rgba(INK, 1.); 2],
         0.,
     );
     if !job.scanning.load(Ordering::Relaxed) {
@@ -1625,32 +1992,41 @@ pub fn check_screen(job: &Job, p: &mut Paint, f: &mut Ui2dFrame) {
         job.progress.load(Ordering::Relaxed),
         job.total.load(Ordering::Relaxed).max(1),
     );
-    let t = (done as f32 / total as f32).clamp(0., 1.);
-    let bar = [MARGIN, 210., paint::W - 2. * MARGIN, 6.];
-    p.rect(f, bar, [rgba(0x1a2234, 1.); 4], false);
-    p.rect(
-        f,
-        [bar[0], bar[1], bar[2] * t, bar[3]],
-        [rgba(ACCENT, 1.); 4],
-        false,
-    );
-    let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+    let t = done as f32 / total as f32;
     let line = format!(
         "Reading the game files once: {:.0}%  ({:.1} of {:.1} GB)",
         t * 100.,
         gb(done),
         gb(total)
     );
+    progress(p, f, ROW_TOP + 50., t, &line);
+}
+
+fn preload_screen(job: &crate::preload::Preload, p: &mut Paint, f: &mut Ui2dFrame) {
     p.text(
         f,
         Face::Body,
-        17.,
-        [MARGIN, 232.],
+        19.,
+        [ROW_X, ROW_TOP],
         0.,
-        &line,
-        [with_alpha(rgba(MUTED, 1.), 1.); 2],
+        "Reading the game files so they load without a pause.",
+        [rgba(INK, 1.); 2],
         0.,
     );
+    let done = job.done_bytes.load(Ordering::Relaxed);
+    let mut line = format!(
+        "{:.0}%  ({:.1} of {:.1} GB)",
+        job.progress() * 100.,
+        gb(done),
+        gb(job.total_bytes)
+    );
+    if job.skipped_bytes > 0 {
+        line.push_str(&format!(
+            "   {:.1} GB left out to fit this PC's memory",
+            gb(job.skipped_bytes)
+        ));
+    }
+    progress(p, f, ROW_TOP + 44., job.progress(), &line);
 }
 
 /// Opens the launcher window. Returns when it closes.
@@ -1741,6 +2117,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         // of the launcher drawn.
         shown: debug || !(quiet_settings),
         debug,
+        quick: false,
+        to_settings: false,
+        picker: None,
+        menu: collection_menu::CollectionMenu::default(),
     };
     Ok(crate::host::Part::new(
         format!("Kingdom Hearts II Re:Written {}", env!("CARGO_PKG_VERSION")),

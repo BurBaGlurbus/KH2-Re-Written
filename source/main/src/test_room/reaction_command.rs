@@ -556,6 +556,9 @@ pub fn tick(
     state.offer = offer;
     // Triangle (logical bit 10), and the tours' presses on their own offers.
     let shown = state.shown();
+    enemy_battle_tour::set_offer_shown(shown.is_some_and(|c| {
+        c.target.owner < SORA && !matches!(c.source, rc::Source::Hold | rc::Source::Auto(_))
+    }));
     let triangle = std::mem::take(&mut game.rc_queued) || tour_press(&game, shown, tick);
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
     let sora = sora_actor(&game);
@@ -601,7 +604,7 @@ pub fn tick(
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, tick);
+            carry_out(&mut game, actors, c, row, tick);
         }
         Some(rc::Press::Refused) => game.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
@@ -932,20 +935,22 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         }
         // The area tour takes a battle actor's offer as it does its shapes'.
         rc::Source::Offered
-            if c.target.owner < SORA && game.enemy_battle_tour && area_enemies::enabled() =>
+            if c.target.owner < SORA
+                && game.enemy_battle_tour
+                && enemy_battle_tour::presses_reactions() =>
         {
-            tick.is_multiple_of(10)
+            enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Offered => game.autoplay.is_some(),
         rc::Source::Shape if c.target.owner == TALK => {
             game.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
         }
         // The area tour takes every reaction command an enemy offers.
-        rc::Source::Shape if game.enemy_battle_tour && area_enemies::enabled() => {
-            tick.is_multiple_of(10)
+        rc::Source::Shape if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+            enemy_battle_tour::reaction_press(tick)
         }
-        rc::Source::Partner if game.enemy_battle_tour && area_enemies::enabled() => {
-            tick.is_multiple_of(10)
+        rc::Source::Partner if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+            enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Shape => {
             game.sephiroth_tour
@@ -962,7 +967,13 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
 /// The request's execution (FUN_1403d6fc0's default branch for a reaction
 /// row). Talk and the record-1 follow-ups are carried out by their modules
 /// from [`State::press`].
-fn carry_out(game: &mut Game, actors: &mut [GalleryActor], c: rc::Candidate, tick: u64) {
+fn carry_out(
+    game: &mut Game,
+    actors: &mut [GalleryActor],
+    c: rc::Candidate,
+    row: Option<rc::Row>,
+    tick: u64,
+) {
     match c.source {
         rc::Source::Shape | rc::Source::Partner | rc::Source::Offered if c.target.owner < SORA => {
             // Sora's update (FUN_1403a89a0) runs the request the same tick
@@ -975,6 +986,21 @@ fn carry_out(game: &mut Game, actors: &mut [GalleryActor], c: rc::Candidate, tic
                 .find(|a| a.id as u32 == c.target.owner)
                 .and_then(|a| a.battle.as_mut())
             {
+                // FUN_1403a8b10's default branch, Sora's side first: his
+                // combo counters, the record's +0x25 on his physics mode
+                // and his knock-slide.
+                game.sora
+                    .player
+                    .reaction_executed(row.map_or(0, |r| r.action));
+                // FUN_1403d6fc0 → FUN_1403aa180 for the leader (+0x6c8 bit
+                // 7, set by his constructor FUN_1403a7a40): the record's
+                // +0x1d camera 1 watches the command's target (FUN_140176310,
+                // camera mode 3) until Sora can act again. [U] Camera 3
+                // watches the +0xdc8 record's target (Dragoon's and
+                // B_EX130's Jump), which the room does not keep.
+                if row.is_some_and(|r| r.camera == 1) {
+                    game.camera_watch = Some(super::boss::Watch::Actor(c.target.owner as u64));
+                }
                 // FUN_1403b5fa0: trigger 11 on the target's script.
                 battle
                     .brain

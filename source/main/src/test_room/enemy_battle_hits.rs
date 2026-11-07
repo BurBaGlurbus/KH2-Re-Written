@@ -1,7 +1,7 @@
 //! Contact bridge for admitted gallery brains and the existing player battle
 //! context. The legacy battle step advances the shared player hit record first.
 use super::{
-    EffectRequest, Fighter, Game, PLAYER_OBJECT, PLAYER_VICTIM, abilities,
+    EffectRequest, Fighter, Game, HitContainer, PLAYER_OBJECT, PLAYER_VICTIM, abilities,
     enemy_combat::WorldShape, enemy_gallery::GalleryActor, ensure_attack_rows, magic_room,
     params_of, party_room,
 };
@@ -65,6 +65,8 @@ struct Volume {
     origin: Option<Vec3>,
     swept: bool,
     pax: Option<std::sync::Arc<data::object_effect::Pax>>,
+    /// The running limit's container (party_room::OutVolume::container).
+    container: Option<std::sync::Arc<data::object_effect::Pax>>,
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
@@ -188,6 +190,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 origin: None,
                 swept: false,
                 pax: None,
+                container: None,
             });
         }
     }
@@ -222,6 +225,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 origin: None,
                 swept: false,
                 pax: None,
+                container: None,
             });
         }
     }
@@ -248,6 +252,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 origin: None,
                 swept: false,
                 pax: None,
+                container: None,
             });
         }
     }
@@ -272,6 +277,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             origin: Some(pv.origin),
             swept: pv.spell,
             pax: pv.pax.clone(),
+            container: pv.container.clone(),
         });
     }
     gallery_targets.clear();
@@ -485,8 +491,14 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 at - v.origin.unwrap_or(sora_at)
             }) * Vec3::new(1., 0., 1.))
             .normalize_or(sora_facing);
-            if counted
-                && let Some(damage) = battle.brain.hit(
+            // FUN_1403d1730 reads the victim before the hit lands: its
+            // "cannot be damaged" test and the record pick the spark's
+            // context; FUN_1403ce740 its resists.
+            let gate = battle.brain.hit_gate();
+            let context = gate.context(counted);
+            let zero = gate.zero(rows[row].element);
+            let damage = if counted {
+                battle.brain.hit(
                     direction.to_array(),
                     target.high,
                     &attack,
@@ -502,7 +514,34 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         by_party: v.member.is_some(),
                     },
                 )
-            {
+            } else {
+                None
+            };
+            if !gate.ignores {
+                hit_feedback(
+                    &v,
+                    &rows[row],
+                    HitPlace {
+                        centre,
+                        target_centre: target.centre,
+                        radius: target.radius,
+                        height: target.height,
+                        direction,
+                    },
+                    HitFlags {
+                        context,
+                        zero,
+                        damage_effect: !gate.no_damage_effect,
+                    },
+                    (battle.assets.object_id, actor.id),
+                    (aid, tick),
+                    magic,
+                    sound_queue,
+                    effect_queue,
+                    fx_calls,
+                );
+            }
+            if let Some(damage) = damage {
                 // The struck shape's pool and its HP after the hit.
                 let after = match target.parts {
                     0 => Some(battle.brain.hp()),
@@ -541,59 +580,6 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         d.pending_exp += 1;
                     }
                 }
-                if rows[row].hit_sound >= 0 {
-                    sound_queue.push((rows[row].hit_sound as u32, "hit"));
-                }
-                effect_queue.push(EffectRequest::VictimSound {
-                    object: battle.assets.object_id,
-                    reaction: rows[row].reaction,
-                    key: actor.id,
-                });
-                if rows[row].hit_effect != 0 {
-                    let delta = centre - target.centre;
-                    let y = delta.y.clamp(-target.height, target.height);
-                    let across = Vec3::new(delta.x, 0., delta.z).normalize_or_zero()
-                        * target.radius
-                        * (1. - (y / target.height).powi(2)).max(0.).sqrt();
-                    let contact = target.centre + across + Vec3::Y * y;
-                    // A spell's spark comes from the spell's own PAX.
-                    let spell_spark = v.magic.and_then(|key| {
-                        magic.as_mut().and_then(|m| {
-                            magic_room::spark(
-                                m,
-                                key,
-                                rows[row].hit_effect,
-                                contact.to_array(),
-                                direction.to_array(),
-                            )
-                        })
-                    });
-                    // A member's spell starts the element of its own PAX.
-                    let spell_spark = spell_spark.or_else(|| {
-                        v.pax.as_ref().and_then(|p| {
-                            party_room::spell_spark(
-                                p,
-                                rows[row].hit_effect,
-                                contact.to_array(),
-                                direction.to_array(),
-                                1 << 62 | tick << 8 | (aid as u64),
-                            )
-                        })
-                    });
-                    match spell_spark {
-                        Some(calls) => fx_calls.extend(calls),
-                        None => effect_queue.push(EffectRequest::Hit {
-                            effect: rows[row].hit_effect,
-                            random: rows[row].hit_effect_random,
-                            contact,
-                            direction,
-                            own: v.member.is_none() && v.magic.is_none() && (v.key >> 5) & 3 == 2,
-                            second: v.member.is_none()
-                                && v.magic.is_none()
-                                && (v.key >> 5) & 3 == 1,
-                        }),
-                    }
-                }
                 if let Some(key) = v.magic
                     && let Some(m) = magic.as_mut()
                 {
@@ -630,12 +616,12 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             for t in brain.made_targets() {
                 let found = volumes.iter().filter(|v| !v.guard).find_map(|v| {
                     let &(aid, group) = rt.instance_ids.get(&v.key)?;
-                    let (c, ..) = v.centres.iter().find(|(c, r, ..)| {
-                        t.spheres.iter().any(|(s, sr)| c.distance(*s) <= r + sr)
-                    })?;
-                    Some((v, aid, group, *c))
+                    v.centres.iter().find_map(|(c, r, ..)| {
+                        let &(s, sr) = t.spheres.iter().find(|(s, sr)| c.distance(*s) <= r + sr)?;
+                        Some((v, aid, group, *c, (s, sr)))
+                    })
                 });
-                let Some((v, aid, group, contact)) = found else {
+                let Some((v, aid, group, contact, sphere)) = found else {
                     continue;
                 };
                 let Some(rows) = rt.steps.get(&(v.atkp, v.sub)) else {
@@ -652,12 +638,43 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         let index = battle_tables::step_index(rows, count);
                         (index, rows[index].interval)
                     });
+                let direction =
+                    ((t.spheres[0].0 - contact) * Vec3::new(1., 0., 1.)).normalize_or(sora_facing);
+                // The same spark and sound as on the actor (FUN_1403cff40
+                // walks every battle object), on the struck HIT sphere.
+                // [U] The made object's entry is not tracked, so its own
+                // victim sound and damage effect are not started.
+                let gate = brain
+                    .made_hit_gate(t.id)
+                    .unwrap_or(super::enemy_battle::HitGate::OPEN);
+                if !gate.ignores {
+                    hit_feedback(
+                        v,
+                        &rows[row],
+                        HitPlace {
+                            centre: contact,
+                            target_centre: sphere.0,
+                            radius: sphere.1,
+                            height: sphere.1,
+                            direction,
+                        },
+                        HitFlags {
+                            context: gate.context(counted),
+                            zero: gate.zero(rows[row].element),
+                            damage_effect: false,
+                        },
+                        (UNTRACKED_OBJECT, 0),
+                        (aid, tick),
+                        magic,
+                        sound_queue,
+                        effect_queue,
+                        fx_calls,
+                    );
+                }
                 if !counted {
                     continue;
                 }
                 let attack = params_of(&rows[row]);
-                let direction =
-                    ((t.spheres[0].0 - contact) * Vec3::new(1., 0., 1.)).normalize_or(sora_facing);
                 brain.hit_made(
                     t.id,
                     &enemy::damage::Hit {
@@ -1006,6 +1023,18 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 || *battle_won
             {
                 vitals.record.hit(aid, group, false, |_| (0, 0));
+                // FUN_1403d1730 still runs the hit: the ATKP sound and the
+                // victim element (FUN_1403d12c0), and the spark with context
+                // 4 (Sora's vt+0xb8 says "cannot be damaged").
+                sora_hit_feedback(
+                    &rows[0],
+                    battle.assets.object_id,
+                    (claw_at, body_at, body_radius),
+                    ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
+                    (4, vitals.target.weakness),
+                    sound_queue,
+                    effect_queue,
+                );
                 event(
                     log,
                     serde_json::json!({"event":"gallery_sora_hit_invulnerable","tick":tick,"actor":actor.id,"atkp":atkp}),
@@ -1073,9 +1102,6 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     player.mp.add(gain);
                 }
             }
-            if counted && rows[row].hit_sound >= 0 {
-                sound_queue.push((rows[row].hit_sound as u32, "sora_hit"));
-            }
             // Sora's own victim sound (FUN_140410d60), from his object's
             // bank.
             if counted {
@@ -1085,23 +1111,17 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     key: PLAYER_VICTIM,
                 });
             }
-            // The attacker's spark on Sora's hit shape (FUN_1403d1b40; a
-            // sphere, so height = radius), from the attacker's own effects.
-            if counted && rows[row].hit_effect != 0 {
-                let v = claw_at - body_at;
-                let y = v.y.clamp(-body_radius, body_radius);
-                let across = Vec3::new(v.x, 0., v.z).normalize_or_zero()
-                    * body_radius
-                    * (1. - (y / body_radius).powi(2)).max(0.).sqrt();
-                effect_queue.push(EffectRequest::EnemyHit {
-                    object: battle.assets.object_id,
-                    effect: rows[row].hit_effect,
-                    random: rows[row].hit_effect_random,
-                    contact: body_at + across + Vec3::Y * y,
-                    direction,
-                    victim: super::HitVictim::Sora,
-                });
-            }
+            // The ATKP sound, the victim element and the attacker's spark
+            // on Sora's hit shape, counted or not (context 4 when not).
+            sora_hit_feedback(
+                &rows[row],
+                battle.assets.object_id,
+                (claw_at, body_at, body_radius),
+                direction,
+                (if counted { 1 } else { 4 }, vitals.target.weakness),
+                sound_queue,
+                effect_queue,
+            );
             if vitals.hp == 0 && player.die(clips).is_some() {
                 *action_started = tick;
             }
@@ -1114,6 +1134,198 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 battle.brain.attack_reached_player(script_slot, atkp);
             }
         }
+    }
+}
+
+/// FUN_1403d12c0's sound and FUN_1403d1b40's spark for an enemy attack on
+/// Sora's hit shape (a sphere, so height = radius), from the attacker's own
+/// container (`object`). `(context, weakness)`: FUN_1403d1730's context and
+/// Sora's resists; a zero resist (FUN_1403ce740) plays no sound and starts
+/// 00effect element 0x12.
+fn sora_hit_feedback(
+    row: &battle_tables::Attack,
+    object: u32,
+    (claw_at, body_at, body_radius): (Vec3, Vec3, f32),
+    direction: Vec3,
+    (context, weakness): (u64, [i32; 7]),
+    sound_queue: &mut Vec<(u32, &'static str)>,
+    effect_queue: &mut Vec<EffectRequest>,
+) {
+    let gate = super::enemy_battle::HitGate {
+        weakness,
+        ..super::enemy_battle::HitGate::OPEN
+    };
+    let zero = gate.zero(row.element);
+    if !zero && row.hit_sound >= 0 {
+        sound_queue.push((row.hit_sound as u32, "sora_hit"));
+    }
+    if row.hit_effect == 0 {
+        return;
+    }
+    let contact = HitPlace {
+        centre: claw_at,
+        target_centre: body_at,
+        radius: body_radius,
+        height: body_radius,
+        direction,
+    }
+    .contact();
+    effect_queue.push(if zero {
+        EffectRequest::Hit {
+            effect: row.hit_effect,
+            random: row.hit_effect_random,
+            contact,
+            direction,
+            container: HitContainer::Weapon,
+            context,
+            zero: true,
+        }
+    } else {
+        EffectRequest::EnemyHit {
+            object,
+            effect: row.hit_effect,
+            random: row.hit_effect_random,
+            contact,
+            direction,
+            victim: super::HitVictim::Sora,
+            context,
+        }
+    });
+}
+
+/// An object id no effect container or sound bank is loaded for.
+const UNTRACKED_OBJECT: u32 = u32::MAX;
+
+/// Where a volume met a target shape: the volume sphere's centre, the
+/// shape's centre, radius and half height, and the hit direction.
+struct HitPlace {
+    centre: Vec3,
+    target_centre: Vec3,
+    radius: f32,
+    height: f32,
+    direction: Vec3,
+}
+
+impl HitPlace {
+    /// FUN_1403d1b40's contact point (DAT_14074c0d8): the offset from the
+    /// shape's centre, its height clamped to ±h, carried out horizontally
+    /// to the shape's surface at that height (r·sqrt(1 − (y/h)²)).
+    fn contact(&self) -> Vec3 {
+        let delta = self.centre - self.target_centre;
+        let y = delta.y.clamp(-self.height, self.height);
+        let across = Vec3::new(delta.x, 0., delta.z).normalize_or_zero()
+            * self.radius
+            * (1. - (y / self.height).powi(2)).max(0.).sqrt();
+        self.target_centre + across + Vec3::Y * y
+    }
+}
+
+/// What the victim and the record made of the hit ([`super::enemy_battle::HitGate`]).
+struct HitFlags {
+    /// FUN_1403d1730's category context (1 or 4).
+    context: u64,
+    /// FUN_1403ce740's flag bit 2.
+    zero: bool,
+    /// The victim allows its damage effect (+0x120 bit 9 clear).
+    damage_effect: bool,
+}
+
+/// ATTACK+0x28 for a volume of Sora's side (FUN_1403cf830): the limit's
+/// container for an ATKP row with flags bit 1, else the object that plays
+/// the window's motion (the Keyblade, the second Keyblade or Sora).
+fn container_of(v: &Volume, row: &battle_tables::Attack) -> HitContainer {
+    if row.flags & 2 != 0
+        && let Some(p) = &v.container
+    {
+        return HitContainer::Pax(p.clone());
+    }
+    match (v.member.is_none() && v.magic.is_none(), (v.key >> 5) & 3) {
+        (true, 2) => HitContainer::Own,
+        (true, 1) => HitContainer::Second,
+        _ => HitContainer::Weapon,
+    }
+}
+
+/// The feedback of a volume of Sora's side meeting a battle enemy's shape,
+/// counted or not: the ATKP hit sound (FUN_1403d12c0), the victim's own
+/// sound (FUN_140410d60), the hit spark and the victim's damage effect
+/// (FUN_1403d1b40). A zero-damage hit plays neither sound and starts
+/// 00effect element 0x12 in place of the spark.
+#[allow(clippy::too_many_arguments)]
+fn hit_feedback(
+    v: &Volume,
+    row: &battle_tables::Attack,
+    place: HitPlace,
+    flags: HitFlags,
+    (object, victim_key): (u32, u64),
+    (aid, tick): (u8, u64),
+    magic: &mut Option<magic_room::MagicRt>,
+    sound_queue: &mut Vec<(u32, &'static str)>,
+    effect_queue: &mut Vec<EffectRequest>,
+    fx_calls: &mut Vec<super::spell_fx::Call>,
+) {
+    if !flags.zero {
+        if row.hit_sound >= 0 {
+            sound_queue.push((row.hit_sound as u32, "hit"));
+        }
+        effect_queue.push(EffectRequest::VictimSound {
+            object,
+            reaction: row.reaction,
+            key: victim_key,
+        });
+    }
+    let contact = place.contact();
+    if row.hit_effect != 0 {
+        // A spell's spark comes from the spell's own PAX, a member's
+        // spell's from the member's.
+        let spell = if flags.zero {
+            None
+        } else {
+            v.magic
+                .and_then(|key| {
+                    magic.as_mut().and_then(|m| {
+                        magic_room::spark(
+                            m,
+                            key,
+                            row.hit_effect,
+                            contact.to_array(),
+                            place.direction.to_array(),
+                            flags.context,
+                        )
+                    })
+                })
+                .or_else(|| {
+                    v.pax.as_ref().and_then(|p| {
+                        party_room::spell_spark(
+                            p,
+                            row.hit_effect,
+                            contact.to_array(),
+                            place.direction.to_array(),
+                            1 << 62 | tick << 8 | u64::from(aid),
+                            flags.context,
+                        )
+                    })
+                })
+        };
+        match spell {
+            Some(calls) => fx_calls.extend(calls),
+            None => effect_queue.push(EffectRequest::Hit {
+                effect: row.hit_effect,
+                random: row.hit_effect_random,
+                contact,
+                direction: place.direction,
+                container: container_of(v, row),
+                context: flags.context,
+                zero: flags.zero,
+            }),
+        }
+    }
+    if !flags.zero && flags.damage_effect && row.damage_effect != 0 {
+        effect_queue.push(EffectRequest::Damage {
+            object,
+            effect: row.damage_effect,
+            at: contact,
+        });
     }
 }
 
@@ -1240,6 +1452,26 @@ fn clashes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_contact_sits_on_the_struck_shape_at_the_volume_height() {
+        let place = |centre: Vec3| HitPlace {
+            centre,
+            target_centre: Vec3::new(0., 50., 0.),
+            radius: 20.,
+            height: 40.,
+            direction: Vec3::Z,
+        };
+        // Level with the centre: straight out to the radius.
+        let c = place(Vec3::new(0., 50., 30.)).contact();
+        assert!((c - Vec3::new(0., 50., 20.)).length() < 1e-4);
+        // Above the shape: clamped to its top, where the surface closes in.
+        let c = place(Vec3::new(30., 120., 0.)).contact();
+        assert!((c - Vec3::new(0., 90., 0.)).length() < 1e-4);
+        // Halfway up: r·sqrt(1 − ¼).
+        let c = place(Vec3::new(30., 70., 0.)).contact();
+        assert!((c.x - 20. * 0.75f32.sqrt()).abs() < 1e-4 && (c.y - 70.).abs() < 1e-4);
+    }
+
     #[test]
     fn ellipse_body_uses_its_vertical_extent_and_strict_boundary() {
         let target = WorldShape {

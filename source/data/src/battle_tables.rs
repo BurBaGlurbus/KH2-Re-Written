@@ -40,6 +40,9 @@ pub struct Attack {
     /// (executable: FUN_1403d1b40).
     pub hit_effect: u8,
     pub hit_effect_random: u8,
+    /// DamageEffect (+0x24, 0 = none): the victim's own element of this
+    /// number with category bit 0x200 (FUN_1403d1b40).
+    pub damage_effect: u8,
     /// Clash fields (executable: FUN_1403d2140, FUN_1403d61d0,
     /// FUN_140411060, FUN_1403d1f40): RefactSelf +0x13, RefactOther +0x14,
     /// ReflectMotion +0x15, ReflectHitBack +0x16 (i8), ReflectRange +0x22
@@ -86,6 +89,7 @@ fn parse_row(rec: &[u8]) -> io::Result<Attack> {
         hit_sound: u32_at(rec, 0x1c)? as i32,
         hit_effect: rec[0xb],
         hit_effect_random: rec[0x2d],
+        damage_effect: rec[0x24],
         refact_self: rec[0x13],
         refact_other: rec[0x14],
         reflect_motion: rec[0x15],
