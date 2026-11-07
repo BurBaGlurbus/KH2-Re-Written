@@ -62,7 +62,12 @@ impl Plugin for SkateHudPlugin {
         app.add_plugins(Material2dPlugin::<HudMaterial>::default())
             .init_resource::<HudAssets>()
             .add_systems(Startup, camera)
-            .add_systems(Update, render);
+            // Only the room has a board to ride (the window's other parts
+            // run without it).
+            .add_systems(
+                Update,
+                render.run_if(resource_exists::<crate::skate::Skate>),
+            );
     }
 }
 

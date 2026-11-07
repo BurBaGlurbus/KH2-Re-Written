@@ -20,8 +20,11 @@ of every research probe. The helper prints the launcher path;
 add `-Timings` to write a Cargo report under `target/cargo-timings/`.
 Cargo cannot give a binary a name with a space, so the helper renames Cargo's
 `KH2RW.exe` to `KH2RW Launcher.exe`. The game and the model/image viewers run
-inside it: the launcher restarts itself with a program name (`title`, `room`,
-`model_inspector`, `image_inspector`, ...). The helper then removes every other
+inside it. The game's parts (launcher, title, world map, field, event) share one
+process and window: a hand-over loads the next part behind the loading screen
+(`source/main/src/host.rs`). The developer test list and the viewers still start
+the executable again with a program name (`title`, `room`, `model_inspector`,
+`image_inspector`, ...). The helper then removes every other
 `.exe` (with its `.pdb`/`.d`) that earlier Cargo builds left in
 `target/release/` or `target/debug/`, so only `KH2RW Launcher.exe` remains;
 `cargo build` or `cargo run` writes a probe again from its cache when asked.

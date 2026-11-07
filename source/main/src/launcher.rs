@@ -16,7 +16,7 @@ mod test_configs;
 use bevy::app::AppExit;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::window::{FileDragAndDrop, PrimaryWindow, WindowResolution};
+use bevy::window::{FileDragAndDrop, PrimaryWindow};
 use bevy::winit::{UpdateMode, WinitSettings};
 use install::{BOSS_FIGHTS, BOSSES, Bound, CheckError, Settings, TESTS};
 use paint::{Face, Paint, Rgba, rgba, with_alpha};
@@ -27,7 +27,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use visual::overlay::{Ui2dFrame, Ui2dPlugin};
+use visual::overlay::Ui2dFrame;
 
 pub use install::{
     data_dir, field_args, field_start, landing_room_config, play_args, save_start, saved_start,
@@ -164,6 +164,8 @@ struct Launcher {
     mouse: Option<Vec2>,
     paint: Option<Paint>,
     auto_run: Option<String>,
+    /// Anything of the launcher drawn yet (the game starts on black).
+    shown: bool,
     auto_started: bool,
     /// The developer launcher (`kh2fm --tests`): the test list after the
     /// folder check. Otherwise the game starts on the title (the sandbox).
@@ -456,6 +458,15 @@ fn start_test(index: usize, dir: &Path, b: &Bound) -> Result<Running, String> {
 
 /// The room started on the file the title's Load chose.
 fn start_loaded(dir: &Path, b: &Bound) -> Result<Running, String> {
+    let (args, at_map) = loaded_args(dir, b)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = if at_map { "World map" } else { "Test room" };
+    spawn(name.into(), exe, args)
+}
+
+/// The arguments of the part a loaded file starts, and whether that is the
+/// world map.
+fn loaded_args(dir: &Path, b: &Bound) -> Result<(Vec<String>, bool), String> {
     let at_map = crate::save_files::handoff_world() == Some(::area::world_state::WORLD_MAP);
     let args = if at_map {
         // A file saved on the world map starts there, with what it holds.
@@ -471,9 +482,7 @@ fn start_loaded(dir: &Path, b: &Bound) -> Result<Running, String> {
     } else {
         install::test_args(dir, "load", b)?
     };
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let name = if at_map { "World map" } else { "Test room" };
-    spawn(name.into(), exe, args)
+    Ok((args, at_map))
 }
 
 fn start_boss(index: usize, dir: &Path, b: &Bound) -> Result<Running, String> {
@@ -495,6 +504,10 @@ fn start_viewer(v: &install::Viewer, b: &Bound) -> Result<Running, String> {
 }
 
 pub fn spawn(name: String, exe: PathBuf, args: Vec<String>) -> Result<Running, String> {
+    crate::load_timer::trace(&format!(
+        "spawn {}",
+        args.first().map_or("", String::as_str)
+    ));
     let extra = args
         .first()
         .map(|p| crate::save_files::chain_args(p))
@@ -877,20 +890,54 @@ fn checked(l: &mut Launcher, result: Result<Bound, String>, folder: &Path) {
     }
 }
 
-/// The game: the title, whose Continue goes on to the world map.
+/// The game: the title, whose Continue goes on to the world map. It loads
+/// in this window (`crate::host`); the hand-overs after it follow
+/// `game_flow`.
 fn start_game(l: &mut Launcher, b: Bound) {
     let started = install::test_args(&l.dir, "title", &b).and_then(|args| {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        spawn(GAME_NAME.into(), exe, args)
+        crate::host::Request::from_strings(args).ok_or_else(|| "no title arguments".to_owned())
     });
     match started {
-        Ok(running) => l.go(Screen::Loading(running, b)),
+        Ok(title) => {
+            game_flow(&l.dir, &b);
+            crate::host::switch(title);
+        }
         Err(why) => l.go(Screen::Problem {
             title: "The game could not start".into(),
             lines: vec![why],
             retry: Some(b),
         }),
     }
+}
+
+/// What the game's hand-overs start, as the launcher chose for a child
+/// program before: the title's Continue opens the world map, its Load the
+/// file's part, the attract demo and the save point's Title Screen the
+/// title again. A part that cannot load brings the launcher back with the
+/// reason.
+fn game_flow(dir: &Path, b: &Bound) {
+    let (dir, b) = (dir.to_path_buf(), b.clone());
+    crate::host::set_flow(move |action| {
+        if let Some(why) = action.strip_prefix(crate::host::FAILED) {
+            return Some(crate::host::Request::new(
+                "launcher",
+                vec!["--problem".into(), why.into()],
+            ));
+        }
+        let args = match action {
+            "Continue" => install::test_args(&dir, "wm", &b),
+            "Demo" | "Title" => install::test_args(&dir, "title", &b),
+            "Load" => loaded_args(&dir, &b).map(|(args, _)| args),
+            _ => return None,
+        };
+        match args {
+            Ok(args) => crate::host::Request::from_strings(args),
+            Err(why) => Some(crate::host::Request::new(
+                "launcher",
+                vec!["--problem".into(), why.into()],
+            )),
+        }
+    });
 }
 
 /// The world map with every world open (the title's Continue).
@@ -962,13 +1009,17 @@ fn update(
     }
     // The game opens with no launcher window: it shows only for a choice to
     // make, a problem, or a folder scan long enough to need its progress.
-    if !l.debug && !window.visible {
+    // The window is the game's own and stays open (black: the loading
+    // screen), so it keeps drawing frames; the launcher draws nothing on it
+    // until then.
+    if !l.debug && !l.shown {
         let quiet = match &l.screen {
             Screen::Boot | Screen::Loading(..) => true,
             Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
             _ => false,
         };
         if !quiet {
+            l.shown = true;
             window.visible = true;
             window.focused = true;
         }
@@ -1114,6 +1165,7 @@ fn update(
             });
         }
         if !matches!(l.screen, Screen::Loading(..)) {
+            l.shown = true;
             window.visible = true;
             window.focused = true;
             winit.unfocused_mode =
@@ -1208,6 +1260,9 @@ fn draw(
     time: Res<Time>,
 ) {
     let l = &mut *l;
+    if !l.shown {
+        return;
+    }
     if l.paint.is_none() {
         match Paint::new(&mut images, &mut frame) {
             Ok(p) => l.paint = Some(p),
@@ -1620,66 +1675,93 @@ pub fn main() -> std::process::ExitCode {
     )
 }
 
-/// The launcher; `debug` keeps the test list (`kh2fm --tests`).
+/// The launcher; `debug` keeps the test list (`kh2fm --tests`). It is the
+/// first part of the game's one window (`crate::host`).
 pub fn main_with(debug: bool) -> std::process::ExitCode {
+    let args = if debug {
+        vec!["--tests".into()]
+    } else {
+        Vec::new()
+    };
+    crate::host::exit_code(crate::host::run(
+        crate::host::Request::new("launcher", args),
+        crate::host::Boot {
+            visible: true,
+            // The whole-flow chain test stays behind the owner's windows.
+            unattended: crate::save_files::chain_test(),
+            prepare: crate::host::prepare,
+        },
+    ))
+}
+
+/// The launcher as a part: `--tests` for the test list, `--problem <why>`
+/// when the game came back because a part could not load.
+pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let debug = args.iter().any(|a| a == "--tests");
+    let problem = args
+        .iter()
+        .position(|a| a == "--problem")
+        .and_then(|i| args.get(i + 1))
+        .map(|why| why.to_string_lossy().into_owned());
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
+    let quiet_settings = settings.guide_seen && settings.game_folder.is_some() && problem.is_none();
     if !debug {
         crate::sandbox::enable();
     }
-    // A remembered folder past the guide starts the game without a window.
-    let quiet = !debug && settings.guide_seen && settings.game_folder.is_some();
-    App::new()
-        .insert_resource(Launcher {
-            dir,
-            settings,
-            supported: None,
-            detected: Vec::new(),
-            viewers: Vec::new(),
-            screen: Screen::Boot,
-            items: Vec::new(),
-            cursor: 0,
-            scroll: 0,
-            glow: Vec::new(),
-            entered: 0.,
-            now: 0.,
-            fade: 1.,
-            hover_drop: false,
-            repeat: None,
-            mouse: None,
-            paint: None,
-            auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),
-            auto_started: false,
-            debug,
-        })
-        .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(WinitSettings::game())
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: format!(
-                            "Kingdom Hearts II Re:Written {}",
-                            env!("CARGO_PKG_VERSION")
-                        ),
-                        resolution: WindowResolution::new(1280, 720),
-                        visible: !quiet,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(visual::low_cost::task_pools()),
-        )
-        .insert_resource(visual::frame_limit::FrameLimit::new(
-            visual::frame_limit::ORIGINAL_FPS,
-        ))
-        .add_plugins(visual::frame_limit::FrameLimitPlugin)
-        .add_plugins(visual::low_cost::LowCostPlugin)
-        .add_plugins(Ui2dPlugin {
-            order: 0,
-            overlay: false,
-        })
-        .add_systems(Update, ((update, draw).chain(), screenshot))
-        .run();
-    std::process::ExitCode::SUCCESS
+    let screen = match problem {
+        Some(why) => Screen::Problem {
+            title: "The game could not go on".into(),
+            lines: vec![why],
+            retry: None,
+        },
+        None => Screen::Boot,
+    };
+    let launcher = Launcher {
+        dir,
+        settings,
+        supported: None,
+        detected: Vec::new(),
+        viewers: Vec::new(),
+        screen,
+        items: Vec::new(),
+        cursor: 0,
+        scroll: 0,
+        glow: Vec::new(),
+        entered: 0.,
+        now: 0.,
+        fade: 1.,
+        hover_drop: false,
+        repeat: None,
+        mouse: None,
+        paint: None,
+        auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),
+        auto_started: false,
+        // A remembered folder past the guide starts the game with nothing
+        // of the launcher drawn.
+        shown: debug || !(quiet_settings),
+        debug,
+    };
+    Ok(crate::host::Part::new(
+        format!("Kingdom Hearts II Re:Written {}", env!("CARGO_PKG_VERSION")),
+        move |app| {
+            app.insert_resource(launcher)
+                .insert_resource(ClearColor(Color::BLACK))
+                .insert_resource(WinitSettings::game())
+                .insert_resource(visual::frame_limit::FrameLimit::new(
+                    visual::frame_limit::ORIGINAL_FPS,
+                ))
+                .add_systems(Update, ((update, draw).chain(), screenshot, close));
+        },
+    ))
+}
+
+/// The window's close button ends the launcher.
+fn close(
+    mut closed: MessageReader<bevy::window::WindowCloseRequested>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if closed.read().count() > 0 {
+        exit.write(AppExit::Success);
+    }
 }

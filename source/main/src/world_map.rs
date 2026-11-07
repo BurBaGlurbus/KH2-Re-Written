@@ -52,9 +52,9 @@ use data::{
 };
 use player::actor_physics::{self, ObjParams, Sampler};
 use std::{collections::HashMap, fs::OpenOptions, path::PathBuf, sync::Arc};
-use visual::area_fog::{AddFogged, FogMaterial, FogPlugin};
+use visual::area_fog::{AddFogged, FogMaterial};
 use visual::field_command_menu::{self, CommandMenu, Font, Item, Reaction};
-use visual::overlay::{Ui2dFrame, Ui2dPlugin};
+use visual::overlay::Ui2dFrame;
 use visual::world_map_menu::{self, Info, Menu, RouteInfo, TotalInfo};
 use visual::{controller, input, lock_on};
 use world_map::{
@@ -3368,12 +3368,11 @@ fn parse_story(spec: &str) -> Result<(u32, u32)> {
     Ok((num(a)?, num(b)?))
 }
 
-fn run(args: Vec<PathBuf>) -> Result<AppExit> {
+/// Decodes the world map for the host (`crate::host`).
+pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     if args.len() < 2 {
         return Err("usage: kh2fm wm <Steam-root> <manifest> [--from <world code>] [--story <first>:<last>]... [--touch <world point>,...] [--seen <world-event bit>,...] [--slot <n>:<state>]... [--at <x>,<z>] [--event <id>]... [--field <test-room config>] [--play-time <h>:<m>] [--world-time <world>:<h>:<m>]... [--all-worlds] [--load-only] [--autoplay <new-capture-dir> [--decide]]".into());
     }
-    // The GPU device starts while the data decodes (used by the app below).
-    let early_renderer = crate::early_renderer::EarlyRenderer::start();
     let mut from = "tt".to_owned();
     let mut story = Vec::new();
     let mut load_only = false;
@@ -3512,6 +3511,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
             return Err("autoplay capture directory must exist and be empty".into());
         }
     }
+    let mut timer = crate::load_timer::LoadTimer::new();
     eprintln!("Validating the selected KH2FM source, then loading the world map...");
     source.verify_session()?;
     let from_world = ::area::progress::world_index(&from).ok_or("unknown world code")?;
@@ -3653,6 +3653,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
     // The cursor's movement block (FUN_14040a440 defaults, then the PRTY
     // record its objentry +0x4e names, FUN_14040a480).
     let system = library.read("03system.bin")?;
+    timer.mark("wm: source and models");
     let system_bar = bar::read_bar(&system)?;
     let entry = |bytes: &[u8], table: &bar::BarInventory, name: &[u8; 4]| -> Result<Vec<u8>> {
         let e = table
@@ -3719,6 +3720,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         dash_speed = f32::from_bits(record.words[9]);
     }
     let body = map_body(&actors[cursor].shapes).unwrap_or(area::SORA_BODY);
+    timer.mark("wm: system tables and area");
     let collision = Some(loaded.take_collision());
     let start = actors[cursor].position;
     let initial = Pose {
@@ -3873,6 +3875,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
             "index":i,"model":p.model,"group":p.group,"at":p.translation.to_array().map(|v| v.round()),
             "shown":!wm.hidden_bobs[i] && wm.bg_mask >> p.group & 1 != 0})).collect::<Vec<_>>(),
         "untextured":untextured});
+    timer.mark("wm: area state");
     println!("{summary}");
     let worlds: Vec<u8> = wm.actors.iter().filter_map(actor_world).collect();
     let routes: Vec<u8> = wm.actors.iter().filter_map(actor_route).collect();
@@ -3897,6 +3900,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         menu.layout_style = Some(field_command_menu::layout_style(name, true));
         menu
     });
+    timer.mark("wm: menus");
     println!(
         "{}",
         serde_json::json!({"event":"hud_prepared",
@@ -3914,6 +3918,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         .map(|(&w, _)| w)
         .collect();
     wm.new_worlds.sort_unstable();
+    timer.mark("wm: hud");
     println!(
         "{}",
         serde_json::json!({"event":"effects_prepared","new_worlds":wm.new_worlds,
@@ -3927,6 +3932,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         .map(|(w, p)| serde_json::json!({"world":w,"cells":p.grid.cells.iter().map(|c| c.map(|c| (c.point, c.picture, c.blocked.is_some()))).collect::<Vec<_>>(),
             "default":format!("{:?}",p.default_target),"episodes":p.episodes.len(),"visits":p.visits,"battle_level":p.battle_level,"name_bytes":p.name.len()}))
         .collect();
+    timer.mark("wm: effects");
     println!(
         "{}",
         serde_json::json!({"event":"landing_prepared","worlds":prepared,
@@ -3997,6 +4003,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
             }
         }
     }
+    timer.mark("wm: landing and scenes");
     println!(
         "{}",
         serde_json::json!({"event":"scenes_prepared","archives":scene_log,
@@ -4004,7 +4011,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
         "voices":voice_files.len(),"untextured":untextured})
     );
     if load_only {
-        return Ok(AppExit::Success);
+        return Ok(crate::host::Part::finished());
     }
     // The system sounds (se000) and the area's field BGM (its arif pair,
     // FUN_1403a5960), decoded on a worker thread as the title does.
@@ -4103,99 +4110,79 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit> {
     {
         c.apply_save(&h.image);
     }
+    timer.mark("wm: sounds, voices and camp");
     println!(
         "{}",
         serde_json::json!({"event":"camp_prepared","camp":camp.is_some()})
     );
-    let mut app = App::new();
-    app.insert_resource(CampHost(camp));
-    app.init_resource::<crate::test_room::journal_model::JournalModelSlot>();
-    app.insert_resource(wm)
-        .insert_resource(AudioRes {
-            output,
-            banks,
-            music,
-            bgm_started: false,
-            voices,
-        })
-        .insert_resource(UiRes {
-            ui,
-            images: Vec::new(),
-            gummi_images: Vec::new(),
-            gummi_sprite_images: Vec::new(),
-            gummi_list_images: Vec::new(),
-            pictures: Vec::new(),
-            font: 0,
-            icon: 0,
-            window: None,
-            event_font: None,
-            white: 0,
-            command: None,
-            fiel: None,
-        })
-        .insert_resource(StartupRes(Some(Startup {
-            room,
-            area: loaded,
-            glow,
-        })))
-        .insert_resource(effects::Effects::new(texcommon))
-        .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
-        .insert_resource(ClearColor(Color::BLACK))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Kingdom Hearts II Re:Written (world map; rewrite) | WASD/stick fly, F land, R lock on, Space dash/warp, Enter/Space/arrows/R/LShift menu, Esc exits"
-                    .into(),
-                resolution: (1280, 720).into(),
-                ..default()
-            }),
-            exit_condition: bevy::window::ExitCondition::DontExit,
-            close_when_requested: false,
-            ..default()
-        }).set(early_renderer.plugin()).set(visual::low_cost::task_pools()))
-        .insert_resource(visual::frame_limit::FrameLimit::new(visual::frame_limit::ORIGINAL_FPS))
-        .add_plugins(visual::frame_limit::FrameLimitPlugin)
-        .add_plugins(visual::low_cost::LowCostPlugin)
-        .add_plugins(visual::mesh_upload::MeshUploadPlugin)
-        .add_plugins(visual::skin::SkinPlugin)
-        .add_plugins(FogPlugin)
-        .add_plugins(visual::effect_draw::EffectPlugin)
-        .add_plugins(Ui2dPlugin {
-            order: 1,
-            overlay: true,
-        })
-        .add_systems(Startup, (setup, setup_ui))
-        .add_systems(
-            FixedUpdate,
-            (read_stick, tick, camp_tick, effects_tick, play_audio).chain(),
-        )
-        .add_systems(
-            Update,
-            (
-                apply_draw_groups,
-                present,
-                journal_model_present,
-                present_widgets,
-                widget_faces,
-                present_effects,
-                draw_ui,
-                finish,
-            )
-                .chain(),
-        );
-    Ok(app.run())
+    Ok(crate::host::Part::new(
+        "Kingdom Hearts II Re:Written (world map; rewrite) | WASD/stick fly, F land, R lock on, Space dash/warp, Enter/Space/arrows/R/LShift menu, Esc exits",
+        move |app| {
+            // The 2D layer lies over the map's 3D view.
+            visual::overlay::configure_camera(app.world_mut(), 1, true);
+            app.insert_resource(CampHost(camp));
+            app.init_resource::<crate::test_room::journal_model::JournalModelSlot>();
+            app.insert_resource(wm)
+                .insert_resource(AudioRes {
+                    output,
+                    banks,
+                    music,
+                    bgm_started: false,
+                    voices,
+                })
+                .insert_resource(UiRes {
+                    ui,
+                    images: Vec::new(),
+                    gummi_images: Vec::new(),
+                    gummi_sprite_images: Vec::new(),
+                    gummi_list_images: Vec::new(),
+                    pictures: Vec::new(),
+                    font: 0,
+                    icon: 0,
+                    window: None,
+                    event_font: None,
+                    white: 0,
+                    command: None,
+                    fiel: None,
+                })
+                .insert_resource(StartupRes(Some(Startup {
+                    room,
+                    area: loaded,
+                    glow,
+                })))
+                .insert_resource(effects::Effects::new(texcommon))
+                .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
+                .insert_resource(ClearColor(Color::BLACK))
+                .insert_resource(visual::frame_limit::FrameLimit::new(
+                    visual::frame_limit::ORIGINAL_FPS,
+                ))
+                .add_systems(Startup, (setup, setup_ui))
+                .add_systems(
+                    FixedUpdate,
+                    (read_stick, tick, camp_tick, effects_tick, play_audio).chain(),
+                )
+                .add_systems(
+                    Update,
+                    (
+                        apply_draw_groups,
+                        present,
+                        journal_model_present,
+                        present_widgets,
+                        widget_faces,
+                        present_effects,
+                        draw_ui,
+                        finish,
+                    )
+                        .chain(),
+                );
+        },
+    ))
 }
 
 /// Runs this program with its arguments; `interactive` = started from the
 /// launcher menu.
 pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
-    match run(args) {
-        Ok(AppExit::Success) => std::process::ExitCode::SUCCESS,
-        Ok(_) => std::process::ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("World map rejected: {e}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+    crate::host::run_program("wm", args)
 }
 
 #[cfg(test)]
