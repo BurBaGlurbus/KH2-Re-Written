@@ -31,8 +31,9 @@ Launcher design, not the original's: the quick start's wording and its two steps
 | Check | Group | Verdict |
 |---|---|---|
 | `cargo fmt --all --check` | Agent | PASS for this change's files (another thread's untracked `source/data/examples/reaction_inventory.rs` differs) |
-| `cargo clippy --all-targets --locked -- -D warnings` | Agent | see the commit's run below |
-| `cargo test --locked` | Agent | see the commit's run below |
+| `cargo clippy --all-targets --locked -- -D warnings` | Agent | PASS |
+| `cargo test --locked` | Agent | PASS |
+| `build.bat` (release, Skate 3: `tools\Build-Launcher.ps1 -Skate3`) | Agent | PASS: only `KH2RW Launcher.exe` left; its Settings capture matches the debug one |
 | L2D reader against the installed files (`initialsetting` 1 pack, 2 layouts, 28 nodes, 13 texts; `setting_1525` 4 packs, 21 layouts, 118 nodes, 44 texts; `launcher.l2d` 5 packs, 15 layouts) | Local | PASS: the counts match the Ghidra probe |
 | Offline render of `initialsetting` layout 1 and `setting_1525` layouts 100/150 | Local | PASS: the first-run window and the settings page draw as the art intends |
 | Launcher captures: first launch (plain), quick start step 2, Settings, preloading, developer test list | Local | PASS |
