@@ -1853,6 +1853,14 @@
           ]
         },
         {
+          "id": "NATIVE-T441-01",
+          "label": "An enemy script's commands in the Attack and Limit rows - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T441-reaction-commands-attack-row-class.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

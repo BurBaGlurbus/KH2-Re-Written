@@ -348,10 +348,25 @@ fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     if std::env::var_os("KH2RW_TOUR_CAST").is_some() && mp.cur * 2 < mp.max {
         mp.cur = mp.max;
     }
+    // `KH2RW_TOUR_LOW_PERCENT=<p>`: bosses drop to that share of their pool
+    // 0 instead of 1 HP, for the late phases of a fight [tour setup].
+    let percent = std::env::var("KH2RW_TOUR_LOW_PERCENT")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok());
     if game.tick >= at && game.tick.is_multiple_of(60) {
         for b in gallery.actors.iter_mut().filter_map(|a| a.battle.as_mut()) {
-            if matches!(&b.brain, enemy_battle::Brain::Script(s) if s.boss()) && b.brain.hp() > 1 {
-                b.brain.set_hp(1);
+            let enemy_battle::Brain::Script(s) = &b.brain else {
+                continue;
+            };
+            if !s.boss() {
+                continue;
+            }
+            let low = match (percent, s.pool(0)) {
+                (Some(p), Some((_, max))) => (max * p / 100).max(1),
+                _ => 1,
+            };
+            if b.brain.hp() > low {
+                b.brain.set_hp(low);
             }
         }
     }

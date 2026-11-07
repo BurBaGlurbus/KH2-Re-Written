@@ -264,6 +264,19 @@ pub fn enemy_deck(actors: &[GalleryActor]) -> Option<(u32, [u16; 4])> {
     })
 }
 
+/// A battle actor's script's command on record 0 (the Attack row) or 2 (the
+/// Limit row): FUN_1403b0f20 puts it in that row's place while it holds one.
+pub fn enemy_record(actors: &[GalleryActor], record: usize) -> Option<(u32, u16)> {
+    actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
+        enemy_battle::Brain::Script(s) => Some((a.id as u32, s.offers.get(record).copied()??)),
+        _ => None,
+    })
+}
+
+/// The menu's pick of an enemy's record: `ENEMY_DECK + k` for deck row k
+/// (record 3 + k), `ENEMY_DECK + ENEMY_RECORD + r` for record `r`.
+pub const ENEMY_RECORD: usize = 100;
+
 impl State {
     /// The press this tick if it took `command` from `source`.
     pub fn pressed(&self, source: rc::Source) -> Option<u16> {
@@ -648,10 +661,14 @@ pub fn tick(
     // (FUN_1403d6fc0), so dispatcher case 0 (the "?" rows, command 104) does
     // nothing and the others reach FUN_1403a8b10's default branch on the
     // script's object. A menu decide is not held (+0xdd8 takes Triangle's).
-    if let Some(k) = state.deck_pick.take()
-        && let Some((owner, rows)) = enemy_deck(actors)
-        && let Some(&command) = rows.get(k)
-    {
+    let picked = state
+        .deck_pick
+        .take()
+        .and_then(|k| match k.checked_sub(ENEMY_RECORD) {
+            Some(r) => enemy_record(actors, r).map(|(owner, cmd)| (k, owner, cmd)),
+            None => enemy_deck(actors).and_then(|(owner, rows)| Some((k, owner, *rows.get(k)?))),
+        });
+    if let Some((k, owner, command)) = picked {
         let row = commands.rows.get(&command).copied();
         game.event(serde_json::json!({"event":"enemy_deck_pick","tick":tick,
             "row":k,"command":command,"owner":owner}));
@@ -806,7 +823,9 @@ fn inputs(
         // room's forms never take [U: which]; Antiform (6) only dims the
         // slot (FUN_140408520, below).
         anti: false,
-        class: 1,
+        // FUN_1403b5c10: the player object's class (its entry's +7); a
+        // worn Roxas or lion Sora is not 1.
+        class: game.drive.as_ref().map_or(1, |d| d.shown_class()),
         // +0x6cb bit 0 with +0xe14: a limit runs (Limit Form's limits run
         // as limit scenes too, T210).
         limit: game.party_limit.is_some(),

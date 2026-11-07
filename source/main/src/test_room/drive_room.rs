@@ -1174,6 +1174,14 @@ impl DriveRt {
         self.reweapon = Some(self.shown);
     }
 
+    /// The class of the player object on screen (FUN_1403b5c10: its entry
+    /// record's +7): 1 for base Sora and his forms, 14 Roxas, 20 lion Sora.
+    pub fn shown_class(&self) -> u8 {
+        self.src
+            .kit_object(self.shown, self.outfit)
+            .map_or(1, |o| o.weapon_joint)
+    }
+
     /// A rebuilt kit for the one on screen is still on its way (a Keyblade
     /// change, an outfit, new captures).
     pub fn kit_pending(&self) -> bool {

@@ -4,7 +4,7 @@ Baseline: Steam app 2552430 build 15194255 candidate - supported profile unquali
 
 | Measure | Accepted / tracked | Percentage |
 |---|---:|---:|
-| Complete functions decompiled and checked | 0 / 236 (inventory incomplete) | Unmeasured |
+| Complete functions decompiled and checked | 0 / 237 (inventory incomplete) | Unmeasured |
 | Required behavior scenarios verified 1:1 | 0 / 9 (inventory incomplete) | Unmeasured |
 | Final roadmap gates accepted | 0 / 32 | 0.00% |
 
@@ -287,6 +287,7 @@ A PASS counts one reviewed unit. All other statuses count zero. Unknown required
 | NATIVE-T440-01 | A captured motion chosen by the victim's rig, for Drive forms and worn bodies - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T440-reaction-commands-rigs-forms-sweep.md) |
 | NATIVE-T440-02 | Sora's motion id after a capture, and Sora carried by a grab - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T440-reaction-commands-rigs-forms-sweep.md) |
 | NATIVE-T440-03 | An object's own command menu art - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T440-reaction-commands-rigs-forms-sweep.md) |
+| NATIVE-T441-01 | An enemy script's commands in the Attack and Limit rows - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T441-reaction-commands-attack-row-class.md) |
 
 Accepted share of the tracked subset: 0.00%. This is not a whole-game percentage.
 

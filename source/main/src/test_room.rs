@@ -8547,10 +8547,26 @@ pub fn simulate(
             .as_ref()
             .map(|run| run.offers)
             .or_else(|| summon::offers(&game));
-        if let Some(offers) = offers {
+        // An enemy's script on record 0 or 2 (Xaldin's Jump in the Attack
+        // row): the same rows take its commands.
+        let enemy_rows = if offers.is_none() && enemy_deck.is_none() {
+            let mut o = [None; 8];
+            for r in [0, 2] {
+                o[r] = reaction_command::enemy_record(&gallery.actors, r).map(|x| x.1);
+            }
+            o.iter().any(Option::is_some).then_some(o)
+        } else {
+            None
+        };
+        if let Some(offers) = offers.or(enemy_rows) {
             let deck = game.second_deck.as_ref();
             let name = |cmd: u16| {
                 deck.and_then(|d| d.names.get(&cmd).cloned())
+                    .or_else(|| {
+                        game.reaction_commands
+                            .as_ref()
+                            .and_then(|c| c.names.get(&cmd).cloned())
+                    })
                     .unwrap_or_default()
             };
             let second = m.menu.kind == field_command_menu::SECOND_DECK;
@@ -8577,7 +8593,11 @@ pub fn simulate(
                 if let Some(r) = rows.get_mut(row) {
                     *r = item;
                     m.menu.overridden[row] = true;
-                    records[row] = Some(record);
+                    records[row] = Some(if enemy_rows.is_some() {
+                        reaction_command::ENEMY_DECK + reaction_command::ENEMY_RECORD + record
+                    } else {
+                        record
+                    });
                 }
                 // The command in its place opens no list.
                 let opens = if second {
@@ -8719,6 +8739,7 @@ pub fn simulate(
         attack = decision == Decision::Execute(0)
             && !limit_running
             && enemy_deck.is_none()
+            && enemy_rows.is_none()
             && m.menu.rows().first().is_some_and(|i| i.icon == 1);
         // A row a limit's command took runs that command, not the row's own.
         let mut took_offer = false;
