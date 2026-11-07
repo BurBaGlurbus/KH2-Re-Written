@@ -87,7 +87,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 31) => screen_whiteout,
         (0, 88) => screen_fadein,
         (0, 104) => sound_set_bgse_volume,
-        (1, 164) => camera_start_global,
+        (1, 164) => object_camera_start_global,
         (1, 193) => camera_warp,
         (1, 207) => camera_watch,
         (1, 223) => camera_cancel,
@@ -143,9 +143,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 56) => event_continue_control_off,
         (4, 38) => score_get,
         (8, 2) => set_xyzrot,
-        (8, 3) => laser_start,
-        (8, 4) => laser_attack,
-        (8, 5) => laser_end,
+        (8, 3) => crowd_laser_start,
+        (8, 4) => crowd_laser_attack,
+        (8, 5) => crowd_laser_end,
         (8, 6) => laser_optimize,
         (8, 7) => laser_optimize_end,
         (10, 6) => friend_set_special_command,
@@ -175,7 +175,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (2, 84) => vacuum_set_2c,
         (7, 32) => vacuum_set_effective_range,
         // Requests and reads whose subsystem the host owns.
-        (1, 157) | (1, 219) => obj_camera_start,
+        (1, 157) | (1, 219) => object_camera_start,
         (1, 165) => command_override,
         (0, 32) => screen_whitein,
         (1, 295) => camera_reset,
@@ -235,6 +235,56 @@ fn forward(
     Ok(())
 }
 
+/// FUN_1403db2f0: the object's camera `name` (its first four characters
+/// packed, FUN_1403a6480 type 0x16) becomes the current event (kind 0xb,
+/// FUN_1403abdc0 / FUN_1403ad2d0) until it has played. [U] The camera's view
+/// is the host's; a camera the host does not know makes no event.
+fn camera_event(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let entry = ctx.object(id)?.sys.entry_id;
+    let text = m.string(args[1].value, 64).unwrap_or_default();
+    let mut name = [0u8; 4];
+    for (k, c) in text.iter().take(4).enumerate() {
+        name[k] = *c;
+    }
+    if let Some(ticks) = ctx.env.object_camera_ticks(entry, name) {
+        ctx.world.camera_event = Some(ticks);
+    }
+    Ok(())
+}
+/// 1:157 / 1:219 FUN_14042e070 and 1:164 FUN_14042e0d0 -> FUN_1403db2f0.
+fn object_camera_start(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    obj_camera_start(ctx, m, args)?;
+    camera_event(ctx, m, args)
+}
+fn object_camera_start_global(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    camera_start_global(ctx, m, args)?;
+    camera_event(ctx, m, args)
+}
+
+/// 8:3..8:5: the request is reported, and the crowd of lasers itself runs
+/// in the script's world ([`super::laser`]).
+fn crowd_laser_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    laser_start(ctx, m, args)?;
+    super::laser::start(ctx, m, args)
+}
+fn crowd_laser_attack(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    laser_attack(ctx, m, args)?;
+    super::laser::attack(ctx, m, args)
+}
+fn crowd_laser_end(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    laser_end(ctx, m, args)?;
+    super::laser::end(ctx, m, args)
+}
+
 macro_rules! forward_traps {
     ($($name:ident = $label:literal, $object:expr, $other:expr, $vector:expr;)*) => {$(
         fn $name(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
@@ -275,7 +325,7 @@ forward_traps! {
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
     sound_set_bgse_volume = "sound_set_bgse_volume", None, None, None;
-    camera_start_global = "obj_camera_start_global", Some(0), Some(1), None;
+    camera_start_global = "obj_camera_start_global", Some(0), None, None;
     camera_warp = "camera_warp", None, None, None;
     camera_watch = "camera_watch", Some(0), None, None;
     camera_cancel = "camera_cancel", None, None, None;

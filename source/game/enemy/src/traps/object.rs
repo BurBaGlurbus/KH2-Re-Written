@@ -325,9 +325,11 @@ fn leave(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), F
     Ok(())
 }
 
-/// 1:34 FUN_140430630.
+/// 1:34 FUN_140430630 -> FUN_1403ac220: an event is current (DAT_142a11478),
+/// the host's or an object camera's.
 fn event_is_exec(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    int(args, ctx.env.event_running() as i32);
+    let running = ctx.env.event_running() || ctx.world.camera_event.is_some();
+    int(args, running as i32);
     Ok(())
 }
 

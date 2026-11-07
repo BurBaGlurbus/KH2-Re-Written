@@ -384,6 +384,17 @@ pub trait Env {
     fn player_motion(&self) -> Option<(u32, bool)> {
         None
     }
+    /// The first party member (FUN_1403c3270(0)) when the host plays one
+    /// outside the script's world: where it stands, its heading and its
+    /// character id (objentry +0x4c; Riku is 13).
+    fn partner(&self) -> Option<(crate::sysobj::Vec3, f32, u16)> {
+        None
+    }
+    /// How many ticks the camera `name` of object entry `entry` runs (its
+    /// archive's BAR type 22 entry, to its EndFrame), when the host has it.
+    fn object_camera_ticks(&self, _entry: u32, _name: [u8; 4]) -> Option<f32> {
+        None
+    }
     /// Sora's sheet MP and maximum MP (+0x180 / +0x184).
     fn player_mp(&self) -> Option<(i32, i32)> {
         None

@@ -187,7 +187,14 @@ fn search_by_serial(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
 /// (+0x4c) equals the argument.
 fn search_by_part(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let part = args[1].value;
-    let found = ctx.search(|o| u32::from(o.sys.entry_part) == part);
+    let mut found = ctx.search(|o| u32::from(o.sys.entry_part) == part);
+    // The host's party member is in the engine's list too.
+    if found.is_none()
+        && let Some((at, yaw, character)) = ctx.env.partner()
+        && u32::from(character) == part
+    {
+        found = Some(ctx.world.partner_stand_in(at, yaw, character));
+    }
     finish_search(ctx, m, args[0].value, "part", part as i32, 0, found)
 }
 
@@ -521,9 +528,13 @@ fn obj_hook(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
         });
         return Ok(());
     }
+    // FUN_14042ca20 hands the thread the object's engine handle and, when
+    // the third argument is an address (FUN_1404ad270 finds it), that slot
+    // as it is: an AI object, or a block of the script's (B_EX170_LAST's
+    // hook at 8874 reads one).
     let mut thread_args = vec![Slot::address(object_handle(id))];
-    if let Some(o) = other {
-        thread_args.push(Slot::address(object_handle(o)));
+    if args[2].value != 0 {
+        thread_args.push(args[2]);
     }
     let me = &mut *ctx.me;
     let thread = Thread::with_sizes(

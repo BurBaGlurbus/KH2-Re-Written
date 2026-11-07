@@ -616,6 +616,14 @@ pub struct World {
     pub bg_hidden: u64,
     /// The stand-in traps reach when a script names Sora (see [`PLAYER_OBJECT`]).
     pub player_proxy: Option<Box<Object>>,
+    /// The stand-in for the host's first party member, made the first time
+    /// a script searches for its character ([`Env::partner`]); the host
+    /// places it every tick.
+    pub partner_proxy: Option<ObjId>,
+    /// The ticks left of the event an object camera made the current one
+    /// (FUN_1403db2f0 -> FUN_1403ad2d0 sets DAT_142a11478), which
+    /// `event_is_exec` reports.
+    pub camera_event: Option<f32>,
     /// Objects that are in the engine's list but held outside `objects`
     /// for now: the one the host runs itself while the others tick, and the
     /// object whose `sysobj_appear` is running. Searches and handle lookups
@@ -640,6 +648,9 @@ pub struct World {
     pub flares: Option<crate::traps::flare::Pool>,
     /// Trinity Limit's shot pool (`trinity_shot_init`, DAT_142b596d0).
     pub shots: Option<crate::traps::trinity::Pool>,
+    /// The final Xemnas's crowd of lasers (`special_last_xemnus_laser_start`,
+    /// DAT_142b59250); the host runs it every frame.
+    pub laser: Option<crate::traps::laser::Crowd>,
     /// Static blocks of shot records a dropped pool left, to reuse.
     pub shots_freed: Vec<u32>,
     /// The saved flags (DAT_1409abcb0) and menu flags (DAT_1409abc40) scripts
@@ -759,6 +770,8 @@ impl Default for World {
             control_off: Vec::new(),
             bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
+            partner_proxy: None,
+            camera_event: None,
             held: Vec::new(),
             attacks: Vec::new(),
             combo_group: 0,
@@ -770,6 +783,7 @@ impl Default for World {
             vacuums: Vec::new(),
             flares: None,
             shots: None,
+            laser: None,
             shots_freed: Vec::new(),
             save_flags: Vec::new(),
             menu_flags: Vec::new(),
@@ -841,6 +855,33 @@ impl World {
         let made = self.appear_built(me, entry, built);
         self.appear_depth -= 1;
         made
+    }
+
+    /// The party member's stand-in ([`Self::partner_proxy`]): a bare object
+    /// with its character, where the host has it. [U] What scripts do to it
+    /// (moves, motions, hooks) does not reach the member.
+    pub fn partner_stand_in(&mut self, at: crate::sysobj::Vec3, yaw: f32, character: u16) -> ObjId {
+        if let Some(id) = self.partner_proxy
+            && let Some(Some(o)) = self.objects.get_mut(id as usize)
+        {
+            o.sys.position = at;
+            o.sys.yaw = yaw;
+            return id;
+        }
+        let id = match self.make_id {
+            Some(make) => make(),
+            None => (self.objects.len() as u32).max(1),
+        };
+        let mut o = Object::bare(id);
+        o.sys.entry_part = character;
+        o.sys.position = at;
+        o.sys.yaw = yaw;
+        if self.objects.len() <= id as usize {
+            self.objects.resize_with(id as usize + 1, || None);
+        }
+        self.objects[id as usize] = Some(Box::new(o));
+        self.partner_proxy = Some(id);
+        id
     }
 
     fn appear_built(&mut self, me: ObjId, entry: u32, built: Appeared) -> Option<ObjId> {
@@ -1207,6 +1248,12 @@ impl World {
         }
         for light in self.lights.iter_mut().flatten() {
             light.fade.step(frame_time);
+        }
+        if let Some(left) = self.camera_event.as_mut() {
+            *left -= frame_time;
+            if *left <= 0. {
+                self.camera_event = None;
+            }
         }
     }
 

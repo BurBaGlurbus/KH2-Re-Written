@@ -171,7 +171,19 @@ pub struct HostFacts {
     /// Sora's motion id (a capture's is the captor's slot) and whether it
     /// has played out.
     pub player_motion: Option<(u32, bool)>,
+    /// Sora's first enabled OBJ shape (kind 1, FUN_1403b5650(obj, 1, -1)),
+    /// its centre relative to his origin in the engine's +Y-down frame.
+    pub player_obj: Option<enemy::traps::flare::Shape>,
+    /// The first party member's (FUN_1403c3270(0)) OBJ shape, its centre
+    /// absolute in the engine frame.
+    pub partner_obj: Option<enemy::traps::flare::Shape>,
+    /// The first party member: where it stands, its heading and its
+    /// character id ([`Env::partner`]).
+    pub partner: Option<(Vec3, f32, u16)>,
 }
+
+/// The first party member as a target of the final Xemnas's lasers.
+pub const LASER_PARTNER: u32 = 0xffff_fff0;
 
 /// The id of the room's enemy as a stand-in in a script's world.
 pub const ENEMY: u32 = 1;
@@ -301,6 +313,16 @@ impl Env for BrainEnv<'_> {
     }
     fn player_position(&self) -> Vec3 {
         self.player
+    }
+    fn partner(&self) -> Option<(Vec3, f32, u16)> {
+        self.facts.partner
+    }
+    fn object_camera_ticks(&self, entry: u32, name: [u8; 4]) -> Option<f32> {
+        let cams = object_cameras().lock().ok()?;
+        cams.get(&entry)?
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|&(_, t)| t)
     }
     fn player_yaw(&self) -> f32 {
         self.player_yaw
@@ -442,6 +464,9 @@ pub struct ScriptReports {
     /// `obj_enable_occ` / `obj_disable_occ` and their `_bone` forms on the
     /// script's own object: the bone (None for all its meshes) and on/off.
     pub occ: Vec<(Option<i32>, bool)>,
+    /// What the final Xemnas's lasers touched: "struck" or "reflected",
+    /// and whom (Sora is [`PLAYER_OBJECT`], the partner [`LASER_PARTNER`]).
+    pub laser: Vec<(&'static str, u32)>,
 }
 
 /// The attack objects a world's scripts have placed.
@@ -621,6 +646,11 @@ pub struct ScriptBrain {
     /// Attack slots the script applied to Sora directly (`attack_strike`),
     /// for the host's hit resolution to take.
     pub strikes: Vec<usize>,
+    /// The lasers' attack objects of the last frame, freed on the next
+    /// (FUN_1403d0eb0 frees each at once; the host's hit resolution reads
+    /// it after this tick), and what they touched this frame.
+    laser_attacks: Vec<usize>,
+    laser_log: Vec<(&'static str, u32)>,
     /// Attack slots the script's objects applied to the enemy's stand-in
     /// directly (Chicken Little's fireworks), with their ATKP ids and serials.
     pub enemy_strikes: Vec<(usize, [i32; 2], u64, Option<Vec3>)>,
@@ -674,6 +704,53 @@ pub struct ScriptBrain {
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
+}
+
+/// Each object entry's named cameras (its `obj/<model>.a.us` archive, BAR
+/// type 22: event scripts) and how many ticks each runs to its EndFrame
+/// (event frames at 30 a second). Filled as the scripts load.
+type CameraTable = std::sync::Mutex<std::collections::HashMap<u32, Vec<([u8; 4], f32)>>>;
+
+fn object_cameras() -> &'static CameraTable {
+    static CAMERAS: std::sync::OnceLock<CameraTable> = std::sync::OnceLock::new();
+    CAMERAS.get_or_init(Default::default)
+}
+
+/// Read an object's cameras for [`object_cameras`]. [I] The language
+/// archive is the US one, as the room's other object archives.
+fn register_cameras(source: &ProbeSource, model: &str, entry: u32) {
+    if let Ok(cams) = object_cameras().lock()
+        && cams.contains_key(&entry)
+    {
+        return;
+    }
+    let mut found = Vec::new();
+    if let Ok(bytes) = super::enemy_prepare::read(source, &format!("obj/{model}.a.us"))
+        && let Ok(table) = bar::read_bar(&bytes)
+    {
+        for e in table.entries.iter().filter(|e| e.entry_type == 22) {
+            let Some(b) = usize::try_from(e.offset)
+                .ok()
+                .and_then(|at| bytes.get(at..at + e.size as usize))
+            else {
+                continue;
+            };
+            let end = data::event_script::read(b).ok().and_then(|cmds| {
+                cmds.iter().find_map(|c| match c {
+                    data::event_script::Command::EndFrame { frame, .. } => Some(*frame),
+                    _ => None,
+                })
+            });
+            if let Some(end) = end.filter(|&f| f > 0) {
+                let ticks =
+                    f32::from(end) * crate::cutscene::TICK_HZ as f32 / crate::cutscene::EVENT_FPS;
+                found.push((e.name_bytes, ticks));
+            }
+        }
+    }
+    if let Ok(mut cams) = object_cameras().lock() {
+        cams.insert(entry, found);
+    }
 }
 
 pub fn script_payload(source: &ProbeSource, model: &str) -> Result<Vec<u8>, String> {
@@ -751,6 +828,7 @@ impl ScriptBrain {
         adopted: Option<Box<Object>>,
     ) -> Result<Self, String> {
         let payload = script_payload(source, model)?;
+        register_cameras(source, model, setup.entry_id);
         if setup.object_id != 0 {
             super::enemy_battle::register_fighter_kind(setup.entry_id, &clips);
         }
@@ -946,6 +1024,8 @@ impl ScriptBrain {
             reported: Default::default(),
             captured: Default::default(),
             strikes: Vec::new(),
+            laser_attacks: Vec::new(),
+            laser_log: Vec::new(),
             enemy_strikes: Vec::new(),
             mp_refills: 0,
             reraises: 0,
@@ -1130,10 +1210,28 @@ impl ScriptBrain {
             self.record_faults();
             return;
         }
+        // The party member's stand-in, once a script found it, stands where
+        // the member does.
+        if self.world.partner_proxy.is_some()
+            && let Some((at, yaw, character)) = self.facts.partner
+        {
+            self.world.partner_stand_in(at, yaw, character);
+        }
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
         self.world.tick_attacks(&env);
+        Self::tick_laser(
+            &mut self.world,
+            &mut self.object,
+            (&self.facts, self.player),
+            (
+                &mut self.strikes,
+                &mut self.laser_attacks,
+                &mut self.laser_log,
+            ),
+            &env,
+        );
         self.hit_the_map(room);
         self.drain_events();
         self.take_player_queue();
@@ -1234,6 +1332,108 @@ impl ScriptBrain {
         self.object
             .attack_struck(&mut self.world, &env, slot, PLAYER_OBJECT);
         self.record_faults();
+    }
+
+    /// FUN_1405383f0, the final Xemnas's crowd of lasers, once a frame
+    /// after the scripts. Sora and the partner are its targets in the engine
+    /// frame (the scene's (x, -y, -z)); a beam that strikes Sora makes
+    /// attack 0x477 of the crowd's owner, which hits him (the host's direct
+    /// strike) and then reaches the owner's OBJ_ATTACK (FUN_140538920).
+    /// [U] A strike on the partner is not applied to him or told to the
+    /// owner; Sora's +0x6c8 bit 7 is taken as set (the reflect sound).
+    #[allow(clippy::type_complexity)]
+    fn tick_laser(
+        world: &mut EnemyWorld,
+        object: &mut Object,
+        (facts, p): (&HostFacts, Vec3),
+        (strikes, attacks, log): (
+            &mut Vec<usize>,
+            &mut Vec<usize>,
+            &mut Vec<(&'static str, u32)>,
+        ),
+        env: &BrainEnv<'_>,
+    ) {
+        use enemy::traps::laser::{self, Contact, Target};
+        for slot in attacks.drain(..) {
+            if let Some(a) = world.attacks.get_mut(slot) {
+                *a = None;
+            }
+        }
+        let Some(mut crowd) = world.laser.take() else {
+            return;
+        };
+        let engine = |v: Vec3| [v[0], -v[1], -v[2]];
+        let sora = facts.player_obj.map(|mut body| {
+            let c = body.center;
+            body.center = [p[0] + c[0], -p[1] + c[1], -p[2] + c[2], 1.];
+            Target {
+                id: PLAYER_OBJECT,
+                body,
+                aim: [body.center[0], body.center[1], body.center[2]],
+                motion: facts.player_motion,
+                player: true,
+            }
+        });
+        // The partner's motion (+0x180) is its stand-in's: what the script
+        // captured it into (Riku's Reflect, 651), and whether that ended.
+        let partner_motion = world
+            .partner_proxy
+            .and_then(|id| world.objects.get(id as usize)?.as_ref())
+            .map(|o| {
+                let s = &o.sys;
+                let motion = s
+                    .capture
+                    .as_ref()
+                    .map_or(s.motion.slot as u32, |c| c.motion as u32);
+                (
+                    motion,
+                    s.motion.flags.word & enemy::motion::flag::ENDED != 0,
+                )
+            });
+        let partner = facts.partner_obj.map(|body| Target {
+            id: LASER_PARTNER,
+            body,
+            aim: [body.center[0], body.center[1], body.center[2]],
+            motion: partner_motion,
+            player: false,
+        });
+        let valid = crowd.owner == object.id && !object.sys.gone;
+        let dt = world.frame_time;
+        for contact in crowd.step(dt, valid, &[sora, partner]) {
+            let (at, sound) = match contact {
+                Contact::Reflected { target, at, sound } => {
+                    log.push(("reflected", target));
+                    (at, sound)
+                }
+                Contact::Struck { target, at } => {
+                    log.push(("struck", target));
+                    if target == PLAYER_OBJECT {
+                        let mut a = enemy::attack::Attack::new(
+                            Some(crowd.owner),
+                            laser::ATTACK,
+                            -1,
+                            0,
+                            object.sys.team,
+                        );
+                        world.attack_serial += 1;
+                        a.serial = world.attack_serial;
+                        let slot = world.add_attack(a);
+                        strikes.push(slot);
+                        attacks.push(slot);
+                        object.attack_reached(world, env, PLAYER_OBJECT, Some(slot), laser::ATTACK);
+                    }
+                    (at, laser::HIT_SOUND)
+                }
+            };
+            world.events.push(enemy::world::Event::Sound {
+                object: crowd.owner,
+                id: sound,
+                position: engine(at),
+            });
+        }
+        if crowd.state != 7 {
+            world.laser = Some(crowd);
+        }
     }
 
     /// The attacks the script's objects applied to the enemy directly.
@@ -1680,6 +1880,7 @@ impl ScriptBrain {
             services: new(&self.services, &mut self.reported),
             unsupported: new(&self.unsupported, &mut self.reported),
             occ: std::mem::take(&mut self.occ),
+            laser: std::mem::take(&mut self.laser_log),
         }
     }
 

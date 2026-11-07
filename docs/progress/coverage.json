@@ -1869,6 +1869,22 @@
           ]
         },
         {
+          "id": "NATIVE-T444-01",
+          "label": "The final Xemnas crowd of lasers - beams, aim, contact and Reflect - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T444-final-xemnas-crowd-laser.md"
+          ]
+        },
+        {
+          "id": "NATIVE-T444-02",
+          "label": "Object cameras as the current event for event_is_exec - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T444-final-xemnas-crowd-laser.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

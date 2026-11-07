@@ -69,6 +69,15 @@ pub fn attack_pressed(tick: u64) -> bool {
             && tick.is_multiple_of(20)
             && !OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
     } else if area_enemies::enabled() {
+        // `KH2RW_TOUR_TAP_ATTACK=<n>`: Attack every n ticks whatever shows,
+        // so a command a script put in the Attack row is taken [tour setup].
+        if let Some(n) = std::env::var("KH2RW_TOUR_TAP_ATTACK")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+        {
+            return tick >= 300 && tick.is_multiple_of(n);
+        }
         tick >= 300
             && tick.is_multiple_of(20)
             && !(mashes() && OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed))
@@ -306,7 +315,15 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
     }
     let step = (since / every) as usize;
     let tick = game.tick;
+    // `KH2RW_TOUR_ACT_ACTOR=<id>`: only that actor (a fight's second copy of
+    // a boss left to its own script).
+    let actor: Option<u32> = std::env::var("KH2RW_TOUR_ACT_ACTOR")
+        .ok()
+        .and_then(|v| v.parse().ok());
     for a in gallery.actors.iter_mut() {
+        if actor.is_some_and(|id| id != a.id as u32) {
+            continue;
+        }
         let Some(b) = a.battle.as_mut() else { continue };
         let enemy_battle::Brain::Script(s) = &mut b.brain else {
             continue;

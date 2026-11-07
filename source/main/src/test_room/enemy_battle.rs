@@ -1514,6 +1514,48 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 super::boss::capture_slot(motion).map_or(u32::from(motion), |s| s as u32),
                 game.sora.player.motion_played_out(&game.clips),
             ));
+            // The final Xemnas's lasers test these (FUN_1403b5650(obj, 1, -1)):
+            // Sora's first OBJ shape about his origin, and the first party
+            // member's where he stands, in the engine's (x, -y, -z).
+            let engine_shape =
+                |s: &player::body_push::Shape, at: [f32; 3]| enemy::traps::flare::Shape {
+                    kind: u32::from(s.kind),
+                    radius: s.radius,
+                    height: s.height,
+                    center: [
+                        s.centre[0] - at[0],
+                        -(s.centre[1] - at[1]),
+                        -(s.centre[2] - at[2]),
+                        1.,
+                    ],
+                };
+            a.facts.player_obj = super::actor_push::shapes(
+                &game.sora_obj_shapes[..game.sora_obj_shapes.len().min(1)],
+                [0.; 3],
+                game.sora.player.yaw,
+            )
+            .first()
+            .map(|s| engine_shape(s, [0.; 3]));
+            a.facts.partner = game.party.first().filter(|m| !m.stored).map(|m| {
+                (
+                    m.follower.position,
+                    m.follower.yaw,
+                    u16::from(m.kind.character),
+                )
+            });
+            a.facts.partner_obj = game
+                .party
+                .first()
+                .filter(|m| !m.stored && !m.kind.obj_shapes.is_empty())
+                .and_then(|m| {
+                    super::actor_push::shapes(
+                        &m.kind.obj_shapes[..1],
+                        m.follower.position,
+                        m.follower.yaw,
+                    )
+                    .first()
+                    .map(|s| engine_shape(s, [0.; 3]))
+                });
             a.set_zone_tag(
                 game.actor_zones
                     .iter()
@@ -1782,6 +1824,9 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                             _ => false,
                         };
                         game.event(serde_json::json!({"event":"enemy_script_voice","tick":tick,"actor":actor.id,"id":id,"arg":arg,"bank":bank,"taken":taken}));
+                    }
+                    for (what, target) in reports.laser {
+                        game.event(serde_json::json!({"event":"enemy_laser","tick":tick,"actor":actor.id,"contact":what,"target":target}));
                     }
                     for name in reports.services {
                         game.event(serde_json::json!({"event":"enemy_script_service","tick":tick,"actor":actor.id,"service":name}));

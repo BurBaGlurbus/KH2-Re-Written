@@ -4,7 +4,7 @@ Baseline: Steam app 2552430 build 15194255 candidate - supported profile unquali
 
 | Measure | Accepted / tracked | Percentage |
 |---|---:|---:|
-| Complete functions decompiled and checked | 0 / 238 (inventory incomplete) | Unmeasured |
+| Complete functions decompiled and checked | 0 / 240 (inventory incomplete) | Unmeasured |
 | Required behavior scenarios verified 1:1 | 0 / 9 (inventory incomplete) | Unmeasured |
 | Final roadmap gates accepted | 0 / 32 | 0.00% |
 
@@ -289,6 +289,8 @@ A PASS counts one reviewed unit. All other statuses count zero. Unknown required
 | NATIVE-T440-03 | An object's own command menu art - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T440-reaction-commands-rigs-forms-sweep.md) |
 | NATIVE-T441-01 | An enemy script's commands in the Attack and Limit rows - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T441-reaction-commands-attack-row-class.md) |
 | NATIVE-T442-01 | A command carried by an attack - its sphere and owner - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T442-attack-borne-command-sphere.md) |
+| NATIVE-T444-01 | The final Xemnas crowd of lasers - beams, aim, contact and Reflect - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T444-final-xemnas-crowd-laser.md) |
+| NATIVE-T444-02 | Object cameras as the current event for event_is_exec - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T444-final-xemnas-crowd-laser.md) |
 
 Accepted share of the tracked subset: 0.00%. This is not a whole-game percentage.
 

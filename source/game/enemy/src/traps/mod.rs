@@ -10,6 +10,7 @@ pub mod flare;
 pub mod friend;
 pub mod gimmick;
 pub mod homing;
+pub mod laser;
 pub mod limit;
 pub mod math;
 pub mod medal;
