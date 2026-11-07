@@ -85,6 +85,7 @@ pub mod enemy_catalog;
 pub mod enemy_combat;
 pub mod enemy_gallery;
 pub mod enemy_motion_fx;
+pub mod enemy_prepare;
 pub mod enemy_script;
 pub mod enemy_target;
 pub mod enemy_tour;
@@ -1117,6 +1118,8 @@ pub fn start_area_job_with(
             let (room, loaded) = fork
                 .load(world, area, entrance, programs)
                 .map_err(|e| e.to_string())?;
+            // Its enemies are read with it (`enemy_prepare`).
+            enemy_prepare::area_loaded((loaded.world, loaded.area), &loaded.state);
             Ok((room, loaded, fork, started.elapsed().as_secs_f64() * 1e3))
         })
         .ok()
@@ -17296,7 +17299,12 @@ impl Plugin for RoomPlugin {
                 (
                     (
                         debug_menu::tick,
-                        (enemy_gallery::service, enemy_assets::service).chain(),
+                        (
+                            area_enemies::read_ahead,
+                            enemy_gallery::service,
+                            enemy_assets::service,
+                        )
+                            .chain(),
                         area_transition,
                         cleanup::run,
                         area_glow,

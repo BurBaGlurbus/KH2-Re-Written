@@ -210,6 +210,46 @@ fn fighter(
     })
 }
 
+/// Every fighter the area's spawn points name is read ahead
+/// (`enemy_prepare`): by the area load's worker behind the black screen, or
+/// for the room's first area from its first frame, so none is read as it
+/// appears. Runs every frame, the field paused or not.
+pub fn read_ahead(
+    game: Res<Game>,
+    gallery: Option<Res<enemy_gallery::EnemyGallery>>,
+    area: Option<Res<AreaRes>>,
+    mut done: Local<Option<(u8, u8)>>,
+) {
+    let (Some(gallery), Some(area), Some(rt)) = (gallery, area, game.enemy.as_ref()) else {
+        return;
+    };
+    if !enabled() {
+        return;
+    }
+    let own_sephiroth = game.sephiroth;
+    super::enemy_prepare::register(
+        &gallery.source,
+        || {
+            gallery
+                .catalog
+                .entries
+                .iter()
+                .filter_map(|e| {
+                    let i = fighter(&gallery, e.object_id, own_sephiroth)?;
+                    let e = &gallery.catalog.entries[i];
+                    Some((e.object_id, e.clone()))
+                })
+                .collect()
+        },
+        rt.battle_level,
+        rt.difficulty,
+    );
+    let here = (area.current.world, area.current.area);
+    if *done != Some(here) && super::enemy_prepare::prepare(here, &area.current.state) {
+        *done = Some(here);
+    }
+}
+
 /// Summon a spawn record's entity: engine (Y down) to scene, and the yaw as
 /// the boss placement turns it (sephiroth.rs).
 fn place(

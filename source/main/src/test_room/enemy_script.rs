@@ -658,10 +658,8 @@ pub struct ScriptBrain {
 }
 
 pub fn script_payload(source: &ProbeSource, model: &str) -> Result<Vec<u8>, String> {
-    let mut library = Library::open(source).map_err(|e| e.to_string())?;
-    let bytes = library
-        .read(&format!("obj/{model}.mdlx"))
-        .map_err(|e| e.to_string())?;
+    // The archive is read once for the source (`enemy_prepare`).
+    let bytes = super::enemy_prepare::read(source, &format!("obj/{model}.mdlx"))?;
     let table = bar::read_bar(&bytes).map_err(|e| e.to_string())?;
     let entry = table
         .entries

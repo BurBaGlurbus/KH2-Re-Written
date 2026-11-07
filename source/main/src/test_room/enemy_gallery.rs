@@ -641,6 +641,11 @@ pub fn service(
         commands.entity(root).despawn();
     }
     let Some(world) = world else { return };
+    // What an area's enemies need may still be being read (`enemy_prepare`):
+    // a spawn waits for it rather than read it again.
+    if gallery.spawns_pending() {
+        super::enemy_prepare::wait();
+    }
     let pending = std::mem::take(&mut gallery.pending);
     for request in pending {
         let battle_actor = match &request {
@@ -702,7 +707,7 @@ pub fn service(
                     let object = gallery.catalog.entries[actor.entry].object_id;
                     a.set_captured(super::boss::capture_lengths(&game.clips, object));
                 }
-                let params = super::enemy_battle::target_params(&gallery.source)?;
+                let params = super::enemy_prepare::target_params(&gallery.source)?;
                 gallery.target_params = Some(params);
                 let gpu_skin = gallery.actors.iter().any(|a| a.id == id && a.gpu);
                 game.event(serde_json::json!({"event":"enemy_battle_enabled","tick":game.tick,"actor":id,"source":battle.assets.summary(),"host":"generated flat arena; ordinary encounter context","gpu_skin":gpu_skin}));
@@ -798,12 +803,16 @@ fn summon(
     }
     let kind = match gallery.actors.iter().find(|a| a.entry == entry) {
         Some(actor) => Arc::clone(&actor.kind),
-        None => Arc::new(
-            gallery
+        // Read once for the source (`enemy_prepare`), an area's own enemies
+        // ahead as it was entered.
+        None => {
+            let e = gallery
                 .catalog
-                .load_kind(&gallery.source, entry)
-                .map_err(|e| e.to_string())?,
-        ),
+                .entries
+                .get(entry)
+                .ok_or("enemy index outside catalog")?;
+            super::enemy_prepare::kind(&gallery.source, e)?
+        }
     };
     let pose = kind.model.poses.first().ok_or("model bind pose absent")?;
     let pose: Vec<Vec3> = pose
