@@ -311,9 +311,15 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
         let enemy_battle::Brain::Script(s) = &mut b.brain else {
             continue;
         };
+        // `KH2RW_TOUR_ACTS=<act,...>`: only these acts, where the actor has
+        // them.
+        let only: Vec<Vec<u8>> = std::env::var("KH2RW_TOUR_ACTS")
+            .map(|l| l.split(',').map(|n| n.as_bytes().to_vec()).collect())
+            .unwrap_or_default();
         let names: Vec<Vec<u8>> = s
             .act_names()
             .into_iter()
+            .filter(|n| only.is_empty() || only.contains(n))
             .filter(|n| {
                 !n.is_empty()
                     && !["dead", "leave", "freeze", "event"]

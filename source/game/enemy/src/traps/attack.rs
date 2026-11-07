@@ -380,11 +380,13 @@ fn reflecter(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(
 /// 2:51 FUN_140432790 -> FUN_140437b70: the receiver and its parameters.
 fn set_rc(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let receiver = args[1].value;
-    let (p, q, r) = (args[2].as_int(), args[3].as_int(), args[4].as_int());
+    // FUN_140437b70: the command, the radius, and the height (the radius
+    // when it is not above 0); both are floats.
+    let (p, q, r) = (args[2].as_int(), args[3].as_float(), args[4].as_float());
     let _ = m;
     if let Some(a) = attack(ctx, args[0].value) {
         a.receiver = receiver;
-        a.rc = [p, q, if r > 0 { r } else { q }];
+        a.rc = (p, q, if r > 0. { r } else { q });
     }
     Ok(())
 }
@@ -427,4 +429,45 @@ fn new_combo_group(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Re
     }
     args[0] = Slot::int(ctx.world.combo_group as i32);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::traps::test_support::{call, frame, world_with};
+    use crate::world::{Object, object_handle};
+
+    #[test]
+    fn a_command_on_an_attack_keeps_its_sphere_as_floats() {
+        // FUN_140437b70: +0x120 the radius, +0x124 the height or, when it is
+        // not above 0, the radius again.
+        let mut world = world_with(&[0.]);
+        let mut me = Object::bare(0);
+        let mut f = frame();
+        let owner = Slot::address(object_handle(1));
+        let a = call(
+            &mut world,
+            &mut me,
+            &mut f,
+            attack_new,
+            &[owner, Slot::int(0), Slot::int(-1), Slot::int(0)],
+        );
+        for (height, expect) in [(0., 200.), (50., 50.)] {
+            call(
+                &mut world,
+                &mut me,
+                &mut f,
+                set_rc,
+                &[
+                    a,
+                    owner,
+                    Slot::int(492),
+                    Slot::float(200.),
+                    Slot::float(height),
+                ],
+            );
+            let rc = world.attacks.iter().flatten().next().unwrap().rc;
+            assert_eq!(rc, (492, 200., expect));
+        }
+    }
 }

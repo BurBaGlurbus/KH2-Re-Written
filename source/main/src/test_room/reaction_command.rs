@@ -735,9 +735,8 @@ fn inputs(
         }
     }
     // FUN_140407b40: attacks carrying a command (`attack_set_rc`), a sphere
-    // at the attack's position plus its offset, offered for the object that
-    // owns it. [U] An owner set by `attack_set_rc_owner` to another object
-    // is not resolved to that actor; the facing gate turns with the actor.
+    // at the attack's position plus its offset. [U] The facing gate turns
+    // with the maker, not with an `attack_set_rc_owner` object.
     let mut attacks = Vec::new();
     for actor in actors {
         let Some(battle) = actor.battle.as_ref() else {
@@ -747,7 +746,12 @@ fn inputs(
             continue;
         }
         for a in battle.brain.script_attacks() {
-            let Some(r) = a.rc.filter(|r| r.own) else {
+            // Every attack carrying a command counts (+0x11c); its +0x118
+            // owner only names the object of the candidate's reference
+            // (FUN_1403bee00), Sora himself for Xigbar's 597 / 598. The
+            // maker's script takes the command [I: trigger 11 to the maker,
+            // whose own trigger 11 handles those commands].
+            let Some(r) = a.rc else {
                 continue;
             };
             let at = Vec3::from_array(a.position) + Vec3::from_array(r.offset);

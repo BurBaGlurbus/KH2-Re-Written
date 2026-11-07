@@ -75,9 +75,11 @@ pub struct Attack {
     pub effect: u32,
     /// +0x28: the engine object whose PAX container supplies its effects.
     pub pax_object: Option<ObjId>,
-    /// +0x114..+0x124: the receiver and its parameters (`attack_set_rc`).
+    /// +0x114..+0x124: the receiver and its parameters (`attack_set_rc`):
+    /// the command (+0x11c), then the sphere's radius and height (+0x120,
+    /// +0x124, floats).
     pub receiver: u32,
-    pub rc: [i32; 3],
+    pub rc: (i32, f32, f32),
     /// +0xb4: where it hit the map.
     pub hit_position: [f32; 4],
 }
@@ -115,7 +117,7 @@ impl Attack {
             effect: 0,
             pax_object: None,
             receiver: 0,
-            rc: [0; 3],
+            rc: (0, 0., 0.),
             hit_position: [0.; 4],
         };
         a.set_team(team);
