@@ -14310,7 +14310,13 @@ pub fn camp_tick(
             .map(|(&id, _)| id)
             .collect();
         let time = game.save.play_frames(tick);
+        let t0 = std::time::Instant::now();
         sounds = menu.frame(layout, c.pad.pressed, c.pad.repeat, time);
+        if menu_timing() {
+            game.event(serde_json::json!({"event":"camp_timing","tick":tick,
+                "state":format!("{:?}",menu.state),"sub":menu.substate,
+                "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
+        }
         game.tick += 1;
         // The settings pages apply as they change.
         if let Some(s) = &menu.data.settings {
@@ -15581,6 +15587,24 @@ pub fn load_wanted_notice(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
 /// The camp over the frozen field (the field HUD is hidden meanwhile
 /// [inferred]), the curtain (0x7554) over it, the journal (0x7557 up) over
 /// that.
+/// `KH2RW_MENU_TIMING` set: every camp tick logs a `camp_timing` record
+/// (state, substate, buttons, wall-clock ms and the menu's own cost), for
+/// timing screen changes. Off by default: logs stay free of wall time.
+pub fn menu_timing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_TIMING").is_some())
+}
+
+/// Milliseconds since the first call.
+pub fn wall_ms() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.
+}
+
 pub fn camp_present(
     camp: Option<ResMut<CampRes>>,
     model: Option<Res<MenuModel>>,

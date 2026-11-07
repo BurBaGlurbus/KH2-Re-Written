@@ -276,17 +276,22 @@ impl Player {
     }
 
     /// The group's last frame: the latest animation end (one less for
-    /// last-cut animations), or the group's loop end when set.
+    /// last-cut animations), lowered to the group's loop end when that is
+    /// set and earlier (FUN_140192050). A loop end past the last animation
+    /// never lengthens the group: camp.2ld's panel close G142 fades over
+    /// frames 0-7 with loop end 60 and is over after 8 frames.
     fn end(sequence: &Sequence, group: usize) -> i32 {
         let g = &sequence.groups[group];
-        if g.loop_frames[1] != 0 {
-            return g.loop_frames[1];
-        }
-        sequence.animations[g.animations.clone()]
+        let end = sequence.animations[g.animations.clone()]
             .iter()
             .map(|a| a.frames[1] - (a.flags & LAST_CUT != 0) as i32)
             .max()
             .unwrap_or(0)
+            .max(0);
+        match g.loop_frames[1] {
+            0 => end,
+            l => end.min(l),
+        }
     }
 
     /// One frame. The first update after a set only starts playback.
@@ -600,6 +605,30 @@ mod tests {
         }
         assert!(player.finished());
         assert_eq!(player.time, 10.);
+    }
+
+    #[test]
+    fn a_loop_end_only_shortens_a_group() {
+        // The one animation ends on frame 10; the group's loop end is at +12.
+        let run = |loop_end: i32| {
+            let mut bytes = synthetic();
+            let ago = bytes.len() - 0x24;
+            bytes[ago + 4] = 1;
+            bytes[ago + 12..ago + 16].copy_from_slice(&loop_end.to_le_bytes());
+            let seq = read(&bytes).unwrap();
+            let mut player = Player::new(&seq, 0);
+            let mut updates = 0;
+            while !player.finished() {
+                player.update(&seq, 1.);
+                updates += 1;
+                assert!(updates < 100);
+            }
+            (updates, player.time)
+        };
+        // Later than the animation: the animation's end decides.
+        assert_eq!(run(60), (12, 10.));
+        // Earlier: the loop end cuts the group short.
+        assert_eq!(run(4), (6, 4.));
     }
 
     #[test]
