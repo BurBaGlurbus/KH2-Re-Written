@@ -63,27 +63,40 @@ pub fn captures() -> Vec<u64> {
 }
 /// Sora's Attack press (the plain tour: every 20 ticks from 700 to 1300).
 pub fn attack_pressed(tick: u64) -> bool {
+    // `KH2RW_TOUR_TAP_ATTACK=<n>`: Attack every n ticks whatever shows, so a
+    // command a script put in the Attack row is taken (a large n keeps Sora
+    // from closing in) [tour setup].
+    if let Some(n) = std::env::var("KH2RW_TOUR_TAP_ATTACK")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        && (roster() || area_enemies::enabled())
+    {
+        return tick >= 300 && tick.is_multiple_of(n);
+    }
     if roster() {
         let start = ROSTER_START.load(std::sync::atomic::Ordering::Relaxed);
         tick >= start + ROSTER_ATTACK
             && tick.is_multiple_of(20)
             && !OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
     } else if area_enemies::enabled() {
-        // `KH2RW_TOUR_TAP_ATTACK=<n>`: Attack every n ticks whatever shows,
-        // so a command a script put in the Attack row is taken [tour setup].
-        if let Some(n) = std::env::var("KH2RW_TOUR_TAP_ATTACK")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|&n| n > 0)
-        {
-            return tick >= 300 && tick.is_multiple_of(n);
-        }
         tick >= 300
             && tick.is_multiple_of(20)
             && !(mashes() && OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed))
     } else {
         (700..1300).contains(&tick) && tick.is_multiple_of(20)
     }
+}
+
+/// `KH2RW_TOUR_GUARD=<n>`: Sora guards every n ticks, so an enemy whose
+/// attack his Guard repels plays its reflect motion (the Samurai's Duel
+/// Stance comes in one) [tour setup].
+pub fn guard_pressed(tick: u64) -> bool {
+    std::env::var("KH2RW_TOUR_GUARD")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .is_some_and(|n| tick >= 300 && tick.is_multiple_of(n))
 }
 
 /// An enemy's reaction command shows: the roster holds its Attack presses
@@ -356,6 +369,35 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
     }
 }
 
+/// `KH2RW_TOUR_KEEP=<distance>`: Sora is put back to that distance from the
+/// nearest script actor whenever he is farther (a player walking in) [tour
+/// setup].
+fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
+    let Some(keep) = std::env::var("KH2RW_TOUR_KEEP")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    else {
+        return;
+    };
+    let sora = game.sora.player.position;
+    let flat = |p: [f32; 3]| ((p[0] - sora[0]).powi(2) + (p[2] - sora[2]).powi(2)).sqrt();
+    let nearest = gallery
+        .actors
+        .iter()
+        .filter_map(|a| a.battle.as_ref())
+        .filter(|b| matches!(b.brain, enemy_battle::Brain::Script(_)) && b.brain.alive())
+        .map(|b| b.brain.position())
+        .min_by(|a, b| flat(*a).total_cmp(&flat(*b)));
+    if let Some(p) = nearest
+        && flat(p) > keep
+    {
+        let d = flat(p);
+        let pos = &mut game.sora.player.position;
+        pos[0] = p[0] + (sora[0] - p[0]) * keep / d;
+        pos[2] = p[2] + (sora[2] - p[2]) * keep / d;
+    }
+}
+
 fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     let Some(at) = std::env::var("KH2RW_TOUR_LOW")
         .ok()
@@ -544,6 +586,7 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
     }
     if elapsed >= ROSTER_ATTACK {
         act_sweep(game, gallery, elapsed - ROSTER_ATTACK);
+        keep_near(game, gallery);
     }
     let Some(slot) = checks.slot.as_mut() else {
         return;
@@ -633,6 +676,7 @@ pub fn tick(
         let since = game.tick.saturating_sub(300);
         if game.tick >= 300 {
             act_sweep(&mut game, &mut gallery, since);
+            keep_near(&mut game, &gallery);
         }
         area_low(&mut game, &mut gallery);
         area_track(&mut game, &gallery, &mut checks);

@@ -370,3 +370,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T443](T443-zexion-book.md) | Zexion's book: how it starts, its menu art and Turn in the room | PARTIAL: the book opens with his art, rows and Turn once its act runs; reaching the act in his fight is open. |
 | [T444](T444-final-xemnas-crowd-laser.md) | The final Xemnas's crowd of lasers, its camera event and Reflect | PARTIAL: the crowd catches Sora with attack 0x477 and Reflect turns its beams back; the fight goes on after it; Riku's side is open. |
 | [T445](T445-xigbar-return-shot.md) | Xigbar's return shot: Sora's frame triggers reach the scripts | PARTIAL: Warp Snipe's return shot (597) comes from the script; Break (491) and 598 are open. |
+| [T446](T446-samurai-duel-stance.md) | The Samurai's Duel Stance: where it comes from, tour aids to reach it | PARTIAL: traced to his stance and reflect motions, its group turns on in the room; no run offered it. |

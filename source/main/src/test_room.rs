@@ -8977,6 +8977,7 @@ pub fn simulate(
         !game.magic_tour && !game.sephiroth_tour && AUTOPLAY_GUARDS.contains(&tick)
             || game.limit_form_tour && limit_form_tour::guard(tick, claw, guarding)
             || game.magic_tour && magic_tour::guard(tick, game.magic_shift).0
+            || game.enemy_battle_tour && enemy_battle_tour::guard_pressed(tick)
     } else {
         std::mem::take(&mut game.guard_queued)
     } && !talking;

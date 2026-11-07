@@ -37,8 +37,8 @@ Both on eh10 btl57 map 229, `KH2RW_TOUR_ACTS=atk_charge_shot`, Triangle mashed.
 
 | Run | Result |
 |---|---|
-| `eh10G` (every 400 ticks, 3,000 ticks) | Warp Snipe offered 4 times, not taken (the shot's 200 sphere passed Sora by) |
-| `eh10H` (every 300 ticks, 6,000 ticks) | Warp Snipe taken 7 times; the return shot came back each time with 597, which was offered 6 times and taken 10 times; captures 253 and 254 17 times each; no faults |
+| `eh10G` (every 400 ticks, 3,000 ticks) | Warp Snipe offered 4 times, not taken (why was not looked into) |
+| `eh10H` (every 300 ticks, 6,000 ticks) | Warp Snipe taken 7 times; return shots carrying 597 came back, 597 offered 6 times and its press carried out on 10 ticks; captures 253 and 254 17 times each; no faults |
 
 ## Checks
 
