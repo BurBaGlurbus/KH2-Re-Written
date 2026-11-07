@@ -498,8 +498,7 @@ pub fn sora_hp_change(game: &mut Game, delta: i32) {
 /// The spawner a battle actor's script makes objects with
 /// (`sysobj_appear`; Sephiroth's carrier, objentry 2322 B_EX360).
 pub fn spawner(source: &Arc<data::probe_source::ProbeSource>) -> Option<summon::Spawner> {
-    let mut library = data::path_lookup::Library::open(source).ok()?;
-    let objects = objentry::read(&library.read("00objentry.bin").ok()?).ok()?;
+    let objects = super::enemy_prepare::objects(source).ok()?;
     Some(summon::Spawner::new(source.clone(), &objects))
 }
 

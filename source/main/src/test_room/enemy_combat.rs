@@ -3,8 +3,7 @@
 use super::enemy_catalog::{Entry, Kind};
 use bevy::prelude::*;
 use data::{
-    bar, battle_tables, motion::SelectedMotion, object_collision, objentry, path_lookup::Library,
-    probe_source::ProbeSource,
+    bar, battle_tables, motion::SelectedMotion, object_collision, probe_source::ProbeSource,
 };
 use player::{actor_physics, combat};
 use std::collections::HashMap;
@@ -138,6 +137,7 @@ impl AttackWindow {
     }
 }
 
+#[derive(Clone)]
 pub struct EnemyCombat {
     pub camera: Vec<HitShape>,
     /// Kind-18 shapes the camera ray is cut at (FUN_1403c9c00 via
@@ -196,12 +196,10 @@ pub struct ObjectMeshes {
     pub meshes: Vec<(i32, collision::World)>,
 }
 
-/// Reads an object's collision meshes, if its effect archive has them.
-pub fn object_meshes(library: &mut Library, model: &str, flags: u16) -> Option<ObjectMeshes> {
-    let name = format!("obj/{model}.a.us");
-    library.find(&name)?;
-    let archive = library.read(&name).ok()?;
-    let table = bar::read_bar(&archive).ok()?;
+/// An object's collision meshes, if its effect archive (`obj/<model>.a.us`)
+/// has them.
+pub fn object_meshes(archive: &[u8], flags: u16) -> Option<ObjectMeshes> {
+    let table = bar::read_bar(archive).ok()?;
     let e = table
         .entries
         .iter()
@@ -337,9 +335,8 @@ impl EnemyCombat {
         difficulty: combat::Difficulty,
     ) -> Result<Self> {
         source.verify_session().map_err(|e| e.to_string())?;
-        let mut library = Library::open(source).map_err(|e| e.to_string())?;
-        let objects = objentry::read(&library.read("00objentry.bin").map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        // Read once for the source (`enemy_prepare`).
+        let objects = super::enemy_prepare::objects(source)?;
         let object = objects
             .iter()
             .find(|o| o.object_id == entry.object_id)
@@ -350,9 +347,8 @@ impl EnemyCombat {
         {
             return Err("combat object differs from selected source catalog".into());
         }
-        let archive = library
-            .read(&format!("obj/{}.mdlx", entry.model_name))
-            .map_err(|e| e.to_string())?;
+        let archive =
+            super::enemy_prepare::read(source, &format!("obj/{}.mdlx", entry.model_name))?;
         let table = bar::read_bar(&archive).map_err(|e| e.to_string())?;
         let collision_entries: Vec<_> = table
             .entries
@@ -390,8 +386,7 @@ impl EnemyCombat {
             .collect();
         let weight = object.weight();
         let centres = centre_offsets(&collision, default_groups);
-        let meshes =
-            object_meshes(&mut library, &entry.model_name, object.flags).map(std::sync::Arc::new);
+        let meshes = super::enemy_prepare::meshes(source, &entry.model_name, object.flags);
         let reactions = reaction_shapes(&collision, kind.model.skinning.bones.len());
         let (body, targets, attacks) =
             collision_shapes(&collision, kind.model.skinning.bones.len())?;
@@ -424,7 +419,7 @@ impl EnemyCombat {
             })
             .collect::<Result<Vec<_>>>()?;
         let spheres = camera_spheres(&collision);
-        let battle = library.read("00battle.bin").map_err(|e| e.to_string())?;
+        let battle = super::enemy_prepare::read(source, "00battle.bin")?;
         let enemy = battle_tables::enemy(payload(&battle, b"enmp")?, binding.enmp_id)
             .map_err(|e| e.to_string())?;
         let level = if enemy.level == 0 {
@@ -449,7 +444,7 @@ impl EnemyCombat {
                 "enemy primary HP pool is empty; multipart/script combat unsupported".into(),
             );
         }
-        let system = library.read("03system.bin").map_err(|e| e.to_string())?;
+        let system = super::enemy_prepare::read(source, "03system.bin")?;
         let sstm_bytes = payload(payload(&system, b"pref")?, b"sstm")?;
         let sstm_offset = u32::from_le_bytes(
             sstm_bytes

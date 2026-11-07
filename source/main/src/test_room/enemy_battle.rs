@@ -662,17 +662,43 @@ pub struct BattleActor {
 
 /// A script brain's effects on the tracked effect path (`spell_fx`), as the
 /// summon's: each call on the PAX of the object whose script made it
-/// (FUN_1403cc650's object effects), loaded on first use.
+/// (FUN_1403cc650's object effects), loaded on first use. Every brain of the
+/// source shares one store (`enemy_prepare::fx`), which holds the area's
+/// fighters' PAX; the brain holds the others it loads.
 struct ScriptFx {
-    library: data::path_lookup::Library,
-    models: HashMap<u32, String>,
-    paxes: HashMap<u32, Option<Arc<data::object_effect::Pax>>>,
+    shared: Arc<std::sync::Mutex<FxStore>>,
+    own: HashMap<u32, Option<Arc<data::object_effect::Pax>>>,
 }
 
 impl ScriptFx {
-    fn open(source: &ProbeSource) -> Option<Self> {
-        let mut library = data::path_lookup::Library::open(source).ok()?;
-        let objects = data::objentry::read(&library.read("00objentry.bin").ok()?).ok()?;
+    fn new(shared: Arc<std::sync::Mutex<FxStore>>) -> Self {
+        Self {
+            shared,
+            own: HashMap::new(),
+        }
+    }
+
+    fn pax(&mut self, entry: u32) -> Option<Arc<data::object_effect::Pax>> {
+        let Self { shared, own } = self;
+        own.entry(entry)
+            .or_insert_with(|| shared.lock().ok()?.pax(entry))
+            .clone()
+    }
+}
+
+/// The PAX of each object a script brain's effects name.
+pub struct FxStore {
+    library: data::path_lookup::Library,
+    models: HashMap<u32, String>,
+    paxes: HashMap<u32, Option<Arc<data::object_effect::Pax>>>,
+    /// The objects whose PAX are kept (the area's fighters).
+    keep: std::collections::HashSet<u32>,
+}
+
+impl FxStore {
+    pub fn open(source: &ProbeSource) -> Option<Self> {
+        let library = data::path_lookup::Library::open(source).ok()?;
+        let objects = super::enemy_prepare::objects(source).ok()?;
         let models = objects
             .iter()
             .map(|o| {
@@ -686,22 +712,28 @@ impl ScriptFx {
             library,
             models,
             paxes: HashMap::new(),
+            keep: Default::default(),
         })
     }
 
-    fn pax(&mut self, entry: u32) -> Option<Arc<data::object_effect::Pax>> {
-        let Self {
-            library,
-            models,
-            paxes,
-        } = self;
-        paxes
-            .entry(entry)
-            .or_insert_with(|| {
-                let name = models.get(&(entry & 0x0fff_ffff))?;
-                super::drive_room::object_pax(library, name).map(Arc::new)
-            })
-            .clone()
+    /// Keeps the PAX of `keep`'s objects only, from now on.
+    pub fn keep_only(&mut self, keep: std::collections::HashSet<u32>) {
+        self.paxes.retain(|e, _| keep.contains(&(e & 0x0fff_ffff)));
+        self.keep = keep;
+    }
+
+    /// An object's PAX: kept for the area's fighters, else read each time
+    /// (the brain that asked keeps it).
+    pub fn pax(&mut self, entry: u32) -> Option<Arc<data::object_effect::Pax>> {
+        if let Some(p) = self.paxes.get(&entry) {
+            return p.clone();
+        }
+        let name = self.models.get(&(entry & 0x0fff_ffff))?;
+        let p = super::drive_room::object_pax(&mut self.library, name).map(Arc::new);
+        if self.keep.contains(&(entry & 0x0fff_ffff)) {
+            self.paxes.insert(entry, p.clone());
+        }
+        p
     }
 }
 
@@ -1059,6 +1091,43 @@ fn build_clip(
     }
 }
 
+/// The ENMP row an actor's assets are first read with.
+pub fn first_binding(entry: &Entry) -> EnemyBinding {
+    let port = hand_port(entry);
+    if entry.object_id == SEPHIROTH {
+        // His OBJ_INIT binds ENMP row 140 (`btlobj_set_sheet(self, 140,
+        // 0)`, FUN_140411350); the host builds the same sheet up front so
+        // his attacks on Sora use its strength.
+        EnemyBinding {
+            enmp_id: SEPHIROTH_SHEET,
+            prize_id: None,
+        }
+    } else if !port {
+        // An ordinary enemy's init binds its own row (Soldier 33, Shadow
+        // 34, Dusk 41); the assets are read again with that row once the
+        // script has run.
+        EnemyBinding {
+            enmp_id: FALLBACK_SHEET,
+            prize_id: None,
+        }
+    } else if entry.character == 3000 {
+        EnemyBinding {
+            enmp_id: 41,
+            prize_id: Some(6),
+        }
+    } else if entry.character == 1000 {
+        EnemyBinding {
+            enmp_id: 33,
+            prize_id: Some(1),
+        }
+    } else {
+        EnemyBinding {
+            enmp_id: 34,
+            prize_id: Some(2),
+        }
+    }
+}
+
 /// What an area's spawn record gives the object it places.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spawned {
@@ -1090,41 +1159,12 @@ impl BattleActor {
             return Err("contextual motion variants are not qualified for battle".into());
         }
         let port = hand_port(entry);
-        let binding = if entry.object_id == SEPHIROTH {
-            // His OBJ_INIT binds ENMP row 140 (`btlobj_set_sheet(self, 140,
-            // 0)`, FUN_140411350); the host builds the same sheet up front so
-            // his attacks on Sora use its strength.
-            EnemyBinding {
-                enmp_id: SEPHIROTH_SHEET,
-                prize_id: None,
-            }
-        } else if !port {
-            // An ordinary enemy's init binds its own row (Soldier 33, Shadow
-            // 34, Dusk 41); the assets are read again with that row once the
-            // script has run.
-            EnemyBinding {
-                enmp_id: FALLBACK_SHEET,
-                prize_id: None,
-            }
-        } else if entry.character == 3000 {
-            EnemyBinding {
-                enmp_id: 41,
-                prize_id: Some(6),
-            }
-        } else if entry.character == 1000 {
-            EnemyBinding {
-                enmp_id: 33,
-                prize_id: Some(1),
-            }
-        } else {
-            EnemyBinding {
-                enmp_id: 34,
-                prize_id: Some(2),
-            }
-        };
+        let binding = first_binding(entry);
         let sheet_row = binding.enmp_id;
-        let assets = EnemyCombat::load(source, entry, kind, binding, level, difficulty)?;
-        let clips = Arc::new(build_clips(kind, |m| assets.windows(m))?);
+        // Both read once for the source (`enemy_prepare`), most often ahead
+        // as the area was entered.
+        let assets = super::enemy_prepare::combat(source, entry, kind, binding, level, difficulty)?;
+        let clips = super::enemy_prepare::clips(source, entry, kind, &assets)?;
         let brain = if !port {
             let brain = super::enemy_script::ScriptBrain::load(
                 source,
@@ -1185,7 +1225,7 @@ impl BattleActor {
         let frame = c.key(0);
         let (pose, bones) = assets.sample_shapes(kind, &c.motion, frame, position, yaw, false)?;
         let script_fx = matches!(brain, Brain::Script(_))
-            .then(|| ScriptFx::open(source))
+            .then(|| super::enemy_prepare::fx(source).map(ScriptFx::new))
             .flatten();
         Ok(Self {
             brain,
@@ -1442,7 +1482,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             && let Ok(row) = u16::try_from(me.sheet())
             && row != 0
             && row != read_with
-            && let Ok(assets) = EnemyCombat::load(
+            && let Ok(assets) = super::enemy_prepare::combat(
                 &gallery.source,
                 &gallery.catalog.entries[actor.entry],
                 &actor.kind,

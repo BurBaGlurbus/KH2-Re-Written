@@ -211,3 +211,16 @@ Measured 2026-11-06 on the same PC with other sessions' builds running (system 1
 | | after | 3.6% | 140 | 1,270 |
 
 In battle commit falls by about 24 MiB and Task Manager by about 9 MiB. The census accounts for it: the loaded containers' remaster pages took 21.6 MB decoded and now 5.6 MB encoded, and the page images' main-memory copies (4.1 to 4.7 MB) are gone. CPU did not move beyond the spread between runs. Station Plaza has no effects running and does not change.
+
+## Enemy spawns (T432)
+
+Measured 2026-11-06, release `perf-diag` builds of `b4b6640` (before) and of T432 (after), one run each, the unattended enemy tour (`KH2RW_AREA_ENEMIES=1`, 1,800 ticks at 60) on two Hollow Bastion areas, other sessions' builds running. A spike is a frame over twice the median (16.7 ms); frames at the tour's screenshots are left out; a spawn window is one tick before a spawn to 12 after.
+
+| Area | Build | Worst frame at a spawn | Spikes at spawns | Worst frame in the run | Frames over 33 ms |
+|---|---|---|---|---|---|
+| hb08 (7 group spawns) | before | 1,575 ms | 29 | 1,575 ms | 21 |
+| | after | 18.8 ms | 0 | 30.0 ms | 0 |
+| hb20 (4 standing, 5 group spawns) | before | 3,925 ms | 6 | 3,925 ms | 12 |
+| | after | 21.8 ms | 0 | 27.5 ms | 0 |
+
+Each enemy had been read and decoded on its spawn frame (about 0.25 s an enemy, most of it in index opens and clip building). The area's fighters are now read ahead with the area; see [T432](../tasks/T432-enemy-spawns-without-a-pause.md).
