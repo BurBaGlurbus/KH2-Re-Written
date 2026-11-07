@@ -7,6 +7,7 @@ pub mod area;
 pub mod chests;
 pub mod cutscene;
 pub mod early_renderer;
+pub mod gummi_flight;
 pub mod host;
 pub mod image_inspector;
 pub mod keyblade_board;

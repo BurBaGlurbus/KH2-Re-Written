@@ -14,8 +14,8 @@
 //! its tests' output that way).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use kh2rw::{
-    cutscene, image_inspector, launcher, model_inspector, sandbox, sephiroth, test_room, title,
-    world_map,
+    cutscene, gummi_flight, image_inspector, launcher, model_inspector, sandbox, sephiroth,
+    test_room, title, world_map,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -46,6 +46,7 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
         "event" => cutscene::main(args, false),
         "sephiroth" => sephiroth::main(args, false),
         "wm" => world_map::main(args, false),
+        "gummi" => gummi_flight::main(args, false),
         "model_inspector" => model_inspector::main(args),
         "image_inspector" => image_inspector::main(args),
         // The developer launcher: the test list after the folder check.
@@ -56,7 +57,7 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: kh2fm [title|room|talk|play|tt|eh|event|sephiroth|wm|model_inspector|image_inspector|--version] [program arguments]"
+                "usage: kh2fm [title|room|talk|play|tt|eh|event|sephiroth|wm|gummi|model_inspector|image_inspector|--version] [program arguments]"
             );
             ExitCode::FAILURE
         }

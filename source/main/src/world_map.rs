@@ -247,6 +247,15 @@ struct WorldMap {
     gummi_result: Option<(visual::gummi_result::ResultPanel, u8)>,
     /// The after-clear menu (0x35) after the result panel, for its route.
     gummi_list: Option<(visual::gummi_list::ListMenu, u8)>,
+    /// A flight chosen in mission select (route, level, EX): the world map
+    /// ends and the flight part starts (`gummi_flight`).
+    flight: Option<(u8, u8, bool)>,
+    /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>`:
+    /// a flight's numbers, for the result panel as the map opens again.
+    gummi_return: Option<[u32; 7]>,
+    /// The install, the manifest and this map's other arguments, which a
+    /// flight hands back.
+    launch: (PathBuf, PathBuf, Vec<String>),
     /// The landing's target once a world point is decided.
     jump: Option<world_state::Target>,
     /// 03system 'cmd': each command's execute id (FUN_1403b68b0).
@@ -1115,6 +1124,50 @@ fn gummi_save_write(
     }
 }
 
+/// Opens the result panel for a flight's numbers (score, medals,
+/// destroyed, rank, rank up) on route `route`'s `level`.
+fn open_gummi_result(
+    wm: &mut WorldMap,
+    ui: &UiRes,
+    route: u8,
+    level: u8,
+    ex: bool,
+    numbers: [u32; 5],
+) {
+    let at = |k: usize| numbers[k];
+    let missions = ui
+        .ui
+        .routes
+        .get(&route)
+        .map(|p| p.missions)
+        .unwrap_or_default();
+    let saved = missions[usize::from(ex)][(level.clamp(1, 3) - 1) as usize];
+    let mut run = ::gummi::Mission {
+        score: at(0),
+        medals: at(1).min(255) as u8,
+        rank: at(3).min(16) as u8,
+        rank_up: at(4) != 0,
+        ..::gummi::Mission::default()
+    };
+    run.counters[1] = at(2).min(0xffff) as u16;
+    wm.log.push(
+        serde_json::json!({"event":"gummi_result_open","tick":wm.tick,
+                "route":route,"level":level,"ex":ex,"run":format!("{run:?}")}),
+    );
+    wm.gummi_result = Some((
+        visual::gummi_result::ResultPanel::new(visual::gummi_result::ResultInput {
+            route_name: ui.ui.message(gummi::route_name(route)),
+            level,
+            ex,
+            kind: level - 1,
+            run,
+            saved,
+            first: level == 1 && !saved.cleared,
+        }),
+        route,
+    ));
+}
+
 /// The Gummi menu for one tick; true while it is up. [Not built] The leave
 /// window (0x4ab0) isn't drawn, so World Map returns at once; ship select
 /// and the editor end the run as the route did before.
@@ -1131,6 +1184,19 @@ fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             .fold(0, |a, b| a | b)
     });
     let (pressed, repeat) = (wm.pad.pressed | extra, wm.pad.repeat | extra);
+    // Back from a flight: its result panel first (battle phase 0xe on).
+    if let Some([route, level, ex, score, medals, destroyed, rank]) = wm.gummi_return.take() {
+        let route = route.clamp(1, 9) as u8;
+        open_gummi_result(
+            wm,
+            ui,
+            route,
+            level.clamp(1, 3) as u8,
+            ex != 0,
+            [score, medals, destroyed, rank, 0],
+        );
+        return true;
+    }
     // The after-clear menu (0x35): 1 retry, 2 the Gummi menu, 3 the world
     // map (FUN_1401e17d0, FUN_140151930). [Not built] Retry needs the flight:
     // it returns to the map.
@@ -1244,37 +1310,23 @@ fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         {
             let n: Vec<u32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
             let at = |k: usize| n.get(k).copied().unwrap_or(0);
-            let missions = ui
-                .ui
-                .routes
-                .get(&route)
-                .map(|p| p.missions)
-                .unwrap_or_default();
-            let saved = missions[usize::from(ex)][(level.clamp(1, 3) - 1) as usize];
-            let mut run = ::gummi::Mission {
-                score: at(0),
-                medals: at(1).min(255) as u8,
-                rank: at(3).min(16) as u8,
-                rank_up: at(4) != 0,
-                ..::gummi::Mission::default()
-            };
-            run.counters[1] = at(2).min(0xffff) as u16;
-            wm.log.push(
-                serde_json::json!({"event":"gummi_result_open","tick":wm.tick,
-                "route":route,"level":level,"ex":ex,"run":format!("{run:?}")}),
-            );
-            wm.gummi_result = Some((
-                visual::gummi_result::ResultPanel::new(visual::gummi_result::ResultInput {
-                    route_name: ui.ui.message(gummi::route_name(route)),
-                    level,
-                    ex,
-                    kind: level - 1,
-                    run,
-                    saved,
-                    first: level == 1 && !saved.cleared,
-                }),
+            open_gummi_result(
+                wm,
+                ui,
                 route,
-            ));
+                level,
+                ex,
+                [at(0), at(1), at(2), at(3), at(4)],
+            );
+            return true;
+        }
+        // The flight (battle mode, FUN_14024ffb0 -> FUN_140151a50).
+        if let Some(visual::gummi_menu::Choice::Fly { level, ex }) = choice {
+            wm.log.push(
+                serde_json::json!({"event":"gummi_flight_start","tick":wm.tick,
+                "route":route,"level":level,"ex":ex}),
+            );
+            wm.flight = Some((route, level, ex));
             return true;
         }
         if choice
@@ -3232,7 +3284,7 @@ fn finish(
     }
     // The jump (FUN_1403946d0 → FUN_140152990): the world map ends and,
     // given a field config to start from, the field opens at the target.
-    let jumped = wm.jump.is_some() && wm.autoplay.is_none();
+    let jumped = (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none();
     let done = jumped
         || wm.autoplay.is_some()
             && wm.tick >= AUTOPLAY_END
@@ -3240,6 +3292,9 @@ fn finish(
     if closed.read().count() > 0 || keys.just_pressed(KeyCode::Escape) || done {
         for line in wm.log.drain(..) {
             println!("{line}");
+        }
+        if let Some((route, level, ex)) = wm.flight.filter(|_| wm.autoplay.is_none()) {
+            println!("{}", start_flight(&wm, camp.0.as_ref(), route, level, ex));
         }
         if let Some(t) = wm.jump {
             println!(
@@ -3301,6 +3356,64 @@ fn landing_image(
     }
     d.seal();
     d
+}
+
+/// Starts the flight part (`kh2fm gummi`) with this map's arguments to hand
+/// back. The save it hands over stands at the route's place on the map
+/// (FUN_140153160: world 0xf, area 0, entrance 13 + route - 1), where the
+/// flight returns.
+fn start_flight(
+    wm: &WorldMap,
+    camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
+    route: u8,
+    level: u8,
+    ex: bool,
+) -> serde_json::Value {
+    let (root, manifest, launch) = &wm.launch;
+    let mut args = vec![
+        "gummi".to_owned(),
+        root.to_string_lossy().into_owned(),
+        manifest.to_string_lossy().into_owned(),
+        "--route".into(),
+        route.to_string(),
+        "--level".into(),
+        level.to_string(),
+    ];
+    if ex {
+        args.push("--ex".into());
+    }
+    for a in launch {
+        args.push("--wm".into());
+        args.push(a.clone());
+    }
+    let target = world_state::Target {
+        world: 0xf,
+        area: 0,
+        entrance: 13 + route.saturating_sub(1),
+        spawn: None,
+    };
+    let image = match (&wm.field, &wm.gummi_save) {
+        (Some(h), _) => Some(landing_image(wm, h, target, camp)),
+        (None, Some(save)) => Some(save.clone()),
+        (None, None) => None,
+    };
+    let handed = image
+        .as_ref()
+        .is_some_and(|i| crate::save_files::write_handoff(i).is_ok());
+    if handed {
+        for a in [
+            "--load-image".to_owned(),
+            crate::save_files::handoff_path()
+                .to_string_lossy()
+                .into_owned(),
+        ] {
+            args.push("--wm".into());
+            args.push(a);
+        }
+    }
+    let started = crate::save_files::start_next(args);
+    serde_json::json!({"event":"flight_start","route":route,"level":level,"ex":ex,
+        "save":handed,"started":started})
 }
 
 /// Writes the field config for `target` and, unless the run is unattended,
@@ -3390,6 +3503,19 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     // A save to start from, and a file a landing's save also goes to (tests).
     let mut load_image: Option<save::data::SaveData> = None;
     let mut save_dump: Option<PathBuf> = None;
+    let mut gummi_return: Option<[u32; 7]> = None;
+    // The arguments a flight hands back: all but the save and the result.
+    let mut launch = Vec::new();
+    {
+        let mut it = args[2..].iter().map(|a| a.to_string_lossy().into_owned());
+        while let Some(a) = it.next() {
+            if a == "--load-image" || a == "--gummi-result" {
+                it.next();
+            } else {
+                launch.push(a);
+            }
+        }
+    }
     let mut options = args[2..].iter();
     while let Some(option) = options.next() {
         let mut value = || -> Result<String> {
@@ -3438,6 +3564,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                 load_image = Some(crate::test_room::game_save::read_image(&path)?);
             }
             Some("--save-dump") => save_dump = Some(PathBuf::from(value()?)),
+            Some("--gummi-result") => {
+                let v = value()?;
+                let n: Vec<u32> = v
+                    .split(':')
+                    .map(|p| p.trim().parse::<u32>())
+                    .collect::<std::result::Result<_, _>>()?;
+                gummi_return = Some(std::array::from_fn(|k| n.get(k).copied().unwrap_or(0)));
+            }
             // World-event bits to mark seen (FUN_1403deab0), as a save would
             // hold them.
             Some("--seen") => {
@@ -3780,6 +3914,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi: None,
         gummi_result: None,
         gummi_list: None,
+        flight: None,
+        gummi_return,
+        launch: (args[0].clone(), args[1].clone(), launch),
         jump: None,
         commands,
         sounds: Vec::new(),

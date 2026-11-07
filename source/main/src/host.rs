@@ -553,6 +553,7 @@ fn part_name(program: &str) -> &str {
     match program {
         "title" => "Title",
         "wm" => "World map",
+        "gummi" => "Gummi flight",
         "event" => "Event",
         "launcher" => "Launcher",
         _ => "Test room",
@@ -703,6 +704,7 @@ pub fn prepare(request: Request) -> Prepared {
         "title" => crate::title::prepare(args).map_err(text),
         "wm" => crate::world_map::prepare(args).map_err(text),
         "event" => crate::cutscene::prepare(args).map_err(text),
+        "gummi" => crate::gummi_flight::prepare(args).map_err(text),
         "launcher" => crate::launcher::prepare(args).map_err(text),
         "room" | "talk" | "play" | "tt" | "eh" => {
             crate::test_room::prepare(&program, args).map_err(text)
