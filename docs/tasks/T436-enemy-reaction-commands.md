@@ -119,5 +119,5 @@ open.
 
 ## Next
 
-T437: bosses' reaction commands (the B_* scripts in `coverage.md`), and the kit's captures
+T439: bosses' reaction commands (the B_* scripts in `coverage.md`), and the kit's captures
 for an area reached after the room loads.

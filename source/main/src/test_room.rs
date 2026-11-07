@@ -2186,9 +2186,9 @@ pub fn clip_for(
                 clip.actionable.push((start, stop));
             }
             0 | 1 => clip.actionable.push((start, stop)),
-            // Script windows (16, 17), reaction offers (20), the partner's
+            // Script windows (16..19), reaction offers (20), the partner's
             // command (25) and the state (26).
-            16 | 17 | 20 | 25 | 26 => {
+            16..=20 | 25 | 26 => {
                 let p = record.parameters.first().copied().unwrap_or(0);
                 clip.windows.push((start, stop, record.trigger, p));
             }
@@ -4505,7 +4505,7 @@ pub fn load(
     .inspect_err(|e| eprintln!("Drive forms unavailable: {e}"))
     .ok()
     .map(|mut f| {
-        f.base_external = base_external;
+        f.base_external = base_external.into();
         f.system_pax = system_pax.map(Arc::new);
         f.texcommon = texcommon;
         f.prize_pax = prize_pax.map(Arc::new);
@@ -8507,9 +8507,15 @@ pub fn simulate(
         // row (command 0x51), with the override art; record 1 is the
         // reaction command. The cursor keeps its row (FUN_1403b11e0).
         let limit_running = game.party_limit.is_some();
+        // An enemy's script holding the decks (`command_override_top`,
+        // records 3..6; reaction_command::enemy_deck), unless a limit's or a
+        // summon's commands hold the menu.
+        let enemy_deck = (!limit_running && summon::offers(&game).is_none())
+            .then(|| reaction_command::enemy_deck(&gallery.actors))
+            .flatten();
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
-        if limit_running {
+        if limit_running || enemy_deck.is_some() {
             if game.deck_saved.is_none() {
                 game.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
             }
@@ -8577,6 +8583,42 @@ pub fn simulate(
                 }
             }
         }
+        // FUN_1403f36c0 / FUN_1403f3860: both decks are the four records
+        // (FUN_1403b0f20 for each), and FUN_1403b2910 closed any list.
+        if let Some((_, rows)) = enemy_deck {
+            let names = game.reaction_commands.as_ref().map(|c| &c.names);
+            let deck = game.second_deck.as_ref();
+            let items: Vec<Item> = rows
+                .iter()
+                .map(|cmd| Item {
+                    label: names.and_then(|n| n.get(cmd).cloned()).unwrap_or_default(),
+                    icon: deck.and_then(|d| d.commands.get(cmd)).map_or(1, |c| c.icon),
+                    colour: 0,
+                })
+                .collect();
+            m.menu.close_sub();
+            // [Tour setup] An unattended enemy run puts the cursor on the
+            // row that does something (dispatcher case not 0).
+            if game.enemy_battle_tour
+                && enemy_battle_tour::mashes()
+                && let Some(k) = rows.iter().position(|cmd| {
+                    game.reaction_commands
+                        .as_ref()
+                        .and_then(|c| c.rows.get(cmd))
+                        .is_some_and(|r| r.exec != 0)
+                })
+            {
+                m.menu.cursor = k;
+            }
+            m.menu.items = items.clone();
+            m.menu.opens = vec![None; rows.len()];
+            m.menu.second = items;
+            m.menu.second_opens = vec![None; rows.len()];
+            m.menu.overridden = [true, true, true, true, false, false, false, false];
+            for (k, r) in records.iter_mut().take(rows.len()).enumerate() {
+                *r = Some(reaction_command::ENEMY_DECK + k);
+            }
+        }
         // Trinity Limit's special deck (mode 3: FUN_1403b19b0 over
         // DAT_142ae9ab0), or Chicken Little's (mode 5), takes the shown
         // deck's rows.
@@ -8629,7 +8671,7 @@ pub fn simulate(
             }
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).
-        let free_deck = offers.is_none() && m.menu.list.is_none();
+        let free_deck = offers.is_none() && m.menu.list.is_none() && enemy_deck.is_none();
         shortcut_menu::update(&mut game, &mut m.menu, was_shortcut, free_deck && !talking);
         // [Test-room choice] While a limit runs only its rows are taken:
         // the checks other commands make during a limit are not traced.
@@ -8669,13 +8711,17 @@ pub fn simulate(
         ) != before;
         attack = decision == Decision::Execute(0)
             && !limit_running
+            && enemy_deck.is_none()
             && m.menu.rows().first().is_some_and(|i| i.icon == 1);
         // A row a limit's command took runs that command, not the row's own.
         let mut took_offer = false;
         if let Decision::Execute(row) = decision
             && let Some(record) = records.get(row).copied().flatten()
         {
-            game.limit_decide = Some(record);
+            match record.checked_sub(reaction_command::ENEMY_DECK) {
+                Some(k) => game.reaction.deck_pick = Some(k),
+                None => game.limit_decide = Some(record),
+            }
             took_offer = true;
         }
         // The command menu's own sounds (magicsfx-01 §5): a sub-menu push
@@ -17610,6 +17656,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         debug_menu::tick,
                         (
                             area_enemies::read_ahead,
+                            boss::area_captures,
                             enemy_gallery::service,
                             enemy_assets::service,
                         )

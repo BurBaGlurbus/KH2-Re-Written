@@ -220,6 +220,9 @@ pub struct State {
     pub pulse: bool,
     /// Sora asked for a command since the last tick (his update's request).
     pub request_made: bool,
+    /// The deck row (0..3) picked while an enemy's script held the decks
+    /// ([`enemy_deck`]); carried out on the next tick.
+    pub deck_pick: Option<usize>,
 }
 
 impl Default for State {
@@ -238,8 +241,27 @@ impl Default for State {
             glow_area: None,
             pulse: false,
             request_made: false,
+            deck_pick: None,
         }
     }
+}
+
+/// The menu's record numbers for an enemy's deck rows (a party limit's
+/// special rows start at 100).
+pub const ENEMY_DECK: usize = 200;
+
+/// The deck rows a battle actor's script holds (`command_override_top`,
+/// FUN_1403b2910 → the manager's records 3..6, its object the target):
+/// while record 3 holds a command, FUN_1403f36c0 and FUN_1403f3860 build the
+/// top and the second deck from these four records alone.
+pub fn enemy_deck(actors: &[GalleryActor]) -> Option<(u32, [u16; 4])> {
+    actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
+        enemy_battle::Brain::Script(s) => Some((
+            a.id as u32,
+            [s.offers[3]?, s.offers[4]?, s.offers[5]?, s.offers[6]?],
+        )),
+        _ => None,
+    })
 }
 
 impl State {
@@ -622,6 +644,33 @@ pub fn tick(
         }
         _ => {}
     }
+    // A row picked from an enemy's deck: the request runs as any command's
+    // (FUN_1403d6fc0), so dispatcher case 0 (the "?" rows, command 104) does
+    // nothing and the others reach FUN_1403a8b10's default branch on the
+    // script's object. A menu decide is not held (+0xdd8 takes Triangle's).
+    if let Some(k) = state.deck_pick.take()
+        && let Some((owner, rows)) = enemy_deck(actors)
+        && let Some(&command) = rows.get(k)
+    {
+        let row = commands.rows.get(&command).copied();
+        game.event(serde_json::json!({"event":"enemy_deck_pick","tick":tick,
+            "row":k,"command":command,"owner":owner}));
+        if row.is_some_and(|r| r.exec != 0) {
+            if let Some(&counter) = commands.counters.get(&command) {
+                game.command_presses.push(counter);
+            }
+            let c = rc::Candidate {
+                command,
+                target: rc::Target {
+                    owner,
+                    ..Default::default()
+                },
+                source: rc::Source::Offered,
+                ..Default::default()
+            };
+            carry_out(&mut game, actors, c, row, tick);
+        }
+    }
     game.reaction = state;
     game.reaction_commands = Some(commands);
 }
@@ -981,6 +1030,15 @@ fn carry_out(
             // tested his windows (FUN_1403b6950). FUN_1401b15f0, which takes
             // a request only in a command window, is the party members'
             // update (+0xe18 flags), not his.
+            // Camera 3's object: the target of Sora's +0xdc8 record, the
+            // one his Retaliating Slash turns to (FUN_1403d6d50), here the
+            // actor whose TARGET point is the one selected.
+            let selected = game.selected_target.and_then(|at| {
+                actors.iter().find_map(|a| {
+                    let t = a.battle.as_ref()?.pose.targets.first()?;
+                    (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id)
+                })
+            });
             if let Some(battle) = actors
                 .iter_mut()
                 .find(|a| a.id as u32 == c.target.owner)
@@ -995,11 +1053,20 @@ fn carry_out(
                 // FUN_1403d6fc0 → FUN_1403aa180 for the leader (+0x6c8 bit
                 // 7, set by his constructor FUN_1403a7a40): the record's
                 // +0x1d camera 1 watches the command's target (FUN_140176310,
-                // camera mode 3) until Sora can act again. [U] Camera 3
-                // watches the +0xdc8 record's target (Dragoon's and
-                // B_EX130's Jump), which the room does not keep.
-                if row.is_some_and(|r| r.camera == 1) {
-                    game.camera_watch = Some(super::boss::Watch::Actor(c.target.owner as u64));
+                // camera mode 3) until Sora can act again; camera 3 watches
+                // the +0xdc8 record's target (Dragoon's and B_EX130's Jump)
+                // when there is one. [U] The exe makes this call for every
+                // command FUN_1403d6fc0 runs; the room only for these.
+                match row.map(|r| r.camera) {
+                    Some(1) => {
+                        game.camera_watch = Some(super::boss::Watch::Actor(c.target.owner as u64));
+                    }
+                    Some(3) => {
+                        if let Some(id) = selected {
+                            game.camera_watch = Some(super::boss::Watch::Actor(id));
+                        }
+                    }
+                    _ => {}
                 }
                 // FUN_1403b5fa0: trigger 11 on the target's script.
                 battle

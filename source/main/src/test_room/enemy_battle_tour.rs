@@ -13,25 +13,19 @@ const DEFAULT_MODELS: &[&str] = &["M_EX020", "M_EX990", "M_EX010"];
 pub fn roster() -> bool {
     std::env::var_os("KH2RW_TOUR_ROSTER").is_some()
 }
-/// The roster's `KH2RW_TOUR_MODELS` (none: every enemy that can fight).
-pub fn roster_models() -> Vec<String> {
-    std::env::var("KH2RW_TOUR_MODELS")
-        .map(|l| l.split(',').map(str::to_owned).collect())
-        .unwrap_or_default()
-}
 /// The roster and the area run take every reaction command an enemy offers
 /// (Triangle every 10 ticks while one shows) [tour setup].
 pub fn presses_reactions() -> bool {
     roster() || area_enemies::enabled()
 }
-/// The tick's Triangle while an enemy's command shows: the roster mashes
-/// (every 2 ticks, so a press lands in Sora's short command windows, and
-/// holds Attack meanwhile); the area run keeps its every 10 ticks unless
-/// `KH2RW_TOUR_RC_MASH` asks it to do as the roster does.
+/// The tick's Triangle while an enemy's command shows: the roster presses
+/// every tick (a command can show for one tick, and Sora's command windows
+/// are short; Attack is held meanwhile); the area run keeps its every 10
+/// ticks unless `KH2RW_TOUR_RC_MASH` asks it to do as the roster does.
 pub fn reaction_press(tick: u64) -> bool {
-    tick.is_multiple_of(if mashes() { 2 } else { 10 })
+    mashes() || tick.is_multiple_of(10)
 }
-fn mashes() -> bool {
+pub fn mashes() -> bool {
     roster() || std::env::var_os("KH2RW_TOUR_RC_MASH").is_some()
 }
 const ROSTER_SLOT: u64 = 720;

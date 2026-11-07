@@ -156,8 +156,8 @@ pub struct Clip {
     /// Frame trigger 1: an object effect starts (tick, effect number);
     /// Wisdom's shots ride on it (FUN_14040dd70 case 1).
     pub effects: Vec<(u32, i16)>,
-    /// Range triggers 16, 17 (script window bits, ctl+0x154), 20 (offer
-    /// a reaction command every tick) and 26: (start, end, id, first
+    /// Range triggers 16..19 (script window bits, ctl+0x154), 20 (offer
+    /// a reaction command every tick), 25 and 26: (start, end, id, first
     /// parameter) (FUN_14040d810).
     pub windows: Vec<(u32, u32, u8, i16)>,
     /// Frame trigger 9: a one-frame script mark (ctl+0x155 bit 0).
@@ -1539,6 +1539,18 @@ impl Player {
             .iter()
             .find(|w| w.2 == 26 && (w.0..=w.1).contains(&frame))
             .map(|w| w.3 as u16)
+    }
+
+    /// Range triggers 0x10..=0x13 on the current frame as bits 0..=3: the
+    /// motion's script window bits (ctl+0x154) that
+    /// `trap_obj_motion_check_range` reads (FUN_14042d1e0).
+    pub fn script_ranges(&self, clips: &Clips) -> u8 {
+        let frame = self.motion_frame(clips);
+        self.clip(clips)
+            .windows
+            .iter()
+            .filter(|w| (16..=19).contains(&w.2) && (w.0..=w.1).contains(&frame))
+            .fold(0, |bits, w| bits | 1 << (w.2 - 16))
     }
 
     /// Motion range 25 (FUN_14040d810 case 0x19: +0x18c bit 20 with the

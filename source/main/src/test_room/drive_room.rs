@@ -55,8 +55,9 @@ pub struct FormSources {
     /// rebuilds.
     base_object: String,
     /// The motions from other files in his kit (limits, summons, captures): a
-    /// rebuilt kit keeps them.
-    pub base_external: Vec<character_kit::KitMotion>,
+    /// rebuilt kit keeps them, and an area's captures add to them
+    /// (`boss::area_captures`).
+    pub base_external: std::sync::RwLock<Vec<character_kit::KitMotion>>,
     /// `memt` row 0 (FUN_140405190): the object id of each form.
     pub form_objects: [u16; 7],
     /// `memt`, whose other rows hold a world costume's forms.
@@ -183,7 +184,7 @@ impl FormSources {
         Ok(FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),
-            base_external: Vec::new(),
+            base_external: Default::default(),
             form_objects,
             memt: memt.to_vec(),
             sklt,
@@ -620,7 +621,10 @@ impl FormSources {
                 external: if worn {
                     boss::chest_clips()
                 } else if form == 0 {
-                    self.base_external.clone()
+                    self.base_external
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
                 } else {
                     Vec::new()
                 },
@@ -1137,6 +1141,21 @@ impl DriveRt {
         self.loading = None;
         self.reweapon = Some(self.shown);
         self.start_load(self.shown);
+    }
+
+    /// Base Sora's external motions changed (an area's captures,
+    /// `boss::area_captures`): only his kit is rebuilt, as a Keyblade change
+    /// rebuilds it. On screen it swaps in when ready; in a form, the revert
+    /// builds it.
+    pub fn base_kit_changed(&mut self) {
+        self.ready.remove(&0);
+        self.stash.remove(&0);
+        if self.loading.as_ref().is_some_and(|l| l.0 == 0) {
+            self.loading = None;
+        }
+        if self.shown == 0 && self.outfit.is_none() {
+            self.reweapon = Some(0);
+        }
     }
 
     /// Whether form `form`'s kit can be swapped in now.

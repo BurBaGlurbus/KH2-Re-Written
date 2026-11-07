@@ -2,17 +2,17 @@
   "schema_version": 1,
   "game": "KH2 Final Mix",
   "baseline": "Steam app 2552430 build 15194255 candidate - supported profile unqualified",
-  "ledger_sha256": "8af2f343536880d29575d435843fa50e49a69eb19aa2f98bb85ef728a6afd050",
+  "ledger_sha256": "20c7007aa84466bad1e850aa58f95bfdd1a129b7f8d494921858d67c3c139766",
   "inventories": {
     "decompilation": {
       "complete": false,
-      "tracked": 230,
+      "tracked": 233,
       "passed": 0,
       "statuses": {
         "BLOCKED": 0,
         "FAIL": 0,
         "NOT RUN": 0,
-        "PARTIAL": 230,
+        "PARTIAL": 233,
         "PASS": 0
       },
       "tracked_percent": 0.0,

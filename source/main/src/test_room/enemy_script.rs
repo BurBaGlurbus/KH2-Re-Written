@@ -166,6 +166,8 @@ pub struct HostFacts {
     pub player_centre: f32,
     /// Sora's zone tag (+0xcf4) from the area's zone task, when one runs.
     pub player_zone: Option<u32>,
+    /// Sora's script window bits and range-26 state on this tick's frame.
+    pub player_ranges: Option<(u8, Option<u16>)>,
 }
 
 /// The id of the room's enemy as a stand-in in a script's world.
@@ -192,6 +194,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_zone_tag(&self) -> Option<u32> {
         self.facts.player_zone
+    }
+    fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
+        self.facts.player_ranges
     }
     fn player_mp(&self) -> Option<(i32, i32)> {
         self.facts.player_mp
@@ -1550,6 +1555,21 @@ impl ScriptBrain {
                     if r < self.offers.len() {
                         self.offers[r] = Some(words[1] as u16);
                         self.offer_targets[r] = other;
+                    }
+                }
+                // 1:237 FUN_1404300a0 → FUN_1403b2910: the four commands on
+                // records 3..6 with the object as their target (priority
+                // 100, over an empty record or one below 101 [I: the room
+                // keeps no record priorities]); the decks show them.
+                Event::Service {
+                    name: "command_override_top",
+                    words,
+                    object,
+                    ..
+                } => {
+                    for (k, &cmd) in words[..4].iter().enumerate() {
+                        self.offers[3 + k] = u16::try_from(cmd).ok();
+                        self.offer_targets[3 + k] = object;
                     }
                 }
                 Event::Service {

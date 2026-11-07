@@ -3,9 +3,11 @@
 //! chain state, flags and the name from `msg/us/sys.bar`), then for every
 //! objentry model the commands its own data grants: the REACTION shapes of its
 //! collision table (BAR type 23, kind 5: the argument is the command,
-//! FUN_140407de0) and the motion ranges that carry a command (range 20: the
-//! manager's record 1, FUN_1403b2850; 25: the partner's command; 26: the state
-//! a follow-up chains from, FUN_1403ba070). Prints names and numbers only.
+//! FUN_140407de0), its capture slots, and the motion ranges that switch a
+//! REACTION group or command on (4, 6: FUN_14040d810) or carry a command
+//! (range 20: the manager's record 1, FUN_1403b2850; 25: the partner's
+//! command; 26: the state a follow-up chains from, FUN_1403ba070). Prints
+//! names and numbers only.
 //!
 //! cargo run -p data --release --example reaction_inventory --locked -- <Steam-root> <manifest>
 use data::{
@@ -180,7 +182,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 };
                 for r in found.iter().flat_map(|f| f.records.ranges.iter()) {
-                    if matches!(r.trigger, 20 | 25 | 26) {
+                    if matches!(r.trigger, 4 | 6 | 20 | 25 | 26) {
                         lines.push(format!(
                             "  motion slot {slot} range {} {}..{} {:?}",
                             r.trigger, r.start_frame, r.end_frame, r.parameters

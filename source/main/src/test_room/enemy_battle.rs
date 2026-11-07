@@ -1505,6 +1505,10 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
             a.facts.player_zone = game.sora_zone;
+            a.facts.player_ranges = Some((
+                game.sora.player.script_ranges(&game.clips),
+                game.sora.player.reaction_state(&game.clips),
+            ));
             a.set_zone_tag(
                 game.actor_zones
                     .iter()

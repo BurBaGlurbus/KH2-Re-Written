@@ -1412,6 +1412,21 @@ impl Ctx<'_> {
             if let Some(tag) = self.env.player_zone_tag() {
                 proxy.sys.rtn_time[7] = tag;
             }
+            // His motion's script windows and state, for
+            // `obj_motion_check_range` and FUN_1403ba070 on him.
+            if !self.world.player_scripted
+                && let Some((ranges, state)) = self.env.player_motion_ranges()
+            {
+                let flags = &mut proxy.sys.motion.flags;
+                flags.ranges = ranges;
+                match state {
+                    Some(v) => {
+                        flags.word |= 0x20_0000;
+                        proxy.sys.event_parameter = u32::from(v);
+                    }
+                    None => flags.word &= !0x20_0000,
+                }
+            }
             return Ok(proxy);
         }
         if let Some(k) = self.world.held.iter().position(|o| o.id == id) {

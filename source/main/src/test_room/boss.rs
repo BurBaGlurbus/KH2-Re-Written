@@ -18,10 +18,20 @@ const CAPTURE_SPAN: usize = 64;
 /// The objects whose captured motions fit Sora's kit's ids (0x7000..0x7800).
 const CAPTURE_OBJECTS: usize = 0x800 / CAPTURE_SPAN;
 
-/// The objects of this room whose motion sets capture Sora, and the slots that
-/// hold him (Sephiroth: N_HB630.mset 252 AQ90 the Block pose, 253 AQ90 the
-/// Block counter, 254 AQ91 the grab). Read once, for his kit.
-static CAPTURES: std::sync::OnceLock<Vec<(u32, Vec<usize>)>> = std::sync::OnceLock::new();
+/// The objects whose motion sets capture Sora, in the order their ids were
+/// given, and the slots that hold him (Sephiroth: N_HB630.mset 252 AQ90 the
+/// Block pose, 253 AQ90 the Block counter, 254 AQ91 the grab). The room's
+/// load fills it for his kit; an area reached later adds its own
+/// ([`area_captures`]), so an object keeps its ids.
+static CAPTURES: std::sync::Mutex<Vec<(u32, Vec<usize>)>> = std::sync::Mutex::new(Vec::new());
+/// Every registered object's captured motions (the base kit's share of its
+/// external motions), and the objects whose sets were read already.
+static CAPTURE_MOTIONS: std::sync::Mutex<Vec<KitMotion>> = std::sync::Mutex::new(Vec::new());
+static CAPTURES_READ: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn captures() -> std::sync::MutexGuard<'static, Vec<(u32, Vec<usize>)>> {
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 static CHEST_OBJECTS: std::sync::OnceLock<Vec<(bool, u32)>> = std::sync::OnceLock::new();
 
@@ -58,8 +68,8 @@ pub fn chest_objects(objects: &[objentry::ObjectEntry]) -> Vec<(bool, u32)> {
 /// The id Sora's kit keeps a boss's captured motion under: below the
 /// summons' (0x7800..) and above the limits' (0x4000..).
 pub fn capture_clip(object: u32, slot: i32) -> Option<u16> {
-    let (index, (_, slots)) = CAPTURES
-        .get()?
+    let captures = captures();
+    let (index, (_, slots)) = captures
         .iter()
         .enumerate()
         .find(|(_, (o, _))| *o == object)?;
@@ -67,22 +77,26 @@ pub fn capture_clip(object: u32, slot: i32) -> Option<u16> {
     Some(clip_id(index, slot))
 }
 
+/// Whether a kit motion id is one of these captures (the base kit's
+/// external motions hold the limits' and summons' too).
+pub fn is_capture_clip(id: u16) -> bool {
+    (0x7000..0x7800).contains(&id)
+}
+
 fn clip_id(index: usize, slot: usize) -> u16 {
     0x7000 | (index * CAPTURE_SPAN + slot - CAPTURE_SLOT) as u16
 }
 
 /// Sora's captured motions for his kit, from Sephiroth's motion set and those
-/// of `objects`: (clip id, body motion, Keyblade motion).
+/// of `objects`, added to the ones registered before: (clip id, body motion,
+/// Keyblade motion) of every registered object.
 pub fn capture_motions(
     source: &data::probe_source::ProbeSource,
     objects: impl Iterator<Item = u32>,
-) -> Vec<(
-    u16,
-    data::motion::SelectedMotion,
-    Option<data::motion::SelectedMotion>,
-)> {
+) -> Vec<KitMotion> {
     let mut out = Vec::new();
-    let mut captures = Vec::new();
+    let mut read = CAPTURES_READ.lock().unwrap_or_else(|e| e.into_inner());
+    let mut captures = captures();
     // Tinker Bell's revive of Sora captures him too.
     let mut wanted = vec![enemy_battle::SEPHIROTH, u32::from(summon::TINKER_BELL)];
     for object in objects {
@@ -90,39 +104,37 @@ pub fn capture_motions(
             wanted.push(object);
         }
     }
+    let first = read.is_empty();
+    wanted.retain(|o| !read.contains(o));
+    let all = |out: Vec<KitMotion>| {
+        let mut motions = CAPTURE_MOTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        motions.extend(out);
+        motions.clone()
+    };
+    if wanted.is_empty() && !first {
+        return all(out);
+    }
     let Ok(mut library) = data::path_lookup::Library::open(source) else {
-        return out;
+        return all(out);
     };
     let Some(objects) = library
         .read("00objentry.bin")
         .ok()
         .and_then(|b| objentry::read(&b).ok())
     else {
-        return out;
+        return all(out);
     };
-    // The roster tour summons its models into a room that spawns none of
-    // them [tour setup].
-    if super::enemy_battle_tour::roster() {
-        for model in super::enemy_battle_tour::roster_models() {
-            if let Some(o) = objects
-                .iter()
-                .find(|o| o.object_type > 1 && o.model_name == model.as_bytes())
-                && !wanted.contains(&o.object_id)
-            {
-                wanted.push(o.object_id);
-            }
-        }
-    }
     // The chests' capture motions: any area's chest may be opened later.
     let chests = chest_objects(&objects);
     let _ = CHEST_OBJECTS.set(chests.clone());
     let mut chest_clips = Vec::new();
     for &(_, id) in &chests {
-        if !wanted.contains(&id) {
-            wanted.insert(1, id);
+        if !wanted.contains(&id) && !read.contains(&id) {
+            wanted.insert(1.min(wanted.len()), id);
         }
     }
     for object in wanted {
+        read.push(object);
         if captures.len() == CAPTURE_OBJECTS {
             eprintln!(
                 "Sora's kit holds the captures of {CAPTURE_OBJECTS} objects; the rest left out"
@@ -183,9 +195,83 @@ pub fn capture_motions(
             captures.push((object, slots));
         }
     }
-    let _ = CAPTURES.set(captures);
-    let _ = CHEST_CLIPS.set(chest_clips);
-    out
+    if !chest_clips.is_empty() {
+        let _ = CHEST_CLIPS.set(chest_clips);
+    }
+    drop(captures);
+    all(out)
+}
+
+/// An area reached after the room loads, or an enemy summoned into it (the
+/// debug gallery, the roster): the objects whose sets capture Sora and are
+/// not in his kit yet are registered, and base Sora's kit is rebuilt with
+/// them in the background and swapped in when ready (as a Keyblade change
+/// rebuilds it). In the installed game a capture plays the captor's own
+/// motion slot (FUN_1403c65e0), so any enemy can move Sora; the room's kit
+/// holds the clips ahead.
+pub fn area_captures(
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    gallery: Option<Res<enemy_gallery::EnemyGallery>>,
+    mut done: Local<Option<((u8, u8), usize)>>,
+) {
+    let Some(gallery) = gallery else {
+        return;
+    };
+    if game.drive.is_none() {
+        return;
+    }
+    let here = area
+        .as_ref()
+        .map_or((0, 0), |a| (a.current.world, a.current.area));
+    let key = (here, gallery.actors.len());
+    if *done == Some(key) {
+        return;
+    }
+    *done = Some(key);
+    let summoned = gallery
+        .actors
+        .iter()
+        .filter_map(|a| gallery.catalog.entries.get(a.entry).map(|e| e.object_id));
+    let objects: Vec<u32> = match area.as_ref() {
+        Some(area) => {
+            let a = &area.current;
+            a.spawns
+                .iter()
+                .map(|s| s.entity.object)
+                .chain(
+                    a.state
+                        .objects
+                        .iter()
+                        .flat_map(|o| o.point.entities.iter().map(|e| e.object)),
+                )
+                .chain(summoned)
+                .collect()
+        }
+        None => summoned.collect(),
+    };
+    {
+        let read = CAPTURES_READ.lock().unwrap_or_else(|e| e.into_inner());
+        if read.is_empty() || objects.iter().all(|o| read.contains(o)) {
+            return;
+        }
+    }
+    let before = captures().len();
+    let motions = capture_motions(&gallery.source, objects.into_iter());
+    let added: Vec<u32> = captures()[before..].iter().map(|(o, _)| *o).collect();
+    if added.is_empty() {
+        return;
+    }
+    if let Some(d) = game.drive.as_mut() {
+        if let Ok(mut external) = d.src.base_external.write() {
+            external.retain(|m| !is_capture_clip(m.0));
+            external.extend(motions);
+        }
+        d.base_kit_changed();
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"capture_kit","tick":tick,
+        "world":here.0,"area":here.1,"objects":added}));
 }
 
 /// The chests' capture motions for a kit worn later (an outfit or a place's
@@ -205,13 +291,14 @@ pub fn chest_clips() -> Vec<KitMotion> {
 /// The lengths of a boss's captured motions in Sora's kit, which its script
 /// reads through `obj_motion_capture` (how long the capture lasts).
 pub fn capture_lengths(clips: &player::Clips, object: u32) -> HashMap<usize, u32> {
-    CAPTURES
-        .get()
-        .into_iter()
-        .flatten()
+    let slots: Vec<usize> = captures()
+        .iter()
         .filter(|(o, _)| *o == object)
-        .flat_map(|(_, slots)| slots.iter())
-        .filter_map(|&slot| {
+        .flat_map(|(_, slots)| slots.iter().copied())
+        .collect();
+    slots
+        .into_iter()
+        .filter_map(|slot| {
             let clip = capture_clip(object, slot as i32)?;
             Some((slot, clips.scripted_clip(clip)?.1.end))
         })
