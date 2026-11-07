@@ -1789,6 +1789,22 @@
           ]
         },
         {
+          "id": "NATIVE-T436-01",
+          "label": "Sora's side of an executed reaction command (combo counters, the record's action, knock-slide, camera on execute, the watch camera's end) - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T436-enemy-reaction-commands.md"
+          ]
+        },
+        {
+          "id": "NATIVE-T436-02",
+          "label": "Reaction command refused in the air for a no-control record - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T436-enemy-reaction-commands.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

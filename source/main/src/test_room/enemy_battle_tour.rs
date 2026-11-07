@@ -13,6 +13,27 @@ const DEFAULT_MODELS: &[&str] = &["M_EX020", "M_EX990", "M_EX010"];
 pub fn roster() -> bool {
     std::env::var_os("KH2RW_TOUR_ROSTER").is_some()
 }
+/// The roster's `KH2RW_TOUR_MODELS` (none: every enemy that can fight).
+pub fn roster_models() -> Vec<String> {
+    std::env::var("KH2RW_TOUR_MODELS")
+        .map(|l| l.split(',').map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+/// The roster and the area run take every reaction command an enemy offers
+/// (Triangle every 10 ticks while one shows) [tour setup].
+pub fn presses_reactions() -> bool {
+    roster() || area_enemies::enabled()
+}
+/// The tick's Triangle while an enemy's command shows: the roster mashes
+/// (every 2 ticks, so a press lands in Sora's short command windows, and
+/// holds Attack meanwhile); the area run keeps its every 10 ticks unless
+/// `KH2RW_TOUR_RC_MASH` asks it to do as the roster does.
+pub fn reaction_press(tick: u64) -> bool {
+    tick.is_multiple_of(if mashes() { 2 } else { 10 })
+}
+fn mashes() -> bool {
+    roster() || std::env::var_os("KH2RW_TOUR_RC_MASH").is_some()
+}
 const ROSTER_SLOT: u64 = 720;
 const ROSTER_ENABLE: u64 = 10;
 const ROSTER_ATTACK: u64 = 390;
@@ -42,12 +63,24 @@ pub fn captures() -> Vec<u64> {
 pub fn attack_pressed(tick: u64) -> bool {
     if roster() {
         let start = ROSTER_START.load(std::sync::atomic::Ordering::Relaxed);
-        tick >= start + ROSTER_ATTACK && tick.is_multiple_of(20)
+        tick >= start + ROSTER_ATTACK
+            && tick.is_multiple_of(20)
+            && !OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
     } else if area_enemies::enabled() {
-        tick >= 300 && tick.is_multiple_of(20)
+        tick >= 300
+            && tick.is_multiple_of(20)
+            && !(mashes() && OFFER_SHOWN.load(std::sync::atomic::Ordering::Relaxed))
     } else {
         (700..1300).contains(&tick) && tick.is_multiple_of(20)
     }
+}
+
+/// An enemy's reaction command shows: the roster holds its Attack presses
+/// so Sora's command windows open for Triangle, as a player would
+/// [tour setup].
+static OFFER_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_offer_shown(shown: bool) {
+    OFFER_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The tick the running roster slot started (for Sora's presses).
