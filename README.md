@@ -28,7 +28,6 @@ The keyboard, mouse and controller follow the PC version. The full list is in [d
 
 ## More
 
-- [What changed in each version](CHANGELOG.md)
 - [Building, checks and contributing](CONTRIBUTING.md)
 - [Folder guide](docs/folder-guide.md) and [architecture](ARCHITECTURE.md)
 - [Progress report](docs/progress/README.md)
