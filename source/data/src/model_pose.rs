@@ -328,6 +328,55 @@ impl Skinning {
             runtime_verified: false,
         })
     }
+    /// Each vertex's one bone and its coordinates in that bone's space, in
+    /// assignment order, when every vertex follows a single bone (the case
+    /// `skin` takes as a plain point transform, its w unused); `None` when
+    /// any vertex has more than one influence.
+    pub fn rigid(&self) -> Option<Vec<(u16, [f32; 3])>> {
+        self.assignments()
+            .map(|assignment| match assignment {
+                [only] => {
+                    let v = only.vertex_bits.map(f32::from_bits);
+                    Some((u16::try_from(only.matrix).ok()?, [v[0], v[1], v[2]]))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    /// `pose_from_worlds`'s bone matrices, without skinning the vertices.
+    pub fn matrices_from_worlds(&self, worlds: &[crate::motion_eval::World]) -> Vec<Matrix> {
+        worlds
+            .iter()
+            .take(self.bones.len())
+            .map(|w| w.matrix())
+            .collect()
+    }
+    /// `sample_evaluated`'s bone matrices and evaluation, without skinning
+    /// the vertices.
+    pub fn evaluated_matrices(
+        &self,
+        motion: &crate::motion::InterpolatedMotion,
+        frame: f32,
+    ) -> io::Result<(Vec<Matrix>, crate::motion_eval::Evaluated)> {
+        if let Some(raw) = &motion.raw {
+            let (matrices, root_translation) = raw.sample(frame)?;
+            return Ok((
+                matrices,
+                crate::motion_eval::Evaluated {
+                    joints: Vec::new(),
+                    root_translation,
+                    stats: Default::default(),
+                    chains: Vec::new(),
+                },
+            ));
+        }
+        let evaluated = crate::motion_eval::evaluate(&self.bones, motion, frame)?;
+        let matrices = evaluated.joints[..self.bones.len()]
+            .iter()
+            .map(|w| w.matrix())
+            .collect();
+        Ok((matrices, evaluated))
+    }
     /// Vertex positions skinned with caller-supplied model-space bone
     /// matrices (row-vector layout, one per bone), in assignment order.
     pub fn positions_with(&self, matrices: &[[[f32; 4]; 4]]) -> io::Result<Vec<[f32; 3]>> {
@@ -452,31 +501,18 @@ impl Skinning {
         motion: &crate::motion::InterpolatedMotion,
         frame: f32,
     ) -> io::Result<(ModelPose, crate::motion_eval::Evaluated)> {
-        if let Some(raw) = &motion.raw {
-            let (matrices, root_translation) = raw.sample(frame)?;
-            let pose = self.pose(matrices, PoseProfile::Modern, crate::raw_motion::PROFILE)?;
-            // Raw matrices are already supplied in ModelPose. Local quaternion
-            // joints/IK stats are absent, rather than approximate decompositions.
-            return Ok((
-                pose,
-                crate::motion_eval::Evaluated {
-                    joints: Vec::new(),
-                    root_translation,
-                    stats: Default::default(),
-                    chains: Vec::new(),
-                },
-            ));
-        }
-        let evaluated = crate::motion_eval::evaluate(&self.bones, motion, frame)?;
-        let matrices = evaluated.joints[..self.bones.len()]
-            .iter()
-            .map(|w| w.matrix())
-            .collect();
-        let pose = self.pose(
-            matrices,
-            PoseProfile::Legacy,
-            "motion_eval_ik_constraints_v1",
-        )?;
+        let (matrices, evaluated) = self.evaluated_matrices(motion, frame)?;
+        // Raw matrices are already supplied in ModelPose. Local quaternion
+        // joints/IK stats are absent, rather than approximate decompositions.
+        let pose = if motion.raw.is_some() {
+            self.pose(matrices, PoseProfile::Modern, crate::raw_motion::PROFILE)?
+        } else {
+            self.pose(
+                matrices,
+                PoseProfile::Legacy,
+                "motion_eval_ik_constraints_v1",
+            )?
+        };
         Ok((pose, evaluated))
     }
 }

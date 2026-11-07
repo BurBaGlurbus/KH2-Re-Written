@@ -672,6 +672,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
     let build = |selected: &motion::SelectedMotion, end: u32, key_start: u32| -> BuiltClip {
         let mut stats = [0usize; 4];
         let mut frames = Vec::with_capacity(end as usize);
+        let mut frame_bones = Vec::new();
         let mut has_joints = false;
         let mut hand = Vec::with_capacity(end as usize);
         let mut hand2 = Vec::new();
@@ -834,11 +835,18 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
                         .map(|p| Vec3::from_array(p.map(f32::from_bits)))
                         .collect(),
                 );
+                frame_bones.push(
+                    pose.matrix_bits
+                        .iter()
+                        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+                        .collect(),
+                );
             }
         }
         Ok((
             ClipPoses {
                 frames,
+                frame_bones,
                 motion: has_joints.then(|| Arc::new(selected.motion.clone())),
                 key_start,
                 skin: Some(skin.clone()),

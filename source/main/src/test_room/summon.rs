@@ -907,7 +907,7 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             .clips
             .pose_key(a.brain.motion(), a.brain.elapsed(), blending)
         {
-            Some((_, motion, key)) => match sample(&a.kind, &motion, key, false, false) {
+            Some((_, motion, key)) => match sample(&a.kind, &motion, key, false, false, true) {
                 Ok(p) => {
                     a.pose = p.points;
                     a.revision += 1;

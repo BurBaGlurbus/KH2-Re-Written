@@ -47,6 +47,18 @@ pub fn changed(id: AssetId<Mesh>) {
     }
 }
 
+/// Centres given by hand: a GPU-skinned part's posed bounds centre in its
+/// own space (skin.rs), which its mesh's vertices do not hold.
+static GIVEN: Mutex<Vec<(AssetId<Mesh>, Entity, Vec3)>> = Mutex::new(Vec::new());
+
+/// `entity` (drawing `mesh`) sorts by `centre`, in its own space, as if its
+/// vertices had been rewritten with those bounds.
+pub fn centre(mesh: AssetId<Mesh>, entity: Entity, centre: Vec3) {
+    if let Ok(mut list) = GIVEN.lock() {
+        list.push((mesh, entity, centre));
+    }
+}
+
 /// A mesh's vertices as they stand in its buffer.
 enum Packed {
     /// A position, UV and colour each.
@@ -137,6 +149,12 @@ fn collect(
     mut centres: ResMut<Centres>,
     mut bounds: Bounds,
 ) {
+    if let Ok(mut given) = GIVEN.lock() {
+        for (mesh, entity, centre) in given.drain(..) {
+            centres.meshes.push((mesh, centre));
+            centres.moved.push((entity, centre));
+        }
+    }
     let changed = CHANGED
         .lock()
         .map(|mut list| std::mem::take(&mut *list))

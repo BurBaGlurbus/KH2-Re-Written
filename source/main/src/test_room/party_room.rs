@@ -43,6 +43,9 @@ pub struct MotionData {
     /// when shown (`MemberRt` and `vertices`), which keeps hundreds of
     /// megabytes of vertices out of memory.
     pub raw_frames: Vec<Vec<Vec3>>,
+    /// The same motions' bone matrices per tick (root removed), for a body
+    /// skinned on the GPU.
+    pub raw_matrices: Vec<Vec<Mat4>>,
     /// The weapon object's own motion set has this slot: without it
     /// `FUN_1403c8cd0` leaves the weapon no motion and `FUN_1403efa60` hides
     /// it.
@@ -141,6 +144,49 @@ impl MotionData {
         Some((vertices, rootless, evaluated.chains))
     }
 
+    /// [`Self::posed_with_chains`] as a `Body`: with `bones`, the bone
+    /// matrices (root removed) in place of the vertices.
+    pub fn posed_body(
+        &self,
+        model: &model_inspection::InspectionModel,
+        f: usize,
+        bones: bool,
+    ) -> Option<(Body, Vec<Joint>, Vec<ChainTop>)> {
+        if !bones {
+            let (vertices, joints, chains) = self.posed_with_chains(model, f)?;
+            return Some((Body::Vertices(vertices), joints, chains));
+        }
+        if !self.raw_matrices.is_empty() {
+            return Some((
+                Body::Bones(self.raw_matrices.get(f).cloned()?),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
+        let r = *self.root.get(f)?;
+        let key = (self.key_start as usize + f) as f32;
+        let count = model.skinning.bones.len();
+        let evaluated =
+            data::motion_eval::evaluate(&model.skinning.bones, self.motion.as_ref()?, key).ok()?;
+        let rootless: Vec<Joint> = evaluated
+            .joints
+            .get(..count)?
+            .iter()
+            .map(|w| {
+                let mut w = *w;
+                for (t, r) in w.translation.iter_mut().zip(r.to_array()) {
+                    *t -= r;
+                }
+                w
+            })
+            .collect();
+        Some((
+            Body::Bones(bone_matrices(&rootless)),
+            rootless,
+            evaluated.chains,
+        ))
+    }
+
     /// Tick `f`'s weapon vertices in the member's model space.
     pub fn weapon_vertices(
         &self,
@@ -196,6 +242,9 @@ impl MotionData {
 pub struct PartyKind {
     pub name: &'static str,
     pub model: model_inspection::InspectionModel,
+    /// `Skinning::rigid` of the body: when every vertex follows one bone it
+    /// is skinned on the GPU (visual::skin).
+    pub rigid: Option<Vec<(u16, [f32; 3])>>,
     pub weapon: Option<model_inspection::InspectionModel>,
     pub motions: HashMap<u16, MotionData>,
     /// The weapon's attack spheres by group: offset and radius (bone 2).
@@ -536,6 +585,7 @@ fn build_motion(
     let mut data = MotionData {
         ticks: 0,
         raw_frames: Vec::new(),
+        raw_matrices: Vec::new(),
         blade: Vec::new(),
         root: Vec::new(),
         hits: Vec::new(),
@@ -675,6 +725,7 @@ fn build_motion(
         root: Vec3,
         has_joints: bool,
         frame: Option<Vec<Vec3>>,
+        matrices: Option<Vec<Mat4>>,
         hit: Vec<Vec3>,
         body_attack: Vec<Vec3>,
         hand: Mat4,
@@ -695,6 +746,8 @@ fn build_motion(
                 .map(|p| Vec3::from_array(p.map(f32::from_bits)) - r)
                 .collect()
         });
+        let matrices =
+            (!has_joints).then(|| pose.matrix_bits.iter().map(|m| matrix(m, r)).collect());
         let hit = hit_shapes
             .iter()
             .map(|&(bone, offset, _, _)| {
@@ -721,6 +774,7 @@ fn build_motion(
             root: r,
             has_joints,
             frame,
+            matrices,
             hit,
             body_attack,
             hand,
@@ -770,6 +824,7 @@ fn build_motion(
     for t in ticks {
         data.root.push(t.root);
         data.raw_frames.extend(t.frame);
+        data.raw_matrices.extend(t.matrices);
         data.hit.push(t.hit);
         data.body_attack.push(t.body_attack);
         data.hand.push(t.hand);
@@ -1333,6 +1388,7 @@ pub fn load(
         .unwrap_or(party_members::Save::EMPTY);
     Ok(PartyKind {
         name,
+        rigid: model.skinning.rigid(),
         model,
         weapon,
         motions,
@@ -1823,29 +1879,17 @@ pub fn swap_weapons(
             // The old body's motion may not be in the new kind.
             m.follower.attack = None;
             m.cast = None;
-            let pose = m
-                .kind
-                .motions
-                .get(&0)
-                .and_then(|idle| idle.posed(&m.kind.model, 0));
-            if let (Some(root), Some((pose, _))) = (root, pose) {
-                for (ordinal, entity) in spawn_model(
+            if let (Some(root), Some(idle)) = (root, m.kind.motions.get(&0)) {
+                spawn_body(
                     &mut commands,
-                    &m.kind.model,
-                    &pose,
+                    &m.kind,
+                    idle,
                     root,
+                    i,
                     &mut meshes,
                     &mut materials,
                     &mut images,
-                ) {
-                    if let Some(entity) = entity {
-                        commands.entity(entity).insert(PartyPart {
-                            member: i,
-                            ordinal,
-                            weapon: false,
-                        });
-                    }
-                }
+                );
             }
             events.push(serde_json::json!({"event":"party_body","tick":tick,
                 "member":m.kind.name,"parts":m.kind.model.parts.len()}));
@@ -1923,6 +1967,80 @@ fn finish_replace(game: &mut Game, i: usize) {
 /// Marks a member's root and its mesh parts.
 #[derive(Component)]
 pub struct PartyRoot(pub usize);
+
+/// A member's body is skinned on the GPU (visual::skin).
+pub fn skinned(kind: &PartyKind) -> bool {
+    kind.rigid.is_some() && visual::skin::enabled()
+}
+
+/// Each joint's matrix.
+fn bone_matrices(joints: &[Joint]) -> Vec<Mat4> {
+    joints
+        .iter()
+        .map(|w| Mat4::from_cols_array_2d(&w.matrix()))
+        .collect()
+}
+
+/// Spawns member `member`'s body parts under `root`, at the idle motion's
+/// first tick: skinned on the GPU when `skinned`, else posed there.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_body(
+    commands: &mut Commands,
+    kind: &PartyKind,
+    idle: &MotionData,
+    root: Entity,
+    member: usize,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) {
+    let gpu = skinned(kind);
+    let Some((body, _, _)) = idle.posed_body(&kind.model, 0, gpu) else {
+        return;
+    };
+    let parts = match (body, &kind.rigid) {
+        (Body::Bones(matrices), Some(rigid)) => {
+            commands
+                .entity(root)
+                .insert(visual::skin::SkinPose::new(matrices));
+            spawn_skinned_model(
+                commands,
+                &kind.model,
+                rigid,
+                root,
+                meshes,
+                materials,
+                images,
+            )
+        }
+        (Body::Vertices(pose), _) => spawn_model(
+            commands,
+            &kind.model,
+            &pose,
+            root,
+            meshes,
+            materials,
+            images,
+        ),
+        (Body::Bones(_), None) => return,
+    };
+    for (ordinal, entity) in parts {
+        if let Some(entity) = entity {
+            commands.entity(entity).insert(PartyPart {
+                member,
+                ordinal,
+                weapon: false,
+            });
+        }
+    }
+}
+
+/// A member's shown body: its vertices, or its bones' matrices (root
+/// removed) when it is skinned on the GPU.
+pub enum Body {
+    Vertices(Vec<Vec3>),
+    Bones(Vec<Mat4>),
+}
 #[derive(Component)]
 pub struct PartyPart {
     pub member: usize,
@@ -4063,8 +4181,9 @@ fn unbits(bits: &[[u32; 3]]) -> Vec<Vec3> {
 /// space): the controller's clip at its frame, or, while a switch blends
 /// (FUN_1401c3a30 with FUN_1401c3970), the joints the switch left behind
 /// turned toward the new clip's start frame, body and weapon alike.
-fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Vec3>)> {
+fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, Vec<Vec3>)> {
     let kind = &m.kind;
+    let gpu = skinned(kind);
     let ctl = &m.follower.ctl;
     let (data, f) = m.shown()?;
     if shown.serial != Some(ctl.serial) {
@@ -4081,7 +4200,7 @@ fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Ve
             shown.from_weapon_chains.clear();
         }
     }
-    let (body_vertices, body_target, body_chains) = data.posed_with_chains(&kind.model, f)?;
+    let (body_now, body_target, body_chains) = data.posed_body(&kind.model, f, gpu)?;
     let (weapon_local, weapon_target, weapon_chains) = data
         .weapon_local_with_chains(kind.weapon.as_ref(), f)
         .unwrap_or_default();
@@ -4103,13 +4222,23 @@ fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Ve
             &body_target,
             w,
         );
-        let pose = kind.model.skinning.pose_from_worlds(&body).ok()?;
-        let hand = pose
-            .matrix_bits
-            .get(kind.hand_bone)
-            .map_or(Mat4::IDENTITY, |b| {
-                Mat4::from_cols_array(&b.map(f32::from_bits))
-            });
+        let (blended, hand) = if gpu {
+            let matrices = bone_matrices(&body);
+            let hand = matrices
+                .get(kind.hand_bone)
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
+            (Body::Bones(matrices), hand)
+        } else {
+            let pose = kind.model.skinning.pose_from_worlds(&body).ok()?;
+            let hand = pose
+                .matrix_bits
+                .get(kind.hand_bone)
+                .map_or(Mat4::IDENTITY, |b| {
+                    Mat4::from_cols_array(&b.map(f32::from_bits))
+                });
+            (Body::Vertices(unbits(&pose.position_bits)), hand)
+        };
         let weapon_blends =
             !weapon_target.is_empty() && shown.from_weapon.len() == weapon_target.len();
         let weapon = if weapon_blends {
@@ -4146,7 +4275,6 @@ fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Ve
                 .map(|v| hand.transform_point3(*v))
                 .collect(),
         };
-        let blended_vertices = unbits(&pose.position_bits);
         shown.body = body;
         shown.weapon = weapon;
         shown.body_chains.clear();
@@ -4155,14 +4283,14 @@ fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Ve
         } else {
             weapon_chains
         };
-        return Some((blended_vertices, weapon_vertices));
+        return Some((blended, weapon_vertices));
     }
     shown.body = body_target;
     shown.weapon = weapon_target;
     shown.body_chains = body_chains;
     shown.weapon_chains = weapon_chains;
     Some((
-        body_vertices,
+        body_now,
         weapon_local
             .iter()
             .map(|v| weapon_hand.transform_point3(*v))
@@ -4174,7 +4302,11 @@ fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Vec<Vec3>, Vec<Ve
 pub fn present(
     mut game: ResMut<Game>,
     mut shown: Local<Vec<ShownPose>>,
-    mut roots: Query<(&PartyRoot, &mut Transform)>,
+    mut roots: Query<(
+        &PartyRoot,
+        &mut Transform,
+        Option<&mut visual::skin::SkinPose>,
+    )>,
     mut parts: Query<(
         &PartyPart,
         &Mesh3d,
@@ -4184,27 +4316,51 @@ pub fn present(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
-    for (root, mut t) in &mut roots {
-        if let Some(m) = game.party.get(root.0) {
-            t.translation = Vec3::from_array(m.follower.position);
-            t.rotation = Quat::from_rotation_y(m.follower.yaw);
-        }
-    }
     while shown.len() < game.party.len() {
         shown.push(ShownPose::default());
     }
-    let posed: Vec<Option<(Vec<Vec3>, Vec<Vec3>)>> = game
+    let posed: Vec<Option<(Body, Vec<Vec3>)>> = game
         .party
         .iter()
         .zip(shown.iter_mut())
         .map(|(m, s)| pose_member(m, s))
         .collect();
+    for (root, mut t, skin) in &mut roots {
+        if let Some(m) = game.party.get(root.0) {
+            t.translation = Vec3::from_array(m.follower.position);
+            t.rotation = Quat::from_rotation_y(m.follower.yaw);
+        }
+        if let (Some(mut skin), Some(Some((Body::Bones(matrices), _)))) = (skin, posed.get(root.0))
+            && skin.matrices.len() == matrices.len()
+            && skin.matrices != *matrices
+        {
+            skin.matrices.copy_from_slice(matrices);
+        }
+    }
     // The animation tour logs a shown pose that jumps in one tick.
     if game.party_anim_tour {
         let tick = game.tick;
         let mut jumps = Vec::new();
         for (i, (p, s)) in posed.iter().zip(shown.iter_mut()).enumerate() {
             let Some((body, _)) = p else { continue };
+            let skinned_body;
+            let body = match body {
+                Body::Vertices(v) => v,
+                // The tour's log reads vertices: skinned here for it.
+                Body::Bones(m) => {
+                    let Some(kind) = game.party.get(i).map(|m| &m.kind) else {
+                        continue;
+                    };
+                    let m: Vec<_> = m.iter().map(Mat4::to_cols_array_2d).collect();
+                    skinned_body = kind
+                        .model
+                        .skinning
+                        .positions_with(&m)
+                        .map(|p| p.into_iter().map(Vec3::from_array).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    &skinned_body
+                }
+            };
             let ticks = tick.saturating_sub(s.last_tick);
             if ticks > 0 && s.last.len() == body.len() {
                 let jump = body
@@ -4295,7 +4451,11 @@ pub fn present(
             };
             (weapon, model)
         } else {
-            (body, &m.kind.model)
+            match body {
+                Body::Vertices(body) => (body, &m.kind.model),
+                // Skinned on the GPU from the root's matrices.
+                Body::Bones(_) => continue,
+            }
         };
         if frame.is_empty() {
             continue;

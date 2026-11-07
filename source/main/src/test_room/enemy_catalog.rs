@@ -422,6 +422,7 @@ pub fn load_entry_kind(source: &ProbeSource, entry: &Entry) -> Result<Kind> {
         }
     }
     Ok(Kind {
+        rigid: model.skinning.rigid(),
         model,
         extra_models: models,
         motions,
@@ -493,6 +494,10 @@ pub struct Kind {
     pub variants: bool,
     pub material_issue: Option<String>,
     pub source_layout: serde_json::Value,
+    /// Each vertex's one bone and bone-space coordinates when every vertex
+    /// follows a single bone (`Skinning::rigid`): the model can be skinned
+    /// on the GPU.
+    pub rigid: Option<Vec<(u16, [f32; 3])>>,
     bytes: Vec<u8>,
 }
 
@@ -519,6 +524,7 @@ impl Kind {
     #[cfg(test)]
     pub fn synthetic(model: InspectionModel, motions: Vec<MotionChoice>, bytes: Vec<u8>) -> Self {
         Self {
+            rigid: model.skinning.rigid(),
             model,
             motions,
             bytes,

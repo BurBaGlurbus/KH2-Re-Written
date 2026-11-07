@@ -5,7 +5,7 @@
 use super::{
     AreaRes, SceneRoot,
     enemy_catalog::{Catalog, Kind},
-    spawn_model,
+    spawn_model, spawn_skinned_model,
 };
 use bevy::prelude::*;
 use data::{model_pose::ModelPose, motion, motion_eval, probe_source::ProbeSource};
@@ -71,7 +71,13 @@ pub struct GalleryActor {
     root: Entity,
     selected_motion: Option<Arc<motion::SelectedMotion>>,
     timeline: Option<Timeline>,
+    /// The shown vertices (empty when skinned on the GPU).
     pose: Vec<Vec3>,
+    /// The shown bone matrices in the root's space.
+    matrices: Vec<Mat4>,
+    /// The model is skinned on the GPU (visual::skin): its root holds the
+    /// matrices and its vertices are not posed on the CPU.
+    gpu: bool,
     dirty: bool,
     revision: u64,
     /// Optional source-resolved idle after a one-shot appearance preview.
@@ -131,9 +137,9 @@ impl GalleryActor {
         let sampled = if forward_kinematics_only {
             self.shown_joints.clear();
             self.shown_chains.clear();
-            sample(&self.kind, &motion, key, false, true)?
+            sample(&self.kind, &motion, key, false, true, true)?
         } else {
-            let (sampled, joints, chains) = sample_joints(&self.kind, &motion, key)?;
+            let (sampled, joints, chains) = sample_joints(&self.kind, &motion, key, !self.gpu)?;
             // FUN_1403c73c0: while the motion's blend runs, the pose the
             // switch left turns toward the new motion's start frame, joint
             // by joint (FUN_1401c3a30, as Sora's and the party's).
@@ -173,7 +179,7 @@ impl GalleryActor {
             };
             match shown {
                 Some(shown) => {
-                    let sampled = skin_joints(&self.kind, &shown)?;
+                    let sampled = skin_joints(&self.kind, &shown, !self.gpu)?;
                     self.shown_joints = shown;
                     // A blended pose's snapshot holds no chains.
                     self.shown_chains.clear();
@@ -188,16 +194,35 @@ impl GalleryActor {
         };
         // How far the shown pose moved on a motion switch (the farthest
         // vertex), for the unattended logs.
-        let jump = (self.shown_serial != Some(serial) && self.pose.len() == sampled.points.len())
-            .then(|| {
+        let jump = if self.shown_serial == Some(serial) {
+            None
+        } else if self.gpu {
+            // Only on a switch: both poses' vertices, for the log.
+            let skin = |m: &[Mat4]| {
+                let m: Vec<_> = m.iter().map(Mat4::to_cols_array_2d).collect();
+                self.kind.model.skinning.positions_with(&m).ok()
+            };
+            skin(&self.matrices)
+                .zip(skin(&sampled.matrices))
+                .filter(|(a, b)| a.len() == b.len())
+                .map(|(a, b)| {
+                    a.iter()
+                        .zip(&b)
+                        .map(|(a, b)| Vec3::from_array(*a).distance(Vec3::from_array(*b)))
+                        .fold(0f32, f32::max)
+                })
+        } else {
+            (self.pose.len() == sampled.points.len()).then(|| {
                 self.pose
                     .iter()
                     .zip(&sampled.points)
                     .map(|(a, b)| a.distance(*b))
                     .fold(0f32, f32::max)
-            });
+            })
+        };
         self.shown_serial = Some(serial);
         self.pose = sampled.points;
+        self.matrices = sampled.matrices;
         self.joints = sampled.joints;
         self.motion_choice = Some(choice);
         self.selected_motion = Some(motion);
@@ -679,7 +704,8 @@ pub fn service(
                 }
                 let params = super::enemy_battle::target_params(&gallery.source)?;
                 gallery.target_params = Some(params);
-                game.event(serde_json::json!({"event":"enemy_battle_enabled","tick":game.tick,"actor":id,"source":battle.assets.summary(),"host":"generated flat arena; ordinary encounter context"}));
+                let gpu_skin = gallery.actors.iter().any(|a| a.id == id && a.gpu);
+                game.event(serde_json::json!({"event":"enemy_battle_enabled","tick":game.tick,"actor":id,"source":battle.assets.summary(),"host":"generated flat arena; ordinary encounter context","gpu_skin":gpu_skin}));
                 let actor = gallery
                     .actors
                     .iter_mut()
@@ -803,15 +829,40 @@ fn summon(
             Visibility::default(),
         ))
         .id();
-    for (ordinal, entity) in spawn_model(
-        commands,
-        &kind.model,
-        &pose,
-        root,
-        meshes,
-        materials,
-        images,
-    ) {
+    let matrices: Vec<Mat4> = kind.model.poses[0]
+        .matrix_bits
+        .iter()
+        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+        .collect();
+    // GPU skinning (#37) where every vertex follows one bone.
+    let skinned = kind.rigid.as_ref().filter(|_| visual::skin::enabled());
+    let gpu = skinned.is_some();
+    let spawned = match skinned {
+        Some(rigid) => {
+            commands
+                .entity(root)
+                .insert(visual::skin::SkinPose::new(matrices.clone()));
+            spawn_skinned_model(
+                commands,
+                &kind.model,
+                rigid,
+                root,
+                meshes,
+                materials,
+                images,
+            )
+        }
+        None => spawn_model(
+            commands,
+            &kind.model,
+            &pose,
+            root,
+            meshes,
+            materials,
+            images,
+        ),
+    };
+    for (ordinal, entity) in spawned {
         if let Some(entity) = entity {
             commands.entity(entity).insert(GalleryPart {
                 actor: id,
@@ -856,7 +907,9 @@ fn summon(
         root,
         selected_motion: None,
         timeline: None,
-        pose,
+        pose: if gpu { Vec::new() } else { pose },
+        matrices,
+        gpu,
         dirty: false,
         revision: 0,
         preview_idle: None,
@@ -951,6 +1004,7 @@ fn load_motion(gallery: &mut EnemyGallery, id: u64, choice: usize) -> Result<(),
         timeline.start,
         actor.apply_root,
         gallery.forward_kinematics_only,
+        !actor.gpu,
     )?;
     let actor = gallery
         .actors
@@ -962,6 +1016,7 @@ fn load_motion(gallery: &mut EnemyGallery, id: u64, choice: usize) -> Result<(),
     actor.timeline = Some(timeline);
     actor.frame = timeline.start;
     actor.pose = sampled.points;
+    actor.matrices = sampled.matrices;
     actor.joints = sampled.joints;
     actor.revision += 1;
     actor.error = None;
@@ -977,8 +1032,11 @@ fn load_motion(gallery: &mut EnemyGallery, id: u64, choice: usize) -> Result<(),
 
 /// One evaluated pose: the model's vertices and where each bone's joint is.
 pub struct Sampled {
+    /// Empty when the vertices were not asked for.
     pub points: Vec<Vec3>,
     joints: Vec<Vec3>,
+    /// Each bone's matrix, moved back by the same offset as the points.
+    matrices: Vec<Mat4>,
 }
 
 /// Each bone's joint position (the translation row of its matrix), moved by
@@ -1052,11 +1110,12 @@ fn sample_joints(
     kind: &Kind,
     motion: &motion::SelectedMotion,
     frame: f32,
+    vertices: bool,
 ) -> Result<(Sampled, Vec<motion_eval::World>, Vec<motion_eval::ChainTop>), String> {
-    let (pose, evaluated) = kind
+    let (matrices, evaluated) = kind
         .model
         .skinning
-        .sample_evaluated(&motion.motion, frame)
+        .evaluated_matrices(&motion.motion, frame)
         .map_err(|e| e.to_string())?;
     let root = evaluated.root_translation;
     let joints = evaluated
@@ -1069,20 +1128,21 @@ fn sample_joints(
         })
         .collect();
     Ok((
-        finish(kind, &pose, Vec3::from_array(root))?,
+        finish_matrices(kind, &matrices, Vec3::from_array(root), vertices)?,
         joints,
         evaluated.chains,
     ))
 }
 
-/// Skins joints that already have their root motion taken out.
-fn skin_joints(kind: &Kind, joints: &[motion_eval::World]) -> Result<Sampled, String> {
-    let pose = kind
-        .model
-        .skinning
-        .pose_from_worlds(joints)
-        .map_err(|e| e.to_string())?;
-    finish(kind, &pose, Vec3::ZERO)
+/// Skins joints that already have their root motion taken out (only their
+/// matrices without `vertices`).
+fn skin_joints(
+    kind: &Kind,
+    joints: &[motion_eval::World],
+    vertices: bool,
+) -> Result<Sampled, String> {
+    let matrices = kind.model.skinning.matrices_from_worlds(joints);
+    finish_matrices(kind, &matrices, Vec3::ZERO, vertices)
 }
 
 pub fn sample(
@@ -1091,7 +1151,22 @@ pub fn sample(
     frame: f32,
     apply_root: bool,
     forward_kinematics_only: bool,
+    vertices: bool,
 ) -> Result<Sampled, String> {
+    if !forward_kinematics_only && !vertices {
+        let (matrices, evaluated) = kind
+            .model
+            .skinning
+            .evaluated_matrices(&motion.motion, frame)
+            .map_err(|e| e.to_string())?;
+        let root = Vec3::from_array(evaluated.root_translation);
+        return finish_matrices(
+            kind,
+            &matrices,
+            if apply_root { Vec3::ZERO } else { root },
+            false,
+        );
+    }
     let (pose, root) = if forward_kinematics_only {
         if frame < 0. {
             return Err(
@@ -1133,7 +1208,62 @@ fn finish(kind: &Kind, pose: &ModelPose, offset: Vec3) -> Result<Sampled, String
     if joints.iter().any(|p| !p.is_finite()) {
         return Err("motion produced a nonfinite joint".into());
     }
-    Ok(Sampled { points, joints })
+    let to = Mat4::from_translation(-offset);
+    let matrices = pose
+        .matrix_bits
+        .iter()
+        .map(|m| to * Mat4::from_cols_array(&m.map(f32::from_bits)))
+        .collect();
+    Ok(Sampled {
+        points,
+        joints,
+        matrices,
+    })
+}
+
+/// `finish` from bone matrices, skinning the vertices only when asked.
+fn finish_matrices(
+    kind: &Kind,
+    matrices: &[[[f32; 4]; 4]],
+    offset: Vec3,
+    vertices: bool,
+) -> Result<Sampled, String> {
+    if matrices.len() != kind.model.skinning.bones.len() {
+        return Err("motion bone count differs from model".into());
+    }
+    let points = if vertices {
+        let points: Vec<Vec3> = kind
+            .model
+            .skinning
+            .positions_with(matrices)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|p| Vec3::from_array(p) - offset)
+            .collect();
+        if points.len() != kind.model.poses[0].position_bits.len() {
+            return Err("motion pose vertex count differs from model".into());
+        }
+        if points.iter().any(|p| !p.is_finite()) {
+            return Err("motion produced a nonfinite vertex".into());
+        }
+        points
+    } else {
+        Vec::new()
+    };
+    let to = Mat4::from_translation(-offset);
+    let matrices: Vec<Mat4> = matrices
+        .iter()
+        .map(|m| to * Mat4::from_cols_array_2d(m))
+        .collect();
+    if matrices.iter().any(|m| !m.is_finite()) {
+        return Err("motion produced a nonfinite joint".into());
+    }
+    let joints = matrices.iter().map(|m| m.w_axis.truncate()).collect();
+    Ok(Sampled {
+        points,
+        joints,
+        matrices,
+    })
 }
 
 /// Called by the parent simulation with its elapsed inspection ticks. This is
@@ -1169,9 +1299,10 @@ fn draw_made(gallery: &mut EnemyGallery) {
         actor.made_shown = (m.alpha, m.hidden);
         if let Some(kind) = super::enemy_battle::made_kind(m.entry)
             && let Some((choice, motion, key)) = kind.clips.pose_key(m.slot, m.tick, m.blending)
-            && let Ok(sampled) = sample(&actor.kind, &motion, key, false, forward_only)
+            && let Ok(sampled) = sample(&actor.kind, &motion, key, false, forward_only, !actor.gpu)
         {
             actor.pose = sampled.points;
+            actor.matrices = sampled.matrices;
             actor.joints = sampled.joints;
             actor.motion_choice = Some(choice);
             actor.frame = key;
@@ -1244,9 +1375,11 @@ pub fn advance(gallery: &mut EnemyGallery, ticks: f32) {
                 actor.frame,
                 actor.apply_root,
                 gallery.forward_kinematics_only,
+                !actor.gpu,
             ) {
                 Ok(sampled) => {
                     actor.pose = sampled.points;
+                    actor.matrices = sampled.matrices;
                     actor.joints = sampled.joints;
                     actor.revision += 1;
                 }
@@ -1286,6 +1419,7 @@ pub fn advance(gallery: &mut EnemyGallery, ticks: f32) {
 }
 
 type PartQuery = (
+    Entity,
     &'static mut GalleryPart,
     &'static Mesh3d,
     &'static mut Visibility,
@@ -1299,14 +1433,26 @@ type SkeletonQuery = (
 
 pub fn present(
     gallery: Res<EnemyGallery>,
-    mut roots: Query<(&GalleryRoot, &mut Transform, &mut Visibility)>,
+    mut roots: Query<(
+        &GalleryRoot,
+        &mut Transform,
+        &mut Visibility,
+        Option<&mut visual::skin::SkinPose>,
+    )>,
     mut parts: Query<PartQuery, (Without<GalleryRoot>, Without<GallerySkeleton>)>,
     mut skeletons: Query<SkeletonQuery, Without<GalleryRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
-    for (root, mut transform, mut visibility) in &mut roots {
+    for (root, mut transform, mut visibility, skin) in &mut roots {
         if let Some(actor) = gallery.actors.iter().find(|a| a.id == root.0) {
+            if let Some(mut skin) = skin
+                && skin.revision != actor.revision
+                && skin.matrices.len() == actor.matrices.len()
+            {
+                skin.matrices.copy_from_slice(&actor.matrices);
+                skin.revision = actor.revision;
+            }
             transform.translation = actor.position;
             transform.rotation = Quat::from_rotation_y(actor.yaw);
             transform.scale.y = actor.battle.as_ref().map_or(1., |b| b.brain.scale_y());
@@ -1327,7 +1473,7 @@ pub fn present(
     } else {
         Visibility::Inherited
     };
-    for (mut part, mesh, mut visibility, material) in &mut parts {
+    for (entity, mut part, mesh, mut visibility, material) in &mut parts {
         visibility.set_if_neq(model_visibility);
         // The object's alpha (+0xa08), scripts' fades and frame events 0x17
         // and 0x18, and its mesh group's colour (+0xac4). A part is opaque
@@ -1355,6 +1501,26 @@ pub fn present(
                     AlphaMode::Opaque
                 };
             }
+        }
+        // A skinned part's vertices stay put; a see-through one still sorts
+        // by its posed bounds.
+        if let Some(actor) = gallery.actors.iter().find(|a| a.id == part.actor)
+            && actor.gpu
+        {
+            if part.revision != actor.revision {
+                part.revision = actor.revision;
+                if part.shown[3] < 1.
+                    && let Some(rigid) = &actor.kind.rigid
+                {
+                    let corners = &actor.kind.model.parts[part.ordinal].indices;
+                    visual::mesh_upload::centre(
+                        mesh.0.id(),
+                        entity,
+                        visual::skin::posed_centre(corners, rigid, &actor.matrices),
+                    );
+                }
+            }
+            continue;
         }
         if let Some(actor) = gallery.actors.iter().find(|a| a.id == part.actor)
             && part.revision != actor.revision
@@ -1552,6 +1718,8 @@ mod tests {
                 loop_start: 8.,
             }),
             pose: Vec::new(),
+            matrices: Vec::new(),
+            gpu: false,
             dirty: false,
             revision: 0,
             preview_idle: None,
@@ -1586,7 +1754,7 @@ mod tests {
         let timeline = Timeline::read(motion).unwrap();
         assert_eq!(timeline.start, -5.);
         assert_eq!(timeline.advance(-5., 2., 1., false), -4.);
-        assert!(sample(&a.kind, motion, -5., true, true).is_err());
+        assert!(sample(&a.kind, motion, -5., true, true, true).is_err());
     }
 
     #[test]

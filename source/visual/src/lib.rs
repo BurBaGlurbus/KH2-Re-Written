@@ -38,6 +38,7 @@ pub mod refraction;
 pub mod room;
 pub mod scenery;
 pub mod settings;
+pub mod skin;
 pub mod smoothing;
 pub mod sound;
 pub mod sprite_player;

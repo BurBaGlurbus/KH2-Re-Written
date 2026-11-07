@@ -698,6 +698,9 @@ pub struct ClipPoses {
     /// are evaluated and skinned when shown (`posed`), as the original
     /// does, which keeps hundreds of megabytes of poses out of memory.
     pub frames: Vec<Vec<Vec3>>,
+    /// The same frames' bone matrices (root removed), for a body skinned on
+    /// the GPU.
+    pub frame_bones: Vec<Vec<Mat4>>,
     /// The motion, for the frames not kept.
     pub motion: Option<Arc<data::motion::InterpolatedMotion>>,
     /// The key of frame 0.
@@ -806,6 +809,61 @@ impl ClipPoses {
             })
             .collect();
         (vertices, Some(rootless), evaluated.chains)
+    }
+
+    /// [`Self::posed_with_chains`] with the bone matrices (root removed) in
+    /// place of the vertices, for a body skinned on the GPU.
+    #[allow(clippy::type_complexity)]
+    pub fn bones_with_chains(
+        &self,
+        f: usize,
+    ) -> (
+        Vec<Mat4>,
+        Option<Vec<data::motion_eval::World>>,
+        Vec<data::motion_eval::ChainTop>,
+    ) {
+        if !self.frame_bones.is_empty() {
+            return (
+                self.frame_bones[f.min(self.frame_bones.len() - 1)].clone(),
+                None,
+                Vec::new(),
+            );
+        }
+        let (Some(skin), Some(motion)) = (&self.skin, &self.motion) else {
+            return (Vec::new(), None, Vec::new());
+        };
+        let f = f.min(self.root.len().saturating_sub(1));
+        let bones = &skin.skinning.bones;
+        let key = (self.key_start as usize + f) as f32;
+        let Ok(evaluated) =
+            data::motion_eval::evaluate_shared(bones, motion, key, skin.shared_bones)
+        else {
+            return (Vec::new(), None, Vec::new());
+        };
+        let Some(joints) = evaluated.joints.get(..skin.parents.len()) else {
+            return (Vec::new(), None, Vec::new());
+        };
+        let r = self.root[f].to_array();
+        let rootless: Vec<data::motion_eval::World> = joints
+            .iter()
+            .map(|w| {
+                let mut w = *w;
+                for (t, r) in w.translation.iter_mut().zip(r) {
+                    *t -= r;
+                }
+                w
+            })
+            .collect();
+        (
+            world_matrices(&rootless, bones.len()),
+            Some(rootless),
+            evaluated.chains,
+        )
+    }
+
+    /// Frame `f`'s bone matrices (`bones_with_chains`).
+    pub fn frame_bones(&self, f: usize) -> Vec<Mat4> {
+        self.bones_with_chains(f).0
     }
 
     /// Frame `f`'s vertex positions (`posed`).
@@ -1460,6 +1518,13 @@ pub struct Game {
     pub display: Vec<Vec3>,
     /// The clip frame the shown pose came from (research logging).
     pub display_frame: usize,
+    /// Sora's body is skinned on the GPU (visual::skin): his root holds
+    /// `display_bones` and `display` is kept only for unattended logs.
+    pub sora_skinned: bool,
+    /// The shown pose's bone matrices (root removed) and those of
+    /// `blend_from`'s pose, when skinned on the GPU.
+    pub display_bones: Vec<Mat4>,
+    pub blend_from_bones: Vec<Mat4>,
     /// Pose, Keyblade transform and start tick of the active crossfade.
     pub blend_from: Option<(Vec<Vec3>, Transform, u64)>,
     /// The joints behind `display` and behind `blend_from`'s pose (empty
@@ -5265,6 +5330,58 @@ pub struct Startup {
     pub menu_friends: Vec<Option<menu_friend::MenuFriend>>,
 }
 
+/// Each joint's matrix, the first `count`.
+pub fn world_matrices(joints: &[data::motion_eval::World], count: usize) -> Vec<Mat4> {
+    joints
+        .iter()
+        .take(count)
+        .map(|w| Mat4::from_cols_array_2d(&w.matrix()))
+        .collect()
+}
+
+/// Spawns Sora's body parts under `root` at `idle`'s first frame: skinned
+/// on the GPU (visual::skin) when every vertex follows one bone and the
+/// clip gives a matrix per bone, else posed at `pose`. Returns whether it is
+/// skinned, and each part's vertex list.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_sora_body(
+    commands: &mut Commands,
+    actor: &model_inspection::InspectionModel,
+    idle: &ClipPoses,
+    pose: &[Vec3],
+    root: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) -> (bool, Vec<Vec<u32>>) {
+    let rigid = actor.skinning.rigid().filter(|_| visual::skin::enabled());
+    let bones = idle.frame_bones(0);
+    let spawned = match rigid {
+        Some(rigid) if bones.len() == actor.skinning.bones.len() => {
+            commands
+                .entity(root)
+                .insert(visual::skin::SkinPose::new(bones));
+            Some(spawn_skinned_model(
+                commands, actor, &rigid, root, meshes, materials, images,
+            ))
+        }
+        _ => None,
+    };
+    let skinned = spawned.is_some();
+    let spawned = spawned.unwrap_or_else(|| {
+        commands.entity(root).remove::<visual::skin::SkinPose>();
+        spawn_model(commands, actor, pose, root, meshes, materials, images)
+    });
+    let mut part_indices = Vec::new();
+    for (ordinal, entity) in spawned {
+        part_indices.push(actor.parts[ordinal].indices.clone());
+        if let Some(entity) = entity {
+            commands.entity(entity).insert(SoraPart(ordinal));
+        }
+    }
+    (skinned, part_indices)
+}
+
 /// Spawns one textured mesh per model part under `parent`, in part order.
 /// Model textures uploaded once per (texture set, image) and shared by every
 /// part and every spawn of the model. `Weak` keeps a dropped set's address
@@ -5310,6 +5427,57 @@ pub fn spawn_model(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Vec<(usize, Option<Entity>)> {
+    spawn_parts(
+        commands,
+        model,
+        Parts::Posed(pose),
+        parent,
+        meshes,
+        materials,
+        images,
+    )
+}
+
+/// A model skinned on the GPU (visual::skin): every vertex as (bone,
+/// coordinates in its space), `Skinning::rigid`'s list. The caller puts a
+/// `SkinPose` on `parent`.
+pub fn spawn_skinned_model(
+    commands: &mut Commands,
+    model: &model_inspection::InspectionModel,
+    rigid: &[(u16, [f32; 3])],
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) -> Vec<(usize, Option<Entity>)> {
+    spawn_parts(
+        commands,
+        model,
+        Parts::Skinned(rigid),
+        parent,
+        meshes,
+        materials,
+        images,
+    )
+}
+
+/// How a model's part meshes hold their vertices.
+enum Parts<'a> {
+    /// Posed in model space, rewritten as the pose changes.
+    Posed(&'a [Vec3]),
+    /// In their bones' space, skinned on the GPU.
+    Skinned(&'a [(u16, [f32; 3])]),
+}
+
+fn spawn_parts(
+    commands: &mut Commands,
+    model: &model_inspection::InspectionModel,
+    vertices: Parts,
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) -> Vec<(usize, Option<Entity>)> {
     let mut spawned = Vec::new();
     // Parts with the same texture share a material: writes to a model's
     // materials (fades, tints) go to all its parts alike.
@@ -5319,11 +5487,6 @@ pub fn spawn_model(
             spawned.push((ordinal, None));
             continue;
         }
-        let positions = part
-            .indices
-            .iter()
-            .map(|&i| pose[i as usize].to_array())
-            .collect();
         let mut uvs = vec![[0., 0.]; part.indices.len()];
         let mut texture = None;
         if let Some(set) = &model.textures {
@@ -5360,20 +5523,28 @@ pub fn spawn_model(
                 })
             })
             .clone();
-        let entity = commands
-            .spawn((
-                ChildOf(parent),
-                Mesh3d(meshes.add(visual::room::part_mesh(
-                    &part.indices,
-                    positions,
-                    uvs,
-                    vec![[1.; 4]; part.indices.len()],
-                ))),
-                MeshMaterial3d(material),
-                Transform::default(),
-            ))
-            .id();
-        spawned.push((ordinal, Some(entity)));
+        let colours = vec![[1.; 4]; part.indices.len()];
+        let mesh = match &vertices {
+            Parts::Posed(pose) => {
+                let positions = part
+                    .indices
+                    .iter()
+                    .map(|&i| pose[i as usize].to_array())
+                    .collect();
+                visual::room::part_mesh(&part.indices, positions, uvs, colours)
+            }
+            Parts::Skinned(rigid) => visual::skin::part_mesh(&part.indices, rigid, uvs, colours),
+        };
+        let mut entity = commands.spawn((
+            ChildOf(parent),
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material),
+            Transform::default(),
+        ));
+        if let Parts::Skinned(_) = &vertices {
+            entity.insert(visual::skin::SkinnedPart(parent));
+        }
+        spawned.push((ordinal, Some(entity.id())));
     }
     spawned
 }
@@ -6997,21 +7168,18 @@ pub fn setup(
             Visibility::default(),
         ))
         .id();
-    let mut part_indices = Vec::new();
-    for (ordinal, entity) in spawn_model(
+    let idle = &game.clip_poses[game.poses[&(Action::Idle, false)]];
+    let (skinned, part_indices) = spawn_sora_body(
         &mut commands,
         &actor,
+        idle,
         &pose,
         root,
         &mut meshes,
         &mut materials,
         &mut images,
-    ) {
-        part_indices.push(actor.parts[ordinal].indices.clone());
-        if let Some(entity) = entity {
-            commands.entity(entity).insert(SoraPart(ordinal));
-        }
-    }
+    );
+    game.sora_skinned = skinned;
     // Tz::MenuObj's member 0: Sora's walk (motion 0x8b = slot 6) rendered
     // off-screen on layer 3 and pasted into the camp (camp-03 spec). Menu
     // space: (mx, my, mz + 100) seen from (0, 50, 800) toward (0, 0, -55),
@@ -7161,9 +7329,6 @@ pub fn setup(
         let Some(idle) = kind.motions.get(&0) else {
             continue;
         };
-        let Some((idle_pose, _)) = idle.posed(&kind.model, 0) else {
-            continue;
-        };
         let root = commands
             .spawn((
                 party_room::PartyRoot(i),
@@ -7172,23 +7337,16 @@ pub fn setup(
                 Visibility::default(),
             ))
             .id();
-        for (ordinal, entity) in spawn_model(
+        party_room::spawn_body(
             &mut commands,
-            &kind.model,
-            &idle_pose,
+            kind,
+            idle,
             root,
+            i,
             &mut meshes,
             &mut materials,
             &mut images,
-        ) {
-            if let Some(entity) = entity {
-                commands.entity(entity).insert(party_room::PartyPart {
-                    member: i,
-                    ordinal,
-                    weapon: false,
-                });
-            }
-        }
+        );
         if let (Some(weapon), Some(pose)) =
             (&kind.weapon, idle.weapon_vertices(kind.weapon.as_ref(), 0))
         {
@@ -12563,6 +12721,12 @@ pub fn read_board_model(
     Err(format!("obj/{name}.mdlx is not in the install").into())
 }
 
+/// Sora's root while skating, and his GPU pose when skinned there.
+type SkateRoot = (
+    &'static mut Transform,
+    Option<&'static mut visual::skin::SkinPose>,
+);
+
 /// Sora rides the Skate 3 rider's pose, and the Kingdom Key follows the
 /// deck as the board.
 // Bevy systems take each resource as a parameter.
@@ -12572,7 +12736,7 @@ pub fn skate_present(
     skate: Res<crate::skate::Skate>,
     game: Res<Game>,
     sora: Option<Res<SoraRig>>,
-    mut roots: Query<&mut Transform, (With<SoraRoot>, Without<SkateBoard>)>,
+    mut roots: Query<SkateRoot, (With<SoraRoot>, Without<SkateBoard>)>,
     mut boards: Query<(Entity, &mut Transform), BoardOnly>,
     parts: Query<(&SoraPart, &Mesh3d)>,
     keyblade: Query<(&Mesh3d, &MeshMaterial3d<FogMaterial>), With<WeaponPart>>,
@@ -12635,13 +12799,17 @@ pub fn skate_present(
     let posed = sora.as_deref().and_then(|s| {
         let (root, bones, rest) = skate.rider()?;
         let matrices = s.rig.as_ref()?.pose(bones, rest)?;
+        // A body skinned on the GPU takes the matrices themselves.
+        if game.sora_skinned {
+            return Some((*root, Vec::new(), matrices));
+        }
         let rows: Vec<[[f32; 4]; 4]> = matrices.iter().map(Mat4::to_cols_array_2d).collect();
         let positions = s.skinning.positions_with(&rows).ok()?;
-        Some((*root, positions))
+        Some((*root, positions, Vec::new()))
     });
-    if let Ok(mut root) = roots.single_mut() {
+    if let Ok((mut root, _)) = roots.single_mut() {
         match &posed {
-            Some((rider, _)) => {
+            Some((rider, ..)) => {
                 *root = *rider;
                 root.translation += deck.rotation * Vec3::Y * lift;
             }
@@ -12652,7 +12820,16 @@ pub fn skate_present(
             }
         }
     }
-    if let Some((_, positions)) = &posed {
+    if let Some((_, _, matrices)) = &posed
+        && game.sora_skinned
+        && let Ok((_, Some(mut pose))) = roots.single_mut()
+        && pose.matrices.len() == matrices.len()
+    {
+        pose.matrices.copy_from_slice(matrices);
+    }
+    if let Some((_, positions, _)) = &posed
+        && !game.sora_skinned
+    {
         for (part, handle) in &parts {
             let part_positions = game.part_indices[part.0]
                 .iter()
@@ -12740,11 +12917,18 @@ pub fn skate_present(
 
 /// Sora's skinned target pose, its joints and its (kit, clip, frame).
 pub type ShownTarget = Option<(
-    (usize, usize, usize),
-    Vec<Vec3>,
+    (usize, usize, usize, bool),
+    ShownShape,
     Option<Vec<data::motion_eval::World>>,
     Vec<data::motion_eval::ChainTop>,
 )>;
+
+/// A kept target pose: its vertices, or its bones' matrices for a body
+/// skinned on the GPU.
+pub enum ShownShape {
+    Vertices(Vec<Vec3>),
+    Bones(Vec<Mat4>),
+}
 
 // Bevy systems take each resource as a parameter.
 #[allow(clippy::too_many_arguments)]
@@ -12756,6 +12940,7 @@ pub fn present(
     mut hands: Query<(&mut Transform, &mut Visibility), WeaponOnly>,
     parts: Query<(&SoraPart, &Mesh3d)>,
     weapon_parts: Query<(&WeaponPart, &Mesh3d)>,
+    mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown_target: Local<ShownTarget>,
 ) {
@@ -12768,6 +12953,7 @@ pub fn present(
     if game.shown_action != Some((action, started)) {
         if game.shown_action.is_some() {
             game.blend_from = Some((game.display.clone(), game.display_hand, game.action_started));
+            game.blend_from_bones = game.display_bones.clone();
             game.blend_from_joints = std::mem::take(&mut game.display_joints);
             game.blend_from_chains = std::mem::take(&mut game.display_chains);
         }
@@ -12776,15 +12962,38 @@ pub fn present(
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
     let clip = game.poses[&game.sora.player.pose_key()];
     let skin = game.clip_poses[clip].skin.clone();
+    // Skinned on the GPU, the pose is its bones' matrices; the vertices are
+    // made only for the unattended logs.
+    let gpu = game.sora_skinned;
+    // `KH2RW_NO_POSE_LOG` leaves them out, for cost comparisons.
+    let logging = game.autoplay.is_some() && std::env::var_os("KH2RW_NO_POSE_LOG").is_none();
+    let vertices_of = |bones: &[Mat4]| -> Vec<Vec3> {
+        let rows: Vec<[[f32; 4]; 4]> = bones.iter().map(Mat4::to_cols_array_2d).collect();
+        skin.as_ref()
+            .and_then(|s| s.skinning.positions_with(&rows).ok())
+            .map(|p| p.into_iter().map(Vec3::from_array).collect())
+            .unwrap_or_default()
+    };
     // The skinned target is kept while the kit, clip and frame stay (the
     // pose changes once per tick; frames between ticks reuse it).
-    let key = (game.clip_poses.as_ptr() as usize, clip, frame);
+    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu);
     if shown_target.as_ref().is_none_or(|(k, ..)| *k != key) {
-        let (vertices, joints, chains) = game.clip_poses[clip].posed_with_chains(frame);
-        *shown_target = Some((key, vertices, joints, chains));
+        let (shape, joints, chains) = if gpu {
+            let (bones, joints, chains) = game.clip_poses[clip].bones_with_chains(frame);
+            (ShownShape::Bones(bones), joints, chains)
+        } else {
+            let (vertices, joints, chains) = game.clip_poses[clip].posed_with_chains(frame);
+            (ShownShape::Vertices(vertices), joints, chains)
+        };
+        *shown_target = Some((key, shape, joints, chains));
     }
     let (_, target, target_joints, target_chains) =
         shown_target.as_ref().expect("target pose kept");
+    let (target, mut bones) = match target {
+        ShownShape::Vertices(v) => (v.clone(), Vec::new()),
+        ShownShape::Bones(b) if logging => (vertices_of(b), b.clone()),
+        ShownShape::Bones(b) => (Vec::new(), b.clone()),
+    };
     // Unattended runs log how far each switch of action moves the shown
     // pose when it is not blended (the first frame of the new motion
     // against the pose left behind).
@@ -12802,7 +13011,7 @@ pub fn present(
     } else {
         None
     };
-    let mut display = target.clone();
+    let mut display = target;
     let weapons = &game.clip_poses[clip].weapon;
     let mut hand = Transform::from_matrix(weapons[frame.min(weapons.len() - 1)]);
     // Crossfade measured in simulation ticks (plus the fixed-step overstep),
@@ -12830,6 +13039,7 @@ pub fn present(
             game.blend_from = None;
             game.blend_from_joints.clear();
             game.blend_from_chains.clear();
+            game.blend_from_bones.clear();
         } else if let (Some(skin), Some(to)) = (&skin, target_joints)
             && game.blend_from_joints.len() == to.len()
             && let Ok(pose) = {
@@ -12846,7 +13056,11 @@ pub fn present(
                     weight,
                 );
                 shown_chains.clear();
-                skin.skinning.pose_from_worlds(&shown_joints)
+                if gpu {
+                    Ok(None)
+                } else {
+                    skin.skinning.pose_from_worlds(&shown_joints).map(Some)
+                }
             }
         {
             // Joint by joint, as the reference blends (FUN_1401c3a30 with
@@ -12854,17 +13068,44 @@ pub fn present(
             // FUN_1401c57b0 re-solving the IK chains): the body's joints
             // turn between the two poses instead of the skinned points
             // sliding past each other.
-            display = pose
-                .position_bits
-                .iter()
-                .map(|p| Vec3::from_array(p.map(f32::from_bits)))
-                .collect();
-            if let Some(m) = pose.matrix_bits.get(skin.weapon_joint) {
-                hand = Transform::from_matrix(Mat4::from_cols_array(&m.map(f32::from_bits)));
+            match pose {
+                Some(pose) => {
+                    display = pose
+                        .position_bits
+                        .iter()
+                        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                        .collect();
+                    if let Some(m) = pose.matrix_bits.get(skin.weapon_joint) {
+                        hand =
+                            Transform::from_matrix(Mat4::from_cols_array(&m.map(f32::from_bits)));
+                    }
+                }
+                None => {
+                    bones = world_matrices(&shown_joints, skin.skinning.bones.len());
+                    if let Some(m) = bones.get(skin.weapon_joint) {
+                        hand = Transform::from_matrix(*m);
+                    }
+                    if logging {
+                        display = vertices_of(&bones);
+                    }
+                }
             }
         } else {
-            for (d, f) in display.iter_mut().zip(from) {
-                *d = f.lerp(*d, weight);
+            if gpu {
+                // Each vertex follows one bone, so its point between the
+                // two poses is its bone's matrix between them.
+                if game.blend_from_bones.len() == bones.len() {
+                    for (b, f) in bones.iter_mut().zip(&game.blend_from_bones) {
+                        *b = *f + (*b - *f) * weight;
+                    }
+                }
+                if logging {
+                    display = vertices_of(&bones);
+                }
+            } else {
+                for (d, f) in display.iter_mut().zip(from) {
+                    *d = f.lerp(*d, weight);
+                }
             }
             hand = Transform {
                 translation: from_hand.translation.lerp(hand.translation, weight),
@@ -12893,11 +13134,20 @@ pub fn present(
             Visibility::Hidden
         };
     }
-    for (part, handle) in &parts {
-        let positions = game.part_indices[part.0]
-            .iter()
-            .map(|&i| display[i as usize].to_array());
-        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    if gpu {
+        if let Ok(mut pose) = skins.single_mut()
+            && pose.matrices.len() == bones.len()
+            && pose.matrices != bones
+        {
+            pose.matrices.copy_from_slice(&bones);
+        }
+    } else {
+        for (part, handle) in &parts {
+            let positions = game.part_indices[part.0]
+                .iter()
+                .map(|&i| display[i as usize].to_array());
+            visual::room::set_positions(&mut meshes, &handle.0, positions);
+        }
     }
     if let Some((from, jump, from_frame)) = switched {
         let (tick, blend) = (game.tick, game.sora.player.blend);
@@ -12921,6 +13171,7 @@ pub fn present(
         }
     }
     game.display = display;
+    game.display_bones = bones;
     game.display_frame = frame;
     // The Keyblade's own motion (key chain and blade) at the same frame.
     if let Some(pose) = game.clip_poses[clip].weapon_frame(0, frame) {
@@ -16296,6 +16547,9 @@ pub fn run(
         menu_down_queued: false,
         enemy: None,
         display: Vec::new(),
+        sora_skinned: false,
+        display_bones: Vec::new(),
+        blend_from_bones: Vec::new(),
         blend_from: None,
         display_joints: Vec::new(),
         display_chains: Vec::new(),
@@ -16953,6 +17207,7 @@ pub fn run(
         )
         .add_plugins(visual::low_cost::LowCostPlugin)
         .add_plugins(visual::mesh_upload::MeshUploadPlugin)
+        .add_plugins(visual::skin::SkinPlugin)
         .add_plugins(FogPlugin)
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
         .add_plugins(visual::hud_canvas::HudCanvasPlugin)

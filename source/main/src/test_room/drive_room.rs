@@ -2036,21 +2036,16 @@ pub fn present(
     };
     let count = d.weapons.get(&form).copied().unwrap_or(1);
     let pose = g.clip_poses[g.poses[&(Action::Idle, false)]].frame(0);
-    let mut part_indices = Vec::new();
-    for (ordinal, entity) in spawn_model(
+    let (skinned, part_indices) = super::spawn_sora_body(
         &mut commands,
         actor,
+        &g.clip_poses[g.poses[&(Action::Idle, false)]],
         &pose,
         root,
         &mut meshes,
         &mut materials,
         &mut images,
-    ) {
-        part_indices.push(actor.parts[ordinal].indices.clone());
-        if let Some(entity) = entity {
-            commands.entity(entity).insert(SoraPart(ordinal));
-        }
-    }
+    );
     // As in setup: the weapon's own motion poses it in the hand joint's
     // space; without one its bind pose is moved into its root joint's.
     let battle_idle = &g.clip_poses[g.poses[&(Action::Idle, true)]];
@@ -2120,9 +2115,12 @@ pub fn present(
         }
     }
     g.part_indices = part_indices;
+    g.sora_skinned = skinned;
     g.weapon_indices = weapon_indices;
     g.weapon2_indices = weapon2_indices;
     g.display = pose;
+    g.display_bones.clear();
+    g.blend_from_bones.clear();
     g.weapon_display = weapon_pose;
     g.blend_from = None;
     g.display_joints.clear();
