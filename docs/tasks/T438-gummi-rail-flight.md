@@ -1,4 +1,4 @@
-# T436 — The Gummi flight's rail, camera and stage map
+# T438 — The Gummi flight's rail, camera and stage map
 
 Owner Claude, 2026-11-07, requested by burba in the project thread ("yes start on 142"). Issue #142, the flight's first playable piece. Gate: development of the Gummi flight; no final gate is inferred.
 Prerequisites: T370-T379 (the Gummi menus, result panel, save write, stage reader). Build identity: branch `issue-142-flight` from local `main` at `53fb83e` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
@@ -33,8 +33,8 @@ Private evidence (outside the checkout): `research\issues-20261106\out\g142a` to
 
 | Check | Result |
 | --- | --- |
-| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --locked` | RESULT |
-| `cargo test --locked --no-fail-fast` | RESULT |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --locked` | PASS |
+| `cargo test --locked --no-fail-fast` | PASS (32 test binaries, none failed) |
 | Unit tests: rail stepping and goal, rotation slerp, camera 240 behind on a straight rail, distance lookup | PASS |
 | Route 1 Level 1, release (`f1`) | PASS: `gm00a.gbx`, map `gm00.map`, 4,499 points; the goal at progress 8,816 (tick 8,817, about 2.5 minutes at 60 Hz) |
 | The same with the 3D camera fixed (`f8`) | PASS: the nebula sky and asteroid surfaces draw at ticks 60, 900 and 1,800. Earlier runs drew nothing: the camera had no `Camera3d` and the 2D layer cleared it |
