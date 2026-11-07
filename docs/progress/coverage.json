@@ -1893,6 +1893,14 @@
           ]
         },
         {
+          "id": "NATIVE-T447-01",
+          "label": "Made boss parts play their own motion sets in their maker's world - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T447-groundshaker-leap.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

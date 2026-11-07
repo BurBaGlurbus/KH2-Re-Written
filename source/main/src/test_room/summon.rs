@@ -1226,6 +1226,9 @@ pub struct Spawner {
     shapes: std::collections::HashMap<u32, Vec<([f32; 3], f32)>>,
     /// The ordinary enemies among the entries: those made get their motions.
     fighters: std::collections::HashMap<u32, objentry::ObjectEntry>,
+    /// The boss parts (type 3): those made play their own motions in their
+    /// maker's world (Groundshaker's B_LK130).
+    parts: std::collections::HashMap<u32, objentry::ObjectEntry>,
 }
 
 impl Spawner {
@@ -1256,6 +1259,11 @@ impl Spawner {
                 .filter(|o| matches!(o.object_type, 4 | 21))
                 .map(|o| (o.object_id, o.clone()))
                 .collect(),
+            parts: objects
+                .iter()
+                .filter(|o| o.object_type == 3)
+                .map(|o| (o.object_id, o.clone()))
+                .collect(),
         }
     }
 }
@@ -1273,6 +1281,9 @@ impl enemy::world::Spawner for Spawner {
             .clone();
         if let Some(object) = self.fighters.get(&entry) {
             super::enemy_battle::load_made_kind(&self.source, object);
+        }
+        if let Some(object) = self.parts.get(&entry) {
+            super::enemy_battle::load_made_part(&self.source, object);
         }
         let mut sys = enemy::sysobj::Sysobj::bare();
         sys.appear_way = 2;

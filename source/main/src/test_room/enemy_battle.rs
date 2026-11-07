@@ -964,6 +964,19 @@ fn made_kinds() -> &'static std::sync::Mutex<HashMap<u32, &'static MadeKind>> {
     KINDS.get_or_init(Default::default)
 }
 
+/// The motion sets of made boss parts (objentry type 3, Groundshaker's
+/// B_LK130): they stay in their maker's world, which plays their motions.
+fn made_parts() -> &'static std::sync::Mutex<HashMap<u32, &'static MadeKind>> {
+    static PARTS: std::sync::OnceLock<std::sync::Mutex<HashMap<u32, &'static MadeKind>>> =
+        std::sync::OnceLock::new();
+    PARTS.get_or_init(Default::default)
+}
+
+/// The motions of a made boss part already read.
+pub fn made_part(entry: u32) -> Option<&'static MadeKind> {
+    made_parts().lock().ok()?.get(&entry).copied()
+}
+
 /// The kind of a made enemy already read.
 pub fn made_kind(entry: u32) -> Option<&'static MadeKind> {
     made_kinds().lock().ok()?.get(&entry).copied()
@@ -986,6 +999,22 @@ pub fn load_made_kind(source: &ProbeSource, object: &data::objentry::ObjectEntry
     if made_kind(object.object_id).is_some() {
         return;
     }
+    load_into(made_kinds(), source, object);
+}
+
+/// Reads a made boss part's motions the first time its entry is made.
+pub fn load_made_part(source: &ProbeSource, object: &data::objentry::ObjectEntry) {
+    if made_part(object.object_id).is_some() {
+        return;
+    }
+    load_into(made_parts(), source, object);
+}
+
+fn load_into(
+    registry: &std::sync::Mutex<HashMap<u32, &'static MadeKind>>,
+    source: &ProbeSource,
+    object: &data::objentry::ObjectEntry,
+) {
     let Ok(entry) = super::enemy_catalog::plain_entry(source, object) else {
         return;
     };
@@ -995,7 +1024,7 @@ pub fn load_made_kind(source: &ProbeSource, object: &data::objentry::ObjectEntry
     let Ok(clips) = build_clips(&kind, |_| Ok(Vec::new())) else {
         return;
     };
-    if let Ok(mut kinds) = made_kinds().lock() {
+    if let Ok(mut kinds) = registry.lock() {
         kinds.insert(
             object.object_id,
             Box::leak(Box::new(MadeKind {

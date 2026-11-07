@@ -4,7 +4,7 @@ Baseline: Steam app 2552430 build 15194255 candidate - supported profile unquali
 
 | Measure | Accepted / tracked | Percentage |
 |---|---:|---:|
-| Complete functions decompiled and checked | 0 / 241 (inventory incomplete) | Unmeasured |
+| Complete functions decompiled and checked | 0 / 242 (inventory incomplete) | Unmeasured |
 | Required behavior scenarios verified 1:1 | 0 / 9 (inventory incomplete) | Unmeasured |
 | Final roadmap gates accepted | 0 / 32 | 0.00% |
 
@@ -292,6 +292,7 @@ A PASS counts one reviewed unit. All other statuses count zero. Unknown required
 | NATIVE-T444-01 | The final Xemnas crowd of lasers - beams, aim, contact and Reflect - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T444-final-xemnas-crowd-laser.md) |
 | NATIVE-T444-02 | Object cameras as the current event for event_is_exec - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T444-final-xemnas-crowd-laser.md) |
 | NATIVE-T445-01 | Sora's motion frame triggers to the scripts (obj_motion_check_trigger on him) - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T445-xigbar-return-shot.md) |
+| NATIVE-T447-01 | Made boss parts play their own motion sets in their maker's world - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T447-groundshaker-leap.md) |
 
 Accepted share of the tracked subset: 0.00%. This is not a whole-game percentage.
 

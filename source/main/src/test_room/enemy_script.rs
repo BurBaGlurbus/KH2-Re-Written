@@ -301,7 +301,9 @@ impl Env for BrainEnv<'_> {
                 None => &self.clips,
             };
         }
-        match super::enemy_battle::made_kind(entry) {
+        match super::enemy_battle::made_kind(entry)
+            .or_else(|| super::enemy_battle::made_part(entry))
+        {
             Some(made) => match made.clips.hook(hook) {
                 Some(table) => table,
                 None => &*made.clips,
