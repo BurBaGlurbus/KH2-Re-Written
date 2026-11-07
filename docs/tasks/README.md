@@ -351,6 +351,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T424](T424-event-with-no-jump.md) | An event with no jump gives the field back and raises 0x4c | PASS for the chain through an event with no jump. |
 | [T425](T425-events-over-the-field.md) | Events over a running field play, and their end raises nothing | PASS for the rule; no installed entry exercises it. |
 | [T426](T426-world-map-jumps.md) | Kind 4 jumps: the world map after an event, and its special places | PASS for the world-map jumps. |
+| [T427](T427-gpu-skinning.md) | GPU skinning for enemies, the party and Sora | PASS for GPU skinning of enemies, the party and Sora in the scenes run; the CPU-time saving is measured on one scene. |
 | [T430](T430-lighter-effect-renderer.md) | A lighter effect renderer, with the same pictures | PASS: about 24 MiB less commit in battle, effect batches bit-identical; CPU unchanged. |
 | [T431](T431-speed-refactor.md) | Lighter loads and fewer allocations, with the same game | PASS for cheaper loads (about 2 s less CPU per start in Station Plaza and the test room, first frame about 1 s sooner) with identical captures and gameplay events; steady-state CPU unchanged within the noise. |
 | [T432](T432-enemy-spawns-without-a-pause.md) | Enemies appear without a pause | PASS: worst spawn frame 0.3-3.9 s before, under 22 ms after; spawns and behaviour unchanged. |

@@ -7372,6 +7372,14 @@ pub fn setup(
             }
         }
     }
+    // Which bodies are skinned on the GPU (visual::skin), for the logs.
+    let skinned: Vec<_> = game
+        .party
+        .iter()
+        .map(|m| serde_json::json!([m.kind.name, party_room::skinned(&m.kind)]))
+        .collect();
+    let sora_skinned = game.sora_skinned;
+    game.event(serde_json::json!({"event":"gpu_skin","sora":sora_skinned,"party":skinned}));
     if let (Some(model), Some(mut talk)) = (startup.npc_model.take(), talk) {
         let root = commands
             .spawn((

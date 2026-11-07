@@ -244,3 +244,14 @@ Measured 2026-11-06, release `perf-diag` builds of `b4b6640` (before) and of T43
 | | after | 21.8 ms | 0 | 27.5 ms | 0 |
 
 Each enemy had been read and decoded on its spawn frame (about 0.25 s an enemy, most of it in index opens and clip building). The area's fighters are now read ahead with the area; see [T432](../tasks/T432-enemy-spawns-without-a-pause.md).
+
+## GPU skinning (T427)
+
+Measured 2026-11-06, release builds of T427, the unattended battle tour in the tt13 sandbox (Sora, Donald, Goofy and the Heartless, 900 ticks at 60), `KH2RW_NO_POSE_LOG=1`, with GPU skinning on and with `KH2RW_CPU_SKIN=1`, two runs each, other programs running.
+
+| Skinning | Process CPU time | Meshes modified per frame | Allocations per frame | Allocated per frame |
+|---|---|---|---|---|
+| CPU | 33.2 s, 31.9 s | 114.1 | 8,169 | 3.66 MiB |
+| GPU | 29.2 s, 29.4 s | 1.3 | 5,366 | 2.01 MiB |
+
+The unattended run keeps to real time, so frame times stayed at 60 FPS either way; the saving shows as CPU time, about a tenth of it here. See [T427](../tasks/T427-gpu-skinning.md).
