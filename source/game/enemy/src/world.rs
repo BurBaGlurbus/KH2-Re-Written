@@ -620,6 +620,10 @@ pub struct World {
     /// a script searches for its character ([`Env::partner`]); the host
     /// places it every tick.
     pub partner_proxy: Option<ObjId>,
+    /// Stand-ins for the weapons (+0xd60 slots) of Sora and the partner
+    /// stand-in, made when a script asks for one (`party_get_weapon`):
+    /// owner, slot, object.
+    pub weapon_proxies: Vec<(ObjId, i32, ObjId)>,
     /// The ticks left of the event an object camera made the current one
     /// (FUN_1403db2f0 -> FUN_1403ad2d0 sets DAT_142a11478), which
     /// `event_is_exec` reports.
@@ -771,6 +775,7 @@ impl Default for World {
             bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
+            weapon_proxies: Vec::new(),
             camera_event: None,
             held: Vec::new(),
             attacks: Vec::new(),
@@ -881,6 +886,31 @@ impl World {
         }
         self.objects[id as usize] = Some(Box::new(o));
         self.partner_proxy = Some(id);
+        id
+    }
+
+    /// A weapon stand-in for `owner`'s slot `slot` ([`Self::weapon_proxies`]),
+    /// a bare object at the owner's place. [U] What scripts do to it
+    /// (scissoring, unhooking) does not reach the drawn weapon.
+    pub fn weapon_stand_in(&mut self, owner: ObjId, slot: i32, at: crate::sysobj::Vec3) -> ObjId {
+        if let Some(&(.., id)) = self.weapon_proxies.iter().find(|&&(o, s, id)| {
+            o == owner && s == slot && self.objects.get(id as usize).is_some_and(Option::is_some)
+        }) {
+            return id;
+        }
+        let id = match self.make_id {
+            Some(make) => make(),
+            None => (self.objects.len() as u32).max(1),
+        };
+        let mut o = Object::bare(id);
+        o.sys.position = at;
+        if self.objects.len() <= id as usize {
+            self.objects.resize_with(id as usize + 1, || None);
+        }
+        self.objects[id as usize] = Some(Box::new(o));
+        self.weapon_proxies
+            .retain(|&(o, s, _)| !(o == owner && s == slot));
+        self.weapon_proxies.push((owner, slot, id));
         id
     }
 

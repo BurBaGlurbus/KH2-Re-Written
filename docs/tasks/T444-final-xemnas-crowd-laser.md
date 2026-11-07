@@ -65,7 +65,8 @@ The executable:
 | The host's first party member is reached by a search for its character (`obj_search_by_part`): a stand-in object placed where the member stands | `env.rs`, `world.rs`, `traps/state.rs`, `enemy_script.rs`, `enemy_battle.rs` |
 | `obj_hook` passes its third argument as the script gave it | `traps/state.rs` |
 | Tour aids `KH2RW_TOUR_ACT_ACTOR=<id>` (the act sweep starts acts on that actor only) and `KH2RW_TOUR_TAP_ATTACK=<n>` (Attack every n ticks whatever shows) [tour setup] | `enemy_battle_tour.rs` |
-| Unit tests: the rings, strikes, Reflect, an owner gone | `traps/laser.rs` |
+| `obj_weapon` (1:234, FUN_140431310: the object's +0xd60 slot) gives Sora and the party member's stand-in weapon stand-ins, which the script scissors after the crowd (6:65) | `traps/weapon.rs`, `world.rs` |
+| Unit tests: the rings, strikes, Reflect, an owner gone; Sora's weapon stand-in | `traps/laser.rs`, `traps/weapon/tests.rs` |
 
 ## Runs
 
@@ -77,7 +78,8 @@ All on eh20 btl74 map 0, `KH2RW_TOUR_ACTS=atk_crowd_laser`, Triangle mashed.
 | `eh20L2` (Riku stand-in, both copies forced) | the act ran; a script fault at word 8878 (`obj_hook` dropped its block argument) and one in the second copy, a tour artifact |
 | `eh20L3` (hook fixed, actor 1 only) | no faults; `laser_attack` ran at tick 328, 120 ticks before `laser_start`: the event wait passed at once |
 | `eh20L4` (camera events) | camera event 328–808; crowd built at 448, firing from 808, ended at 2608; 438 strikes on Sora (41 hurt him, the rest during his invulnerability; captures 270–275), 3,550 on Riku while Sora was caught; only 651 taken (the tour held Attack) |
-| `eh20L6` (`KH2RW_TOUR_TAP_ATTACK=6`) | Reflect 650 taken 300 times (captures 254/255): 4,823 beams reflected by Sora and none struck him; 2,205 struck Riku; a script fault at word 7494 at tick 2968, after the crowd ended (below) |
+| `eh20L6` (`KH2RW_TOUR_TAP_ATTACK=6`) | Reflect 650 taken 300 times (captures 254/255): 4,823 beams reflected by Sora and none struck him; 2,205 struck Riku; a script fault at word 7494 at tick 2968, after the crowd ended: `obj_weapon` gave no weapon for Sora |
+| `eh20L9` (weapon stand-ins, 4,200 ticks) | the same crowd, no fault: after `laser_optimize_end` (tick 2968) Xemnas goes on with motions 227 and 228 |
 
 ## Checks
 
@@ -101,14 +103,12 @@ All on eh20 btl74 map 0, `KH2RW_TOUR_ACTS=atk_crowd_laser`, Triangle mashed.
   strikes on him do not hurt him or reach Xemnas [U]. Sora's +0x6c8 bit 7 is
   taken as set for the reflect sound [I].
 - The camera's view is not played; only its length is kept. The US archive is read [I].
-- After the crowd ends, Xemnas's script scissors the weapons `party_get_weapon` returns; the room
-  has no weapon objects, so the script faults (word 7494) and the fight's script stops [U].
+- Sora's and Riku's weapons are stand-ins: scissoring or moving them does not reach the drawn
+  weapons; other scripts that ask for Sora's weapon now get the stand-in instead of nothing [U].
 
 ## Verdict
 
 PARTIAL. The crowd of lasers runs from the executable's routines: it catches Sora with attack
-0x477 and Xemnas's capture, and Reflect turns the beams back. Riku's side and the fight after the
-crowd are open.
+0x477 and Xemnas's capture, and Reflect turns the beams back. Riku's side is open.
 
-Next: weapon stand-ins for `party_get_weapon` (or a traced alternative), then Xigbar's return
-shots (T442's open item).
+Next: Xigbar's return shots (T442's open item).

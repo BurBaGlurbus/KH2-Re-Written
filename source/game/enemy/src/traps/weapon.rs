@@ -96,11 +96,19 @@ fn is_motion_sync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
     Ok(())
 }
 
-/// 1:234 FUN_140431310: the object in weapon slot `args[1]` (+0xd60).
+/// 1:234 FUN_140431310: the object in weapon slot `args[1]` (+0xd60). Sora
+/// and the party member's stand-in carry weapons the host draws; they get
+/// weapon stand-ins ([`crate::world::World::weapon_stand_in`]).
 fn obj_weapon(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = object_arg(ctx, m, args[0])?;
     let slot = args[1].as_int().max(0) as usize;
-    let weapon = ctx.object(id)?.sys.weapons.get(slot).copied();
+    let mut weapon = ctx.object(id)?.sys.weapons.get(slot).copied();
+    if weapon.is_none()
+        && (id == crate::world::PLAYER_OBJECT || ctx.world.partner_proxy == Some(id))
+    {
+        let at = ctx.object(id)?.sys.position;
+        weapon = Some(ctx.world.weapon_stand_in(id, slot as i32, at));
+    }
     args[0] = Slot::address(weapon.map_or(0, object_handle));
     Ok(())
 }

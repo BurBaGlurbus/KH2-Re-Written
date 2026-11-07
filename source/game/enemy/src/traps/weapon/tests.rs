@@ -127,3 +127,20 @@ fn the_bone_point_falls_back_to_the_object_and_nothing_is_a_summon() {
     run(&mut world, &mut goofy, (10, 31), &mut args).unwrap();
     assert_eq!(args[0].as_int(), 0);
 }
+
+#[test]
+fn sora_gets_a_weapon_stand_in_and_keeps_it() {
+    let (mut world, mut goofy) = world_with_shield();
+    let sora = reference(&mut world, crate::world::PLAYER_OBJECT);
+    let mut args = [Slot::default(); 16];
+    args[0] = Slot::address(sora);
+    args[1] = Slot::int(0);
+    run(&mut world, &mut goofy, (1, 234), &mut args).unwrap();
+    let first = args[0].value;
+    assert_ne!(first, 0, "Sora's slot names a stand-in");
+    args[0] = Slot::address(sora);
+    args[1] = Slot::int(0);
+    run(&mut world, &mut goofy, (1, 234), &mut args).unwrap();
+    assert_eq!(args[0].value, first, "the same stand-in again");
+    assert_eq!(world.weapon_proxies.len(), 1);
+}
