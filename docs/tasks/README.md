@@ -353,6 +353,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T426](T426-world-map-jumps.md) | Kind 4 jumps: the world map after an event, and its special places | PASS for the world-map jumps. |
 | [T427](T427-gpu-skinning.md) | GPU skinning for enemies, the party and Sora | PASS for GPU skinning of enemies, the party and Sora in the scenes run; the CPU-time saving is measured on one scene. |
 | [T428](T428-mission-gauges-and-scan-pools.md) | Mission gauges on the HUD, and the Scan gauge for every HP pool | PASS for mission gauges on the HUD and the Scan gauge's pool rule in the scenes run; the secondary-pool and warning paths are NOT RUN in play. |
+| [T429](T429-party-guard-rows.md) | A party member's guard sparks from its own container | PASS for the build and tests; the member guard spark is NOT RUN in play. |
 | [T430](T430-lighter-effect-renderer.md) | A lighter effect renderer, with the same pictures | PASS: about 24 MiB less commit in battle, effect batches bit-identical; CPU unchanged. |
 | [T431](T431-speed-refactor.md) | Lighter loads and fewer allocations, with the same game | PASS for cheaper loads (about 2 s less CPU per start in Station Plaza and the test room, first frame about 1 s sooner) with identical captures and gameplay events; steady-state CPU unchanged within the noise. |
 | [T432](T432-enemy-spawns-without-a-pause.md) | Enemies appear without a pause | PASS: worst spawn frame 0.3-3.9 s before, under 22 ms after; spawns and behaviour unchanged. |

@@ -2778,13 +2778,19 @@ pub fn receive<W: player::World>(
             let sstm = kind.sstm;
             let has = |mo: u16| kind.motions.contains_key(&mo);
             let recoil = s != 2 && t != 2 && (s != 0 || t != 0) && !m.follower.airborne(world);
-            // FUN_1403d10c0: the attacker's own spark when its container has
-            // one, else (or with RefactSelf 2 as well) the system element.
+            // FUN_1403d10c0, both ways: the attacker's own spark when its
+            // container has one, and the member's guard row in its own
+            // container; else (or with RefactSelf 2 on both) the system
+            // element.
             effect_queue.push(EffectRequest::ClashSpark {
                 object: claw.object,
                 effect: rows[0].hit_effect,
                 own: rows[0].refact_self == 2,
-                guard: None,
+                guard: Some((guarding.hit_effect, guarding.refact_self == 2)),
+                member: kind
+                    .pax
+                    .clone()
+                    .map(|pax| (pax, super::MEMBER_VICTIM_OWNER.wrapping_add(index as u8))),
                 element: if recoil { 12 } else { 13 },
                 at: contact,
             });

@@ -362,14 +362,16 @@ pub enum EffectRequest {
     /// A guard meeting an attack: FUN_1403d10c0's spark on the attacker's own
     /// container (`object`, as in `EnemyHit`), else the system `element`
     /// (FUN_1403d0f00); `own` starts both, RefactSelf 2 marking no pair.
-    /// `guard`: Sora's guard attack's hit effect and whether its RefactSelf
-    /// is 2, for FUN_1403d10c0's other direction on his shown kit's
-    /// container; `None` for a guard that isn't Sora's.
+    /// `guard`: the guard attack's hit effect and whether its RefactSelf
+    /// is 2, for FUN_1403d10c0's other direction on the guarding
+    /// character's container: Sora's shown kit's, or `member`'s (a party
+    /// member's own container and effect owner).
     ClashSpark {
         object: u32,
         effect: u8,
         own: bool,
         guard: Option<(u8, bool)>,
+        member: Option<(Arc<object_effect::Pax>, u8)>,
         element: u16,
         at: Vec3,
     },
@@ -9952,6 +9954,7 @@ pub fn effects_tick(
                 effect,
                 own,
                 guard,
+                member,
                 element: id,
                 at,
             } => {
@@ -9986,11 +9989,16 @@ pub fn effects_tick(
                 }
                 let mut marked = sparked && !own;
                 let guard_row = guard.filter(|g| g.0 != 0).and_then(|(effect, guard_own)| {
-                    let d = game.drive.as_ref()?;
-                    let pax = d.paxes.get(&d.shown).cloned()?;
+                    let (pax, owner) = match member {
+                        Some(m) => m,
+                        None => {
+                            let d = game.drive.as_ref()?;
+                            (d.paxes.get(&d.shown).cloned()?, d.shown)
+                        }
+                    };
                     let mask = (1u64 << (32 + effect as u64 - 1)) | 0x10;
                     let row = pax.by_category(mask)?.id;
-                    Some((pax, row, d.shown, guard_own))
+                    Some((pax, row, owner, guard_own))
                 });
                 if let Some((pax, row, owner, guard_own)) = guard_row {
                     game.fx_queue.push(drive_fx::Placed {
@@ -12065,6 +12073,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 effect: claw_row.hit_effect,
                 own: claw_row.refact_self == 2,
                 guard: Some((gr_row.hit_effect, gr_row.refact_self == 2)),
+                member: None,
                 element: 13,
                 at: contact,
             });
@@ -12076,6 +12085,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 effect: claw_row.hit_effect,
                 own: claw_row.refact_self == 2,
                 guard: Some((gr_row.hit_effect, gr_row.refact_self == 2)),
+                member: None,
                 element: 11,
                 at: contact,
             });
@@ -12094,6 +12104,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 effect: claw_row.hit_effect,
                 own: claw_row.refact_self == 2,
                 guard: Some((gr_row.hit_effect, gr_row.refact_self == 2)),
+                member: None,
                 element: 13,
                 at: contact,
             });
