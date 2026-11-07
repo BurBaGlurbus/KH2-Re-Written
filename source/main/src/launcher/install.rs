@@ -77,7 +77,14 @@ pub struct Settings {
     /// quick start has asked.
     #[serde(default)]
     pub preload: Option<bool>,
+    /// The quick start's version last finished (`QUICK_START`): an older
+    /// one, or none, goes through it again from the game folder.
+    #[serde(default)]
+    pub quick_start: u32,
 }
+
+/// The quick start as it is now: the game folder, then preloading.
+pub const QUICK_START: u32 = 1;
 
 pub fn load_settings(dir: &Path) -> Settings {
     read_limited(&dir.join(SETTINGS), CONFIG_LIMIT)
@@ -1252,6 +1259,7 @@ mod tests {
             skate3_iso: Some(f.0.join("skate.iso")),
             guide_seen: true,
             preload: Some(true),
+            quick_start: QUICK_START,
         };
         save_settings(&f.0, &s).unwrap();
         assert_eq!(load_settings(&f.0), s);

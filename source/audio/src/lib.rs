@@ -86,6 +86,9 @@ pub struct Mixer {
     /// `mix`'s buffers, kept so the output callback does not allocate.
     sum: Vec<f32>,
     rendered: Vec<f32>,
+    /// The loudest output sample since `take_peak` (a check that sound
+    /// reaches the device).
+    peak: u16,
 }
 
 /// Output volumes: `music` for the voices of `music_keys`, `effects` for
@@ -107,6 +110,11 @@ impl Default for Gains {
 }
 
 impl Mixer {
+    /// The loudest sample handed to the device since the last call.
+    pub fn take_peak(&mut self) -> u16 {
+        std::mem::take(&mut self.peak)
+    }
+
     /// Starts `clip`; `key` identifies the request for `stop`. The oldest
     /// voice is dropped past the voice limit.
     pub fn play(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32) {
@@ -279,9 +287,12 @@ impl Mixer {
             }
             true
         });
+        let mut peak = 0u16;
         for (o, s) in out.iter_mut().zip(&sum) {
             *o = s.clamp(-32768., 32767.) as i16;
+            peak = peak.max(o.unsigned_abs());
         }
+        self.peak = self.peak.max(peak);
         self.sum = sum;
     }
 }
@@ -313,6 +324,16 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_peak_is_kept_until_taken() {
+        let mut m = Mixer::default();
+        m.play(clip(&[1000, -3000, 500, 0], 2, RATE), 1, 1., 1.);
+        let mut out = [0i16; 8];
+        m.mix(&mut out);
+        assert_eq!(m.take_peak(), 3000);
+        assert_eq!(m.take_peak(), 0);
+    }
 
     #[test]
     fn a_stream_is_mixed_over_the_voices() {
