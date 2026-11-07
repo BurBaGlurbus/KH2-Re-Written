@@ -83,6 +83,9 @@ pub struct Mixer {
     voices: Vec<Voice>,
     stream: Option<Stream>,
     gains: Gains,
+    /// `mix`'s buffers, kept so the output callback does not allocate.
+    sum: Vec<f32>,
+    rendered: Vec<f32>,
 }
 
 /// Output volumes: `music` for the voices of `music_keys`, `effects` for
@@ -211,12 +214,16 @@ impl Mixer {
 
     /// Mixes into interleaved stereo `out` at `RATE`.
     pub fn mix(&mut self, out: &mut [i16]) {
-        let mut sum = vec![0f32; out.len()];
+        let mut sum = std::mem::take(&mut self.sum);
+        sum.clear();
+        sum.resize(out.len(), 0.);
         let gains = &self.gains;
         if let Some(stream) = self.stream.as_mut() {
-            let mut rendered = vec![0f32; out.len()];
-            stream(&mut rendered);
-            for (s, r) in sum.iter_mut().zip(rendered) {
+            let rendered = &mut self.rendered;
+            rendered.clear();
+            rendered.resize(out.len(), 0.);
+            stream(rendered);
+            for (s, r) in sum.iter_mut().zip(rendered.iter()) {
                 *s += r * 32767. * gains.effects;
             }
         }
@@ -272,9 +279,10 @@ impl Mixer {
             }
             true
         });
-        for (o, s) in out.iter_mut().zip(sum) {
+        for (o, s) in out.iter_mut().zip(&sum) {
             *o = s.clamp(-32768., 32767.) as i16;
         }
+        self.sum = sum;
     }
 }
 

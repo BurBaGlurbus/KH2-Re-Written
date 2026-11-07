@@ -62,20 +62,23 @@ impl TexKey {
     ) -> Option<Self> {
         let tbp = (tex0 & 0x3fff) as u16;
         let marked = |i: usize| mask.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 != 0);
-        let at = |d: &Dpd| -> Vec<usize> {
+        // The textures at the pointer, last first.
+        fn at(d: &Dpd, tbp: u16) -> impl Iterator<Item = usize> + '_ {
             d.textures
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.dbp == tbp)
+                .rev()
+                .filter(move |(_, t)| t.dbp == tbp)
                 .map(|(i, _)| i)
-                .collect()
-        };
-        let own_at = at(own);
-        let (dpd, index) = match own_at.iter().rev().find(|&&i| marked(i)).or(own_at.last()) {
-            Some(&i) => (Arc::as_ptr(own) as usize, i),
+        }
+        let own_pick = at(own, tbp)
+            .find(|&i| marked(i))
+            .or_else(|| at(own, tbp).next());
+        let (dpd, index) = match own_pick {
+            Some(i) => (Arc::as_ptr(own) as usize, i),
             None => {
                 let c = common?;
-                (Arc::as_ptr(c) as usize, *at(c).last()?)
+                (Arc::as_ptr(c) as usize, at(c, tbp).next()?)
             }
         };
         Some(TexKey {
@@ -519,6 +522,41 @@ mod tests {
         let k = TexKey::pick(&own, &mask, Some(&common), tex0(0x2a00)).unwrap();
         assert_eq!((k.dpd, k.index), (Arc::as_ptr(&common) as usize, 1));
         assert!(TexKey::pick(&own, &mask, None, tex0(0x2c00)).is_none());
+    }
+
+    #[test]
+    fn picking_without_index_lists_finds_what_the_lists_found() {
+        // The rule as first written, with a list of matching indexes.
+        fn listed(own: &Arc<Dpd>, mask: &[u8; 16], common: &Arc<Dpd>, tbp: u16) -> (usize, usize) {
+            let marked = |i: usize| mask.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 != 0);
+            let at = |d: &Dpd| -> Vec<usize> {
+                let hits = d.textures.iter().enumerate();
+                hits.filter(|(_, t)| t.dbp == tbp).map(|(i, _)| i).collect()
+            };
+            let own_at = at(own);
+            match own_at.iter().rev().find(|&&i| marked(i)).or(own_at.last()) {
+                Some(&i) => (Arc::as_ptr(own) as usize, i),
+                None => (
+                    Arc::as_ptr(common) as usize,
+                    *at(common).last().unwrap_or(&99),
+                ),
+            }
+        }
+        let own = dpd(&[0x3000, 0x3020, 0x3000, 0x3000, 0x3020, 0x2a00]);
+        let common = dpd(&[0x2a00, 0x3040, 0x2a00]);
+        for bits in 0..64u8 {
+            let mut mask = [0u8; 16];
+            mask[0] = bits;
+            for tbp in [0x3000u16, 0x3020, 0x2a00, 0x3040, 0x1000] {
+                let picked = TexKey::pick(&own, &mask, Some(&common), u64::from(tbp))
+                    .map_or((Arc::as_ptr(&common) as usize, 99), |k| (k.dpd, k.index));
+                assert_eq!(
+                    picked,
+                    listed(&own, &mask, &common, tbp),
+                    "{bits:#b} {tbp:#x}"
+                );
+            }
+        }
     }
 
     #[test]

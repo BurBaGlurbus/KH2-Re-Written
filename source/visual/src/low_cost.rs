@@ -34,6 +34,8 @@ impl WorkingSetTrim {
 }
 
 fn trim_when_due(mut trim: ResMut<WorkingSetTrim>) {
+    // The package chunks a load shared between its readers.
+    data::probe_source::release_idle_chunks();
     match trim.in_frames {
         Some(0) => {
             trim.in_frames = None;

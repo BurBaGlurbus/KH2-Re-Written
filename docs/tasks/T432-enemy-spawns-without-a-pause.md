@@ -55,9 +55,10 @@ In a first version of the change the read-ahead started on the area's first tick
 | Captures, hb08 before against after | PASS: the seven before tick 966 identical; the three after it identical across the after runs |
 | An area change with the read-ahead in the load worker (`--soak` with rooms hb20 and hb08) | PASS for the path: the worker reads during the load (0 fighters there, as the soak's jumps run no battle program), area loads 288/687 ms before and 351/798 ms after, no new spike. Not run with enemies after a door |
 | New unit test `only_the_shared_tables_and_the_areas_models_are_kept` | PASS |
+| Merged with local `main` `661ad16` (T431's index reader), the same two runs while other sessions compiled | PASS: hb08 behaviour identical to the branch's, worst spawn frame 22.4 ms, no spike at a spawn (64 spikes elsewhere, from tick 1,177 on, while the compiles ran); hb20 worst spawn frame 46.1 ms (tick 55), 4 spikes in spawn windows, the standing enemies' AI started at tick 32, not 31, after a frame that ran no tick and one that ran two |
 | `cargo fmt --all --check` | PASS |
 | `cargo clippy --all-targets --locked -- -D warnings` | PASS (after one `needless_borrow` fix) |
-| `cargo test --locked` | PASS: 1,294 passed, 0 failed |
+| `cargo test --locked` | PASS: 1,294 passed, 0 failed on the branch; 1,297 after merging `main` |
 | `cargo build --locked` | PASS |
 | `cargo run -p main --locked -- --frames 180` | PASS |
 | Release launcher with Skate 3 (`tools\Build-Launcher.ps1 -Skate3`) on local `main` | see the merge below |
@@ -69,12 +70,13 @@ In a first version of the change the read-ahead started on the area's first tick
 - An area entered by a door, with enemies that stand at once: the read-ahead runs in the load worker before the area shows, but this was only run with areas that had no fighters.
 - A summoner's call and a made object still read on their first use (now from the kept shared tables); none was in the runs.
 - The time in the read-ahead is mostly `Library::open`; another thread's change to the index reader makes it cheaper and was not measured with this one.
+- When an enemy's AI starts still follows frame pacing: the spawn and the AI start are served once a frame (`enemy_gallery::service`), so a frame that runs two fixed ticks starts it a tick later. That is older than this change (it is what made the long frames delay it by 4 to 26 ticks) and is not changed here.
 - Remaining frames of 25 to 43 ms in these runs are at the tour's screenshots or at no spawn; not looked into.
 
 ## Verdict
 
-PASS: no frame over 22 ms at any enemy spawn in either run (before: 0.3 to 3.9 s), spawns and behaviour unchanged.
+PASS: no frame over 22 ms at any enemy spawn in either run on a quiet PC, 46 ms at most with other builds running (before: 0.3 to 3.9 s); spawns and behaviour unchanged.
 
 ## Next
 
-Trace the executable's area enemy loading to replace the [Host] note, and run a door into an area whose enemies stand at once.
+Trace the executable's area enemy loading to replace the [Host] note, run a door into an area whose enemies stand at once, and move the spawn and AI start onto the fixed tick so frame pacing cannot shift them.

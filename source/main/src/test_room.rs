@@ -1886,8 +1886,11 @@ impl Game {
 
     pub fn event(&mut self, value: serde_json::Value) {
         if let Some(log) = &mut self.log {
-            serde_json::to_writer(&mut *log, &value).expect("test room log write");
-            writeln!(log).expect("test room log newline");
+            // The line goes to the file in one write (the file is not
+            // buffered; written piecemeal, a line took dozens of calls).
+            let mut line = serde_json::to_vec(&value).expect("test room log write");
+            line.push(b'\n');
+            log.write_all(&line).expect("test room log write");
             log.flush().expect("test room log flush");
         }
     }
@@ -6481,7 +6484,7 @@ pub fn spawn_room(
                     Some(hd) => (hd.width, hd.height, hd.pixels_rgba.clone()),
                     None => r.crop_rgba(t),
                 };
-                visual::room::region_image(w, h, px, r.wrap, images)
+                visual::room::region_image(w, h, px, r.wrap, animated, images)
             })
             .collect();
         for t in &part.texa {
@@ -6696,7 +6699,7 @@ pub fn spawn_room(
                     } else {
                         (m.positions, m.uvs, m.colors)
                     };
-                    let drawn = mesh(positions, uvs, colors);
+                    let drawn = visual::room::static_mesh(positions, uvs, colors);
                     // The opaque pass's glow stencil (FUN_1401ba2c0).
                     match classes {
                         Some(c) => drawn.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, c),
@@ -6747,7 +6750,11 @@ pub fn spawn_room(
         CollisionOverlay,
         RoomPart,
         ChildOf(parent),
-        Mesh3d(meshes.add(mesh(positions, vec![[0., 0.]; corners], colors))),
+        Mesh3d(meshes.add(visual::room::static_mesh(
+            positions,
+            vec![[0., 0.]; corners],
+            colors,
+        ))),
         MeshMaterial3d(materials.add_fogged(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
@@ -7500,11 +7507,15 @@ pub fn menu_model_present(
     let time = camp_time.or(over);
     // The game-over list shows Sora alone.
     for (mut camera, slot) in &mut cameras {
-        camera.is_active = if slot.0 == 0 {
+        let active = if slot.0 == 0 {
             time.is_some()
         } else {
             camp_time.is_some()
         };
+        // (Written only when it changes: a written camera is recomputed.)
+        if camera.is_active != active {
+            camera.is_active = active;
+        }
     }
     // The members walk while the camp shows them (FUN_1403001b0 per slot).
     match camp_time {
@@ -10359,13 +10370,17 @@ pub fn dissolve_present(
     let Ok((mut camera, mut transform, mut projection)) = snapshot.single_mut() else {
         return;
     };
-    camera.is_active = false;
+    let mut active = false;
     if std::mem::take(&mut talk.snapshot)
         && let Ok((t, p)) = main.single()
     {
         *transform = *t;
         *projection = p.clone();
-        camera.is_active = true;
+        active = true;
+    }
+    // (Written only when it changes: a written camera is recomputed.)
+    if camera.is_active != active {
+        camera.is_active = active;
     }
 }
 
@@ -10471,7 +10486,7 @@ pub fn sora_sounds(game: &mut Game) {
         .drive
         .as_ref()
         .is_some_and(|d| d.active && d.form == player::forms::ANTI);
-    let clip = game.sora.player.clip(&game.clips).clone();
+    let clip = game.sora.player.clip(&game.clips);
     let raw = game.sora.player.frame;
     let key = (started, game.sora.player.action);
     if let Some(v) = game.voices.as_mut() {
@@ -10559,7 +10574,7 @@ pub fn sora_dust(game: &mut Game) {
     if bit == 0 {
         return;
     }
-    let clip = game.sora.player.clip(&game.clips).clone();
+    let clip = game.sora.player.clip(&game.clips);
     for &(at, p0) in &clip.dust {
         if !(0..32).contains(&p0) || !from.is_none_or(|f| at > f) || at > looped {
             continue;

@@ -76,6 +76,52 @@ pub fn inspect_file_with(
     inspect_file_counted(root, relative, role, with_chunks, None)
 }
 
+/// A small file read whole by `read_file_whole`.
+pub struct WholeFile {
+    pub size: u64,
+    pub modified_unix_nanos: u128,
+    pub bytes: Vec<u8>,
+}
+
+/// Reads a small regular file whole (at most `limit` bytes) with
+/// `inspect_file`'s checks: the path stays inside the root, it is a file,
+/// and its size and time do not change while it is read. The caller checks
+/// (hashes or compares) exactly the bytes it then uses.
+pub fn read_file_whole(root: &Path, relative: &str, limit: u64) -> io::Result<WholeFile> {
+    let path = root.join(relative);
+    let resolved = fs::canonicalize(&path)?;
+    if !resolved.starts_with(root) {
+        return Err(invalid("source link escapes the selected installation"));
+    }
+    let before = fs::metadata(&resolved)?;
+    if !before.is_file() {
+        return Err(invalid(format!("expected a file: {relative}")));
+    }
+    if before.len() > limit {
+        return Err(invalid(format!("{relative} exceeds its read limit")));
+    }
+    let mut file = File::open(&resolved)?;
+    let mut bytes = Vec::with_capacity(before.len() as usize);
+    (&mut file).take(limit + 1).read_to_end(&mut bytes)?;
+    let after = file.metadata()?;
+    let path_after = fs::metadata(&resolved)?;
+    if bytes.len() as u64 != before.len()
+        || after.len() != before.len()
+        || after.modified()? != before.modified()?
+        || path_after.len() != before.len()
+        || path_after.modified()? != before.modified()?
+    {
+        return Err(invalid(format!(
+            "source changed during scan: {relative}; finish Steam updates and retry"
+        )));
+    }
+    Ok(WholeFile {
+        size: bytes.len() as u64,
+        modified_unix_nanos: timestamp(before.modified()?)?,
+        bytes,
+    })
+}
+
 /// `inspect_file_with`, adding each hashed chunk's length to `progress`.
 fn inspect_file_counted(
     root: &Path,
