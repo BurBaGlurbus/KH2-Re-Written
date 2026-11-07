@@ -1512,6 +1512,13 @@ impl Ctx<'_> {
                     None => flags.word &= !0x20_0000,
                 }
             }
+            // The frame triggers his motion passed this tick (kinds 9..0xc,
+            // bits 0..3), for `obj_motion_check_trigger` on him.
+            if !self.world.player_scripted
+                && let Some(pulses) = self.env.player_motion_pulses()
+            {
+                proxy.sys.motion.flags.pulses = pulses;
+            }
             // His motion id and end (`sysobj_motion_id`, `_is_end` on him).
             if !self.world.player_scripted
                 && let Some((slot, ended)) = self.env.player_motion()

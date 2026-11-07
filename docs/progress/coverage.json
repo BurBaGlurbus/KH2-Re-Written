@@ -1885,6 +1885,14 @@
           ]
         },
         {
+          "id": "NATIVE-T445-01",
+          "label": "Sora's motion frame triggers to the scripts (obj_motion_check_trigger on him) - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T445-xigbar-return-shot.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

@@ -384,6 +384,11 @@ pub trait Env {
     fn player_motion(&self) -> Option<(u32, bool)> {
         None
     }
+    /// The frame triggers (kinds 9..0xc as bits 0..3) Sora's motion passed
+    /// this tick, when the host plays him.
+    fn player_motion_pulses(&self) -> Option<u8> {
+        None
+    }
     /// The first party member (FUN_1403c3270(0)) when the host plays one
     /// outside the script's world: where it stands, its heading and its
     /// character id (objentry +0x4c; Riku is 13).

@@ -171,6 +171,9 @@ pub struct HostFacts {
     /// Sora's motion id (a capture's is the captor's slot) and whether it
     /// has played out.
     pub player_motion: Option<(u32, bool)>,
+    /// The frame triggers Sora's motion passed this tick (kind 9 as bit 0;
+    /// the clips keep no kinds 10..0xc).
+    pub player_pulses: Option<u8>,
     /// Sora's first enabled OBJ shape (kind 1, FUN_1403b5650(obj, 1, -1)),
     /// its centre relative to his origin in the engine's +Y-down frame.
     pub player_obj: Option<enemy::traps::flare::Shape>,
@@ -316,6 +319,9 @@ impl Env for BrainEnv<'_> {
     }
     fn partner(&self) -> Option<(Vec3, f32, u16)> {
         self.facts.partner
+    }
+    fn player_motion_pulses(&self) -> Option<u8> {
+        self.facts.player_pulses
     }
     fn object_camera_ticks(&self, entry: u32, name: [u8; 4]) -> Option<f32> {
         let cams = object_cameras().lock().ok()?;

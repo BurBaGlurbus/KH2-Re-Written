@@ -1514,6 +1514,12 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 super::boss::capture_slot(motion).map_or(u32::from(motion), |s| s as u32),
                 game.sora.player.motion_played_out(&game.clips),
             ));
+            // Frame trigger 9 marks his motion passed this tick (Xigbar's
+            // Warp Snipe capture sends the shot back on one).
+            let clip = game.sora.player.clip(&game.clips);
+            a.facts.player_pulses = Some(u8::from(
+                clip.marks.iter().any(|&f| game.sora.player.passed(f)),
+            ));
             // The final Xemnas's lasers test these (FUN_1403b5650(obj, 1, -1)):
             // Sora's first OBJ shape about his origin, and the first party
             // member's where he stands, in the engine's (x, -y, -z).
