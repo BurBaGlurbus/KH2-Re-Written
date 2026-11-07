@@ -800,7 +800,7 @@ fn draw_shape(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
 /// frame `index` of the shape at `anim`, through matrix `m`, modulated by
 /// the packet colour bytes (0x80 = 1.0).
 pub(crate) fn emit_sprites(ctx: &mut Ctx, anim: usize, index: usize, m: &Mat, packet: [u8; 4]) {
-    push_sprite_quads(&ctx.dpd.bytes, anim, index, m, packet, &mut ctx.quads);
+    push_sprite_quads(&ctx.dpd.bytes, anim, index, m, packet, ctx.quads);
 }
 
 /// The quads of flip-book frame `index` of the shape at `anim` (see

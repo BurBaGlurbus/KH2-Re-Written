@@ -211,3 +211,23 @@ Measured 2026-11-06 on the same PC with other sessions' builds running (system 1
 | | after | 3.6% | 140 | 1,270 |
 
 In battle commit falls by about 24 MiB and Task Manager by about 9 MiB. The census accounts for it: the loaded containers' remaster pages took 21.6 MB decoded and now 5.6 MB encoded, and the page images' main-memory copies (4.1 to 4.7 MB) are gone. CPU did not move beyond the spread between runs. Station Plaza has no effects running and does not change.
+
+## Lighter loads (T431)
+
+Measured 2026-11-06 on the same PC with other sessions' builds and runs on it (system 56 to 100% busy). Release `perf-diag` builds with Skate 3: before is `89a6d68`, after is the T431 change on it. Load CPU is the process's whole CPU time from start until it exits 60 frames after its first frame, with the frame rate capped at 60; the builds alternated.
+
+| Scene | | Load CPU (s) | Decoded (s) | First frame (s) |
+|---|---|---|---|---|
+| Station Plaza, the owner's settings | before | 13.1, 13.1, 13.2 | 4.3, 4.6, 3.9 | 5.6, 5.9, 4.9 |
+| | after | 11.2, 11.1, 11.1 | 2.9, 2.9, 2.8 | 4.2, 4.1, 3.9 |
+| Test room | before | 13.6, 12.6 | 3.1, 2.6 | 4.2, 3.3 |
+| | after | 11.7, 10.4 | 2.4, 2.0 | 3.1, 2.5 |
+
+| Play, one run each | | Allocations per frame | Allocated per frame | Heap after the load |
+|---|---|---|---|---|
+| Station Plaza at 60 | before | 5,315 | 2.58 MiB | 431 MiB |
+| | after | 4,518 | 2.41 MiB | 419 MiB |
+| Scripted battle | before | 2,752 | 1.53 MiB | 364 MiB |
+| | after | 2,674 | 1.48 MiB | 367 MiB |
+
+A Station Plaza start opened an index 338 times and hashed 436 package chunks, 182 of them distinct; now an index's bytes are hashed once and a chunk already checked is compared instead of hashed again. Frame times and per-second CPU in play did not move beyond the spread between runs. What each change does is in [the task record](../tasks/T431-speed-refactor.md).
