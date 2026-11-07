@@ -1,0 +1,843 @@
+//! One window and one process for every part of the game.
+//!
+//! The launcher, the title, the world map, a field and an event were once
+//! programs of their own: a hand-over closed the window and the launcher
+//! started the next one in a new process. Here they are parts of one app.
+//! A part brings its resources and its systems (`PartApp`); leaving it takes
+//! them out again, with the entities it made, and the next part decodes on
+//! a worker thread while the loading screen shows (`loading_screen`). The
+//! window, the GPU device and the pipelines already built stay for the whole
+//! run; each part still binds and verifies the selected source itself.
+//!
+//! The original loads the next program into its own running process too
+//! (FUN_140152990 loads the world map or the next world in place).
+use bevy::{
+    app::AppExit,
+    ecs::{
+        resource::IsResource,
+        schedule::{ScheduleCleanupPolicy, ScheduleConfigs, ScheduleLabel},
+        system::{ScheduleSystem, SystemIdMarker},
+    },
+    input::gamepad::Gamepad,
+    prelude::*,
+    window::{
+        CursorGrabMode, CursorOptions, ExitCondition, Monitor, PrimaryWindow, WindowCloseRequested,
+    },
+    winit::WinitSettings,
+};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+/// A part to start: its program name (as on the command line) and its
+/// arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub program: String,
+    pub args: Vec<PathBuf>,
+}
+
+impl Request {
+    pub fn new(program: impl Into<String>, args: Vec<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args,
+        }
+    }
+
+    /// A request from a hand-over's argument list (the program first).
+    pub fn from_strings(mut args: Vec<String>) -> Option<Self> {
+        if args.is_empty() {
+            return None;
+        }
+        let program = args.remove(0);
+        Some(Self::new(
+            program,
+            args.into_iter().map(PathBuf::from).collect(),
+        ))
+    }
+}
+
+type Install = Box<dyn FnOnce(&mut PartApp) + Send>;
+
+/// What the host is doing, for the loading screen.
+#[derive(Resource, Default)]
+pub struct HostView {
+    /// The next part is decoding: the screen is held black.
+    pub loading: bool,
+}
+
+/// A decoded part, ready to go into the app.
+pub struct Part {
+    pub title: String,
+    /// (Behind a lock only so a part can wait in a resource.)
+    install: Mutex<Install>,
+}
+
+impl Part {
+    pub fn new(
+        title: impl Into<String>,
+        install: impl FnOnce(&mut PartApp) + Send + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            install: Mutex::new(Box::new(install)),
+        }
+    }
+}
+
+impl Part {
+    /// A part with nothing to show (a load-only check): it exits at once.
+    pub fn finished() -> Self {
+        Self::new("Kingdom Hearts II Re:Written", |app| {
+            app.world_mut().write_message(AppExit::Success);
+        })
+    }
+}
+
+pub type Prepared = Result<Part, String>;
+
+/// Decodes the part a request names (on a worker thread, or before the app
+/// for a part started with an extension).
+pub type Prepare = fn(Request) -> Prepared;
+
+/// Every system a part adds: removed together when the part ends.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PartSystems;
+
+/// A part's `Startup` systems, run once when it goes in.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct PartStartup;
+
+/// Runs after `Last`: parts change here, between frames.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct HostSwap;
+
+/// What a part's install sees: the app's world, with `App`'s words.
+pub struct PartApp<'w> {
+    world: &'w mut World,
+}
+
+impl PartApp<'_> {
+    pub fn add_systems<M>(
+        &mut self,
+        schedule: impl ScheduleLabel,
+        systems: impl IntoScheduleConfigs<ScheduleSystem, M>,
+    ) -> &mut Self {
+        let systems: ScheduleConfigs<ScheduleSystem> = systems.in_set(PartSystems);
+        let mut schedules = self.world.resource_mut::<Schedules>();
+        if schedule.intern() == Startup.intern() {
+            schedules.add_systems(PartStartup, systems);
+        } else {
+            schedules.add_systems(schedule, systems);
+        }
+        self
+    }
+
+    pub fn configure_sets<M>(
+        &mut self,
+        schedule: impl ScheduleLabel,
+        sets: impl IntoScheduleConfigs<bevy::ecs::schedule::InternedSystemSet, M>,
+    ) -> &mut Self {
+        self.world
+            .resource_mut::<Schedules>()
+            .configure_sets(schedule, sets);
+        self
+    }
+
+    pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
+        self.world.insert_resource(resource);
+        self
+    }
+
+    pub fn init_resource<R: Resource + FromWorld>(&mut self) -> &mut Self {
+        self.world.init_resource::<R>();
+        self
+    }
+
+    pub fn world_mut(&mut self) -> &mut World {
+        self.world
+    }
+}
+
+/// Set while the host runs (a hand-over then stays in this process).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The part asked for next, and whether it starts at once (otherwise when
+/// the current part exits).
+static NEXT: Mutex<Option<(Request, bool)>> = Mutex::new(None);
+/// What a hand-over action (the title's Continue, the save point's Title
+/// Screen) starts in the game: set by the launcher.
+type Flow = Box<dyn Fn(&str) -> Option<Request> + Send>;
+static FLOW: Mutex<Option<Flow>> = Mutex::new(None);
+
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// The next part, started when the current one exits (`AppExit::Success`).
+pub fn request(next: Request) {
+    ask(next, false);
+}
+
+/// The next part, started at the end of this frame.
+pub fn switch(next: Request) {
+    ask(next, true);
+}
+
+/// A chain test's additions for the next run of that program.
+fn with_chain(mut next: Request) -> Request {
+    let extra = crate::save_files::chain_args(&next.program);
+    next.args.extend(extra.into_iter().map(PathBuf::from));
+    next
+}
+
+fn ask(next: Request, now: bool) {
+    crate::load_timer::trace(&format!("handoff {}", next.program));
+    let next = with_chain(next);
+    if let Ok(mut n) = NEXT.lock() {
+        *n = Some((next, now));
+    }
+}
+
+/// The game's hand-over actions (see `FLOW`).
+pub fn set_flow(flow: impl Fn(&str) -> Option<Request> + Send + 'static) {
+    if let Ok(mut f) = FLOW.lock() {
+        *f = Some(Box::new(flow));
+    }
+}
+
+/// The part a hand-over action starts in the game, if any.
+fn flow(action: &str) -> Option<Request> {
+    FLOW.lock()
+        .ok()
+        .and_then(|f| f.as_ref().and_then(|f| f(action)))
+}
+
+/// The action a part that could not load hands over, then its reason.
+pub const FAILED: &str = "Failed ";
+
+/// A part's hand-over action; true when the game goes on in this process.
+pub fn handoff(action: &str) -> bool {
+    match flow(action) {
+        Some(next) => {
+            request(next);
+            true
+        }
+        None => false,
+    }
+}
+
+/// How the window opens.
+pub struct Boot {
+    pub visible: bool,
+    /// An unattended run: behind the owner's windows, without the keyboard.
+    pub unattended: bool,
+    pub prepare: Prepare,
+}
+
+enum Stage {
+    Loading {
+        program: String,
+        job: Option<JoinHandle<Prepared>>,
+        started: Instant,
+    },
+    Running {
+        program: String,
+        /// When the load that led here began, for its first frame's time.
+        started: Instant,
+        first_frame: bool,
+    },
+}
+
+#[derive(Resource)]
+struct Host {
+    stage: Stage,
+    prepare: Prepare,
+    /// What was in the world before the part went in (kept when it ends).
+    kept_entities: HashSet<Entity>,
+    kept_resources: HashSet<bevy::ecs::component::ComponentId>,
+    /// The part asked for next, taken from the part this frame.
+    handing_over: Option<Request>,
+    /// The part most likely next, decoding while this one runs.
+    prefetch: Option<(Request, JoinHandle<Prepared>)>,
+}
+
+/// Runs the parts from `first` until one exits without a next part.
+pub fn run(first: Request, boot: Boot) -> AppExit {
+    let job = start_job(boot.prepare, first.clone());
+    let mut app = app(&boot);
+    app.insert_resource(Host {
+        stage: Stage::Loading {
+            program: first.program,
+            job: Some(job),
+            started: Instant::now(),
+        },
+        prepare: boot.prepare,
+        kept_entities: HashSet::new(),
+        kept_resources: HashSet::new(),
+        handing_over: None,
+        prefetch: None,
+    });
+    app.run()
+}
+
+/// Runs `part`, decoded already, with `extra` added to the app first (an
+/// extension's own plugins and systems).
+pub fn run_prepared(
+    part: Part,
+    program: &str,
+    boot: Boot,
+    extra: impl FnOnce(&mut App),
+) -> AppExit {
+    let mut app = app(&boot);
+    extra(&mut app);
+    app.insert_resource(Host {
+        stage: Stage::Loading {
+            program: program.to_owned(),
+            job: None,
+            started: Instant::now(),
+        },
+        prepare: boot.prepare,
+        kept_entities: HashSet::new(),
+        kept_resources: HashSet::new(),
+        handing_over: None,
+        prefetch: None,
+    });
+    app.insert_resource(Ready(Some(part)));
+    app.run()
+}
+
+/// A part decoded before the app (`run_prepared`).
+#[derive(Resource)]
+struct Ready(Option<Part>);
+
+fn start_job(prepare: Prepare, request: Request) -> JoinHandle<Prepared> {
+    std::thread::Builder::new()
+        .name("part load".into())
+        .spawn(move || {
+            let program = request.program.clone();
+            let source = (request.args.len() >= 2 && program != "launcher")
+                .then(|| (request.args[0].clone(), request.args[1].clone()));
+            let part = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare(request)))
+                .unwrap_or_else(|_| Err(format!("{program}: the load panicked")));
+            crate::load_timer::trace(&format!("prepared {program} ok={}", part.is_ok()));
+            // The loading heart, once, from the first part with a source,
+            // read beside the game rather than in this load's time.
+            if let Some((root, manifest)) = source.filter(|_| part.is_ok()) {
+                std::thread::spawn(move || crate::loading_screen::read_heart(&root, &manifest));
+            }
+            part
+        })
+        .expect("part load thread")
+}
+
+/// The app every part runs in: the window, the renderer and the plugins any
+/// part uses (each built once).
+fn app(boot: &Boot) -> App {
+    ACTIVE.store(true, Ordering::Relaxed);
+    let early_renderer = crate::early_renderer::EarlyRenderer::start();
+    let mut app = App::new();
+    app.insert_resource(Time::<Fixed>::from_hz(60.))
+        .insert_resource(ClearColor(Color::BLACK))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Kingdom Hearts II Re:Written".into(),
+                        resolution: (1280, 720).into(),
+                        visible: boot.visible,
+                        focused: !boot.unattended,
+                        window_level: if boot.unattended {
+                            bevy::window::WindowLevel::AlwaysOnBottom
+                        } else {
+                            bevy::window::WindowLevel::Normal
+                        },
+                        ..default()
+                    }),
+                    // A part's own finish system answers a close (its exit code
+                    // and log); the loading screen answers it here.
+                    exit_condition: ExitCondition::DontExit,
+                    close_when_requested: false,
+                    ..default()
+                })
+                .set(early_renderer.plugin())
+                .set(visual::low_cost::task_pools()),
+        )
+        .insert_resource(visual::frame_limit::FrameLimit::new(
+            visual::frame_limit::ORIGINAL_FPS,
+        ))
+        .add_plugins(visual::frame_limit::FrameLimitPlugin)
+        .add_plugins(visual::low_cost::LowCostPlugin)
+        .add_plugins(visual::mesh_upload::MeshUploadPlugin)
+        .add_plugins(visual::skin::SkinPlugin)
+        .add_plugins(visual::area_fog::FogPlugin)
+        .add_plugins(visual::hud_canvas::HudCanvasPlugin)
+        .add_plugins(visual::smoothing::SmoothingPlugin)
+        .add_plugins(visual::effect_draw::EffectPlugin)
+        .add_plugins(visual::glow::GlowPlugin)
+        .add_plugins(visual::focus::FocusPlugin)
+        .add_plugins(visual::overlay::Ui2dPlugin {
+            order: 0,
+            overlay: false,
+        })
+        .add_plugins(crate::test_room::SkatePlugins)
+        .add_plugins(crate::loading_screen::LoadingScreenPlugin);
+    app.world_mut()
+        .resource_mut::<bevy::app::MainScheduleOrder>()
+        .insert_after(Last, HostSwap);
+    app.init_resource::<HostView>();
+    app.add_systems(HostSwap, swap)
+        .add_systems(Update, close_while_loading)
+        .add_systems(Last, first_frame)
+        .add_systems(Last, catch_exit.before(bevy::window::ExitSystems));
+    app
+}
+
+/// The loading screen's own answer to the window's close button.
+fn close_while_loading(
+    host: Res<Host>,
+    mut closed: MessageReader<WindowCloseRequested>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if matches!(host.stage, Stage::Loading { .. }) && closed.read().count() > 0 {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// The first frame a part draws: its load time, from the hand-over.
+fn first_frame(mut host: ResMut<Host>) {
+    if let Stage::Running {
+        program,
+        started,
+        first_frame,
+    } = &mut host.stage
+        && !*first_frame
+    {
+        *first_frame = true;
+        crate::load_timer::trace(&format!("first_frame {program}"));
+        eprintln!(
+            "{program}: first frame {:.0} ms after the hand-over.",
+            started.elapsed().as_secs_f64() * 1e3
+        );
+    }
+}
+
+/// Is the current part loading (the loading screen shows)?
+pub fn loading(world: &World) -> bool {
+    world
+        .get_resource::<Host>()
+        .is_some_and(|h| matches!(h.stage, Stage::Loading { .. }))
+}
+
+fn swap(world: &mut World) {
+    swap_parts(world);
+    let loading = matches!(world.resource::<Host>().stage, Stage::Loading { .. });
+    world.insert_resource(HostView { loading });
+}
+
+fn swap_parts(world: &mut World) {
+    let loading = matches!(world.resource::<Host>().stage, Stage::Loading { .. });
+    if loading {
+        finish_loading(world);
+        return;
+    }
+    if let Some(next) = world.resource_mut::<Host>().handing_over.take() {
+        leave(world);
+        // The part decoded ahead, when it is the one asked for.
+        let ahead = world.resource_mut::<Host>().prefetch.take();
+        let job = match ahead {
+            Some((r, job)) if r == next => {
+                crate::load_timer::trace(&format!("prefetched {}", next.program));
+                job
+            }
+            _ => start_job(world.resource::<Host>().prepare, next.clone()),
+        };
+        world.resource_mut::<Host>().stage = Stage::Loading {
+            program: next.program,
+            job: Some(job),
+            started: Instant::now(),
+        };
+    }
+}
+
+/// A part that asked for the next one has handed over: at once, or with its
+/// exit. Its exit message is taken here, before the window backend sees it
+/// (`bevy_winit`'s `despawn_windows` closes every window on an `AppExit`),
+/// and the part changes at the end of the frame (`swap`). Any other exit
+/// goes on to the runner.
+fn catch_exit(world: &mut World) {
+    if matches!(world.resource::<Host>().stage, Stage::Loading { .. }) {
+        return;
+    }
+    let exiting: Vec<AppExit> = world.resource_mut::<Messages<AppExit>>().drain().collect();
+    let next = NEXT.lock().ok().and_then(|mut n| {
+        let ready = n.as_ref().is_some_and(|(_, now)| {
+            *now || (!exiting.is_empty() && exiting.iter().all(AppExit::is_success))
+        });
+        if ready { n.take() } else { None }
+    });
+    match next {
+        Some((next, _)) => world.resource_mut::<Host>().handing_over = Some(next),
+        None => {
+            let mut messages = world.resource_mut::<Messages<AppExit>>();
+            for e in exiting {
+                messages.write(e);
+            }
+        }
+    }
+}
+
+/// The decoded part goes in once its worker is done.
+fn finish_loading(world: &mut World) {
+    let ready = world
+        .get_resource_mut::<Ready>()
+        .and_then(|mut r| r.0.take());
+    let (program, started, result) = {
+        let mut host = world.resource_mut::<Host>();
+        let Stage::Loading {
+            program,
+            job,
+            started,
+        } = &mut host.stage
+        else {
+            return;
+        };
+        let result = match ready {
+            Some(part) => Ok(part),
+            None => match job.take() {
+                Some(j) if j.is_finished() => {
+                    crate::load_timer::trace(&format!("decoded {program}"));
+                    j.join()
+                        .unwrap_or_else(|_| Err("the part load thread panicked".into()))
+                }
+                Some(j) => {
+                    *job = Some(j);
+                    return;
+                }
+                None => Err("no part to load".into()),
+            },
+        };
+        (program.clone(), *started, result)
+    };
+    world.remove_resource::<Ready>();
+    match result {
+        Ok(part) => enter(world, part, program, started),
+        Err(e) => {
+            eprintln!("{} rejected: {e}", part_name(&program));
+            // In the game the launcher comes back with the reason.
+            match flow(&format!("{FAILED}{e}")).filter(|_| program != "launcher") {
+                Some(next) => {
+                    let job = start_job(world.resource::<Host>().prepare, next.clone());
+                    world.resource_mut::<Host>().stage = Stage::Loading {
+                        program: next.program,
+                        job: Some(job),
+                        started: Instant::now(),
+                    };
+                }
+                None => {
+                    world.write_message(AppExit::error());
+                }
+            }
+        }
+    }
+}
+
+fn part_name(program: &str) -> &str {
+    match program {
+        "title" => "Title",
+        "wm" => "World map",
+        "event" => "Event",
+        "launcher" => "Launcher",
+        _ => "Test room",
+    }
+}
+
+/// Puts a decoded part in: its resources and systems, then its startup.
+fn enter(world: &mut World, part: Part, program: String, started: Instant) {
+    let decoded = started.elapsed();
+    let kept_entities: HashSet<Entity> = world
+        .query_filtered::<Entity, Without<IsResource>>()
+        .iter(world)
+        .collect();
+    let kept_resources = world.iter_resources().map(|(info, _)| info.id()).collect();
+    {
+        let mut host = world.resource_mut::<Host>();
+        host.kept_entities = kept_entities;
+        host.kept_resources = kept_resources;
+    }
+    if let Ok(mut window) = world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+    {
+        window.title = part.title.clone();
+    }
+    let install = part
+        .install
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    install(&mut PartApp { world });
+    crate::load_timer::trace(&format!("installed {program}"));
+    let _ = world.try_run_schedule(PartStartup);
+    world.resource_mut::<Schedules>().remove(PartStartup);
+    if let Some(mut trim) = world.get_resource_mut::<visual::low_cost::WorkingSetTrim>() {
+        trim.after_load();
+    }
+    crate::load_timer::trace(&format!("part_ready {program}"));
+    eprintln!(
+        "{program}: decoded {:.0} ms, in {:.0} ms after the hand-over.",
+        decoded.as_secs_f64() * 1e3,
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    // The likely next part starts decoding now (`likely_next`).
+    let ahead = likely_next(&program)
+        .and_then(flow)
+        .map(with_chain)
+        .map(|r| (r.clone(), start_job(world.resource::<Host>().prepare, r)));
+    let mut host = world.resource_mut::<Host>();
+    host.prefetch = ahead;
+    host.stage = Stage::Running {
+        program,
+        started,
+        first_frame: false,
+    };
+}
+
+/// The hand-over a part most likely makes in the game: the title's one row,
+/// Continue, opens the world map (`crate::sandbox`). Decoding it while the
+/// title shows makes Continue start at once; another choice decodes its
+/// own part as usual and the early one is dropped.
+fn likely_next(program: &str) -> Option<&'static str> {
+    (program == "title" && crate::sandbox::on()).then_some("Continue")
+}
+
+/// A resource of the engine itself (Bevy's crates and those under it).
+fn engine_owned(type_name: &str) -> bool {
+    ["bevy", "wgpu", "gilrs", "winit"]
+        .iter()
+        .any(|c| type_name.starts_with(c))
+}
+
+/// Takes the current part out: its systems, the entities it made and the
+/// resources it brought; what it changed in the shared ones is put back.
+fn leave(world: &mut World) {
+    world.resource_scope(|world, mut schedules: Mut<Schedules>| {
+        for (_, schedule) in schedules.iter_mut() {
+            let _ = schedule.remove_systems_in_set(
+                PartSystems,
+                world,
+                ScheduleCleanupPolicy::RemoveSystemsOnly,
+            );
+        }
+    });
+    let kept = std::mem::take(&mut world.resource_mut::<Host>().kept_entities);
+    let made: Vec<Entity> = world
+        .query_filtered::<Entity, (
+            Without<IsResource>,
+            Without<Window>,
+            Without<Monitor>,
+            Without<Gamepad>,
+            Without<Observer>,
+            Without<SystemIdMarker>,
+        )>()
+        .iter(world)
+        .filter(|e| !kept.contains(e))
+        .collect();
+    let despawned = made.len();
+    for e in made {
+        let _ = world.try_despawn(e);
+    }
+    // The engine's own resources stay: some are made the first time they
+    // are needed (`AssetChanges<T>`), not when the part went in.
+    let kept = std::mem::take(&mut world.resource_mut::<Host>().kept_resources);
+    let brought: Vec<_> = world
+        .iter_resources()
+        .filter(|(info, _)| !kept.contains(&info.id()) && !engine_owned(&info.name()))
+        .map(|(info, _)| info.id())
+        .collect();
+    let names: Vec<String> = brought
+        .iter()
+        .filter_map(|&id| world.components().get_info(id))
+        .map(|info| info.name().to_string())
+        .collect();
+    crate::load_timer::trace(&format!(
+        "left: {despawned} entities, resources {}",
+        names.join(", ")
+    ));
+    for id in brought {
+        world.remove_resource_by_id(id);
+    }
+    // The shared state a part may have changed.
+    world.insert_resource(Time::<Fixed>::from_hz(60.));
+    world.insert_resource(ClearColor(Color::BLACK));
+    world.insert_resource(WinitSettings::game());
+    {
+        let mut time = world.resource_mut::<Time<Virtual>>();
+        time.unpause();
+        time.set_relative_speed(1.);
+        time.set_max_delta(Duration::from_millis(250));
+    }
+    if let Ok((mut window, mut cursor)) = world
+        .query_filtered::<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>()
+        .single_mut(world)
+    {
+        window.visible = true;
+        cursor.visible = true;
+        cursor.grab_mode = CursorGrabMode::None;
+    }
+    visual::overlay::configure_camera(world, 0, false);
+    crate::loading_screen::hold(false);
+}
+
+/// The parts by program name (as `kh2fm <program>` names them).
+pub fn prepare(request: Request) -> Prepared {
+    let Request { program, args } = request;
+    let text = |e: Box<dyn std::error::Error>| e.to_string();
+    match program.as_str() {
+        "title" => crate::title::prepare(args).map_err(text),
+        "wm" => crate::world_map::prepare(args).map_err(text),
+        "event" => crate::cutscene::prepare(args).map_err(text),
+        "launcher" => crate::launcher::prepare(args).map_err(text),
+        "room" | "talk" | "play" | "tt" | "eh" => {
+            crate::test_room::prepare(&program, args).map_err(text)
+        }
+        other => Err(format!("{other} is not a part of the game")),
+    }
+}
+
+/// An unattended run's arguments (captures, tours): its window stays
+/// behind the owner's and leaves the keyboard alone.
+pub fn unattended(args: &[PathBuf]) -> bool {
+    args.iter().filter_map(|a| a.to_str()).any(|a| {
+        a.starts_with("--autoplay")
+            || (a.starts_with("--") && a.ends_with("-tour"))
+            || matches!(a, "--soak" | "--room-survey")
+    })
+}
+
+/// Runs `program` as the first part, as `kh2fm <program>` does.
+pub fn run_program(program: &str, args: Vec<PathBuf>) -> std::process::ExitCode {
+    let boot = Boot {
+        visible: true,
+        unattended: unattended(&args),
+        prepare,
+    };
+    exit_code(run(Request::new(program, args), boot))
+}
+
+pub fn exit_code(exit: AppExit) -> std::process::ExitCode {
+    match exit {
+        AppExit::Success => std::process::ExitCode::SUCCESS,
+        AppExit::Error(code) => std::process::ExitCode::from(code.get()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Shared(u32);
+    #[derive(Resource)]
+    struct Own;
+    #[derive(Component)]
+    struct Made;
+
+    fn count(mut shared: ResMut<Shared>) {
+        shared.0 += 1;
+    }
+
+    fn spawn_made(mut commands: Commands) {
+        commands.spawn(Made);
+    }
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Schedules>();
+        world.init_resource::<Shared>();
+        world.init_resource::<Time<Virtual>>();
+        world.insert_resource(Host {
+            stage: Stage::Loading {
+                program: "test".into(),
+                job: None,
+                started: Instant::now(),
+            },
+            prepare: |_| Err("none".into()),
+            kept_entities: HashSet::new(),
+            kept_resources: HashSet::new(),
+            handing_over: None,
+            prefetch: None,
+        });
+        world.spawn_empty();
+        world
+    }
+
+    #[test]
+    fn a_part_takes_its_systems_resources_and_entities_with_it() {
+        let mut world = world();
+        let part = Part::new("test", |app| {
+            app.insert_resource(Own)
+                .add_systems(Startup, spawn_made)
+                .add_systems(Update, count);
+        });
+        enter(&mut world, part, "test".into(), Instant::now());
+        // The startup ran once, as the part went in.
+        assert_eq!(world.query::<&Made>().iter(&world).count(), 1);
+        world.run_schedule(Update);
+        assert_eq!(world.resource::<Shared>().0, 1);
+        assert!(world.contains_resource::<Own>());
+        leave(&mut world);
+        assert!(!world.contains_resource::<Own>());
+        assert!(world.contains_resource::<Shared>());
+        assert_eq!(world.query::<&Made>().iter(&world).count(), 0);
+        // The entity that was there before the part stays.
+        assert_eq!(
+            world
+                .query_filtered::<Entity, Without<IsResource>>()
+                .iter(&world)
+                .count(),
+            1
+        );
+        world.run_schedule(Update);
+        assert_eq!(world.resource::<Shared>().0, 1, "the part's system is gone");
+    }
+
+    #[test]
+    fn the_same_part_goes_in_again_fresh() {
+        let mut world = world();
+        for _ in 0..2 {
+            let part = Part::new("test", |app| {
+                app.add_systems(Startup, spawn_made)
+                    .add_systems(Update, count);
+            });
+            enter(&mut world, part, "test".into(), Instant::now());
+            world.run_schedule(Update);
+            assert_eq!(world.query::<&Made>().iter(&world).count(), 1);
+            leave(&mut world);
+        }
+        assert_eq!(world.resource::<Shared>().0, 2);
+    }
+
+    #[test]
+    fn unattended_runs_are_known_by_their_options() {
+        let args = |a: &[&str]| a.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert!(unattended(&args(&["s", "m", "c", "--magic-tour", "d"])));
+        assert!(unattended(&args(&["s", "m", "c", "--autoplay", "d"])));
+        assert!(unattended(&args(&["s", "m", "c", "--room-survey", "d"])));
+        assert!(!unattended(&args(&["s", "m", "c", "--frames", "900"])));
+    }
+
+    #[test]
+    fn a_handover_list_names_the_program_first() {
+        let r = Request::from_strings(vec!["wm".into(), "a".into()]).unwrap();
+        assert_eq!(r.program, "wm");
+        assert_eq!(r.args, vec![PathBuf::from("a")]);
+        assert!(Request::from_strings(Vec::new()).is_none());
+    }
+}

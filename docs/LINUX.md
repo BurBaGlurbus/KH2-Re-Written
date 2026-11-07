@@ -121,8 +121,8 @@ These needed no change:
 - **File names:** the install's 13 required names match the code's exact capitals, and every other game file is found
   inside the packages by hash, not on the filesystem. A check of 832 `include!`, `#[path]` and `mod` references found no
   wrong case.
-- **Child programs:** the launcher restarts itself through `current_exe`, whatever the file is called. Its Windows flags
-  are already behind `cfg(windows)`.
+- **Child programs:** the game's parts run in one process (`host.rs`); the developer test list and the viewers restart
+  the launcher through `current_exe`, whatever the file is called. Its Windows flags are already behind `cfg(windows)`.
 
 `tools/*.ps1` are private research tools and stay Windows only. `tools/progress.py` is cross-platform.
 Kingdom Hearts: Connected has its own copy of the engine with the same blockers, and is not part of this work.

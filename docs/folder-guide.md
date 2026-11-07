@@ -17,6 +17,7 @@ established.
 | Cutscene timing and camera state | [source/game/event/src/](../source/game/event/src/) |
 | Gummi Ship records and result rules | [source/game/gummi/src/](../source/game/gummi/src/) |
 | The launcher window | [source/main/src/launcher.rs](../source/main/src/launcher.rs), [launcher/](../source/main/src/launcher/) |
+| One window for every part, hand-overs and the loading screen | [source/main/src/host.rs](../source/main/src/host.rs), [loading_screen.rs](../source/main/src/loading_screen.rs) |
 | The test room or debug menu | [source/main/src/test_room.rs](../source/main/src/test_room.rs), [debug_menu.rs](../source/main/src/test_room/debug_menu.rs) |
 | Pause menu, equipment or journal | [source/visual/src/pause_menu/](../source/visual/src/pause_menu/), [pause_menu.rs](../source/visual/src/pause_menu.rs) |
 | HUD, gauges or level-up panels | `source/visual/src/hud.rs`, `gauge.rs`, `level_up.rs` |

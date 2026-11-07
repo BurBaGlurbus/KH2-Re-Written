@@ -320,10 +320,32 @@ struct Slot;
 
 /// The layer only the 2D layout camera renders, so other 2D cameras (the
 /// test room's HUD) do not draw these meshes at their own scale.
-const LAYER: usize = 7;
+pub const LAYER: usize = 7;
+
+/// The 2D layer's camera.
+#[derive(Component)]
+pub struct Ui2dCamera;
 
 fn spawn_camera(mut commands: Commands, settings: Res<CameraSettings>) {
-    commands.spawn((
+    commands.spawn((Ui2dCamera, camera(*settings)));
+}
+
+/// Gives the 2D layer's camera another order and blend (a program sharing
+/// the window with others: the world map lays it over its 3D view).
+pub fn configure_camera(world: &mut World, order: isize, overlay: bool) {
+    let settings = CameraSettings { order, overlay };
+    world.insert_resource(settings);
+    let cameras: Vec<Entity> = world
+        .query_filtered::<Entity, With<Ui2dCamera>>()
+        .iter(world)
+        .collect();
+    for e in cameras {
+        world.entity_mut(e).insert(camera(settings));
+    }
+}
+
+fn camera(settings: CameraSettings) -> impl Bundle {
+    (
         Camera2d,
         if settings.overlay {
             // A gamma-space layer cleared transparent, laid over the
@@ -358,7 +380,7 @@ fn spawn_camera(mut commands: Commands, settings: Res<CameraSettings>) {
             },
             ..OrthographicProjection::default_2d()
         }),
-    ));
+    )
 }
 
 fn quad_mesh(quads: &[&Quad], sheet: &Sheet) -> Mesh {

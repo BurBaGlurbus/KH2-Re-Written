@@ -32,3 +32,23 @@ impl LoadTimer {
         self.last = Instant::now();
     }
 }
+
+/// `KH2RW_TRACE=<file>`: one line per mark appended to the file, with the
+/// wall clock (ms since the Unix epoch), the process id and the label, so a
+/// hand-over between parts can be timed across processes and inside one.
+pub fn trace(label: &str) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("KH2RW_TRACE") else {
+        return;
+    };
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_secs_f64() * 1e3);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{ms:.1} {} {label}", std::process::id());
+    }
+}

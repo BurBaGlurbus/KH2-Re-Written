@@ -25,11 +25,11 @@ use data::{
 };
 use event::Timeline;
 use std::{collections::HashMap, fs::OpenOptions, path::PathBuf, sync::Arc};
-use visual::area_fog::{FogMaterial, FogPlugin};
+use visual::area_fog::FogMaterial;
 use visual::dialogue;
 use visual::field_command_menu;
 use visual::hud::SystemFont;
-use visual::overlay::{LayoutMaterial, Ui2dFrame, Ui2dPlugin};
+use visual::overlay::{LayoutMaterial, Ui2dFrame};
 use visual::pause_definition::Menu as PauseMenu;
 use visual::room::{mesh, rgba_image};
 use visual::sound;
@@ -1065,12 +1065,11 @@ fn finish(
     }
 }
 
-fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
+/// Decodes an event for the host (`crate::host`).
+pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     if args.len() < 2 {
         return Err("usage: kh2fm event <Steam-root> <manifest> [--event tt:19:613] [--load-only] [--bg-mask <hex>] [--autoplay <new-capture-dir> [--pause-at <frame>]] [--captures f1,f2,...] [--then-room <config>]".into());
     }
-    // The GPU device starts while the data decodes (used by the app below).
-    let early_renderer = crate::early_renderer::EarlyRenderer::start();
     let mut id = load::EventId {
         world: "tt".into(),
         area: 19,
@@ -1158,7 +1157,7 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
     let loaded = load::load(&source, &id)?;
     println!("{}", loaded.summary);
     if load_only {
-        return Ok(AppExit::Success);
+        return Ok(crate::host::Part::finished());
     }
     let timeline = Timeline::new(&loaded.commands);
     let mut motions_by_actor: HashMap<i16, HashMap<String, Arc<InterpolatedMotion>>> =
@@ -1219,126 +1218,97 @@ fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
         actors.len()
     );
-    let mut app = App::new();
     let autoplaying = autoplay.is_some();
-    app.insert_resource(Event {
-        timeline,
-        actors,
-        frame: 0.,
-        tick: 0,
-        finished: false,
-        skipped: false,
-        voices_started: 0,
-        autoplay,
-        then_room,
-        resume,
-        then_map,
-        party_notice,
-        captures,
-        captures_taken: 0,
-        capture_pending: false,
-        rendered_frames: 0,
-        log: Vec::new(),
-    })
-    .insert_resource(Audio {
-        output,
-        voices,
-        music,
-        music_started: false,
-        banks,
-        effects,
-        effects_started: 0,
-    })
-    .insert_resource(Pause {
-        src: loaded.pause,
-        menu: None,
-        last: None,
-        art_sheet: None,
-        font_sheet: None,
-        at: pause_at.filter(|_| autoplaying),
-        ticks: 0,
-        snap: None,
-    })
-    .insert_resource(Overlay {
-        font: loaded.font,
-        font_sheet: None,
-        white_sheet: None,
-        scene_sheet: None,
-        scene: Handle::default(),
-        messages: loaded.messages,
-    })
-    .insert_resource(fx::Fx::new(
-        loaded.paxes,
-        loaded.texcommon,
-        &loaded.commands,
-    ))
-    .insert_resource(StartupRes(Some(Startup { room: loaded.room })))
-    .insert_resource(BgGroups {
-        initial: bg_mask,
-        shown: None,
-    })
-    .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
-    .insert_resource(ClearColor(Color::BLACK))
-    .add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Kingdom Hearts II Re:Written (event; rewrite)".into(),
-                    resolution: (1280, 720).into(),
-                    ..default()
-                }),
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                close_when_requested: false,
-                ..default()
+    Ok(crate::host::Part::new(
+        "Kingdom Hearts II Re:Written (event; rewrite)",
+        move |app| {
+            app.insert_resource(Event {
+                timeline,
+                actors,
+                frame: 0.,
+                tick: 0,
+                finished: false,
+                skipped: false,
+                voices_started: 0,
+                autoplay,
+                then_room,
+                resume,
+                then_map,
+                party_notice,
+                captures,
+                captures_taken: 0,
+                capture_pending: false,
+                rendered_frames: 0,
+                log: Vec::new(),
             })
-            .set(early_renderer.plugin())
-            .set(visual::low_cost::task_pools()),
-    )
-    .insert_resource(visual::frame_limit::FrameLimit::new(
-        visual::frame_limit::ORIGINAL_FPS,
+            .insert_resource(Audio {
+                output,
+                voices,
+                music,
+                music_started: false,
+                banks,
+                effects,
+                effects_started: 0,
+            })
+            .insert_resource(Pause {
+                src: loaded.pause,
+                menu: None,
+                last: None,
+                art_sheet: None,
+                font_sheet: None,
+                at: pause_at.filter(|_| autoplaying),
+                ticks: 0,
+                snap: None,
+            })
+            .insert_resource(Overlay {
+                font: loaded.font,
+                font_sheet: None,
+                white_sheet: None,
+                scene_sheet: None,
+                scene: Handle::default(),
+                messages: loaded.messages,
+            })
+            .insert_resource(fx::Fx::new(
+                loaded.paxes,
+                loaded.texcommon,
+                &loaded.commands,
+            ))
+            .insert_resource(StartupRes(Some(Startup { room: loaded.room })))
+            .insert_resource(BgGroups {
+                initial: bg_mask,
+                shown: None,
+            })
+            .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
+            .insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(visual::frame_limit::FrameLimit::new(
+                visual::frame_limit::ORIGINAL_FPS,
+            ))
+            .add_systems(Startup, setup)
+            .add_systems(FixedUpdate, tick)
+            .add_systems(
+                Update,
+                (
+                    present,
+                    fx::present,
+                    texa::animate,
+                    blur::drive,
+                    glow_switch,
+                    focus_switch,
+                    room_animation,
+                    compose,
+                    finish,
+                )
+                    .chain(),
+            );
+            if autoplaying {
+                app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| time.pause());
+            }
+        },
     ))
-    .add_plugins(visual::frame_limit::FrameLimitPlugin)
-    .add_plugins(visual::low_cost::LowCostPlugin)
-    .add_plugins(FogPlugin)
-    .add_plugins(visual::effect_draw::EffectPlugin)
-    .add_plugins(visual::glow::GlowPlugin)
-    .add_plugins(visual::focus::FocusPlugin)
-    .add_plugins(Ui2dPlugin {
-        order: 0,
-        overlay: false,
-    })
-    .add_systems(Startup, setup)
-    .add_systems(FixedUpdate, tick)
-    .add_systems(
-        Update,
-        (
-            present,
-            fx::present,
-            texa::animate,
-            blur::drive,
-            glow_switch,
-            focus_switch,
-            room_animation,
-            compose,
-            finish,
-        )
-            .chain(),
-    );
-    if autoplaying {
-        app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| time.pause());
-    }
-    Ok(app.run())
 }
 
 /// Runs this program with its arguments; `interactive` = started from the
 /// launcher menu.
 pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
-    match run(args) {
-        Ok(AppExit::Success) => std::process::ExitCode::SUCCESS,
-        Ok(_) => std::process::ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("Event rejected: {e}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+    crate::host::run_program("event", args)
 }

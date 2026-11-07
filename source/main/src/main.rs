@@ -66,9 +66,11 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
 fn main() -> ExitCode {
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if args.is_empty() {
+        kh2rw::load_timer::trace("process_start launcher");
         return launcher::main();
     }
     let program = args.remove(0);
+    kh2rw::load_timer::trace(&format!("process_start {}", program.to_string_lossy()));
     if sandbox::take_flag(&mut args) {
         sandbox::enable();
     }

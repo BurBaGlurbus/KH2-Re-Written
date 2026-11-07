@@ -29,7 +29,7 @@ use visual::hud::{self, SystemFont};
 use visual::input;
 use visual::menu_screen::{self, Menu2ld};
 use visual::new_game::{self, NewGame, Texts};
-use visual::overlay::{Ui2dFrame, Ui2dPlugin};
+use visual::overlay::Ui2dFrame;
 use visual::sound::{self, Banks, Music};
 use visual::sprite_player::Sheet;
 use visual::title::{Action, Event, State, Title};
@@ -709,7 +709,12 @@ fn finish(
                 {
                     eprintln!("Loaded file rejected: {e}");
                 }
-                println!("kh2fm-handoff {a:?}");
+                // In the game the next part loads in this window; a title
+                // the developer list started asks the launcher instead.
+                if !crate::host::handoff(&format!("{a:?}")) {
+                    crate::load_timer::trace(&format!("handoff title {a:?}"));
+                    println!("kh2fm-handoff {a:?}");
+                }
             }
             exit.write(if code == 0 {
                 AppExit::Success
@@ -754,15 +759,15 @@ fn launch_file_args() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     Ok(args)
 }
 
-fn run(mut args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
+/// Decodes the title for the host (`crate::host`), which shows the loading
+/// screen meanwhile.
+pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     if args.is_empty() {
         args = launch_file_args()?;
     }
     if args.len() < 3 {
         return Err("usage: title <Steam-root> <manifest> <title-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir>]".into());
     }
-    // The GPU device starts while the data decodes (used by the app below).
-    let early_renderer = crate::early_renderer::EarlyRenderer::start();
     let (mut log_path, mut limit, mut autoplay) = (None, None, None);
     let mut files_plan = false;
     let mut savepoint_plan = false;
@@ -952,54 +957,25 @@ fn run(mut args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {
     eprintln!(
         "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, M/Start skips the intro, Esc quits."
     );
-    Ok(App::new()
-        .insert_resource(session)
-        .insert_resource(Time::<Fixed>::from_hz(60.))
-        .insert_resource(ClearColor(Color::BLACK))
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Kingdom Hearts II Re:Written (title; quarantined source)".into(),
-                        resolution: (1280, 720).into(),
-                        ..default()
-                    }),
-                    exit_condition: bevy::window::ExitCondition::DontExit,
-                    close_when_requested: false,
-                    ..default()
-                })
-                .set(early_renderer.plugin())
-                .set(visual::low_cost::task_pools()),
-        )
-        .insert_resource(visual::frame_limit::FrameLimit::new(
-            visual::frame_limit::ORIGINAL_FPS,
-        ))
-        .add_plugins(visual::frame_limit::FrameLimitPlugin)
-        .add_plugins(visual::low_cost::LowCostPlugin)
-        .add_plugins(Ui2dPlugin {
-            order: 0,
-            overlay: false,
-        })
-        .add_systems(Startup, (setup, pause_for_autoplay))
-        .add_systems(PreUpdate, collect_wheel.after(bevy::input::InputSystems))
-        .add_systems(FixedUpdate, tick)
-        .add_systems(Update, (draw, finish).chain())
-        .run())
+    Ok(crate::host::Part::new(
+        "Kingdom Hearts II Re:Written (title; quarantined source)",
+        move |app| {
+            app.insert_resource(session)
+                .insert_resource(Time::<Fixed>::from_hz(60.))
+                .insert_resource(ClearColor(Color::BLACK))
+                .insert_resource(visual::frame_limit::FrameLimit::new(
+                    visual::frame_limit::ORIGINAL_FPS,
+                ))
+                .add_systems(Startup, (setup, pause_for_autoplay))
+                .add_systems(PreUpdate, collect_wheel.after(bevy::input::InputSystems))
+                .add_systems(FixedUpdate, tick)
+                .add_systems(Update, (draw, finish).chain());
+        },
+    ))
 }
 
 /// Runs this program with its arguments; `interactive` = started from the
 /// launcher menu (keep the console open on an error).
-pub fn main(args: Vec<PathBuf>, interactive: bool) -> std::process::ExitCode {
-    match run(args) {
-        Ok(AppExit::Success) => std::process::ExitCode::SUCCESS,
-        Ok(_) => std::process::ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("Title rejected: {e}");
-            if interactive {
-                eprintln!("Press Enter to close.");
-                let _ = std::io::stdin().read_line(&mut String::new());
-            }
-            std::process::ExitCode::FAILURE
-        }
-    }
+pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
+    crate::host::run_program("title", args)
 }

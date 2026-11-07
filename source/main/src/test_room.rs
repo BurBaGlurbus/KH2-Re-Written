@@ -5763,11 +5763,14 @@ pub fn area_transition(
     let job = match area.transition.as_mut().map(|t| t.job.take()) {
         Some(Some(job)) if !job.is_finished() => {
             area.transition.as_mut().expect("transition").job = Some(job);
+            // Held black: the loading heart's timer runs (loading_screen.rs).
+            crate::loading_screen::hold(true);
             return;
         }
         Some(job) => job,
         None => None,
     };
+    crate::loading_screen::hold(false);
     area.pending = None;
     let started = Instant::now();
     let mut worker_ms = None;
@@ -15096,7 +15099,10 @@ pub fn save_menu_tick(
             // FUN_140154dd0(0): the room closes and the launcher starts the
             // title.
             save::menu::Event::ReturnToTitle => {
-                println!("kh2fm-handoff Title");
+                if !crate::host::handoff("Title") {
+                    crate::load_timer::trace("handoff room Title");
+                    println!("kh2fm-handoff Title");
+                }
                 game.limit = Some(tick);
                 ui.close(layout);
             }
@@ -15573,10 +15579,56 @@ pub fn launch_file_args(name: &str) -> Result<Vec<PathBuf>, Box<dyn std::error::
     Ok(args)
 }
 
+/// Runs the room as the first part, with an extension's hooks and systems
+/// (`RoomExtension`). The room decodes before the window opens; a hand-over
+/// from it loads the next part in the same window (`crate::host`).
 pub fn run(
-    mut args: Vec<PathBuf>,
+    args: Vec<PathBuf>,
     mut extension: Option<Box<dyn RoomExtension>>,
 ) -> Result<AppExit, Box<dyn std::error::Error>> {
+    let Some(e) = extension.as_mut() else {
+        return Ok(crate::host::run(
+            crate::host::Request::new("room", args.clone()),
+            crate::host::Boot {
+                visible: true,
+                unattended: crate::host::unattended(&args),
+                prepare: crate::host::prepare,
+            },
+        ));
+    };
+    let unattended = crate::host::unattended(&args);
+    let (part, args) = prepare_with(args, Some(&mut *e))?;
+    let boot = crate::host::Boot {
+        visible: true,
+        unattended,
+        prepare: crate::host::prepare,
+    };
+    Ok(crate::host::run_prepared(part, "room", boot, |app| {
+        e.build_app(app, &args)
+    }))
+}
+
+/// Decodes the room a program name and its arguments start (`room`,
+/// `talk`, `play`, `tt`, `eh`; no arguments: their launch files).
+pub fn prepare(
+    program: &str,
+    args: Vec<PathBuf>,
+) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let args = match program {
+        "talk" if args.is_empty() => vec!["talk".into()],
+        "play" if args.is_empty() => crate::launcher::play_args()?,
+        "tt" | "eh" if args.is_empty() => crate::launcher::field_args(program)?,
+        _ => args,
+    };
+    prepare_with(args, None).map(|(part, _)| part)
+}
+
+/// The room's decode; the arguments it returns are those an extension's
+/// `build_app` sees (after its own options are taken).
+fn prepare_with(
+    mut args: Vec<PathBuf>,
+    mut extension: Option<&mut Box<dyn RoomExtension>>,
+) -> Result<(crate::host::Part, Vec<PathBuf>), Box<dyn std::error::Error>> {
     if let Some(e) = &extension {
         extension::install(e.hooks());
     }
@@ -15587,8 +15639,6 @@ pub fn run(
         args = launch_file_args("launch-talk")?;
     }
     let started = Instant::now();
-    // The GPU device starts while the data decodes (used by the app below).
-    let early_renderer = crate::early_renderer::EarlyRenderer::start();
     if args.len() < 3 {
         return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
     }
@@ -16061,7 +16111,7 @@ pub fn run(
         file.write_all(b"\n")?;
         ProbeSource::bind(&args[0], &args[1])?.verify_full_source()?;
         eprintln!("Enemy corpus inspection complete; see retained per-entry verdicts.");
-        return Ok(AppExit::Success);
+        return Ok((crate::host::Part::finished(), args));
     }
     let board_source = source.clone();
     // Validate the log path now; the file is created only after admission.
@@ -16378,7 +16428,6 @@ pub fn run(
         spell_fx::SpellFx::new(loaded.magic.as_ref().and_then(|m| m.texcommon.clone()));
     // The room's stock with every Keyblade, armor and accessory it owns.
     let owned_stock = gear::with_owned_equipment(room_stock(), &loaded.abilities.owned);
-    let unattended = autoplay.is_some();
     let mut game = Game {
         ability_source: loaded.abilities,
         equipment,
@@ -17020,125 +17069,13 @@ pub fn run(
     eprintln!(
         "Test room ready (the original PC bindings). WASD moves (Left Alt walks), Space/Backspace jump, Enter/left-click decides (Attack), Up/Down choose a command, right-click/Right Shift guards, F/Right Ctrl reacts (Talk), M opens the menu, the mouse turns the camera, middle-click/Right Alt recentres, F3 opens the debug menu (F2 its help), Esc exits."
     );
-    let mut app = App::new();
-    if let Some(area) = area_res {
-        app.insert_resource(area);
-    }
-    if let Some(talk) = talk {
-        app.insert_resource(talk);
-    }
-    if let Some(music) = loaded.music {
-        let pending = music.map(|bytes| Some(sound::decode_music_in_background(bytes)));
-        app.insert_resource(MusicRes {
-            pending,
-            clips: [None, None],
-            started: false,
-            battle: false,
-            counter: 0,
-            since_reset: 0,
-            one_track: false,
-        });
-    }
-    if let Some(mut c) = loaded.camp {
-        // Development grant: keep native AP costs/toggles, with enough AP
-        // to try every catalog entry. This is not campaign progression.
-        c.numbers.ap = c.numbers.ap.max(game.ability_source.inventory.ap);
-        game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
-            "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
-            "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
-            "entries":c.entries.len(),"stats":c.stats.len(),"config_rows":c.config.len(),
-            "picture_groups":c.picture_sequence.as_ref().map(|s| s.groups.len())}));
-        let mut camp = CampRes {
-            source: c,
-            open: None,
-            shop: None,
-            shop_art: None,
-            shop_faces: Vec::new(),
-            memory: pause_menu::Memory::default(),
-            memory_key: None,
-            memory_row: None,
-            // A new game's config (FUN_1402e4fc0) and Standard mode
-            // (FUN_1401523a0) [test-room save].
-            config_flags: 0x40b,
-            game_mode: 1,
-            pad: Pad::default(),
-            art: [None; 4],
-            font_sheet: 0,
-            icon_sheet: 0,
-            glyph: 0,
-            keyboard_last: true,
-            stock: gear::with_owned_equipment(room_stock(), &game.ability_source.owned),
-            starting: gear::with_owned_equipment(room_stock(), &game.ability_source.owned)
-                .into_keys()
-                .collect(),
-            seen: Vec::new(),
-            shortcuts: ROOM_SHORTCUTS,
-            no_charge: 0,
-            equipment: room_equipment(),
-            logged_equipment: None,
-            ability_slots: game.ability_slots.clone(),
-            journal_source: loaded.journal,
-            journal: None,
-            curtain: None,
-            journal_sheets: JournalSheets::default(),
-            picture_source: Some(source),
-            seen_chars: Vec::new(),
-            seen_albums: Vec::new(),
-            seen_limits: Vec::new(),
-            seen_quests: Vec::new(),
-            seen_minigames: Vec::new(),
-            seen_story: Vec::new(),
-            seen_synthesis: Vec::new(),
-            seen_reports: Vec::new(),
-            puzzles: journal::PuzzleSave::default(),
-            seen_chests: Vec::new(),
-            seen_maps: Vec::new(),
-            picture_sheets: HashMap::new(),
-            notice_sheets: HashMap::new(),
-            lang: settings.loaded_or("us"),
-            files: None,
-            steam_root: args[0].clone(),
-            ability_marks: HashMap::new(),
-            form_marks: HashMap::new(),
-            kills: HashMap::new(),
-            command_uses: HashMap::new(),
-            journal_save: Default::default(),
-            status_seen: status_forms::ALL_SEEN,
-        };
-        if let Some(image) = &load_image {
-            game_save::apply_camp(&mut camp, &game_save::CampContext::of(&game, image), image);
-        }
-        app.insert_resource(camp);
-    }
-    if let Some(src) = loaded.game_over.take() {
-        app.insert_resource(game_over::GameOverRes::new(
-            src,
-            (loaded.spawn.to_array(), loaded.yaw),
-            game_over_tour,
-        ));
-    }
+    // The host adds the per-frame record (`--perf`) to the app.
     #[cfg(feature = "perf-diag")]
-    app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
-    if let Some(e) = extension.as_mut() {
-        e.build_app(&mut app, &args);
-    }
+    let _ = perf_dir;
     let window_title = extension
         .as_ref()
         .and_then(|e| e.window_title())
         .unwrap_or_else(|| "Kingdom Hearts II Re:Written (test room; quarantined source) | WASD move, Space jump, Enter/LMB attack, RMB guard, F talk, M menu, F3 debug, Esc".into());
-    if soak {
-        app.insert_resource(soak_tour::SoakRooms::new(soak_rooms, soak_rooms_every));
-        app.add_systems(Update, soak_tour::soak_rooms);
-    }
-    if room_survey {
-        app.insert_resource(soak_tour::Survey::new(
-            survey_rooms,
-            survey_settle,
-            survey_ms,
-        ));
-        app.add_systems(Last, soak_tour::survey);
-    }
-    app.add_systems(Last, cleanup::census);
     // The PC version's key bindings; unattended runs keep the exe's
     // defaults so they read the same on any PC, and read no device at all
     // (a controller reaches every window, focused or not).
@@ -17147,98 +17084,170 @@ pub fn run(
     } else {
         input_assign
     };
-    app.insert_resource(crate::pc_controls::load(input_assign, unattended_input));
-    app.add_systems(Update, show_devices);
-    Ok(app
-        .insert_resource(game)
-        .insert_resource(Startup {
-            room: Some(loaded.room),
-            arena_mesh: loaded.arena_mesh,
-            actor: Some(loaded.kit.actor),
-            weapon: Some(loaded.kit.weapon),
-            hud: loaded.hud,
-            enemy_model,
-            effect_atlas,
-            npc_model,
-            menu_friends: std::mem::take(&mut loaded.menu_friends),
-        })
-        .insert_resource(rig)
-        .insert_resource(SparkRing::default())
-        .insert_resource(FrameStats {
-            started,
-            first_frame: false,
-            frames: 0,
-            sum: 0.,
-            worst: 0.,
-            slow: 0,
-            times: Vec::with_capacity(600),
-        })
-        .insert_resource(BoardModels {
-            keyblades: loaded.keyblades,
-            hand: loaded.weapon_model,
-            source: board_source,
-            motion: loaded.board_motion,
-            models: HashMap::new(),
-            shown: None,
-        })
-        .insert_resource(audio)
-        .insert_resource(settings)
-        .insert_resource(effects)
-        .insert_resource(drive_fx)
-        .insert_resource(spell_fx_resource)
-        .insert_resource(drop_view)
-        .insert_resource(gallery)
-        .init_resource::<enemy_target::Targeting>()
-        .insert_resource(Time::<Fixed>::from_hz(60.))
-        .insert_resource(ClearColor(Color::srgb(0.06, 0.07, 0.09)))
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: window_title,
-                        resolution: (1280, 720).into(),
-                        // An unattended run stays behind the owner's windows
-                        // and does not take the keyboard from them.
-                        focused: !unattended,
-                        window_level: if unattended {
-                            bevy::window::WindowLevel::AlwaysOnBottom
-                        } else {
-                            bevy::window::WindowLevel::Normal
-                        },
-                        ..default()
-                    }),
-                    // Closing the window goes through finish() so the exit code
-                    // and log record reflect an unfinished unattended run.
-                    exit_condition: bevy::window::ExitCondition::DontExit,
-                    close_when_requested: false,
-                    ..default()
-                })
-                .set(early_renderer.plugin())
-                .set(visual::low_cost::task_pools()),
-        )
-        .add_plugins(visual::low_cost::LowCostPlugin)
-        .add_plugins(visual::mesh_upload::MeshUploadPlugin)
-        .add_plugins(visual::skin::SkinPlugin)
-        .add_plugins(FogPlugin)
-        .add_plugins(visual::frame_limit::FrameLimitPlugin)
-        .add_plugins(visual::hud_canvas::HudCanvasPlugin)
-        .add_plugins(visual::smoothing::SmoothingPlugin)
-        .add_plugins(visual::effect_draw::EffectPlugin)
-        .add_plugins(visual::glow::GlowPlugin)
-        .add_plugins(Ui2dPlugin {
-            order: 0,
-            overlay: false,
-        })
-        .add_plugins(RoomPlugin)
-        .run())
+    let controls = crate::pc_controls::load(input_assign, unattended_input);
+    let part_args = args.clone();
+    let part = crate::host::Part::new(window_title, move |app: &mut crate::host::PartApp| {
+        if let Some(area) = area_res {
+            app.insert_resource(area);
+        }
+        if let Some(talk) = talk {
+            app.insert_resource(talk);
+        }
+        if let Some(music) = loaded.music {
+            let pending = music.map(|bytes| Some(sound::decode_music_in_background(bytes)));
+            app.insert_resource(MusicRes {
+                pending,
+                clips: [None, None],
+                started: false,
+                battle: false,
+                counter: 0,
+                since_reset: 0,
+                one_track: false,
+            });
+        }
+        if let Some(mut c) = loaded.camp {
+            // Development grant: keep native AP costs/toggles, with enough AP
+            // to try every catalog entry. This is not campaign progression.
+            c.numbers.ap = c.numbers.ap.max(game.ability_source.inventory.ap);
+            game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
+            "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
+            "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
+            "entries":c.entries.len(),"stats":c.stats.len(),"config_rows":c.config.len(),
+            "picture_groups":c.picture_sequence.as_ref().map(|s| s.groups.len())}));
+            let mut camp = CampRes {
+                source: c,
+                open: None,
+                shop: None,
+                shop_art: None,
+                shop_faces: Vec::new(),
+                memory: pause_menu::Memory::default(),
+                memory_key: None,
+                memory_row: None,
+                // A new game's config (FUN_1402e4fc0) and Standard mode
+                // (FUN_1401523a0) [test-room save].
+                config_flags: 0x40b,
+                game_mode: 1,
+                pad: Pad::default(),
+                art: [None; 4],
+                font_sheet: 0,
+                icon_sheet: 0,
+                glyph: 0,
+                keyboard_last: true,
+                stock: gear::with_owned_equipment(room_stock(), &game.ability_source.owned),
+                starting: gear::with_owned_equipment(room_stock(), &game.ability_source.owned)
+                    .into_keys()
+                    .collect(),
+                seen: Vec::new(),
+                shortcuts: ROOM_SHORTCUTS,
+                no_charge: 0,
+                equipment: room_equipment(),
+                logged_equipment: None,
+                ability_slots: game.ability_slots.clone(),
+                journal_source: loaded.journal,
+                journal: None,
+                curtain: None,
+                journal_sheets: JournalSheets::default(),
+                picture_source: Some(source),
+                seen_chars: Vec::new(),
+                seen_albums: Vec::new(),
+                seen_limits: Vec::new(),
+                seen_quests: Vec::new(),
+                seen_minigames: Vec::new(),
+                seen_story: Vec::new(),
+                seen_synthesis: Vec::new(),
+                seen_reports: Vec::new(),
+                puzzles: journal::PuzzleSave::default(),
+                seen_chests: Vec::new(),
+                seen_maps: Vec::new(),
+                picture_sheets: HashMap::new(),
+                notice_sheets: HashMap::new(),
+                lang: settings.loaded_or("us"),
+                files: None,
+                steam_root: args[0].clone(),
+                ability_marks: HashMap::new(),
+                form_marks: HashMap::new(),
+                kills: HashMap::new(),
+                command_uses: HashMap::new(),
+                journal_save: Default::default(),
+                status_seen: status_forms::ALL_SEEN,
+            };
+            if let Some(image) = &load_image {
+                game_save::apply_camp(&mut camp, &game_save::CampContext::of(&game, image), image);
+            }
+            app.insert_resource(camp);
+        }
+        if let Some(src) = loaded.game_over.take() {
+            app.insert_resource(game_over::GameOverRes::new(
+                src,
+                (loaded.spawn.to_array(), loaded.yaw),
+                game_over_tour,
+            ));
+        }
+        if soak {
+            app.insert_resource(soak_tour::SoakRooms::new(soak_rooms, soak_rooms_every));
+            app.add_systems(Update, soak_tour::soak_rooms);
+        }
+        if room_survey {
+            app.insert_resource(soak_tour::Survey::new(
+                survey_rooms,
+                survey_settle,
+                survey_ms,
+            ));
+            app.add_systems(Last, soak_tour::survey);
+        }
+        app.add_systems(Last, cleanup::census);
+        app.insert_resource(controls);
+        app.add_systems(Update, show_devices);
+        app.insert_resource(game)
+            .insert_resource(Startup {
+                room: Some(loaded.room),
+                arena_mesh: loaded.arena_mesh,
+                actor: Some(loaded.kit.actor),
+                weapon: Some(loaded.kit.weapon),
+                hud: loaded.hud,
+                enemy_model,
+                effect_atlas,
+                npc_model,
+                menu_friends: std::mem::take(&mut loaded.menu_friends),
+            })
+            .insert_resource(rig)
+            .insert_resource(SparkRing::default())
+            .insert_resource(FrameStats {
+                started,
+                first_frame: false,
+                frames: 0,
+                sum: 0.,
+                worst: 0.,
+                slow: 0,
+                times: Vec::with_capacity(600),
+            })
+            .insert_resource(BoardModels {
+                keyblades: loaded.keyblades,
+                hand: loaded.weapon_model,
+                source: board_source,
+                motion: loaded.board_motion,
+                models: HashMap::new(),
+                shown: None,
+            })
+            .insert_resource(audio)
+            .insert_resource(settings)
+            .insert_resource(effects)
+            .insert_resource(drive_fx)
+            .insert_resource(spell_fx_resource)
+            .insert_resource(drop_view)
+            .insert_resource(gallery)
+            .init_resource::<enemy_target::Targeting>()
+            .insert_resource(Time::<Fixed>::from_hz(60.))
+            .insert_resource(ClearColor(Color::srgb(0.06, 0.07, 0.09)));
+        room_systems(app);
+    });
+    Ok((part, part_args))
 }
 
 /// The room's own resources and its systems, in order. `RoomSet` names the
 /// places an extension can order its systems around.
-pub struct RoomPlugin;
-
-impl Plugin for RoomPlugin {
-    fn build(&self, app: &mut App) {
+pub fn room_systems(app: &mut crate::host::PartApp) {
+    {
         app.init_resource::<crate::skate::Skate>()
             .init_resource::<debug_menu::DebugMenu>()
             .init_resource::<perf_overlay::PerfOverlay>()
@@ -17246,7 +17255,6 @@ impl Plugin for RoomPlugin {
             .init_resource::<area_enemies::AreaEnemies>()
             .init_resource::<sephiroth::Fight>()
             .init_resource::<boss_fight::Fight>()
-            .add_plugins(SkatePlugins)
             .add_systems(
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),
