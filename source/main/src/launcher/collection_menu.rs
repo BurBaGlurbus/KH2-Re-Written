@@ -1,0 +1,709 @@
+//! KINGDOM HEARTS HD 1.5+2.5 ReMIX's own launcher menus, read from the
+//! chosen install once its folder has been checked, and drawn as the
+//! collection launcher draws them: `Image/SettingMenu.hed/.pkg`'s settings
+//! menu (`<lang>/l2d/setting_1525.l2d`), its first-run menu
+//! (`<lang>/l2d/initialsetting.l2d`), its menu font (`<lang>/font/menufont`)
+//! and its menu sounds (`sound/se7777.win32.scd`). Nothing is kept on
+//! disk; without them (no folder yet, or a package that differs) the
+//! launcher draws its plain look instead.
+//!
+//! [Ghidra trace of `KINGDOM HEARTS HD 1.5+2.5 Launcher.exe`, private spec
+//! launcher-menu-20261107] The packages' records are keyed by the MD5 of
+//! their path; the layouts are L2D files (`data::l2d`, played by
+//! `data::l2d_play`) addressed by layout, node and sequence id; the
+//! settings and first-run menus play bank 7777 (`SslSePlay` 0x140184650):
+//! 1 CLICK on every cursor move (0x140164710), 2 OK on decide, 3 OPEN for a
+//! window, 4 Cancel on back and "No", 5 Beep when refused.
+use super::paint::{self, Paint};
+use bevy::prelude::*;
+use data::l2d::L2d;
+use data::l2d_play::{self, Block, Clock, DrawText, Drawn, NodeLook};
+use data::menu_font::MenuFont;
+use data::sprite_sequence::Quad;
+use std::collections::HashMap;
+use std::fs::File;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use visual::overlay::Ui2dFrame;
+
+const PACKAGE: &str = "Image/SettingMenu";
+const SOUND_BANK: &str = "sound/se7777.win32.scd";
+const READ_LIMIT: u32 = 80 << 20;
+
+/// Sequence keys from here on outlive a screen change (`new_screen`).
+pub const KEEP: u32 = 10_000;
+
+/// Logical screen of the layouts: 960x540, origin at the centre.
+pub const LOGICAL: [f32; 2] = [960., 540.];
+
+/// Menu sounds: bank 7777's sound numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Cursor = 1,
+    Decide = 2,
+    Open = 3,
+    Back = 4,
+    Refused = 5,
+}
+
+/// Which layout file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sheet {
+    /// `setting_1525.l2d`: the settings menu.
+    Settings,
+    /// `initialsetting.l2d`: the first-run menu.
+    Initial,
+}
+
+/// The package's language folder for the game's language (`us` text uses
+/// the English `uk` menus).
+pub fn language_folder(language: Option<&str>) -> &'static str {
+    match language.map(str::to_ascii_lowercase).as_deref() {
+        Some("fr") => "fr",
+        Some("gr" | "de") => "gr",
+        Some("it") => "it",
+        Some("sp" | "es") => "sp",
+        Some("jp" | "ja") => "jp",
+        _ => "uk",
+    }
+}
+
+/// A texture page cropped to what its sprites use (the UVs stay valid).
+struct Page {
+    rgba: Vec<u8>,
+    size: [u32; 2],
+}
+
+/// What the loader thread read.
+struct Loaded {
+    settings: L2d,
+    initial: L2d,
+    pages: Vec<((Sheet, usize), Page)>,
+    font: MenuFont,
+    font_page: Page,
+    sounds: Vec<Option<(audio::Clip, f32)>>,
+}
+
+/// Where the loader thread leaves what it read.
+type Slot = Arc<Mutex<Option<Result<Loaded, String>>>>;
+
+/// The art, uploaded.
+pub struct Art {
+    pub settings: L2d,
+    pub initial: L2d,
+    sheets: HashMap<(Sheet, usize), usize>,
+    font: MenuFont,
+    font_sheet: usize,
+}
+
+/// A sequence the menu plays, by the caller's key.
+struct Running {
+    sheet: Sheet,
+    pack: usize,
+    seq: usize,
+    clock: Clock,
+    /// Drawn since the last step (unused ones are dropped).
+    used: bool,
+}
+
+#[derive(Default)]
+pub struct CollectionMenu {
+    job: Option<Slot>,
+    pending: Option<Loaded>,
+    pub art: Option<Art>,
+    sounds: Vec<Option<(audio::Clip, f32)>>,
+    output: Option<audio::Output>,
+    running: HashMap<u32, Running>,
+    /// Fractional frames not yet stepped.
+    frames: f32,
+    /// The light cursor's glide: from, to, frames into it.
+    glide: Option<([f32; 2], [f32; 2], f32)>,
+    /// A read is under way (the screen waits for it rather than flashing
+    /// the plain look first).
+    waiting: bool,
+}
+
+impl CollectionMenu {
+    /// Starts reading from the checked game folder `root` (once).
+    pub fn load(&mut self, root: &Path, language: Option<&str>) {
+        if self.job.is_some() || self.art.is_some() {
+            return;
+        }
+        let slot = Arc::new(Mutex::new(None));
+        self.job = Some(slot.clone());
+        self.waiting = true;
+        let (root, lang) = (root.to_path_buf(), language_folder(language));
+        std::thread::spawn(move || {
+            let got = read(&root, lang);
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(got);
+            }
+        });
+    }
+
+    /// Takes a finished read and uploads it; true while there is art.
+    pub fn ready(&mut self, images: &mut Assets<Image>, frame: &mut Ui2dFrame) -> bool {
+        if let Some(slot) = &self.job
+            && let Some(got) = slot.lock().ok().and_then(|mut s| s.take())
+        {
+            self.waiting = false;
+            match got {
+                Ok(loaded) => self.pending = Some(loaded),
+                Err(why) => eprintln!("The 1.5+2.5 menus' look is not available: {why}"),
+            }
+        }
+        if let Some(mut loaded) = self.pending.take() {
+            let mut sheets = HashMap::new();
+            for (key, page) in loaded.pages.drain(..) {
+                sheets.insert(key, frame.add_sheet(images, page.rgba, page.size, 1.));
+            }
+            let font_sheet =
+                frame.add_sheet(images, loaded.font_page.rgba, loaded.font_page.size, 1.);
+            self.sounds = std::mem::take(&mut loaded.sounds);
+            if self.output.is_none() {
+                self.output = audio::Output::open()
+                    .inspect_err(|e| eprintln!("Menu sounds unavailable: {e}"))
+                    .ok();
+            }
+            self.art = Some(Art {
+                settings: loaded.settings,
+                initial: loaded.initial,
+                sheets,
+                font: loaded.font,
+                font_sheet,
+            });
+        }
+        self.art.is_some()
+    }
+
+    /// Whether the install's art is still being read.
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub fn play(&self, cue: Cue) {
+        let (Some(out), Some(Some((clip, volume)))) = (&self.output, self.sounds.get(cue as usize))
+        else {
+            return;
+        };
+        if let Ok(mut m) = out.mixer.lock() {
+            m.play(clip.clone(), cue as u32, *volume, 1.);
+        }
+    }
+
+    /// Steps every playing sequence by `dt` seconds of 60 updates each.
+    pub fn advance(&mut self, dt: f32) {
+        self.frames += dt * 60.;
+        let steps = self.frames.floor();
+        self.frames -= steps;
+        let Some(art) = &self.art else { return };
+        self.running.retain(|_, r| std::mem::take(&mut r.used));
+        for r in self.running.values_mut() {
+            let file = art.file(r.sheet);
+            if let Some(anim) = file
+                .packs
+                .get(r.pack)
+                .and_then(|p| p.anim(r.seq, r.clock.anim))
+            {
+                for _ in 0..steps as u32 {
+                    r.clock.step(anim);
+                }
+            }
+        }
+        if let Some((_, _, t)) = &mut self.glide {
+            *t += steps;
+        }
+    }
+
+    /// The clock of the sequence the caller calls `key`, restarted when its
+    /// anim changes.
+    pub fn clock(
+        &mut self,
+        key: u32,
+        sheet: Sheet,
+        seq_id: u16,
+        anim: usize,
+    ) -> Option<(usize, usize, Clock)> {
+        let art = self.art.as_ref()?;
+        let file = art.file(sheet);
+        // The menus' own sequences are in the art pack (the last that holds
+        // the id: pack 0 is the background's).
+        let (pack, seq) = file
+            .packs
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, p)| p.sequence(seq_id).map(|s| (i, s)))?;
+        self.clock_of(key, sheet, pack, seq, anim)
+    }
+
+    fn clock_of(
+        &mut self,
+        key: u32,
+        sheet: Sheet,
+        pack: usize,
+        seq: usize,
+        anim: usize,
+    ) -> Option<(usize, usize, Clock)> {
+        let art = self.art.as_ref()?;
+        let file = art.file(sheet);
+        let a = file.packs[pack].anim(seq, anim);
+        let r = self.running.entry(key).or_insert_with(|| Running {
+            sheet,
+            pack,
+            seq,
+            clock: Clock::start(anim, a),
+            used: true,
+        });
+        if r.clock.anim != anim || r.seq != seq || r.sheet != sheet {
+            *r = Running {
+                sheet,
+                pack,
+                seq,
+                clock: Clock::start(anim, a),
+                used: true,
+            };
+        }
+        r.used = true;
+        Some((pack, seq, r.clock))
+    }
+
+    /// Draws sequence `seq_id` (the caller's `key`) in `anim` at the
+    /// logical point `at` under `parent` (a node's block, or the screen);
+    /// its text anchors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sequence(
+        &mut self,
+        f: &mut Ui2dFrame,
+        key: u32,
+        sheet: Sheet,
+        seq_id: u16,
+        anim: usize,
+        at: [f32; 2],
+        parent: Option<Block>,
+        color: [f32; 4],
+    ) -> Vec<DrawText> {
+        let Some((pack, seq, clock)) = self.clock(key, sheet, seq_id, anim) else {
+            return Vec::new();
+        };
+        let Some(art) = &self.art else {
+            return Vec::new();
+        };
+        let mut out = Drawn::default();
+        let look = NodeLook {
+            color,
+            ..NodeLook::default()
+        };
+        l2d_play::draw_sequence(
+            art.file(sheet),
+            pack,
+            seq,
+            at,
+            &parent.unwrap_or(Block::at(0., 0.)),
+            &look,
+            &clock,
+            None,
+            &mut out,
+        );
+        art.push(f, sheet, &out);
+        out.texts
+    }
+
+    /// Draws node `node_id` of layout `layout_id` in `anim` (the caller's
+    /// `key`) under its parent's block (`under`, as the parent was drawn
+    /// this frame; else its parents' still states); its text anchors and
+    /// its block for its children.
+    pub fn node(
+        &mut self,
+        f: &mut Ui2dFrame,
+        key: u32,
+        sheet: Sheet,
+        (layout_id, node_id): (u16, u16),
+        anim: usize,
+        under: Option<Block>,
+    ) -> (Vec<DrawText>, Option<Block>) {
+        let none = (Vec::new(), None);
+        let Some(art) = &self.art else {
+            return none;
+        };
+        let file = art.file(sheet);
+        let Some(layout) = file.layout(layout_id).copied() else {
+            return none;
+        };
+        let Some((index, node)) = file.node(layout_id, node_id) else {
+            return none;
+        };
+        let node = *node;
+        let parent = under.unwrap_or_else(|| {
+            usize::try_from(node.parent).map_or_else(
+                |_| Block::at(f32::from(layout.x), f32::from(layout.y)),
+                |p| l2d_play::node_block(file, &layout, p),
+            )
+        });
+        let (Ok(pack), Ok(seq)) = (usize::try_from(node.pack), usize::try_from(node.sequence))
+        else {
+            return none;
+        };
+        let Some((_, _, clock)) = self.clock_of(key, sheet, pack, seq, anim) else {
+            return none;
+        };
+        let Some(art) = &self.art else {
+            return none;
+        };
+        let file = art.file(sheet);
+        let mut out = Drawn::default();
+        let block = l2d_play::draw_node(
+            file,
+            &layout,
+            index,
+            &parent,
+            &NodeLook::default(),
+            &clock,
+            &mut out,
+        );
+        art.push(f, sheet, &out);
+        (out.texts, block)
+    }
+
+    /// Where node `node_id` of layout `layout_id` stands (its own and its
+    /// parents' offsets with the layout's: `GetNodePos` 0x14013bbd0).
+    pub fn node_position(&self, sheet: Sheet, layout_id: u16, node_id: u16) -> Option<[f32; 2]> {
+        let file = self.art.as_ref()?.file(sheet);
+        let layout = file.layout(layout_id)?;
+        let (index, _) = file.node(layout_id, node_id)?;
+        Some(file.node_position(layout, index))
+    }
+
+    /// The light cursor (sequence 101) gliding to `to` over 30 updates with
+    /// `1 - (1 - t/30)^2.5` (CLightCursor 0x140163dc0 / 0x140164060).
+    pub fn light_cursor(&mut self, f: &mut Ui2dFrame, key: u32, to: [f32; 2]) {
+        const GLIDE: f32 = 30.;
+        let at = match &mut self.glide {
+            Some((from, target, t)) => {
+                if *target != to {
+                    let k = 1. - (1. - (*t / GLIDE).min(1.)).powf(2.5);
+                    let now = [
+                        from[0] + (target[0] - from[0]) * k,
+                        from[1] + (target[1] - from[1]) * k,
+                    ];
+                    (*from, *target, *t) = (now, to, 0.);
+                }
+                let k = 1. - (1. - (*t / GLIDE).min(1.)).powf(2.5);
+                [
+                    from[0] + (target[0] - from[0]) * k,
+                    from[1] + (target[1] - from[1]) * k,
+                ]
+            }
+            None => {
+                self.glide = Some((to, to, GLIDE));
+                to
+            }
+        };
+        self.sequence(f, key, Sheet::Settings, 101, 0, at, None, [1.; 4]);
+    }
+
+    /// A new screen: the light cursor starts on its row and the screen's
+    /// own sequences (keys below `KEEP`) start again (their appear
+    /// animation); the background's keep playing.
+    pub fn new_screen(&mut self) {
+        self.glide = None;
+        self.running.retain(|k, _| *k >= KEEP);
+    }
+}
+
+impl Art {
+    pub fn file(&self, sheet: Sheet) -> &L2d {
+        match sheet {
+            Sheet::Settings => &self.settings,
+            Sheet::Initial => &self.initial,
+        }
+    }
+
+    /// The quads of `drawn`, in order, onto their texture pages.
+    fn push(&self, f: &mut Ui2dFrame, sheet: Sheet, drawn: &Drawn) {
+        for q in &drawn.quads {
+            let Some(&page) = self.sheets.get(&(sheet, q.pack)) else {
+                continue;
+            };
+            let quad = Quad {
+                corners: q.corners.map(|[x, y]| to_layout([x, y])),
+                uv: q.uv,
+                colors: q.colors,
+                blend: i32::from(q.blend),
+            };
+            match f.draws.last_mut() {
+                Some((s, list)) if *s == page => list.push(quad),
+                _ => f.draws.push((page, vec![quad])),
+            }
+        }
+    }
+
+    /// The width of `text` in the menu font at `size` (logical units).
+    pub fn measure(&self, text: &str, size: f32) -> f32 {
+        self.font
+            .layout(&self.printable(text), size, LETTER_SPACING, LINE_GAP)
+            .1
+    }
+
+    /// `text` as the menu font can show it: its code 0x5C is the yen sign
+    /// (a Japanese code page), so a path's backslash becomes the full-width
+    /// one, or a slash where the font has none.
+    fn printable(&self, text: &str) -> String {
+        let backslash = if self.font.glyphs.contains_key(&'\u{ff3c}') {
+            '\u{ff3c}'
+        } else {
+            '/'
+        };
+        text.replace('\\', &backslash.to_string())
+    }
+
+    /// Text in the menu font at logical point `at` (0x140143f30): `align`
+    /// as the layouts' align byte; colour factors (0x80 = 1.0 already
+    /// applied); `edge` 1 draws an outline pass first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &self,
+        f: &mut Ui2dFrame,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        align: u8,
+        color: [f32; 4],
+        edge: u8,
+    ) {
+        let text = &self.printable(text);
+        let (glyphs, width) = self.font.layout(text, size, LETTER_SPACING, LINE_GAP);
+        let lines = text.split('\n').count() as f32;
+        let height = lines * self.font.line_height(size) + (lines - 1.) * LINE_GAP;
+        let (h, v) = l2d_play::alignment(align);
+        let x0 = at[0] - width * f32::from(h) / 2.;
+        let y0 = at[1] - height * f32::from(v) / 2.;
+        let color = color.map(|c| c.clamp(0., 1.));
+        let mut passes: Vec<([f32; 2], [f32; 4])> = Vec::new();
+        if edge == 1 {
+            // The outline pass's offsets are not traced [inference: one
+            // logical unit down and right, in black].
+            passes.push(([0.5, 0.5], [0., 0., 0., color[3] * 0.8]));
+        }
+        passes.push(([0., 0.], color));
+        for (shift, c) in passes {
+            let quads = glyphs
+                .iter()
+                .map(|g| {
+                    let (x, y) = (
+                        (x0 + g.at[0] + shift[0]).round(),
+                        (y0 + g.at[1] + shift[1]).round(),
+                    );
+                    let [w, hh] = g.size;
+                    Quad {
+                        corners: [
+                            to_layout([x, y]),
+                            to_layout([x + w, y]),
+                            to_layout([x, y + hh]),
+                            to_layout([x + w, y + hh]),
+                        ],
+                        uv: g.uv.map(|u| u as i32),
+                        colors: [c; 4],
+                        blend: 0,
+                    }
+                })
+                .collect();
+            f.draws.push((self.font_sheet, quads));
+        }
+    }
+
+    /// `text` wrapped to `width` logical units.
+    pub fn wrap(&self, text: &str, size: f32, width: f32) -> Vec<String> {
+        let mut lines = Vec::new();
+        for para in text.split('\n') {
+            let mut line = String::new();
+            for word in para.split_whitespace() {
+                let next = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && self.measure(&next, size) > width {
+                    lines.push(std::mem::replace(&mut line, word.to_owned()));
+                } else {
+                    line = next;
+                }
+            }
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// A plain rectangle (a progress bar) in logical units, from the
+    /// launcher's white texel.
+    pub fn rect(&self, p: &Paint, f: &mut Ui2dFrame, [x, y, w, h]: [f32; 4], color: [f32; 4]) {
+        let [dx, dy] = to_design([x, y]);
+        let s = paint::W / LOGICAL[0];
+        p.rect(f, [dx, dy, w * s, h * s], [color; 4], false);
+    }
+}
+
+/// Letter and line spacing of the menus' text slots (0x140140a00).
+const LETTER_SPACING: f32 = 1.;
+const LINE_GAP: f32 = 6.;
+
+/// A logical point in the launcher's 1280x720 design space.
+pub fn to_design([x, y]: [f32; 2]) -> [f32; 2] {
+    let s = paint::W / LOGICAL[0];
+    [(x + LOGICAL[0] / 2.) * s, (y + LOGICAL[1] / 2.) * s]
+}
+
+/// The design point of `logical` in layout space.
+fn to_layout(logical: [f32; 2]) -> [f32; 2] {
+    let [x, y] = to_design(logical);
+    paint::to_layout(x, y)
+}
+
+/// PS2-style bytes (0x80 = 1.0) widened to 0..255, as the menus' sprite and
+/// font draws scale them [the font's own scale: inference].
+fn widen(rgba: &mut [u8], colour_too: bool) {
+    let from = if colour_too { 0 } else { 3 };
+    for p in rgba.as_chunks_mut::<4>().0 {
+        for c in &mut p[from..] {
+            *c = (u16::from(*c) * 2).min(255) as u8;
+        }
+    }
+}
+
+/// The part of a page its sprites use, from the top left.
+fn crop(picture: data::tim2::Picture, used: [u32; 2]) -> Page {
+    let w = used[0].clamp(1, picture.width);
+    let h = used[1].clamp(1, picture.height);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in 0..h as usize {
+        let start = row * picture.width as usize * 4;
+        rgba.extend_from_slice(&picture.rgba[start..start + w as usize * 4]);
+    }
+    Page { rgba, size: [w, h] }
+}
+
+fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
+    let hed = std::fs::read(root.join(format!("{PACKAGE}.hed"))).map_err(|e| e.to_string())?;
+    let mut pkg = File::open(root.join(format!("{PACKAGE}.pkg"))).map_err(|e| e.to_string())?;
+    let len = pkg.metadata().map_err(|e| e.to_string())?.len();
+    let inventory = data::read_hed(&hed, len).map_err(|e| e.to_string())?;
+    let mut payload = |name: &str| {
+        let hash = data::name_hash::of_path(name);
+        let entry = inventory
+            .entries
+            .iter()
+            .find(|e| e.name_hash == hash)
+            .ok_or_else(|| format!("{name} is not in the settings menu package"))?;
+        data::original_payload::read_original_limited(&mut pkg, entry, READ_LIMIT)
+            .map(|d| d.bytes)
+            .map_err(|e| format!("{name}: {e}"))
+    };
+    let mut pages = Vec::new();
+    let mut layout = |name: &str, sheet: Sheet, packs: &[usize]| -> Result<L2d, String> {
+        let bytes = payload(&format!("{lang}/l2d/{name}"))?;
+        let file = data::l2d::read(&bytes).map_err(|e| format!("{name}: {e}"))?;
+        for &p in packs {
+            let pack = file.packs.get(p).ok_or(format!("{name}: no pack {p}"))?;
+            let mut picture =
+                data::tim2::read(&bytes, pack.texture_at).map_err(|e| format!("{name}: {e}"))?;
+            widen(&mut picture.rgba, false);
+            let used = pack.sprites.iter().fold([1, 1], |m, s| {
+                [
+                    m[0].max(u32::from(s.uv[0].max(s.uv[2]))),
+                    m[1].max(u32::from(s.uv[1].max(s.uv[3]))),
+                ]
+            });
+            pages.push(((sheet, p), crop(picture, used)));
+        }
+        Ok(file)
+    };
+    // The settings menu's background and art (packs 0 and 1; 2 and 3 are
+    // full-screen pictures these screens do not show) and the first-run
+    // menu's one pack.
+    let settings = layout("setting_1525.l2d", Sheet::Settings, &[0, 1])?;
+    let initial = layout("initialsetting.l2d", Sheet::Initial, &[0])?;
+    let inf = payload(&format!("{lang}/font/menufont.inf"))?;
+    let cod = payload(&format!("{lang}/font/menufont.cod"))?;
+    let font = data::menu_font::read(&inf, &cod).map_err(|e| format!("menufont: {e}"))?;
+    let tm2 = payload(&format!("{lang}/font/menufont.tm2"))?;
+    let mut picture = data::tim2::read(&tm2, 0).map_err(|e| format!("menufont: {e}"))?;
+    widen(&mut picture.rgba, true);
+    let used = font.glyphs.values().fold([1, 1], |m, g| {
+        [
+            m[0].max(u32::from(g.x) + u32::from(font.cell[0])),
+            m[1].max(u32::from(g.y) + u32::from(font.cell[1])),
+        ]
+    });
+    let font_page = crop(picture, used);
+    let bank_bytes = payload(SOUND_BANK)?;
+    let sounds = match data::scd::read(&bank_bytes) {
+        Ok(bank) => (0..bank.sound_count().min(16))
+            .map(|i| {
+                let sound = bank.sound(i).ok()??;
+                let pcm = bank.decode(*sound.audio.first()? as usize).ok()??;
+                Some((
+                    audio::Clip {
+                        channels: pcm.channels,
+                        rate: pcm.rate,
+                        samples: pcm.samples.into(),
+                        loop_frames: None,
+                    },
+                    sound.volume,
+                ))
+            })
+            .collect(),
+        Err(e) => {
+            eprintln!("Menu sounds unreadable: {e}");
+            Vec::new()
+        }
+    };
+    Ok(Loaded {
+        settings,
+        initial,
+        pages,
+        font,
+        font_page,
+        sounds,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_games_language_picks_the_menus_folder() {
+        assert_eq!(language_folder(Some("us")), "uk");
+        assert_eq!(language_folder(None), "uk");
+        assert_eq!(language_folder(Some("FR")), "fr");
+        assert_eq!(language_folder(Some("gr")), "gr");
+    }
+
+    #[test]
+    fn ps2_bytes_widen_alpha_or_everything() {
+        let mut a = vec![0x40, 0x80, 0xff, 0x80];
+        widen(&mut a, false);
+        assert_eq!(a, [0x40, 0x80, 0xff, 0xff]);
+        let mut b = vec![0x40, 0x80, 0x10, 0x40];
+        widen(&mut b, true);
+        assert_eq!(b, [0x80, 0xff, 0x20, 0x80]);
+    }
+
+    #[test]
+    fn the_logical_screen_fills_the_design_space() {
+        assert_eq!(to_design([-480., -270.]), [0., 0.]);
+        assert_eq!(to_design([480., 270.]), [paint::W, paint::H]);
+    }
+
+    #[test]
+    fn a_page_is_cropped_from_its_corner() {
+        let picture = data::tim2::Picture {
+            width: 2,
+            height: 2,
+            rgba: (0..16).collect(),
+        };
+        let page = crop(picture, [1, 2]);
+        assert_eq!(page.size, [1, 2]);
+        assert_eq!(page.rgba, [0, 1, 2, 3, 8, 9, 10, 11]);
+    }
+}

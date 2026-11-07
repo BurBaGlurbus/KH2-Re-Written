@@ -73,6 +73,10 @@ pub struct Settings {
     /// The quick start guide has been shown once.
     #[serde(default)]
     pub guide_seen: bool,
+    /// "Preload all assets for less lag?" (`crate::preload`); None until the
+    /// quick start has asked.
+    #[serde(default)]
+    pub preload: Option<bool>,
 }
 
 pub fn load_settings(dir: &Path) -> Settings {
@@ -1247,6 +1251,7 @@ mod tests {
             manifest: Some(f.0.join("m.json")),
             skate3_iso: Some(f.0.join("skate.iso")),
             guide_seen: true,
+            preload: Some(true),
         };
         save_settings(&f.0, &s).unwrap();
         assert_eq!(load_settings(&f.0), s);

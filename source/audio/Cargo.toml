@@ -9,8 +9,8 @@ rust-version.workspace = true
 [target.'cfg(not(windows))'.dependencies]
 cpal = { version = "=0.18.2", default-features = false }
 
-# The workspace forbids unsafe code. This crate only denies it: the one
-# module that calls the Windows waveOut API allows it, and nothing else may.
+# The workspace forbids unsafe code. This crate only denies it: the modules
+# that call the Windows API (waveOut, memory) allow it, and nothing else may.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

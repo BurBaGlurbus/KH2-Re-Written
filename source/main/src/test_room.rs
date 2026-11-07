@@ -8205,6 +8205,13 @@ pub fn simulate(
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
     let tick = game.tick;
+    // Preloading: every Drive form's kit is built ahead, one at a time, so
+    // a form change never waits on its load (`crate::preload`).
+    if crate::preload::wanted()
+        && let Some(d) = game.drive.as_mut()
+    {
+        d.preload();
+    }
     let deck_buttons = if game.deck_tour {
         deck_tour::press(tick)
     } else if game.summon_tour {
