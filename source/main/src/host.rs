@@ -374,6 +374,7 @@ fn app(boot: &Boot) -> App {
             visual::frame_limit::ORIGINAL_FPS,
         ))
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
+        .add_plugins(visual::gpu_passes::GpuPassesPlugin)
         .add_plugins(visual::low_cost::LowCostPlugin)
         .add_plugins(visual::mesh_upload::MeshUploadPlugin)
         .add_plugins(visual::skin::SkinPlugin)

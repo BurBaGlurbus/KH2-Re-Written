@@ -339,6 +339,13 @@ const UNFOCUSED_FPS: u16 = 30;
 /// The frame cap for `s`. In the background the app runs at most
 /// `UNFOCUSED_FPS`, except in unattended runs, which must not depend on
 /// focus.
+/// Multisampling for the scene: the setting's 4×, unless the Resolution
+/// setting already draws four samples a pixel (200%), where 4× more would
+/// cost four times the shading and memory for no visible change.
+fn anti_aliasing(s: &Settings) -> bool {
+    s.anti_aliasing && s.scale() < 2.
+}
+
 fn frame_limit(s: &Settings, focused: bool, unattended: bool) -> Option<u16> {
     let cap = s.frame_limit();
     if focused || unattended {
@@ -389,11 +396,14 @@ pub fn apply_settings(
             w.present_mode = present;
         }
     }
-    limit.fps = frame_limit(&s, focused, settings.path.is_none());
+    // A measuring run with a settings file (`KH2RW_SETTINGS_FILE`) keeps
+    // its cap behind other windows, as an unattended run does.
+    let unattended = settings.path.is_none() || std::env::var_os("KH2RW_SETTINGS_FILE").is_some();
+    limit.fps = frame_limit(&s, focused, unattended);
     smoothing.on = s.motion_smoothing;
     // The scene camera (order -2); the menu model and snapshot stay plain.
     for (camera, mut msaa) in &mut cameras {
-        let want = if s.anti_aliasing {
+        let want = if anti_aliasing(&s) {
             Msaa::Sample4
         } else {
             Msaa::Off
@@ -419,6 +429,23 @@ pub fn apply_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_times_anti_aliasing_stays_off_at_200_percent() {
+        let mut s = Settings {
+            anti_aliasing: true,
+            ..Settings::default()
+        };
+        s.render_scale = 2; // 100%
+        assert!(anti_aliasing(&s));
+        s.render_scale = 4; // 150%
+        assert!(anti_aliasing(&s));
+        s.render_scale = 5; // 200%
+        assert!(!anti_aliasing(&s));
+        s.anti_aliasing = false;
+        s.render_scale = 2;
+        assert!(!anti_aliasing(&s));
+    }
 
     #[test]
     fn frame_caps_follow_settings_and_focus() {

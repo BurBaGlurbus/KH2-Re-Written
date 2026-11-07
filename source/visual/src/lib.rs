@@ -14,6 +14,7 @@ pub mod footsteps;
 pub mod frame_limit;
 pub mod gauge;
 pub mod glow;
+pub mod gpu_passes;
 pub mod gummi_list;
 pub mod gummi_menu;
 pub mod gummi_result;

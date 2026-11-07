@@ -16560,15 +16560,19 @@ fn prepare_with(
         "Decoded in {:.0} ms.",
         started.elapsed().as_secs_f64() * 1e3
     );
-    // Beside the room's configuration; unattended runs keep the defaults.
+    // Beside the room's configuration; unattended runs keep the defaults
+    // unless `KH2RW_SETTINGS_FILE` names a file (measuring runs).
     let mut settings = settings_room::SettingsRes::new(
         source.clone(),
-        autoplay.is_none().then(|| {
-            args[2]
-                .parent()
-                .unwrap_or(Path::new("."))
-                .join("kh2fm-settings.json")
-        }),
+        autoplay
+            .is_none()
+            .then(|| {
+                args[2]
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join("kh2fm-settings.json")
+            })
+            .or_else(|| std::env::var_os("KH2RW_SETTINGS_FILE").map(PathBuf::from)),
         loaded.language.take(),
     )?;
     if let Some(cap) = frame_rate {
