@@ -1,13 +1,17 @@
 //! PC sound banks ("SEDBSSCF" SCD), as the installed exe loads them from
 //! `se/se%03d.win32.scd` and from the `se/obj/seNNN` replacement assets of
 //! object archives. Sound `no` of a bank lists {track, audio} layers; each
-//! audio stream here is MS-ADPCM (codec 12) or, for music, Ogg Vorbis
+//! audio stream here is MS-ADPCM (codec 12), plain 16-bit PCM (codec 1, the
+//! collection launcher's `sound/se7777.win32.scd`) or, for music, Ogg Vorbis
 //! (codec 6, decoded with lewton), as interleaved i16 PCM.
 use crate::ogg;
 use std::io;
 
 const MAGIC: &[u8; 8] = b"SEDBSSCF";
 const CODEC_MS_ADPCM: i32 = 12;
+/// Little-endian 16-bit PCM right after the stream header [installed-build
+/// observation: all eight streams of SettingMenu's se7777].
+const CODEC_PCM16: i32 = 1;
 const CODEC_VORBIS: i32 = 6;
 const MAX_FRAMES: usize = 48_000 * 600;
 const ADAPT: [i32; 16] = [
@@ -153,11 +157,32 @@ impl Bank<'_> {
         if codec == CODEC_VORBIS {
             return self.vorbis(index)?.map(|v| decode_vorbis(&v)).transpose();
         }
-        if codec != CODEC_MS_ADPCM {
-            return Err(invalid("SCD codec other than MS-ADPCM"));
+        if codec != CODEC_MS_ADPCM && codec != CODEC_PCM16 {
+            return Err(invalid("SCD codec other than MS-ADPCM, PCM or Vorbis"));
         }
         if !(1..=2).contains(&channels) {
             return Err(invalid("SCD stream channel count"));
+        }
+        if codec == CODEC_PCM16 {
+            let data = b
+                .get(at + 0x20 + extra..at + 0x20 + extra + size)
+                .ok_or_else(|| invalid("truncated SCD audio"))?;
+            if data.len() / 2 > MAX_FRAMES * channels as usize {
+                return Err(invalid("SCD PCM stream too long"));
+            }
+            let samples = data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|s| i16::from_le_bytes(*s))
+                .collect();
+            return Ok(Some(Pcm {
+                channels: channels as u16,
+                rate,
+                samples,
+                loop_start,
+                loop_end,
+            }));
         }
         let format = b
             .get(at + 0x20..at + 0x20 + extra)
@@ -442,6 +467,10 @@ mod tests {
     }
 
     fn bank(version: u32) -> Vec<u8> {
+        bank_with(version, 12, format(1, 22), mono_block(0, 16, 0, 0, 0))
+    }
+
+    fn bank_with(version: u32, codec: u32, f: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
         let mut b = vec![0u8; 0x30];
         b[..8].copy_from_slice(MAGIC);
         b[8..12].copy_from_slice(&version.to_le_bytes());
@@ -472,13 +501,11 @@ mod tests {
         empty[8..12].copy_from_slice(&1f32.to_le_bytes());
         b.extend(empty);
         b.extend((audio0 as u32).to_le_bytes());
-        let f = format(1, 22);
-        let data = mono_block(0, 16, 0, 0, 0);
         for w in [
             data.len() as u32,
             1,
             48000,
-            12,
+            codec,
             3,
             20,
             f.len() as u32,
@@ -510,5 +537,17 @@ mod tests {
         let mut bytes = bank(3);
         bytes[0] = b'X';
         assert!(read(&bytes).is_err());
+    }
+
+    #[test]
+    fn plain_pcm_streams_decode_as_they_are_stored() {
+        let data: Vec<u8> = [1i16, -2, 300, -32768]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let bytes = bank_with(4, 1, Vec::new(), data);
+        let pcm = read(&bytes).unwrap().decode(0).unwrap().unwrap();
+        assert_eq!(pcm.samples, [1, -2, 300, -32768]);
+        assert_eq!((pcm.channels, pcm.frames()), (1, 4));
     }
 }

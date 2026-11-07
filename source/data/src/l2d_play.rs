@@ -192,7 +192,8 @@ impl Block {
         }
     }
 
-    fn apply(&self, v: [f32; 2]) -> [f32; 2] {
+    /// `v` through the block: its matrix, then its position.
+    pub fn apply(&self, v: [f32; 2]) -> [f32; 2] {
         [
             self.m[0][0] * v[0] + self.m[0][1] * v[1] + self.p[0],
             self.m[1][0] * v[0] + self.m[1][1] * v[1] + self.p[1],

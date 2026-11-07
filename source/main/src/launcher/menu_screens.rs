@@ -1,10 +1,11 @@
 //! The launcher's screens drawn with KINGDOM HEARTS HD 1.5+2.5 ReMIX's own
 //! menus (`collection_menu`), once the install's art is read:
 //!
-//! - the quick start on the first-run menu (`initialsetting.l2d` layout 1:
-//!   title node 2, panel node 10, rows 21/23/25 under node 20 (sequence
-//!   105), the Yes/No buttons 31/33 under node 30 (sequence 107), the help
-//!   line node 35, the key help node 3, the finger cursor sequence 104);
+//! - the quick start on the first-run menu's pieces (`initialsetting.l2d`:
+//!   the title band sequence 102, the panel of node 10 cut to its content,
+//!   rows sequence 105, Yes / No sequence 107 side by side as in layout 1's
+//!   nodes 31/33, the key help node 3, the finger sequence 104, opening
+//!   with the root sequence 1);
 //! - every other screen on the settings menu (`setting_1525.l2d`: layout
 //!   100 background and title band, layout 150 frame and panel, its row
 //!   anchors at x -430 from y -147 about 24 apart with the row button
@@ -41,7 +42,6 @@ const BODY: [f32; 3] = [-180., -150., 620.];
 const BODY_SIZE: f32 = 14.;
 /// The first-run menu's rows and buttons (sequences 105 and 107).
 const QUICK_ROWS: [u16; 3] = [21, 23, 25];
-const QUICK_BUTTONS: [u16; 2] = [31, 33];
 const QUICK_ROW: [f32; 4] = [0., 0., 171., 25.];
 const QUICK_BUTTON: [f32; 4] = [0., 0., 91., 23.];
 
@@ -59,16 +59,8 @@ pub(super) fn quick(l: &Launcher) -> bool {
 /// rectangle a row covers from its anchor.
 pub(super) fn slots(l: &Launcher) -> (Vec<[f32; 2]>, [f32; 4]) {
     if quick(l) {
-        let (ids, rect): (&[u16], _) = if matches!(l.screen, Screen::Ask(_)) {
-            (&QUICK_BUTTONS, QUICK_BUTTON)
-        } else {
-            (&QUICK_ROWS, QUICK_ROW)
-        };
-        let anchors = ids
-            .iter()
-            .filter_map(|&id| l.menu.node_position(Sheet::Initial, 1, id))
-            .collect();
-        return (anchors, rect);
+        let q = quick_layout(l);
+        return (q.anchors, q.rect);
     }
     let top = ROW_Y + said(l) as f32 * ROW_STEP;
     let anchors = (0..ROWS)
@@ -133,101 +125,217 @@ pub(super) fn draw(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame, dt: f32) 
     }
 }
 
-/// The quick start on the first-run menu: its window opens (anim 1 of the
-/// root node 1 and the title band, 20 frames) and the rows, buttons and
-/// texts compose under it.
-fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
-    let ask = matches!(l.screen, Screen::Ask(_));
+/// The quick start's window, laid out to what it holds.
+struct QuickLayout {
+    /// The title band's origin.
+    band: [f32; 2],
+    /// The window's top left and the root's centre (where it opens from).
+    top: [f32; 2],
+    centre: [f32; 2],
+    middle: f32,
+    /// Row or button anchors (absolute logical).
+    anchors: Vec<[f32; 2]>,
+    rect: [f32; 4],
+    /// Whether the choices stand side by side (Yes / No).
+    across: bool,
+}
+
+/// Header and foot of the first-run window (`collection_menu::PANEL_V`).
+const QUICK_HEADER: f32 = 54.;
+const QUICK_FOOT: f32 = 102.5;
+const QUICK_ROW_STEP: f32 = 24.;
+const QUICK_TEXT: f32 = 12.;
+const QUICK_LINE: f32 = QUICK_TEXT + 6.;
+/// Lines of the cursor's description shown.
+const QUICK_LINES: usize = 3;
+/// The description's colour: the panel text layer's (sequence 101, rgba
+/// 00 d5 ff ff, x2/255 for RGB).
+const QUICK_CYAN: [f32; 4] = [0., 1.67, 2., 1.];
+
+fn quick_layout(l: &Launcher) -> QuickLayout {
+    let across = matches!(l.screen, Screen::Ask(_));
+    let lines = l
+        .menu
+        .art
+        .as_ref()
+        .map_or(1, |art| quick_description(art, l).len().max(1)) as f32;
+    let rows = l.items.len().min(QUICK_ROWS.len()) as f32;
+    // Yes / No: the description in the middle, the buttons in the foot.
+    // The folder: the rows in the middle, the description in the foot.
+    let middle = if across {
+        lines * QUICK_LINE + 18.
+    } else {
+        rows * QUICK_ROW_STEP + 14.
+    };
+    let height = QUICK_HEADER + middle + QUICK_FOOT;
+    // The band and window together, centred on the screen.
+    let band_y = -(height + 30.) / 2. - 6.;
+    let top = [-collection_menu::PANEL_WIDTH / 2., band_y + 30.];
+    let centre = [0., top[1] + height / 2.];
+    let (anchors, rect) = if across {
+        let y = top[1] + QUICK_HEADER + middle + 24.;
+        // Layout 1 puts them at x -100 and 9; they stand wider apart here
+        // so the finger fits between them [launcher design].
+        (vec![[-125., y], [34., y]], QUICK_BUTTON)
+    } else {
+        let y0 = top[1] + QUICK_HEADER + 8.;
+        (
+            (0..rows as usize)
+                .map(|k| [-85., y0 + k as f32 * QUICK_ROW_STEP])
+                .collect(),
+            QUICK_ROW,
+        )
+    };
+    QuickLayout {
+        band: [0., band_y],
+        top,
+        centre,
+        middle,
+        anchors,
+        rect,
+        across,
+    }
+}
+
+/// The cursor's description, wrapped to the window.
+fn quick_description(art: &Art, l: &Launcher) -> Vec<String> {
     let detail = l
         .items
         .get(l.cursor)
         .and_then(|i| i.detail.clone())
         .unwrap_or_default();
-    let step = if ask {
+    let mut lines = art.wrap(&detail, QUICK_TEXT, collection_menu::PANEL_WIDTH - 40.);
+    lines.truncate(QUICK_LINES);
+    lines
+}
+
+/// Whether the current screen's choices stand side by side (left and right
+/// move between them).
+pub(super) fn across(l: &Launcher) -> bool {
+    l.menu.art.is_some() && quick(l) && quick_layout(l).across
+}
+
+/// The quick start on the first-run menu's own pieces: the title band
+/// (sequence 102), a window cut to its content from the panel (node 10's
+/// group 19), the rows (sequence 105) or Yes / No (sequence 107) and the
+/// finger (sequence 104), all opening with the root's anim 1 (sequence 1,
+/// 20 frames), and the key help (node 3).
+fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
+    let q = quick_layout(l);
+    let step = if q.across {
         "Preload all assets for less lag?"
     } else {
-        "Step 1 of 2: the game folder"
+        "Locate the game folder"
     };
-    let menu = &mut l.menu;
-    let mut node = |f: &mut Ui2dFrame, id: u16, anim: usize, under: Option<Block>| {
-        menu.node(
-            f,
-            KEY_NODES + u32::from(id),
-            Sheet::Initial,
-            (1, id),
-            anim,
-            under,
-        )
-    };
-    let (_, root) = node(f, 1, 1, None);
-    let (panel, _) = node(f, 10, 0, root);
-    let (_, group) = node(f, if ask { 30 } else { 20 }, 0, root);
-    let rows_root = if ask { group } else { group.or(root) };
-    let (help, _) = node(f, 35, 0, if ask { root } else { group });
-    let (band, _) = node(f, 2, 1, None);
-    let (keys, _) = node(f, 3, 1, None);
-    let Some(art) = &l.menu.art else { return };
-    write(art, f, Sheet::Initial, &band, 0, "QUICK START");
-    write(art, f, Sheet::Initial, &help, 0, step);
-    // The cursor's description in the panel, wrapped to it [launcher
-    // design: the first-run menu's panel line holds one short label].
-    if let Some(t) = panel.iter().find(|t| t.layer == 0) {
-        let (size, align, edge, color) = slot_style(art, Sheet::Initial, t);
-        for (n, line) in art.wrap(&detail, size, 230.).iter().take(3).enumerate() {
-            let at = [t.at[0], t.at[1] + n as f32 * (size + 6.)];
-            art.text(f, line, at, size, align, color, edge);
-        }
-    }
-    write(
-        art,
+    let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];
+    let (_, root) = l.menu.sequence(
         f,
+        KEY_NODES + 1,
         Sheet::Initial,
-        &keys,
-        0,
-        "Enter  Decide      Esc  Back      F1  Controls",
+        1,
+        1,
+        q.centre,
+        None,
+        [1.; 4],
     );
-    let ids: &[u16] = if ask { &QUICK_BUTTONS } else { &QUICK_ROWS };
+    let root = root.unwrap_or(Block::at(q.centre[0], q.centre[1]));
+    let fade = root.c[3].clamp(0., 1.);
+    let tops = l.menu.quick_window(f, &root, rel(q.top), q.middle);
+    let (band, _) = l.menu.sequence(
+        f,
+        KEY_NODES + 2,
+        Sheet::Initial,
+        102,
+        1,
+        q.band,
+        None,
+        [1.; 4],
+    );
+    let (keys, _) = l
+        .menu
+        .node(f, KEY_NODES + 3, Sheet::Initial, (1, 3), 1, None);
     let rows = visible_rows(l);
     let mut cursor_at = None;
-    for (k, &id) in ids.iter().enumerate().take(rows) {
+    for (k, anchor) in q.anchors.iter().enumerate().take(rows) {
         let i = l.scroll + k;
         let Some(item) = l.items.get(i).cloned() else {
             continue;
         };
         let on = i == l.cursor;
-        let (mut texts, _) = l.menu.node(
+        let seq = if q.across { 107 } else { 105 };
+        let (texts, _) = l.menu.sequence(
             f,
-            KEY_ROWS + u32::from(id),
+            KEY_ROWS + k as u32,
             Sheet::Initial,
-            (1, id),
+            seq,
             if on { 4 } else { 0 },
-            rows_root,
+            rel(*anchor),
+            Some(root),
+            [1.; 4],
         );
         let Some(art) = &l.menu.art else { return };
-        if item.action.is_none() {
-            for t in &mut texts {
-                t.color = t.color.map(|c| c * 0.5);
-            }
+        if let Some(t) = texts.first() {
+            let dim = if item.action.is_none() { 0.5 } else { 1. };
+            let color = [dim, dim, dim, t.color[3] * fade];
+            let label = fit(art, &item.label, QUICK_TEXT, q.rect[2] - 12.);
+            art.text(f, &label, t.at, QUICK_TEXT, 3, color, 1);
         }
-        write(art, f, Sheet::Initial, &texts, 0, &item.label);
         if on {
-            cursor_at = l.menu.node_position(Sheet::Initial, 1, id);
+            cursor_at = Some(*anchor);
         }
     }
-    // The finger beside the chosen row [inference: its place is set by
-    // code not traced].
-    if let Some([x, y]) = cursor_at {
+    if let Some(a) = cursor_at {
+        // The finger beside the chosen row [inference: its place is set by
+        // code not traced].
         l.menu.sequence(
             f,
             KEY_CURSOR,
             Sheet::Initial,
             104,
             0,
-            [x - 36., y - 1.],
-            None,
+            rel([a[0] - 36., a[1] - 1.]),
+            Some(root),
             [1.; 4],
         );
     }
+    let Some(art) = &l.menu.art else { return };
+    let white = [1., 1., 1., fade];
+    let cyan = [QUICK_CYAN[0], QUICK_CYAN[1], QUICK_CYAN[2], fade];
+    if let Some(t) = band.first() {
+        art.text(f, "QUICK START", t.at, QUICK_TEXT, 3, cyan, 1);
+    }
+    let [mid_top, foot_top] = tops.map(|y| y + q.centre[1]);
+    art.text(
+        f,
+        step,
+        [0., q.top[1] + QUICK_HEADER / 2. - QUICK_TEXT / 2.],
+        QUICK_TEXT,
+        3,
+        white,
+        1,
+    );
+    let first = if q.across {
+        mid_top + 9.
+    } else {
+        foot_top + 14.
+    };
+    for (n, line) in quick_description(art, l).iter().enumerate() {
+        art.text(
+            f,
+            line,
+            [0., first + n as f32 * QUICK_LINE],
+            QUICK_TEXT,
+            3,
+            cyan,
+            1,
+        );
+    }
+    let help = if q.across {
+        "Left / Right  Choose      Enter  Decide      Esc  Back"
+    } else {
+        "Enter  Decide      Esc  Back      F1  Controls"
+    };
+    write(art, f, Sheet::Initial, &keys, 0, help);
 }
 
 /// Every other screen on the settings menu: the background and title band
@@ -304,7 +412,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             (true, true) => 4,
             (true, false) => 0,
         };
-        let texts = l.menu.sequence(
+        let (texts, _) = l.menu.sequence(
             f,
             KEY_ROWS + k as u32,
             Sheet::Settings,

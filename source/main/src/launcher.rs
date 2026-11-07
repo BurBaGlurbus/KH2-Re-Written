@@ -210,6 +210,14 @@ struct Launcher {
     fade: f32,
     hover_drop: bool,
     repeat: Option<(i32, f32)>,
+    /// The same for left and right.
+    repeat_x: Option<(i32, f32)>,
+    /// The quiet check of the folder found or remembered, before the quick
+    /// start's first step (so that step has the install's own menus).
+    probe: Option<Probe>,
+    /// `scripted_press`: presses made and when the last was.
+    presses: usize,
+    pressed_at: f32,
     mouse: Option<Vec2>,
     paint: Option<Paint>,
     auto_run: Option<String>,
@@ -254,7 +262,9 @@ impl Launcher {
                     .map(|p| {
                         let current = self.settings.game_folder.as_ref() == Some(p);
                         Item::new(
-                            if current {
+                            if self.quick {
+                                "Use the folder found"
+                            } else if current {
                                 "Steam install (current)"
                             } else {
                                 "Steam install"
@@ -268,18 +278,25 @@ impl Launcher {
                 if let Some(remembered) = &self.settings.game_folder
                     && !self.detected.contains(remembered)
                 {
+                    let label = if self.quick {
+                        "Use the folder found"
+                    } else {
+                        "Current folder"
+                    };
                     items.push(
-                        Item::new("Current folder", Action::UseFolder(remembered.clone()))
+                        Item::new(label, Action::UseFolder(remembered.clone()))
                             .detail(plain(remembered)),
                     );
                 }
                 items.push(if folder_dialog::AVAILABLE {
                     Item::new("Choose a folder", Action::PickFolder)
-                        .detail("Opens File Explorer's folder picker")
+                        .detail("Opens File Explorer to find the folder yourself")
                 } else {
                     Item::new("Browse for the folder", Action::Browse(None))
                 });
-                items.push(Item::new("Controls", Action::Guide));
+                if !self.quick {
+                    items.push(Item::new("Controls", Action::Guide));
+                }
                 items.push(Item::new("Quit", Action::Quit));
                 items
             }
@@ -675,6 +692,10 @@ struct Pressed {
     back: bool,
     change: bool,
     guide: bool,
+    /// Left (-1) or right (+1), with its repeat, and whether it is a new
+    /// press.
+    side: i32,
+    side_fresh: bool,
     /// The move is a new press, not a repeat: only it wraps past the list's
     /// ends (0x140164710).
     fresh: bool,
@@ -754,6 +775,44 @@ fn read_input(
     p.up = step < 0 || wheel_step < 0;
     p.down = step > 0 || wheel_step > 0;
     p.fresh = fresh || wheel_step != 0;
+    // Left and right: arrows, A / D, the d-pad and the left stick.
+    let mut side = keys.any_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) as i32
+        - keys.any_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) as i32;
+    for g in pads.iter() {
+        let x = g.left_stick().x;
+        let d = g.pressed(GamepadButton::DPadRight) as i32
+            - g.pressed(GamepadButton::DPadLeft) as i32
+            + (x > 0.5) as i32
+            - (x < -0.5) as i32;
+        if side == 0 {
+            side = d.signum();
+        }
+    }
+    let (side, side_fresh) = match (side, l.repeat_x) {
+        (0, _) => {
+            l.repeat_x = None;
+            (0, false)
+        }
+        (d, Some((was, at))) if was == d => {
+            if l.now >= at {
+                l.repeat_x = Some((d, l.now + REPEAT_EVERY));
+                (d, false)
+            } else {
+                (0, false)
+            }
+        }
+        (d, _) => {
+            l.repeat_x = Some((d, l.now + REPEAT_AFTER));
+            (d, true)
+        }
+    };
+    let tap = keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) as i32
+        - keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) as i32;
+    (p.side, p.side_fresh) = if side == 0 && tap != 0 {
+        (tap, true)
+    } else {
+        (side, side_fresh)
+    };
     p
 }
 
@@ -855,6 +914,7 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             let b = b.clone();
             l.settings.preload = Some(on);
             l.settings.guide_seen = true;
+            l.settings.quick_start = install::QUICK_START;
             l.quick = false;
             save(l);
             begin(l, b);
@@ -1154,6 +1214,49 @@ fn start_world_map(l: &mut Launcher, b: Bound) {
     }
 }
 
+/// Developer check: `KH2RW_LAUNCHER_PRESS=enter,right,...` presses those
+/// (enter, back, up, down, left, right) one at a time, each once its screen
+/// has shown a second, for unattended captures of later screens.
+fn scripted_press(l: &mut Launcher, p: &mut Pressed) {
+    if l.pressed_at + 1. > l.now || l.now - l.entered < 1. || !l.shown {
+        return;
+    }
+    let Ok(list) = std::env::var("KH2RW_LAUNCHER_PRESS") else {
+        return;
+    };
+    let Some(key) = list.split(',').nth(l.presses) else {
+        return;
+    };
+    match key.trim() {
+        "enter" => p.accept = true,
+        "back" => p.back = true,
+        "up" => (p.up, p.fresh) = (true, true),
+        "down" => (p.down, p.fresh) = (true, true),
+        "left" => (p.side, p.side_fresh) = (-1, true),
+        "right" => (p.side, p.side_fresh) = (1, true),
+        _ => {}
+    }
+    l.presses += 1;
+    l.pressed_at = l.now;
+}
+
+/// A quiet folder check's result.
+type Probe = Arc<Mutex<Option<Result<Bound, CheckError>>>>;
+
+/// Checks `folder` on a thread without a full scan: a folder that needs one
+/// is left to the quick start's own step.
+fn probe(folder: PathBuf, dir: PathBuf, hint: Option<PathBuf>) -> Probe {
+    let slot: Probe = Arc::new(Mutex::new(None));
+    let out = slot.clone();
+    std::thread::spawn(move || {
+        let got = install::quick_check(&dir, &folder, hint.as_deref());
+        if let Ok(mut s) = out.lock() {
+            *s = Some(got);
+        }
+    });
+    slot
+}
+
 /// Shift held as the game starts (asked of the system: a key held before
 /// the window had the keyboard sends no key event), or `KH2RW_SETTINGS`.
 fn settings_key_held() -> bool {
@@ -1222,16 +1325,32 @@ fn update(
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
-    if matches!(l.screen, Screen::Boot) {
+    if matches!(l.screen, Screen::Boot) && l.probe.is_none() {
         l.supported = install::supported_identity(&l.dir);
         l.detected = install::detect_installs();
         l.viewers = install::viewers(&l.dir);
         l.to_settings |= settings_key_held();
         match l.settings.game_folder.clone() {
-            // The first launch: the quick start, on the game folder.
-            _ if !l.settings.guide_seen => {
+            // The first launch (or a quick start of an older version): the
+            // quick start, from the game folder, even with one remembered.
+            // The folder found is checked quietly first, so the step shows
+            // the install's own menus and sounds.
+            _ if l.settings.quick_start < install::QUICK_START => {
                 l.quick = true;
-                l.go(Screen::Pick);
+                let candidate = l
+                    .settings
+                    .game_folder
+                    .clone()
+                    .or_else(|| l.detected.first().cloned());
+                match candidate {
+                    Some(folder) => {
+                        let hint = (l.settings.game_folder.as_ref() == Some(&folder))
+                            .then(|| l.settings.manifest.clone())
+                            .flatten();
+                        l.probe = Some(probe(folder, l.dir.clone(), hint));
+                    }
+                    None => l.go(Screen::Pick),
+                }
             }
             Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
             None => {
@@ -1239,6 +1358,13 @@ fn update(
                 l.go(Screen::Pick);
             }
         }
+    }
+    if let Some(done) = l.probe.as_ref().and_then(|p| p.lock().ok()?.take()) {
+        l.probe = None;
+        if let Ok(b) = done {
+            l.menu.load(&b.folder, b.language.as_deref());
+        }
+        l.go(Screen::Pick);
     }
     // File Explorer's answer.
     if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
@@ -1445,13 +1571,29 @@ fn update(
     if l.items.is_empty() || l.picker.is_some() {
         return;
     }
-    let p = read_input(l, &keys, &pads, lines);
+    let mut p = read_input(l, &keys, &pads, lines);
+    scripted_press(l, &mut p);
     let was = l.cursor;
-    if p.up {
-        move_cursor(l, -1, p.fresh);
-    }
-    if p.down {
-        move_cursor(l, 1, p.fresh);
+    if menu_screens::across(l) {
+        // Choices side by side (Yes / No): left and right move between them.
+        if p.side != 0 {
+            move_cursor(l, p.side, p.side_fresh);
+        }
+    } else {
+        if p.up {
+            move_cursor(l, -1, p.fresh);
+        }
+        if p.down {
+            move_cursor(l, 1, p.fresh);
+        }
+        // A setting's value changes with left and right, as in the
+        // settings menu's rows.
+        if p.side != 0
+            && l.items.get(l.cursor).and_then(|i| i.action.as_ref()) == Some(&Action::TogglePreload)
+        {
+            l.menu.play(collection_menu::Cue::Cursor);
+            act(l, Action::TogglePreload, &mut exit);
+        }
     }
     if p.page != 0 {
         let rows = visible_rows(l) as i32;
@@ -2109,6 +2251,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         fade: 1.,
         hover_drop: false,
         repeat: None,
+        repeat_x: None,
+        probe: None,
+        presses: 0,
+        pressed_at: 0.,
         mouse: None,
         paint: None,
         auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),

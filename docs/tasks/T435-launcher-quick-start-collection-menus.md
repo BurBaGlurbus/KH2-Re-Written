@@ -42,6 +42,24 @@ Launcher design, not the original's: the quick start's wording and its two steps
 | The sounds by ear | Local | NOT RUN |
 | Hitches with preloading on vs off in play | Local | NOT RUN |
 
+## Feedback round (2026-11-07, burba)
+
+burba: "i dont need all that empty space and left and right dont work its controlled by up and down which makes no sense, and theres no sfx which i asked to be included, also before this screen it needs to ask you to locate your location of the game for the first time".
+
+| Finding | Cause | Change |
+|---|---|---|
+| No sound at all | Every stream of `sound/se7777.win32.scd` is codec 1, plain 16-bit PCM [installed-build observation: 8 streams, 48 kHz stereo]; `data::scd` decoded only MS-ADPCM (12) and Vorbis (6), and the launcher dropped the error, so it held no clips (KHC's se0000 is MS-ADPCM, so its launcher had sound) | `data::scd` decodes codec 1; the launcher logs how many menu sounds loaded and why one did not; `KH2RW_MENU_SOUND_LOG` logs each sound played and the mixer's output peak (`audio::Mixer::take_peak`) |
+| Empty space | The first-run panel was drawn whole (351 units tall) | The window is built from the panel's own header, gradient and foot (texel rows 94/202/591/796), the gradient only as tall as its content; band and window centred |
+| Left / Right did nothing on Yes / No | Lists moved on up / down only | Side-by-side choices move with left / right (arrows, A / D, d-pad, left stick); up / down leave them; the Settings Preload row changes with left / right |
+| No folder step before the preload question | A folder remembered from before the quick start skipped step 1 | `Settings::quick_start` (version 1): an older or missing one runs the whole quick start from the folder step, the remembered or found folder offered first ("Use the folder found", "Choose a folder", "Quit"); that folder is checked quietly first so step 1 already has the install's menus and sounds. burba's `launcher.json` has no `quick_start`, so the next launch starts at step 1 |
+
+| Check | Group | Verdict |
+|---|---|---|
+| se7777 sounds 1-5 decode, non-silent (peaks 12282, 17910, 10019, 8233, 8862) | Local | PASS |
+| A run with burba's kind of settings (folder remembered, preload answered, no quick start version): step 1 first, Enter → step 2 with the OK sound (output peak 14328), Right → No with the cursor sound (output peak 8596) | Local | PASS (`KH2RW_LAUNCHER_PRESS=enter,right`) |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` | Agent | PASS |
+| The sounds heard through speakers | Local | NOT RUN (output samples checked, not by ear) |
+
 ## Uncertainty
 
 - How the original's shaders scale vertex and font bytes is not traced; sprites use corner byte / 128, font texels are widened like the art's alpha [inference].

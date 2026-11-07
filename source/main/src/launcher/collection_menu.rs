@@ -30,6 +30,19 @@ const PACKAGE: &str = "Image/SettingMenu";
 const SOUND_BANK: &str = "sound/se7777.win32.scd";
 const READ_LIMIT: u32 = 80 << 20;
 
+/// The first-run panel (initialsetting pack 0, parts 20-22): its columns
+/// (logical x from the left, texel u) and the texel rows where its header,
+/// gradient and foot meet [installed-build observation: the sprite strip
+/// v 94..796, separators at v 202 and 591].
+const PANEL_COLUMNS: [([f32; 2], [i32; 2]); 3] = [
+    ([0., 18.], [30, 66]),
+    ([18., 313.], [68, 70]),
+    ([313., 388.], [76, 226]),
+];
+const PANEL_V: [i32; 4] = [94, 202, 591, 796];
+/// The panel's width in logical units.
+pub const PANEL_WIDTH: f32 = 388.;
+
 /// Sequence keys from here on outlive a screen change (`new_screen`).
 pub const KEEP: u32 = 10_000;
 
@@ -44,6 +57,12 @@ pub enum Cue {
     Open = 3,
     Back = 4,
     Refused = 5,
+}
+
+/// `KH2RW_MENU_SOUND_LOG`: each menu sound played and the output's peak.
+fn sound_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_SOUND_LOG").is_some())
 }
 
 /// Which layout file.
@@ -160,6 +179,12 @@ impl CollectionMenu {
             let font_sheet =
                 frame.add_sheet(images, loaded.font_page.rgba, loaded.font_page.size, 1.);
             self.sounds = std::mem::take(&mut loaded.sounds);
+            let cues = [Cue::Cursor, Cue::Decide, Cue::Open, Cue::Back, Cue::Refused];
+            let ready = cues
+                .iter()
+                .filter(|c| matches!(self.sounds.get(**c as usize), Some(Some(_))))
+                .count();
+            eprintln!("Menu sounds: {ready} of {} from {SOUND_BANK}", cues.len());
             if self.output.is_none() {
                 self.output = audio::Output::open()
                     .inspect_err(|e| eprintln!("Menu sounds unavailable: {e}"))
@@ -184,8 +209,20 @@ impl CollectionMenu {
     pub fn play(&self, cue: Cue) {
         let (Some(out), Some(Some((clip, volume)))) = (&self.output, self.sounds.get(cue as usize))
         else {
+            if sound_log() {
+                eprintln!("menu sound {cue:?}: not loaded");
+            }
             return;
         };
+        if sound_log() {
+            let peak = clip.samples.iter().map(|s| s.unsigned_abs()).max();
+            eprintln!(
+                "menu sound {cue:?}: bank 7777 no {}, {} samples, peak {}, volume {volume}",
+                cue as usize,
+                clip.samples.len(),
+                peak.unwrap_or(0)
+            );
+        }
         if let Ok(mut m) = out.mixer.lock() {
             m.play(clip.clone(), cue as u32, *volume, 1.);
         }
@@ -193,6 +230,16 @@ impl CollectionMenu {
 
     /// Steps every playing sequence by `dt` seconds of 60 updates each.
     pub fn advance(&mut self, dt: f32) {
+        // `KH2RW_MENU_SOUND_LOG`: what reached the sound device.
+        if sound_log()
+            && let Some(out) = &self.output
+            && let Ok(mut m) = out.mixer.lock()
+        {
+            let peak = m.take_peak();
+            if peak > 0 {
+                eprintln!("menu sound output: peak {peak}");
+            }
+        }
         self.frames += dt * 60.;
         let steps = self.frames.floor();
         self.frames -= steps;
@@ -282,19 +329,19 @@ impl CollectionMenu {
         at: [f32; 2],
         parent: Option<Block>,
         color: [f32; 4],
-    ) -> Vec<DrawText> {
+    ) -> (Vec<DrawText>, Option<Block>) {
         let Some((pack, seq, clock)) = self.clock(key, sheet, seq_id, anim) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let Some(art) = &self.art else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let mut out = Drawn::default();
         let look = NodeLook {
             color,
             ..NodeLook::default()
         };
-        l2d_play::draw_sequence(
+        let block = l2d_play::draw_sequence(
             art.file(sheet),
             pack,
             seq,
@@ -306,7 +353,46 @@ impl CollectionMenu {
             &mut out,
         );
         art.push(f, sheet, &out);
-        out.texts
+        (out.texts, block)
+    }
+
+    /// The first-run menu's window (node 10's three-column panel, group
+    /// 19) cut to fit what it holds: its dark header and its blue foot as
+    /// drawn, its gradient middle `middle` units tall; top left at `at`
+    /// under `parent`. Returns the tops of the middle and the foot.
+    pub fn quick_window(
+        &self,
+        f: &mut Ui2dFrame,
+        parent: &Block,
+        at: [f32; 2],
+        middle: f32,
+    ) -> [f32; 2] {
+        let header = (PANEL_V[1] - PANEL_V[0]) as f32 / 2.;
+        let foot = (PANEL_V[3] - PANEL_V[2]) as f32 / 2.;
+        let tops = [at[1] + header, at[1] + header + middle];
+        let Some(art) = &self.art else { return tops };
+        let rows = [
+            (at[1], header, [PANEL_V[0], PANEL_V[1]]),
+            (tops[0], middle, [PANEL_V[1], PANEL_V[2]]),
+            (tops[1], foot, [PANEL_V[2], PANEL_V[3]]),
+        ];
+        let mut out = Drawn::default();
+        let c = parent.c.map(|v| v.clamp(0., 1.));
+        for (y, h, [v0, v1]) in rows {
+            for ([x0, x1], [u0, u1]) in PANEL_COLUMNS {
+                let corners = [[x0, y], [x1, y], [x0, y + h], [x1, y + h]]
+                    .map(|[x, yy]| parent.apply([at[0] + x, yy]));
+                out.quads.push(l2d_play::DrawQuad {
+                    pack: 0,
+                    corners,
+                    uv: [u0, v0, u1, v1],
+                    colors: [c; 4],
+                    blend: 0,
+                });
+            }
+        }
+        art.push(f, Sheet::Initial, &out);
+        tops
     }
 
     /// Draws node `node_id` of layout `layout_id` in `anim` (the caller's
@@ -365,15 +451,6 @@ impl CollectionMenu {
         (out.texts, block)
     }
 
-    /// Where node `node_id` of layout `layout_id` stands (its own and its
-    /// parents' offsets with the layout's: `GetNodePos` 0x14013bbd0).
-    pub fn node_position(&self, sheet: Sheet, layout_id: u16, node_id: u16) -> Option<[f32; 2]> {
-        let file = self.art.as_ref()?.file(sheet);
-        let layout = file.layout(layout_id)?;
-        let (index, _) = file.node(layout_id, node_id)?;
-        Some(file.node_position(layout, index))
-    }
-
     /// The light cursor (sequence 101) gliding to `to` over 30 updates with
     /// `1 - (1 - t/30)^2.5` (CLightCursor 0x140163dc0 / 0x140164060).
     pub fn light_cursor(&mut self, f: &mut Ui2dFrame, key: u32, to: [f32; 2]) {
@@ -420,7 +497,7 @@ impl Art {
     }
 
     /// The quads of `drawn`, in order, onto their texture pages.
-    fn push(&self, f: &mut Ui2dFrame, sheet: Sheet, drawn: &Drawn) {
+    pub fn push(&self, f: &mut Ui2dFrame, sheet: Sheet, drawn: &Drawn) {
         for q in &drawn.quads {
             let Some(&page) = self.sheets.get(&(sheet, q.pack)) else {
                 continue;
@@ -640,7 +717,14 @@ fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
         Ok(bank) => (0..bank.sound_count().min(16))
             .map(|i| {
                 let sound = bank.sound(i).ok()??;
-                let pcm = bank.decode(*sound.audio.first()? as usize).ok()??;
+                let audio = *sound.audio.first()? as usize;
+                let pcm = match bank.decode(audio) {
+                    Ok(pcm) => pcm?,
+                    Err(e) => {
+                        eprintln!("Menu sound {i} not decoded: {e}");
+                        return None;
+                    }
+                };
                 Some((
                     audio::Clip {
                         channels: pcm.channels,
