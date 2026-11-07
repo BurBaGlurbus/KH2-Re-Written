@@ -372,3 +372,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T445](T445-xigbar-return-shot.md) | Xigbar's return shot: Sora's frame triggers reach the scripts | PARTIAL: Warp Snipe's return shot (597) comes from the script; Break (491) and 598 are open. |
 | [T446](T446-samurai-duel-stance.md) | The Samurai's Duel Stance: where it comes from, tour aids to reach it | PARTIAL: traced to his stance and reflect motions, its group turns on in the room; no run offered it. |
 | [T447](T447-groundshaker-leap.md) | Groundshaker's Leap: a made boss part plays its own motions | PARTIAL: Leap (495) comes from his script and his part's slot-151 windows; taken as lion Sora. |
+| [T448](T448-sidecar-ex400-ex420-traces.md) | Traces: Sidecar's Megalaser, B_EX400's Merge, B_EX420's deck | PARTIAL (traces): sources named; Sidecar needs its ride, B_EX400/B_EX420 their motions and frame effects in a run. |
