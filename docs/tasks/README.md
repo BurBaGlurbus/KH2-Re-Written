@@ -373,3 +373,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T446](T446-samurai-duel-stance.md) | The Samurai's Duel Stance: where it comes from, tour aids to reach it | PARTIAL: traced to his stance and reflect motions, its group turns on in the room; no run offered it. |
 | [T447](T447-groundshaker-leap.md) | Groundshaker's Leap: a made boss part plays its own motions | PARTIAL: Leap (495) comes from his script and his part's slot-151 windows; taken as lion Sora. |
 | [T448](T448-sidecar-ex400-ex420-traces.md) | Traces: Sidecar's Megalaser, B_EX400's Merge, B_EX420's deck | PARTIAL (traces): sources named; Sidecar needs its ride, B_EX400/B_EX420 their motions and frame effects in a run. |
+| [T449](T449-gpu-heat-idle.md) | GPU heat while standing still: where it goes, and 4× anti-aliasing at 200% | PASS for the cause and the 200% change; the owner's own conditions are NOT RUN. |
