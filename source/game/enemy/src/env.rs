@@ -379,6 +379,11 @@ pub trait Env {
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         None
     }
+    /// Sora's motion id (+0x180; a captured motion's is the captor's slot)
+    /// and whether it has played out, when the host plays him.
+    fn player_motion(&self) -> Option<(u32, bool)> {
+        None
+    }
     /// Sora's sheet MP and maximum MP (+0x180 / +0x184).
     fn player_mp(&self) -> Option<(i32, i32)> {
         None

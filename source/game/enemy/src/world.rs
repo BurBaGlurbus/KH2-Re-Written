@@ -947,6 +947,14 @@ impl World {
                 o.sys.position = p;
             }
         }
+        // Sora carried by an object (a grab, FUN_1403d9fe0 on him): the host
+        // puts him there, as it does a script's `obj_reset_pos` on him.
+        if let Some(a) = self.player_proxy.as_ref().and_then(|p| p.sys.attached)
+            && a.to != PLAYER_OBJECT
+            && let Some(p) = place(a.to, a.bone, self, me.as_deref())
+        {
+            self.place_player(PLAYER_OBJECT, p);
+        }
         if let Some(object) = me
             && let Some(a) = object.sys.attached
             && let Some(p) = place(a.to, a.bone, self, None)
@@ -1425,6 +1433,18 @@ impl Ctx<'_> {
                         proxy.sys.event_parameter = u32::from(v);
                     }
                     None => flags.word &= !0x20_0000,
+                }
+            }
+            // His motion id and end (`sysobj_motion_id`, `_is_end` on him).
+            if !self.world.player_scripted
+                && let Some((slot, ended)) = self.env.player_motion()
+            {
+                proxy.sys.motion.slot = slot as usize;
+                let flags = &mut proxy.sys.motion.flags;
+                if ended {
+                    flags.word |= crate::motion::flag::ENDED;
+                } else {
+                    flags.word &= !crate::motion::flag::ENDED;
                 }
             }
             return Ok(proxy);

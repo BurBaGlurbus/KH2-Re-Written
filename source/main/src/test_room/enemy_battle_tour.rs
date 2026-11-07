@@ -29,9 +29,17 @@ pub fn mashes() -> bool {
     roster() || std::env::var_os("KH2RW_TOUR_RC_MASH").is_some()
 }
 const ROSTER_SLOT: u64 = 720;
+/// `KH2RW_TOUR_SLOT=<ticks>`: a longer roster slot (the act sweep needs
+/// one).
+fn roster_slot() -> u64 {
+    std::env::var("KH2RW_TOUR_SLOT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(ROSTER_SLOT)
+}
 const ROSTER_ENABLE: u64 = 10;
 const ROSTER_ATTACK: u64 = 390;
-const ROSTER_SUMMARY: u64 = ROSTER_SLOT - 10;
+
 /// The tour ends itself when the roster is done.
 pub fn end() -> u64 {
     if roster() {
@@ -272,6 +280,59 @@ pub fn cast(tick: u64) -> Option<u8> {
 /// [Tour setup] `KH2RW_TOUR_LOW=<tick>`: Sora stops falling, and at that tick
 /// each boss drops to 1 HP, so the run reaches its death and the mission's
 /// clear (a finisher must still land the last blow).
+/// `KH2RW_TOUR_ACT_SWEEP=<ticks>`: every so many ticks each script actor
+/// starts the next act of its own table (all but death, leaving, freeze and
+/// event acts), so a run reaches the states its reaction commands come in;
+/// each start is logged [tour setup].
+fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: u64) {
+    let Some(every) = std::env::var("KH2RW_TOUR_ACT_SWEEP")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+    else {
+        return;
+    };
+    // The swept enemies stay up so every act gets its turn.
+    for b in gallery.actors.iter_mut().filter_map(|a| a.battle.as_mut()) {
+        if b.brain.hp() <= 3
+            && let enemy_battle::Brain::Script(s) = &mut b.brain
+            && !s.boss()
+        {
+            s.set_hp(40);
+        }
+    }
+    if !since.is_multiple_of(every) {
+        return;
+    }
+    let step = (since / every) as usize;
+    let tick = game.tick;
+    for a in gallery.actors.iter_mut() {
+        let Some(b) = a.battle.as_mut() else { continue };
+        let enemy_battle::Brain::Script(s) = &mut b.brain else {
+            continue;
+        };
+        let names: Vec<Vec<u8>> = s
+            .act_names()
+            .into_iter()
+            .filter(|n| {
+                !n.is_empty()
+                    && !["dead", "leave", "freeze", "event"]
+                        .iter()
+                        .any(|skip| n.as_slice() == skip.as_bytes())
+            })
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let name = &names[step % names.len()];
+        s.start_act(name);
+        game.event(
+            serde_json::json!({"event":"tour_act_sweep","tick":tick,"actor":a.id,
+            "act":String::from_utf8_lossy(name)}),
+        );
+    }
+}
+
 fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     let Some(at) = std::env::var("KH2RW_TOUR_LOW")
         .ok()
@@ -377,7 +438,7 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
     if checks
         .slot
         .as_ref()
-        .is_none_or(|s| s.summarized && tick >= s.start + ROSTER_SLOT)
+        .is_none_or(|s| s.summarized && tick >= s.start + roster_slot())
     {
         gallery.clear();
         let Some(entry) = queue.pop_front() else {
@@ -405,8 +466,11 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
         return;
     };
     let elapsed = tick - slot.start;
+    // A summoned enemy's captures go into Sora's kit first (they are in it
+    // before an area's enemies appear in play) [tour setup].
     if !slot.enabling
         && elapsed >= ROSTER_ENABLE
+        && !game.drive.as_ref().is_some_and(|d| d.kit_pending())
         && let Some(id) = gallery.actors.first().map(|a| a.id)
     {
         slot.enabling = true;
@@ -440,7 +504,13 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             }
         }
     }
-    if !slot.summarized && elapsed >= ROSTER_SUMMARY {
+    if elapsed >= ROSTER_ATTACK {
+        act_sweep(game, gallery, elapsed - ROSTER_ATTACK);
+    }
+    let Some(slot) = checks.slot.as_mut() else {
+        return;
+    };
+    if !slot.summarized && elapsed + 10 >= roster_slot() {
         slot.summarized = true;
         let e = &gallery.catalog.entries[slot.entry];
         let actor = gallery.actors.first();
@@ -502,11 +572,30 @@ pub fn tick(
     if !game.enemy_battle_tour {
         return;
     }
+    // `KH2RW_TOUR_BODY=<model>`: Sora wears that body (Roxas, lion Sora)
+    // from tick 5, as the place's story would have him [tour setup].
+    if game.tick == 5
+        && let Ok(model) = std::env::var("KH2RW_TOUR_BODY")
+        && let Some(id) = game.drive.as_ref().and_then(|d| {
+            d.src
+                .outfits
+                .iter()
+                .find(|o| o.model == model)
+                .map(|o| o.object_id)
+        })
+    {
+        drive_room::set_outfit(&mut game, Some(id));
+        game.event(serde_json::json!({"event":"tour_body","model":model,"object":id}));
+    }
     if roster() {
         roster_tick(&mut game, &mut gallery, &mut checks);
         return;
     }
     if area_enemies::enabled() {
+        let since = game.tick.saturating_sub(300);
+        if game.tick >= 300 {
+            act_sweep(&mut game, &mut gallery, since);
+        }
         area_low(&mut game, &mut gallery);
         area_track(&mut game, &gallery, &mut checks);
         area_checkpoints(&mut game, &gallery);

@@ -522,8 +522,26 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
     }
     // Motions from other files, after everything read from the set.
     let external_at = ids.len();
-    let external_ids: Vec<u16> = external.iter().map(|e| e.0).collect();
     let mut external_weapons = Vec::new();
+    // A motion made for another skeleton (a capture of another rig, a chest's
+    // on a worn body) is left out rather than refusing the kit.
+    let bones = actor.skinning.bones.len();
+    let fits = |m: &motion::SelectedMotion| {
+        m.motion.raw.is_none()
+            && (m.motion.bone_count == bones
+                || shared_bones < bones && m.motion.bone_count <= bones)
+    };
+    let external: Vec<KitMotion> = external
+        .into_iter()
+        .filter(|(id, body, _)| {
+            let ok = fits(body);
+            if !ok {
+                eprintln!("kit motion {id:#x}: made for another skeleton; left out");
+            }
+            ok
+        })
+        .collect();
+    let external_ids: Vec<u16> = external.iter().map(|e| e.0).collect();
     for (id, body, weapon) in external {
         ids.push(id);
         external_weapons.push((body.slot, weapon));

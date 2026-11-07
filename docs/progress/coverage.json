@@ -1829,6 +1829,30 @@
           ]
         },
         {
+          "id": "NATIVE-T440-01",
+          "label": "A captured motion chosen by the victim's rig, for Drive forms and worn bodies - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T440-reaction-commands-rigs-forms-sweep.md"
+          ]
+        },
+        {
+          "id": "NATIVE-T440-02",
+          "label": "Sora's motion id after a capture, and Sora carried by a grab - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T440-reaction-commands-rigs-forms-sweep.md"
+          ]
+        },
+        {
+          "id": "NATIVE-T440-03",
+          "label": "An object's own command menu art - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T440-reaction-commands-rigs-forms-sweep.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",

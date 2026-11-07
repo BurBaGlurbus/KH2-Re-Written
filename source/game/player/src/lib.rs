@@ -2421,6 +2421,15 @@ impl Player {
         step
     }
 
+    /// The motion has played to its last frame (a one-shot motion holds
+    /// there; the looping ones never do).
+    pub fn motion_played_out(&self, clips: &Clips) -> bool {
+        !matches!(
+            self.action,
+            Action::Idle | Action::Walk | Action::Run | Action::Jump | Action::Fall
+        ) && self.frame >= self.clip(clips).end
+    }
+
     /// The current motion id (obj+0x180) as far as the controller knows it.
     pub fn motion_id(&self, clips: &Clips) -> u16 {
         match self.action {

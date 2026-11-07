@@ -754,6 +754,7 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             player_zone: game.sora_zone,
             // The limit scene plays its own stand-in of Sora.
             player_ranges: None,
+            player_motion: None,
         };
         let enemy = super::party_limit::room_enemy(game);
         a.brain.set_enemy(enemy);

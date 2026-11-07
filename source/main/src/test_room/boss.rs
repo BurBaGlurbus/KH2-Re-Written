@@ -8,10 +8,18 @@ use super::*;
 /// The first slot of a motion set that can hold a captured motion.
 const CAPTURE_SLOT: usize = 240;
 /// The name a captured motion's first entry has when it is for Sora's skeleton.
-/// [I] Others are for the player of another story point: 0140 in B_EX100's set
-/// (Roxas), 0200 in B_LK120's (lion Sora), 0080 in one slot of B_CA010's; their
-/// skeletons are not the kit's, so they are left out.
-const CAPTURE_NAME: &[u8; 4] = b"0010";
+/// A capture plays the slot whose first entry names the victim's rig:
+/// `"%03d0"` of his class, objentry +7 (FUN_1403c64a0 with FUN_1403b5c10):
+/// 1 base Sora and his forms, 14 Roxas (0140, B_EX100's set), 20 lion Sora
+/// (0200, B_LK120's).
+const CAPTURE_NAME: [u8; 4] = *b"0010";
+
+/// The rig name of a victim of class `class` (FUN_1403c64a0's `"%03d0"`).
+pub fn capture_rig(class: u8) -> [u8; 4] {
+    let s = format!("{:03}0", class.min(99));
+    let b = s.as_bytes();
+    [b[0], b[1], b[2], b[3]]
+}
 /// The slots after [`CAPTURE_SLOT`] each object keeps ids for: the
 /// installed sets' capture slots of Sora's rig run 252..=276.
 const CAPTURE_SPAN: usize = 64;
@@ -24,9 +32,11 @@ const CAPTURE_OBJECTS: usize = 0x800 / CAPTURE_SPAN;
 /// load fills it for his kit; an area reached later adds its own
 /// ([`area_captures`]), so an object keeps its ids.
 static CAPTURES: std::sync::Mutex<Vec<(u32, Vec<usize>)>> = std::sync::Mutex::new(Vec::new());
-/// Every registered object's captured motions (the base kit's share of its
-/// external motions), and the objects whose sets were read already.
-static CAPTURE_MOTIONS: std::sync::Mutex<Vec<KitMotion>> = std::sync::Mutex::new(Vec::new());
+/// Every registered object's captured motions by the rig they are for
+/// (base Sora's are his kit's external motions), and the objects whose sets
+/// were read already.
+static CAPTURE_MOTIONS: std::sync::Mutex<Vec<([u8; 4], KitMotion)>> =
+    std::sync::Mutex::new(Vec::new());
 static CAPTURES_READ: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 fn captures() -> std::sync::MutexGuard<'static, Vec<(u32, Vec<usize>)>> {
@@ -77,6 +87,12 @@ pub fn capture_clip(object: u32, slot: i32) -> Option<u16> {
     Some(clip_id(index, slot))
 }
 
+/// The captor's slot a capture clip id stands for: FUN_1403c6cc0 writes
+/// that slot to the victim's +0x180, so his motion id reads as it.
+pub fn capture_slot(clip: u16) -> Option<usize> {
+    is_capture_clip(clip).then(|| CAPTURE_SLOT + usize::from(clip - 0x7000) % CAPTURE_SPAN)
+}
+
 /// Whether a kit motion id is one of these captures (the base kit's
 /// external motions hold the limits' and summons' too).
 pub fn is_capture_clip(id: u16) -> bool {
@@ -106,10 +122,14 @@ pub fn capture_motions(
     }
     let first = read.is_empty();
     wanted.retain(|o| !read.contains(o));
-    let all = |out: Vec<KitMotion>| {
+    let all = |out: Vec<([u8; 4], KitMotion)>| {
         let mut motions = CAPTURE_MOTIONS.lock().unwrap_or_else(|e| e.into_inner());
         motions.extend(out);
-        motions.clone()
+        motions
+            .iter()
+            .filter(|(rig, _)| *rig == CAPTURE_NAME)
+            .map(|(_, m)| m.clone())
+            .collect::<Vec<_>>()
     };
     if wanted.is_empty() && !first {
         return all(out);
@@ -170,24 +190,21 @@ pub fn capture_motions(
         let is_chest = chests.iter().any(|&(_, id)| id == object);
         for slot in CAPTURE_SLOT..table.entries.len().min(CAPTURE_SLOT + CAPTURE_SPAN) {
             let clip = clip_id(captures.len(), slot);
-            let Some(anb) = Some(&table.entries[slot])
+            let Some((anb, rig)) = Some(&table.entries[slot])
                 .filter(|e| e.offset > 0 && e.size > 0)
                 .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
-                .filter(|anb| {
-                    data::bar::read_bar(anb).is_ok_and(|b| {
-                        b.entries
-                            .first()
-                            .is_some_and(|e| e.name_bytes == *CAPTURE_NAME)
-                    })
+                .and_then(|anb| {
+                    let first = data::bar::read_bar(anb).ok()?.entries.first()?.name_bytes;
+                    first.iter().all(u8::is_ascii_digit).then_some((anb, first))
                 })
             else {
                 continue;
             };
             if let Some((body, weapon)) = summon::capture_parts(anb, clip) {
-                if is_chest {
+                if is_chest && rig == CAPTURE_NAME {
                     chest_clips.push((clip, anb.to_vec()));
                 }
-                out.push((clip, body, weapon));
+                out.push((rig, (clip, body, weapon)));
                 slots.push(slot);
             }
         }
@@ -270,8 +287,21 @@ pub fn area_captures(
         d.base_kit_changed();
     }
     let tick = game.tick;
+    let motions = captures().len();
     game.event(serde_json::json!({"event":"capture_kit","tick":tick,
-        "world":here.0,"area":here.1,"objects":added}));
+        "world":here.0,"area":here.1,"objects":added,"registered":motions}));
+}
+
+/// The registered captures for a body of another rig (a worn Roxas or lion
+/// Sora, [`capture_rig`]), under the same clip ids as base Sora's.
+pub fn rig_captures(rig: [u8; 4]) -> Vec<KitMotion> {
+    CAPTURE_MOTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(r, _)| *r == rig)
+        .map(|(_, m)| m.clone())
+        .collect()
 }
 
 /// The chests' capture motions for a kit worn later (an outfit or a place's
@@ -315,11 +345,13 @@ pub fn play_on_sora(
     pushed: &[(usize, f32)],
 ) {
     for &(slot, blend) in captures {
-        let started = capture_clip(object, slot)
-            .is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
+        let clip = capture_clip(object, slot);
+        let started =
+            clip.is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
         let tick = game.tick;
         game.event(serde_json::json!({"event":"boss_capture","tick":tick,
-            "object":object,"slot":slot,"blend":blend,"played":started}));
+            "object":object,"slot":slot,"blend":blend,"played":started,"clip":clip,
+            "in_kit":clip.is_some_and(|c| game.clips.scripted_clip(c).is_some())}));
     }
     for &(motion, blend) in pushed {
         if let Ok(m) = u16::try_from(motion) {
@@ -353,6 +385,13 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let captures = std::mem::take(&mut a.sora_captures);
         let pushed = std::mem::take(&mut a.sora_pushed);
         let presentations = std::mem::take(&mut a.presentations);
+        match a.command_image.take() {
+            Some(true) => game.menu_object_skin = Some(object),
+            Some(false) if game.menu_object_skin == Some(object) => {
+                game.menu_object_skin = None;
+            }
+            _ => {}
+        }
         let hp = std::mem::take(&mut a.sora_hp);
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);

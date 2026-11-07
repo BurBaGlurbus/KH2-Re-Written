@@ -1509,6 +1509,11 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 game.sora.player.script_ranges(&game.clips),
                 game.sora.player.reaction_state(&game.clips),
             ));
+            let motion = game.sora.player.motion_id(&game.clips);
+            a.facts.player_motion = Some((
+                super::boss::capture_slot(motion).map_or(u32::from(motion), |s| s as u32),
+                game.sora.player.motion_played_out(&game.clips),
+            ));
             a.set_zone_tag(
                 game.actor_zones
                     .iter()

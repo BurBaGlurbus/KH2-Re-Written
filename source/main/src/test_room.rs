@@ -1703,6 +1703,9 @@ pub struct Game {
     /// Camera mode 3 (`camera_watch`) and the global screen fade dk::Fade
     /// scripts drive (boss.rs).
     pub camera_watch: Option<boss::Watch>,
+    /// The object whose own `comd` art the command menu wears
+    /// (`obj_hook_command_image`, FUN_1403daf00).
+    pub menu_object_skin: Option<u32>,
     pub screen_fade: Fade,
     /// A running mission overlay's camera (scene transform, field of view)
     /// and its `SeqBlur` weight with the event frame it belongs to.
@@ -1817,6 +1820,9 @@ pub struct Hud {
     /// The limit whose `comd` sheet the command menu wears while its
     /// special deck is up (FUN_14015de90).
     pub menu_skin: Option<(Arc<party_limit::LimitSource>, usize)>,
+    /// An object's own `comd` sheet the menu wears (`obj_hook_command_image`):
+    /// the object and the sheet read from its `obj/<model>.a.us`.
+    pub object_skin: Option<(u32, Arc<Sheet>)>,
 }
 
 /// The original's default follow camera, ticked with the simulation in the
@@ -7143,6 +7149,7 @@ pub fn setup(
             limit_hud: None,
             mission_gauges: None,
             menu_skin: None,
+            object_skin: None,
             gauge: Gauge::new(
                 &sheets.iter().map(|s| &s.sequence).collect::<Vec<_>>(),
                 &stats,
@@ -11168,12 +11175,36 @@ pub fn hud_tick(
         friends,
         friend_faces,
         menu_skin,
+        object_skin,
         ..
     } = &mut *hud;
-    let reskin = menu_skin.as_ref().map(|s| s.1) != skin.as_ref().map(|s| s.1);
+    let mut reskin = menu_skin.as_ref().map(|s| s.1) != skin.as_ref().map(|s| s.1);
     *menu_skin = skin;
+    // An object's `comd` art, read once when its script hooks the menu.
+    if object_skin.as_ref().map(|s| s.0) != game.menu_object_skin {
+        *object_skin = game.menu_object_skin.and_then(|object| {
+            let entry = gallery
+                .catalog
+                .entries
+                .iter()
+                .find(|e| e.object_id == object)?;
+            let library = data::path_lookup::Library::open(&gallery.source).ok()?;
+            let found = library.find(&format!("obj/{}.a.us", entry.model_name))?;
+            let sheet = visual::hud::load(
+                &gallery.source,
+                found.index,
+                found.ordinal,
+                found.name_hash,
+                b"comd",
+            )
+            .inspect_err(|e| eprintln!("comd art of object {object}: {e}"))
+            .ok()?;
+            Some((object, Arc::new(sheet)))
+        });
+        reskin = true;
+    }
     if let Some(m) = menu {
-        let seq = menu_sheet(&m.sheet, menu_skin);
+        let seq = menu_sheet(&m.sheet, menu_skin, object_skin);
         if reskin {
             m.menu.reload(&seq.sequence);
         }
@@ -11471,9 +11502,11 @@ fn mission_gauges(game: &Game, hud: &mut Hud) {
 pub fn menu_sheet<'a>(
     own: &'a Sheet,
     skin: &'a Option<(Arc<party_limit::LimitSource>, usize)>,
+    object: &'a Option<(u32, Arc<Sheet>)>,
 ) -> &'a Sheet {
     skin.as_ref()
         .and_then(|(src, l)| src.limits[*l].menu_sheet.as_ref())
+        .or_else(|| object.as_ref().map(|(_, s)| &**s))
         .unwrap_or(own)
 }
 
@@ -11510,6 +11543,7 @@ pub fn hud_present(
         panels,
         limit_hud,
         menu_skin,
+        object_skin,
         treasure,
         mission_gauges,
         ..
@@ -11542,7 +11576,7 @@ pub fn hud_present(
     if let Some(m) = menu {
         let first = textures.len();
         menu_font = Some((first + 1, m.font.widths.clone()));
-        let sheet = menu_sheet(&m.sheet, menu_skin);
+        let sheet = menu_sheet(&m.sheet, menu_skin, object_skin);
         textures.push(Texture {
             rgba: &sheet.texture_rgba,
             size: sheet.texture_size.map(|v| v as usize),
@@ -17058,6 +17092,7 @@ fn prepare_with(
         offers_seen: 0,
         battle_won: false,
         camera_watch: None,
+        menu_object_skin: None,
         overlay_camera: None,
         chest_camera: None,
         overlay_blur: None,

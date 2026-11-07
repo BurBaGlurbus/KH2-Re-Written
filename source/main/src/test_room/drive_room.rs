@@ -616,17 +616,36 @@ impl FormSources {
                 } else {
                     vec![player::WALL_RECOIL_AIR]
                 },
-                // A worn body opens chests like the base one. [U] A Drive
-                // form's capture variant was not traced.
+                // A worn body opens chests like the base one. A capture
+                // plays the captor's slot whose first entry names the
+                // victim's rig, `"%03d0"` of his class (FUN_1403c64a0 with
+                // FUN_1403b5c10: objentry +7); every Drive form's object is
+                // class 1 like base Sora ("0010"), so a form takes his
+                // captures under the same ids.
                 external: if worn {
-                    boss::chest_clips()
-                } else if form == 0 {
-                    self.base_external
+                    // A body of another rig takes the captures made for it.
+                    let rig = boss::capture_rig(object.weapon_joint);
+                    let mut external = boss::chest_clips();
+                    if rig != boss::capture_rig(1) {
+                        external.extend(boss::rig_captures(rig));
+                    }
+                    external
+                } else {
+                    let external = self
+                        .base_external
                         .read()
                         .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                } else {
-                    Vec::new()
+                        .clone();
+                    if form == 0 {
+                        external
+                    } else if object.weapon_joint == 1 {
+                        external
+                            .into_iter()
+                            .filter(|m| boss::is_capture_clip(m.0))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
                 },
             },
         )
@@ -1143,19 +1162,22 @@ impl DriveRt {
         self.start_load(self.shown);
     }
 
-    /// Base Sora's external motions changed (an area's captures,
-    /// `boss::area_captures`): only his kit is rebuilt, as a Keyblade change
-    /// rebuilds it. On screen it swaps in when ready; in a form, the revert
-    /// builds it.
+    /// The captures in base Sora's external motions changed (an area's,
+    /// `boss::area_captures`): every kit built with the old ones is dropped
+    /// (the forms hold them too), and the one on screen is rebuilt in the
+    /// background and swapped in when ready, as a Keyblade change does (a
+    /// worn body holds its own rig's).
     pub fn base_kit_changed(&mut self) {
-        self.ready.remove(&0);
-        self.stash.remove(&0);
-        if self.loading.as_ref().is_some_and(|l| l.0 == 0) {
-            self.loading = None;
-        }
-        if self.shown == 0 && self.outfit.is_none() {
-            self.reweapon = Some(0);
-        }
+        self.ready.clear();
+        self.stash.clear();
+        self.loading = None;
+        self.reweapon = Some(self.shown);
+    }
+
+    /// A rebuilt kit for the one on screen is still on its way (a Keyblade
+    /// change, an outfit, new captures).
+    pub fn kit_pending(&self) -> bool {
+        self.reweapon.is_some()
     }
 
     /// Whether form `form`'s kit can be swapped in now.

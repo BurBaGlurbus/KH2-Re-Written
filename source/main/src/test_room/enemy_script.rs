@@ -168,6 +168,9 @@ pub struct HostFacts {
     pub player_zone: Option<u32>,
     /// Sora's script window bits and range-26 state on this tick's frame.
     pub player_ranges: Option<(u8, Option<u16>)>,
+    /// Sora's motion id (a capture's is the captor's slot) and whether it
+    /// has played out.
+    pub player_motion: Option<(u32, bool)>,
 }
 
 /// The id of the room's enemy as a stand-in in a script's world.
@@ -197,6 +200,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         self.facts.player_ranges
+    }
+    fn player_motion(&self) -> Option<(u32, bool)> {
+        self.facts.player_motion
     }
     fn player_mp(&self) -> Option<(i32, i32)> {
         self.facts.player_mp
@@ -664,6 +670,9 @@ pub struct ScriptBrain {
     /// Presentation requests for the host: the trap's name, the object it
     /// names and its argument words.
     pub presentations: Vec<(&'static str, Option<u32>, [u32; 8])>,
+    /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
+    /// on this object since the host last looked.
+    pub command_image: Option<bool>,
     /// See [`ScriptReports::occ`].
     pub occ: Vec<(Option<i32>, bool)>,
     /// Its own collider id once its meshes joined the map (the host sets
@@ -961,6 +970,7 @@ impl ScriptBrain {
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
             presentations: Vec::new(),
+            command_image: None,
             occ: Vec::new(),
             collider: None,
         }
@@ -1561,6 +1571,14 @@ impl ScriptBrain {
                 // records 3..6 with the object as their target (priority
                 // 100, over an empty record or one below 101 [I: the room
                 // keeps no record priorities]); the decks show them.
+                // 1:359 FUN_14042c3c0 → FUN_1403daf00: the command menu wears
+                // the object's own `comd` image and sequence (BAR types
+                // 0x18 / 0x19 of its archive, FUN_14015dde0); 1:360
+                // FUN_14042c3e0 → FUN_14015db30 puts the menu's own back.
+                Event::Service {
+                    name: name @ ("obj_hook_command_image" | "obj_reset_command_image"),
+                    ..
+                } => self.command_image = Some(name == "obj_hook_command_image"),
                 Event::Service {
                     name: "command_override_top",
                     words,
@@ -2352,6 +2370,17 @@ impl ScriptBrain {
         self.object
             .apply_actions(Some((&mut self.world, &env)), actions);
         self.record_faults();
+    }
+
+    /// The names in the object's act table, in table order (the tours'
+    /// act sweep).
+    pub fn act_names(&self) -> Vec<Vec<u8>> {
+        self.object
+            .acts
+            .table
+            .iter()
+            .map(|e| e.name.clone())
+            .collect()
     }
 
     /// Development aid: set pool 0's HP (the tours use it to reach the end
