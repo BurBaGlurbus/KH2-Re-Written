@@ -11223,6 +11223,11 @@ pub fn hud_tick(
             Some((object, Arc::new(sheet)))
         });
         reskin = true;
+        let tick = game.tick;
+        let worn = object_skin.as_ref().map(|s| s.0);
+        let wanted = game.menu_object_skin;
+        game.event(serde_json::json!({"event":"menu_object_skin","tick":tick,
+            "object":wanted,"worn":worn}));
     }
     if let Some(m) = menu {
         let seq = menu_sheet(&m.sheet, menu_skin, object_skin);
