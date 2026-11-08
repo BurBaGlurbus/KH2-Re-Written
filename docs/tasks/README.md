@@ -384,3 +384,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T461](T461-lion-dash.md) | Pride Lands: lion Sora's dash and dash jump | PARTIAL: the dash and dash jump follow the executable; the skid dust, the limit rule and a check against the game are open. |
 | [T462](T462-merman-swim.md) | Atlantica: merman Sora swims; the musicals | PARTIAL: free swimming, and a song plays to its clear screen in the event player; the swim dash, the dolphin, the bone-placed prompts, gauges and song select are open. |
 | [T463](T463-light-cycle.md) | Space Paranoids: riding the Light Cycle | PARTIAL: the ride, steering, quarter turn and crash; the prompt HUD, its offers, the cycle body and the clear are open. |
+| [T453](T453-world-screens.md) | World screens: Land of Dragons, Space Paranoids, Ansem's Study, Port Royal | PARTIAL: four screens open, list, confirm and answer; soldier model, tr extras and the helm's marks open. |

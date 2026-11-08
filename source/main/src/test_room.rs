@@ -69,13 +69,13 @@ pub mod actor_push;
 pub mod boss;
 pub mod character_kit;
 pub mod chest;
+pub mod crowd;
 pub mod cleanup;
 pub mod command_layout;
-pub mod crowd;
 pub mod debug_menu;
+pub mod piece;
 pub mod field_tutorial;
 pub mod nav_map;
-pub mod piece;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -131,6 +131,7 @@ pub mod second_deck;
 pub mod sephiroth;
 pub mod settings_room;
 pub mod shop_room;
+pub mod world_menu_room;
 pub mod shortcut_menu;
 pub mod skateboard_room;
 pub mod soak_tour;
@@ -989,7 +990,11 @@ pub fn step_room_bank(
 
 /// The room's ambient bed (a looped sound) from the same row.
 /// The room's 12soundinfo 3D rate (−1 without a row).
-pub fn room_rate(info: &Option<(u8, visual::footsteps::WorldInfo)>, world: u8, area: u8) -> i16 {
+pub fn room_rate(
+    info: &Option<(u8, visual::footsteps::WorldInfo)>,
+    world: u8,
+    area: u8,
+) -> i16 {
     info.as_ref()
         .filter(|(w, _)| *w == world)
         .map_or(-1, |(_, i)| i.rate(area))
@@ -1712,6 +1717,12 @@ pub struct Game {
     pub gate_wanted: Option<usize>,
     /// A shop's signal was raised (FUN_1401518e0).
     pub shop_wanted: Option<i16>,
+    /// A world screen's open signal (FUN_1402e4570), and the answer it
+    /// raised on close (FUN_1402f5e50).
+    pub world_menu_wanted: Option<i32>,
+    pub answer_signal: Option<i32>,
+    /// A Coliseum cup's Yes (FUN_14030a3b0): battle program, entrance.
+    pub answer_jump: Option<(u16, u8)>,
     /// The other world a door is fading out to.
     pub door_out: Option<(u8, u8, u8)>,
     /// Files the save point's menu wrote this run, and the world and area
@@ -9688,17 +9699,35 @@ pub fn simulate(
         {
             game_save::jump_to_field(&mut game, c, Some(&*a), place);
         }
-        // A gate's reaction was taken (reaction_command.rs).
-        if let (Some(a), Some(k)) = (area.as_deref_mut(), game.gate_wanted.take())
+        // A gate's reaction was taken (reaction_command.rs), a world
+        // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
+        // cup's Yes jumps to its battle program (FUN_14030a3b0).
+        let program = game.answer_jump.take();
+        let raised = program
+            .map(|_| (-1, 0, true))
+            .or_else(|| game.answer_signal.take().map(|s| (s, 0, true)))
+            .or_else(|| {
+                let k = game.gate_wanted.take()?;
+                let gate = area.as_deref()?.current.gates.get(k).copied()?;
+                Some((gate.signal, gate.command, false))
+            });
+        if let (Some(a), Some((signal, command, answer))) = (area.as_deref_mut(), raised)
             && a.transition.is_none()
             && !game.versus
-            && let Some(gate) = a.current.gates.get(k).copied()
         {
-            let jump = a
-                .source
-                .signal_jump(&a.current.state.setup.events, gate.signal);
+            // FUN_1402e4570: the signal opens its world screen instead.
+            let menu = !answer && visual::world_menu::for_signal(signal).is_some();
+            let jump = if let Some((p, entrance)) = program {
+                a.source.program_jump(a.current.world, p, entrance)
+            } else if menu {
+                game.world_menu_wanted = Some(signal);
+                None
+            } else {
+                a.source.signal_jump(&a.current.state.setup.events, signal)
+            };
             game.event(serde_json::json!({"event":"gate_taken","tick":tick,
-                "command":gate.command,"signal":gate.signal,"jump":format!("{jump:?}")}));
+                "command":command,"signal":signal,"answer":answer,"menu":menu,
+                "jump":format!("{jump:?}")}));
             match jump {
                 // FUN_1403a46e0 → FUN_140152990(target, 1): mode 1 fades to
                 // black over n = 15 (FUN_140156520 → FUN_140156ce0).
@@ -10844,7 +10873,16 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                     i += 1;
                 }
                 Op::Stop => i = usize::MAX,
-                Op::Signal(_) | Op::Other(..) => i += 1,
+                // FUN_140400cd0's op 3 → FUN_1403aabe0: a world screen's
+                // signal opens it (the Land of Dragons soldier, Port Royal's
+                // helmsman).
+                Op::Signal(n) => {
+                    if visual::world_menu::for_signal(n as i32).is_some() {
+                        game.world_menu_wanted = Some(n as i32);
+                    }
+                    i += 1;
+                }
+                Op::Other(..) => i += 1,
             }
             if talk.active.is_some() {
                 talk.active = Some(i);
@@ -11242,10 +11280,8 @@ pub fn play_sounds(
             }
         };
         let out = resolved.as_ref().map(|r| r.placed(placed));
-        game.event(
-            serde_json::json!({"event":"sound","tick":tick,"id":id,"cause":cause,
-            "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}),
-        );
+        game.event(serde_json::json!({"event":"sound","tick":tick,"id":id,"cause":cause,
+            "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}));
         if let (Some(output), Some(r), Some((gain, pan))) = (output.as_ref(), resolved, out)
             && gain > 0.
             && let Ok(mut mixer) = output.mixer.lock()
@@ -14046,6 +14082,7 @@ pub struct CampRes {
     pub open: Option<Camp>,
     /// The shop's screen, its files and each member's face.
     pub shop: Option<visual::pause_menu::shop::Shop>,
+    pub world_menu: Option<world_menu_room::WorldMenuUp>,
     pub shop_art: Option<shop_room::ShopArt>,
     pub shop_faces: Vec<Option<usize>>,
     /// Progress flags a synthesis collection set, for the area's progress.
@@ -14169,6 +14206,7 @@ impl CampRes {
     pub fn menu_up(&self) -> bool {
         self.open.is_some()
             || self.shop.is_some()
+            || self.world_menu.is_some()
             || self.journal.is_some()
             || self.curtain.is_some()
             || self.files.as_ref().is_some_and(|f| f.ui.is_some())
@@ -14543,6 +14581,9 @@ pub fn camp_tick(
         game.start_pressed = true;
     }
     if shop_room::tick(c, &mut game, &mut audio, &mut frame, &mut images) {
+        return;
+    }
+    if world_menu_room::tick(c, &mut game, &mut audio) {
         return;
     }
     if save_menu_tick(
@@ -16031,6 +16072,7 @@ pub fn camp_present(
         }
     }
     shop_room::present(c, &mut frame, &font);
+    world_menu_room::present(c, &mut frame, &font);
     if let Some(menu) = c.open.as_mut() {
         let art = c.art[c.glyph].or(c.art[0]).expect("camp art");
         for (sheet, mut quads) in menu.draw(&c.source.menu.layout, &font) {
@@ -17430,6 +17472,9 @@ fn prepare_with(
         save_menu_wanted: false,
         gate_wanted: None,
         shop_wanted: None,
+        world_menu_wanted: None,
+        answer_signal: None,
+        answer_jump: None,
         door_out: None,
         files_saved: 0,
         save_place: None,
@@ -17850,6 +17895,7 @@ fn prepare_with(
                 source: c,
                 open: None,
                 shop: None,
+                world_menu: None,
                 shop_art: None,
                 shop_faces: Vec::new(),
                 shop_flags: Vec::new(),
@@ -18001,7 +18047,12 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 FixedUpdate,
                 (
                     read_pad.in_set(RoomSet::ReadPad),
-                    (shop_room::open, camp_tick, shop_room::shop_points)
+                    (
+                        shop_room::open,
+                        world_menu_room::open,
+                        camp_tick,
+                        shop_room::shop_points,
+                    )
                         .chain()
                         .in_set(RoomSet::CampTick),
                     game_over::tick,
@@ -18011,7 +18062,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         // The command manager's reaction search and Triangle
                         // (FUN_1403b2340) run before Sora's update.
                         reaction_command::tick.in_set(RoomSet::ReactionCommand),
-                        // A minigame and a board have the last word on where Sora is.
+                        // A minigame has the last word on where Sora is.
                         (
                             simulate.in_set(RoomSet::Simulate),
                             minigame_room::tick,

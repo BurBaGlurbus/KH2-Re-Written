@@ -1,0 +1,236 @@
+//! The world screens' host side (FUN_1402e4570 → FUN_1402e4b20 → the camp's
+//! pause path → FUN_14031a810): a signal from a reaction command or a talk
+//! opens the screen over the paused field; when it is gone FUN_1402f5e50
+//! raises its answer, which the area's event entries turn into a jump as a
+//! gate's signal does.
+use super::*;
+use std::collections::BTreeMap;
+use visual::world_menu::{self, Kind, Screen};
+
+/// save+0x49d8: the screens' NEW bits.
+const SEEN: usize = 0x49d8;
+/// save+0x3db4: the minigame records, 8 bytes each (FUN_1403e6690).
+const RECORDS: usize = 0x3db4;
+
+/// A screen up: its 2LD and its image sheets.
+pub struct WorldMenuUp {
+    pub menu: menu_screen::Menu2ld,
+    pub sheets: Vec<Option<usize>>,
+    pub screen: Screen,
+    pub signal: i32,
+}
+
+/// The 2LD, its image sheets and the world bar's texts.
+type Loaded = (
+    menu_screen::Menu2ld,
+    Vec<Option<usize>>,
+    BTreeMap<u16, Vec<u8>>,
+);
+
+/// `KH2RW_TOUR_WORLD_MENU=<tick>:<signal hex>`: a world screen opens then.
+fn tour_request(tick: u64) -> Option<i32> {
+    let v = std::env::var("KH2RW_TOUR_WORLD_MENU").ok()?;
+    let (at, signal) = v.split_once(':')?;
+    (at.parse::<u64>().ok()? == tick)
+        .then(|| i32::from_str_radix(signal.trim_start_matches("0x"), 16).ok())
+        .flatten()
+}
+
+fn load(
+    source: &ProbeSource,
+    file: &str,
+    bar: &str,
+    ids: &[u16],
+    frame: &mut Ui2dFrame,
+    images: &mut Assets<Image>,
+) -> Result<Loaded, String> {
+    let library = data::path_lookup::Library::open(source).map_err(|e| e.to_string())?;
+    let path = format!("file/us/{file}");
+    let found = library
+        .find(&path)
+        .ok_or(format!("{path} is not in the installed packages"))?;
+    let mut menu = menu_screen::load(source, found.index, found.ordinal, found.name_hash)
+        .map_err(|e| e.to_string())?;
+    let mut sheets = Vec::new();
+    for k in 0..menu.image_sizes.len() {
+        let scale = menu.texture_for(k, k).map(|(_, s)| s);
+        let sheet = match (menu.replacements.get_mut(k).and_then(Option::take), scale) {
+            (Some(t), Some(scale)) => Some(frame.add_sheet(images, t.rgba, t.size, scale)),
+            _ => None,
+        };
+        sheets.push(sheet);
+    }
+    let bar_path = format!("msg/us/{bar}.bar");
+    let msgs = library
+        .find(&bar_path)
+        .ok_or(format!("{bar_path} is not in the installed packages"))?;
+    let texts = hud::load_messages(
+        source,
+        msgs.index,
+        msgs.ordinal,
+        msgs.name_hash,
+        &ids.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((menu, sheets, ids.iter().copied().zip(texts).collect()))
+}
+
+/// The row screen for a name; the job board follows the area.
+fn row_spec(name: &str, area: Option<&AreaRes>) -> Option<&'static world_menu::Spec> {
+    if name == "tt_pt" {
+        return Some(world_menu::job_board(area.map_or(6, |a| a.current.area)));
+    }
+    world_menu::spec(name)
+}
+
+/// FUN_1402e4570 with a screen built: opens it when no menu is up.
+#[allow(clippy::too_many_arguments)]
+pub fn open(
+    camp: Option<ResMut<CampRes>>,
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    mut audio: ResMut<Audio>,
+    mut frame: ResMut<Ui2dFrame>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut c) = camp else { return };
+    let c = &mut *c;
+    if let Some(signal) = tour_request(game.tick) {
+        game.world_menu_wanted = Some(signal);
+    }
+    let Some(signal) = game.world_menu_wanted else {
+        return;
+    };
+    // FUN_1401515c0: nothing opens over another menu.
+    if c.menu_up() {
+        return;
+    }
+    game.world_menu_wanted = None;
+    let Some(kind) = world_menu::for_signal(signal) else {
+        return;
+    };
+    let Some(source) = c.picture_source.clone() else {
+        return;
+    };
+    let progress = area.as_deref().map(|a| a.source.progress());
+    let mut state = world_menu::State {
+        menu_flags: (0..0xe0)
+            .map(|f| progress.is_some_and(|p| p.world.menu_flag(f)))
+            .collect(),
+        story_flags: [0x4040u32, 0x4042, 0x4043, 0x4049]
+            .into_iter()
+            .filter(|&f| progress.is_some_and(|p| p.test(f)))
+            .collect(),
+        ..Default::default()
+    };
+    for (k, b) in state.seen.iter_mut().enumerate() {
+        *b = game.save.base.u8_at(SEEN + k);
+    }
+    state.records = (0..9)
+        .map(|i| {
+            let at = RECORDS + 8 * i;
+            (game.save.base.u8_at(at), game.save.base.u32_at(at + 4))
+        })
+        .collect();
+    let (file, bar, ids) = match kind {
+        Kind::Rows(name) => {
+            let Some(spec) = row_spec(name, area.as_deref()) else {
+                return;
+            };
+            (spec.file, spec.bar, world_menu::messages(spec))
+        }
+        Kind::Ship => ("ca_na.2ld", "ca", world_menu::ship_messages()),
+    };
+    let (menu, sheets, texts) = match load(&source, file, bar, &ids, &mut frame, &mut images) {
+        Ok(v) => v,
+        Err(e) => {
+            game.event(serde_json::json!({"event":"world_menu_refused","signal":signal,"error":e}));
+            return;
+        }
+    };
+    let (screen, sounds) = match kind {
+        Kind::Rows(name) => {
+            let spec = row_spec(name, area.as_deref()).expect("spec");
+            let (m, s) = world_menu::RowMenu::open(&menu.layout, spec, state, texts);
+            (Screen::Rows(Box::new(m)), s)
+        }
+        Kind::Ship => {
+            let (m, s) = world_menu::ShipMenu::open(&menu.layout, state, texts);
+            (Screen::Ship(Box::new(m)), s)
+        }
+    };
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"world_menu_open","tick":tick,"signal":signal,"file":file}),
+    );
+    play(&mut audio, &mut game, &sounds);
+    c.world_menu = Some(WorldMenuUp {
+        menu,
+        sheets,
+        screen,
+        signal,
+    });
+}
+
+fn play(audio: &mut Audio, game: &mut Game, sounds: &[u32]) {
+    let tick = game.tick;
+    for &n in sounds {
+        game.event(serde_json::json!({"event":"sound","tick":tick,"id":n,"cause":"world_menu"}));
+        let Audio { output, banks, .. } = audio;
+        if let (Some(output), Ok(Some(r))) = (output.as_ref(), banks.request(n))
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for layer in r.layers {
+                mixer.play(layer, n, r.volume, 1.);
+            }
+        }
+    }
+}
+
+/// The screen's frame while it's up. Returns true while it holds the pad.
+pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
+    let Some(up) = c.world_menu.as_mut() else {
+        return false;
+    };
+    let sounds = up
+        .screen
+        .frame(&up.menu.layout, c.pad.pressed, c.pad.repeat);
+    // The field is paused: the screen's frame keeps the clock (as the shop's).
+    game.tick += 1;
+    play(audio, game, &sounds);
+    if up.screen.done() {
+        let Some(up) = c.world_menu.take() else {
+            return false;
+        };
+        let state = up.screen.state();
+        for (k, &b) in state.seen.iter().enumerate() {
+            game.save.base.set_u8(SEEN + k, b);
+        }
+        // FUN_1402f5e50: the answer is raised once the screen is gone.
+        let answer = state.answer;
+        if answer != 0 {
+            game.answer_signal = Some(answer);
+        }
+        game.answer_jump = state.jump;
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"world_menu_close","tick":tick,
+            "signal":up.signal,"answer":answer,"jump":state.jump}));
+    }
+    true
+}
+
+pub fn present(c: &CampRes, frame: &mut Ui2dFrame, font: &field_command_menu::Font) {
+    let Some(up) = c.world_menu.as_ref() else {
+        return;
+    };
+    for (sheet, quads) in up.screen.draw(&up.menu.layout, font) {
+        let slot = match sheet {
+            world_menu::Sheet::Image(k) => up.sheets.get(k).copied().flatten(),
+            world_menu::Sheet::Font => Some(c.font_sheet),
+            world_menu::Sheet::Icon => Some(c.icon_sheet),
+        };
+        if let Some(slot) = slot {
+            frame.draws.push((slot, quads));
+        }
+    }
+}

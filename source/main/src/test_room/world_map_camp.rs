@@ -83,6 +83,7 @@ pub fn load(
             source: camp,
             open: None,
             shop: None,
+            world_menu: None,
             shop_art: None,
             shop_faces: Vec::new(),
             shop_flags: Vec::new(),

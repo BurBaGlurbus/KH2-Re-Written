@@ -142,13 +142,6 @@ pub enum SignalJump {
     WorldMap(u8),
 }
 
-/// Reaction commands F_TR010 and the computer's F_EX000 raise these signals
-/// (FUN_1403aabe0 → FUN_1402e4570), which open the computers' menus
-/// (`tr_co.2ld`, `hb_co.2ld`, table 0x1405ba140). [Not built] Those menus are
-/// not drawn, so the signal stands for the first row's: 60, the first
-/// terminal in Hollow Bastion's Ansem's Study and Space Paranoids' way out.
-const COMPUTER_SIGNALS: [(i32, i32); 2] = [(0x57, 60), (0x58, 60)];
-
 /// Who the party is in an area: objects, Sora's first (FUN_140405190(0),
 /// FUN_1403c32e0).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1021,11 +1014,11 @@ impl AreaSource {
                     _ => None,
                 };
                 let Some(signal) = signal else { continue };
-                let signal = COMPUTER_SIGNALS
-                    .iter()
-                    .find(|(menu, _)| *menu == signal)
-                    .map_or(signal, |(_, row)| *row);
-                if self.signal_jump(events, signal).is_some() {
+                // Reaction commands on F_TR010 and F_EX000 raise a world
+                // screen's signal (FUN_1403aabe0 → FUN_1402e4570, table
+                // 0x1405ba140): the screen answers, not an event entry.
+                let menu = visual::world_menu::for_signal(signal).is_some();
+                if menu || self.signal_jump(events, signal).is_some() {
                     let [x, y, z] = s.entity.position;
                     out.push(Gate {
                         position: Vec3::new(x, -y, -z),
@@ -1171,6 +1164,18 @@ impl AreaSource {
 
     pub fn signal_jump(&self, events: &[EventEntry], signal: i32) -> Option<SignalJump> {
         self.redirect(self.world_map_place(signal_jump(events, &self.program_areas, signal)))
+    }
+
+    /// FUN_14039fbc0(program, world): the place a battle program belongs
+    /// to, entered at `entrance` (a Coliseum cup's Yes, FUN_14030a3b0).
+    pub fn program_jump(&self, world: u8, program: u16, entrance: u8) -> Option<SignalJump> {
+        let t = world_state::resolve_program(&self.program_areas, world, program)?;
+        Some(SignalJump::Field {
+            world: t.world,
+            area: t.area,
+            entrance,
+            programs: [program as i16; 3],
+        })
     }
 
     /// FUN_1403a46e0's kind 4: with 0x8cd clear and 0x3834 or 0x1c1c set,

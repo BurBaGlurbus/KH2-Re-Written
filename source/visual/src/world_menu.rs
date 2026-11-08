@@ -1,0 +1,1585 @@
+//! The world screens of the menu-task table at 0x1405ba028 (one row per
+//! screen, stride 0x18): a field signal opens one through FUN_1403aabe0 →
+//! FUN_1402e4570 (the signal list at 0x1405ba140), the camp's pause path
+//! hosts it (FUN_1402e4800(10) → FUN_14031a810), and on close
+//! FUN_1402f5e50 raises the chosen row's answer as an ordinary signal.
+//!
+//! Rows 3 (`mu_mi.2ld`, Land of Dragons missions), 4 (`tr_tm.2ld`, Space
+//! Paranoids' terminal) and 5 (`hb_co.2ld`, Ansem's Study) share one
+//! template (FUN_14030db20 / FUN_14030def0 and their siblings). Row 9
+//! (`ca_na.2ld`, Port Royal's helm) is its own (FUN_140318560 /
+//! FUN_140318920). The layouts are `file/<lang>/<name>`; texts are in the
+//! world's message bar.
+use crate::field_command_menu::Font;
+use crate::sprite_player::{self, Id, Sprites, Text};
+use crate::world_map_menu::anchor;
+use data::menu_layout::{Layout, LayoutTask};
+use data::sprite_sequence::{Modifiers, Quad};
+use std::collections::BTreeMap;
+
+const UP: u64 = 0x10;
+const DOWN: u64 = 0x20;
+const LEFT: u64 = 0x40;
+const RIGHT: u64 = 0x80;
+const DECIDE: u64 = 0x4;
+const CANCEL: u64 = 0x8;
+const START: u64 = 0x100;
+
+/// se000 in sound mode 1 (FUN_1402eb7b0(1)).
+const SOUND_CURSOR: u32 = 1;
+const SOUND_DECIDE: u32 = 2;
+const SOUND_BACK: u32 = 4;
+const SOUND_REFUSED: u32 = 5;
+
+const TEXT_SIZE: f32 = 15.;
+/// `DAT_140743710` for these screens, and the badge above it.
+const PRIO_ROW: u32 = 0x753c;
+const PRIO_BADGE: u32 = 0x753d;
+const PRIO_GLOVE: u32 = 0x754a;
+
+/// The background's scenes (in, out, idle) and the upper layer's.
+const BACK: [usize; 3] = [0x1e, 0x1f, 0x20];
+const UPPER: [usize; 3] = [0x21, 0x22, 0x23];
+/// NEW badge and its seen form (layout groups 0x26 / 0x25).
+const BADGE_NEW: usize = 0x26;
+const BADGE_SEEN: usize = 0x25;
+/// FUN_1402f6610(hand, 0, 0, layout, 0xf, 0xe, 0): the glove and its dim.
+const GLOVE: usize = 0xf;
+
+/// A row record (0x24 bytes): groups when not under the cursor (in, out,
+/// idle) and under it (in, out, idle, decided), the default-cursor byte,
+/// the label, three info lines, the footer, the menu flags that must all be
+/// set and those that grey it (-1 ends).
+#[derive(Clone, Copy, Debug)]
+pub struct Record {
+    normal: [i16; 4],
+    cursor: [i16; 4],
+    default: u8,
+    label: u16,
+    lines: [u16; 3],
+    footer: u16,
+    need: [i8; 4],
+    refuse: [i8; 4],
+}
+
+const NORMAL: [i16; 4] = [4, 5, 6, -1];
+const CURSOR: [i16; 4] = [0, 1, 3, 2];
+const NONE: [i8; 4] = [-1; 4];
+
+const fn rec(default: u8, label: u16, lines: [u16; 3], footer: u16, need: [i8; 4]) -> Record {
+    Record {
+        normal: NORMAL,
+        cursor: CURSOR,
+        default,
+        label,
+        lines,
+        footer,
+        need,
+        refuse: NONE,
+    }
+}
+
+const fn confirm(groups: [[i16; 4]; 2], default: u8, label: u16, footer: u16) -> Record {
+    Record {
+        normal: groups[0],
+        cursor: groups[1],
+        default,
+        label,
+        lines: [0; 3],
+        footer,
+        need: NONE,
+        refuse: NONE,
+    }
+}
+
+/// The info window's LayMsg tables (FUN_14036bad0): raw layout groups
+/// {in, out, idle} of the three lines and the footer. (The title's text
+/// is a blank in all three screens: 0x11e9, 0xcb96, 0xba9.) Layers draw in
+/// priority order: background and picture 0x7532, info 0x7533, rows 0x753c,
+/// the upper layer 0x7543.
+#[derive(Clone, Copy, Debug)]
+struct Tables {
+    lines: [[usize; 3]; 3],
+    footer: [usize; 3],
+}
+
+const TABLES: Tables = Tables {
+    lines: [[0x36, 0x37, 0x38], [0x39, 0x3a, 0x3b], [0x3c, 0x3d, 0x3e]],
+    footer: [0x22, 0x23, 0x24],
+};
+
+/// One row-template screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    /// `file/<lang>/<file>` and the world's message bar.
+    pub file: &'static str,
+    pub bar: &'static str,
+    /// The NEW bits' block g (save+0x49d8 bit 8g + i), and the first bit
+    /// (the Paradox cups follow the regular ones).
+    pub seen: Option<u8>,
+    seen_first: usize,
+    rows: &'static [Record],
+    /// mu: the record a refused row draws with.
+    grey: Option<Record>,
+    /// tr: row 1 is this one while menu flag 0x44 is set and 0x45 clear
+    /// (FUN_140310930), with its own picture and answer.
+    alt: Option<(Record, [usize; 3], i32)>,
+    confirm: [Record; 2],
+    /// Each row's picture scenes (in, out, idle).
+    pictures: &'static [[usize; 3]],
+    answers: &'static [i32],
+    tables: Tables,
+    /// FUN_1402eb720(n): the opening sound (bank × 1000 + entry).
+    pub open_sound: Option<u32>,
+    /// The Coliseum cups: Yes jumps instead of answering.
+    cups: Option<Cups>,
+}
+
+/// The cups' tables (0x1405bb208.., 0x1405bb210.., 0x1405bb218..): battle
+/// program, record index and rounds, by cup.
+#[derive(Clone, Copy, Debug)]
+pub struct Cups {
+    programs: [u16; 4],
+    records: [usize; 4],
+    rounds: [u32; 4],
+}
+
+/// Row 3: Land of Dragons (0x1405bb250..0x1405bb364).
+pub const MU_MI: Spec = Spec {
+    file: "mu_mi.2ld",
+    bar: "mu",
+    seen: Some(5),
+    seen_first: 0,
+    rows: &[
+        Record {
+            refuse: [3, 6, -1, -1],
+            ..rec(0, 0x11eb, [0x11f2, 0x11f3, 0x11f4], 0x1200, [2, -1, -1, -1])
+        },
+        Record {
+            refuse: [4, 6, -1, -1],
+            ..rec(0, 0x11ec, [0x11f5, 0x11f6, 0x11f7], 0x1200, [2, -1, -1, -1])
+        },
+        Record {
+            refuse: [5, 6, -1, -1],
+            ..rec(0, 0x11ed, [0x11f8, 0x11f9, 0x11fa], 0x1200, [2, -1, -1, -1])
+        },
+    ],
+    grey: Some(Record {
+        normal: [11, 12, 13, -1],
+        cursor: [7, 8, 10, 9],
+        ..rec(0, 0, [0; 3], 0, NONE)
+    }),
+    alt: None,
+    confirm: [
+        confirm([[48, 49, 50, -1], [45, 46, 47, -1]], 0, 0x11fe, 0x1201),
+        confirm([[48, 49, 50, -1], [45, 46, 47, -1]], 1, 0x11ff, 0x1201),
+    ],
+    pictures: &[[3, 5, 4], [6, 8, 7], [9, 11, 10]],
+    answers: &[0x2f, 0x30, 0x31],
+    tables: TABLES,
+    open_sound: None,
+    cups: None,
+};
+
+/// Row 4: Space Paranoids' terminal (0x1405bb380..0x1405bb488).
+pub const TR_TM: Spec = Spec {
+    file: "tr_tm.2ld",
+    bar: "tr",
+    seen: Some(2),
+    seen_first: 0,
+    rows: &[
+        rec(1, 0x433, [0x436, 0x437, 0x438], 0x441, NONE),
+        rec(0, 0x434, [0x439, 0x43a, 0x43b], 0x441, [8, -1, -1, -1]),
+    ],
+    grey: None,
+    alt: Some((
+        Record {
+            refuse: [0x45, -1, -1, -1],
+            ..rec(
+                0,
+                0x1f75,
+                [0x1f76, 0x1f77, 0x1f78],
+                0x441,
+                [0x44, -1, -1, -1],
+            )
+        },
+        [9, 11, 10],
+        0x3e,
+    )),
+    confirm: [
+        confirm([[51, 52, 53, -1], [48, 49, 50, -1]], 0, 0x43f, 0x442),
+        confirm([[51, 52, 53, -1], [48, 49, 50, -1]], 1, 0x440, 0x442),
+    ],
+    pictures: &[[0, 2, 1], [3, 5, 4]],
+    answers: &[0x3c, 0x3d],
+    tables: Tables {
+        lines: [[0x39, 0x3a, 0x3b], [0x3c, 0x3d, 0x3e], [0x3f, 0x40, 0x41]],
+        footer: [0x22, 0x23, 0x24],
+    },
+    open_sound: Some(0x465e),
+    cups: None,
+};
+
+/// Row 5: Ansem's Study (0x1405bb4a0..0x1405bb59c).
+pub const HB_CO: Spec = Spec {
+    file: "hb_co.2ld",
+    bar: "hb",
+    seen: Some(7),
+    seen_first: 0,
+    rows: &[
+        rec(1, 0xbaa, [0xbad, 0xbae, 0xbaf], 0xbb8, NONE),
+        rec(0, 0xbab, [0xbb0, 0xbb1, 0xbb2], 0xbb8, [0x26, -1, -1, -1]),
+        rec(0, 0xbac, [0xbb3, 0xbb4, 0xbb5], 0xbb8, [0x26, 0x27, -1, -1]),
+    ],
+    grey: None,
+    alt: None,
+    confirm: [
+        confirm([[48, 49, 50, -1], [45, 46, 47, -1]], 0, 0xbb6, 0xbb9),
+        confirm([[48, 49, 50, -1], [45, 46, 47, -1]], 1, 0xbb7, 0xbb9),
+    ],
+    pictures: &[[0, 2, 1], [3, 5, 4], [6, 8, 7]],
+    answers: &[0x3c, 0x3d, 0x3e],
+    tables: TABLES,
+    open_sound: Some(0x1396),
+    cups: None,
+};
+
+/// Row 0: the training with Phil (0x1405baf40..0x1405bb018). Practice
+/// hides when menu flag 1 is set without 0x76.
+pub const HE_FT: Spec = Spec {
+    file: "he_ft.2ld",
+    bar: "he",
+    seen: None,
+    seen_first: 0,
+    rows: &[
+        rec(1, 0xf84, [0xf86, 0xf87, 0xf88], 0xf8e, NONE),
+        rec(0, 0xf85, [0xf89, 0xf8a, 0xf8b], 0xf8e, [1, -1, -1, -1]),
+    ],
+    grey: None,
+    alt: None,
+    confirm: [
+        confirm(
+            [[0x33, 0x34, 0x35, -1], [0x30, 0x31, 0x32, -1]],
+            0,
+            0xf8c,
+            0xf8f,
+        ),
+        confirm(
+            [[0x33, 0x34, 0x35, -1], [0x30, 0x31, 0x32, -1]],
+            1,
+            0xf8d,
+            0xf8f,
+        ),
+    ],
+    pictures: &[[0, 2, 1], [3, 5, 4]],
+    answers: &[0x2e, 0x2f],
+    tables: Tables {
+        lines: [[0x39, 0x3a, 0x3b], [0x3c, 0x3d, 0x3e], [0x3f, 0x40, 0x41]],
+        footer: [0x22, 0x23, 0x24],
+    },
+    open_sound: None,
+    cups: None,
+};
+
+const fn cup(
+    normal: [i16; 4],
+    cursor: [i16; 4],
+    default: u8,
+    label: u16,
+    lines: u16,
+    flag: i8,
+) -> Record {
+    Record {
+        normal,
+        cursor,
+        default,
+        label,
+        lines: [lines, lines + 1, lines + 2],
+        footer: 0xfcb,
+        need: [flag, -1, -1, -1],
+        refuse: NONE,
+    }
+}
+
+const CUP_CONFIRM: [Record; 2] = [
+    confirm(
+        [[0x5d, 0x5e, 0x5f, -1], [0x5a, 0x5b, 0x5c, -1]],
+        0,
+        0xfc9,
+        0x4c17,
+    ),
+    confirm(
+        [[0x5d, 0x5e, 0x5f, -1], [0x5a, 0x5b, 0x5c, -1]],
+        1,
+        0xfca,
+        0x4c17,
+    ),
+];
+const CUP_TABLES: Tables = Tables {
+    lines: [[0x64, 0x65, 0x66], [0x67, 0x68, 0x69], [0x6a, 0x6b, 0x6c]],
+    footer: [0x4f, 0x50, 0x51],
+};
+
+/// Rows 1 and 2: the Coliseum cups (0x1405bb040..0x1405bb230); `he_co2`
+/// when Hades opened it (signal 0x16, FUN_14030cc50).
+pub const HE_CO: Spec = Spec {
+    file: "he_co.2ld",
+    bar: "he",
+    seen: Some(4),
+    seen_first: 0,
+    rows: &[
+        cup([0x11, 0x16, 0x2a, -1], [0, 1, 2, 2], 1, 0xf99, 0xfa5, 0x61),
+        cup([0x12, 0x17, 0x2b, -1], [3, 4, 5, 5], 0, 0xf9a, 0xfa8, 0x69),
+        cup([0x13, 0x18, 0x2c, -1], [6, 7, 8, 8], 0, 0xf9b, 0xfab, 0x63),
+        cup(
+            [0x14, 0x19, 0x2d, -1],
+            [9, 10, 11, 11],
+            0,
+            0xf9c,
+            0xfae,
+            0x64,
+        ),
+    ],
+    grey: None,
+    alt: None,
+    confirm: CUP_CONFIRM,
+    pictures: &[[0, 2, 1], [3, 5, 4], [6, 8, 7], [9, 0xb, 0xa]],
+    answers: &[0; 4],
+    tables: CUP_TABLES,
+    open_sound: None,
+    cups: Some(Cups {
+        programs: [0xbd, 0xbe, 0xbf, 0xc0],
+        records: [0, 1, 2, 3],
+        rounds: [10; 4],
+    }),
+};
+
+/// Row 6: the job board (`tt_pt.2ld`, 0x1405bb5c0..0x1405bb758). Station
+/// Plaza (tt06) shows board A, anywhere else board B (FUN_140313bc0:
+/// `DAT_140717009 != 6`); B's NEW bits follow A's.
+const TT_PT_CONFIRM: [Record; 2] = [
+    confirm(
+        [[0x33, 0x34, 0x35, -1], [0x30, 0x31, 0x32, -1]],
+        0,
+        0xb64,
+        0xb67,
+    ),
+    confirm(
+        [[0x33, 0x34, 0x35, -1], [0x30, 0x31, 0x32, -1]],
+        1,
+        0xb65,
+        0xb67,
+    ),
+];
+const TT_PT_TABLES: Tables = Tables {
+    lines: [[0x39, 0x3a, 0x3b], [0x3c, 0x3d, 0x3e], [0x3f, 0x40, 0x41]],
+    footer: [0x22, 0x23, 0x24],
+};
+
+pub const TT_PT_A: Spec = Spec {
+    file: "tt_pt.2ld",
+    bar: "tt",
+    seen: Some(0),
+    seen_first: 0,
+    rows: &[
+        rec(1, 0xb48, [0xb4f, 0xb50, 0xb51], 0xb66, NONE),
+        rec(0, 0xb49, [0xb52, 0xb53, 0xb54], 0xb66, NONE),
+        rec(0, 0xb4a, [0xb55, 0xb56, 0xb57], 0xb66, NONE),
+    ],
+    grey: None,
+    alt: None,
+    confirm: TT_PT_CONFIRM,
+    pictures: &[[0, 2, 1], [3, 5, 4], [6, 8, 7]],
+    answers: &[0x3c, 0x3d, 0x3e],
+    tables: TT_PT_TABLES,
+    open_sound: None,
+    cups: None,
+};
+
+pub const TT_PT_B: Spec = Spec {
+    file: "tt_pt.2ld",
+    bar: "tt",
+    seen: Some(0),
+    seen_first: 3,
+    rows: &[
+        rec(0, 0xb4b, [0xb58, 0xb59, 0xb5a], 0xb66, NONE),
+        rec(0, 0xb4c, [0xb5b, 0xb5c, 0xb5d], 0xb66, NONE),
+        rec(0, 0xb4d, [0xb5e, 0xb5f, 0xb60], 0xb66, NONE),
+    ],
+    grey: None,
+    alt: None,
+    confirm: TT_PT_CONFIRM,
+    pictures: &[[9, 0xb, 0xa], [0xc, 0xe, 0xd], [0xf, 0x11, 0x10]],
+    answers: &[0x3f, 0x40, 0x41],
+    tables: TT_PT_TABLES,
+    open_sound: None,
+    cups: None,
+};
+
+/// The job board for an area (tt06 or elsewhere).
+pub fn job_board(area: u8) -> &'static Spec {
+    if area == 6 { &TT_PT_A } else { &TT_PT_B }
+}
+
+pub const HE_CO2: Spec = Spec {
+    file: "he_co2.2ld",
+    bar: "he",
+    seen: Some(4),
+    seen_first: 4,
+    rows: &[
+        cup([0x11, 0x16, 0x2a, -1], [0, 1, 2, 2], 1, 0xf9f, 0xfb7, 0x65),
+        cup([0x12, 0x17, 0x2b, -1], [3, 4, 5, 5], 0, 0xfa0, 0xfba, 0x6a),
+        cup([0x13, 0x18, 0x2c, -1], [6, 7, 8, 8], 0, 0xfa1, 0xfbd, 0x67),
+        cup(
+            [0x14, 0x19, 0x2d, -1],
+            [9, 10, 11, 11],
+            0,
+            0xfa2,
+            0xfc0,
+            0x68,
+        ),
+    ],
+    grey: None,
+    alt: None,
+    confirm: CUP_CONFIRM,
+    pictures: &[
+        [0xc, 0xe, 0xd],
+        [0xf, 0x11, 0x10],
+        [0x12, 0x14, 0x13],
+        [0x15, 0x17, 0x16],
+    ],
+    answers: &[0; 4],
+    tables: CUP_TABLES,
+    open_sound: None,
+    cups: Some(Cups {
+        programs: [0xc1, 0xc2, 0xc3, 0xc4],
+        records: [4, 5, 6, 7],
+        rounds: [10, 10, 10, 50],
+    }),
+};
+
+/// Which screen a signal opens (0x1405ba140's rows 3, 4, 5 and 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Rows(&'static str),
+    Ship,
+}
+
+pub fn for_signal(signal: i32) -> Option<Kind> {
+    match signal {
+        0x4f => Some(Kind::Rows("mu_mi")),
+        0x57 => Some(Kind::Rows("tr_tm")),
+        0x58 => Some(Kind::Rows("hb_co")),
+        0x46 => Some(Kind::Rows("he_ft")),
+        0x59 => Some(Kind::Rows("he_co.")),
+        0x16 => Some(Kind::Rows("he_co2")),
+        0x62 => Some(Kind::Rows("tt_pt")),
+        0x76 => Some(Kind::Ship),
+        _ => None,
+    }
+}
+
+pub fn spec(name: &str) -> Option<&'static Spec> {
+    [&MU_MI, &TR_TM, &HB_CO, &HE_FT, &HE_CO, &HE_CO2]
+        .into_iter()
+        .find(|s| s.file.starts_with(name))
+}
+
+/// Every message a row screen shows.
+pub fn messages(spec: &Spec) -> Vec<u16> {
+    let mut out = Vec::new();
+    let all = spec
+        .rows
+        .iter()
+        .chain(spec.alt.iter().map(|a| &a.0))
+        .chain(spec.confirm.iter());
+    for r in all {
+        out.extend([r.label, r.footer]);
+        out.extend(r.lines);
+    }
+    out.retain(|&id| id != 0);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// What the screen reads of the save and gives back.
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    /// Menu flags (save+0x2390, FUN_1403e38f0) by number.
+    pub menu_flags: Vec<bool>,
+    /// Story flags the ship's start reads (FUN_14039a980).
+    pub story_flags: Vec<u32>,
+    /// save+0x49d8 .. +0x49e0: the NEW bits.
+    pub seen: [u8; 8],
+    /// The answer, raised when the screen is gone (0 = none).
+    pub answer: i32,
+    /// The minigame records (save+0x3db4: state, value; FUN_1403e6690).
+    pub records: Vec<(u8, u32)>,
+    /// A cup's Yes (FUN_14030a3b0): its battle program and the starting
+    /// round as the entrance.
+    pub jump: Option<(u16, u8)>,
+}
+
+impl State {
+    fn flag(&self, f: i8) -> bool {
+        f >= 0 && self.menu_flags.get(f as usize).copied().unwrap_or(false)
+    }
+}
+
+fn seen(s: &State, g: u8, i: usize) -> bool {
+    let b = usize::from(g) * 8 + i;
+    s.seen.get(b / 8).is_some_and(|v| v >> (b % 8) & 1 != 0)
+}
+
+fn mark_seen(s: &mut State, g: u8, i: usize) {
+    let b = usize::from(g) * 8 + i;
+    if let Some(v) = s.seen.get_mut(b / 8) {
+        *v |= 1 << (b % 8);
+    }
+}
+
+fn text(bytes: Vec<u8>, align: u8) -> Text {
+    let mut t = Text::new(bytes, TEXT_SIZE);
+    t.group_position = false;
+    t.align = align;
+    t
+}
+
+fn group(g: i16) -> Option<usize> {
+    (g >= 0).then_some(g as usize)
+}
+
+/// The row-template screen (rows 3, 4, 5).
+pub struct RowMenu {
+    pub spec: &'static Spec,
+    pub state: State,
+    messages: BTreeMap<u16, Vec<u8>>,
+    back: LayoutTask,
+    picture: LayoutTask,
+    upper: LayoutTask,
+    sprites: Sprites,
+    /// The shown rows: (slot, record, refused, answer, picture).
+    rows: Vec<(usize, Record, bool, i32, [usize; 3])>,
+    row_ids: Vec<Id>,
+    badges: Vec<Option<Id>>,
+    cursor: usize,
+    confirm: Option<(Vec<Id>, usize)>,
+    glove: Option<Id>,
+    /// 0 the list, 1 the confirm; substate 0 in, 1 idle, 2 leaving.
+    page: u8,
+    substate: u8,
+    exit: bool,
+    /// The record whose lines the info window shows.
+    info: Record,
+    pub sound_playing: bool,
+    /// Each cup row's starting round (`DAT_140beee80` +0x46e0).
+    starts: Vec<u32>,
+}
+
+impl RowMenu {
+    /// FUN_14030cbc0: a cup's start can be picked once it was cleared, or
+    /// the Hades Paradox Cup's past round 10. (count, step).
+    fn selector(&self, k: usize) -> Option<(u32, u32)> {
+        let cups = self.spec.cups?;
+        let c = self.rows.get(k)?.0;
+        let (state, value) = self
+            .state
+            .records
+            .get(cups.records[c])
+            .copied()
+            .unwrap_or_default();
+        let rounds = cups.rounds[c];
+        if state == 3 {
+            Some((rounds, 1))
+        } else if rounds == 50 && state == 2 && value > 9 {
+            Some((value / 10 * 10 + 1, 10))
+        } else {
+            None
+        }
+    }
+
+    /// The start and init (FUN_14030db20, FUN_14030e040 and siblings).
+    pub fn open(
+        layout: &Layout,
+        spec: &'static Spec,
+        state: State,
+        messages: BTreeMap<u16, Vec<u8>>,
+    ) -> (Self, Vec<u32>) {
+        let mut rows = Vec::new();
+        let mut default = 0;
+        for (i, r) in spec.rows.iter().enumerate() {
+            let (mut r, mut picture, mut answer) = (
+                *r,
+                spec.pictures[i.min(spec.pictures.len() - 1)],
+                spec.answers[i],
+            );
+            if i == 1
+                && let Some((alt, p, a)) = spec.alt
+                && state.flag(0x44)
+                && !state.flag(0x45)
+            {
+                (r, picture, answer) = (alt, p, a);
+            }
+            if !r.need.iter().filter(|&&f| f >= 0).all(|&f| state.flag(f)) {
+                continue;
+            }
+            if spec.file == HE_FT.file && i == 0 && state.flag(1) && !state.flag(0x76) {
+                continue;
+            }
+            let refused = r.refuse.iter().any(|&f| state.flag(f));
+            if r.default != 0 {
+                default = rows.len();
+            }
+            rows.push((i, r, refused, answer, picture));
+        }
+        let starts = vec![0; rows.len()];
+        let seq = &layout.sequences[0];
+        let mut m = Self {
+            starts,
+            spec,
+            state,
+            messages,
+            back: LayoutTask::new(layout, BACK[0]),
+            picture: LayoutTask::new(layout, 0),
+            upper: LayoutTask::new(layout, UPPER[0]),
+            sprites: Sprites::default(),
+            rows,
+            row_ids: Vec::new(),
+            badges: Vec::new(),
+            cursor: default,
+            confirm: None,
+            glove: None,
+            page: 0,
+            substate: 0,
+            exit: false,
+            info: spec.rows[0],
+            sound_playing: spec.open_sound.is_some(),
+        };
+        m.back.set_scene(BACK[0], Some(BACK[2]));
+        m.upper.set_scene(UPPER[0], Some(UPPER[2]));
+        if let Some(&(_, r, ..)) = m.rows.get(m.cursor) {
+            m.info = r;
+        }
+        m.build_rows(seq);
+        m.show_picture();
+        let sounds = spec.open_sound.into_iter().collect();
+        (m, sounds)
+    }
+
+    fn msg(&self, id: u16) -> Vec<u8> {
+        self.messages.get(&id).cloned().unwrap_or_default()
+    }
+
+    fn groups_of(&self, k: usize) -> ([i16; 4], [i16; 4]) {
+        let (_, r, refused, ..) = self.rows[k];
+        match self.spec.grey.filter(|_| refused) {
+            Some(g) => (g.normal, g.cursor),
+            None => (r.normal, r.cursor),
+        }
+    }
+
+    /// Rows centred: y = -(h × count)/2 + j × h (FUN_14016b2a0).
+    fn build_rows(&mut self, seq: &data::sprite_sequence::Sequence) {
+        let count = self.rows.len();
+        let h = self
+            .rows
+            .first()
+            .and_then(|_| group(self.groups_of(0).0[0]))
+            .map_or(0., |g| seq.groups[g].ui_padding as f32);
+        for k in 0..count {
+            let (normal, cursor) = self.groups_of(k);
+            let set = if k == self.cursor { cursor } else { normal };
+            let (Some(g), q) = (group(set[0]), group(set[2])) else {
+                continue;
+            };
+            let label = self.msg(self.rows[k].1.label);
+            let id = self
+                .sprites
+                .create(seq, PRIO_ROW, 0, g, q, Some(text(label, 0)));
+            let y = -(h * count as f32) / 2. + k as f32 * h;
+            self.sprites.get_mut(id).offset = [0., y];
+            self.row_ids.push(id);
+        }
+        self.badges = vec![None; count];
+    }
+
+    fn show_picture(&mut self) {
+        if let Some(&(.., p)) = self.rows.get(self.cursor) {
+            self.picture.set_scene(p[0], Some(p[2]));
+        }
+    }
+
+    /// FUN_14030e700: the NEW badges, the cursor's marked seen.
+    fn badges(&mut self, seq: &data::sprite_sequence::Sequence) {
+        for k in 0..self.rows.len() {
+            let slot = self.rows[k].0;
+            let row = self.row_ids[k];
+            let Some(g) = self.spec.seen else {
+                return;
+            };
+            let bit = slot + self.spec.seen_first;
+            let unseen = !seen(&self.state, g, bit);
+            if k == self.cursor && unseen {
+                mark_seen(&mut self.state, g, bit);
+            }
+            let want = if !unseen {
+                None
+            } else if k == self.cursor {
+                Some(BADGE_SEEN)
+            } else {
+                Some(BADGE_NEW)
+            };
+            match (self.badges[k], want) {
+                (None, Some(g)) => {
+                    let b = self.sprites.create(seq, PRIO_BADGE, 0, g, None, None);
+                    self.sprites.attach(b, row);
+                    self.sprites.get_mut(b).die_with_parent = true;
+                    let gg = &seq.groups[self.sprites.get(row).player.group];
+                    self.sprites.get_mut(b).offset =
+                        [gg.light_position_x as f32, gg.text_position_y as f32];
+                    self.badges[k] = Some(b);
+                }
+                (Some(b), Some(g)) if self.sprites.get(b).player.group != g => {
+                    self.sprites.set(seq, b, g, None);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn set_row(&mut self, seq: &data::sprite_sequence::Sequence, k: usize, cursor: bool) {
+        let (normal, cur) = self.groups_of(k);
+        let set = if cursor { cur } else { normal };
+        if let (Some(&id), Some(g)) = (self.row_ids.get(k), group(set[2]))
+            && self.sprites.alive(id)
+        {
+            self.sprites.set(seq, id, g, None);
+        }
+    }
+
+    fn start_exit(&mut self, seq: &data::sprite_sequence::Sequence) {
+        self.exit = true;
+        self.back.set_scene(BACK[1], None);
+        self.upper.set_scene(UPPER[1], None);
+        if let Some(&(.., p)) = self.rows.get(self.cursor) {
+            self.picture.set_scene(p[1], None);
+        }
+        for k in 0..self.rows.len() {
+            let (normal, cur) = self.groups_of(k);
+            let set = if k == self.cursor { cur } else { normal };
+            if let (Some(&id), Some(g)) = (self.row_ids.get(k), group(set[1]))
+                && self.sprites.alive(id)
+            {
+                self.sprites.close(seq, id, g);
+            }
+        }
+        self.close_confirm(seq);
+        if let Some(g) = self.glove.take() {
+            self.sprites.kill(g);
+        }
+    }
+
+    fn open_confirm(&mut self, seq: &data::sprite_sequence::Sequence) {
+        let mut ids = Vec::new();
+        let mut cursor = 0;
+        for (i, r) in self.spec.confirm.iter().enumerate() {
+            if r.default != 0 {
+                cursor = i;
+            }
+            let set = if i == cursor && r.default != 0 {
+                r.cursor
+            } else {
+                r.normal
+            };
+            let Some(g) = group(set[0]) else { continue };
+            let id = self.sprites.create(
+                seq,
+                PRIO_ROW,
+                0,
+                g,
+                group(set[2]),
+                Some(text(self.msg(r.label), 0)),
+            );
+            // FUN_1402f8db0: Yes and No side by side [I].
+            let pitch = seq.groups[g].ui_padding as f32;
+            self.sprites.get_mut(id).offset = [pitch * i as f32, 0.];
+            ids.push(id);
+        }
+        self.info = self.spec.confirm[cursor];
+        self.confirm = Some((ids, cursor));
+        self.page = 1;
+        self.substate = 0;
+    }
+
+    fn close_confirm(&mut self, seq: &data::sprite_sequence::Sequence) {
+        let Some((ids, cursor)) = self.confirm.as_ref() else {
+            return;
+        };
+        for (i, &id) in ids.iter().enumerate() {
+            let r = self.spec.confirm[i];
+            let set = if i == *cursor { r.cursor } else { r.normal };
+            if self.sprites.alive(id)
+                && let Some(g) = group(set[1])
+            {
+                self.sprites.close(seq, id, g);
+            }
+        }
+    }
+
+    /// One frame (FUN_14030d1d0 / FUN_14030d040 then the draw's
+    /// bookkeeping). Returns the sounds.
+    pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
+        let seq = &layout.sequences[0];
+        let mut sounds = Vec::new();
+        if !self.exit {
+            if self.sound_playing && trig != 0 {
+                // FUN_1402eb840(0): the first press stops the opening sound.
+                self.sound_playing = false;
+            }
+            match self.page {
+                0 => self.list_tick(seq, trig, repeat, &mut sounds),
+                _ => self.confirm_tick(seq, trig, repeat, &mut sounds),
+            }
+        }
+        for t in [&mut self.back, &mut self.picture, &mut self.upper] {
+            t.update(layout, 1.);
+        }
+        self.sprites.update(seq);
+        self.place_glove(seq);
+        sounds
+    }
+
+    fn list_tick(
+        &mut self,
+        seq: &data::sprite_sequence::Sequence,
+        trig: u64,
+        repeat: u64,
+        sounds: &mut Vec<u32>,
+    ) {
+        let n = self.rows.len();
+        if self.substate == 0 {
+            if trig != 0 {
+                // Any press before the list settles skips to idle.
+                self.back.set_scene(BACK[2], None);
+                self.upper.set_scene(UPPER[2], None);
+            }
+            if self.back.scene == BACK[2] || self.back.dead {
+                self.substate = 1;
+                self.badges(seq);
+            }
+            return;
+        }
+        let before = self.cursor;
+        if n > 0 && repeat & UP != 0 {
+            if self.cursor > 0 {
+                self.cursor -= 1;
+            } else if trig & UP != 0 {
+                self.cursor = n - 1;
+            }
+        } else if n > 0 && repeat & DOWN != 0 {
+            if self.cursor + 1 < n {
+                self.cursor += 1;
+            } else if trig & DOWN != 0 {
+                self.cursor = 0;
+            }
+        }
+        if self.cursor != before {
+            sounds.push(SOUND_CURSOR);
+            self.set_row(seq, before, false);
+            self.set_row(seq, self.cursor, true);
+            // The picture jumps to the new row's idle scene.
+            if let Some(&(.., p)) = self.rows.get(self.cursor) {
+                self.picture.set_scene(p[2], None);
+            }
+            self.info = self.rows[self.cursor].1;
+            self.badges(seq);
+            return;
+        }
+        // FUN_14030a620 cases -0xc / -0xd: the starting round.
+        if let Some((count, step)) = self.selector(self.cursor)
+            && repeat & (LEFT | RIGHT) != 0
+        {
+            let s = self.starts[self.cursor];
+            let last = count.saturating_sub(1) / step * step;
+            let next = if repeat & LEFT != 0 {
+                if s >= step {
+                    s - step
+                } else if trig & LEFT != 0 {
+                    last
+                } else {
+                    s
+                }
+            } else if s + step <= last {
+                s + step
+            } else if trig & RIGHT != 0 {
+                0
+            } else {
+                s
+            };
+            if next != s {
+                self.starts[self.cursor] = next;
+                sounds.push(SOUND_CURSOR);
+            }
+            return;
+        }
+        if trig & DECIDE != 0 && n > 0 {
+            if self.rows[self.cursor].2 {
+                sounds.push(SOUND_REFUSED);
+                return;
+            }
+            sounds.push(SOUND_DECIDE);
+            self.open_confirm(seq);
+        } else if trig & (CANCEL | START) != 0 {
+            sounds.push(SOUND_BACK);
+            self.start_exit(seq);
+        }
+    }
+
+    fn confirm_tick(
+        &mut self,
+        seq: &data::sprite_sequence::Sequence,
+        trig: u64,
+        repeat: u64,
+        sounds: &mut Vec<u32>,
+    ) {
+        let Some((ids, cursor)) = self.confirm.clone() else {
+            return;
+        };
+        if self.substate == 2 {
+            if ids.iter().all(|&i| !self.sprites.alive(i)) {
+                self.confirm = None;
+                self.info = self.rows[self.cursor].1;
+                self.page = 0;
+                self.substate = 1;
+            }
+            return;
+        }
+        self.substate = 1;
+        // FUN_1402f8eb0(confirm, 0x40, 0x80): Left back, Right on.
+        let mut c = cursor;
+        if repeat & LEFT != 0 && c > 0 {
+            c -= 1;
+        } else if repeat & RIGHT != 0 && c + 1 < ids.len() {
+            c += 1;
+        }
+        if c != cursor {
+            sounds.push(SOUND_CURSOR);
+            for (i, &id) in ids.iter().enumerate() {
+                let r = self.spec.confirm[i];
+                let set = if i == c { r.cursor } else { r.normal };
+                if let Some(g) = group(set[2]) {
+                    self.sprites.set(seq, id, g, None);
+                }
+            }
+            self.info = self.spec.confirm[c];
+            self.confirm = Some((ids, c));
+            return;
+        }
+        if trig & DECIDE != 0 {
+            sounds.push(SOUND_DECIDE);
+            if c == 0 {
+                match self.spec.cups {
+                    Some(cups) => {
+                        let c = self.rows[self.cursor].0;
+                        let start = self.starts[self.cursor];
+                        self.state.jump = Some((cups.programs[c], (start + 1) as u8));
+                    }
+                    None => self.state.answer = self.rows[self.cursor].3,
+                }
+                self.start_exit(seq);
+            } else {
+                self.close_confirm(seq);
+                self.substate = 2;
+            }
+        } else if trig & CANCEL != 0 {
+            sounds.push(SOUND_BACK);
+            self.close_confirm(seq);
+            self.substate = 2;
+        } else if trig & START != 0 {
+            sounds.push(SOUND_REFUSED);
+        }
+    }
+
+    /// The glove on the live list's cursor row (FUN_1402f6c10).
+    fn place_glove(&mut self, seq: &data::sprite_sequence::Sequence) {
+        let row = match (&self.confirm, self.page) {
+            (Some((ids, c)), 1) => ids.get(*c).copied(),
+            _ => self.row_ids.get(self.cursor).copied(),
+        };
+        let live = row.is_some_and(|r| self.sprites.alive(r)) && self.substate == 1 && !self.exit;
+        if !live {
+            if let Some(g) = self.glove.take() {
+                self.sprites.kill(g);
+            }
+            return;
+        }
+        let row = row.expect("live");
+        let g = match self.glove.filter(|&g| self.sprites.alive(g)) {
+            Some(g) => g,
+            None => {
+                let g = self.sprites.create(seq, PRIO_GLOVE, 0, GLOVE, None, None);
+                self.glove = Some(g);
+                g
+            }
+        };
+        self.sprites.get_mut(g).parent = Some(row);
+    }
+
+    /// The task ends (FUN_14030cc70): lists and layouts are gone.
+    pub fn done(&self) -> bool {
+        self.exit
+            && self.row_ids.iter().all(|&r| !self.sprites.alive(r))
+            && [&self.back, &self.picture, &self.upper]
+                .iter()
+                .all(|t| t.dead || !t.player.alive())
+    }
+
+    /// A LayMsg (FUN_1402f9bc0): its text on the first shown anchor.
+    fn lay_msg(
+        &self,
+        layout: &Layout,
+        table: [usize; 3],
+        bytes: &[u8],
+        align: u8,
+        font: &Font,
+        out: &mut Vec<(Sheet, Vec<Quad>)>,
+    ) {
+        let found = table.iter().find_map(|&g| {
+            [&self.back, &self.upper, &self.picture]
+                .iter()
+                .find_map(|t| anchor(layout, t, g))
+        });
+        let Some(a) = found else { return };
+        let g = &layout.sequences[a.sequence].groups[a.group];
+        let size = if g.text_scale > 0 {
+            g.text_scale as f32
+        } else {
+            TEXT_SIZE
+        };
+        let q = sprite_player::text_quads(
+            bytes,
+            [
+                a.at[0] + g.light_position_x as f32,
+                a.at[1] + g.text_position_y as f32,
+            ],
+            size,
+            align,
+            g.ui_padding as f32,
+            [0.898, 0.898, 0.898, a.color[3]],
+            true,
+            font,
+        );
+        out.push((Sheet::Font, q.glyphs));
+        if !q.icons.is_empty() {
+            out.push((Sheet::Icon, q.icons));
+        }
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let m = Modifiers::default();
+        let mut out = Vec::new();
+        let layer = |t: &LayoutTask, out: &mut Vec<(Sheet, Vec<Quad>)>| {
+            if t.dead {
+                return;
+            }
+            for (prop, player, origin) in t.player.visible(layout, [0, 0]) {
+                out.push((
+                    Sheet::Image(prop.texture),
+                    layout.sequences[prop.sequence].quads(player, origin, &m),
+                ));
+            }
+        };
+        layer(&self.back, &mut out);
+        layer(&self.picture, &mut out);
+        let t = self.spec.tables;
+        let info = self.info;
+        for (k, table) in t.lines.iter().enumerate() {
+            let bytes = self.msg(info.lines[k]);
+            self.lay_msg(layout, *table, &bytes, 0, font, &mut out);
+        }
+        self.lay_msg(layout, t.footer, &self.msg(info.footer), 0, font, &mut out);
+        let seq = &layout.sequences[0];
+        for (sheet, quads) in self.sprites.draw(seq, font) {
+            out.push((
+                match sheet {
+                    sprite_player::Sheet::Art(k) => Sheet::Image(k),
+                    sprite_player::Sheet::Font => Sheet::Font,
+                    sprite_player::Sheet::Icon => Sheet::Icon,
+                },
+                quads,
+            ));
+        }
+        layer(&self.upper, &mut out);
+        out
+    }
+}
+
+/// What a draw item samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Image(usize),
+    Font,
+    Icon,
+}
+
+// ---- Row 9: Port Royal's helm (ca_na.2ld) --------------------------------
+
+/// The destinations' names (ca bar), the flag that lists each, the done
+/// mark's flag and group, the flag that blocks it (0x1405bb9c0..).
+const SHIP_NAMES: [u16; 4] = [0x1841, 0x1842, 0x1843, 0x1844];
+const SHIP_DONE: [(i8, usize); 4] = [(0x74, 0x19), (-1, 0x1a), (0x75, 0x1b), (-1, 0x1c)];
+const SHIP_BLOCK: [i8; 4] = [0x46, -1, 0x47, -1];
+/// The big picture per destination (in, out, idle; SEQD 3).
+const SHIP_PICTURE: [[usize; 3]; 4] = [[1, 0, 2], [4, 3, 5], [7, 6, 8], [10, 9, 11]];
+/// "Go", "Quit", "This place is not accessible now."
+const SHIP_GO: [u16; 2] = [0x1849, 0x184a];
+const SHIP_BLOCKED: u16 = 0x47e5;
+/// The ship's place by story flag (0x1405bba78).
+const SHIP_PLACE: [(u32, usize); 4] = [(0x4040, 0), (0x4042, 2), (0x4043, 3), (0x4049, 2)];
+
+pub fn ship_messages() -> Vec<u16> {
+    let mut v: Vec<u16> = SHIP_NAMES.to_vec();
+    v.extend(SHIP_GO);
+    v.push(SHIP_BLOCKED);
+    v
+}
+
+/// FUN_140318560 / FUN_140318c20 / FUN_140317310 / FUN_140317760.
+pub struct ShipMenu {
+    pub state: State,
+    messages: BTreeMap<u16, Vec<u8>>,
+    back: LayoutTask,
+    /// SEQD 1, 2 and 3 sprites.
+    sprites: [Sprites; 4],
+    /// The listed destinations.
+    list: Vec<usize>,
+    cursor: usize,
+    picture: Option<Id>,
+    marks: Vec<Option<Id>>,
+    blocked: Option<Id>,
+    frame: Option<Id>,
+    go: Vec<Id>,
+    go_cursor: usize,
+    page: u8,
+    substate: u8,
+    exit: bool,
+    glove: Option<Id>,
+    pub sound_playing: bool,
+}
+
+impl ShipMenu {
+    pub fn open(
+        layout: &Layout,
+        state: State,
+        messages: BTreeMap<u16, Vec<u8>>,
+    ) -> (Self, Vec<u32>) {
+        let black_pearl = !state.flag(0x39);
+        let mut list = vec![0];
+        if black_pearl {
+            list.push(1);
+        }
+        if state.flag(0x3a) {
+            list.push(2);
+        }
+        if state.flag(0x3b) {
+            list.push(3);
+        }
+        let mut place = SHIP_PLACE
+            .iter()
+            .find(|(f, _)| state.story_flags.contains(f))
+            .map_or(0, |&(_, p)| p);
+        if place != 0 && !black_pearl {
+            place -= 1;
+        }
+        let cursor = place.min(list.len() - 1);
+        let mut m = Self {
+            state,
+            messages,
+            back: LayoutTask::new(layout, 0),
+            sprites: Default::default(),
+            list,
+            cursor,
+            picture: None,
+            marks: Vec::new(),
+            blocked: None,
+            frame: None,
+            go: Vec::new(),
+            go_cursor: 1,
+            page: 0,
+            substate: 0,
+            exit: false,
+            glove: None,
+            sound_playing: true,
+        };
+        m.back.set_scene(0, Some(1));
+        if layout.sequences.len() > 2 {
+            let seq = &layout.sequences[2];
+            for &d in &m.list.clone() {
+                let (f, g) = SHIP_DONE[d];
+                let mark = if f >= 0 && m.state.flag(f) {
+                    Some(m.sprites[2].create(seq, 0x753b, 2, g, None, None))
+                } else {
+                    None
+                };
+                m.marks.push(mark);
+            }
+        }
+        (m, vec![0x4276])
+    }
+
+    fn msg(&self, id: u16) -> Vec<u8> {
+        self.messages.get(&id).cloned().unwrap_or_default()
+    }
+
+    fn destination(&self) -> usize {
+        self.list[self.cursor.min(self.list.len() - 1)]
+    }
+
+    /// FUN_140319360: the destination's big picture.
+    fn show_picture(&mut self, layout: &Layout) {
+        let Some(seq) = layout.sequences.get(3) else {
+            return;
+        };
+        if let Some(p) = self.picture.take()
+            && self.sprites[3].alive(p)
+        {
+            let out = SHIP_PICTURE[self.destination()][1];
+            self.sprites[3].close(seq, p, out);
+        }
+        let d = self.destination();
+        let [i, _, idle] = SHIP_PICTURE[d];
+        let p = self.sprites[3].create(seq, 0x753f, 3, i, Some(idle), None);
+        self.picture = Some(p);
+    }
+
+    pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        if !self.exit {
+            if trig != 0 {
+                self.sound_playing = false;
+                if self.back.scene == 0 {
+                    self.back.set_scene(1, None);
+                }
+            }
+            match self.page {
+                0 => self.list_tick(layout, trig, repeat, &mut sounds),
+                _ => self.go_tick(layout, trig, repeat, &mut sounds),
+            }
+        }
+        self.back.update(layout, 1.);
+        for (k, s) in self.sprites.iter_mut().enumerate() {
+            if let Some(seq) = layout.sequences.get(k) {
+                s.update(seq);
+            }
+        }
+        sounds
+    }
+
+    fn list_tick(&mut self, layout: &Layout, trig: u64, repeat: u64, sounds: &mut Vec<u32>) {
+        if self.substate == 0 {
+            if self.back.scene == 1 {
+                self.substate = 1;
+                self.show_picture(layout);
+                let d = self.destination();
+                mark_seen(&mut self.state, 1, d);
+            }
+            return;
+        }
+        let n = self.list.len();
+        let before = self.cursor;
+        if repeat & LEFT != 0 {
+            if self.cursor > 0 {
+                self.cursor -= 1;
+            } else if trig & LEFT != 0 {
+                self.cursor = n - 1;
+            }
+        } else if repeat & RIGHT != 0 {
+            if self.cursor + 1 < n {
+                self.cursor += 1;
+            } else if trig & RIGHT != 0 {
+                self.cursor = 0;
+            }
+        }
+        if self.cursor != before {
+            sounds.push(SOUND_CURSOR);
+            self.close_blocked(layout);
+            let old = self.list[before];
+            if let (Some(p), Some(seq)) = (self.picture.take(), layout.sequences.get(3))
+                && self.sprites[3].alive(p)
+            {
+                self.sprites[3].close(seq, p, SHIP_PICTURE[old][1]);
+            }
+            self.show_picture(layout);
+            let d = self.destination();
+            mark_seen(&mut self.state, 1, d);
+            return;
+        }
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        if trig & DECIDE != 0 {
+            sounds.push(SOUND_DECIDE);
+            let d = self.destination();
+            if SHIP_BLOCK[d] >= 0 && self.state.flag(SHIP_BLOCK[d]) {
+                if self.blocked.is_none_or(|b| !self.sprites[2].alive(b)) {
+                    let t = text(self.msg(SHIP_BLOCKED), 2);
+                    self.blocked =
+                        Some(self.sprites[2].create(seq, 0x7546, 2, 0x14, Some(0x15), Some(t)));
+                }
+                return;
+            }
+            self.close_blocked(layout);
+            let f = self.sprites[2].create(seq, 0x753d, 2, 7, Some(8), None);
+            self.frame = Some(f);
+            let h = seq.groups[10].ui_padding as f32;
+            self.go = SHIP_GO
+                .iter()
+                .enumerate()
+                .map(|(i, &id)| {
+                    let g = 10 + i;
+                    let r = self.sprites[2].create(
+                        seq,
+                        0x753e,
+                        2,
+                        g,
+                        None,
+                        Some(text(self.msg(id), 0)),
+                    );
+                    self.sprites[2].attach(r, f);
+                    self.sprites[2].get_mut(r).die_with_parent = true;
+                    self.sprites[2].get_mut(r).offset = [0., h * i as f32];
+                    r
+                })
+                .collect();
+            self.go_cursor = 1;
+            self.page = 1;
+        } else if trig & (CANCEL | START) != 0 {
+            sounds.push(SOUND_BACK);
+            if self.blocked.is_some_and(|b| self.sprites[2].alive(b)) {
+                self.close_blocked(layout);
+            } else {
+                self.start_exit(layout);
+            }
+        }
+    }
+
+    fn close_blocked(&mut self, layout: &Layout) {
+        if let (Some(b), Some(seq)) = (self.blocked.take(), layout.sequences.get(2))
+            && self.sprites[2].alive(b)
+        {
+            self.sprites[2].close(seq, b, 0x16);
+        }
+    }
+
+    fn go_tick(&mut self, layout: &Layout, trig: u64, repeat: u64, sounds: &mut Vec<u32>) {
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        if self.substate == 2 {
+            if self.frame.is_none_or(|f| !self.sprites[2].alive(f)) {
+                self.frame = None;
+                self.go.clear();
+                self.page = 0;
+                self.substate = 1;
+            }
+            return;
+        }
+        self.substate = 1;
+        let before = self.go_cursor;
+        if repeat & UP != 0 && self.go_cursor > 0 {
+            self.go_cursor -= 1;
+        } else if repeat & DOWN != 0 && self.go_cursor + 1 < self.go.len() {
+            self.go_cursor += 1;
+        }
+        if self.go_cursor != before {
+            sounds.push(SOUND_CURSOR);
+            return;
+        }
+        if trig & DECIDE != 0 {
+            sounds.push(SOUND_DECIDE);
+            if self.go_cursor == 0 {
+                self.state.answer = 0x3c + self.destination() as i32;
+                self.start_exit(layout);
+            } else {
+                self.close_go(seq);
+            }
+        } else if trig & CANCEL != 0 {
+            sounds.push(SOUND_BACK);
+            self.close_go(seq);
+        }
+    }
+
+    fn close_go(&mut self, seq: &data::sprite_sequence::Sequence) {
+        if let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f)) {
+            self.sprites[2].close(seq, f, 9);
+        }
+        self.substate = 2;
+    }
+
+    fn start_exit(&mut self, layout: &Layout) {
+        self.exit = true;
+        self.back.set_scene(2, None);
+        if let (Some(p), Some(seq)) = (self.picture.take(), layout.sequences.get(3))
+            && self.sprites[3].alive(p)
+        {
+            self.sprites[3].close(seq, p, SHIP_PICTURE[self.destination()][1]);
+        }
+        self.close_blocked(layout);
+        if let Some(seq) = layout.sequences.get(2) {
+            if let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f)) {
+                self.sprites[2].close(seq, f, 9);
+            }
+            for m in self.marks.iter().flatten() {
+                self.sprites[2].kill(*m);
+            }
+        }
+        if let Some(g) = self.glove.take() {
+            self.sprites[2].kill(g);
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.exit
+            && (self.back.dead || !self.back.player.alive())
+            && self.sprites.iter().all(|s| s.list.iter().all(|x| x.dead))
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let m = Modifiers::default();
+        let mut out = Vec::new();
+        if !self.back.dead {
+            for (prop, player, origin) in self.back.player.visible(layout, [0, 0]) {
+                out.push((
+                    Sheet::Image(prop.texture),
+                    layout.sequences[prop.sequence].quads(player, origin, &m),
+                ));
+            }
+        }
+        // The title: the destination's name (FUN_1402fa000) on its anchor.
+        let name = self.msg(SHIP_NAMES[self.destination()]);
+        if let Some(a) = [0x46, 0x48, 0x47]
+            .iter()
+            .find_map(|&g| anchor(layout, &self.back, g))
+        {
+            let q = sprite_player::text_quads(
+                &name,
+                a.at,
+                TEXT_SIZE,
+                2,
+                0.,
+                [0.898, 0.898, 0.898, a.color[3]],
+                true,
+                font,
+            );
+            out.push((Sheet::Font, q.glyphs));
+        }
+        for (k, s) in self.sprites.iter().enumerate() {
+            let Some(seq) = layout.sequences.get(k) else {
+                continue;
+            };
+            for (sheet, quads) in s.draw(seq, font) {
+                out.push((
+                    match sheet {
+                        sprite_player::Sheet::Art(i) => Sheet::Image(i),
+                        sprite_player::Sheet::Font => Sheet::Font,
+                        sprite_player::Sheet::Icon => Sheet::Icon,
+                    },
+                    quads,
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// One of the world screens.
+pub enum Screen {
+    Rows(Box<RowMenu>),
+    Ship(Box<ShipMenu>),
+}
+
+impl Screen {
+    pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
+        match self {
+            Self::Rows(m) => m.frame(layout, trig, repeat),
+            Self::Ship(m) => m.frame(layout, trig, repeat),
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        match self {
+            Self::Rows(m) => m.done(),
+            Self::Ship(m) => m.done(),
+        }
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        match self {
+            Self::Rows(m) => m.draw(layout, font),
+            Self::Ship(m) => m.draw(layout, font),
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        match self {
+            Self::Rows(m) => &m.state,
+            Self::Ship(m) => &m.state,
+        }
+    }
+
+    /// The opening sound is still playing (stopped by the first press).
+    pub fn sound_playing(&self) -> bool {
+        match self {
+            Self::Rows(m) => m.sound_playing,
+            Self::Ship(m) => m.sound_playing,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cleared_cup_offers_its_rounds_and_hades_steps_by_ten() {
+        let cups = HE_CO2.cups.unwrap();
+        assert_eq!(cups.rounds[3], 50);
+        assert_eq!(spec("he_co.").map(|s| s.file), Some("he_co.2ld"));
+        assert_eq!(spec("he_co2").map(|s| s.file), Some("he_co2.2ld"));
+        assert_eq!(for_signal(0x16), Some(Kind::Rows("he_co2")));
+    }
+
+    #[test]
+    fn the_job_board_follows_the_area() {
+        assert_eq!(job_board(6).answers, &[0x3c, 0x3d, 0x3e]);
+        assert_eq!(job_board(7).answers, &[0x3f, 0x40, 0x41]);
+        assert_eq!(job_board(7).seen_first, 3);
+        assert_eq!(for_signal(0x62), Some(Kind::Rows("tt_pt")));
+    }
+
+    #[test]
+    fn signals_open_their_rows() {
+        assert_eq!(for_signal(0x57), Some(Kind::Rows("tr_tm")));
+        assert_eq!(for_signal(0x76), Some(Kind::Ship));
+        assert_eq!(for_signal(0x60), None);
+        assert_eq!(spec("hb_co").map(|s| s.answers.len()), Some(3));
+    }
+
+    #[test]
+    fn seen_bits_sit_in_their_block() {
+        let mut s = State::default();
+        assert!(!seen(&s, 5, 2));
+        mark_seen(&mut s, 5, 2);
+        assert_eq!(s.seen[5], 4);
+        assert!(seen(&s, 5, 2));
+    }
+
+    #[test]
+    fn every_row_text_is_asked_for() {
+        let ids = messages(&TR_TM);
+        for id in [0x433, 0x434, 0x1f75, 0x441, 0x43f, 0x440, 0x442] {
+            assert!(ids.contains(&id), "{id:#x}");
+        }
+    }
+}
