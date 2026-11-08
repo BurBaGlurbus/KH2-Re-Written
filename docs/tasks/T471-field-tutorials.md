@@ -22,7 +22,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | --- | --- |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` (clean export of `HEAD` plus this change) | PASS |
 | `cargo test --locked -p audio -p data -p visual -p main` (new: picture code, `tutorial-*` entry pick) | PASS |
-| Entering tt06 / tt28 / hb13 on a new game and seeing the window | NOT RUN |
+| A 460-tick `--autoplay` in tt06 with the release build (`%LOCALAPPDATA%\KH2FinalRewrite\research\field-hud-20261107\runs\tt06a`) | PASS: `tutorial-campme` ran, message 0x44b3 opened at tick 2, paged with se000 #24 and closed itself at tick 376; its picture code drew the Kingdom Key pointing at the navigation map. The text's button icon (code 0x09) is missing: the talk text engine does not draw icons yet. |
 | Against the installed game | NOT RUN |
 
 ## Uncertainty
@@ -35,8 +35,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 
 ## Verdict
 
-PASS for the build and unit checks; seeing the tutorials in the field is NOT RUN.
+PASS for the build, unit checks and the tt06 run; the other areas' tutorials and the comparison with the game are NOT RUN.
 
 ## Next
 
-A new-game run into tt06 (the camp tutorial) and tt28 (Drive), then the cutscene windows of opcode 0x2d.
+The button icons (code 0x09) in the talk text, then the cutscene windows of opcode 0x2d.

@@ -3,7 +3,7 @@
 Owner Claude, 2026-11-08, requested by burba in the project thread (GitHub issue #183). Gate: field HUD; no final gate is inferred.
 Prerequisites: T420 (GPU HUD canvas), the level-up panels and treasure windows (`visual::level_up`, `visual::treasure_info`), `visual::hud_slots`. Build identity: local `main` from `5165968` plus this change, package 0.1.2. Source: the selected Steam KH2FM build (Steam build 15194255); the install was only read.
 
-Private evidence (outside the checkout): the trace `%LOCALAPPDATA%\KH2FinalRewrite\research\field-hud-20261107\field-hud-spec.md` (headless Ghidra 12.1.4 on a read-only project copy; decompiled routines in `out\`), radar pictures decoded under `%USERPROFILE%\kh2-hud183\`.
+Private evidence (outside the checkout): the trace `%LOCALAPPDATA%\KH2FinalRewrite\research\field-hud-20261107\field-hud-spec.md` (headless Ghidra 12.1.4 on a read-only project copy; decompiled routines in `out\`), the run captures under `runs\` there.
 
 ## What the executable does, and what was built
 
@@ -21,7 +21,7 @@ All five windows are made by `FUN_14017b1d0` from the HUD start-up; their slot h
 | --- | --- |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` (a clean export of `HEAD` plus this change; the shared folder held other threads' unfinished work) | PASS |
 | `cargo test --locked -p audio -p data -p visual -p main` (new: popup centring, counter groups, ease, info bar scissor, radar layout and header) | PASS |
-| A run of the field with the windows on screen | NOT RUN |
+| Unattended `--prize-tour` (arena) and a 460-tick `--autoplay` in tt06 with the release build (captures under `%LOCALAPPDATA%\KH2FinalRewrite\research\field-hud-20261107\runs\`) | PASS: NEXT LEVEL and OBTAINED MUNNY! stack at the top left, the EXP number rises at the kill; in tt06 the navigation map shows the room with the cursor moving and turning with Sora. The information bar was not raised (no mission in either room). |
 | Against the installed game | NOT RUN |
 
 ## Uncertainty
@@ -34,7 +34,7 @@ All five windows are made by `FUN_14017b1d0` from the HUD start-up; their slot h
 
 ## Verdict
 
-PASS for the build and unit checks; the on-screen result and the comparison with the game are NOT RUN.
+PASS for the build, unit checks and the two runs; the information bar on screen and the comparison with the game are NOT RUN.
 
 ## Next
 
