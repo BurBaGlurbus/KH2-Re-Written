@@ -46,13 +46,18 @@ Private evidence (outside the checkout): specs under `%LOCALAPPDATA%\KH2FinalRew
 | `hca.mp4` headless decode (`movie_probe`) | PASS: 1280×720 at 30 fps, 826 pictures in 27.56 s, the clock from the sound |
 | hb08 event 409 (`hca`) in the game window | PASS: plays to its end (frame 826), captures in `screens\movie-hb409` |
 | Unit tests (event script, cipher, actor motion, screen effects, Theater list, ending, story) | PASS (`cargo test --locked`) |
-| Theater in the window (`title … --autoplay-theater`, `KH2RW_THEATER=1`) | PASS for the list: logo, chapters, locked rows, cursor, scene list, help; captures in `screens	heater`. The chapter pictures do not show (their originals are not read by the linear 8-bit decoder and they have no HD file under the `_2ld<N>` names) |
+| Theater in the window (`title … --autoplay-theater`, `KH2RW_THEATER=1`) | PASS for the list: logo, chapters, locked rows, cursor, scene list, help, and the chapter pictures (the HD pages `-<N>.png` of `menu/eventviewer.2ld`, the language-less file the exe loads); captures in `screens	heater` |
 | A scene picked from the Theater, played and back on the same rows | NOT RUN unattended (the title's pick hands over to the event part only when not unattended) |
 | tt02 event 204 (balloons) | PARTIAL: the event plays; its balloon text 0x47d3 is in neither tt.bar nor sys.bar, so no balloon shows |
 | The ending screen (`ending … --autoplay 420 --capture`) | PASS for the picture (Beginner), the report rows and End_Piano; the picture covers only the right part of the screen and the hint's button icons are missing — not compared with the original |
-| New Game into tt01 with story events | NOT RUN (needs the launcher's game flow; the image and the hand-over are unit-tested only) |
+| New Game into tt01 with story events | PARTIAL: the field starts at tt01 from the fresh image (`new_game_save` + `room … --load-image`, `KH2RW_STORY_EVENTS=1`), but the room's place-from-image path keeps the area's own programs instead of the save's program table (52), so the prologue's arrival event did not play |
 | The ending chain from the last fight | NOT RUN (needs the eh20 fight won in story mode) |
 | Comparison with the original game | NOT RUN |
+
+## Later fixes (2026-11-08)
+
+- The Atlantica musicals (another thread's T462) read ops 0x32/0x33/0x34/0x51 as raw records; they now read the decoded ones (0x33's +0x10 is the note's jump frame, as that trace found).
+- Balloon text 0x47d3 (tt02 event 204) is in no world, sys, jm or title message file; the balloon looks in three loaded message slots (FUN_1403ad9a0, `DAT_142a11668`), the third of which is not traced.
 
 ## Uncertainty
 
