@@ -143,6 +143,7 @@ pub mod victim_hit;
 pub mod wall_hit;
 pub mod weapon_trail;
 pub mod world_map_camp;
+pub mod world_player_tour;
 
 pub fn player_object_default() -> String {
     "P_EX100".into()
@@ -6119,7 +6120,13 @@ pub fn area_transition(
         *to = game_save::row_with_presets(*to, &next.members.presets);
     }
     party_room::follow_party_table(&mut game, next.world);
-    outfit::enter_place(&mut game, &next.members);
+    // The Light Cycle's missions spawn its rider as the player (T463).
+    let mut members = next.members.clone();
+    members.player = player::light_cycle::place_player(
+        members.player,
+        next.state.setup.missions.iter().map(|m| m.0),
+    );
+    outfit::enter_place(&mut game, &members);
     area.current = next;
     area.loads += 1;
     // The old area's effects end with it; the new area's start next tick.
@@ -17498,7 +17505,11 @@ fn prepare_with(
         game.drive = Some(d);
         // The room's body is the place's (`memt`), from its first frame.
         if let Some(area) = area_res.as_ref() {
-            drive_room::start_on_place(&mut game, area.current.members.player);
+            let player = player::light_cycle::place_player(
+                area.current.members.player,
+                area.current.state.setup.missions.iter().map(|m| m.0),
+            );
+            drive_room::start_on_place(&mut game, player);
         }
     }
     let output = if loaded.banks.numbers().is_empty() {

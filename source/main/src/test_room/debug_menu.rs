@@ -2238,6 +2238,7 @@ pub fn tick(
         menu.show_outfit_page(page);
     }
     if game.autoplay.is_some() {
+        world_player_tour::tick(&mut game, area.as_deref_mut());
         if game.enemy_tour {
             enemy_tour::show_page(game.captures_taken, &mut menu, &mut gallery);
         }

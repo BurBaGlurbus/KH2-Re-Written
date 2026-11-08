@@ -139,10 +139,12 @@ impl RoomHooks {
     pub const NONE: RoomHooks = RoomHooks {
         new_fighter: no_extension,
         frozen: |_| false,
-        drive: |_, _| SoraDrive {
+        drive: |game, tick| SoraDrive {
             bench: None,
-            commands_only: false,
-            script: None,
+            // [Test] The world players' run casts and uses nothing.
+            commands_only: super::world_player_tour::script(game, tick).is_some(),
+            // [Test] The world players' unattended script, when asked for.
+            script: super::world_player_tour::script(game, tick),
             buttons: ExtraButtons {
                 shotlock: false,
                 flow: false,

@@ -107,6 +107,40 @@ pub struct FormSources {
     pub texcommon: Option<data::object_effect::Dpd>,
     /// `obj/PRIZE.mdlx`'s effect: the prizes' sprites.
     pub prize_pax: Option<Arc<data::object_effect::Pax>>,
+    /// Lion Sora's dash numbers: his PRTY record (objentry +0x4e) and the
+    /// SSTM fields ACTION_LKDASH reads.
+    pub lion: Option<player::lion::Tuning>,
+    /// plrp's kind-7 ability lists (keys 0 and 1), for a save with no Lion
+    /// record.
+    pub lion_start: Vec<u16>,
+    /// Merman Sora's (object 0x3be) PRTY word 8 and swim dash fields.
+    pub merman: Option<player::merman::Tuning>,
+    /// The Light Cycle rider's (object 0x5f5) PRTY speeds.
+    pub cycle: Option<player::light_cycle::Tuning>,
+}
+
+/// `object`'s PRTY record words (FUN_1403e9590, objentry +0x4e) and the
+/// SSTM record (the bytes at its pointer).
+fn prty_and_sstm<'a>(
+    pref: &'a [u8],
+    object: &objentry::ObjectEntry,
+) -> Option<([u32; 13], &'a [u8])> {
+    let prty = party_records::read_prty(bar_entry(pref, b"prty").ok()?).ok()?;
+    let offset = actor_physics::prty_offset(&prty.offsets, object.neo_moveset as i16 as i32)?;
+    let words = prty
+        .records
+        .iter()
+        .find(|r| r.offset == offset && !r.overlaps_table)?
+        .words;
+    let sstm = bar_entry(pref, b"sstm").ok()?;
+    let at = u32::from_le_bytes(sstm.get(4..8)?.try_into().ok()?) as usize;
+    Some((words, sstm.get(at..)?))
+}
+
+/// The dash numbers of `object`'s PRTY record and SSTM.
+fn lion_tuning(pref: &[u8], object: &objentry::ObjectEntry) -> Option<player::lion::Tuning> {
+    let (words, sstm) = prty_and_sstm(pref, object)?;
+    player::lion::Tuning::read(&words, sstm)
 }
 
 /// The Keyblade items a kit holds: slot 0's (the member's equipped weapon)
@@ -181,6 +215,36 @@ impl FormSources {
             .collect();
         let starting =
             data::battle_tables::form_starting_abilities(bar_entry(battle, b"plrp")?, 0)?;
+        let mut lion_start = Vec::new();
+        for key in [0, 1] {
+            for (kind, list) in
+                data::battle_tables::form_starting_abilities(bar_entry(battle, b"plrp")?, key)?
+            {
+                if u32::from(kind) == player::lion::KIND {
+                    lion_start.extend(list);
+                }
+            }
+        }
+        let pref = bar_entry(system, b"pref")?;
+        // P_LK100: Sora's character with kind 7 at +0x57.
+        let lion = objects
+            .iter()
+            .find(|o| u32::from(o.form) == player::lion::KIND && o.character == 1)
+            .and_then(|o| lion_tuning(pref, o));
+        let merman = objects
+            .iter()
+            .find(|o| o.object_id == player::player_class::object::MERMAN)
+            .and_then(|o| prty_and_sstm(pref, o))
+            .and_then(|(words, sstm)| player::merman::Tuning::read(&words, sstm));
+        // The rider's PRTY record (54): FUN_1403e9590(0x36).
+        let cycle = objects
+            .iter()
+            .find(|o| o.object_id == player::player_class::object::LIGHT_CYCLE)
+            .and_then(|o| prty_and_sstm(pref, o))
+            .map(|(w, _)| player::light_cycle::Tuning {
+                walk: f32::from_bits(w[0]),
+                run: f32::from_bits(w[1]),
+            });
         Ok(FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),
@@ -192,7 +256,7 @@ impl FormSources {
             weapon_joint,
             second_joint,
             ptya: bar_entry(battle, b"ptya")?.to_vec(),
-            pref: bar_entry(system, b"pref")?.to_vec(),
+            pref: pref.to_vec(),
             went: bar_entry(system, b"went")?.to_vec(),
             wmst: bar_entry(system, b"wmst")?.to_vec(),
             items: items.to_vec(),
@@ -220,6 +284,10 @@ impl FormSources {
             texcommon: None,
             prize_pax: None,
             revert_label: Vec::new(),
+            lion,
+            lion_start,
+            merman,
+            cycle,
         })
     }
 
@@ -612,6 +680,32 @@ impl FormSources {
                         player::WALL_RECOIL_AIR,
                         summon::CALL_MOTION,
                         summon::APPEAR_MOTION,
+                    ]
+                } else if player::player_class::Class::of_object(object.object_id)
+                    == player::player_class::Class::LightCycle
+                {
+                    // The rider's start, leans, crash and fragile motions.
+                    use player::light_cycle::motion;
+                    vec![
+                        motion::START,
+                        motion::LEAN_LEFT,
+                        motion::LEAN_RIGHT,
+                        motion::CRASH,
+                        0x1f,
+                        0x20,
+                    ]
+                } else if player::player_class::Class::of_object(object.object_id)
+                    == player::player_class::Class::Merman
+                {
+                    // ACTION_LM's rise and sink, the swim dash and the
+                    // dolphin's catch and release (P_LM100 0x97..0x9b).
+                    use player::merman::motion;
+                    vec![
+                        motion::DASH,
+                        motion::DOLPHIN_CATCH,
+                        motion::DOLPHIN_RELEASE,
+                        motion::SINK,
+                        motion::RISE,
                     ]
                 } else {
                     vec![player::WALL_RECOIL_AIR]
@@ -1019,6 +1113,13 @@ impl DriveRt {
 
     /// FUN_140401d60 case 4 for form `form`'s Drive command.
     pub fn selectable(&self, form: u8, gauge: &player::drive::Gauge) -> bool {
+        // Only YS::SORA answers the Drive message (FUN_140405440 message 4);
+        // the merman's and the Light Cycle's classes leave it to the plain
+        // YS::PLAYER handler, and FUN_140401d60 greys the rows for the lion.
+        let (class, kind) = self.player_class();
+        if !class.drive_usable(kind) {
+            return false;
+        }
         let Some(cmd) = self.src.command(form) else {
             return false;
         };
@@ -1180,6 +1281,26 @@ impl DriveRt {
         self.src
             .kit_object(self.shown, self.outfit)
             .map_or(1, |o| o.weapon_joint)
+    }
+
+    /// FUN_1403a7cb0's class of the player object on screen, and its kind
+    /// (obj+0xde0: the class's own, or for `YS::SORA` the entry's +0x57).
+    pub fn player_class(&self) -> (player::player_class::Class, u32) {
+        use player::player_class::Class;
+        self.src
+            .kit_object(self.shown, self.outfit)
+            .map_or((Class::Sora, 0), |o| {
+                let class = Class::of_object(o.object_id);
+                (class, class.kind(u32::from(o.form)))
+            })
+    }
+
+    /// The dash numbers while the body on screen is lion Sora (kind 7).
+    pub fn lion_tuning(&self) -> Option<player::lion::Tuning> {
+        let (class, kind) = self.player_class();
+        (class == player::player_class::Class::Sora && kind == player::lion::KIND)
+            .then_some(self.src.lion)
+            .flatten()
     }
 
     /// A rebuilt kit for the one on screen is still on its way (a Keyblade
@@ -1624,7 +1745,36 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
         .as_ref()
         .filter(|d| d.active)
         .and_then(|d| d.forms.record(d.form))
-        .copied();
+        .copied()
+        .or_else(|| {
+            // Lion Sora's kind (7) picks the form record after Antiform's
+            // (FUN_1403a7890 / FUN_1403a9220: DAT_1409abda0[kind]), the
+            // save's seventh, whose 24 slots the Lion row of the Abilities
+            // page lists.
+            let lion = game
+                .drive
+                .as_ref()
+                .is_some_and(|d| d.player_class().1 == player::lion::KIND);
+            lion.then(|| {
+                let at = save::state::FORMS + 6 * save::state::FORM_BYTES + 8;
+                let mut record = forms::FormRecord::default();
+                for (k, slot) in record.abilities.iter_mut().enumerate() {
+                    *slot = game.save.base.u16_at(at + k * 2);
+                }
+                // A save that never set it: plrp's kind-7 records, key 0's
+                // (FUN_1403e4530(0), 0x208..0x20b) and key 1's (0x20d and the
+                // dash's 0x20e) [I: what grants key 1's in a real game is not
+                // traced; the room's blank save takes both].
+                if record.abilities.iter().all(|&s| s == 0)
+                    && let Some(d) = game.drive.as_ref()
+                {
+                    for &id in &d.src.lion_start {
+                        record.add_ability(id);
+                    }
+                }
+                record
+            })
+        });
     game.sora.player.abilities =
         game.ability_source
             .build_with_form(&game.ability_slots, &game.equipment, form.as_ref());
@@ -1763,6 +1913,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>) {
         return;
     }
     rebuild_weapons(game);
+    world_players(game);
     let Some(d) = game.drive.as_mut() else { return };
     // FUN_1403ab6f0's battle state.
     let p = game.sora.player.position;
@@ -2552,5 +2703,57 @@ impl Voices {
         let len = cand.len() as u64;
         let i = (self.seed as u64 / (1u64 << 32).div_ceil(len)) as usize;
         Some(self.bank as u32 * 1000 + cand[i.min(cand.len() - 1)] as u32)
+    }
+}
+
+/// The world players' modes follow the body on screen (FUN_1403a7cb0's
+/// class and kind), once its kit has swapped in.
+fn world_players(game: &mut Game) {
+    if game.drive.as_ref().is_none_or(|d| d.kit_pending()) {
+        return;
+    }
+    // Lion Sora (kind 7) dashes, and takes his own ability record, when his
+    // body is the one on screen.
+    let lion = game.drive.as_ref().and_then(|d| d.lion_tuning());
+    if lion.is_some() != game.sora.player.lion_tuning.is_some() {
+        game.sora.player.lion_tuning = lion;
+        game.sora.player.lion = None;
+        rebuild_abilities(game, None);
+    }
+    // Merman Sora (YS::LMPLAYER) swims; the vertical part comes from the
+    // logical pad bits 29, 30 and 32 (FUN_1403a8fa0).
+    let merman = game.drive.as_ref().and_then(|d| {
+        (d.player_class().0 == player::player_class::Class::Merman)
+            .then_some(d.src.merman)
+            .flatten()
+    });
+    if merman.is_some() != game.sora.player.merman_tuning.is_some() {
+        game.sora.player.merman_tuning = merman;
+        game.sora.player.swim = Default::default();
+    }
+    game.sora.player.swim.vertical = super::world_player_tour::vertical(game)
+        .unwrap_or_else(|| player::merman::vertical(game.pad.held));
+    // The Light Cycle's rider (YS::TRPLAYER) rides on PRTY 54's speeds; the
+    // init plays motion 0x2c.
+    let cycle = game.drive.as_ref().and_then(|d| {
+        (d.player_class().0 == player::player_class::Class::LightCycle)
+            .then_some(d.src.cycle)
+            .flatten()
+    });
+    let riding = cycle.is_some();
+    if riding != game.sora.player.cycle_tuning.is_some()
+        && let Some(t) = cycle.or(game.sora.player.cycle_tuning)
+    {
+        let Game { sora, clips, .. } = &mut *game;
+        sora.player.cycle_tuning = cycle;
+        sora.player.cycle = player::light_cycle::Cycle::start(&t);
+        if riding {
+            sora.player
+                .play_motion(player::light_cycle::motion::START, 0., clips);
+        }
+    }
+    // Slot 22's motion 0x1e, then the game over (FUN_1403fcd20).
+    if game.sora.player.cycle_tuning.is_some() && game.sora.player.cycle.crashed {
+        game.sora.vitals.hp = 0;
     }
 }
