@@ -3655,7 +3655,7 @@ pub fn load_camp_source(
                 .collect();
             // `menu/<lang>/mixdata.bar` and its texts (FUN_14029f260).
             let mixdata = data::path_lookup::Library::open(source)
-                .and_then(|mut l| Ok(l.read("menu/us/mixdata.bar")?))
+                .and_then(|mut l| l.read("menu/us/mixdata.bar"))
                 .map_err(|e| e.to_string())
                 .and_then(|b| data::mixdata::read(&b).map_err(|e| e.to_string()));
             let (mixdata, synthesis_texts) = match mixdata {
