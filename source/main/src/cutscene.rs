@@ -177,6 +177,8 @@ struct BgGroups {
     shown: Option<u64>,
     /// The event fog last applied.
     fog: Option<event::screen_effects::EventFog>,
+    /// The sky shown (0x4B).
+    sky: bool,
 }
 
 /// SeqFocus (0x18, FUN_1402da870): a record's byte +2 is 0 for on, else off;
@@ -242,10 +244,18 @@ fn room_animation(
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
     let mask = event.timeline.bg_mask(bg.initial, event.frame);
-    if bg.shown != Some(mask) || !added.is_empty() {
+    // SkyOff (0x4B): the models without a background group are the sky.
+    let sky = event.timeline.screen.sky(event.frame);
+    if bg.shown != Some(mask) || bg.sky != sky || !added.is_empty() {
         bg.shown = Some(mask);
+        bg.sky = sky;
         for (chunk, mut visibility) in &mut chunks {
-            *visibility = if visual::room::chunk_visible(chunk.0, mask) {
+            let shown = if chunk.0 == visual::room::NO_GROUP {
+                sky
+            } else {
+                visual::room::chunk_visible(chunk.0, mask)
+            };
+            *visibility = if shown {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
@@ -1541,6 +1551,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 initial: bg_mask,
                 shown: None,
                 fog: None,
+                sky: true,
             })
             .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
             .insert_resource(ClearColor(Color::BLACK))

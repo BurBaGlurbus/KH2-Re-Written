@@ -44,6 +44,8 @@ pub struct ScreenEffects {
     pub movie: Option<String>,
     /// 0x49 and 0x48 in script order.
     pub fogs: Vec<FogRecord>,
+    /// 0x4B: (frame, sky shown).
+    pub skies: Vec<(i32, bool)>,
 }
 
 /// An event fog record.
@@ -135,6 +137,7 @@ impl ScreenEffects {
                     .cross_fades
                     .push((i32::from(*frame), i32::from(*frames), *mode)),
                 Command::Movie { name, .. } => s.movie = Some(name.clone()),
+                Command::Sky { frame, on } => s.skies.push((i32::from(*frame), *on)),
                 Command::Fog {
                     frame,
                     min,
@@ -165,6 +168,17 @@ impl ScreenEffects {
         s.speeds.sort_by_key(|x| x.0);
         s.shakes.sort_by_key(|x| x.frame);
         s
+    }
+
+    /// Whether the sky models are drawn at `frame` (0x4B, FUN_1402da9e0:
+    /// bit 4 of the two sky models' +0x118); shown until a record says
+    /// otherwise.
+    pub fn sky(&self, frame: f32) -> bool {
+        self.skies
+            .iter()
+            .filter(|s| s.0 as f32 <= frame)
+            .max_by_key(|s| s.0)
+            .is_none_or(|s| s.1)
     }
 
     /// The fog at `frame`: the last fog record started (None before any).
@@ -323,6 +337,31 @@ impl ScreenEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sky_follows_the_last_record_and_fog_eases() {
+        let s = ScreenEffects::new(&[
+            Command::Sky {
+                frame: 10,
+                on: false,
+            },
+            Command::Sky {
+                frame: 50,
+                on: true,
+            },
+            Command::BlackFog {
+                frame: 0,
+                frames: 10,
+                from: 6000.,
+                to: 2000.,
+            },
+        ]);
+        assert!(s.sky(5.));
+        assert!(!s.sky(20.));
+        assert!(s.sky(60.));
+        let f = s.fog(5.).unwrap();
+        assert_eq!((f.far, f.colour), (Some(4000.), [0; 3]));
+    }
 
     #[test]
     fn game_speed_eases_from_the_last_one() {
