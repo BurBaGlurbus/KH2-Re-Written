@@ -8630,6 +8630,26 @@ pub fn simulate(
                 }
             }
         }
+        // Riding a board (FUN_1404064d0): the menu's rows are the mode's
+        // three commands, the fourth stays empty.
+        if let Some(rows) = skateboard_room::menu() {
+            let names = game.reaction_commands.as_ref().map(|r| &r.names);
+            for (i, row) in m.menu.items.iter_mut().enumerate() {
+                match rows.get(i) {
+                    Some(cmd) => {
+                        row.label = names.and_then(|n| n.get(cmd)).cloned().unwrap_or_default();
+                        row.colour = 0;
+                    }
+                    None => {
+                        row.label.clear();
+                        row.colour = 5;
+                    }
+                }
+            }
+            for o in m.menu.opens.iter_mut() {
+                *o = None;
+            }
+        }
         // The second deck's rows and open list, and the art set: battle
         // style 1 while the battle flag is on (DAT_142a11404).
         let deck_room = second_deck::room(&game, world_index);
@@ -8916,6 +8936,16 @@ pub fn simulate(
             second_deck::decide(&mut game, &mut m.menu, decision, &deck_room)
         } else {
             decision
+        };
+        // A riding menu row goes to the board's script (skateboard_room.rs).
+        let decision = match (decision, skateboard_room::menu()) {
+            (Decision::Execute(row) | Decision::Open(row), Some(rows)) => {
+                if let Some(&cmd) = rows.get(row) {
+                    skateboard_room::choose(cmd);
+                }
+                Decision::None
+            }
+            (d, _) => d,
         };
         match decision {
             // Limit Form: the Magic slot is "Limit" (0x2c3, submenu 12).

@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `KH2RW_BOARD_TOUR=1` (unattended): Sora stands at the area's first board
 /// at tick 30 and presses Triangle at 60 (Hop On); the stick pushes forward
-/// from 90, Jump at 240, Triangle (Get Off) at 420. [Tour setup.]
+/// from 90, Heelflip at 120, Jump at 240, Method Grab at 270, Triangle
+/// (Get Off) at 420. [Tour setup.]
 fn tour() -> bool {
     std::env::var_os("KH2RW_BOARD_TOUR").is_some()
 }
@@ -38,6 +39,36 @@ const REACTION_BIT: u64 = 0x400;
 static RIDING: AtomicBool = AtomicBool::new(false);
 static SHAPES: Mutex<Vec<rc::Shape>> = Mutex::new(Vec::new());
 static WANTED: Mutex<Option<usize>> = Mutex::new(None);
+/// The riding command menu's rows this tick (FUN_1404064d0), and a row the
+/// player chose.
+static MENU: Mutex<Option<[u16; 3]>> = Mutex::new(None);
+static CHOSEN: Mutex<Option<u16>> = Mutex::new(None);
+
+/// The board's commands: Jump (the mode's Jump slot) and Get Off.
+const JUMP: u16 = 454;
+const GET_OFF: u16 = 330;
+/// Pop-Jump (510): `edge_jump` with the move's direction and 200 high.
+const POP_JUMP: u16 = 510;
+const POP_JUMP_HEIGHT: f32 = 200.;
+/// Every trick's score window but Heelflip's (509, 24).
+const SCORE_WINDOW: f32 = 60.;
+const HEELFLIP: u16 = 509;
+const HEELFLIP_WINDOW: f32 = 24.;
+/// Method Grab (513) and Air Walk (514) only work in the air.
+const AIR_ONLY: [u16; 2] = [513, 514];
+
+/// The riding menu's three commands while Sora rides (the command menu
+/// shows them in place of its rows).
+pub fn menu() -> Option<[u16; 3]> {
+    MENU.lock().ok().and_then(|m| *m)
+}
+
+/// A row of the riding menu was chosen.
+pub fn choose(command: u16) {
+    if let Ok(mut c) = CHOSEN.lock() {
+        *c = Some(command);
+    }
+}
 
 /// Sora is on a board: the field's own movement leaves the pad alone.
 pub fn riding() -> bool {
@@ -284,15 +315,29 @@ pub fn tick(
     }
     let Some(k) = boards.ride.as_ref().map(|r| r.board) else {
         RIDING.store(false, Ordering::Relaxed);
+        if let Ok(mut m) = MENU.lock() {
+            *m = None;
+        }
         return;
     };
+    // The tour picks Heelflip (509) riding and Method Grab (513) in the air.
+    if tour() && tick == 120 {
+        choose(HEELFLIP);
+    }
+    if tour() && tick == 270 {
+        choose(513);
+    }
+    let chosen = CHOSEN.lock().ok().and_then(|mut c| c.take());
     RIDING.store(true, Ordering::Relaxed);
     let object = boards.list[k].object;
     // Triangle: Get Off (330): `obj_detach`, Sora's motion 0.
-    if game.pad.pressed & REACTION_BIT != 0 || tour() && tick == 420 {
+    if game.pad.pressed & REACTION_BIT != 0 || chosen == Some(GET_OFF) || tour() && tick == 420 {
         game.event(serde_json::json!({"event":"skateboard_get_off","tick":tick}));
         boards.ride = None;
         RIDING.store(false, Ordering::Relaxed);
+        if let Ok(mut m) = MENU.lock() {
+            *m = None;
+        }
         return;
     }
     let Some(ride) = boards.ride.as_mut() else {
@@ -310,7 +355,7 @@ pub fn tick(
     let forward = (look_at - eye).xz().normalize_or(Vec2::NEG_Y);
     let right = Vec2::new(-forward.y, forward.x);
     let d = forward * stick.y + right * stick.x;
-    let jump = game.pad.pressed & JUMP_BIT != 0 || tour() && tick == 240;
+    let jump = game.pad.pressed & JUMP_BIT != 0 || chosen == Some(JUMP) || tour() && tick == 240;
     let input = board::Input {
         // Scene x/z to the exe's x/-z.
         stick: [d.x, -d.y],
@@ -324,8 +369,20 @@ pub fn tick(
         world: &game.world,
         normal: std::cell::Cell::new(ride.normal),
     };
-    let events = ride.rider.step(&input, &frame, &floor, None);
+    let mut events = ride.rider.step(&input, &frame, &floor, None);
     ride.normal = floor.normal.get();
+    // The board script's trigger-11 cases for the menu's tricks.
+    if let Some(command) = chosen.filter(|c| ![JUMP, GET_OFF].contains(c)) {
+        events.extend(trick(&mut ride.rider, command));
+        game.event(serde_json::json!({"event":"skateboard_trick","tick":tick,"command":command}));
+    }
+    let rows = events.iter().rev().find_map(|e| match e {
+        BoardEvent::CommandMenu(rows) => Some(*rows),
+        _ => None,
+    });
+    if let Ok(mut m) = MENU.lock() {
+        *m = rows;
+    }
     if events
         .iter()
         .any(|e| matches!(e, BoardEvent::Motion { rider, .. } if *rider == board::motion::OLLIE))
@@ -487,4 +544,40 @@ pub fn present(
             Transform::from_translation(b.position).with_rotation(Quat::from_rotation_y(b.yaw))
         };
     }
+}
+
+/// The board script's case for a trick command (F_TT010*.bdx trigger 11):
+/// its capture motion, the motion queued after it, and its points.
+fn trick(rider: &mut Rider, command: u16) -> Vec<BoardEvent> {
+    let Some(t) = board::TRICKS.iter().find(|t| t.command == command) else {
+        return Vec::new();
+    };
+    if AIR_ONLY.contains(&command) && !rider.mode.air() {
+        return Vec::new();
+    }
+    let mut events = Vec::new();
+    if command == POP_JUMP {
+        let [x, _, z] = rider.moved;
+        let w = x.hypot(z);
+        events.extend(rider.edge_jump([x, POP_JUMP_HEIGHT, z, w], board::motion::OLLIE));
+    } else if let Some(m) = t.motion {
+        events.extend(rider.trick(m, t.blend));
+    }
+    if let Some(then) = t.then {
+        events.extend(rider.trick_push(then, 0.));
+    }
+    let points = if command == 512 {
+        board::spin_points(rider.motion)
+    } else {
+        t.points
+    };
+    let window = if command == HEELFLIP {
+        HEELFLIP_WINDOW
+    } else {
+        SCORE_WINDOW
+    };
+    if points > 0 {
+        rider.add_points(points, window);
+    }
+    events
 }
