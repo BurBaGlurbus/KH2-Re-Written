@@ -40,6 +40,8 @@ pub struct Carpet {
     normal: [f32; 3],
     /// The ride motion playing: FUN_1403c6dc0 leaves a playing motion be.
     motion: Option<u32>,
+    /// The carpet models by objentry, read once.
+    models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
 }
 
 static RIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -235,4 +237,105 @@ pub fn tick(
         }
     }
     carpet.motion = g_motion;
+}
+
+/// The escape's carpet object (`AL14_CARPET`, objentry 0x5ea, its state
+/// 0x19) and the field's (`N_AL010_BTL`, 0x168, CARPETOBJ 0x13).
+const ESCAPE_CARPET: u32 = 0x5ea;
+const FIELD_CARPET: u32 = 0x168;
+
+/// A drawn carpet model, with the objentry it shows.
+#[derive(Component)]
+pub struct CarpetPart(u32);
+
+fn carpet_model(
+    source: &data::probe_source::ProbeSource,
+    object: u32,
+) -> Option<skateboard_room::PosedModel> {
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let objects = objentry::read(&library.read("00objentry.bin").ok()?).ok()?;
+    let o = objects.iter().find(|o| o.object_id == object)?;
+    let name = |b: &[u8]| {
+        String::from_utf8_lossy(b)
+            .trim_end_matches('\0')
+            .to_string()
+    };
+    skateboard_room::posed_model(source, &name(&o.model_name), &name(&o.animation_name), 0)
+}
+
+/// Draws the carpet: at the escape's carpet node while the Ruins escape
+/// runs, under Sora while he rides the field carpet.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut carpet: ResMut<Carpet>,
+    game: Res<Game>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    root: Option<Res<SceneRoot>>,
+    mut parts: Query<(&CarpetPart, &mut Transform, &mut Visibility)>,
+) {
+    let Some(root) = root else { return };
+    let wanted = if let Some((pos, rot)) = minigame_room::escape_carpet() {
+        // The exe's frame to the scene's: a half turn about x.
+        let q = Quat::from_xyzw(rot[0], -rot[1], -rot[2], rot[3]);
+        Some((ESCAPE_CARPET, from_world(pos), q))
+    } else if carpet.rider.is_some() {
+        Some((
+            FIELD_CARPET,
+            Vec3::from_array(game.sora.player.position),
+            Quat::from_rotation_y(game.sora.player.yaw),
+        ))
+    } else {
+        None
+    };
+    let mut shown = false;
+    for (part, mut transform, mut visibility) in &mut parts {
+        match wanted {
+            Some((object, at, q)) if object == part.0 => {
+                *transform = Transform::from_translation(at).with_rotation(q);
+                *visibility = Visibility::Inherited;
+                shown = true;
+            }
+            _ => *visibility = Visibility::Hidden,
+        }
+    }
+    let Some((object, at, q)) = wanted else {
+        return;
+    };
+    if shown {
+        return;
+    }
+    let Some(model) = carpet
+        .models
+        .entry(object)
+        .or_insert_with(|| carpet_model(&gallery.source, object).map(Arc::new))
+        .clone()
+    else {
+        return;
+    };
+    let holder = commands
+        .spawn((
+            RoomPart,
+            CarpetPart(object),
+            ChildOf(root.0),
+            Transform::from_translation(at).with_rotation(q),
+            Visibility::default(),
+        ))
+        .id();
+    for (_, entity) in spawn_model(
+        &mut commands,
+        &model.model,
+        &model.pose,
+        holder,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+    ) {
+        if let Some(entity) = entity {
+            commands.entity(entity).insert(RoomPart);
+        }
+    }
 }

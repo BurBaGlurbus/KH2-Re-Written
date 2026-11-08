@@ -690,6 +690,24 @@ impl Rider {
         self.fall_armed = false;
     }
 
+    /// Slot vt+0x18 of modes 0x30 / 0x31 / 0x33 / 0x3d (FUN_14053ce90,
+    /// FUN_14053cf10, FUN_14053ced0, FUN_14053cf50): a jump along `v`
+    /// (xz the direction, y the height, w the speed) into mode 0x31 with
+    /// fall / land 0x100 / 0x101. `obj_jump_direct` (1:227) on the rider
+    /// runs it [I: the native's own body is not traced].
+    pub fn jump_direct(&mut self, mut v: [f32; 4], frame: &Frame) -> Vec<Event> {
+        for c in v.iter_mut() {
+            if c.is_nan() {
+                *c = 0.0;
+            }
+        }
+        self.arm_jump(v);
+        self.fall_motion = motion::AIR;
+        self.land_motion = motion::LAND;
+        self.set_mode(Mode::Jump, frame);
+        std::mem::take(&mut self.events)
+    }
+
     /// Slot vt+0x20 of modes 0x30 / 0x31 / 0x33 / 0x3d (FUN_14053cf90,
     /// FUN_14053d010, FUN_14053cfd0, FUN_14053d050): a jump of height `h`
     /// from here into mode 0x31 with fall / land 0x100 / 0x101.

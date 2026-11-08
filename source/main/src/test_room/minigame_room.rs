@@ -67,6 +67,14 @@ pub fn course_points() -> Vec<(i32, i32)> {
     COURSE_POINTS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
+/// The escape's carpet node this tick: position and rotation (game space).
+static ESCAPE_CARPET: std::sync::Mutex<Option<([f32; 3], [f32; 4])>> = std::sync::Mutex::new(None);
+
+/// Where the escape puts its carpet object (carpet_room.rs draws it).
+pub fn escape_carpet() -> Option<([f32; 3], [f32; 4])> {
+    ESCAPE_CARPET.lock().ok().and_then(|c| *c)
+}
+
 static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A running course game (the escape, the ride) places Sora itself: the
@@ -175,6 +183,9 @@ pub fn tick(
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
+        if let Ok(mut c) = ESCAPE_CARPET.lock() {
+            *c = None;
+        }
         let missions = area.current.state.setup.missions.clone();
         let at = to_world(game.sora.player.position);
         for (id, name) in missions {
@@ -241,6 +252,9 @@ pub fn tick(
             let (camera, _) = escape.task_camera();
             run.camera = Some(view(&camera, vertical(ESCAPE_FOV)));
             game.sora.player.position = from_world(sora.pos).to_array();
+            if let Ok(mut c) = ESCAPE_CARPET.lock() {
+                *c = Some((carpet.pos, carpet.rot));
+            }
         }
         Play::Ride {
             ride,

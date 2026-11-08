@@ -213,6 +213,9 @@ struct Ride {
     rider: Rider,
     /// The ollie's motion started last tick (its take-off follows).
     takeoff_next: bool,
+    /// A held trick (Method Grab, Handstand): its motion, points, period
+    /// and the frames since its last award (the board script's hold thread).
+    hold: Option<Hold>,
     /// The floor normal the last move ended on (engine frame, obj+0x758).
     normal: [f32; 3],
 }
@@ -225,7 +228,7 @@ pub struct Boards {
     shapes: HashMap<u32, Option<data::object_collision::Entry>>,
     /// The area load whose boards are drawn.
     drawn: Option<u32>,
-    models: HashMap<u32, Option<Arc<BoardModel>>>,
+    models: HashMap<u32, Option<Arc<PosedModel>>>,
     rails: HashMap<u16, enemy::route::Route>,
 }
 
@@ -425,6 +428,7 @@ pub fn tick(
             board: k,
             rider,
             takeoff_next: false,
+            hold: None,
             normal: [0., -1., 0.],
         });
         apply(&mut game, object, events, tick);
@@ -528,9 +532,26 @@ pub fn tick(
     if ground {
         game.event(serde_json::json!({"event":"skateboard_grind","tick":tick,"rail":rail_id}));
     }
+    // The board script's hold thread: while the rider's captured motion
+    // stays the trick's, `points` every `period` frames (window 60).
+    if let Some((motion, points, period, timer)) = ride.hold.as_mut() {
+        if ride.rider.motion == *motion {
+            *timer += 1.;
+            if *timer >= *period {
+                *timer = 0.;
+                ride.rider.add_points(*points, SCORE_WINDOW);
+            }
+        } else {
+            ride.hold = None;
+        }
+    }
     // The board script's trigger-11 cases for the menu's tricks.
     if let Some(command) = chosen.filter(|c| ![JUMP, GET_OFF].contains(c)) {
-        events.extend(trick(&mut ride.rider, command));
+        let (ev, hold) = trick(&mut ride.rider, command, &frame);
+        events.extend(ev);
+        if hold.is_some() {
+            ride.hold = hold;
+        }
         game.event(serde_json::json!({"event":"skateboard_trick","tick":tick,"command":command}));
     }
     let rows = events.iter().rev().find_map(|e| match e {
@@ -578,6 +599,9 @@ fn apply(game: &mut Game, object: u32, events: Vec<BoardEvent>, tick: u64) {
                     "motion":rider,"played":played}));
             }
             BoardEvent::Signal { code, arg } => {
+                // FUN_1403aabe0: points (0x8c) and the combo's end (0x97) go
+                // to every script, as the exe's broadcast does.
+                game.mission_signals.push((code as i32, arg));
                 game.event(serde_json::json!({"event":"skateboard_signal","tick":tick,
                     "code":code,"arg":arg}));
             }
@@ -592,15 +616,26 @@ fn apply(game: &mut Game, object: u32, events: Vec<BoardEvent>, tick: u64) {
 
 /// The board's model in its riding stand pose (board motion 0x97, the
 /// counterpart of Sora's 0xfc), read once per model.
-struct BoardModel {
-    model: data::model_inspection::InspectionModel,
-    pose: Vec<Vec3>,
+pub struct PosedModel {
+    pub model: data::model_inspection::InspectionModel,
+    pub pose: Vec<Vec3>,
 }
 
 /// The board's own motion slot the model is posed in.
 const STAND_SLOT: usize = 0x97;
 
-fn board_model(source: &data::probe_source::ProbeSource, model: &str) -> Option<BoardModel> {
+fn board_model(source: &data::probe_source::ProbeSource, model: &str) -> Option<PosedModel> {
+    posed_model(source, model, model, STAND_SLOT)
+}
+
+/// An object's model posed in the first frame of its motion set's `slot`
+/// (slot 0 when that one is empty).
+pub fn posed_model(
+    source: &data::probe_source::ProbeSource,
+    model: &str,
+    set_name: &str,
+    slot: usize,
+) -> Option<PosedModel> {
     let library = data::path_lookup::Library::open(source).ok()?;
     let found = library.find(&format!("obj/{model}.mdlx"))?;
     let mut models =
@@ -611,19 +646,20 @@ fn board_model(source: &data::probe_source::ProbeSource, model: &str) -> Option<
     }
     let mut model_data = models.remove(0);
     model_data.merge_parts_by_texture();
-    let set = library.find(&format!("obj/{model}.mset"))?;
+    let set_name = set_name.trim_end_matches(".mset");
+    let set = library.find(&format!("obj/{set_name}.mset"))?;
     let motion =
-        data::motion::read_slots_each(source, set.index, set.ordinal, set.name_hash, &[STAND_SLOT])
+        data::motion::read_slots_each(source, set.index, set.ordinal, set.name_hash, &[slot, 0])
             .ok()?
             .into_iter()
-            .next()
-            .flatten()?;
+            .flatten()
+            .next()?;
     let pose = crate::npcs::build_anim(&model_data, &Arc::new(motion), None)
         .ok()?
         .frames
         .into_iter()
         .next()?;
-    Some(BoardModel {
+    Some(PosedModel {
         model: model_data,
         pose,
     })
@@ -705,29 +741,48 @@ pub fn present(
 
 /// The board script's case for a trick command (F_TT010*.bdx trigger 11):
 /// its capture motion, the motion queued after it, and its points.
-fn trick(rider: &mut Rider, command: u16) -> Vec<BoardEvent> {
+/// A held trick: its motion, points, period and frames since its award.
+type Hold = (i32, i32, f32, f32);
+
+/// Spin (512) and Air Walk (514): `obj_jump_direct` with the move's
+/// direction and these heights.
+const SPIN_HOP: f32 = 10.;
+const AIR_WALK_HOP: f32 = 5.;
+
+/// The board script's case for a trick command (F_TT010*.bdx trigger 11):
+/// its capture motion, the motion queued after it, its points and, for a
+/// held trick, the hold to run.
+fn trick(rider: &mut Rider, command: u16, frame: &Frame) -> (Vec<BoardEvent>, Option<Hold>) {
     let Some(t) = board::TRICKS.iter().find(|t| t.command == command) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     if AIR_ONLY.contains(&command) && !rider.mode.air() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let mut events = Vec::new();
-    if command == POP_JUMP {
-        let [x, _, z] = rider.moved;
-        let w = x.hypot(z);
-        events.extend(rider.edge_jump([x, POP_JUMP_HEIGHT, z, w], board::motion::OLLIE));
-    } else if let Some(m) = t.motion {
-        events.extend(rider.trick(m, t.blend));
-    }
-    if let Some(then) = t.then {
-        events.extend(rider.trick_push(then, 0.));
-    }
+    let [x, _, z] = rider.moved;
+    let w = x.hypot(z);
+    // Spin scores by the motion it starts from (the grind, the handstand).
     let points = if command == 512 {
         board::spin_points(rider.motion)
     } else {
         t.points
     };
+    if command == POP_JUMP {
+        events.extend(rider.edge_jump([x, POP_JUMP_HEIGHT, z, w], board::motion::OLLIE));
+    } else {
+        if command == 512 {
+            events.extend(rider.jump_direct([x, SPIN_HOP, z, w], frame));
+        } else if command == 514 {
+            events.extend(rider.jump_direct([x, AIR_WALK_HOP, z, w], frame));
+        }
+        if let Some(m) = t.motion {
+            events.extend(rider.trick(m, t.blend));
+        }
+    }
+    if let Some(then) = t.then {
+        events.extend(rider.trick_push(then, 0.));
+    }
     let window = if command == HEELFLIP {
         HEELFLIP_WINDOW
     } else {
@@ -736,5 +791,9 @@ fn trick(rider: &mut Rider, command: u16) -> Vec<BoardEvent> {
     if points > 0 {
         rider.add_points(points, window);
     }
-    events
+    let hold = t
+        .hold
+        .zip(t.motion)
+        .map(|((points, period), motion)| (motion, points, period, 0.));
+    (events, hold)
 }

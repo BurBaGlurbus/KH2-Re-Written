@@ -18177,6 +18177,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             chest::present,
                             piece::present,
                             skateboard_room::present,
+                            carpet_room::present,
                         ),
                         dissolve_present,
                         camera_control,
