@@ -586,6 +586,7 @@ pub fn tick(
     rig: Res<CameraRig>,
     mut fx: ResMut<DriveFx>,
     mut sparks: ResMut<super::SparkRing>,
+    mut area: Option<ResMut<AreaRes>>,
 ) {
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
@@ -1108,6 +1109,45 @@ pub fn tick(
         }
         if !list.is_empty() {
             quads.push((dpd.clone(), [0xff; 16], 0, list));
+        }
+    }
+    // The area's crowds (crate::crowds): each pool's records are points of
+    // its object's own program 203 groups (FUN_140412450 → FUN_1404d7ed0),
+    // drawn as the shots below are.
+    if let Some(area) = area.as_mut() {
+        let started = std::time::Instant::now();
+        let mut drawn = 0;
+        for c in &mut area.current.crowds {
+            let (Some(dpd), Some(sprites)) = (c.dpd.clone(), c.sprites.clone()) else {
+                continue;
+            };
+            if !fx.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
+                fx.dpds.push(dpd.clone());
+            }
+            let mut list = Vec::new();
+            for m in &mut c.members {
+                if m.alpha == 0 {
+                    continue;
+                }
+                let Some((frame, next)) = sprites.point_frame(m.kind.group, m.frame, fx.rng.unit())
+                else {
+                    continue;
+                };
+                m.frame = next;
+                // Members are in the game's own frame, as the view is.
+                let centre = m.position;
+                let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+                list.extend(sprites.quads(&dpd, m.kind.group, frame, [v[0], v[1], v[2]], m.alpha));
+            }
+            drawn += list.len();
+            if !list.is_empty() {
+                quads.push((dpd, [0xff; 16], 0, list));
+            }
+        }
+        if drawn > 0 && (tick % 60 == 0 || game.crowd_tour) {
+            let micros = started.elapsed().as_micros() as u64;
+            game.event(serde_json::json!({"event":"crowd_draw","tick":tick,
+                "quads":drawn,"micros":micros}));
         }
     }
     // A limit's shot pool (Trinity Limit: FUN_140541a00 on object 0x5c3,

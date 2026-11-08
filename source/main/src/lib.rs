@@ -5,6 +5,7 @@
 
 pub mod area;
 pub mod chests;
+pub mod crowds;
 pub mod cutscene;
 pub mod early_renderer;
 pub mod gummi_flight;

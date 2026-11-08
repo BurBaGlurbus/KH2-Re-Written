@@ -7,6 +7,7 @@
 
 pub mod act;
 pub mod attack;
+pub mod crowd;
 pub mod damage;
 pub mod env;
 pub mod friend;

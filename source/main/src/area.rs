@@ -247,6 +247,9 @@ pub struct LoadedArea {
     pub npcs: Vec<FieldNpc>,
     /// The treasure chests of this area's spawns (objentry type 10).
     pub chests: Vec<crate::chests::Chest>,
+    /// The crowds of this area's spawns (objentry type 0x16, sub types 2
+    /// and 3), their members placed on the map's floor.
+    pub crowds: Vec<crate::crowds::Crowd>,
     /// The puzzle pieces of this area's spawns (objentry type 0x18).
     pub pieces: Vec<crate::pieces::FieldPiece>,
     /// Spawn-type-2 townspeople waiting for their zone.
@@ -685,6 +688,8 @@ impl AreaSource {
         let room = room?;
         timer.mark("area: room and map objects (alongside the townspeople)");
         let collision = map_collision(&map, state.setup.bg_mask)?;
+        let crowds = self.crowds(&spawns, &collision);
+        timer.mark("area: crowds");
         let pax = map_pax(&map, &replacements).map(Arc::new);
         timer.mark("area: collision and map effects");
         let save_points = self.save_points(&spawns);
@@ -747,6 +752,7 @@ impl AreaSource {
                 area,
                 programs,
                 collision: Some(collision),
+                crowds,
                 state,
                 spawns,
                 music,
@@ -884,6 +890,40 @@ impl AreaSource {
                 record,
                 state: PieceState::Unread,
             });
+        }
+        out
+    }
+
+    /// The spawns of crowd objects (FUN_1403df930 case 0x16 → FUN_1404129d0,
+    /// sub types 2 and 3), each adding its members to its objentry's one
+    /// pool (FUN_14041f7c0). [I] The members' generator starts from the
+    /// engine's default seed here; the game's is wherever play left it.
+    fn crowds(&mut self, spawns: &[Spawn], map: &collision::World) -> Vec<crate::crowds::Crowd> {
+        use enemy::crowd;
+        let floor = crate::crowds::MapFloor(map);
+        let mut rng = enemy::world::Lcg::default();
+        let mut out: Vec<crate::crowds::Crowd> = Vec::new();
+        for s in spawns {
+            let id = s.entity.object;
+            let Some(&oi) = self.object_index.get(&id) else {
+                continue;
+            };
+            let o = &self.objects[oi];
+            if o.object_type != crowd::OBJECT_TYPE
+                || !matches!(o.sub_type, crowd::SUB_M_EX660 | crowd::SUB_M_EX760)
+            {
+                continue;
+            }
+            let k = match out.iter().position(|c| c.object == id) {
+                Some(k) => k,
+                None => {
+                    let object = o.clone();
+                    let dpd = crate::crowds::crowd_dpd(&mut self.library, &object);
+                    out.push(crate::crowds::Crowd::new(id, object.sub_type, dpd));
+                    out.len() - 1
+                }
+            };
+            out[k].add_spawn(&mut rng, s.entity.position, &floor);
         }
         out
     }

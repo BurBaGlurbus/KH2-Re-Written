@@ -71,6 +71,7 @@ pub mod character_kit;
 pub mod chest;
 pub mod cleanup;
 pub mod command_layout;
+pub mod crowd;
 pub mod debug_menu;
 pub mod field_tutorial;
 pub mod nav_map;
@@ -1648,6 +1649,8 @@ pub struct Game {
     pub chest_wanted: Option<usize>,
     /// The unattended `--chest-tour`.
     pub chest_tour: bool,
+    /// The unattended `--crowd-tour`.
+    pub crowd_tour: bool,
     /// The unattended `--piece-tour`.
     pub piece_tour: bool,
     /// Pieces a script's `jigsaw_get` gave this tick: (puzzle, piece).
@@ -16343,6 +16346,7 @@ fn prepare_with(
     let mut growth_tour = false;
     let mut prize_tour = false;
     let mut chest_tour = false;
+    let mut crowd_tour = false;
     let mut piece_tour = false;
     let mut npc_tour = false;
     let mut save_point_tour = false;
@@ -16747,6 +16751,15 @@ fn prepare_with(
                         .ok_or("piece tour capture directory absent")?,
                 );
             }
+            Some("--crowd-tour") if autoplay.is_none() => {
+                crowd_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("crowd tour capture directory absent")?,
+                );
+            }
             Some("--prize-tour") if autoplay.is_none() => {
                 prize_tour = true;
                 autoplay = Some(
@@ -17002,6 +17015,8 @@ fn prepare_with(
             .unwrap_or_else(|| magic_tour::captures(magic_shift))
     } else if chest_tour {
         chest::CAPTURES.to_vec()
+    } else if crowd_tour {
+        crowd::CAPTURES.to_vec()
     } else if piece_tour {
         piece::CAPTURES.to_vec()
     } else if prize_tour {
@@ -17062,6 +17077,8 @@ fn prepare_with(
         magic_tour::end() + magic_shift
     } else if chest_tour {
         chest::END
+    } else if crowd_tour {
+        crowd::END
     } else if piece_tour {
         piece::END
     } else if prize_tour {
@@ -17373,6 +17390,7 @@ fn prepare_with(
         decide_now: false,
         chest_wanted: None,
         chest_tour,
+        crowd_tour,
         piece_tour,
         jigsaw_got: Vec::new(),
         treasure_texts: Vec::new(),
@@ -17990,6 +18008,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             field_npc_tick,
                             chest::tick,
+                            crowd::tick,
                             piece::tick,
                             chest::count_journal,
                             chest::sync_holdings,
