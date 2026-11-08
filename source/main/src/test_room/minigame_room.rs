@@ -203,7 +203,7 @@ fn start(
 
 /// A course camera's view (game space, row-vector matrix: row 2 the view
 /// axis, row 3 the eye) in the room's scene space.
-fn view(m: &math::Mat4, fov: f32) -> boss::OverlayView {
+pub(super) fn view(m: &math::Mat4, fov: f32) -> boss::OverlayView {
     let eye = [m[3][0], m[3][1], m[3][2]];
     let target = [eye[0] + m[2][0], eye[1] + m[2][1], eye[2] + m[2][2]];
     boss::OverlayView {
@@ -216,7 +216,7 @@ fn view(m: &math::Mat4, fov: f32) -> boss::OverlayView {
 }
 
 /// The talk camera's conversion of a 4:3 horizontal angle to a vertical one.
-fn vertical(degrees: f32) -> f32 {
+pub(super) fn vertical(degrees: f32) -> f32 {
     2. * (240. / (320. / (degrees.to_radians() / 2.).tan())).atan()
 }
 

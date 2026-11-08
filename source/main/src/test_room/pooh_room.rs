@@ -13,11 +13,21 @@
 //! lanes and never touch Sora or the trampoline), the trampoline's drawing
 //! ("tram" texture), and the prizes' flight (their points are counted).
 use super::*;
+use minigame::course::{
+    data::{Tiaf, read_tiaf},
+    math::transform_point,
+    path::NodeCache,
+};
 use minigame::pooh::objects::balloon_bounce::{
     self as bb, Balloon, BalloonRow, BounceWorld, JumpTuning, Msq2Group, Player, PlayerInput,
 };
 use minigame::pooh::objects::common::{Command, ObjEvent, Who};
-use minigame::pooh::{self, formats::MissionRecord, mission::Mission};
+use minigame::pooh::{
+    self,
+    formats::{Mcf2, MissionRecord, SliderTuning},
+    games::{HunnySlider, SliderInput},
+    mission::Mission,
+};
 use player::reaction_command as rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,14 +85,94 @@ struct Game8 {
 #[derive(Resource, Default)]
 pub struct Pooh {
     game: Option<Game8>,
+    slide: Option<Slide>,
     /// The minigame start this resource was built for.
     built_for: Option<u64>,
     models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
 }
 
-/// A drawn balloon: its index in the game's list.
+/// A drawn object: its index in the drawn list and its object entry.
 #[derive(Component)]
-pub struct BalloonPart(usize);
+pub struct BalloonPart(usize, u32);
+
+/// The mission BAR's record (type 2): the timer, the counters and the
+/// script rules of `game` in the start's mode (not begun).
+fn mission_of(
+    library: &mut data::path_lookup::Library,
+    name: Option<&str>,
+    game: pooh::Game,
+    variant: u8,
+) -> Option<Mission> {
+    let mode = match variant {
+        0 => pooh::Mode::First,
+        1 => pooh::Mode::Story,
+        _ => pooh::Mode::Free,
+    };
+    let bytes = library.read(&format!("msn/us/{}.bar", name?)).ok()?;
+    let (_, rec) = minigame::data_entries(&bytes)
+        .ok()?
+        .into_iter()
+        .find(|(t, _)| *t == 2)?;
+    let rec = MissionRecord::read(rec).ok()?;
+    Some(Mission::new(game, mode, &rec))
+}
+
+/// Hunny Slider (`Ti::MGHachimitsu`, po07): the slide along the course's
+/// records, Sora placed on each record's path node with his lateral offset.
+struct Slide {
+    game: HunnySlider,
+    tiaf: Tiaf,
+    cache: NodeCache,
+    /// Sora's lateral offset in the course frame (+0xe98).
+    lateral: f32,
+    /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
+    pooh: Option<[f32; 3]>,
+    sled: Option<[f32; 3]>,
+    over: bool,
+}
+
+/// FUN_140544690's walls (±600 from the course centre) less 30
+/// (FUN_14054cf60) [O spec]; Pooh is kept 70 apart (40 + 30).
+const SLIDE_WALL: f32 = 600.;
+const SLIDE_POOH_GAP: f32 = 70.;
+/// MGHachimitsuPo, drawn beside Sora, and the sled under him.
+const SLIDE_POOH: u32 = 0x65e;
+const SLIDE_SLED: u32 = 0x661;
+
+fn load_slide(
+    source: &data::probe_source::ProbeSource,
+    variant: u8,
+    mission: Option<&str>,
+) -> Option<Slide> {
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let bytes = library.read("minigame/po_07.bar").ok()?;
+    let entries = minigame::data_entries(&bytes).ok()?;
+    let t42: Vec<&[u8]> = entries
+        .iter()
+        .filter(|(t, _)| *t == 0x2a)
+        .map(|(_, b)| *b)
+        .collect();
+    let mcf2 = Mcf2::read(t42.first()?).ok()?;
+    let tuning: Vec<SliderTuning> = (0..mcf2.records.len())
+        .filter_map(|r| SliderTuning::from_mcf2(&mcf2, r))
+        .collect();
+    let courses = pooh::formats::read_mpop(t42.get(1)?).ok()?;
+    let tiaf = read_tiaf(t42.get(2)?).ok()?;
+    // The slide needs its mission: the course clear is the mission's signal.
+    let mission = mission_of(&mut library, mission, pooh::Game::HunnySlider, variant)?;
+    let mut game = HunnySlider::new(mission, courses, tuning, 0, [0; 3]);
+    game.begin(pooh::mission::ScoreRecord::default());
+    let cache = NodeCache::new(&tiaf);
+    Some(Slide {
+        game,
+        tiaf,
+        cache,
+        lateral: 0.,
+        pooh: None,
+        sled: None,
+        over: false,
+    })
+}
 
 fn load(
     source: &data::probe_source::ProbeSource,
@@ -111,24 +201,10 @@ fn load(
     let code = crate::area::world_code(world)?;
     let ard = library.read(&format!("ard/us/{code}{area:02}.ard")).ok()?;
     let player = Player::enter([0., 0., 0.], &tuning);
-    // The mission BAR's record (type 2) gives the timer and the counters.
-    let mode = match variant {
-        0 => pooh::Mode::First,
-        1 => pooh::Mode::Story,
-        _ => pooh::Mode::Free,
-    };
-    let mission = mission.and_then(|name| {
-        let bytes = library.read(&format!("msn/us/{name}.bar")).ok()?;
-        let (_, rec) = minigame::data_entries(&bytes)
-            .ok()?
-            .into_iter()
-            .find(|(t, _)| *t == 2)?;
-        let rec = MissionRecord::read(rec).ok()?;
-        let mut m = Mission::new(pooh::Game::BalloonBounce, mode, &rec);
-        let mut out = Vec::new();
-        m.begin(pooh::mission::ScoreRecord::default(), &mut out);
-        Some(m)
-    });
+    let mut mission = mission_of(&mut library, mission, pooh::Game::BalloonBounce, variant);
+    if let Some(m) = mission.as_mut() {
+        m.begin(pooh::mission::ScoreRecord::default(), &mut Vec::new());
+    }
     Some(Game8 {
         world: BounceWorld::new(tuning, prizes, u32::from(variant), 1),
         player,
@@ -209,9 +285,11 @@ pub fn tick(
     mut rig: ResMut<CameraRig>,
 ) {
     let tick = game.tick;
-    let start = minigame_room::current().filter(|(s, _)| s.game == minigame::Game::Jump);
+    let start = minigame_room::current()
+        .filter(|(s, _)| matches!(s.game, minigame::Game::Jump | minigame::Game::Hachimitsu));
     let Some((start, started)) = start else {
         pooh.game = None;
+        pooh.slide = None;
         pooh.built_for = None;
         ACTIVE.store(false, Ordering::Relaxed);
         if let Ok(mut o) = OFFER.lock() {
@@ -220,6 +298,12 @@ pub fn tick(
         return;
     };
     let Some(area) = area else { return };
+    if start.game == minigame::Game::Hachimitsu {
+        slide_tick(
+            &mut pooh, &mut game, &area, &gallery, &mut rig, start, started,
+        );
+        return;
+    }
     if pooh.built_for != Some(started) {
         pooh.built_for = Some(started);
         let name = area
@@ -370,6 +454,104 @@ pub fn tick(
     });
 }
 
+/// Hunny Slider: the slide moves on its MCF2 speed along the MPOP records;
+/// each frame the course's TIAF nodes are evaluated at the slide position
+/// (FUN_140558410), the record's course node sub 1 is the camera
+/// (FUN_140543e00) and sub 2 the frame Sora's lateral offset is placed in
+/// (FUN_140543ca0 -> FUN_140544be0).
+fn slide_tick(
+    pooh: &mut Pooh,
+    game: &mut Game,
+    area: &AreaRes,
+    gallery: &enemy_gallery::EnemyGallery,
+    rig: &mut CameraRig,
+    start: minigame::Start,
+    started: u64,
+) {
+    let tick = game.tick;
+    if pooh.built_for != Some(started) {
+        pooh.built_for = Some(started);
+        let name = area
+            .current
+            .state
+            .setup
+            .missions
+            .first()
+            .map(|(_, n)| n.clone());
+        pooh.slide = load_slide(&gallery.source, start.variant, name.as_deref());
+        game.event(serde_json::json!({"event":"hunny_slider_start","tick":tick,
+            "variant":start.variant,"loaded":pooh.slide.is_some()}));
+    }
+    let Some(s) = pooh.slide.as_mut() else { return };
+    if s.over {
+        ACTIVE.store(false, Ordering::Relaxed);
+        return;
+    }
+    ACTIVE.store(true, Ordering::Relaxed);
+    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let side = if tour() {
+        ((tick as f32) * 0.03).sin()
+    } else {
+        (Vec2::new(x, -y).normalize_or_zero() * magnitude).x
+    };
+    let course_before = s.game.index;
+    let mut events = s.game.step(&SliderInput {
+        frames: 1,
+        ..SliderInput::default()
+    });
+    s.game.mission.drain(&mut events);
+    for e in events {
+        match e {
+            pooh::Event::MissionComplete | pooh::Event::MissionFailed => {
+                s.over = true;
+                game.event(serde_json::json!({"event":"hunny_slider_end","tick":tick,
+                    "outcome":format!("{e:?}"),"course":s.game.index,"pos":s.game.pos}));
+            }
+            pooh::Event::Course(i) => {
+                game.event(
+                    serde_json::json!({"event":"hunny_slider_course","tick":tick,
+                    "record":i,"course":s.game.courses.get(i).map(|c| c.course)}),
+                );
+            }
+            pooh::Event::Segment { kind, arg, frames } => {
+                game.event(
+                    serde_json::json!({"event":"hunny_slider_segment","tick":tick,
+                    "kind":kind,"arg":arg,"frames":frames}),
+                );
+            }
+            pooh::Event::Signal { signal, arg } => game.mission_signals.push((signal, arg)),
+            _ => {}
+        }
+    }
+    if s.game.index != course_before {
+        s.lateral = 0.;
+    }
+    let Some(course) = s.game.courses.get(s.game.index).map(|c| c.course) else {
+        return;
+    };
+    s.cache.evaluate(&s.tiaf, s.game.pos);
+    // [I] Sora's sideways speed comes from the engine's own movement
+    // (mode 3, FUN_14054c8c0 adds his x speed); the stick's 8 per frame is
+    // a stand-in until that path is traced. The walls are the ±600 ray
+    // casts' distances (FUN_140544690) without the casts.
+    let (left, right) = (-SLIDE_WALL + 30., SLIDE_WALL - 30.);
+    s.lateral = (s.lateral + side * 8.).clamp(left, right - SLIDE_POOH_GAP);
+    let pooh_lateral = s.lateral + SLIDE_POOH_GAP;
+    if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
+        let here = transform_point(&frame, [s.lateral, 0., 0.]);
+        game.sora.player.position = from_world(here).to_array();
+        // FUN_1403b6420 with the frame's z column, as the ride's pose.
+        game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
+        s.pooh = Some(transform_point(&frame, [pooh_lateral, 0., 0.]));
+        s.sled = Some(here);
+    }
+    if let Some(camera) = s.cache.world(&s.tiaf, course, 1) {
+        // MGHachimitsu +0x68 = 60 degrees (FUN_140543f70), set with
+        // FUN_14019dde0 as the escape's camera.
+        rig.extra_view = Some(minigame_room::view(&camera, minigame_room::vertical(60.)));
+    }
+}
+
 /// Draws the balloons where the game has them.
 #[allow(clippy::too_many_arguments)]
 pub fn present(
@@ -383,26 +565,41 @@ pub fn present(
     mut parts: Query<(Entity, &BalloonPart, &mut Transform)>,
 ) {
     let Some(root) = root else { return };
-    let balloons: Vec<(u8, [f32; 3])> = pooh
+    // (object entry, game-space position) of each drawn object.
+    let mut balloons: Vec<(u32, [f32; 3])> = pooh
         .game
         .as_ref()
-        .map(|g| g.world.balloons.iter().map(|b| (b.kind, b.pos)).collect())
+        .map(|g| {
+            g.world
+                .balloons
+                .iter()
+                .map(|b| {
+                    (
+                        [0x666, 0x665, 0x664, 0x667][usize::from(b.kind).min(3)],
+                        b.pos,
+                    )
+                })
+                .collect()
+        })
         .unwrap_or_default();
+    if let Some(s) = pooh.slide.as_ref() {
+        balloons.extend(s.pooh.map(|p| (SLIDE_POOH, p)));
+        balloons.extend(s.sled.map(|p| (SLIDE_SLED, p)));
+    }
     let mut drawn = vec![false; balloons.len()];
     for (entity, part, mut transform) in &mut parts {
         match balloons.get(part.0) {
-            Some(&(_, pos)) => {
+            Some(&(object, pos)) if object == part.1 => {
                 transform.translation = from_world(pos);
                 drawn[part.0] = true;
             }
-            None => commands.entity(entity).despawn(),
+            _ => commands.entity(entity).despawn(),
         }
     }
-    for (i, &(kind, pos)) in balloons.iter().enumerate() {
+    for (i, &(object, pos)) in balloons.iter().enumerate() {
         if drawn[i] {
             continue;
         }
-        let object = [0x666, 0x665, 0x664, 0x667][usize::from(kind).min(3)];
         let Some(model) = pooh
             .models
             .entry(object)
@@ -414,7 +611,7 @@ pub fn present(
         let holder = commands
             .spawn((
                 RoomPart,
-                BalloonPart(i),
+                BalloonPart(i, object),
                 ChildOf(root.0),
                 Transform::from_translation(from_world(pos)),
                 Visibility::default(),
