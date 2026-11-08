@@ -121,6 +121,14 @@ const LABELS: [u32; 8] = [
     0x4c18, 0x4c19, 0x4c1a, 0x4c1b, 0x4c1c, 0x4c1d, 0x4c1e, 0x4c1f,
 ];
 const TIMES: u32 = 0x4c20;
+/// FUN_14031b020's texts: "Save game data..." (0xceca) and "return to the
+/// title screen without saving...?" (0xcecb); OK 0x9fcf, No 0x9fd1, Yes
+/// 0x9fd0.
+const QUESTION_SAVE: u32 = 0x4eca;
+const QUESTION_END: u32 = 0x4ecb;
+const ANSWER_OK: u32 = 0x1fcf;
+const ANSWER_NO: u32 = 0x1fd1;
+const ANSWER_YES: u32 = 0x1fd0;
 const DIFFICULTY_NAMES: [u32; 4] = [0x4331, 0x4332, 0x4333, 0x4e33];
 const FORM_NAMES: [u32; 6] = [0x01e5, 0x01e6, 0x4e7f, 0x01e7, 0x01e8, 0x01e9];
 const SUMMON_NAMES: [u32; 4] = [0x4594, 0x4592, 0x4591, 0x4593];
@@ -180,6 +188,7 @@ struct Ending {
     task: data::menu_layout::LayoutTask,
     font: visual::hud::SystemFont,
     font_sheet: usize,
+    white_sheet: usize,
     title: Vec<u8>,
     hint: Vec<u8>,
     labels: Vec<Vec<u8>>,
@@ -189,6 +198,12 @@ struct Ending {
     music: Option<visual::sound::MusicSlot>,
     banks: visual::sound::Banks,
     ticks: u32,
+    report: Report,
+    /// The open question (FUN_14031b020), if any.
+    dialog: Option<Dialog>,
+    /// sys.bar: the two questions, OK, No, Yes.
+    questions: [Vec<u8>; 2],
+    answers: [Vec<u8>; 3],
     left: Option<bool>,
     autoplay: Option<u32>,
     /// `--capture <new png>`: one picture at tick 300 (unattended checks).
@@ -230,6 +245,7 @@ fn setup(
                 .push(frame.add_sheet(&mut images, vec![0; 4], [1, 1], 1.));
         }
     }
+    e.white_sheet = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
     e.font_sheet = frame.add_sheet(
         &mut images,
         std::mem::take(&mut e.font.rgba),
@@ -271,23 +287,62 @@ fn tick(
     }
     let layout = &e.menu.layout;
     e.task.update(layout, 1.);
+    if let Some(seq) = layout.sequences.get(1) {
+        e.report.step(seq);
+    }
     if e.left.is_some() {
         return;
     }
+    let scripted = e.autoplay.is_some_and(|t| e.ticks >= t);
     let decide = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space])
-        || pads.iter().any(|p| p.just_pressed(GamepadButton::South));
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::South))
+        || (scripted && e.ticks % 40 == 0);
     let back = keys.any_just_pressed([KeyCode::Backspace, KeyCode::Escape])
         || pads.iter().any(|p| p.just_pressed(GamepadButton::East));
-    let scripted = e.autoplay.is_some_and(|t| e.ticks >= t);
+    let up = keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW])
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::DPadUp));
+    let down = keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS])
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::DPadDown));
     // Input waits for the hint's hold (sprite[1] state 8) [I: the picture's
     // fade-in, 240 frames].
     if e.ticks < 240 && !scripted {
         return;
     }
-    if decide || back || scripted {
-        // se000 #2 for both (FUN_1402eb740(8, 1)).
-        play(e, 2);
-        let save = decide || scripted;
+    // FUN_14031be80 phase 0: decide asks to save (0xceca, OK), back asks
+    // to end without saving (0xcecb, No / Yes with the cursor on No);
+    // FUN_14031b220 takes the answer.
+    let choice = match e.dialog {
+        None => {
+            if decide || back {
+                // se000 #2 for both (FUN_1402eb740(8, 1)).
+                play(e, 2);
+                e.dialog = Some(Dialog {
+                    save: decide,
+                    cursor: 0,
+                });
+            }
+            None
+        }
+        Some(mut d) => {
+            if !d.save && (up || down) {
+                d.cursor ^= 1;
+                play(e, 1);
+            }
+            let answer = if decide {
+                play(e, 2);
+                Some(d.save || d.cursor == 1)
+            } else if back {
+                play(e, 4);
+                Some(false)
+            } else {
+                None
+            };
+            e.dialog = if answer.is_some() { None } else { Some(d) };
+            // A "No" (or cancel) goes back to the prompt.
+            answer.filter(|&a| a).map(|_| d.save)
+        }
+    };
+    if let Some(save) = choice {
         e.left = Some(save);
         if let Some(out) = e.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
@@ -310,6 +365,87 @@ fn tick(
     }
 }
 
+/// A question over the report: Save (one item, OK) or End Game (No / Yes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dialog {
+    save: bool,
+    /// 0 No, 1 Yes (End Game only).
+    cursor: u8,
+}
+
+/// One SpriteMessage of the report (FUN_140300620): a player on seq 1's
+/// `group`, then `hold` when it ends.
+struct Message {
+    player: data::sprite_sequence::Player,
+    hold: Option<usize>,
+}
+
+impl Message {
+    fn new(seq: &data::sprite_sequence::Sequence, group: usize, hold: Option<usize>) -> Self {
+        Self {
+            player: data::sprite_sequence::Player::new(seq, group),
+            hold,
+        }
+    }
+
+    fn step(&mut self, seq: &data::sprite_sequence::Sequence) {
+        self.player.update(seq, 1.);
+        if self.player.finished()
+            && let Some(h) = self.hold.take()
+        {
+            self.player = data::sprite_sequence::Player::new(seq, h);
+        }
+    }
+
+    /// The text's place (the group's child context) and alpha.
+    fn at(&self, seq: &data::sprite_sequence::Sequence) -> ([f32; 2], f32) {
+        let m = data::sprite_sequence::Modifiers::default();
+        let at = seq.child_context(&self.player, &m).unwrap_or([0.; 2]);
+        let alpha = seq.context_color(&self.player, &m).map_or(1., |c| c[3]);
+        (at, alpha)
+    }
+}
+
+/// The report's text players: title (1 → 2), hint (7 → 8), labels (4 → 5)
+/// and values (10, parented to their label).
+struct Report {
+    title: Message,
+    hint: Message,
+    labels: Vec<Message>,
+    values: Vec<Message>,
+}
+
+impl Report {
+    fn new(seq: &data::sprite_sequence::Sequence) -> Self {
+        Self {
+            title: Message::new(seq, 1, Some(2)),
+            hint: Message::new(seq, 7, Some(8)),
+            labels: (0..8).map(|_| Message::new(seq, 4, Some(5))).collect(),
+            values: (0..8).map(|_| Message::new(seq, 10, None)).collect(),
+        }
+    }
+
+    fn step(&mut self, seq: &data::sprite_sequence::Sequence) {
+        for m in std::iter::once(&mut self.title)
+            .chain(std::iter::once(&mut self.hint))
+            .chain(&mut self.labels)
+            .chain(&mut self.values)
+        {
+            m.step(seq);
+        }
+    }
+}
+
+/// Text size of a group (+0x18 TextScale; 0 = the default 14) [I: the
+/// units are taken as the system font's size].
+fn text_size(seq: &data::sprite_sequence::Sequence, group: usize) -> f32 {
+    seq.groups
+        .get(group)
+        .map(|g| g.text_scale)
+        .filter(|&s| s > 0)
+        .map_or(14., |s| s as f32)
+}
+
 fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
     let e = &*ending;
     for b in menu_screen::draw(&e.menu, &e.task, [0, 0]) {
@@ -317,43 +453,84 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
             frame.draws.push((sheet, b.quads));
         }
     }
-    if e.ticks < 60 {
+    let Some(seq) = e.menu.layout.sequences.get(1) else {
         return;
-    }
+    };
     let font = Font {
         widths: &e.font.widths,
         pad: 1,
     };
-    let white = [1., 1., 1., 1.];
     let mut quads: Vec<Quad> = Vec::new();
-    quads.extend(field_command_menu::text_quads_sized(
-        &e.title,
-        [64., 64.],
-        white,
-        &font,
-        20.,
-    ));
-    for (k, (label, value)) in e.labels.iter().zip(&e.values).enumerate() {
-        let y = 112. + 30. * k as f32;
-        quads.extend(field_command_menu::text_quads(
-            label,
-            [64., y],
-            white,
+    let mut text = |bytes: &[u8], at: [f32; 2], alpha: f32, group: usize, align: u8| {
+        let size = text_size(seq, group);
+        let width = field_command_menu::text_width(bytes, &font, size);
+        // +0x214: 0 left, 1 right, 2 centre [I].
+        let x = match align {
+            1 => at[0] - width,
+            2 => at[0] - width / 2.,
+            _ => at[0],
+        };
+        quads.extend(field_command_menu::text_quads_sized(
+            bytes,
+            [x, at[1]],
+            [1., 1., 1., alpha],
             &font,
+            size,
         ));
-        quads.extend(field_command_menu::text_quads(
+    };
+    let r = &e.report;
+    let (at, a) = r.title.at(seq);
+    text(&e.title, at, a, 1, 2);
+    // FUN_14031c410: label k moves down by the group's pitch (+0x1c) times
+    // k; its value sits at the label group's (+0x10, +0x14) from it.
+    let label_group = seq.groups.get(4);
+    let pitch = label_group.map_or(0., |g| g.ui_padding as f32);
+    let offset = label_group.map_or([0.; 2], |g| {
+        [g.light_position_x as f32, g.text_position_y as f32]
+    });
+    for (k, (label, value)) in e.labels.iter().zip(&e.values).enumerate() {
+        let (at, a) = r.labels[k].at(seq);
+        let at = [at[0], at[1] + pitch * k as f32];
+        text(label, at, a, 4, 0);
+        let (v, va) = r.values[k].at(seq);
+        text(
             value,
-            [320., y],
-            white,
-            &font,
+            [at[0] + offset[0] + v[0], at[1] + offset[1] + v[1]],
+            a.min(va),
+            10,
+            1,
+        );
+    }
+    let (at, a) = r.hint.at(seq);
+    text(&e.hint, at, a, 7, 2);
+    // The question and its items, centred over the report [I: the window's
+    // own groups 0xa/0xc/0xb are not drawn].
+    let mut shade = None;
+    if let Some(d) = e.dialog {
+        let q = &e.questions[usize::from(!d.save)];
+        text(q, [256., 176.], 1., 0, 2);
+        let items: Vec<&Vec<u8>> = if d.save {
+            vec![&e.answers[0]]
+        } else {
+            vec![&e.answers[1], &e.answers[2]]
+        };
+        for (k, item) in items.into_iter().enumerate() {
+            let selected = d.save || usize::from(d.cursor) == k;
+            text(item, [256., 224. + 28. * k as f32], if selected { 1. } else { 0.5 }, 0, 2);
+        }
+        shade = Some(());
+    }
+    if shade.is_some() {
+        frame.draws.push((
+            e.white_sheet,
+            vec![Quad {
+                corners: [[-88., 150.], [600., 150.], [-88., 290.], [600., 290.]],
+                uv: [0, 0, 1, 1],
+                colors: [[0., 0., 0., 0.75]; 4],
+                blend: 0,
+            }],
         ));
     }
-    quads.extend(field_command_menu::text_quads(
-        &e.hint,
-        [64., 376.],
-        white,
-        &font,
-    ));
     frame.draws.push((e.font_sheet, quads));
 }
 
@@ -400,6 +577,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .find_map(|n| locate(&library, n).ok())
         .ok_or("ending.2ld is not installed")?;
     let menu = menu_screen::load_with_originals(&source, layout.0, layout.1, layout.2)?;
+    let report = Report::new(
+        menu.layout
+            .sequences
+            .get(1)
+            .ok_or("ending.2ld has no text sequence")?,
+    );
     let diff = image.u8_at(DIFFICULTY);
     let (start, hold) = picture_scenes(diff, false);
     let mut task = data::menu_layout::LayoutTask::new(&menu.layout, start);
@@ -410,6 +593,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     ids.extend(DIFFICULTY_NAMES);
     ids.extend(FORM_NAMES);
     ids.extend(SUMMON_NAMES);
+    ids.extend([QUESTION_SAVE, QUESTION_END, ANSWER_OK, ANSWER_NO, ANSWER_YES]);
     let texts = visual::hud::load_messages_optional(&source, si, so, sh, &ids)?;
     let text = |id: u32| {
         ids.iter()
@@ -439,6 +623,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         task,
         font,
         font_sheet: 0,
+        white_sheet: 0,
         title: text(TITLE),
         hint: text(HINT),
         labels: LABELS.iter().map(|&i| text(i)).collect(),
@@ -448,6 +633,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         music,
         banks,
         ticks: 0,
+        report,
+        dialog: None,
+        questions: [text(QUESTION_SAVE), text(QUESTION_END)],
+        answers: [text(ANSWER_OK), text(ANSWER_NO), text(ANSWER_YES)],
         left: None,
         autoplay,
         capture,
