@@ -15,7 +15,7 @@
 //! so the same layout is drawn from plain shapes and a system font. A
 //! developer test runs as a child `kh2fm <program> ...` process; this window
 //! waits hidden and comes back when the test closes.
-mod collection_menu;
+pub(crate) mod collection_menu;
 mod folder_dialog;
 pub mod install;
 mod menu_screens;

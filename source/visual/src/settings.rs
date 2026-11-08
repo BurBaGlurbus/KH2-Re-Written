@@ -68,6 +68,45 @@ pub struct Settings {
     /// original's pacing became the default moves to it once.
     #[serde(default)]
     pub pacing: u8,
+    /// The Game Settings overlay (the PC version's own, issue #188), kept
+    /// here rather than in the collection's config1525.dat: Display
+    /// Brightness -50..=50 (record +0x0c).
+    pub screen_brightness: i16,
+    /// Colorblind filter 0 off, 1..=3 (+0x10) and its strength 1..=10
+    /// (+0x12).
+    pub vision_type: u8,
+    pub vision_severity: u8,
+    /// Button Icons: 0 Auto (+0x00), else Type 1..=3 (+0x1c).
+    pub button_icons: u8,
+    /// Keyboard Layout 0 QWERTY, 1 AZERTY, 2 QWERTZ (+0x20).
+    pub keyboard_layout: u8,
+    /// Key Configuration (+0x28..): None keeps the bindings the controls
+    /// were read with.
+    pub keys: Option<SavedKeys>,
+}
+
+/// A saved key table: the 21 slots (main, sub) and the camera codes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedKeys {
+    pub slots: Vec<[u32; 2]>,
+    pub camera: [u32; 4],
+}
+
+impl SavedKeys {
+    pub fn of(b: &crate::input::Bindings) -> Self {
+        Self {
+            slots: b.slots.to_vec(),
+            camera: b.camera,
+        }
+    }
+
+    /// Writes the table into `b` (a short table leaves the rest).
+    pub fn apply(&self, b: &mut crate::input::Bindings) {
+        for (slot, saved) in b.slots.iter_mut().zip(&self.slots) {
+            *slot = *saved;
+        }
+        b.camera = self.camera;
+    }
 }
 
 /// The current pacing.
@@ -95,6 +134,12 @@ impl Default for Settings {
             show_hud: true,
             camera_speed: 5,
             pacing: PACING,
+            screen_brightness: 0,
+            vision_type: 0,
+            vision_severity: 1,
+            button_icons: 0,
+            keyboard_layout: 0,
+            keys: None,
         }
     }
 }
@@ -153,7 +198,21 @@ impl Settings {
         self.music_volume = self.music_volume.min(10);
         self.effects_volume = self.effects_volume.min(10);
         self.camera_speed = self.camera_speed.clamp(1, 10);
+        self.screen_brightness = self.screen_brightness.clamp(-50, 50);
+        self.vision_type = self.vision_type.min(3);
+        self.vision_severity = self.vision_severity.clamp(1, 10);
+        self.button_icons = self.button_icons.min(3);
+        self.keyboard_layout = self.keyboard_layout.min(2);
         self
+    }
+
+    /// The final copy's brightness and colour filter.
+    pub fn screen_filter(&self) -> crate::screen_filter::ScreenFilter {
+        crate::screen_filter::ScreenFilter {
+            brightness: self.screen_brightness,
+            vision: self.vision_type,
+            severity: self.vision_severity,
+        }
     }
 
     /// The rows of page `page` (1..PAGES.len()); `languages` are the codes
