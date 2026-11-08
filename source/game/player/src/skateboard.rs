@@ -126,7 +126,9 @@ pub const MENU_GRIND: [u16; 3] = [510, 515, 512]; // Pop-Jump, Handstand, Spin
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Not on the board (mode 0 ground or 1 air of the ordinary player).
-    Off { airborne: bool },
+    Off {
+        airborne: bool,
+    },
     Ride,
     Jump,
     Edge,
@@ -198,7 +200,11 @@ impl Arc {
             let d = self.t - self.rise;
             self.span + self.base + k::G * d * d * 0.5
         } else {
-            let u = if self.rise != 0.0 { self.t / self.rise } else { self.t };
+            let u = if self.rise != 0.0 {
+                self.t / self.rise
+            } else {
+                self.t
+            };
             let pi = std::f32::consts::PI;
             let s = (u * pi * 0.5).sin();
             (s * pi * 0.5).sin() * self.span + self.base
@@ -272,9 +278,18 @@ pub trait Rail {
 pub enum Event {
     /// Play (or queue behind the current one) a rider motion and its board
     /// counterpart (`rider - 0x65`). `capture` false = the rider's own set.
-    Motion { rider: i32, board: Option<i32>, blend: f32, queued: bool, capture: bool },
+    Motion {
+        rider: i32,
+        board: Option<i32>,
+        blend: f32,
+        queued: bool,
+        capture: bool,
+    },
     /// FUN_1403aabe0(code, arg): 0x8c = points (arg), 0x97 = combo over.
-    Signal { code: u32, arg: i32 },
+    Signal {
+        code: u32,
+        arg: i32,
+    },
     /// FUN_1403b2850(mgr, 1, 523, board, 1, 100).
     OfferGrind,
     /// The command menu rows (FUN_1403b19b0 with three entries).
@@ -370,7 +385,11 @@ fn normalize(a: &mut V3) -> f32 {
 fn wrap(a: f32) -> f32 {
     let pi = std::f32::consts::PI;
     let tau = 2.0 * pi;
-    if 0.0 < a { (a + pi) % tau - pi } else { pi - (pi - a) % tau }
+    if 0.0 < a {
+        (a + pi) % tau - pi
+    } else {
+        pi - (pi - a) % tau
+    }
 }
 
 impl Rider {
@@ -618,7 +637,11 @@ impl Rider {
         rail.reset_to(self.position);
         let d = flat(rail.direction());
         let forward = 0.0 <= dot(d, self.facing());
-        let end = if forward { rail.last_point() } else { rail.first_point() };
+        let end = if forward {
+            rail.last_point()
+        } else {
+            rail.first_point()
+        };
         rail.set_forward(forward);
         self.rail_end = end;
         self.set_mode(Mode::RideEdge, frame);
@@ -681,7 +704,12 @@ impl Rider {
         if variable {
             self.variable = true;
         }
-        let jv = [self.request_dir[0], k::OLLIE_HEIGHT, self.request_dir[2], self.request_speed];
+        let jv = [
+            self.request_dir[0],
+            k::OLLIE_HEIGHT,
+            self.request_dir[2],
+            self.request_speed,
+        ];
         self.arm_jump(jv);
         let gate = !points || frame.window();
         if gate && (self.motion != motion::OLLIE || !points) {
@@ -752,7 +780,11 @@ impl Rider {
         let m = (input.stick[0] * input.stick[0] + input.stick[1] * input.stick[1]).sqrt();
         if m > 0.0 {
             self.request_dir = [input.stick[0] / m, 0.0, input.stick[1] / m];
-            self.request_speed = if 0.8 <= m { self.params.run } else { self.params.walk };
+            self.request_speed = if 0.8 <= m {
+                self.params.run
+            } else {
+                self.params.walk
+            };
         } else {
             self.request_speed = 0.0;
         }
@@ -906,7 +938,8 @@ impl Rider {
             return;
         }
         let Some(rail) = rail else { return };
-        let mut dir = rail.follow_direction(self.position, self.facing(), k::GRIND_SPEED, k::GRIND_BLEND);
+        let mut dir =
+            rail.follow_direction(self.position, self.facing(), k::GRIND_SPEED, k::GRIND_BLEND);
         normalize(&mut dir);
         self.request_dir = dir;
         self.request_speed = k::GRIND_SPEED;
@@ -951,7 +984,9 @@ impl Rider {
         let snap = k::HOP_TIME < self.hop_timer || {
             let y = self.position[1];
             let near = flat(sub(self.position, p));
-            y - k::HOP_Y_WINDOW < p[1] && p[1] < y + k::HOP_Y_WINDOW && dot(near, near) < k::HOP_SNAP_SQ
+            y - k::HOP_Y_WINDOW < p[1]
+                && p[1] < y + k::HOP_Y_WINDOW
+                && dot(near, near) < k::HOP_SNAP_SQ
         };
         if snap {
             self.position = p;
@@ -982,13 +1017,17 @@ impl Rider {
         self.position = add(self.position, d);
         self.moved = d;
         match self.mode {
-            Mode::Ride => match ground.floor(self.position[0], self.position[2], self.position[1]) {
-                Some(f) if (f - self.position[1]).abs() <= 1.0 + d[1].abs() => self.position[1] = f,
-                _ => {
-                    // FUN_14053cdb0 (vt+0x28): vt+0x20 with 0, bit 26.
-                    self.jump_height(0.0, frame);
+            Mode::Ride => {
+                match ground.floor(self.position[0], self.position[2], self.position[1]) {
+                    Some(f) if (f - self.position[1]).abs() <= 1.0 + d[1].abs() => {
+                        self.position[1] = f
+                    }
+                    _ => {
+                        // FUN_14053cdb0 (vt+0x28): vt+0x20 with 0, bit 26.
+                        self.jump_height(0.0, frame);
+                    }
                 }
-            },
+            }
             Mode::Jump | Mode::Edge => {
                 if let Some(f) = ground.floor(self.position[0], self.position[2], self.position[1])
                     && 0.0 <= d[1]
@@ -1055,7 +1094,11 @@ impl Rider {
         let mut d = self.velocity;
         normalize(&mut d);
         let c = dot(d, self.facing());
-        let loss = if c.abs() < cos_skid { k::SKID_LOSS } else { k::ROLL_LOSS };
+        let loss = if c.abs() < cos_skid {
+            k::SKID_LOSS
+        } else {
+            k::ROLL_LOSS
+        };
         self.steer(dt, k::RIDE_PULL, 1.0 - loss)
     }
 
@@ -1099,21 +1142,88 @@ pub struct Trick {
 }
 
 pub const TRICKS: [Trick; 9] = [
-    Trick { command: 343, motion: Some(263), blend: 0.0, then: None, points: 20, hold: None },
-    Trick { command: 509, motion: Some(266), blend: 0.0, then: Some(252), points: 10, hold: None },
-    Trick { command: 510, motion: Some(255), blend: 0.0, then: None, points: 40, hold: None },
-    Trick { command: 512, motion: Some(267), blend: 0.0, then: Some(256), points: 30, hold: None },
-    Trick { command: 513, motion: Some(265), blend: 0.0, then: None, points: 50, hold: Some((20, 12.0)) },
-    Trick { command: 514, motion: Some(268), blend: 0.0, then: Some(256), points: 40, hold: None },
-    Trick { command: 515, motion: Some(270), blend: 8.0, then: None, points: 0, hold: Some((5, 6.0)) },
-    Trick { command: 450, motion: Some(264), blend: 0.0, then: Some(252), points: 40, hold: None },
-    Trick { command: 523, motion: None, blend: 0.0, then: None, points: 0, hold: None },
+    Trick {
+        command: 343,
+        motion: Some(263),
+        blend: 0.0,
+        then: None,
+        points: 20,
+        hold: None,
+    },
+    Trick {
+        command: 509,
+        motion: Some(266),
+        blend: 0.0,
+        then: Some(252),
+        points: 10,
+        hold: None,
+    },
+    Trick {
+        command: 510,
+        motion: Some(255),
+        blend: 0.0,
+        then: None,
+        points: 40,
+        hold: None,
+    },
+    Trick {
+        command: 512,
+        motion: Some(267),
+        blend: 0.0,
+        then: Some(256),
+        points: 30,
+        hold: None,
+    },
+    Trick {
+        command: 513,
+        motion: Some(265),
+        blend: 0.0,
+        then: None,
+        points: 50,
+        hold: Some((20, 12.0)),
+    },
+    Trick {
+        command: 514,
+        motion: Some(268),
+        blend: 0.0,
+        then: Some(256),
+        points: 40,
+        hold: None,
+    },
+    Trick {
+        command: 515,
+        motion: Some(270),
+        blend: 8.0,
+        then: None,
+        points: 0,
+        hold: Some((5, 6.0)),
+    },
+    Trick {
+        command: 450,
+        motion: Some(264),
+        blend: 0.0,
+        then: Some(252),
+        points: 40,
+        hold: None,
+    },
+    Trick {
+        command: 523,
+        motion: None,
+        blend: 0.0,
+        then: None,
+        points: 0,
+        hold: None,
+    },
 ];
 
 /// Spin (512) scores 200 instead of 30 out of the grind (269) or the
 /// handstand (270).
 pub fn spin_points(current_motion: i32) -> i32 {
-    if current_motion == 269 || current_motion == 270 { 200 } else { 30 }
+    if current_motion == 269 || current_motion == 270 {
+        200
+    } else {
+        30
+    }
 }
 
 #[cfg(test)]
@@ -1167,11 +1277,21 @@ mod tests {
     }
 
     fn record() -> Params {
-        Params { walk: 4.0, run: 8.0, jump: 40.0, turn: 0.2, fall_max: 30.0 }
+        Params {
+            walk: 4.0,
+            run: 8.0,
+            jump: 40.0,
+            turn: 0.2,
+            fall_max: 30.0,
+        }
     }
 
     fn riding() -> Frame {
-        Frame { ranges: (1 << 14) | 0x1c | 0x2, board_attached: true, ..Frame::default() }
+        Frame {
+            ranges: (1 << 14) | 0x1c | 0x2,
+            board_attached: true,
+            ..Frame::default()
+        }
     }
 
     #[test]
@@ -1181,7 +1301,13 @@ mod tests {
         assert_eq!(r.mode, Mode::Ride);
         assert_eq!(r.skate_state, 1);
         assert_eq!(r.params.jump, 385.0);
-        assert!(e.contains(&Event::Motion { rider: 0xfc, board: Some(0x97), blend: 0.0, queued: false, capture: true }));
+        assert!(e.contains(&Event::Motion {
+            rider: 0xfc,
+            board: Some(0x97),
+            blend: 0.0,
+            queued: false,
+            capture: true
+        }));
     }
 
     #[test]
@@ -1189,7 +1315,10 @@ mod tests {
         let mut r = Rider::new([0.0; 3], 0.0, record());
         let f = riding();
         r.mount(&f);
-        let input = Input { stick: [0.0, 1.0], ..Input::default() };
+        let input = Input {
+            stick: [0.0, 1.0],
+            ..Input::default()
+        };
         for _ in 0..40 {
             r.step(&input, &f, &Flat(0.0), None);
         }
@@ -1222,12 +1351,26 @@ mod tests {
         let f = riding();
         r.mount(&f);
         // The ollie motion's own ranges: a window (bit 4), not bit 2.
-        let air = Frame { ranges: (1 << 14) | 0x10, ..f };
-        let e = r.step(&Input { jump: true, ..Input::default() }, &air, &Flat(0.0), None);
+        let air = Frame {
+            ranges: (1 << 14) | 0x10,
+            ..f
+        };
+        let e = r.step(
+            &Input {
+                jump: true,
+                ..Input::default()
+            },
+            &air,
+            &Flat(0.0),
+            None,
+        );
         assert!(e.contains(&Event::Signal { code: 0x8c, arg: 1 }));
         assert_eq!(r.motion, motion::OLLIE);
         assert_eq!(r.mode, Mode::Ride);
-        let t = Frame { takeoff: true, ..air };
+        let t = Frame {
+            takeoff: true,
+            ..air
+        };
         r.step(&Input::default(), &t, &Flat(0.0), None);
         assert_eq!(r.mode, Mode::Jump);
         assert_eq!(r.skate_state, 2);
@@ -1260,7 +1403,13 @@ mod tests {
         let mut r = Rider::new([100.0, 0.0, 0.0], 0.0, record());
         let f = riding();
         r.mount(&f);
-        let mut line = Line { y: -50.0, z0: -100.0, z1: 2000.0, at: 0.0, forward: true };
+        let mut line = Line {
+            y: -50.0,
+            z0: -100.0,
+            z1: 2000.0,
+            at: 0.0,
+            forward: true,
+        };
         let e = r.step(&Input::default(), &f, &Flat(0.0), Some(&mut line));
         assert!(e.contains(&Event::OfferGrind));
         r.ride_edge(&mut line, &f);
@@ -1268,7 +1417,10 @@ mod tests {
         let mut snapped = false;
         for _ in 0..12 {
             let e = r.step(&Input::default(), &f, &Flat(0.0), Some(&mut line));
-            if e.contains(&Event::Signal { code: 0x8c, arg: 20 }) {
+            if e.contains(&Event::Signal {
+                code: 0x8c,
+                arg: 20,
+            }) {
                 snapped = true;
                 break;
             }
@@ -1287,7 +1439,11 @@ mod tests {
     fn losing_range_14_ends_the_ride() {
         let mut r = Rider::new([0.0; 3], 0.0, record());
         r.mount(&riding());
-        let f = Frame { ranges: 0x1c, board_attached: true, ..Frame::default() };
+        let f = Frame {
+            ranges: 0x1c,
+            board_attached: true,
+            ..Frame::default()
+        };
         r.step(&Input::default(), &f, &Flat(0.0), None);
         assert_eq!(r.mode, Mode::Off { airborne: false });
         assert_eq!(r.params, record());
