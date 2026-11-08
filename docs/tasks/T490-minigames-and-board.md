@@ -41,22 +41,26 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - `agrabah::escape` (`MG_ALEscape`) and `agrabah::carpet` (the field carpet actions).
   - `sidecar::ride` and `sidecar::vehicle` (`MG_EHSidecar`, the Laser/Drain/Megalaser rules).
   - `pooh` (the three games' readers, mission timers and counters, the scripts' clear and fail, prize points, the FREE record rule).
-  - 53 tests, all on synthetic bytes. Example `course_run` reads both installed course files and runs them.
+  - `pooh::objects` (each game's objects and the player's actions: Balloon Bounce's trampoline, bounce, Tigger and Roo, balloons, MPZ8 prizes, MSQ2 waves and camera; Hunny Slider's lanes, Pooh and the gopher; A Blustery Rescue's walk, its Grab / Rescue / tornado commands, Piglet and Pooh).
+  - 73 tests, all on synthetic bytes. Example `course_run` reads both installed course files and runs them.
 - **`player::skateboard`:** the board's modes and natives. The rider's ground is the host's body move (`Ground::settle`). 9 tests.
 - **`test_room::minigame_room`:**
   - When an area becomes current with a minigame mission, the room loads the BAR and starts the game.
   - The escape drives Sora and the camera, and its 0x15 goes to the area's entries and to the mission script.
   - The ride takes the view, gives the scripts its sections (`event_path`) and follows each script's `eh22_path_*` walker.
+  - The ride's deck: the command menu shows Laser, Drain and Attack (sheet mode 0xb). The vehicle's rules give cooldowns and the 3-shot volley; each Laser shot (ATKP 1342, radius 150) flies and homes, and joins the attack volumes (`enemy_battle_hits`).
+  - The escape's carpet (AL14_CARPET) is drawn at its course node.
   - The 100 Acre Wood games start their base only.
   - Autoplay keeps the camp shut while a course drives Sora.
   - An area with a minigame mission may have no player spawn.
 - **`test_room::skateboard_room`:**
   - The F_TT010 boards are found, drawn in their stand pose, and offered (Hop On); a ridden board is carried under Sora's feet.
   - Taking the offer mounts Sora. The rider moves him through the map solver, with the board's capture motions.
-  - The riding menu runs the board script's cases: Jump, Get Off, and the tricks with their motions and points. Triangle is also Get Off.
+  - The riding menu runs the board script's cases: Jump, Get Off, and the tricks with their motions and points; held tricks score while their motion lasts; Spin and Air Walk hop (`Rider::jump_direct`). Triangle is also Get Off.
+  - The score signals (0x8c points, 0x97 combo end) go to every script.
   - Kind-10 zones name the rail (`area::Request::Rail`). Grind (523) is offered on the manager's record 1 and runs `skateboard_ride_edge`.
   - `KH2RW_BOARD_TOUR=1` runs an unattended tour.
-- **`test_room::carpet_room`:** while Sora wears P_EX100_AL_CARPET, `agrabah::carpet` drives him: the ride, the boost after aligned running, and the jump, all through the map solver. Its numbers are the body's PRTY record and 03system `sstm`. `KH2RW_CARPET_TOUR=1` runs it.
+- **`test_room::carpet_room`:** the field carpet (N_AL010_BTL) is drawn under Sora. While Sora wears P_EX100_AL_CARPET, `agrabah::carpet` drives him: the ride, the boost after aligned running, and the jump, all through the map solver. Its numbers are the body's PRTY record and 03system `sstm`. `KH2RW_CARPET_TOUR=1` runs it.
 - **Examples in `data`:** `ard_missions` (every area's missions) and `file_dump` (installed files to a private folder outside the checkout).
 
 ## Checks
@@ -73,24 +77,28 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 | tt03 board tour (`r14`, `r15`, `r16`) | PASS: Hop On shown and taken at tick 61, then push, roll, lean, ollie (signal 0x8c), the 87-tick arc, landing, and Get Off at 420. The board is drawn and carried; walls and stairs hold. The riding menu reads Jump / Get Off / Heelflip; Heelflip scores 10 and Method Grab 50. Hop On is refused to the Roxas-days place body (class 0x1b), as the exe refuses it. |
 | tt04 grind tour (`r1-tt04`, map 234, battle 76) | PASS: the Sandlot bench's zone names rail 2664. Grind is offered (record 1, priority 203) and taken at tick 92: hop, grind from 96 (20 points), jump off at 108, land at 198. |
 | al00 carpet tour (`r1-al00`) | PASS for the ride: tuning read from the install (walk 12, boost 80, inertia 0.9, drag 0.95), boost after 60 aligned ticks (tick 180), and a jump at 300 that lands at 351. The carpet object is not drawn, and the boost motion (2) is not in the body's set. |
+| al14 past the end (`r3-al14`, `r4-al14`) | PASS: the mission's script takes 0x15 and calls `Complete(-1)` (`mission_dead_boss`, clear sound 44). The carpet is drawn under Sora along the course. |
+| tt03 holds (`r17-tt03`) | PASS: Method Grab scores 50, then +20 twelve frames later. |
+| al00 carpet model (`r2-al00`) | PASS: N_AL010_BTL is drawn under Sora. |
+| eh22 ride deck (`r5`..`r12-eh22`, `KH2RW_RIDE_TOUR=1`) | PARTIAL. Laser volleys fire (3 shots, 8 frames apart, every 40 ticks) and the shots fly. The room has one actor for B_EX330 (its controller, at the origin) and no made object with HIT spheres to home on or hit, so no hit lands and the rail does not move. The dragon's rail acts (`broken_tail`, `broken_rcannon`, ...) start when its sheet pools empty (sheet_hp(1) == 0, ...). |
 | `tools\Build-Launcher.ps1 -Skate3` (release, Skate 3 on) | PASS in the shared folder. |
 
 ## Uncertainty
 
-- **What runs the ride's rail:** the dragon's script calls `eh22_path_play` and `move_next` (sidecar research). In the room it never reaches those calls, apparently waiting on the Sidecar objects the room skips.
+- **What runs the ride's rail:** the dragon's acts `broken_*` (B_EX330 script words 463.., acts at 5141, 5197, 7376, ...) play the rail sections when a part's sheet pool reaches 0. The room does not yet make the dragon's parts hit targets, so the vehicle's shots cannot empty them. The shots' homing target is a stand-in [I].
 - **The escape's clear:** what the mission script does with 0x15, and the obstacles, are not traced.
 - **Unrecovered:** the escape's hits, the carpet object beside the riding body, CARPETBLOW, getting off the carpet, and `al_ca.2ld`.
 - **The board:**
   - Its riding range bit and the ollie's take-off frame are stand-ins.
   - The walk path's header bytes (id, flags) are read from the route reader's fields [I].
   - Trick holds (Method Grab +20 every 12 frames, Handstand +5 every 6) and Spin's jump are not run.
-- **The 100 Acre Wood games:** their objects (Pooh, Piglet, pods, gophers, balloons) and the `ACTION_PO_*` bodies are not translated, so none is playable yet.
+- **The 100 Acre Wood games:** their objects and actions are translated (`pooh::objects`). The room does not run them yet: it would replace Sora's physics with the bounce mode, offer the games' reaction commands, spawn the waves from the ARD groups through MGIF, and draw balloons, Tigger, Roo and the trampoline. None is playable in the room.
 - **Coverage ledger:** `docs/progress/coverage.json` is unchanged. No function here has a qualified acceptance record or a controlled comparison yet.
 
 ## Verdict
 
-PARTIAL. In the room, the escape plays start to end; KH2's board mounts, rides, jumps, does tricks, grinds and gets off; and the field carpet rides. Still open: the ride's rail, the escape's clear, and the Pooh games.
+PARTIAL. In the room, the escape plays to its mission clear; KH2's board mounts, rides, jumps, does tricks (held ones included), grinds and gets off; and the field carpet rides, drawn. Still open: the ride's rail (the dragon's parts as targets) and the Pooh games in the room.
 
 ## Next
 
-Run the Sidecar objects (B_EX270_SIDECAR, P_EX100_SIDECAR, P_EH000_SIDECAR) so the dragon's script reaches its `eh22_path_play` calls. Trace the escape mission's clear. Draw the carpet object. Translate the 100 Acre Wood objects.
+Make the dragon's parts hit targets so the vehicle's shots empty their pools and the rail acts run. Wire `pooh::objects` into po06–po08, Balloon Bounce first.
