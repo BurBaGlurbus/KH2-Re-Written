@@ -4051,20 +4051,7 @@ pub fn load(
             entrance,
             story: Vec::new(),
             stay: false,
-            // FUN_140152be0: a jump's own programs win; otherwise the
-            // save's program table for the place (New Game writes 52 for
-            // tt01, DAT_14074d238). An empty entry keeps the area's own.
-            programs: jump.as_ref().map_or_else(
-                || {
-                    let at =
-                        save::state::PROGRAMS + (usize::from(world) * 0x40 + usize::from(area)) * 6;
-                    [0, 1, 2].map(|k| match image.u16_at(at + 2 * k) as i16 {
-                        v if v > 0 => v,
-                        _ => -1,
-                    })
-                },
-                |j| j.programs,
-            ),
+            programs: jump.as_ref().map_or(no_programs(), |j| j.programs),
             arrival: jump.as_ref().map_or(1, |j| j.arrival),
         });
     }
