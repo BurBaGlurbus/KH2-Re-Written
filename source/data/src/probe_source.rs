@@ -524,6 +524,54 @@ impl ProbeSource {
     }
 }
 
+/// The largest executable read whole (the installed one is about 8.3 MiB).
+const MAX_EXECUTABLE_BYTES: u64 = 64 << 20;
+
+impl ProbeSource {
+    /// The bound executable's bytes, hashed against the manifest.
+    pub fn read_executable(&self) -> ProbeResult<Vec<u8>> {
+        if self.session.as_ref().is_some_and(|s| s.get().is_none()) {
+            return Err("session source not admitted yet (verify_session)".into());
+        }
+        let relative = validation::KH2_EXECUTABLE;
+        let expected = self
+            .manifest
+            .files
+            .iter()
+            .find(|f| f.relative_path == relative)
+            .ok_or("missing bound executable")?;
+        let read = validation::read_file_whole(&self.root, relative, MAX_EXECUTABLE_BYTES)?;
+        if read.size != expected.size
+            || format!("{:x}", Sha256::digest(&read.bytes)) != expected.sha256
+        {
+            return Err("executable differs from bound source manifest".into());
+        }
+        Ok(read.bytes)
+    }
+
+    /// A pre-rendered movie of the bound installation,
+    /// `STEAM/juefigs/KH2ReSource/zmovie/<language>/<name>.mp4` (the path
+    /// event op 0x44 builds, FUN_1402db1c0). The movies are outside the
+    /// manifest's files: the caller checks each one's header deciphers to
+    /// an MP4 (`movie_cipher`) and only reads it.
+    pub fn movie_path(&self, language: &str, name: &str) -> ProbeResult<PathBuf> {
+        let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric());
+        if !plain(language) || !plain(name) {
+            return Err("movie name outside the installed naming".into());
+        }
+        let path = self
+            .root
+            .join("STEAM/juefigs/KH2ReSource/zmovie")
+            .join(language)
+            .join(format!("{name}.mp4"));
+        let resolved = fs::canonicalize(&path)?;
+        if !resolved.starts_with(&self.root) || !fs::metadata(&resolved)?.is_file() {
+            return Err("movie escapes the selected installation".into());
+        }
+        Ok(resolved)
+    }
+}
+
 impl CheckedIndex {
     pub fn verify_unchanged(&self) -> ProbeResult<()> {
         for after in [self.reader.metadata()?, fs::metadata(&self.package)?] {

@@ -758,19 +758,11 @@ impl Overlay {
         let mut speeds = Vec::new();
         let collision = commands
             .iter()
-            .any(|c| matches!(c, data::event_script::Command::Other { opcode: 0x46, .. }));
+            .any(|c| matches!(c, data::event_script::Command::CameraCollision { .. }));
         for c in &commands {
             // GameSpeed: u16 frame, u16, f32 speed (DAT_140717424).
-            if let data::event_script::Command::Other {
-                opcode: 0x20,
-                payload,
-            } = c
-                && payload.len() >= 8
-            {
-                speeds.push((
-                    f32::from(u16::from_le_bytes([payload[0], payload[1]])),
-                    f32::from_le_bytes(payload[4..8].try_into().ok()?),
-                ));
+            if let data::event_script::Command::GameSpeed { frame, speed, .. } = *c {
+                speeds.push((f32::from(frame), speed));
             }
         }
         Some(Overlay {

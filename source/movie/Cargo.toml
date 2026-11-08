@@ -1,0 +1,25 @@
+[package]
+name = "movie"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# The pre-rendered movies decode through Windows' own Media Foundation
+# (H.264 video, AAC audio), so no decoder is shipped with the rewrite.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+] }
+# `#[implement]` names this crate directly.
+windows-core = { version = "=0.62.2", default-features = false, features = ["std"] }
+
+# The workspace forbids unsafe code. This crate only denies it: the module
+# that calls Media Foundation allows it, and nothing else may.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"

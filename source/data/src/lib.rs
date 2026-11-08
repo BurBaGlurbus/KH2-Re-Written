@@ -44,6 +44,7 @@ pub mod model_texture_routing;
 pub mod motion;
 pub mod motion_eval;
 pub mod motion_trigger;
+pub mod movie_cipher;
 pub mod name_hash;
 pub mod object_collision;
 pub mod object_collision_meshes;

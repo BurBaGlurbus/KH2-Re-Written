@@ -97,6 +97,10 @@ pub struct Timeline {
     /// Everything else, kept for presentation layers (effects, sounds,
     /// blur, texture animation).
     pub other: Vec<Command>,
+    /// Moves, paths, turns, fades and scale between placements.
+    pub motion: crate::actor_motion::ActorMotion,
+    /// Shakes, game speed, voice fades, rumble, balloons and the movie.
+    pub screen: crate::screen_effects::ScreenEffects,
 }
 
 fn track(t: &mut Timeline, id: i16) -> &mut ActorTrack {
@@ -128,7 +132,11 @@ impl Timeline {
     }
 
     pub fn new(commands: &[Command]) -> Self {
-        let mut t = Timeline::default();
+        let mut t = Timeline {
+            motion: crate::actor_motion::ActorMotion::new(commands),
+            screen: crate::screen_effects::ScreenEffects::new(commands),
+            ..Timeline::default()
+        };
         for c in commands {
             match c {
                 Command::EndFrame { frame, .. } => t.end_frame = *frame as i32,
@@ -272,9 +280,12 @@ impl Timeline {
             .iter()
             .rev()
             .find(|x| x.start as f32 <= frame)?;
+        // A leave, or a cache clear (0x40, FUN_1402d8de0), after the latest
+        // animation start takes the actor off until the next one.
         if a.leaves
             .iter()
             .any(|&l| l > animation.start && l as f32 <= frame)
+            || self.motion.cleared(animation.start, frame)
         {
             return None;
         }

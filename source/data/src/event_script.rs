@@ -46,6 +46,8 @@ pub enum Load {
         id: i16,
         name: String,
     },
+    /// 0x3E (FUN_1402dae90): a 2D layout preloaded for SeqLayout (0x3D).
+    Layout(String),
     Other {
         opcode: u16,
         payload: Vec<u8>,
@@ -238,10 +240,354 @@ pub enum Command {
         frame: i16,
         put: i16,
     },
+    /// 0x0B SeqKage (FUN_1402d0f50): the actor's shadow off, or on in the
+    /// kind its model has (entity +0xb90; FUN_1403cd500).
+    Shadow {
+        frame: i16,
+        actor: i16,
+        on: bool,
+    },
+    /// 0x0C SeqBgcol (FUN_1402d09a0): the actor collides with the map
+    /// (entity +0x120 bit 0 clear) or not; event actors start without.
+    MapCollision {
+        frame: i16,
+        actor: i16,
+        on: bool,
+    },
+    /// 0x0E SeqAlpha (FUN_1402d0780, per update FUN_1402d0380): the actor's
+    /// alpha goes from `from` to `to` (0x80 opaque) over `frames`, linear on
+    /// the integer event frame, and stays at `to` after.
+    Alpha {
+        frame: i16,
+        from: u8,
+        to: u8,
+        frames: i16,
+        actor: i16,
+    },
+    /// 0x14: no handler in either dispatcher; always 0 in the installed
+    /// events.
+    Separator(i16),
+    /// 0x18 SeqFocus (FUN_1402da870): depth of field off, or on at
+    /// `distance` (at least 15000; FUN_140172100).
+    Focus {
+        frame: i16,
+        off: bool,
+        flag: u8,
+        distance: i32,
+    },
+    /// 0x1B SeqCrossFade (FUN_1402d3400 -> FUN_140163040): the picture of
+    /// the moment fades out over the live scene in `frames` (bit 15 the mode).
+    CrossFade {
+        frame: i16,
+        frames: u16,
+        mode: bool,
+    },
+    /// 0x1C SeqIk (FUN_1402d0ed0): entity +0x120 bit 30 clear when on.
+    Ik {
+        frame: i16,
+        actor: i16,
+        on: bool,
+    },
+    /// 0x1D SplineData (loader FUN_1402d7090): percent of the path length
+    /// (0..100) against time since the move starts, in camera key format.
+    SplineKeys {
+        id: i16,
+        keys: Vec<CameraKey>,
+    },
+    /// 0x1E SplinePoints (loader FUN_1402d70d0): the path of spline `id`.
+    SplinePoints {
+        id: i16,
+        /// 0 linear, 1 Bezier, 2 uniform cubic, 3 Catmull-Rom (FUN_1402d7120).
+        curve: i16,
+        length: f32,
+        points: Vec<SplinePoint>,
+    },
+    /// 0x1F SeqSpline (FUN_1402d6f70, per update FUN_1402d7850): the actor
+    /// rides spline `spline` from `start` to `end`. No frame gate: it is
+    /// registered as soon as the player reaches it.
+    Spline {
+        actor: i16,
+        start: u16,
+        end: u16,
+        spline: u16,
+    },
+    /// 0x20 SeqGameSpeed (FUN_1402d8f70): the game speed goes from the last
+    /// one to `speed` over `ticks` (not doubled).
+    GameSpeed {
+        frame: u16,
+        ticks: u16,
+        speed: f32,
+    },
+    /// 0x21 TexFade (FUN_1402d1700): entity +0xaa4 from `from` to `to` over
+    /// `duration` ticks.
+    TextureFade {
+        frame: i16,
+        actor: i16,
+        from: f32,
+        to: f32,
+        duration: f32,
+    },
+    /// 0x27 SetShake (FUN_1402da950 -> FUN_140528bc0): camera shake of
+    /// +-amplitude/2 per axis for `frames`; envelope 0 flat, 1 triangle,
+    /// 2 ramp up, 3 ramp down.
+    Shake {
+        frame: i16,
+        amplitude: [i16; 3],
+        frames: i16,
+        envelope: i16,
+    },
+    /// 0x28 Scale (FUN_1402d1480): one scale axis (0 y, 1 z, 2 x) from
+    /// `from` to `to` over `frames`.
+    Scale {
+        frame: i16,
+        actor: i16,
+        from: f32,
+        to: f32,
+        frames: i16,
+        axis: i16,
+    },
+    /// 0x29 Turn (FUN_1402d17b0): the actor turns to yaw pi - `angle`
+    /// (degrees) over `frames`, direction 0 increasing, 1 decreasing.
+    Turn {
+        frame: i16,
+        actor: i16,
+        direction: u16,
+        frames: i16,
+        angle: f32,
+    },
+    /// 0x2D SeqDialog (FUN_1402d0100): mode 0 opens window (`put`,
+    /// `message`), kind 0 a balloon and 1 a tutorial; mode 1 closes it;
+    /// mode 2 holds the event clock until the player has read it.
+    Dialog {
+        frame: i16,
+        put: i16,
+        message: i16,
+        mode: i16,
+        kind: i16,
+    },
+    /// 0x31 SeqObjCamera (FUN_1402d26f0; no installed event uses it).
+    ObjectCamera {
+        frame: i16,
+        mode: i16,
+    },
+    /// 0x32 MusicalHeader (loader FUN_1402d9e50): Atlantica's beat length.
+    MusicalHeader {
+        beat: i16,
+        field_02: i16,
+    },
+    /// 0x33 (FUN_1402da0b0): one of Atlantica's button prompts.
+    MusicalInput {
+        frame: i16,
+        kind: i16,
+        beats: i16,
+        offset: i16,
+        window: i16,
+        value: i16,
+        score: i16,
+        actor: i16,
+        bone: i16,
+    },
+    /// 0x34 (FUN_1402da070 -> FUN_1402cef50): a musical event jumps to
+    /// `target` (or to the score's branch).
+    Seek {
+        frame: i16,
+        target: i16,
+    },
+    /// 0x35 VibData (FUN_1402da350 -> FUN_14019b1d0): the pad's two motors,
+    /// keys of (time in 30 Hz frames, strength 0..255).
+    Vibration {
+        frame: i16,
+        motors: [Vec<(u32, u32)>; 2],
+    },
+    /// 0x36 Lookat (FUN_1402d0fd0): the head turns to (yaw, pitch) degrees
+    /// over `frames`, or lets go.
+    LookAt {
+        frame: i16,
+        actor: i16,
+        yaw: f32,
+        pitch: f32,
+        frames: i16,
+        release: bool,
+    },
+    /// 0x37 ShadowAlpha (FUN_1402d15d0): entity +0xb8c over `frames`.
+    ShadowAlpha {
+        frame: i16,
+        actor: i16,
+        from: u8,
+        to: u8,
+        frames: i16,
+    },
+    /// 0x3A SeqMirror (FUN_1402d11d0): the actor's scale axes negated.
+    Mirror {
+        frame: i16,
+        actor: i16,
+        axes: [bool; 3],
+    },
+    /// 0x3B (FUN_1402dac00; no installed event uses it): system screen 7.
+    SystemScreen {
+        frame: i16,
+        value: i16,
+    },
+    /// 0x3C (FUN_1402dac90; no installed event uses it): entry `entry` of
+    /// the caller's effect sequences, started (mode 0) or stopped.
+    SequenceEffect {
+        frame: i16,
+        entry: i16,
+        mode: i16,
+    },
+    /// 0x3D SeqLayout (FUN_1402daf40 / FUN_1402daf90): plays sequence
+    /// `sequence` of a preloaded 2D layout; without a name, the last one.
+    Layout {
+        frame: i16,
+        sequence: i16,
+        name: Option<String>,
+    },
+    /// 0x40 CacheClear (FUN_1402d8de0): every actor leaves and memory is
+    /// freed; the actors flagged in `keep` (by id) keep their models.
+    CacheClear {
+        frame: i16,
+        keep: Vec<bool>,
+    },
+    /// 0x41 SeqObjPause (FUN_1402da910; no installed event uses it).
+    ObjectPause {
+        frame: i16,
+        value: u8,
+    },
+    /// 0x42 SeqBgse (FUN_1402d8ba0): the map ambient sounds paused or
+    /// resumed.
+    MapSound {
+        frame: i16,
+        resume: bool,
+    },
+    /// 0x43 SeqGlow (FUN_1402da8d0): bloom on or off.
+    Glow {
+        frame: i16,
+        off: bool,
+    },
+    /// 0x44 RunMovie (FUN_1402db1c0): plays `zmovie/<lang>/<name>.mp4`;
+    /// the event clock follows the movie from load.
+    Movie {
+        frame: i16,
+        name: String,
+    },
+    /// 0x45 (FUN_1402d24f0; no installed event uses it): the actor appears
+    /// at the origin.
+    Spawn {
+        frame: i16,
+        actor: i16,
+    },
+    /// 0x46 SeqCameraCollision (loader FUN_1402d34a0): the event camera
+    /// collides with the map for the whole event.
+    CameraCollision {
+        frame: i16,
+        mode: i16,
+    },
+    /// 0x47 SeqPosMove (FUN_1402d6ca0): the actor moves in a line from
+    /// `from` to `to` over `frames`, turned to `rotation` (degrees).
+    Move {
+        actor: i16,
+        frame: i16,
+        from: [f32; 3],
+        to: [f32; 3],
+        rotation: [f32; 3],
+        frames: u16,
+        field_2e: i16,
+    },
+    /// 0x48 BlackFog (FUN_1402da4d0): black fog whose far distance goes
+    /// from `from` to `to` over `frames`.
+    BlackFog {
+        frame: i16,
+        frames: i16,
+        from: f32,
+        to: f32,
+    },
+    /// 0x49 Fog (FUN_1402da5d0 -> FUN_14016f980): fog colour, near distance
+    /// and clamp.
+    Fog {
+        frame: i16,
+        min: u8,
+        max: u8,
+        near: i32,
+        colour: [u8; 3],
+    },
+    /// 0x4A (FUN_1402d34f0): the event camera rides the player object.
+    FollowPlayer {
+        frame: i16,
+        stop: bool,
+    },
+    /// 0x4B SkyOff (FUN_1402da9e0): the sky models shown or hidden.
+    Sky {
+        frame: i16,
+        on: bool,
+    },
+    /// 0x4C (loader FUN_1402d2780): camera damping for the whole event.
+    CameraDamping,
+    /// 0x4D SeqHideObject (FUN_1402da660): the map objects hidden or shown.
+    MapObjects {
+        frame: i16,
+        show: bool,
+    },
+    /// 0x4E Light (loader FUN_1402d8520, per update FUN_1402d8420):
+    /// per-actor three-light rigs over frame ranges.
+    Lights(Vec<LightRig>),
+    /// 0x4F SeqMob (FUN_1402d23b0): an actor spawned with its class crowd
+    /// action (`param`, `area`).
+    Mob {
+        frame: i16,
+        actor: i16,
+        position: [f32; 3],
+        param: i32,
+        area: [f32; 3],
+        yaw: f32,
+    },
+    /// 0x50 Countdown (FUN_1402db9f0; no installed event uses it).
+    Countdown {
+        frame: i16,
+    },
+    /// 0x51 Tag (FUN_1402dbd40): a call to the event caller (tag < 100) or
+    /// one of the built-in tags 100, 101, 200.
+    Tag {
+        frame: i16,
+        field_06: i16,
+        tag: i32,
+    },
+    /// 0x52 WallClip (FUN_1402daac0): 0 hides map parts between the camera
+    /// and its target.
+    WallClip {
+        frame: i16,
+        value: i16,
+    },
+    /// 0x53 (FUN_1402d8210): the playing event voices fade out over
+    /// `time` frames.
+    VoiceFade {
+        frame: i16,
+        time: i16,
+    },
     Other {
         opcode: u16,
         payload: Vec<u8>,
     },
+}
+
+/// One point of a 0x1E path (authoring space, y and z flipped like the
+/// cameras).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplinePoint {
+    pub position: [f32; 3],
+    pub handle_a: [f32; 3],
+    pub handle_b: [f32; 3],
+    /// Path length from the first point to this one.
+    pub distance: f32,
+}
+
+/// One entry of 0x4E: an actor's light rig over `start..end`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightRig {
+    pub actor: i16,
+    pub start: i16,
+    pub end: i16,
+    pub flags: [u8; 2],
+    pub data: [f32; 21],
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -281,6 +627,9 @@ impl<'a> Cursor<'a> {
     }
     fn f32(&mut self) -> io::Result<f32> {
         Ok(f32::from_bits(self.u32()?))
+    }
+    fn vec3(&mut self) -> io::Result<[f32; 3]> {
+        Ok([self.f32()?, self.f32()?, self.f32()?])
     }
     fn cstr(&mut self) -> io::Result<String> {
         let rest = &self.bytes[self.at.min(self.bytes.len())..];
@@ -327,6 +676,7 @@ fn load(opcode: u16, payload: &[u8]) -> io::Result<Load> {
             id: c.i16()?,
             name: c.cstr()?,
         },
+        0x3e => Load::Layout(c.cstr()?),
         _ => Load::Other {
             opcode,
             payload: payload.to_vec(),
@@ -560,6 +910,353 @@ fn command(opcode: u16, record: &[u8]) -> io::Result<Command> {
             frame: c.i16()?,
             put: c.i16()?,
         },
+        0x0b => {
+            let frame = c.i16()?;
+            c.i16()?;
+            Command::Shadow {
+                frame,
+                actor: c.i16()?,
+                on: c.i16()? != 0,
+            }
+        }
+        0x0c => {
+            let frame = c.i16()?;
+            c.i16()?;
+            Command::MapCollision {
+                frame,
+                actor: c.i16()?,
+                on: c.i16()? != 0,
+            }
+        }
+        0x0e => {
+            let frame = c.i16()?;
+            c.i16()?;
+            Command::Alpha {
+                frame,
+                from: c.u8()?,
+                to: c.u8()?,
+                frames: c.i16()?,
+                actor: c.i16()?,
+            }
+        }
+        0x14 => Command::Separator(c.i16()?),
+        0x18 => Command::Focus {
+            frame: c.i16()?,
+            off: c.u8()? != 0,
+            flag: c.u8()?,
+            distance: c.i32()?,
+        },
+        0x1b => {
+            let frame = c.i16()?;
+            let word = c.u16()?;
+            Command::CrossFade {
+                frame,
+                frames: word & 0x7fff,
+                mode: word & 0x8000 != 0,
+            }
+        }
+        0x1c => {
+            let frame = c.i16()?;
+            c.i16()?;
+            Command::Ik {
+                frame,
+                actor: c.i16()?,
+                on: c.i16()? != 0,
+            }
+        }
+        0x1d => {
+            let id = c.i16()?;
+            c.i16()?;
+            let count = c.i16()?.max(0) as usize;
+            c.i16()?;
+            Command::SplineKeys {
+                id,
+                keys: (0..count)
+                    .map(|_| camera_key(&mut c))
+                    .collect::<io::Result<_>>()?,
+            }
+        }
+        0x1e => {
+            let id = c.i16()?;
+            let count = c.i16()?.max(0) as usize;
+            let curve = c.i16()?;
+            c.i16()?;
+            let length = c.f32()?;
+            let mut points = Vec::with_capacity(count);
+            for _ in 0..count {
+                let position = c.vec3()?;
+                let handle_a = c.vec3()?;
+                let handle_b = c.vec3()?;
+                points.push(SplinePoint {
+                    position,
+                    handle_a,
+                    handle_b,
+                    distance: c.f32()?,
+                });
+            }
+            Command::SplinePoints {
+                id,
+                curve,
+                length,
+                points,
+            }
+        }
+        0x1f => Command::Spline {
+            actor: c.i16()?,
+            start: c.u16()?,
+            end: c.u16()?,
+            spline: c.u16()?,
+        },
+        0x20 => Command::GameSpeed {
+            frame: c.u16()?,
+            ticks: c.u16()?,
+            speed: c.f32()?,
+        },
+        0x21 => Command::TextureFade {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            from: c.f32()?,
+            to: c.f32()?,
+            duration: c.f32()?,
+        },
+        0x27 => Command::Shake {
+            frame: c.i16()?,
+            amplitude: [c.i16()?, c.i16()?, c.i16()?],
+            frames: c.i16()?,
+            envelope: c.i16()?,
+        },
+        0x28 => Command::Scale {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            from: c.f32()?,
+            to: c.f32()?,
+            frames: c.i16()?,
+            axis: c.i16()?,
+        },
+        0x29 => Command::Turn {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            direction: c.u16()?,
+            frames: c.i16()?,
+            angle: c.f32()?,
+        },
+        0x2d => Command::Dialog {
+            frame: c.i16()?,
+            put: c.i16()?,
+            message: c.i16()?,
+            mode: c.i16()?,
+            kind: c.i16()?,
+        },
+        0x31 => Command::ObjectCamera {
+            frame: c.i16()?,
+            mode: c.i16()?,
+        },
+        0x32 => Command::MusicalHeader {
+            beat: c.i16()?,
+            field_02: c.i16()?,
+        },
+        0x33 => Command::MusicalInput {
+            frame: c.i16()?,
+            kind: c.i16()?,
+            beats: c.i16()?,
+            offset: c.i16()?,
+            window: c.i16()?,
+            value: c.i16()?,
+            score: c.i16()?,
+            actor: c.i16()?,
+            bone: c.i16()?,
+        },
+        0x34 => Command::Seek {
+            frame: c.i16()?,
+            target: c.i16()?,
+        },
+        0x35 => {
+            let frame = c.i16()?;
+            c.i16()?;
+            let block = &record[c.at..];
+            if block.get(..4) != Some(b"VIBD".as_slice()) {
+                return Err(invalid("vibration record without its VIBD block"));
+            }
+            let word = |at: usize| -> io::Result<u32> {
+                block
+                    .get(at..at + 4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                    .ok_or_else(|| invalid("truncated VIBD block"))
+            };
+            let motor = |n_at: usize| -> io::Result<Vec<(u32, u32)>> {
+                let (count, offset) = (word(n_at)? as usize, word(n_at + 4)? as usize);
+                (0..count)
+                    .map(|k| Ok((word(offset + 8 * k)?, word(offset + 8 * k + 4)?)))
+                    .collect()
+            };
+            Command::Vibration {
+                frame,
+                motors: [motor(8)?, motor(0x10)?],
+            }
+        }
+        0x36 => Command::LookAt {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            yaw: c.f32()?,
+            pitch: c.f32()?,
+            frames: c.i16()?,
+            release: c.i16()? != 0,
+        },
+        0x37 => Command::ShadowAlpha {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            from: c.u8()?,
+            to: c.u8()?,
+            frames: c.i16()?,
+        },
+        0x3a => Command::Mirror {
+            frame: c.i16()?,
+            actor: c.i16()?,
+            axes: [c.i16()? != 0, c.i16()? != 0, c.i16()? != 0],
+        },
+        0x3b => Command::SystemScreen {
+            frame: c.i16()?,
+            value: c.i16()?,
+        },
+        0x3c => Command::SequenceEffect {
+            frame: c.i16()?,
+            entry: c.i16()?,
+            mode: c.i16()?,
+        },
+        0x3d => {
+            let (frame, sequence) = (c.i16()?, c.i16()?);
+            // A record of 8 bytes reuses the name the last one built.
+            let name = if record.len() > 4 {
+                Some(c.cstr()?)
+            } else {
+                None
+            };
+            Command::Layout {
+                frame,
+                sequence,
+                name,
+            }
+        }
+        0x40 => {
+            let frame = c.i16()?;
+            Command::CacheClear {
+                frame,
+                keep: c.take(96)?.iter().map(|&b| b != 0).collect(),
+            }
+        }
+        0x41 => Command::ObjectPause {
+            frame: c.i16()?,
+            value: c.u8()?,
+        },
+        0x42 => Command::MapSound {
+            frame: c.i16()?,
+            resume: c.u8()? != 0,
+        },
+        0x43 => Command::Glow {
+            frame: c.i16()?,
+            off: c.u8()? != 0,
+        },
+        0x44 => Command::Movie {
+            frame: c.i16()?,
+            name: c.cstr()?,
+        },
+        0x45 => Command::Spawn {
+            frame: c.i16()?,
+            actor: c.i16()?,
+        },
+        0x46 => Command::CameraCollision {
+            frame: c.i16()?,
+            mode: c.i16()?,
+        },
+        0x47 => {
+            let (actor, frame) = (c.i16()?, c.i16()?);
+            let from = c.vec3()?;
+            let to = c.vec3()?;
+            let rotation = c.vec3()?;
+            Command::Move {
+                actor,
+                frame,
+                from,
+                to,
+                rotation,
+                frames: c.u16()?,
+                field_2e: c.i16()?,
+            }
+        }
+        0x48 => Command::BlackFog {
+            frame: c.i16()?,
+            frames: c.i16()?,
+            from: c.f32()?,
+            to: c.f32()?,
+        },
+        0x49 => Command::Fog {
+            frame: c.i16()?,
+            min: c.u8()?,
+            max: c.u8()?,
+            near: c.i32()?,
+            colour: [c.u8()?, c.u8()?, c.u8()?],
+        },
+        0x4a => Command::FollowPlayer {
+            frame: c.i16()?,
+            stop: c.i16()? != 0,
+        },
+        0x4b => Command::Sky {
+            frame: c.i16()?,
+            on: c.i16()? != 0,
+        },
+        0x4c => Command::CameraDamping,
+        0x4d => Command::MapObjects {
+            frame: c.i16()?,
+            show: c.i16()? != 0,
+        },
+        0x4e => {
+            let count = c.i16()?.max(0) as usize;
+            c.i16()?;
+            let mut rigs = Vec::with_capacity(count);
+            for _ in 0..count {
+                let (actor, start, end) = (c.i16()?, c.i16()?, c.i16()?);
+                let flags = [c.u8()?, c.u8()?];
+                let mut data = [0f32; 21];
+                for d in &mut data {
+                    *d = c.f32()?;
+                }
+                rigs.push(LightRig {
+                    actor,
+                    start,
+                    end,
+                    flags,
+                    data,
+                });
+            }
+            Command::Lights(rigs)
+        }
+        0x4f => {
+            let (frame, actor) = (c.i16()?, c.i16()?);
+            let position = c.vec3()?;
+            let param = c.i32()?;
+            Command::Mob {
+                frame,
+                actor,
+                position,
+                param,
+                area: c.vec3()?,
+                yaw: c.f32()?,
+            }
+        }
+        0x50 => Command::Countdown { frame: c.i16()? },
+        0x51 => Command::Tag {
+            frame: c.i16()?,
+            field_06: c.i16()?,
+            tag: c.i32()?,
+        },
+        0x52 => Command::WallClip {
+            frame: c.i16()?,
+            value: c.i16()?,
+        },
+        0x53 => Command::VoiceFade {
+            frame: c.i16()?,
+            time: c.i16()?,
+        },
         _ => Command::Other {
             opcode,
             payload: record.to_vec(),
@@ -614,6 +1311,140 @@ mod tests {
         out.extend(opcode.to_le_bytes());
         out.extend(payload);
         out
+    }
+
+    fn words(values: &[i16]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    fn floats(values: &[f32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    fn one(opcode: u16, payload: &[u8]) -> Command {
+        let mut script = record(opcode, payload);
+        script.extend([0, 0]);
+        read(&script).unwrap().remove(0)
+    }
+
+    #[test]
+    fn decodes_moves_turns_and_fades() {
+        let mut p = words(&[3, 120]);
+        p.extend(floats(&[1., 2., 3., 4., 5., 6., 0., 90., 0.]));
+        p.extend(words(&[30, 24]));
+        assert_eq!(
+            one(0x47, &p),
+            Command::Move {
+                actor: 3,
+                frame: 120,
+                from: [1., 2., 3.],
+                to: [4., 5., 6.],
+                rotation: [0., 90., 0.],
+                frames: 30,
+                field_2e: 24,
+            }
+        );
+        let mut p = words(&[10, 2, 1, 15]);
+        p.extend(floats(&[45.]));
+        assert_eq!(
+            one(0x29, &p),
+            Command::Turn {
+                frame: 10,
+                actor: 2,
+                direction: 1,
+                frames: 15,
+                angle: 45.
+            }
+        );
+        let mut p = words(&[5, 0]);
+        p.extend([0x00, 0x80]);
+        p.extend(words(&[20, 4]));
+        assert_eq!(
+            one(0x0e, &p),
+            Command::Alpha {
+                frame: 5,
+                from: 0,
+                to: 0x80,
+                frames: 20,
+                actor: 4
+            }
+        );
+        // The cross-fade's mode is the length word's top bit.
+        assert_eq!(
+            one(0x1b, &words(&[7, 0x8000u16 as i16 | 12])),
+            Command::CrossFade {
+                frame: 7,
+                frames: 12,
+                mode: true
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_a_spline_and_its_path() {
+        let mut p = words(&[9, 0, 1, 0]);
+        p.extend((1u32 << 29).to_le_bytes());
+        p.extend(floats(&[100., 0., 0.]));
+        let Command::SplineKeys { id, keys } = one(0x1d, &p) else {
+            panic!()
+        };
+        assert_eq!((id, keys.len(), keys[0].value), (9, 1, 100.));
+        let mut p = words(&[9, 2, 3, 0]);
+        p.extend(floats(&[50.]));
+        for k in 0..2 {
+            let x = k as f32 * 50.;
+            p.extend(floats(&[x, 0., 0., 0., 0., 0., 0., 0., 0., x]));
+        }
+        let Command::SplinePoints {
+            id,
+            curve,
+            length,
+            points,
+        } = one(0x1e, &p)
+        else {
+            panic!()
+        };
+        assert_eq!((id, curve, length, points.len()), (9, 3, 50., 2));
+        assert_eq!(points[1].position, [50., 0., 0.]);
+        assert_eq!(points[1].distance, 50.);
+    }
+
+    #[test]
+    fn decodes_vibration_keys_and_layout_names() {
+        let mut p = words(&[4, 0]);
+        let mut block = b"VIBD".to_vec();
+        for w in [0x100u32, 1, 0x18, 1, 0x20] {
+            block.extend(w.to_le_bytes());
+        }
+        for w in [10u32, 200, 20, 80] {
+            block.extend(w.to_le_bytes());
+        }
+        p.extend(block);
+        assert_eq!(
+            one(0x35, &p),
+            Command::Vibration {
+                frame: 4,
+                motors: [vec![(10, 200)], vec![(20, 80)]]
+            }
+        );
+        let mut p = words(&[620, 1]);
+        p.extend(b"al_107s_2\0\0\0");
+        assert_eq!(
+            one(0x3d, &p),
+            Command::Layout {
+                frame: 620,
+                sequence: 1,
+                name: Some("al_107s_2".into())
+            }
+        );
+        assert_eq!(
+            one(0x3d, &words(&[700, 2])),
+            Command::Layout {
+                frame: 700,
+                sequence: 2,
+                name: None
+            }
+        );
     }
 
     #[test]

@@ -172,18 +172,17 @@ fn focus_switch(event: Res<Event>, mut cameras: Query<&mut visual::focus::Focus>
     let mut depth = None;
     let mut last = i32::MIN;
     for command in &event.timeline.other {
-        if let data::event_script::Command::Other {
-            opcode: 0x18,
-            payload,
-        } = command
-            && let [a, b, switch, _, z0, z1, z2, z3, ..] = payload[..]
+        if let data::event_script::Command::Focus {
+            frame,
+            off,
+            distance,
+            ..
+        } = *command
         {
-            let at = i32::from(i16::from_le_bytes([a, b]));
+            let at = i32::from(frame);
             if at as f32 <= event.frame && at >= last {
                 last = at;
-                depth = (switch == 0).then(|| {
-                    i32::from_le_bytes([z0, z1, z2, z3]).max(visual::focus::NEAREST_DEPTH) as f32
-                });
+                depth = (!off).then(|| distance.max(visual::focus::NEAREST_DEPTH) as f32);
             }
         }
     }
@@ -200,16 +199,11 @@ fn glow_switch(event: Res<Event>, mut cameras: Query<&mut visual::glow::Glow>) {
     let mut on = true;
     let mut last = i32::MIN;
     for command in &event.timeline.other {
-        if let data::event_script::Command::Other {
-            opcode: 0x43,
-            payload,
-        } = command
-            && let [a, b, switch, ..] = payload[..]
-        {
-            let at = i32::from(i16::from_le_bytes([a, b]));
+        if let data::event_script::Command::Glow { frame, off } = *command {
+            let at = i32::from(frame);
             if at as f32 <= event.frame && at >= last {
                 last = at;
-                on = switch == 0;
+                on = !off;
             }
         }
     }

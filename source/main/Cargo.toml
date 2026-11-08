@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 visual = { path = "../visual" }
 audio = { path = "../audio" }
+movie = { path = "../movie" }
 effect = { path = "../visual/effect" }
 glam = "=0.32.1"
 area = { path = "../game/area" }
