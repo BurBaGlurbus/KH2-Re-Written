@@ -100,6 +100,7 @@ pub mod fighter;
 pub use fighter::{Fighter, Vitals};
 pub mod area_reset;
 pub mod boss_fight;
+pub mod carpet_room;
 pub mod game_over;
 pub mod game_save;
 pub mod gear;
@@ -8453,6 +8454,7 @@ pub fn simulate(
         || area.as_deref().is_some_and(|a| a.transition.is_some())
         || skate.riding()
         || skateboard_room::riding()
+        || carpet_room::riding()
         || minigame_room::holds_sora()
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {
@@ -18075,6 +18077,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<boss_fight::Fight>()
             .init_resource::<minigame_room::Minigames>()
             .init_resource::<skateboard_room::Boards>()
+            .init_resource::<carpet_room::Carpet>()
             .add_systems(
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),
@@ -18106,6 +18109,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             simulate.in_set(RoomSet::Simulate),
                             minigame_room::tick,
                             skateboard_room::tick,
+                            carpet_room::tick,
                         )
                             .chain(),
                         summon::tick.in_set(RoomSet::SummonTick),

@@ -1,0 +1,238 @@
+//! Agrabah's magic carpet in the field (issue #170): while Sora is the
+//! carpet body P_EX100_AL_CARPET (objentry 0x4ff), his spawn and reset
+//! (FUN_1403d6470, FUN_1403d4bd0) put him in `YS::ACTION_CARPET` (state 10)
+//! and `minigame::agrabah::carpet` moves him: the hover ride with its boost
+//! after aligned running, and the jump back down to the height he rode at.
+//! The body comes from the place (`memt`) or the debug Outfits page
+//! (AL_CARPET).
+//!
+//! The ride's numbers are the install's: the carpet body's PRTY record (its
+//! objentry +0x4e; +0x00 walk, +0x08 jump, +0x24 boost, +0x28 / +0x2c
+//! inertia and drag) and 03system `sstm` (+0x18..+0x20 the blow, +0xac..+0xb8
+//! the boost). Stand-ins [I]: the stick's request length is the walk speed
+//! below 0.8 of the stick and the run speed above (FUN_1403a8fa0), the jump
+//! arc is the board's (rise sqrt(2h/g)), and being hit (CARPETBLOW) is not
+//! wired.
+use super::*;
+use minigame::agrabah::carpet::{
+    self, Arc as JumpArc, CarpetSstm, RideEvent, RideParams, Rider, State,
+};
+
+/// The carpet body's objentry id.
+pub const CARPET_BODY: u32 = 0x4ff;
+/// Field logical pad bit for Jump (pad mode 1, `read_pad`).
+const JUMP_BIT: u64 = 0x100;
+/// FUN_1403a8fa0: the stick share from which the request is the run speed.
+const RUN_SHARE: f32 = 0.8;
+
+/// `KH2RW_CARPET_TOUR=1` (unattended): Sora wears the carpet body at tick 5,
+/// the stick pushes forward from 120 and Jump goes at 300. [Tour setup.]
+fn tour() -> bool {
+    std::env::var_os("KH2RW_CARPET_TOUR").is_some()
+}
+
+#[derive(Resource, Default)]
+pub struct Carpet {
+    /// The install's numbers, read once.
+    tuning: Option<Option<(RideParams, CarpetSstm, f32)>>,
+    rider: Option<Rider>,
+    /// The floor normal of the last move (engine frame).
+    normal: [f32; 3],
+    /// The ride motion playing: FUN_1403c6dc0 leaves a playing motion be.
+    motion: Option<u32>,
+}
+
+static RIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sora rides the carpet: the field's own movement leaves the pad alone.
+pub fn riding() -> bool {
+    RIDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn f32_word(words: &[u32; 13], i: usize) -> f32 {
+    f32::from_bits(words[i])
+}
+
+/// The carpet body's PRTY record and the `sstm` fields the carpet reads.
+fn tuning(source: &data::probe_source::ProbeSource) -> Option<(RideParams, CarpetSstm, f32)> {
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let system = library.read("03system.bin").ok()?;
+    let pref = bar_entry(&system, b"pref").ok()?;
+    let sstm_bytes = bar_entry(pref, b"sstm").ok()?;
+    let at = u32::from_le_bytes(sstm_bytes.get(4..8)?.try_into().ok()?) as usize;
+    let record = sstm_bytes.get(at..)?;
+    let sstm = CarpetSstm::read(record)?;
+    let fall_max = actor_physics::Sstm::read(record)?.fall_max;
+    let objects = objentry::read(&library.read("00objentry.bin").ok()?).ok()?;
+    let body = objects.iter().find(|o| o.object_id == CARPET_BODY)?;
+    let prty = data::party_records::read_prty(bar_entry(pref, b"prty").ok()?).ok()?;
+    let offset = actor_physics::prty_offset(&prty.offsets, i32::from(body.neo_moveset as i16))?;
+    let words = prty
+        .records
+        .iter()
+        .find(|r| r.offset == offset && !r.overlaps_table)?
+        .words;
+    let params = RideParams {
+        walk: f32_word(&words, 0),
+        fall_max,
+        boost_speed: f32_word(&words, 9),
+        inertia: f32_word(&words, 10),
+        drag: f32_word(&words, 11),
+    };
+    Some((params, sstm, f32_word(&words, 2)))
+}
+
+pub fn tick(
+    mut carpet: ResMut<Carpet>,
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    rig: Res<CameraRig>,
+) {
+    let tick = game.tick;
+    if tour() && tick == 5 {
+        drive_room::set_outfit(&mut game, Some(CARPET_BODY));
+    }
+    let wearing = game
+        .drive
+        .as_ref()
+        .is_some_and(|d| d.outfit == Some(CARPET_BODY));
+    if !wearing || area.as_deref().is_some_and(|a| a.transition.is_some()) {
+        if carpet.rider.take().is_some() {
+            game.event(serde_json::json!({"event":"carpet_off","tick":tick}));
+        }
+        RIDING.store(false, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    if carpet.tuning.is_none() {
+        let t = tuning(&gallery.source);
+        game.event(serde_json::json!({"event":"carpet_tuning","tick":tick,
+            "read":t.is_some(),"params":format!("{:?}", t.map(|t| t.0))}));
+        carpet.tuning = Some(t);
+    }
+    let Some(Some((params, sstm, jump))) = carpet.tuning else {
+        return;
+    };
+    RIDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    let carpet = &mut *carpet;
+    let rider = carpet.rider.get_or_insert_with(|| {
+        // FUN_1403d6470: state 10 at the body's spawn.
+        Rider::new(to_world(game.sora.player.position))
+    });
+    // The stick on the camera's ground plane (game space: x, -z).
+    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let stick = if tour() {
+        Vec2::new(0., if tick >= 120 { 1. } else { 0. })
+    } else {
+        Vec2::new(x, -y).normalize_or_zero() * magnitude
+    };
+    let eye = from_world(rig.camera.eye);
+    let look_at = from_world(rig.camera.look_at);
+    let forward = (look_at - eye).xz().normalize_or(Vec2::NEG_Y);
+    let right = Vec2::new(-forward.y, forward.x);
+    let d = forward * stick.y + right * stick.x;
+    let share = d.length();
+    let speed = if share <= 0. {
+        0.
+    } else if share >= RUN_SHARE {
+        game.params.run_speed.max(params.walk)
+    } else {
+        params.walk
+    };
+    let dir = d.normalize_or_zero();
+    rider.wish = [dir.x, 0., -dir.y, speed];
+    let facing = [game.sora.player.yaw.sin(), 0., -game.sora.player.yaw.cos()];
+    let jump_pressed = game.pad.pressed & JUMP_BIT != 0 || tour() && tick == 300;
+    let mut events = Vec::new();
+    let world = &game.world;
+    let floor_y = player::World::floor(
+        world,
+        game.sora.player.position[0],
+        game.sora.player.position[2],
+        game.sora.player.position[1],
+    )
+    .map_or(f32::MAX, |f| -f);
+    let mv = match rider.state {
+        State::Ride => {
+            if jump_pressed {
+                // ACTION_CARPETJUMP (0x14): the ordinary jump from the ride.
+                let rise = (2. * jump / carpet::GRAVITY).sqrt();
+                rider.start_jump(JumpArc {
+                    t: 0.,
+                    peak: rise,
+                    base: 0.,
+                    height: -jump,
+                });
+                events.push(RideEvent::Motion(carpet::MOTION_RIDE));
+                [0.; 3]
+            } else {
+                events.extend(rider.ride_tick(&sstm, &params, [0.; 3], facing, 1.));
+                rider.ride_move(&sstm, &params, 1.)
+            }
+        }
+        State::Jump => {
+            let (mv, ev) = rider.jump_move(&params, floor_y, 1.);
+            events.extend(ev);
+            mv
+        }
+        State::Blow => {
+            let (mv, ev) = rider.blow_move(&sstm, &params, floor_y, 1.);
+            events.extend(ev);
+            mv
+        }
+    };
+    // The move goes through the map solver (FUN_1403b9090) in the air: the
+    // carpet holds its height over the ground.
+    if let RoomWorld::Map(map) = world {
+        let from = from_world(rider.pos);
+        let to = from_world([
+            rider.pos[0] + mv[0],
+            rider.pos[1] + mv[1],
+            rider.pos[2] + mv[2],
+        ]);
+        let (feet, _, normal) = map.body_move(
+            &crate::area::SORA_BODY,
+            from.to_array(),
+            (to - from).to_array(),
+            true,
+            carpet.normal,
+            None,
+        );
+        carpet.normal = normal;
+        rider.pos = to_world(feet);
+    } else {
+        rider.pos = [
+            rider.pos[0] + mv[0],
+            rider.pos[1] + mv[1],
+            rider.pos[2] + mv[2],
+        ];
+    }
+    let state = rider.state;
+    let pos = rider.pos;
+    let h = Vec2::new(rider.vel[0], rider.vel[2]);
+    game.sora.player.position = from_world(pos).to_array();
+    if h.length() > 0.5 {
+        game.sora.player.yaw = h.x.atan2(-h.y);
+    }
+    let g = &mut *game;
+    let mut g_motion = carpet.motion;
+    for e in events {
+        match e {
+            RideEvent::Motion(m) => {
+                if g_motion == Some(m) {
+                    continue;
+                }
+                g_motion = Some(m);
+                let played = g
+                    .sora
+                    .player
+                    .capture_motion(m as u16, carpet::MOTION_BLEND, &g.clips);
+                g.event(serde_json::json!({"event":"carpet_motion","tick":tick,
+                    "motion":m,"played":played,"state":format!("{state:?}")}));
+            }
+            other => g.event(serde_json::json!({"event":"carpet_event","tick":tick,
+                "what":format!("{other:?}")})),
+        }
+    }
+    carpet.motion = g_motion;
+}
