@@ -209,6 +209,9 @@ struct Running {
     /// starts with the element, after its start wait.
     sound: Option<u32>,
     sound_wait: f32,
+    /// The sound once it plays: its request follows the element's place
+    /// every frame (FUN_1402c58f0 -> FUN_1401deee0).
+    followed: Option<u32>,
     /// A look's tint ([1; 4] for the element as drawn).
     tint: [f32; 4],
     /// Ticks until a look's element fades.
@@ -703,8 +706,9 @@ pub fn tick(
         {
             r.sound_wait -= 1.;
             if r.sound_wait <= 0. {
-                sounds.push(id);
+                sounds.push((id, effect_point(&r.instance.world)));
                 r.sound = None;
+                r.followed = Some(id);
             }
         }
     }
@@ -860,7 +864,7 @@ pub fn tick(
         if let Some(id) = sound
             && wait <= 0.
         {
-            sounds.push(id);
+            sounds.push((id, effect_point(&world)));
         }
         log.push(serde_json::json!({"event":"drive_effect","tick":tick,"element":req.id,
             "owner":req.owner,"bone":element.bone,"flags":element.flags,"dpd":dpx.dpd,"pdata":dpx.pdata}));
@@ -905,6 +909,7 @@ pub fn tick(
                 own_sound: sound,
                 sound: sound.filter(|_| wait > 0.),
                 sound_wait: wait,
+                followed: sound.filter(|_| wait <= 0.),
                 tint: style.tint,
                 life: style.life.map(|l| l + wait),
                 styled: style.life.map(|_| tick),
@@ -918,8 +923,10 @@ pub fn tick(
             "evicted":evicted}),
         );
     }
-    for s in sounds {
-        game.sound_queue.push((s, "drive_effect_se"));
+    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
+    // at the instance's place (FUN_1402be970).
+    for (s, at) in sounds {
+        game.sound_at.push((s, "drive_effect_se", at));
     }
     for v in log {
         game.event(v);
@@ -1014,6 +1021,12 @@ pub fn tick(
                 r.life = None;
                 r.instance.fade_out(LIFE_FADE);
             }
+        }
+        // FUN_1402c58f0: a playing sound moves with its element
+        // (FUN_1401deee0).
+        if let Some(id) = r.followed {
+            game.sound_follow
+                .push((id, effect_point(&r.instance.world)));
         }
         let mut q = r.instance.frame(&view, &mut fx.rng);
         let tint = faded.map_or(r.tint, |a| {
@@ -1395,6 +1408,12 @@ pub fn present(
     fx.meshes.finish(&mut commands, &mut seen);
 }
 
+/// An effect instance's place (FUN_1402be970 reads the instance matrix's
+/// translation), in the scene space `Game::sound_at` takes.
+pub fn effect_point(world: &::effect::math::Mat) -> [f32; 3] {
+    [world[3][0], world[3][1], world[3][2]]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1419,6 +1438,7 @@ mod tests {
             bullet: None,
             sound: None,
             sound_wait: 0.,
+            followed: None,
             tint: [1.; 4],
             life: None,
             styled: None,

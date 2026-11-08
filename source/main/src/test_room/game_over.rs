@@ -569,8 +569,9 @@ fn continue_reload(
     game.sora.player.revive();
     game.sora.player.position = position;
     game.sora.player.yaw = yaw;
+    // The same room, so the camera keeps its row (FUN_1403aa850).
     rig.camera = FollowCamera::new(
-        follow_camera::OUTDOOR,
+        rig.camera.mode,
         &camera_input(
             &game.sora.player,
             game.sora.player.position,
