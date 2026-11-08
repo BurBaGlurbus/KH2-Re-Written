@@ -75,16 +75,28 @@ pub fn secret_movie(flags: &[u8]) -> bool {
 /// difficulty: Beginner never; Standard a complete Journal and Gummi
 /// table; Proud a complete Journal; Critical the three items 0x251..0x253
 /// each held (FUN_1403c4380(id, 100) > 0). `stock` is the image's item
-/// counts. [Not built: the Journal completion (FUN_140348b30), so
-/// Standard and Proud read false.]
+/// counts, `journal` the Journal completion (FUN_140348b30).
 pub fn fm_secret_movie(
     image: &save::data::SaveData,
     stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
 ) -> bool {
     match image.u8_at(DIFFICULTY) {
+        1 => journal == 100 && gummi_percent(image) == 100,
+        2 => journal == 100,
         3 => (0x251..=0x253).all(|id| stock.get(&id).is_some_and(|&n| n > 0)),
         _ => false,
     }
+}
+
+/// FUN_1402c7690: the Gummi routes' completion, the sum of the first 27
+/// mission records' +0x20 per cent over 2700, truncated.
+pub fn gummi_percent(image: &save::data::SaveData) -> i32 {
+    let sum: f32 = (0..27)
+        .map(|k| f32::from_bits(image.u32_at(gummi::record::RECORDS + 0x40 * k + 0x20)))
+        .filter(|v| v.is_finite())
+        .sum();
+    (sum / 2700. * 100.) as i32
 }
 
 /// The events of es00 the chain plays (es programs 51, 58, 60, 61 and the
@@ -93,12 +105,13 @@ pub fn fm_secret_movie(
 pub fn chain(
     image: &save::data::SaveData,
     stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
 ) -> Vec<&'static str> {
     let flags = image.slice(save::state::FLAGS, save::state::FLAG_WORDS * 4);
     let mut out = vec!["es:0:995", "es:0:998"];
     if secret_movie(flags) {
         out.push("es:0:999");
-        if fm_secret_movie(image, stock) {
+        if fm_secret_movie(image, stock, journal) {
             out.push("es:0:993");
         }
     }
@@ -112,6 +125,7 @@ pub fn chain_args(
     first: &str,
     image: &save::data::SaveData,
     stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
 ) -> Vec<String> {
     vec![
         "event".to_owned(),
@@ -121,7 +135,9 @@ pub fn chain_args(
         first.to_owned(),
         "--ending".to_owned(),
         "--ending-queue".to_owned(),
-        chain(image, stock).join("|"),
+        chain(image, stock, journal).join("|"),
+        "--journal".to_owned(),
+        journal.to_string(),
     ]
 }
 
@@ -145,19 +161,18 @@ const FORM_NAMES: [u32; 6] = [0x01e5, 0x01e6, 0x4e7f, 0x01e7, 0x01e8, 0x01e9];
 const SUMMON_NAMES: [u32; 4] = [0x4594, 0x4592, 0x4591, 0x4593];
 
 /// The BATTLE REPORT values (FUN_14031c410).
-fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Vec<u8>> {
+fn report(
+    image: &save::data::SaveData,
+    journal: i32,
+    text: &dyn Fn(u32) -> Vec<u8>,
+) -> Vec<Vec<u8>> {
     let diff = image.u8_at(DIFFICULTY).min(3) as usize;
     let count = |n: u16| {
         let mut v = visual::pause_menu::encode_number(&n.to_string());
         v.extend(text(TIMES));
         v
     };
-    // Gummi routes: 9 routes x 3 levels of the record's +0x20 per cent
-    // (FUN_1402c7690) [I: the first 27 of the 0x40-byte records].
-    let gummi: f32 = (0..27)
-        .map(|k| f32::from_bits(image.u32_at(gummi::record::RECORDS + 0x40 * k + 0x20)))
-        .filter(|v| v.is_finite())
-        .sum();
+
     let forms: Vec<i16> = (0..6)
         .map(|k| image.u16_at(0x3fd6 + 2 * k) as i16)
         .collect();
@@ -182,8 +197,8 @@ fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Ve
     };
     vec![
         text(DIFFICULTY_NAMES[diff]),
-        visual::pause_menu::encode_number("0%"),
-        visual::pause_menu::encode_number(&format!("{}%", (gummi / 2700. * 100.) as i32)),
+        visual::pause_menu::encode_number(&format!("{journal}%")),
+        visual::pause_menu::encode_number(&format!("{}%", gummi_percent(image))),
         count(image.u16_at(0x3fd0)),
         count(image.u16_at(0x3db2)),
         named(text(FORM_NAMES[best.0]), best.1.max(0) as u16),
@@ -598,11 +613,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut image_path = None;
     let mut autoplay = None;
     let mut capture = None;
+    let mut journal = 0i32;
     let mut options = args[2..].iter();
     while let Some(o) = options.next() {
         match o.to_str() {
             Some("--load-image") => image_path = options.next().cloned(),
             Some("--capture") => capture = options.next().cloned(),
+            // Jiminy's Journal completion, worked out where the chain
+            // started (the room holds the Journal's tables).
+            Some("--journal") => {
+                journal = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0)
+            }
             Some("--autoplay") => {
                 autoplay = options
                     .next()
@@ -632,7 +657,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .ok_or("ending.2ld has no text sequence")?,
     );
     let diff = image.u8_at(DIFFICULTY);
-    let (start, hold) = picture_scenes(diff, false);
+    let (start, hold) = picture_scenes(diff, journal == 100);
     let mut task = data::menu_layout::LayoutTask::new(&menu.layout, start);
     task.next = Some(hold);
     let (si, so, sh) = locate(&library, "msg/us/sys.bar")?;
@@ -655,7 +680,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .and_then(|k| texts[k].clone())
             .unwrap_or_default()
     };
-    let values = report(&image, &text);
+    let values = report(&image, journal, &text);
     let font = visual::hud::load_system_font(
         &source,
         locate(&library, "msg/us/fontimage.bar")?,
@@ -718,11 +743,14 @@ mod tests {
         let mut stock = std::collections::BTreeMap::new();
         stock.insert(0x251, 1);
         stock.insert(0x252, 1);
-        assert!(!fm_secret_movie(&image, &stock));
+        assert!(!fm_secret_movie(&image, &stock, 0));
         stock.insert(0x253, 1);
-        assert!(fm_secret_movie(&image, &stock));
+        assert!(fm_secret_movie(&image, &stock, 0));
         image.set_u8(DIFFICULTY, 0);
-        assert!(!fm_secret_movie(&image, &stock));
+        assert!(!fm_secret_movie(&image, &stock, 100));
+        image.set_u8(DIFFICULTY, 2);
+        assert!(fm_secret_movie(&image, &stock, 100));
+        assert!(!fm_secret_movie(&image, &stock, 99));
     }
 
     #[test]

@@ -76,6 +76,13 @@ Private evidence (outside the checkout): specs under `%LOCALAPPDATA%\KH2FinalRew
 - Event loads may decode up to 256 texture images across their actors (was 64; tt01's scenes need more).
 - The room's program-table change is still held (`%USERPROFILE%\kh2-story-out\test_room-programs.patch`): another thread's edits to `test_room.rs` were still uncommitted in the shared folder.
 
+## Fourth pass (2026-11-08)
+
+- #189: the held program-table change is merged. From the New Game image, one unattended chain (`KH2RW_STORY_EVENTS=1 KH2RW_CHAIN=1`, no input) played tt01 event 100 (`opn`), tt01 event 101, tt02 event 102 and event 103 in turn, each handing over to the next field and its arrival entry, the traced prologue order. The run's 18-minute limit ended inside event 103, before tt07's first control.
+- #177: SeqCrossFade (0x1B) runs through the blur pass: the picture of the moment is held unzoomed over the live scene, its weight falling over the fade (checked on tt01 event 101, frames 180..220). 0x4D (map objects) only hides field objects, which the event player does not spawn; 0x4E light rigs have nothing to light (event actors are drawn unlit); look-at (0x36) needs each actor's look bone (object collision type 20) and joint poses in the event player — not done.
+- #180: Jiminy's Journal completion (`JournalData::completion`, FUN_140348b30 / FUN_140348e10): characters, reports, album, limits, missions, minigames, chests (only once their flag is set), maps, synthesis (four lines), puzzles (pieces, board slots, finished puzzles), the 15 story worlds and the `diag` rows; found / total x 100 truncated. A `diag` row of kind 2 now tests the item, as the exe does (it read false before). The ending chain works it out from the room's Journal tables and carries it (`--journal`) to the report, the picture choice (Proud and Critical at 100 %) and `sec2` on Standard (Journal and Gummi 100 %) and Proud (Journal 100 %).
+- #178: the movie's sound is scaled by the movie volume slider, the u16 at 0x28 of `config1525.dat` (DAT_140715364 + 0x14, 1..10, default 10) over 10.
+
 ## Uncertainty
 
 - Look-at axes, the depth-of-field math, the cross-fade modes and the light rigs are not known.
