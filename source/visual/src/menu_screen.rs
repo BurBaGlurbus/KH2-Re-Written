@@ -325,10 +325,39 @@ fn build_with(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut replacements: Vec<Option<Texture>> = Vec::new();
+    // A language-less 2LD (menu/eventviewer.2ld) names its shared pictures
+    // `-<N>.png` and keeps one copy per language of the rest: the US copy
+    // wins, the other languages are skipped.
+    let mut us = Vec::new();
     for r in hd {
-        let Some(n) = replacement_number(&r.metadata.name_bytes) else {
-            continue;
+        let name = &r.metadata.name_bytes;
+        let end = name.iter().position(|&b| b == 0).unwrap_or(32);
+        let text = std::str::from_utf8(&name[..end]).unwrap_or("");
+        let n = match replacement_number(name) {
+            Some(n) => n,
+            None if originals => match text
+                .strip_prefix('-')
+                .and_then(|t| t.strip_suffix(".png"))
+                .and_then(|t| t.parse().ok())
+            {
+                Some(n) => n,
+                None => continue,
+            },
+            None => continue,
         };
+        if originals
+            && ["FR_", "GR_", "IT_", "SP_"]
+                .iter()
+                .any(|l| text.starts_with(l))
+        {
+            continue;
+        }
+        if originals && us.contains(&n) && !text.starts_with("US_") {
+            continue;
+        }
+        if text.starts_with("US_") {
+            us.push(n);
+        }
         let decoded =
             hd_image::decode_hd_image(&r.bytes, r.metadata.declared_decompressed_length as usize)?;
         if replacements.len() <= n {
@@ -366,6 +395,12 @@ fn build_with(
             .ok_or("2LD image without HD replacement")?;
         let scale = t.size[0] / size[0];
         if scale == 0 || t.size != [size[0] * scale, size[1] * scale] {
+            if originals && size[0] > 0 {
+                // A picture drawn whole (the Theater's chapter pictures):
+                // its scale from the width alone.
+                t.texel_scale = t.size[0] as f32 / size[0] as f32;
+                continue;
+            }
             return Err("2LD HD image is not an integer upscale".into());
         }
         t.texel_scale = scale as f32;

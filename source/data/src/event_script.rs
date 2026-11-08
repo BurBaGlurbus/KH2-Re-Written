@@ -383,7 +383,8 @@ pub enum Command {
         offset: i16,
         window: i16,
         value: i16,
-        score: i16,
+        /// +0x10: the frame op 0x34 jumps to once this note was hit.
+        jump: i16,
         actor: i16,
         bone: i16,
     },
@@ -1062,7 +1063,7 @@ fn command(opcode: u16, record: &[u8]) -> io::Result<Command> {
             offset: c.i16()?,
             window: c.i16()?,
             value: c.i16()?,
-            score: c.i16()?,
+            jump: c.i16()?,
             actor: c.i16()?,
             bone: c.i16()?,
         },

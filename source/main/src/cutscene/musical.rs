@@ -65,36 +65,36 @@ impl Musical {
         if !(900..=905).contains(&number) {
             return None;
         }
-        let word =
-            |p: &[u8], at: usize| p.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        use data::event_script::Command;
         let mut beat = None;
         let mut pending = Vec::new();
         let mut seeks = Vec::new();
         let mut judge_at = None;
         for c in &timeline.other {
-            let data::event_script::Command::Other { opcode, payload } = c else {
-                continue;
-            };
-            match opcode {
-                0x32 => beat = word(payload, 0),
-                0x33 => {
-                    let w = |k: usize| word(payload, k * 2).unwrap_or(0);
-                    pending.push(Note {
-                        spawn: w(0),
-                        kind: w(1),
-                        beats: w(2),
-                        lead: w(3),
-                        half: w(4),
-                        value: w(5) as i16,
-                        jump: w(6),
-                    });
-                }
-                0x34 => {
-                    if let (Some(f), Some(d)) = (word(payload, 0), word(payload, 2)) {
-                        seeks.push((f, d));
-                    }
-                }
-                0x51 if word(payload, 4) == Some(100) => judge_at = word(payload, 0),
+            match *c {
+                Command::MusicalHeader { beat: b, .. } => beat = Some(b as u16),
+                Command::MusicalInput {
+                    frame,
+                    kind,
+                    beats,
+                    offset,
+                    window,
+                    value,
+                    jump,
+                    ..
+                } => pending.push(Note {
+                    spawn: frame as u16,
+                    kind: kind as u16,
+                    beats: beats as u16,
+                    lead: offset as u16,
+                    half: window as u16,
+                    value,
+                    jump: jump as u16,
+                }),
+                Command::Seek { frame, target } => seeks.push((frame as u16, target as u16)),
+                Command::Tag {
+                    frame, tag: 100, ..
+                } => judge_at = Some(frame as u16),
                 _ => {}
             }
         }

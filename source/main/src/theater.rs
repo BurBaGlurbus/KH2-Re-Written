@@ -201,7 +201,7 @@ impl Screen {
                 }
             })
             .collect();
-        let layout = ["menu/us/eventviewer.2ld", "menu/eventviewer.2ld"]
+        let layout = ["menu/eventviewer.2ld", "menu/us/eventviewer.2ld"]
             .into_iter()
             .find_map(|n| locate(&library, n).ok())
             .ok_or("eventviewer.2ld is not installed")?;
