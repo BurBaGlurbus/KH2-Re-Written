@@ -69,6 +69,8 @@ struct Ride {
     rider: Rider,
     /// The ollie's motion started last tick (its take-off follows).
     takeoff_next: bool,
+    /// The floor normal the last move ended on (engine frame, obj+0x758).
+    normal: [f32; 3],
 }
 
 #[derive(Resource, Default)]
@@ -104,12 +106,34 @@ fn reaction(
         .find(|s| s.kind == data::object_collision::REACTION && s.argument as u16 == HOP_ON)
 }
 
-/// The map floor in the exe's space (Y down) for the rider.
-struct Floor<'a>(&'a RoomWorld);
+/// The map for the rider, in the exe's space (Y down): the floor ray and
+/// the body move every object's update runs (FUN_1403b9090).
+struct Floor<'a> {
+    world: &'a RoomWorld,
+    /// The floor normal the last move ended on (engine frame, obj+0x758).
+    normal: std::cell::Cell<[f32; 3]>,
+}
 
 impl board::Ground for Floor<'_> {
     fn floor(&self, x: f32, z: f32, y: f32) -> Option<f32> {
-        player::World::floor(self.0, x, -z, -y + 60.).map(|f| -f)
+        player::World::floor(self.world, x, -z, -y + 60.).map(|f| -f)
+    }
+
+    fn settle(&self, from: [f32; 3], to: [f32; 3], airborne: bool) -> ([f32; 3], bool) {
+        let RoomWorld::Map(map) = self.world else {
+            return (to, true);
+        };
+        let (a, b) = (from_world(from), from_world(to));
+        let (feet, no_floor, normal) = map.body_move(
+            &crate::area::SORA_BODY,
+            a.to_array(),
+            (b - a).to_array(),
+            airborne,
+            self.normal.get(),
+            None,
+        );
+        self.normal.set(normal);
+        (to_world(feet), !no_floor)
     }
 }
 
@@ -248,6 +272,7 @@ pub fn tick(
             board: k,
             rider,
             takeoff_next: false,
+            normal: [0., -1., 0.],
         });
         apply(&mut game, object, events, tick);
     }
@@ -289,8 +314,12 @@ pub fn tick(
     let mut frame = riding_frame(ride.takeoff_next);
     frame.board_attached = true;
     ride.takeoff_next = false;
-    let world = &game.world;
-    let events = ride.rider.step(&input, &frame, &Floor(world), None);
+    let floor = Floor {
+        world: &game.world,
+        normal: std::cell::Cell::new(ride.normal),
+    };
+    let events = ride.rider.step(&input, &frame, &floor, None);
+    ride.normal = floor.normal.get();
     if events
         .iter()
         .any(|e| matches!(e, BoardEvent::Motion { rider, .. } if *rider == board::motion::OLLIE))

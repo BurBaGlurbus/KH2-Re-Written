@@ -252,6 +252,18 @@ pub struct Input {
 /// The floor under a point (Y-down: the floor's y), if any.
 pub trait Ground {
     fn floor(&self, x: f32, z: f32, y: f32) -> Option<f32>;
+    /// The body move of FUN_1403b9090 from `from` to `to`: where the feet
+    /// end (walls stop the move, steps carry it) and whether they stand on
+    /// a floor. The default stands in with the floor alone: a floor within
+    /// 1 + the move's drop holds the body.
+    fn settle(&self, from: V3, to: V3, airborne: bool) -> (V3, bool) {
+        let drop = (to[1] - from[1]).abs();
+        match self.floor(to[0], to[2], to[1]) {
+            Some(f) if !airborne && (f - to[1]).abs() <= 1.0 + drop => ([to[0], f, to[2]], true),
+            Some(f) if airborne && f <= to[1] => ([to[0], f, to[2]], true),
+            _ => (to, false),
+        }
+    }
 }
 
 /// The rail the rider can grind: the path walker of +0x630 (the rewrite's
@@ -1014,32 +1026,24 @@ impl Rider {
             self.sampler_timer += k::PHYSICS_STEP;
         }
         let d = scale(self.sampler_velocity, k::DT);
-        self.position = add(self.position, d);
-        self.moved = d;
+        let from = self.position;
+        let airborne = self.mode.air();
+        let (feet, on_floor) = ground.settle(from, add(from, d), airborne);
+        self.moved = sub(feet, from);
+        self.position = feet;
         match self.mode {
             Mode::Ride => {
-                match ground.floor(self.position[0], self.position[2], self.position[1]) {
-                    Some(f) if (f - self.position[1]).abs() <= 1.0 + d[1].abs() => {
-                        self.position[1] = f
-                    }
-                    _ => {
-                        // FUN_14053cdb0 (vt+0x28): vt+0x20 with 0, bit 26.
-                        self.jump_height(0.0, frame);
-                    }
+                if !on_floor {
+                    // FUN_14053cdb0 (vt+0x28): vt+0x20 with 0, bit 26.
+                    self.jump_height(0.0, frame);
                 }
             }
-            Mode::Jump | Mode::Edge => {
-                if let Some(f) = ground.floor(self.position[0], self.position[2], self.position[1])
-                    && 0.0 <= d[1]
-                    && f <= self.position[1]
-                {
-                    self.position[1] = f;
-                    if self.mode == Mode::Jump {
-                        self.land_jump(frame);
-                    } else if frame.window() && self.motion != motion::GRIND {
-                        // FUN_14053d0e0
-                        self.play(motion::GRIND, 0.0);
-                    }
+            Mode::Jump | Mode::Edge if on_floor && 0.0 <= d[1] => {
+                if self.mode == Mode::Jump {
+                    self.land_jump(frame);
+                } else if frame.window() && self.motion != motion::GRIND {
+                    // FUN_14053d0e0
+                    self.play(motion::GRIND, 0.0);
                 }
             }
             _ => {}
