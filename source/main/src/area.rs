@@ -1376,6 +1376,11 @@ impl AreaSource {
         Some(text)
     }
 
+    /// The text language directory the area's files are read from.
+    pub fn language(&self) -> &'static str {
+        self.language
+    }
+
     /// The (index, ordinal, hash) of an installed file for the HUD loaders.
     pub fn locate(&self, name: &str) -> Option<(String, usize, [u8; 16])> {
         self.library

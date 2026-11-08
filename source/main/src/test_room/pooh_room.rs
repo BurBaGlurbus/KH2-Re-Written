@@ -1,0 +1,437 @@
+//! 100 Acre Wood's Balloon Bounce in the room (issue #172): `Ti::MGJump`
+//! (po08, `minigame/po_08.bar`). When the area's mission starts the game
+//! (`minigame_room`), Sora becomes the bouncer (`ACTION_PO_JUMP_PLAYER`,
+//! physics mode 0x1e) on the trampoline; the reaction slot offers Bounce
+//! (565) at the timed moment; the wave schedule (MSQ2) starts the area's
+//! spawn groups, whose balloons (objentries 0x664..0x667) fly as their MGIF
+//! rows say; a bounce off a balloon pops it into prizes and points. The
+//! camera is the game's (FUN_140546c80).
+//!
+//! The data are the install's: the type-0x2a entries of `po_08.bar` in file
+//! order (#0 MCF2, #1 + 2·arg MGIF, #2 + 2·arg MSQ2, #9..#11 MPZ8) and the
+//! area's ARD spawn sets. Not in yet: Tigger and Roo (they hop in their own
+//! lanes and never touch Sora or the trampoline), the trampoline's drawing
+//! ("tram" texture), and the prizes' flight (their points are counted).
+use super::*;
+use minigame::pooh::objects::balloon_bounce::{
+    self as bb, Balloon, BalloonRow, BounceWorld, JumpTuning, Msq2Group, Player, PlayerInput,
+};
+use minigame::pooh::objects::common::{Command, ObjEvent, Who};
+use minigame::pooh::{self, formats::MissionRecord, mission::Mission};
+use player::reaction_command as rc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Reaction owner key of the game's offers.
+pub const OWNER: u32 = 0xffff_0600;
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static OFFER: Mutex<Option<u16>> = Mutex::new(None);
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// The game drives Sora: the field's own movement leaves the pad alone.
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// The game's offer on the manager's record 1 this tick.
+pub fn offer() -> Option<(u16, rc::Target)> {
+    OFFER.lock().ok().and_then(|o| *o).map(|c| {
+        (
+            c,
+            rc::Target {
+                owner: OWNER,
+                ..Default::default()
+            },
+        )
+    })
+}
+
+/// The offered command was taken.
+pub fn taken() {
+    TAKEN.store(true, Ordering::Relaxed);
+}
+
+/// `KH2RW_POOH_TOUR=1` (unattended): every offered Bounce is taken, and the
+/// stick sways left and right. [Tour setup.]
+fn tour() -> bool {
+    std::env::var_os("KH2RW_POOH_TOUR").is_some()
+}
+
+struct Game8 {
+    world: BounceWorld,
+    player: Player,
+    groups: Vec<Msq2Group>,
+    /// The MGIF entry (header and 32-byte rows) and the area's ARD.
+    mgif: Vec<u8>,
+    ard: Vec<u8>,
+    score: i32,
+    /// The mission's timer, counters and script rules (the record of the
+    /// area's mission BAR, `minigame::pooh::mission`).
+    mission: Option<Mission>,
+    over: bool,
+}
+
+#[derive(Resource, Default)]
+pub struct Pooh {
+    game: Option<Game8>,
+    /// The minigame start this resource was built for.
+    built_for: Option<u64>,
+    models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
+}
+
+/// A drawn balloon: its index in the game's list.
+#[derive(Component)]
+pub struct BalloonPart(usize);
+
+fn load(
+    source: &data::probe_source::ProbeSource,
+    variant: u8,
+    world: u8,
+    area: u8,
+    mission: Option<&str>,
+) -> Option<Game8> {
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let bytes = library.read("minigame/po_08.bar").ok()?;
+    let entries = minigame::data_entries(&bytes).ok()?;
+    let t42: Vec<&[u8]> = entries
+        .iter()
+        .filter(|(t, _)| *t == 0x2a)
+        .map(|(_, b)| *b)
+        .collect();
+    let arg = usize::from(variant);
+    let tuning = JumpTuning::from_record(t42.first()?.get(0x10..)?)?;
+    let mgif = t42.get(1 + 2 * arg)?.to_vec();
+    let groups = bb::read_msq2(t42.get(2 + 2 * arg)?)?;
+    let prizes = [
+        bb::read_mpz8(t42.get(9)?)?,
+        bb::read_mpz8(t42.get(10)?)?,
+        bb::read_mpz8(t42.get(11)?)?,
+    ];
+    let code = crate::area::world_code(world)?;
+    let ard = library.read(&format!("ard/us/{code}{area:02}.ard")).ok()?;
+    let player = Player::enter([0., 0., 0.], &tuning);
+    // The mission BAR's record (type 2) gives the timer and the counters.
+    let mode = match variant {
+        0 => pooh::Mode::First,
+        1 => pooh::Mode::Story,
+        _ => pooh::Mode::Free,
+    };
+    let mission = mission.and_then(|name| {
+        let bytes = library.read(&format!("msn/us/{name}.bar")).ok()?;
+        let (_, rec) = minigame::data_entries(&bytes)
+            .ok()?
+            .into_iter()
+            .find(|(t, _)| *t == 2)?;
+        let rec = MissionRecord::read(rec).ok()?;
+        let mut m = Mission::new(pooh::Game::BalloonBounce, mode, &rec);
+        let mut out = Vec::new();
+        m.begin(pooh::mission::ScoreRecord::default(), &mut out);
+        Some(m)
+    });
+    Some(Game8 {
+        world: BounceWorld::new(tuning, prizes, u32::from(variant), 1),
+        player,
+        groups,
+        mgif,
+        ard,
+        score: 0,
+        mission,
+        over: false,
+    })
+}
+
+/// FUN_140558300: the MGIF row of a spawn group's entity (the group name's
+/// two digits and the entity's index in the group).
+fn mgif_row(mgif: &[u8], name: [u8; 4], index: usize) -> Option<&[u8]> {
+    let n = u32::from_le_bytes(mgif.get(8..12)?.try_into().ok()?) as usize;
+    (0..n).find_map(|i| {
+        let r = mgif.get(16 + 32 * i..48 + 32 * i)?;
+        let idx = u16::from_le_bytes([r[4], r[5]]) as usize;
+        (r[2] == name[2] && r[3] == name[3] && idx == index).then_some(r)
+    })
+}
+
+/// FUN_1405537c0 → FUN_1403a5230: the named spawn sets' balloons.
+fn spawn(game: &mut Game8, names: &[[u8; 4]]) -> usize {
+    let Ok(table) = data::bar::read_bar(&game.ard) else {
+        return 0;
+    };
+    let mut made = 0;
+    for name in names {
+        let Some(e) = table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == 12 && e.name_bytes == *name)
+        else {
+            continue;
+        };
+        let Some(bytes) = usize::try_from(e.offset)
+            .ok()
+            .and_then(|o| game.ard.get(o..o + e.size as usize))
+        else {
+            continue;
+        };
+        let Ok(set) = data::ard::spawn_set(bytes) else {
+            continue;
+        };
+        for p in &set.points {
+            for (i, ent) in p.entities.iter().enumerate() {
+                let Some(kind) = bb::balloon_kind(ent.object) else {
+                    continue;
+                };
+                let Some(row) = mgif_row(&game.mgif, *name, i).and_then(BalloonRow::from_mgif)
+                else {
+                    continue;
+                };
+                let b = Balloon::new(
+                    kind,
+                    row,
+                    ent.position,
+                    ent.rotation[1],
+                    None,
+                    None,
+                    &game.world.tuning,
+                );
+                game.world.balloons.push(b);
+                made += 1;
+            }
+        }
+    }
+    made
+}
+
+pub fn tick(
+    mut pooh: ResMut<Pooh>,
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    mut rig: ResMut<CameraRig>,
+) {
+    let tick = game.tick;
+    let start = minigame_room::current().filter(|(s, _)| s.game == minigame::Game::Jump);
+    let Some((start, started)) = start else {
+        pooh.game = None;
+        pooh.built_for = None;
+        ACTIVE.store(false, Ordering::Relaxed);
+        if let Ok(mut o) = OFFER.lock() {
+            *o = None;
+        }
+        return;
+    };
+    let Some(area) = area else { return };
+    if pooh.built_for != Some(started) {
+        pooh.built_for = Some(started);
+        let name = area
+            .current
+            .state
+            .setup
+            .missions
+            .first()
+            .map(|(_, n)| n.clone());
+        pooh.game = load(
+            &gallery.source,
+            start.variant,
+            area.current.world,
+            area.current.area,
+            name.as_deref(),
+        );
+        game.event(
+            serde_json::json!({"event":"balloon_bounce_start","tick":tick,
+            "variant":start.variant,"loaded":pooh.game.is_some(),
+            "mission":pooh.game.as_ref().is_some_and(|g| g.mission.is_some())}),
+        );
+    }
+    let Some(g) = pooh.game.as_mut() else { return };
+    if g.over {
+        ACTIVE.store(false, Ordering::Relaxed);
+        if let Ok(mut o) = OFFER.lock() {
+            *o = None;
+        }
+        return;
+    }
+    ACTIVE.store(true, Ordering::Relaxed);
+    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let stick = if tour() {
+        [((tick as f32) * 0.02).sin(), 0.]
+    } else {
+        let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
+        [v.x, v.y]
+    };
+    let bounce = TAKEN.swap(false, Ordering::Relaxed);
+    let input = PlayerInput { stick, bounce };
+    let mut events = g.player.step(&input, &mut g.world);
+    // The wave schedule (MGJump's task, FUN_1405468b0).
+    let names = g
+        .world
+        .mg
+        .seq
+        .step(&g.groups, g.world.mg.combo, &g.world.tuning);
+    if !names.is_empty() {
+        let made = spawn(g, &names);
+        let shown: Vec<String> = names
+            .iter()
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .collect();
+        game.event(serde_json::json!({"event":"balloon_wave","tick":tick,
+            "groups":shown,"balloons":made}));
+    }
+    events.extend(g.world.step_objects());
+    let mut offer = None;
+    let mut removed = Vec::new();
+    let mut mission_events = Vec::new();
+    if let Some(m) = g.mission.as_mut() {
+        m.tick(1, &mut mission_events);
+    }
+    for e in events {
+        match e {
+            ObjEvent::Offer(c) => {
+                offer = Some(c as u16);
+                if tour() && c == Command::Bounce {
+                    TAKEN.store(true, Ordering::Relaxed);
+                }
+            }
+            ObjEvent::Motion {
+                who: Who::Player,
+                motion,
+                blend,
+            } => {
+                let gm = &mut *game;
+                let played = gm.sora.player.capture_motion(motion, blend, &gm.clips);
+                if !played {
+                    game.event(
+                        serde_json::json!({"event":"balloon_bounce_motion","tick":tick,
+                        "motion":motion,"played":false}),
+                    );
+                }
+            }
+            ObjEvent::Score { counter, delta } => {
+                g.score += delta;
+                if let Some(m) = g.mission.as_mut() {
+                    m.add(counter, delta, &mut mission_events);
+                }
+                game.event(
+                    serde_json::json!({"event":"balloon_bounce_score","tick":tick,
+                    "counter":counter,"delta":delta,"score":g.score}),
+                );
+            }
+            ObjEvent::Signal(s) => game.mission_signals.push((s, 0)),
+            ObjEvent::Combo(c) => g.world.mg.combo = c,
+            ObjEvent::Remove(Who::Object(n)) => removed.push(n),
+            ObjEvent::Prizes(p) => {
+                game.event(
+                    serde_json::json!({"event":"balloon_bounce_prizes","tick":tick,
+                    "count":p.len()}),
+                );
+            }
+            _ => {}
+        }
+    }
+    // The mission's script rules: clear or fail ends the game.
+    if let Some(m) = g.mission.as_mut() {
+        m.drain(&mut mission_events);
+    }
+    for e in mission_events {
+        match e {
+            pooh::Event::MissionComplete | pooh::Event::MissionFailed => {
+                g.over = true;
+                game.event(serde_json::json!({"event":"balloon_bounce_end","tick":tick,
+                    "outcome":format!("{e:?}"),"score":g.score}));
+            }
+            pooh::Event::Counter { number, value } => {
+                game.event(
+                    serde_json::json!({"event":"balloon_bounce_counter","tick":tick,
+                    "counter":number,"value":value}),
+                );
+            }
+            _ => {}
+        }
+    }
+    removed.sort_unstable();
+    removed.dedup();
+    for n in removed.into_iter().rev() {
+        if n < g.world.balloons.len() {
+            g.world.balloons.remove(n);
+        }
+    }
+    if let Ok(mut o) = OFFER.lock() {
+        *o = offer;
+    }
+    game.sora.player.position = from_world(g.player.pos).to_array();
+    // The game's camera (FUN_140546c80): ctor fov 0.27925 [I: a half
+    // angle], 1900 back.
+    let (eye, look) = bb::camera(g.player.pos, g.world.mg.ramp, &g.world.tuning);
+    rig.extra_view = Some(boss::OverlayView {
+        eye: from_world(eye),
+        target: from_world(look),
+        roll: 0.,
+        fov: 2. * 0.279_25,
+        collision: false,
+    });
+}
+
+/// Draws the balloons where the game has them.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut pooh: ResMut<Pooh>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    root: Option<Res<SceneRoot>>,
+    mut parts: Query<(Entity, &BalloonPart, &mut Transform)>,
+) {
+    let Some(root) = root else { return };
+    let balloons: Vec<(u8, [f32; 3])> = pooh
+        .game
+        .as_ref()
+        .map(|g| g.world.balloons.iter().map(|b| (b.kind, b.pos)).collect())
+        .unwrap_or_default();
+    let mut drawn = vec![false; balloons.len()];
+    for (entity, part, mut transform) in &mut parts {
+        match balloons.get(part.0) {
+            Some(&(_, pos)) => {
+                transform.translation = from_world(pos);
+                drawn[part.0] = true;
+            }
+            None => commands.entity(entity).despawn(),
+        }
+    }
+    for (i, &(kind, pos)) in balloons.iter().enumerate() {
+        if drawn[i] {
+            continue;
+        }
+        let object = [0x666, 0x665, 0x664, 0x667][usize::from(kind).min(3)];
+        let Some(model) = pooh
+            .models
+            .entry(object)
+            .or_insert_with(|| carpet_room::object_model(&gallery.source, object).map(Arc::new))
+            .clone()
+        else {
+            continue;
+        };
+        let holder = commands
+            .spawn((
+                RoomPart,
+                BalloonPart(i),
+                ChildOf(root.0),
+                Transform::from_translation(from_world(pos)),
+                Visibility::default(),
+            ))
+            .id();
+        for (_, entity) in spawn_model(
+            &mut commands,
+            &model.model,
+            &model.pose,
+            holder,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+        ) {
+            if let Some(entity) = entity {
+                commands.entity(entity).insert(RoomPart);
+            }
+        }
+    }
+}

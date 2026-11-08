@@ -116,12 +116,20 @@ pub fn vehicle_choose(command: u16) {
     }
 }
 
+/// The running minigame's start and the tick it started (its identity).
+static CURRENT: std::sync::Mutex<Option<(minigame::Start, u64)>> = std::sync::Mutex::new(None);
+
+/// The minigame the area started, if any, and the tick it started.
+pub fn current() -> Option<(minigame::Start, u64)> {
+    CURRENT.lock().ok().and_then(|c| *c)
+}
+
 static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A running course game (the escape, the ride) places Sora itself: the
 /// field's own movement leaves the pad alone.
 pub fn holds_sora() -> bool {
-    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed)
+    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed) || super::pooh_room::active()
 }
 
 #[derive(Resource, Default)]
@@ -232,6 +240,9 @@ pub fn tick(
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
+        if let Ok(mut c) = CURRENT.lock() {
+            *c = None;
+        }
         if let Ok(mut c) = ESCAPE_CARPET.lock() {
             *c = None;
         }
@@ -255,6 +266,12 @@ pub fn tick(
                 && let Ok(mut p) = COURSE_POINTS.lock()
             {
                 *p = ride.sections.iter().map(|s| (s.start, s.end)).collect();
+            }
+            if matches!(run.as_ref().map(|r| &r.play), Some(Play::Ride { .. })) {
+                vehicle_names(&mut game, &area, &gallery.source);
+            }
+            if let Ok(mut c) = CURRENT.lock() {
+                *c = run.as_ref().map(|r| (s, r.started));
             }
             games.run = run;
             break;
@@ -408,20 +425,15 @@ pub fn tick(
                         "tick":tick,"what":format!("{other:?}")})),
                 }
             }
-            // The shots home on the nearest HIT sphere of the objects the
-            // dragon's script made (its parts) [I: the script's homing target
-            // is not traced].
+            // The shots home on the nearest target shape of the battle
+            // actors (the dragon's parts, posed this tick) [I: the script's
+            // homing target is not traced].
             let here = from_world(*position);
             let dragon = gallery
                 .actors
                 .iter()
                 .filter_map(|a| a.battle.as_ref())
-                .filter_map(|b| match &b.brain {
-                    enemy_battle::Brain::Script(s) => Some(s.made_targets()),
-                    _ => None,
-                })
-                .flatten()
-                .flat_map(|t| t.spheres.into_iter().map(|(c, _)| c))
+                .flat_map(|b| b.pose.targets.iter().map(|t| t.centre))
                 .min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)))
                 .map(|p| to_world(p.to_array()));
             // `step` wants the unit vector to the target; it says when the
@@ -467,5 +479,32 @@ pub fn tick(
             .signal_jump(&area.current.state.setup.events, signal as i32);
         game.event(serde_json::json!({"event":"minigame_signal","tick":tick,
             "signal":signal,"ticks":tick - run.started,"jump":format!("{jump:?}")}));
+    }
+}
+
+/// The deck's Laser and Drain names: messages 0x4951 / 0x4952 of the
+/// world's own text (`msg/<language>/eh.bar`), not the system text the
+/// command table's other names come from.
+fn vehicle_names(game: &mut Game, area: &AreaRes, source: &data::probe_source::ProbeSource) {
+    const NAMES: [(u16, u32); 2] = [(vehicle::CMD_LASER, 0x4951), (vehicle::CMD_DRAIN, 0x4952)];
+    let Some(code) = crate::area::world_code(area.current.world) else {
+        return;
+    };
+    let Some((index, ordinal, hash)) = area
+        .source
+        .locate(&format!("msg/{}/{code}.bar", area.source.language()))
+    else {
+        return;
+    };
+    let ids: Vec<u32> = NAMES.iter().map(|n| n.1).collect();
+    let Ok(texts) = visual::hud::load_messages_optional(source, &index, ordinal, hash, &ids) else {
+        return;
+    };
+    if let Some(commands) = game.reaction_commands.as_mut() {
+        for ((cmd, _), text) in NAMES.iter().zip(texts) {
+            if let Some(t) = text {
+                commands.names.insert(*cmd, t);
+            }
+        }
     }
 }

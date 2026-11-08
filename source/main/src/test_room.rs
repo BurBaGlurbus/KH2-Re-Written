@@ -77,6 +77,7 @@ pub mod field_tutorial;
 pub mod mickey;
 pub mod nav_map;
 pub mod piece;
+pub mod pooh_room;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -18101,6 +18102,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<minigame_room::Minigames>()
             .init_resource::<skateboard_room::Boards>()
             .init_resource::<carpet_room::Carpet>()
+            .init_resource::<pooh_room::Pooh>()
             .add_systems(
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),
@@ -18133,6 +18135,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             minigame_room::tick,
                             skateboard_room::tick,
                             carpet_room::tick,
+                            pooh_room::tick,
                         )
                             .chain(),
                         summon::tick.in_set(RoomSet::SummonTick),
@@ -18201,6 +18204,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             piece::present,
                             skateboard_room::present,
                             carpet_room::present,
+                            pooh_room::present,
                         ),
                         dissolve_present,
                         camera_control,
