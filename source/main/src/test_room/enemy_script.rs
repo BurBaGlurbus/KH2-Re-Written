@@ -472,6 +472,17 @@ pub struct ScriptEffect {
     pub at: Option<Vec3>,
 }
 
+/// A script's request about its own object's meshes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Occ {
+    /// `obj_enable_occ` / `obj_disable_occ` (bone None, FUN_14042c440 /
+    /// FUN_14042c470) and their `_bone` forms (FUN_14042c4a0 /
+    /// FUN_14042c4d0): on or off.
+    Switch(Option<i32>, bool),
+    /// `obj_clear_occ` (FUN_14042c500): the meshes are gone.
+    Clear,
+}
+
 /// See [`ScriptBrain::take_reports`].
 #[derive(Debug, Default)]
 pub struct ScriptReports {
@@ -480,8 +491,8 @@ pub struct ScriptReports {
     pub services: Vec<&'static str>,
     pub unsupported: Vec<&'static str>,
     /// `obj_enable_occ` / `obj_disable_occ` and their `_bone` forms on the
-    /// script's own object: the bone (None for all its meshes) and on/off.
-    pub occ: Vec<(Option<i32>, bool)>,
+    /// script's own object, and `obj_clear_occ`.
+    pub occ: Vec<Occ>,
     /// What the final Xemnas's lasers touched: "struck" or "reflected",
     /// and whom (Sora is [`PLAYER_OBJECT`], the partner [`LASER_PARTNER`]).
     pub laser: Vec<(&'static str, u32)>,
@@ -722,7 +733,7 @@ pub struct ScriptBrain {
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
     /// See [`ScriptReports::occ`].
-    pub occ: Vec<(Option<i32>, bool)>,
+    pub occ: Vec<Occ>,
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
@@ -1869,8 +1880,15 @@ impl ScriptBrain {
                     ..
                 } if object == Some(self.object.id) => {
                     let bone = name.ends_with("_bone").then_some(words[1] as i32);
-                    self.occ.push((bone, name.starts_with("obj_enable")));
+                    self.occ
+                        .push(Occ::Switch(bone, name.starts_with("obj_enable")));
                 }
+                // 1:344 FUN_14042c500: the object's meshes are dropped.
+                Event::Service {
+                    name: "obj_clear_occ",
+                    object,
+                    ..
+                } if object == Some(self.object.id) => self.occ.push(Occ::Clear),
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }

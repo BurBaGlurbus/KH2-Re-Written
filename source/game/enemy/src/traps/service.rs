@@ -112,6 +112,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 256) => enable_occ,
         (1, 335) => disable_occ_bone,
         (1, 336) => enable_occ_bone,
+        (1, 344) => clear_occ,
         (1, 270) => disable_anmatr_effect,
         (1, 271) => enable_anmatr_effect,
         (1, 268) => action_lightcycle,
@@ -348,6 +349,8 @@ forward_traps! {
     enable_occ = "obj_enable_occ", Some(0), None, None;
     disable_occ_bone = "obj_disable_occ_bone", Some(0), None, None;
     enable_occ_bone = "obj_enable_occ_bone", Some(0), None, None;
+    // 1:344 FUN_14042c500: the object's meshes are dropped (the host's).
+    clear_occ = "obj_clear_occ", Some(0), None, None;
     disable_anmatr_effect = "obj_motion_disable_anmatr_effect", Some(0), None, None;
     enable_anmatr_effect = "obj_motion_enable_anmatr_effect", Some(0), None, None;
     action_lightcycle = "obj_action_lightcycle", Some(0), None, None;
