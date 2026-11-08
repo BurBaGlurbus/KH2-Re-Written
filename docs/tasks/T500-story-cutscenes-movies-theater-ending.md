@@ -59,6 +59,15 @@ Private evidence (outside the checkout): specs under `%LOCALAPPDATA%\KH2FinalRew
 - The Atlantica musicals (another thread's T462) read ops 0x32/0x33/0x34/0x51 as raw records; they now read the decoded ones (0x33's +0x10 is the note's jump frame, as that trace found).
 - Balloon text 0x47d3 (tt02 event 204) is in no world, sys, jm or title message file; the balloon looks in three loaded message slots (FUN_1403ad9a0, `DAT_142a11668`), the third of which is not traced.
 
+## Second pass (2026-11-08)
+
+- #189: a loaded place takes the save's program table when no jump overrides it (FUN_140152be0). From the New Game image the field arrives in tt01 with programs 52, the arrival entry sets flag 0x816 and starts event 100 (`opn`), and the jump to program 56 is queued — the traced prologue order. Event 100 plays the opening movie (`screens\opening`).
+- #180: the BATTLE REPORT texts are placed by `ending.2ld`'s seq 1 groups: title group 2, labels group 5 stepped by the group's pitch (+0x1c), values group 10 at the label group's (+0x10, +0x14), hint group 8 (FUN_14031c410, FUN_140192de0/e40/e60). The entry groups 1/4/7 stay on their first frame with alpha 0 here, so the texts fade in after the picture instead [I]. Save asks 0xceca with OK, End Game asks 0xcecb with No / Yes (cursor on No); No or cancel returns to the prompt (FUN_14031b020 / FUN_14031b220); the dialog window art (groups 0xa/0xc/0xb) is a plain shade. The picture on the right with the report over black on the left is how the layout places it.
+- #179: the panel slides in from the right (into a chapter) or the left (back to the chapters) over 16 frames (groups 11/12, then 13); the scroll bar draws its track (22/24) and a thumb of top cap, stretched body and bottom cap at the list's scroll. A Theater pick (`--autoplay-theater-play` with `KH2RW_CHAIN=1`) hands over to the scene's event: "Dreams Connected" played tt01 event 100.
+- #177: event fog (0x49 colour/near/clamp, 0x48 black fog easing its far distance) is applied to the area's fogged materials.
+- The balloon text 0x47d3: the third message slot is the next world's file, prefetched when an event's jump changes world (FUN_1402d8720 → FUN_1403adb30 / FUN_1403adbf0); the text is still not found.
+- Jiminy's Journal completion (FUN_140348b30) sums every Journal category through FUN_140348e10 and FUN_1403451a0; not ported yet.
+
 ## Uncertainty
 
 - Look-at axes, the depth-of-field math, the cross-fade modes and the light rigs are not known.

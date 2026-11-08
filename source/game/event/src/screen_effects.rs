@@ -169,11 +169,7 @@ impl ScreenEffects {
 
     /// The fog at `frame`: the last fog record started (None before any).
     pub fn fog(&self, frame: f32) -> Option<EventFog> {
-        let r = self
-            .fogs
-            .iter()
-            .rev()
-            .find(|r| r.frame() as f32 <= frame)?;
+        let r = self.fogs.iter().rev().find(|r| r.frame() as f32 <= frame)?;
         Some(match *r {
             FogRecord::Set {
                 min,

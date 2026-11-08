@@ -296,7 +296,7 @@ fn tick(
     let scripted = e.autoplay.is_some_and(|t| e.ticks >= t);
     let decide = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space])
         || pads.iter().any(|p| p.just_pressed(GamepadButton::South))
-        || (scripted && e.ticks % 40 == 0);
+        || (scripted && e.ticks.is_multiple_of(40));
     let back = keys.any_just_pressed([KeyCode::Backspace, KeyCode::Escape])
         || pads.iter().any(|p| p.just_pressed(GamepadButton::East));
     let up = keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW])
@@ -519,7 +519,13 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
         };
         for (k, item) in items.into_iter().enumerate() {
             let selected = d.save || usize::from(d.cursor) == k;
-            text(item, [256., 224. + 28. * k as f32], if selected { 1. } else { 0.5 }, 0, 2);
+            text(
+                item,
+                [256., 224. + 28. * k as f32],
+                if selected { 1. } else { 0.5 },
+                0,
+                2,
+            );
         }
         shade = Some(());
     }
@@ -596,7 +602,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     ids.extend(DIFFICULTY_NAMES);
     ids.extend(FORM_NAMES);
     ids.extend(SUMMON_NAMES);
-    ids.extend([QUESTION_SAVE, QUESTION_END, ANSWER_OK, ANSWER_NO, ANSWER_YES]);
+    ids.extend([
+        QUESTION_SAVE,
+        QUESTION_END,
+        ANSWER_OK,
+        ANSWER_NO,
+        ANSWER_YES,
+    ]);
     let texts = visual::hud::load_messages_optional(&source, si, so, sh, &ids)?;
     let text = |id: u32| {
         ids.iter()
