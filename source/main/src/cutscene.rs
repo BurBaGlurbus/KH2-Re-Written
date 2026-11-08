@@ -80,6 +80,9 @@ struct Event {
     /// A Theater scene: the list's rows, and the scenes left to play.
     theater: Option<String>,
     theater_queue: Option<String>,
+    /// `--then-title <config>`: the title follows (the idle demo, a Theater
+    /// scene), with the launcher's flow or else this config.
+    then_title: Option<String>,
     /// The ending chain: the events still to play, then the ending screen.
     ending: bool,
     ending_queue: Option<String>,
@@ -96,6 +99,27 @@ struct Event {
     capture_pending: bool,
     rendered_frames: u64,
     log: Vec<serde_json::Value>,
+}
+
+impl Event {
+    /// The title after this event: the launcher's flow when it has one,
+    /// else the title config this event was given.
+    fn back_to_title(&self, extra: Vec<String>) {
+        if crate::host::handoff_with("Title", &extra) {
+            return;
+        }
+        if let Some(config) = &self.then_title {
+            let [root, manifest] = &self.source_args;
+            let mut args = vec![
+                "title".to_owned(),
+                root.to_string_lossy().into_owned(),
+                manifest.to_string_lossy().into_owned(),
+                config.clone(),
+            ];
+            args.extend(extra);
+            crate::save_files::start_next(args);
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -1218,6 +1242,10 @@ fn finish(
                         "--theater".into(),
                         rows,
                     ];
+                    if let Some(config) = &event.then_title {
+                        args.push("--then-title".into());
+                        args.push(config.clone());
+                    }
                     if let Some(rest) = rest {
                         args.push("--theater-queue".into());
                         args.push(rest);
@@ -1225,9 +1253,14 @@ fn finish(
                     crate::save_files::start_next(args);
                 }
                 None => {
-                    crate::host::handoff_with("Title", &["--theater-resume".to_owned(), rows]);
+                    event.back_to_title(vec!["--theater-resume".to_owned(), rows]);
                 }
             }
+        }
+        // The idle demo: back to the title.
+        if !window_closed && event.theater.is_none() && !event.ending && event.then_title.is_some()
+        {
+            event.back_to_title(Vec::new());
         }
         // The ending chain (eh20 signal 7 → es programs 51, 58, 60, 61):
         // each event in turn, a skip going on as the field's jump would,
@@ -1303,6 +1336,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut theater = None;
     let mut theater_queue = None;
     let mut ending = false;
+    let mut then_title = None;
     let mut ending_queue = None;
     let mut then_room = None;
     let mut party_notice = None;
@@ -1326,6 +1360,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
             Some("--ending") => ending = true,
+            Some("--then-title") => {
+                then_title = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
             Some("--ending-queue") => {
                 ending_queue = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
@@ -1505,6 +1542,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 theater_queue,
                 ending,
                 ending_queue,
+                then_title,
                 source_args,
                 captures,
                 captures_taken: 0,

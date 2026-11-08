@@ -434,9 +434,12 @@ fn start_event(
         let started = (game.autoplay.is_none() || crate::save_files::chain_test())
             && crate::save_files::write_handoff(&image).is_ok()
             && match (args.first(), args.get(1)) {
-                (Some(root), Some(manifest)) => crate::save_files::start_next(
-                    crate::ending::chain_args(root, manifest, event, &image),
-                ),
+                (Some(root), Some(manifest)) => {
+                    let stock = game_save::read_stock(&game.save.items, &image);
+                    crate::save_files::start_next(crate::ending::chain_args(
+                        root, manifest, event, &image, &stock,
+                    ))
+                }
                 _ => false,
             };
         if started {

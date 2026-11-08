@@ -214,6 +214,9 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
 }
 /// Decode selected original BAR models only after a complete fresh source
 /// scan. HD replacements and prior derived reports are not mesh inputs.
+/// Images one inspection call may decode across its models.
+const MAX_INSPECTION_TEXTURES: usize = 256;
+
 pub fn read_selected_models(
     source: &ProbeSource,
     path: &Path,
@@ -462,8 +465,13 @@ fn read_models_profile(
                     &mut texture_rgba,
                 )?;
                 texture_images += set.images.len();
-                if texture_images > 64 {
-                    return Err("cumulative inspection texture count exceeds 64".into());
+                // Events load every actor in one call; tt01's scenes need
+                // more than 64 images together.
+                if texture_images > MAX_INSPECTION_TEXTURES {
+                    return Err(format!(
+                        "cumulative inspection texture count exceeds {MAX_INSPECTION_TEXTURES}"
+                    )
+                    .into());
                 }
                 Some(Arc::new(set))
             } else {
