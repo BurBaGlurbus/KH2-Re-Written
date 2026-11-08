@@ -110,9 +110,7 @@ pub fn chapters(
 pub type ProgramAreas = Vec<Vec<(u16, u16)>>;
 
 /// The world map's program table (`07localset.bin`).
-pub fn program_areas(
-    library: &mut Library,
-) -> Result<ProgramAreas, Box<dyn std::error::Error>> {
+pub fn program_areas(library: &mut Library) -> Result<ProgramAreas, Box<dyn std::error::Error>> {
     Ok(data::world_map::read_program_areas(
         &library.read("07localset.bin")?,
     )?)
