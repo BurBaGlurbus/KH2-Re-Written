@@ -4,8 +4,8 @@
 //! Drawn on `menu/eventviewer.2ld` (seq 0 the chapter pictures, seq 1 the
 //! UI) and the system font.
 //!
-//! Not built: the panel's slide in and out (groups 11..15), the scroll bar
-//! (groups 22/24 and the thumb), the voice toggle (JP builds only).
+//! Not built: the panel's slide out when leaving (groups 14/15), the voice
+//! toggle (JP builds only).
 use crate::field_command_menu::{self, Font};
 use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
 
@@ -95,6 +95,39 @@ pub struct Theater {
     scene: (usize, usize),
     picture: Option<(usize, f32)>,
     pending: Option<(usize, u32)>,
+    /// The panel's entry group (11 from the right, 12 from the left) and
+    /// the frames since the list changed (then group 13, idle).
+    panel: (usize, f32),
+}
+
+/// Panel anchor groups (FUN_1402bbef0 / FUN_1402bc480).
+const PANEL_FROM_RIGHT: usize = 11;
+const PANEL_FROM_LEFT: usize = 12;
+const PANEL_IDLE: usize = 13;
+const PANEL_FRAMES: f32 = 16.;
+/// Scroll tracks (chapters 22, scenes 24) and their lengths, the thumb
+/// parts: top cap 28, body 27 (100 px), bottom cap 29 (DAT_1405b8768).
+const TRACK_CHAPTERS: usize = 22;
+const TRACK_SCENES: usize = 24;
+const TRACK_LENGTH: [f32; 2] = [256., 224.];
+const TRACK_X: f32 = 458.;
+const TRACK_TOP: f32 = 16.;
+const THUMB_TOP: usize = 28;
+const THUMB_BODY: usize = 27;
+const THUMB_BOTTOM: usize = 29;
+const THUMB_BODY_LENGTH: f32 = 100.;
+
+/// Moves quads by `d` and scales their alpha.
+fn shift(quads: &mut [Quad], d: [f32; 2], alpha: f32) {
+    for q in quads {
+        for c in &mut q.corners {
+            c[0] += d[0];
+            c[1] += d[1];
+        }
+        for c in &mut q.colors {
+            c[3] *= alpha;
+        }
+    }
 }
 
 /// FUN_1402f9440's move for one list: `total` rows, `visible` shown.
@@ -186,6 +219,7 @@ impl Theater {
             scene: c.scene,
             picture: None,
             pending: None,
+            panel: (PANEL_FROM_RIGHT, 0.),
         };
         t.request_picture();
         t
@@ -231,6 +265,7 @@ impl Theater {
         } else if let Some((_, t)) = self.picture.as_mut() {
             *t += 1.;
         }
+        self.panel.1 += 1.;
         let k = self.chapter_index();
         let (total, visible) = if self.in_scenes {
             (
@@ -269,12 +304,14 @@ impl Theater {
             } else {
                 out.push(Out::Sound(SOUND_DECIDE));
                 self.in_scenes = true;
+                self.panel = (PANEL_FROM_RIGHT, 0.);
                 self.scene = (0, 0);
             }
         } else if pressed & CANCEL != 0 {
             out.push(Out::Sound(SOUND_CANCEL));
             if self.in_scenes {
                 self.in_scenes = false;
+                self.panel = (PANEL_FROM_LEFT, 0.);
             } else {
                 out.push(Out::Leave);
             }
@@ -341,18 +378,26 @@ impl Theater {
         } else {
             (self.chapter, CHAPTER_ROWS, CHAPTER_ANCHOR)
         };
+        // The panel anchor the rows hang from: its entry group slides it in
+        // (pivot x +64 or -64 to 0, alpha 0 to 0x80, 16 frames), then idle.
+        let (group, t) = self.panel;
+        let mut panel = Player::new(ui, if t >= PANEL_FRAMES { PANEL_IDLE } else { group });
+        panel.update(ui, t.min(PANEL_FRAMES));
+        let slide = ui.child_context(&panel, &m).unwrap_or([0.; 2]);
+        let fade = ui.context_color(&panel, &m).map_or(1., |c| c[3].min(1.));
+        let mut rows_out: Vec<(Sheet, Vec<Quad>)> = Vec::new();
         for (i, (name, playable)) in rows.iter().skip(top).take(visible).enumerate() {
             let at = [anchor[0], anchor[1] + PITCH * i as f32];
             let group = if i == cur { ROW_CURSOR } else { ROW };
             let player = Player::new(ui, group);
-            out.push((Sheet::Ui, ui.quads(&player, at, &m)));
+            rows_out.push((Sheet::Ui, ui.quads(&player, at, &m)));
             // Group 3 playable 0x80ffffff, group 6 not 0x800000ff.
             let colour = if *playable {
                 [1., 1., 1., 1.]
             } else {
                 [1., 0., 0., 1.]
             };
-            out.push((
+            rows_out.push((
                 Sheet::Font,
                 field_command_menu::text_quads(
                     name,
@@ -361,6 +406,32 @@ impl Theater {
                     font,
                 ),
             ));
+        }
+        // The scroll bar (FUN_1402facd0): thumb length min(1, visible /
+        // total) of the track, at track / total x the top row.
+        let total = rows.len().max(1) as f32;
+        let k_list = usize::from(self.in_scenes);
+        let track_len = TRACK_LENGTH[k_list];
+        let track = Player::new(ui, [TRACK_CHAPTERS, TRACK_SCENES][k_list]);
+        rows_out.push((Sheet::Ui, ui.quads(&track, anchor, &m)));
+        let length = (visible as f32 / total).min(1.) * track_len;
+        let offset = track_len / total * (top as f32).min(total - visible as f32).max(0.);
+        let x = anchor[0] + TRACK_X;
+        let y = anchor[1] + TRACK_TOP + offset;
+        let mut thumb = Vec::new();
+        thumb.extend(ui.quads(&Player::new(ui, THUMB_TOP), [x, y], &m));
+        let mut body = ui.quads(&Player::new(ui, THUMB_BODY), [x, y], &m);
+        for q in &mut body {
+            for c in &mut q.corners {
+                c[1] = y + (c[1] - y) * (length / THUMB_BODY_LENGTH);
+            }
+        }
+        thumb.extend(body);
+        thumb.extend(ui.quads(&Player::new(ui, THUMB_BOTTOM), [x, y + length], &m));
+        rows_out.push((Sheet::Ui, thumb));
+        for (sheet, mut quads) in rows_out {
+            shift(&mut quads, slide, fade);
+            out.push((sheet, quads));
         }
         if self.in_scenes {
             let name = &self.chapters[k].name;

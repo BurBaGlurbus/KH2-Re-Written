@@ -119,6 +119,17 @@ const THEATER_PRESSES: &[(u64, u64)] = &[
     (1200, pad_bits::CANCEL),
 ];
 const THEATER_CAPTURES: &[u64] = &[830, 920, 1000, 1080, 1180, 1240];
+/// `--autoplay-theater-play`: into the first chapter and play its first
+/// scene (the event part starts with `KH2RW_CHAIN=1`).
+const THEATER_PLAY_PRESSES: &[(u64, u64)] = &[
+    (700, pad_bits::DOWN),
+    (740, pad_bits::DOWN),
+    (780, pad_bits::DECIDE),
+    (860, pad_bits::DECIDE),
+    (900, pad_bits::DOWN),
+    (940, pad_bits::DECIDE),
+];
+const THEATER_PLAY_CAPTURES: &[u64] = &[830, 880, 920];
 const THEATER_END: u64 = 1300;
 
 /// Unattended plan for the Load menu (`--autoplay-files`): down to Load,
@@ -210,6 +221,8 @@ struct Session {
     save_clear: bool,
     /// `--autoplay-theater`.
     theater_plan: bool,
+    /// `--autoplay-theater-play`: the plan picks a scene.
+    theater_play: bool,
     /// The Steam root and manifest, for the event a pick starts.
     root_manifest: (String, String),
     /// The source, for a pick's lookups.
@@ -218,7 +231,9 @@ struct Session {
 
 impl Session {
     fn presses(&self) -> &'static [(u64, u64)] {
-        if self.theater_plan {
+        if self.theater_plan && self.theater_play {
+            THEATER_PLAY_PRESSES
+        } else if self.theater_plan {
             THEATER_PRESSES
         } else if self.savepoint_plan {
             SAVEPOINT_PRESSES
@@ -230,7 +245,9 @@ impl Session {
     }
 
     fn captures(&self) -> &'static [u64] {
-        if self.theater_plan {
+        if self.theater_plan && self.theater_play {
+            THEATER_PLAY_CAPTURES
+        } else if self.theater_plan {
             THEATER_CAPTURES
         } else if self.savepoint_plan {
             SAVEPOINT_CAPTURES
@@ -970,6 +987,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let mut theater_resume = None;
     let mut save_clear = false;
     let mut theater_plan = false;
+    let mut theater_play = false;
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
         match option.to_str() {
@@ -997,6 +1015,11 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     .next()
                     .and_then(|v| v.to_str())
                     .and_then(crate::theater::parse_cursors);
+            }
+            Some("--autoplay-theater-play") if autoplay.is_none() => {
+                theater_plan = true;
+                theater_play = true;
+                autoplay = options.next().cloned();
             }
             Some("--autoplay-theater") if autoplay.is_none() => {
                 theater_plan = true;
@@ -1194,6 +1217,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         theater_request: None,
         save_clear,
         theater_plan,
+        theater_play,
         root_manifest: (
             args[0].to_string_lossy().into_owned(),
             args[1].to_string_lossy().into_owned(),

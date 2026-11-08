@@ -206,12 +206,12 @@ struct Ending {
     answers: [Vec<u8>; 3],
     left: Option<bool>,
     autoplay: Option<u32>,
-    /// `--capture <new png>`: one picture at tick 300 (unattended checks).
+    /// `--capture <new png>`: one picture at tick 600 (unattended checks).
     capture: Option<PathBuf>,
 }
 
 fn capture_once(mut commands: Commands, mut ending: ResMut<Ending>) {
-    if ending.ticks < 300 {
+    if ending.ticks < 600 {
         return;
     }
     let Some(path) = ending.capture.take() else {
@@ -397,12 +397,10 @@ impl Message {
         }
     }
 
-    /// The text's place (the group's child context) and alpha.
-    fn at(&self, seq: &data::sprite_sequence::Sequence) -> ([f32; 2], f32) {
+    /// The text's place (the group's child context).
+    fn at(&self, seq: &data::sprite_sequence::Sequence) -> [f32; 2] {
         let m = data::sprite_sequence::Modifiers::default();
-        let at = seq.child_context(&self.player, &m).unwrap_or([0.; 2]);
-        let alpha = seq.context_color(&self.player, &m).map_or(1., |c| c[3]);
-        (at, alpha)
+        seq.child_context(&self.player, &m).unwrap_or([0.; 2])
     }
 }
 
@@ -418,9 +416,12 @@ struct Report {
 impl Report {
     fn new(seq: &data::sprite_sequence::Sequence) -> Self {
         Self {
-            title: Message::new(seq, 1, Some(2)),
-            hint: Message::new(seq, 7, Some(8)),
-            labels: (0..8).map(|_| Message::new(seq, 4, Some(5))).collect(),
+            // The hold groups place the texts [I: the entry groups 1, 7 and
+            // 4 stay on their first frame here, alpha 0; the texts fade in
+            // after the picture instead].
+            title: Message::new(seq, 2, None),
+            hint: Message::new(seq, 8, None),
+            labels: (0..8).map(|_| Message::new(seq, 5, None)).collect(),
             values: (0..8).map(|_| Message::new(seq, 10, None)).collect(),
         }
     }
@@ -479,7 +480,9 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
         ));
     };
     let r = &e.report;
-    let (at, a) = r.title.at(seq);
+    // The texts fade in once the picture is up (frames 240..270) [I].
+    let a = ((e.ticks as f32 - 240.) / 30.).clamp(0., 1.);
+    let at = r.title.at(seq);
     text(&e.title, at, a, 1, 2);
     // FUN_14031c410: label k moves down by the group's pitch (+0x1c) times
     // k; its value sits at the label group's (+0x10, +0x14) from it.
@@ -489,19 +492,19 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
         [g.light_position_x as f32, g.text_position_y as f32]
     });
     for (k, (label, value)) in e.labels.iter().zip(&e.values).enumerate() {
-        let (at, a) = r.labels[k].at(seq);
+        let at = r.labels[k].at(seq);
         let at = [at[0], at[1] + pitch * k as f32];
         text(label, at, a, 4, 0);
-        let (v, va) = r.values[k].at(seq);
+        let v = r.values[k].at(seq);
         text(
             value,
             [at[0] + offset[0] + v[0], at[1] + offset[1] + v[1]],
-            a.min(va),
+            a,
             10,
             1,
         );
     }
-    let (at, a) = r.hint.at(seq);
+    let at = r.hint.at(seq);
     text(&e.hint, at, a, 7, 2);
     // The question and its items, centred over the report [I: the window's
     // own groups 0xa/0xc/0xb are not drawn].
@@ -577,7 +580,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .find_map(|n| locate(&library, n).ok())
         .ok_or("ending.2ld is not installed")?;
     let menu = menu_screen::load_with_originals(&source, layout.0, layout.1, layout.2)?;
-    let report = Report::new(
+    let players = Report::new(
         menu.layout
             .sequences
             .get(1)
@@ -633,7 +636,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         music,
         banks,
         ticks: 0,
-        report,
+        report: players,
         dialog: None,
         questions: [text(QUESTION_SAVE), text(QUESTION_END)],
         answers: [text(ANSWER_OK), text(ANSWER_NO), text(ANSWER_YES)],

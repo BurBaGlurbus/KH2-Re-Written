@@ -42,6 +42,47 @@ pub struct ScreenEffects {
     pub cross_fades: Vec<(i32, i32, bool)>,
     /// 0x44: the movie's name (one per event).
     pub movie: Option<String>,
+    /// 0x49 and 0x48 in script order.
+    pub fogs: Vec<FogRecord>,
+}
+
+/// An event fog record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FogRecord {
+    /// 0x49 (FUN_14016f980): colour, near and the clamp; far is kept.
+    Set {
+        frame: i32,
+        min: u8,
+        max: u8,
+        near: f32,
+        colour: [u8; 3],
+    },
+    /// 0x48 (FUN_14016f4a0 each tick): black fog from near 0, far easing
+    /// from `from` to `to` over `frames`.
+    Black {
+        frame: i32,
+        frames: i32,
+        from: f32,
+        to: f32,
+    },
+}
+
+impl FogRecord {
+    fn frame(&self) -> i32 {
+        match *self {
+            FogRecord::Set { frame, .. } | FogRecord::Black { frame, .. } => frame,
+        }
+    }
+}
+
+/// The fog an event asks for at a frame: `far` None keeps the area's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EventFog {
+    pub colour: [u8; 3],
+    pub near: f32,
+    pub far: Option<f32>,
+    pub min: f32,
+    pub max: f32,
 }
 
 impl ScreenEffects {
@@ -94,12 +135,79 @@ impl ScreenEffects {
                     .cross_fades
                     .push((i32::from(*frame), i32::from(*frames), *mode)),
                 Command::Movie { name, .. } => s.movie = Some(name.clone()),
+                Command::Fog {
+                    frame,
+                    min,
+                    max,
+                    near,
+                    colour,
+                } => s.fogs.push(FogRecord::Set {
+                    frame: i32::from(*frame),
+                    min: *min,
+                    max: *max,
+                    near: *near as f32,
+                    colour: *colour,
+                }),
+                Command::BlackFog {
+                    frame,
+                    frames,
+                    from,
+                    to,
+                } => s.fogs.push(FogRecord::Black {
+                    frame: i32::from(*frame),
+                    frames: i32::from(*frames),
+                    from: *from,
+                    to: *to,
+                }),
                 _ => {}
             }
         }
         s.speeds.sort_by_key(|x| x.0);
         s.shakes.sort_by_key(|x| x.frame);
         s
+    }
+
+    /// The fog at `frame`: the last fog record started (None before any).
+    pub fn fog(&self, frame: f32) -> Option<EventFog> {
+        let r = self
+            .fogs
+            .iter()
+            .rev()
+            .find(|r| r.frame() as f32 <= frame)?;
+        Some(match *r {
+            FogRecord::Set {
+                min,
+                max,
+                near,
+                colour,
+                ..
+            } => EventFog {
+                colour,
+                near,
+                far: None,
+                min: f32::from(min),
+                max: f32::from(max),
+            },
+            FogRecord::Black {
+                frame: at,
+                frames,
+                from,
+                to,
+            } => {
+                let k = if frames <= 0 {
+                    1.
+                } else {
+                    ((frame - at as f32) / frames as f32).clamp(0., 1.)
+                };
+                EventFog {
+                    colour: [0; 3],
+                    near: 0.,
+                    far: Some(from + (to - from) * k),
+                    min: 0.,
+                    max: 255.,
+                }
+            }
+        })
     }
 
     /// The game speed at `frame` (FUN_1402d8f70 → FUN_1401545c0): each

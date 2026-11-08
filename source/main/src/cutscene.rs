@@ -175,6 +175,8 @@ struct StartupRes(Option<Startup>);
 struct BgGroups {
     initial: u64,
     shown: Option<u64>,
+    /// The event fog last applied.
+    fog: Option<event::screen_effects::EventFog>,
 }
 
 /// SeqFocus (0x18, FUN_1402da870): a record's byte +2 is 0 for on, else off;
@@ -254,6 +256,28 @@ fn room_animation(
         texa_advance(&mut workers, event.tick, &mut images);
     }
     uv_scroll_apply(event.tick as i64, scrolls.iter(), &mut materials);
+    // Event fog (0x49 FUN_14016f980, 0x48 FUN_14016f4a0) over the map's
+    // own: the materials take the event's fog once it changes.
+    let fog = event.timeline.screen.fog(event.frame);
+    if fog != bg.fog {
+        bg.fog = fog;
+        let base = visual::area_fog::current_params();
+        let params = fog.map(|f| visual::area_fog::FogParams {
+            colour: f.colour,
+            near: f.near,
+            far: f.far.or(base.map(|b| b.far)).unwrap_or(1_000_000.),
+            min: f.min,
+            max: f.max,
+        });
+        let ext = visual::area_fog::FogExt::from_params(params.or(base));
+        // Only the materials the area fogs (the sky and unfogged layers
+        // keep theirs) [I: an area without fog gets none from the event].
+        for (_, m) in materials.iter_mut() {
+            if m.extension.colour.w > 0. {
+                m.extension = ext.clone();
+            }
+        }
+    }
 }
 
 const VOICE_KEY: u32 = 8_000_000;
@@ -1516,6 +1540,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .insert_resource(BgGroups {
                 initial: bg_mask,
                 shown: None,
+                fog: None,
             })
             .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
             .insert_resource(ClearColor(Color::BLACK))

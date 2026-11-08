@@ -50,6 +50,11 @@ fn current() -> Option<FogParams> {
     *CURRENT.lock().unwrap()
 }
 
+/// The area's fog as last set (None without fog).
+pub fn current_params() -> Option<FogParams> {
+    current()
+}
+
 /// The area's fog colour scaled by a scene tint (0x80 = 1.0) as
 /// FUN_1401626f0 rescales the current fog from the area's record, as the
 /// shader's colour; `None` without fog.
