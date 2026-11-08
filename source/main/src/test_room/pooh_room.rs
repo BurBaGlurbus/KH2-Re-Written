@@ -14,18 +14,20 @@
 //! ("tram" texture), and the prizes' flight (their points are counted).
 use super::*;
 use minigame::course::{
+    data::Node,
     data::{Tiaf, read_tiaf},
     math::transform_point,
-    path::NodeCache,
+    path::{NodeCache, node_local, node_tangent},
 };
 use minigame::pooh::objects::balloon_bounce::{
     self as bb, Balloon, BalloonRow, BounceWorld, JumpTuning, Msq2Group, Player, PlayerInput,
 };
+use minigame::pooh::objects::blustery_rescue::{RescueNear, RescueObjTuning, RescuePlayer};
 use minigame::pooh::objects::common::{Command, ObjEvent, Who};
 use minigame::pooh::{
     self,
-    formats::{Mcf2, MissionRecord, SliderTuning},
-    games::{HunnySlider, SliderInput},
+    formats::{Mcf2, MissionRecord, RescueTuning, SliderTuning},
+    games::{BlusteryRescue, HunnySlider, RescueInput, SliderInput},
     mission::Mission,
 };
 use player::reaction_command as rc;
@@ -86,6 +88,7 @@ struct Game8 {
 pub struct Pooh {
     game: Option<Game8>,
     slide: Option<Slide>,
+    rescue: Option<Rescue>,
     /// The minigame start this resource was built for.
     built_for: Option<u64>,
     models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
@@ -125,19 +128,128 @@ struct Slide {
     cache: NodeCache,
     /// Sora's lateral offset in the course frame (+0xe98).
     lateral: f32,
+    /// The record whose background groups are on.
+    groups_for: Option<usize>,
+    /// The walls' distances along the frame's x this frame (left, right).
+    walls: (f32, f32),
     /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
     pooh: Option<[f32; 3]>,
     sled: Option<[f32; 3]>,
     over: bool,
 }
 
-/// FUN_140544690's walls (±600 from the course centre) less 30
-/// (FUN_14054cf60) [O spec]; Pooh is kept 70 apart (40 + 30).
+/// FUN_140544690's wall rays reach ±600 from the course centre
+/// (DAT_140601810 / 820); Pooh is kept 70 apart (40 + 30, FUN_14054cf60).
 const SLIDE_WALL: f32 = 600.;
 const SLIDE_POOH_GAP: f32 = 70.;
 /// MGHachimitsuPo, drawn beside Sora, and the sled under him.
 const SLIDE_POOH: u32 = 0x65e;
 const SLIDE_SLED: u32 = 0x661;
+
+/// A Blustery Rescue (`Ti::MGOarashi`, po06): the camera scrolls along the
+/// po_06 path (FUN_1405422b0), Sora moves in the scroll plane in
+/// ACTION_PO_OARASHI's walk, takes Pooh's hand (Grab 496) and reaches Piglet
+/// (Rescue 497); the tornado spots offer Wee / Giant Tornado (578 / 579).
+struct Rescue {
+    game: BlusteryRescue,
+    path: Node,
+    path_len: i32,
+    tuning: RescueObjTuning,
+    player: RescuePlayer,
+    /// Game-space positions.
+    sora: [f32; 3],
+    pooh: [f32; 3],
+    holding: bool,
+    piglet: Option<[f32; 3]>,
+    rescued: bool,
+    /// (giant, position) of each tornado spot.
+    spots: Vec<(bool, [f32; 3])>,
+    /// The blown props and the balloon: (object entry, position).
+    props: Vec<(u32, [f32; 3])>,
+    /// The camera point last frame (the scroll moves Sora with it).
+    last: Option<[f32; 3]>,
+    over: bool,
+}
+
+/// MGOarashiPo, MGOarashiPiglet and the Wee / Giant tornado spots.
+const RESCUE_POOH: u32 = 0x61d;
+const RESCUE_PIGLET: u32 = 0x61e;
+const RESCUE_WEE: u32 = 0x7ef;
+const RESCUE_GIANT: u32 = 0x7f0;
+/// The blown props (FUN_14055aa30's 0x65b / 0x65d / others) and the
+/// balloon 0x65c.
+const RESCUE_PROPS: [u32; 4] = [0x65a, 0x65b, 0x65c, 0x65d];
+/// DAT_1406016e0: added to the path point for the eye (FUN_1405422b0).
+const RESCUE_EYE: [f32; 3] = [0., 0., 150.];
+/// [I] The shape-5 radii of Pooh, Piglet and the spots are collision
+/// records not decoded yet; Sora's wish speed is the engine's run speed,
+/// not traced for mode 0x25.
+const RESCUE_REACH: f32 = 200.;
+const RESCUE_WISH: f32 = 8.;
+/// [I] Pooh's place beside Sora while he holds the hand.
+const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
+/// [I] Half the view's width at the plane (1150 away, 40 degrees).
+const RESCUE_SCREEN: f32 = 520.;
+
+fn load_rescue(
+    source: &data::probe_source::ProbeSource,
+    variant: u8,
+    mission: Option<&str>,
+    objects: &[::area::SpawnObject],
+) -> Option<Rescue> {
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let bytes = library.read("minigame/po_06.bar").ok()?;
+    let entries = minigame::data_entries(&bytes).ok()?;
+    let t42: Vec<&[u8]> = entries
+        .iter()
+        .filter(|(t, _)| *t == 0x2a)
+        .map(|(_, b)| *b)
+        .collect();
+    let mcf2 = Mcf2::read(t42.first()?).ok()?;
+    let tuning = RescueObjTuning::from_record(mcf2.records.first()?)?;
+    let scroll = RescueTuning::from_mcf2(&mcf2)?;
+    let path = read_tiaf(t42.get(1)?).ok()?.nodes.into_iter().next()?;
+    let path_len = path.keys.len() as i32;
+    // [I] Sora starts at the scroll's first point on the plane (the
+    // minigame's PO06_PLAYER spawn sits at the origin).
+    let first = node_local(&path, 0.);
+    let start = [first[3][0], first[3][1], 0.];
+    let mission = mission_of(&mut library, mission, pooh::Game::BlusteryRescue, variant)?;
+    let mut game = BlusteryRescue::new(mission, scroll);
+    game.begin(pooh::mission::ScoreRecord::default());
+    let mut pooh = None;
+    let mut piglet = None;
+    let mut spots = Vec::new();
+    let mut props = Vec::new();
+    for o in objects {
+        for e in &o.point.entities {
+            let p = [e.position[0], e.position[1], 0.];
+            match e.object {
+                RESCUE_POOH => pooh = pooh.or(Some(p)),
+                RESCUE_PIGLET => piglet = piglet.or(Some(p)),
+                RESCUE_WEE | RESCUE_GIANT => spots.push((e.object == RESCUE_GIANT, p)),
+                x if RESCUE_PROPS.contains(&x) => props.push((x, p)),
+                _ => {}
+            }
+        }
+    }
+    Some(Rescue {
+        game,
+        path,
+        path_len,
+        tuning,
+        player: RescuePlayer::default(),
+        sora: start,
+        pooh: pooh.unwrap_or(start),
+        holding: false,
+        piglet,
+        rescued: false,
+        spots,
+        props,
+        last: None,
+        over: false,
+    })
+}
 
 fn load_slide(
     source: &data::probe_source::ProbeSource,
@@ -168,6 +280,8 @@ fn load_slide(
         tiaf,
         cache,
         lateral: 0.,
+        groups_for: None,
+        walls: (0., 0.),
         pooh: None,
         sled: None,
         over: false,
@@ -280,16 +394,21 @@ fn spawn(game: &mut Game8, names: &[[u8; 4]]) -> usize {
 pub fn tick(
     mut pooh: ResMut<Pooh>,
     mut game: ResMut<Game>,
-    area: Option<Res<AreaRes>>,
+    area: Option<ResMut<AreaRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     mut rig: ResMut<CameraRig>,
 ) {
     let tick = game.tick;
-    let start = minigame_room::current()
-        .filter(|(s, _)| matches!(s.game, minigame::Game::Jump | minigame::Game::Hachimitsu));
+    let start = minigame_room::current().filter(|(s, _)| {
+        matches!(
+            s.game,
+            minigame::Game::Jump | minigame::Game::Hachimitsu | minigame::Game::Oarashi
+        )
+    });
     let Some((start, started)) = start else {
         pooh.game = None;
         pooh.slide = None;
+        pooh.rescue = None;
         pooh.built_for = None;
         ACTIVE.store(false, Ordering::Relaxed);
         if let Ok(mut o) = OFFER.lock() {
@@ -297,10 +416,16 @@ pub fn tick(
         }
         return;
     };
-    let Some(area) = area else { return };
+    let Some(mut area) = area else { return };
+    if start.game == minigame::Game::Oarashi {
+        rescue_tick(
+            &mut pooh, &mut game, &area, &gallery, &mut rig, start, started,
+        );
+        return;
+    }
     if start.game == minigame::Game::Hachimitsu {
         slide_tick(
-            &mut pooh, &mut game, &area, &gallery, &mut rig, start, started,
+            &mut pooh, &mut game, &mut area, &gallery, &mut rig, start, started,
         );
         return;
     }
@@ -462,7 +587,7 @@ pub fn tick(
 fn slide_tick(
     pooh: &mut Pooh,
     game: &mut Game,
-    area: &AreaRes,
+    area: &mut AreaRes,
     gallery: &enemy_gallery::EnemyGallery,
     rig: &mut CameraRig,
     start: minigame::Start,
@@ -495,6 +620,18 @@ fn slide_tick(
         (Vec2::new(x, -y).normalize_or_zero() * magnitude).x
     };
     let course_before = s.game.index;
+    // FUN_1405462b0: the record's background group on, groups 0..15 off
+    // (FUN_140162a00 / FUN_1401629b0) at the start and on each record.
+    if s.groups_for != Some(course_before) {
+        s.groups_for = Some(course_before);
+        if let Some(light) = s.game.courses.get(course_before).map(|c| c.light) {
+            course_groups(area, game, light);
+            game.event(
+                serde_json::json!({"event":"hunny_slider_groups","tick":tick,
+                "record":course_before,"group":light,"bg_mask":format!("{:#x}", area.bg_mask)}),
+            );
+        }
+    }
     let mut events = s.game.step(&SliderInput {
         frames: 1,
         ..SliderInput::default()
@@ -530,25 +667,275 @@ fn slide_tick(
         return;
     };
     s.cache.evaluate(&s.tiaf, s.game.pos);
-    // [I] Sora's sideways speed comes from the engine's own movement
-    // (mode 3, FUN_14054c8c0 adds his x speed); the stick's 8 per frame is
-    // a stand-in until that path is traced. The walls are the ±600 ray
-    // casts' distances (FUN_140544690) without the casts.
-    let (left, right) = (-SLIDE_WALL + 30., SLIDE_WALL - 30.);
-    s.lateral = (s.lateral + side * 8.).clamp(left, right - SLIDE_POOH_GAP);
-    let pooh_lateral = s.lateral + SLIDE_POOH_GAP;
     if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
-        let here = transform_point(&frame, [s.lateral, 0., 0.]);
+        let hit = |a: [f32; 3], b: [f32; 3]| match &game.world {
+            RoomWorld::Map(w) => w
+                .line_hit(from_world(a).to_array(), from_world(b).to_array())
+                .map(to_world),
+            _ => None,
+        };
+        // FUN_140544be0: the point in the frame, then onto the floor by the
+        // ray from local y -100 to +100 (DAT_140601250 / DAT_1406017e0).
+        let floor = |lateral: f32| {
+            let p = transform_point(&frame, [lateral, 0., 0.]);
+            hit(
+                transform_point(&frame, [lateral, -100., 0.]),
+                transform_point(&frame, [lateral, 100., 0.]),
+            )
+            .unwrap_or(p)
+        };
+        // FUN_140544690: the walls are where rays from local (0, -80, 0) to
+        // (±600, -80, 0) meet the map (DAT_140601800 / 810 / 820), as
+        // distances along the frame's x; a missed ray gives 0. [I] The
+        // exe casts them in the frame turned to the floor's normal; this
+        // uses the course frame as it is.
+        let x = [frame[0][0], frame[0][1], frame[0][2]];
+        let along = |p: [f32; 3]| {
+            let o = transform_point(&frame, [0., -80., 0.]);
+            (p[0] - o[0]) * x[0] + (p[1] - o[1]) * x[1] + (p[2] - o[2]) * x[2]
+        };
+        let wall = |side: f32| {
+            hit(
+                transform_point(&frame, [0., -80., 0.]),
+                transform_point(&frame, [side * SLIDE_WALL, -80., 0.]),
+            )
+            .map_or(0., along)
+        };
+        let (left, right) = (wall(-1.), wall(1.));
+        // FUN_1405457f0 / FUN_140544be0: 30 inside the walls, or the middle
+        // when they are closer than that. [I] Sora's sideways speed is the
+        // engine's own movement (mode 3, FUN_14054c8c0 adds his x speed);
+        // the stick's 8 per frame stands in for it.
+        let (lo, hi) = (left + 30., right - 30.);
+        s.lateral = if lo <= hi {
+            (s.lateral + side * 8.).clamp(lo, hi)
+        } else {
+            (left + right) * 0.5
+        };
+        // FUN_14054cf60: Pooh kept 70 apart, on the side with room.
+        let pooh_lateral = if s.lateral + SLIDE_POOH_GAP <= hi.max(lo) {
+            s.lateral + SLIDE_POOH_GAP
+        } else {
+            s.lateral - SLIDE_POOH_GAP
+        };
+        s.walls = (left, right);
+        let here = floor(s.lateral);
         game.sora.player.position = from_world(here).to_array();
         // FUN_1403b6420 with the frame's z column, as the ride's pose.
         game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
-        s.pooh = Some(transform_point(&frame, [pooh_lateral, 0., 0.]));
+        s.pooh = Some(floor(pooh_lateral));
         s.sled = Some(here);
     }
     if let Some(camera) = s.cache.world(&s.tiaf, course, 1) {
         // MGHachimitsu +0x68 = 60 degrees (FUN_140543f70), set with
         // FUN_14019dde0 as the escape's camera.
         rig.extra_view = Some(minigame_room::view(&camera, minigame_room::vertical(60.)));
+        if tick.is_multiple_of(60) {
+            game.event(serde_json::json!({"event":"hunny_slider_pose","tick":tick,
+                "record":s.game.index,"pos":s.game.pos,"sora":s.sled,"walls":s.walls,
+                "lateral":s.lateral,
+                "eye":[camera[3][0],camera[3][1],camera[3][2]],
+                "look":[camera[2][0],camera[2][1],camera[2][2]]}));
+        }
+    }
+}
+
+/// FUN_1405462b0's group loop: background group `on` shown (and its
+/// collision on), every other group of 0..15 hidden. The groups' map
+/// effects are not started or cleared here.
+fn course_groups(area: &mut AreaRes, game: &mut Game, on: u8) {
+    for bit in 0..16u8 {
+        let state = bit == on;
+        if state {
+            area.bg_mask |= 1 << bit;
+        } else {
+            area.bg_mask &= !(1u64 << bit);
+        }
+        if let RoomWorld::Map(w) = &mut game.world {
+            w.set_group(bit, state);
+        }
+    }
+}
+
+fn dist2(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// A Blustery Rescue's frame: the scroll (FUN_1405422b0), the camera
+/// (FUN_1405422c0), Sora's walk (ACTION_PO_OARASHI), the offers
+/// (FUN_14054ae70) and the used commands (FUN_14054a1e0).
+fn rescue_tick(
+    pooh: &mut Pooh,
+    game: &mut Game,
+    area: &AreaRes,
+    gallery: &enemy_gallery::EnemyGallery,
+    rig: &mut CameraRig,
+    start: minigame::Start,
+    started: u64,
+) {
+    let tick = game.tick;
+    if pooh.built_for != Some(started) {
+        pooh.built_for = Some(started);
+        let name = area
+            .current
+            .state
+            .setup
+            .missions
+            .first()
+            .map(|(_, n)| n.clone());
+        pooh.rescue = load_rescue(
+            &gallery.source,
+            start.variant,
+            name.as_deref(),
+            &area.current.state.objects,
+        );
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_start","tick":tick,
+            "variant":start.variant,"loaded":pooh.rescue.is_some(),
+            "pooh":pooh.rescue.as_ref().map(|r| r.pooh),
+            "piglet":pooh.rescue.as_ref().and_then(|r| r.piglet),
+            "spots":pooh.rescue.as_ref().map(|r| r.spots.len()),
+            "props":pooh.rescue.as_ref().map(|r| r.props.len())}),
+        );
+    }
+    let Some(r) = pooh.rescue.as_mut() else {
+        return;
+    };
+    if r.over {
+        ACTIVE.store(false, Ordering::Relaxed);
+        if let Ok(mut o) = OFFER.lock() {
+            *o = None;
+        }
+        return;
+    }
+    ACTIVE.store(true, Ordering::Relaxed);
+    // The camera point this frame (FUN_140558710 at the scroll position).
+    let mut camera = node_local(&r.path, r.game.scroll.pos);
+    let point = [camera[3][0], camera[3][1], 0.];
+    // The scroll carries Sora (and the held Pooh) with the screen [I].
+    if let Some(last) = r.last {
+        for i in 0..2 {
+            r.sora[i] += point[i] - last[i];
+        }
+    }
+    r.last = Some(point);
+    // The stick: toward the current goal on the tour, else the pad.
+    let goal = if r.holding { r.piglet } else { Some(r.pooh) };
+    let wish = if tour() {
+        goal.map_or([0.; 3], |g| {
+            let d = [g[0] - r.sora[0], g[1] - r.sora[1], 0.];
+            let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.);
+            [d[0] / l * RESCUE_WISH, d[1] / l * RESCUE_WISH, 0.]
+        })
+    } else {
+        let [x, y, magnitude] = controller::analog(game.pad_data.left);
+        let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
+        [v.x * RESCUE_WISH, -v.y * RESCUE_WISH, 0.]
+    };
+    // ACTION_PO_OARASHI's walk blends the wish on the ground plane (y
+    // zeroed); [I] how Sora rises in the wind is not traced, so the
+    // stick's vertical moves him directly.
+    let (step, mode_events) = r.player.step([wish[0], 0., wish[1]], &r.tuning);
+    r.sora[0] += step[0];
+    r.sora[1] += wish[1];
+    // [I] Kept within the view's width around the camera point (the exe's
+    // FUN_1405435b0 only times how long an object is off screen).
+    r.sora[0] = r.sora[0].clamp(point[0] - RESCUE_SCREEN, point[0] + RESCUE_SCREEN);
+    for e in mode_events {
+        if let ObjEvent::PhysicsMode(m) = e {
+            game.event(serde_json::json!({"event":"blustery_rescue_mode","tick":tick,"mode":m}));
+        }
+    }
+    if r.holding {
+        r.pooh = [r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.];
+    }
+    // The offers (FUN_14054ae70).
+    let near_spot = |giant: bool| {
+        r.spots
+            .iter()
+            .filter(|(g, _)| *g == giant)
+            .map(|(_, p)| dist2(*p, r.sora))
+            .fold(None, |a: Option<f32>, d| Some(a.map_or(d, |a| a.min(d))))
+            .map(|d| (d, RESCUE_REACH))
+    };
+    let near = RescueNear {
+        piglet: r
+            .piglet
+            .filter(|_| !r.rescued)
+            .map(|p| (dist2(p, r.sora), RESCUE_REACH)),
+        pooh: Some((dist2(r.pooh, r.sora), RESCUE_REACH)),
+        holding: r.holding,
+        wee: near_spot(false),
+        giant: near_spot(true),
+    };
+    let offers = r.player.offers(&near);
+    // Rescue and Grab come first; the tornadoes after.
+    let offer = offers.first().copied();
+    let mut message = None;
+    let taken = TAKEN.swap(false, Ordering::Relaxed)
+        || (tour() && matches!(offer, Some(Command::GrabPooh | Command::Rescue)));
+    if let (Some(cmd), true) = (offer, taken) {
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_command","tick":tick,
+            "command":cmd as u16}),
+        );
+        for e in r.player.on_command(cmd, &r.tuning, false) {
+            match e {
+                ObjEvent::Signal(_) => message = Some(0x1f1),
+                ObjEvent::Effect { id, .. } => game.event(
+                    serde_json::json!({"event":"blustery_rescue_effect","tick":tick,"id":id}),
+                ),
+                _ => {}
+            }
+        }
+        match cmd {
+            Command::GrabPooh => {
+                r.holding = true;
+                message = Some(0x1f0);
+            }
+            Command::Rescue => r.rescued = true,
+            _ => {}
+        }
+    }
+    if let Ok(mut o) = OFFER.lock() {
+        *o = offer.map(|c| c as u16);
+    }
+    let ahead_at = r.game.scroll.look_ahead();
+    let mut events = r.game.step(&RescueInput {
+        frames: 1,
+        message,
+        here: node_tangent(&r.path, r.game.scroll.pos)[1],
+        ahead: node_tangent(&r.path, ahead_at)[1],
+        path_len: r.path_len,
+        ..RescueInput::default()
+    });
+    r.game.mission.drain(&mut events);
+    for e in events {
+        match e {
+            pooh::Event::MissionComplete | pooh::Event::MissionFailed => {
+                r.over = true;
+                game.event(
+                    serde_json::json!({"event":"blustery_rescue_end","tick":tick,
+                    "outcome":format!("{e:?}"),"scroll":r.game.scroll.pos}),
+                );
+            }
+            pooh::Event::Signal { signal, arg } => game.mission_signals.push((signal, arg)),
+            _ => {}
+        }
+    }
+    game.sora.player.position = from_world(r.sora).to_array();
+    // FUN_1405422c0: the path matrix with the eye offset; FOV +0x80
+    // (40 degrees) through FUN_14019dde0 as the other games' cameras.
+    for i in 0..3 {
+        camera[3][i] += RESCUE_EYE[i];
+    }
+    rig.extra_view = Some(minigame_room::view(&camera, minigame_room::vertical(40.)));
+    if tick.is_multiple_of(120) {
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_pose","tick":tick,
+            "scroll":r.game.scroll.pos,"speed":r.game.scroll.speed,"sora":r.sora,
+            "pooh":r.pooh,"holding":r.holding,"eye":[camera[3][0],camera[3][1],camera[3][2]]}),
+        );
     }
 }
 
@@ -585,6 +972,14 @@ pub fn present(
     if let Some(s) = pooh.slide.as_ref() {
         balloons.extend(s.pooh.map(|p| (SLIDE_POOH, p)));
         balloons.extend(s.sled.map(|p| (SLIDE_SLED, p)));
+    }
+    if let Some(r) = pooh.rescue.as_ref() {
+        balloons.push((RESCUE_POOH, r.pooh));
+        balloons.extend(r.piglet.map(|p| (RESCUE_PIGLET, p)));
+        for &(giant, p) in &r.spots {
+            balloons.push((if giant { RESCUE_GIANT } else { RESCUE_WEE }, p));
+        }
+        balloons.extend(r.props.iter().copied());
     }
     let mut drawn = vec![false; balloons.len()];
     for (entity, part, mut transform) in &mut parts {
