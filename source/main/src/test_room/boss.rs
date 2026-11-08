@@ -47,6 +47,9 @@ static CHEST_OBJECTS: std::sync::OnceLock<Vec<(bool, u32)>> = std::sync::OnceLoc
 
 /// A motion in Sora's kit: clip id, body motion, Keyblade motion.
 use super::character_kit::KitMotion;
+
+/// save+0x3fc4: the Struggle counts, `u8[3][3]` (FUN_140406bf0).
+const STRUGGLE: usize = 0x3fc4;
 /// The chests' captures: clip id and the slot's archive.
 static CHEST_CLIPS: std::sync::OnceLock<Vec<(u16, Vec<u8>)>> = std::sync::OnceLock::new();
 
@@ -1124,7 +1127,33 @@ pub fn mission_tick(
                 None,
             );
         }
+        // The score natives' records and the Struggle counts are the save's
+        // (FUN_1403e6690, FUN_140406bf0).
+        {
+            let base = &game.save.base;
+            let m = script.mission_state();
+            m.records = (0..save::state::MINIGAME_COUNT)
+                .map(|i| {
+                    let at = save::state::MINIGAMES + 8 * i;
+                    (base.u8_at(at), base.u32_at(at + 4))
+                })
+                .collect();
+            m.struggle = std::array::from_fn(|k| base.u8_at(STRUGGLE + k));
+        }
         let calls = script.mission_tick(&game.world, player, &mut rng);
+        {
+            let m = script.mission_state();
+            let (records, struggle) = (m.records.clone(), m.struggle);
+            let base = &mut game.save.base;
+            for (i, (state, value)) in records.into_iter().enumerate() {
+                let at = save::state::MINIGAMES + 8 * i;
+                base.set_u8(at, state);
+                base.set_u32(at + 4, value);
+            }
+            for (k, v) in struggle.into_iter().enumerate() {
+                base.set_u8(STRUGGLE + k, v);
+            }
+        }
         for actor in &mut gallery.actors {
             if let Some(other) = enemy_battle::fighter_brain(actor) {
                 other.take_back_objects(&mut script);

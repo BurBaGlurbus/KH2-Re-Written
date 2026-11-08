@@ -23,6 +23,11 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 22) => exit,
         (4, 54) => lock,
         (4, 55) => is_lock,
+        (4, 35) => score_type,
+        (4, 36) => score_score,
+        (4, 37) => score_update,
+        (4, 38) => score_get,
+        (4, 42) => struggle_increment,
         _ => return None,
     })
 }
@@ -101,6 +106,73 @@ fn is_lock(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(),
     Ok(())
 }
 
+/// A record's handle for the script: its index tagged (the exe hands out
+/// the save's address, FUN_1403e6690).
+const RECORD: u32 = 0x5c00_0000;
+
+fn record<'a>(ctx: &'a mut Ctx<'_>, handle: Slot) -> Option<&'a mut (u8, u32)> {
+    let i = handle.value.checked_sub(RECORD)? as usize;
+    ctx.world.mission.records.get_mut(i)
+}
+
+/// 4:38 FUN_1404339a0: the record of index i.
+fn score_get(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let i = args[0].as_int().max(0) as usize;
+    let n = ctx.world.mission.records.len();
+    args[0] = Slot::address(if i < n { RECORD + i as u32 } else { 0 });
+    Ok(())
+}
+
+/// 4:35 FUN_1404338f0: the record's state (+0).
+fn score_type(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let v = record(ctx, args[0]).map_or(0, |r| i32::from(r.0));
+    args[0] = Slot::int(v);
+    Ok(())
+}
+
+/// 4:36 FUN_140433920: the record's value (+4).
+fn score_score(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let v = record(ctx, args[0]).map_or(0, |r| r.1 as i32);
+    args[0] = Slot::int(v);
+    Ok(())
+}
+
+/// FUN_140437c80: a record never goes back to a lower state, and its
+/// value changes only for a better one (lower is better for states 4, 6).
+pub fn update_record(r: &mut (u8, u32), state: u8, value: u32) -> bool {
+    if state < r.0 {
+        return false;
+    }
+    let lower = matches!(state, 4 | 6);
+    let better = if lower { value < r.1 } else { value > r.1 };
+    if state != r.0 || better {
+        *r = (state, value);
+        return true;
+    }
+    false
+}
+
+/// 4:37 FUN_140433950 -> FUN_140437c80.
+fn score_update(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (state, value) = (args[1].as_int() as u8, args[2].as_int() as u32);
+    let changed = record(ctx, args[0]).is_some_and(|r| update_record(r, state, value));
+    args[0] = Slot::int(i32::from(changed));
+    Ok(())
+}
+
+/// 4:42 FUN_140406bf0: one more win (result 0) or loss (1) against an
+/// opponent (0 Hayner, 1 Setzer, 2 Seifer), at most 99; the count back.
+/// [Not built] its PC achievement call when the opponent ran out of orbs.
+fn struggle_increment(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let at = (args[0].as_int() * 3 + args[1].as_int()).clamp(0, 8) as usize;
+    let v = &mut ctx.world.mission.struggle[at];
+    if *v < 99 {
+        *v += 1;
+    }
+    args[0] = Slot::int(i32::from(*v));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +200,43 @@ mod tests {
         };
         lookup(table, index).unwrap()(&mut ctx, &mut memory, &mut args).unwrap();
         args[0].as_int()
+    }
+
+    #[test]
+    fn records_rise_and_keep_the_better_value() {
+        let mut r = (2, 5);
+        assert!(!update_record(&mut r, 1, 9));
+        assert!(update_record(&mut r, 2, 6));
+        assert!(!update_record(&mut r, 2, 4));
+        assert!(update_record(&mut r, 3, 100));
+        assert_eq!(r, (3, 100));
+        // States 4 and 6 keep the lower value.
+        let mut t = (4, 50);
+        assert!(update_record(&mut t, 4, 40));
+        assert!(!update_record(&mut t, 4, 45));
+    }
+
+    #[test]
+    fn the_score_natives_read_and_write_the_records() {
+        let mut world = World::default();
+        world.mission.records = vec![(0, 0); 9];
+        let rec = run(&mut world, 4, 38, [2, 0]);
+        assert_eq!(rec as u32, RECORD + 2);
+        assert_eq!(run(&mut world, 4, 35, [rec, 0]), 0);
+        // A missing index hands out no record.
+        assert_eq!(run(&mut world, 4, 38, [40, 0]), 0);
+        world.mission.records[2] = (3, 77);
+        assert_eq!(run(&mut world, 4, 36, [rec, 0]), 77);
+    }
+
+    #[test]
+    fn struggle_counts_stop_at_99() {
+        let mut world = World::default();
+        assert_eq!(run(&mut world, 4, 42, [1, 0]), 1);
+        world.mission.struggle[3] = 99;
+        assert_eq!(run(&mut world, 4, 42, [1, 0]), 99);
+        assert_eq!(run(&mut world, 4, 42, [2, 1]), 1);
+        assert_eq!(world.mission.struggle[7], 1);
     }
 
     #[test]

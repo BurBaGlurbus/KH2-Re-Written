@@ -992,6 +992,11 @@ impl ScriptBrain {
         self.record_faults();
     }
 
+    /// The mission's records and counts the host loads and stores.
+    pub fn mission_state(&mut self) -> &mut enemy::world::MissionState {
+        &mut self.world.mission
+    }
+
     /// One update of a mission's script, and what it asked of the host.
     pub fn mission_tick(
         &mut self,

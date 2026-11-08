@@ -1920,6 +1920,12 @@ pub enum MissionCall {
 pub struct MissionState {
     pub locked: bool,
     pub calls: Vec<MissionCall>,
+    /// The minigame records the score natives read and write (save+0x3db4,
+    /// `{u8 state, u32 value}` by index, FUN_1403e6690); the host loads
+    /// and stores them around a step.
+    pub records: Vec<(u8, u32)>,
+    /// The Struggle counts (save+0x3fc4, `u8[3][3]`: opponent, result).
+    pub struggle: [u8; 9],
 }
 
 /// Run one thread of `obj`'s script to its next yield.
