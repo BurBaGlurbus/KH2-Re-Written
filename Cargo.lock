@@ -3004,6 +3004,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "minigame"
+version = "0.1.2"
+dependencies = [
+ "data",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
