@@ -7,6 +7,7 @@ mod fx;
 mod load;
 mod musical;
 pub(crate) mod screen;
+mod stage;
 mod texa;
 
 use crate::test_room::{BgChunk, TexaWorkers, UvScroll, spawn_room, texa_advance, uv_scroll_apply};
@@ -76,6 +77,14 @@ struct Event {
     then_room: Option<[PathBuf; 3]>,
     /// Passed on to the room: an event's change of party.
     party_notice: Option<PathBuf>,
+    /// A Theater scene: the list's rows, and the scenes left to play.
+    theater: Option<String>,
+    theater_queue: Option<String>,
+    /// The ending chain: the events still to play, then the ending screen.
+    ending: bool,
+    ending_queue: Option<String>,
+    /// Steam root and manifest, for the next scene.
+    source_args: [PathBuf; 2],
     /// `--resume`: Sora's place for a room that comes back in place after an
     /// event with no jump (`--story-resume` there).
     resume: Option<PathBuf>,
@@ -120,6 +129,9 @@ struct Pause {
 
 /// Results of pause definition 4's items (`FUN_14031dd70`).
 const PAUSE_SKIP: u16 = 5;
+/// The Theater's "Return to Menu" (0x13): the same as Skip, then back to
+/// the list (FUN_14031dd70 → FUN_1403ac340).
+const PAUSE_RETURN: u16 = 0x13;
 const PAUSE_CONTINUE: u16 = 6;
 /// Logical pad bits the list reads.
 const PAD_UP: u64 = 0x10;
@@ -278,8 +290,17 @@ fn setup(
     mut frame: ResMut<Ui2dFrame>,
     windows: Query<&Window>,
     mut pause: ResMut<Pause>,
+    mut balloons: ResMut<stage::Balloons>,
 ) {
     let Startup { room } = startup.0.take().expect("startup data");
+    if let Some(sheet) = balloons.sheet.as_ref() {
+        balloons.art = Some(frame.add_sheet(
+            &mut images,
+            sheet.texture_rgba.clone(),
+            sheet.texture_size,
+            sheet.texel_scale as f32,
+        ));
+    }
     // The pause list's art (pause.2ld image 0) and the system font.
     if let Some((t, scale)) = pause.src.layout.texture_for(0, 0) {
         let (rgba, size) = (t.rgba.clone(), t.size);
@@ -477,12 +498,17 @@ fn hold_audio(audio: &Audio, held: bool) {
 
 /// The event clock: two simulation ticks per event frame; frozen while
 /// the pause menu is open.
+#[allow(clippy::too_many_arguments)]
 fn tick(
     mut event: ResMut<Event>,
     keys: Res<ButtonInput<KeyCode>>,
     mut audio: ResMut<Audio>,
     mut fx: ResMut<fx::Fx>,
     mut pause: ResMut<Pause>,
+    mut balloons: ResMut<stage::Balloons>,
+    mut movie: ResMut<stage::MovieState>,
+    overlay: Res<Overlay>,
+    pads: Query<&bevy::input::gamepad::Gamepad>,
 ) {
     // Start (Esc on PC) opens the pause menu: Continue / Skip Scene.
     let start = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab);
@@ -502,6 +528,7 @@ fn tick(
                 pause.last,
             ));
             hold_audio(&audio, true);
+            stage::hold_movie(&movie, &audio, true);
             let (tick, frame) = (event.tick, event.frame);
             event
                 .log
@@ -555,7 +582,7 @@ fn tick(
             event.log.push(
                 serde_json::json!({"event":"pause_pick","tick":tick,"frame":frame,"result":result}),
             );
-            if result == PAUSE_SKIP {
+            if result == PAUSE_SKIP || result == PAUSE_RETURN {
                 // Skip Scene: the end-of-event path, sounds stopped.
                 event.finished = true;
                 event.skipped = true;
@@ -568,6 +595,7 @@ fn tick(
                 }
             } else {
                 hold_audio(&audio, false);
+                stage::hold_movie(&movie, &audio, false);
             }
         }
         return;
@@ -575,8 +603,26 @@ fn tick(
     if event.finished {
         return;
     }
-    event.tick += 1;
-    event.frame += EVENT_FPS / TICK_HZ as f32;
+    // A movie event runs on the movie's clock (op 0x44).
+    let movie_event = stage::movie_tick(&mut event, &mut movie, &keys, &pads);
+    if !movie_event {
+        // A balloon waiting to be read holds the clock (0x2D mode 2).
+        let advance = stage::advance(&keys, &pads);
+        if stage::balloons(
+            &mut event,
+            &mut balloons,
+            &overlay.messages,
+            &overlay.font.widths,
+            advance,
+            &mut audio,
+        ) {
+            return;
+        }
+        event.tick += 1;
+        let before = event.frame;
+        event.frame += stage::step(&event);
+        stage::voice_fades(&event, &audio, before, event.frame);
+    }
     let frame = event.frame;
     let Audio {
         output,
@@ -660,8 +706,17 @@ fn present(
     event: Res<Event>,
     fixed: Res<Time<Fixed>>,
     mut roots: Query<(&ActorRoot, &mut Transform, &mut Visibility), Without<ActorPart>>,
-    mut parts: Query<(&ActorPart, &Mesh3d, &mut Visibility), Without<ActorRoot>>,
+    mut parts: Query<
+        (
+            &ActorPart,
+            &Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+        ),
+        Without<ActorRoot>,
+    >,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<EventCamera>, Without<ActorRoot>)>,
 ) {
     let frame = event.frame + fixed.overstep_fraction() * (EVENT_FPS / TICK_HZ as f32);
@@ -672,6 +727,8 @@ fn present(
     let mut placed: HashMap<usize, Transform> = HashMap::new();
     // Visible mesh groups per actor (SeqPart lists), where one applies.
     let mut visible_groups: HashMap<usize, Vec<i16>> = HashMap::new();
+    // SeqAlpha (0x0E) per actor, 0..=1.
+    let mut alphas: HashMap<usize, f32> = HashMap::new();
     for (root, mut transform, mut visibility) in &mut roots {
         let actor = &event.actors[root.0];
         let Some(state) = event.timeline.actor_at(actor.id, frame) else {
@@ -726,7 +783,29 @@ fn present(
             );
         }
         *visibility = Visibility::Inherited;
-        if let Some(p) = state.placement {
+        // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
+        // (0x28, 0x3A) between the placements (event::actor_motion).
+        let moved = event.timeline.motion.pose(actor.id, frame);
+        alphas.insert(root.0, moved.alpha);
+        let placement = match (state.placement, moved.position) {
+            (Some(mut p), _) => {
+                if let Some(position) = moved.position {
+                    p.position = position;
+                }
+                if let Some(ry) = moved.ry {
+                    p.rotation[1] = ry;
+                }
+                Some(p)
+            }
+            (None, Some(position)) => Some(event::timeline::Placement {
+                frame: 0,
+                position,
+                rotation: [0., moved.ry.unwrap_or(0.), 0.],
+                scale: 1.,
+            }),
+            (None, None) => None,
+        };
+        if let Some(p) = placement {
             transform.translation = Vec3::from_array(p.position);
             // The script's yaw is a heading in the exe's left-handed
             // world; here it is the same angle with the opposite sense
@@ -755,6 +834,7 @@ fn present(
             let c = Vec3::new(cx / n, 0., cz / n);
             transform.translation = Vec3::from_array(p.position) + base * c - turned * c;
             transform.rotation = turned;
+            transform.scale = Vec3::from_array(moved.scale);
         } else {
             *transform = Transform::default();
         }
@@ -793,7 +873,22 @@ fn present(
             *transform = *base * Transform::from_matrix(*m);
         }
     }
-    for (part, handle, mut visibility) in &mut parts {
+    for (part, handle, material, mut visibility) in &mut parts {
+        // Entity +0x4db, 0x80 opaque: a fading actor draws blended.
+        let alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
+        if let Some(m) = materials.get(&material.0)
+            && (m.base_color.alpha() - alpha).abs() > f32::EPSILON
+            && let Some(mut m) = materials.get_mut(&material.0)
+        {
+            m.base_color.set_alpha(alpha);
+            m.alpha_mode = if alpha < 1. {
+                AlphaMode::Blend
+            } else if event.actors[part.actor].model.parts[part.part].source_is_opaque {
+                AlphaMode::Opaque
+            } else {
+                AlphaMode::Mask(0.5)
+            };
+        }
         let group = event.actors[part.actor].model.parts[part.part].mesh_group as i16;
         *visibility = match visible_groups.get(&part.actor) {
             Some(list) if !list.contains(&group) => Visibility::Hidden,
@@ -817,6 +912,21 @@ fn present(
         && let Ok((mut transform, mut projection)) = cameras.single_mut()
     {
         *transform = pose;
+        // SetShake (0x27, FUN_140528bc0): each axis +-amplitude/2 times the
+        // envelope, a new random value every tick, added to the eye in the
+        // camera's rolled frame.
+        if let Some((shake, k)) = event.timeline.screen.shake(frame) {
+            let mut seed = event.tick.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut random = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % 32768) as f32 / 32767.
+            };
+            let offset = shake.amplitude.map(|a| (random() * a - a * 0.5) * k);
+            let local = transform.rotation * Vec3::from_array(offset);
+            transform.translation += local;
+        }
         if let Projection::Perspective(p) = projection.as_mut() {
             p.fov = fov;
         }
@@ -829,14 +939,17 @@ fn compose(
     pause: Res<Pause>,
     mut frame: ResMut<Ui2dFrame>,
     blur: Res<blur::Blur>,
+    balloons: Res<stage::Balloons>,
+    movie: Res<stage::MovieState>,
 ) {
     let (Some(_), Some(font_sheet)) = (overlay.scene_sheet, overlay.font_sheet) else {
         return;
     };
+    let movie_drawn = stage::compose_movie(&movie, &mut frame);
     // The scene with the SeqBlur feedback pass applied.
     // The exe's world is left-handed; the scene is rendered right-handed,
     // so the image is mirrored in x when composed.
-    {
+    if !movie_drawn {
         let sheet = blur.sheet();
         let [w, h] = frame.sheets[sheet].size;
         let half = visual::overlay::WIDE_WIDTH / 2.;
@@ -908,6 +1021,7 @@ fn compose(
             .draws
             .push((font_sheet, dialogue::glyph_quads(&glyphs)));
     }
+    stage::compose_balloons(&balloons, font_sheet, &mut frame);
     // The pause list (pause.2ld SEQD 0 and the system font).
     if let (Some(menu), Some(art), Some(font_sheet)) =
         (pause.menu.as_ref(), pause.art_sheet, pause.font_sheet)
@@ -939,6 +1053,7 @@ fn finish(
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     audio: Res<Audio>,
     mut pause: ResMut<Pause>,
+    mut movie: ResMut<stage::MovieState>,
 ) {
     // The unattended pause's captures (`--pause-at`).
     if let (Some(dir), Some(k)) = (event.autoplay.clone(), pause.snap.take()) {
@@ -1018,6 +1133,7 @@ fn finish(
     let captures_done = event.captures_taken >= event.captures.len();
     let window_closed = closed.read().count() > 0;
     if window_closed || (event.finished && (event.autoplay.is_none() || captures_done)) {
+        stage::end_movie(&mut movie, &audio);
         for line in event.log.drain(..) {
             println!("{line}");
         }
@@ -1041,6 +1157,83 @@ fn finish(
                 args.push("--story-resume".into());
                 args.push(resume.to_string_lossy().into_owned());
             }
+            crate::save_files::start_next(args);
+        }
+        if !window_closed && let Some(rows) = event.theater.clone() {
+            // FUN_1403acde0: "Play all" goes on to the next scene unless the
+            // player chose Return to Menu; otherwise the title opens the
+            // Theater on the same rows.
+            let next = event
+                .theater_queue
+                .as_deref()
+                .filter(|_| !event.skipped)
+                .and_then(|q| {
+                    let mut parts = q.splitn(2, '|');
+                    Some((parts.next()?.to_owned(), parts.next().map(str::to_owned)))
+                });
+            match next {
+                Some((scene, rest)) => {
+                    let [root, manifest] = &event.source_args;
+                    let mut args = vec![
+                        "event".to_owned(),
+                        root.to_string_lossy().into_owned(),
+                        manifest.to_string_lossy().into_owned(),
+                        "--event".into(),
+                        scene,
+                        "--theater".into(),
+                        rows,
+                    ];
+                    if let Some(rest) = rest {
+                        args.push("--theater-queue".into());
+                        args.push(rest);
+                    }
+                    crate::save_files::start_next(args);
+                }
+                None => {
+                    crate::host::handoff_with("Title", &["--theater-resume".to_owned(), rows]);
+                }
+            }
+        }
+        // The ending chain (eh20 signal 7 → es programs 51, 58, 60, 61):
+        // each event in turn, a skip going on as the field's jump would,
+        // then menu mode 0x0F (jump kind 5).
+        if !window_closed && event.ending {
+            let [root, manifest] = &event.source_args;
+            let (root, manifest) = (
+                root.to_string_lossy().into_owned(),
+                manifest.to_string_lossy().into_owned(),
+            );
+            let next = event.ending_queue.as_deref().and_then(|q| {
+                let mut parts = q.splitn(2, '|');
+                Some((parts.next()?.to_owned(), parts.next().map(str::to_owned)))
+            });
+            let args = match next {
+                Some((scene, rest)) => {
+                    let mut args = vec![
+                        "event".to_owned(),
+                        root,
+                        manifest,
+                        "--event".into(),
+                        scene,
+                        "--ending".into(),
+                    ];
+                    if let Some(rest) = rest {
+                        args.extend(["--ending-queue".to_owned(), rest]);
+                    }
+                    args
+                }
+                None => {
+                    let mut args = vec!["ending".to_owned(), root, manifest];
+                    let handoff = crate::save_files::handoff_path();
+                    if handoff.is_file() {
+                        args.extend([
+                            "--load-image".to_owned(),
+                            handoff.to_string_lossy().into_owned(),
+                        ]);
+                    }
+                    args
+                }
+            };
             crate::save_files::start_next(args);
         }
         if !window_closed && let Some([root, manifest, config]) = &event.then_map {
@@ -1071,6 +1264,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         name: "613".into(),
     };
     let mut load_only = false;
+    let mut demo = false;
+    let mut theater = None;
+    let mut theater_queue = None;
+    let mut ending = false;
+    let mut ending_queue = None;
     let mut then_room = None;
     let mut party_notice = None;
     let mut resume = None;
@@ -1085,6 +1283,20 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     while let Some(option) = options.next() {
         match option.to_str() {
             Some("--load-only") => load_only = true,
+            // The title's attract demo (es01 program 56): any button skips.
+            Some("--demo") => demo = true,
+            // A Theater scene: the list's rows to go back to, and the
+            // scenes "Play all" still has to play.
+            Some("--theater") => {
+                theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
+            Some("--ending") => ending = true,
+            Some("--ending-queue") => {
+                ending_queue = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
+            Some("--theater-queue") => {
+                theater_queue = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
             Some("--autoplay") => autoplay = options.next().cloned(),
             Some("--then-room") => {
                 let config = options.next().cloned().ok_or("room config absent")?;
@@ -1149,7 +1361,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         }
     }
     eprintln!("Validating the selected KH2FM source, then decoding the event...");
-    let loaded = load::load(&source, &id)?;
+    let loaded = load::load(&source, &id, theater.is_some())?;
     println!("{}", loaded.summary);
     if load_only {
         return Ok(crate::host::Part::finished());
@@ -1162,6 +1374,22 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .is_ok_and(|n| (900..=905).contains(&n))
         .then(|| musical::load_layout(&source))
         .and_then(|layout| musical::Musical::new(&id.name, &timeline, layout));
+    // A movie event (op 0x44): the movie opens with the event.
+    let mut movie = stage::MovieState::none();
+    movie.demo = demo;
+    if let Some(name) = &timeline.screen.movie {
+        match crate::movie_player::open(&source, name) {
+            Ok(m) => {
+                eprintln!("Movie {name}: {:?}", m.format);
+                movie.movie = Some(m);
+            }
+            Err(e) => eprintln!("Movie {name} could not play: {e}"),
+        }
+    }
+    let balloons = stage::Balloons {
+        sheet: loaded.window,
+        ..Default::default()
+    };
     let mut motions_by_actor: HashMap<i16, HashMap<String, Arc<InterpolatedMotion>>> =
         HashMap::new();
     for ((actor, name), m) in loaded.motions {
@@ -1221,6 +1449,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         actors.len()
     );
     let autoplaying = autoplay.is_some();
+    let source_args = [args[0].clone(), args[1].clone()];
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (event; rewrite)",
         move |app| {
@@ -1237,6 +1466,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 resume,
                 then_map,
                 party_notice,
+                theater,
+                theater_queue,
+                ending,
+                ending_queue,
+                source_args,
                 captures,
                 captures_taken: 0,
                 capture_pending: false,
@@ -1276,6 +1510,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 &loaded.commands,
             ))
             .insert_resource(StartupRes(Some(Startup { room: loaded.room })))
+            .insert_resource(balloons)
+            .insert_resource(movie)
             .insert_resource(BgGroups {
                 initial: bg_mask,
                 shown: None,
@@ -1285,12 +1521,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .insert_resource(visual::frame_limit::FrameLimit::new(
                 visual::frame_limit::ORIGINAL_FPS,
             ))
-            .add_systems(Startup, setup)
+            .add_systems(Startup, (setup, stage::setup_movie).chain())
             .add_systems(Startup, musical::setup.after(setup))
-            .add_systems(FixedUpdate, (tick, musical::tick).chain())
+            .add_systems(FixedUpdate, (tick, musical::tick, stage::rumble).chain())
             .add_systems(
                 Update,
                 (
+                    stage::movie_picture,
                     present,
                     fx::present,
                     texa::animate,

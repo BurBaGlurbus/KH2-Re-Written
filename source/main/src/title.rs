@@ -101,6 +101,26 @@ const AUTOPLAY_CAPTURES: &[u64] = &[
 ];
 const AUTOPLAY_END: u64 = 1450;
 
+/// Unattended plan for the Theater (`--autoplay-theater`, the row shown
+/// with `KH2RW_THEATER=1` when no file has cleared the game): down twice
+/// to THEATER, open it, down a chapter, page down, open the first chapter,
+/// down to its first scene, back out to the title.
+const THEATER_PRESSES: &[(u64, u64)] = &[
+    (700, pad_bits::DOWN),
+    (740, pad_bits::DOWN),
+    (780, pad_bits::DECIDE),
+    (860, pad_bits::DOWN),
+    (900, 0x4000),
+    (940, 0x8000),
+    (980, pad_bits::UP),
+    (1020, pad_bits::DECIDE),
+    (1060, pad_bits::DOWN),
+    (1140, pad_bits::CANCEL),
+    (1200, pad_bits::CANCEL),
+];
+const THEATER_CAPTURES: &[u64] = &[830, 920, 1000, 1080, 1180, 1240];
+const THEATER_END: u64 = 1300;
+
 /// Unattended plan for the Load menu (`--autoplay-files`): down to Load,
 /// open it, move, page, ask to delete, back out of the question, load a slot.
 const FILES_PRESSES: &[(u64, u64)] = &[
@@ -182,11 +202,25 @@ struct Session {
     loaded_slot: Option<usize>,
     /// The chosen slot's image, for the room the launcher starts next.
     loaded_image: Option<Box<save::data::SaveData>>,
+    /// The Theater (FUN_1402b9a20), when its files are installed.
+    theater: Option<crate::theater::Screen>,
+    /// The event part a Theater pick starts.
+    theater_request: Option<Vec<String>>,
+    /// The ending's Save: open the save menu once the title is up.
+    save_clear: bool,
+    /// `--autoplay-theater`.
+    theater_plan: bool,
+    /// The Steam root and manifest, for the event a pick starts.
+    root_manifest: (String, String),
+    /// The source, for a pick's lookups.
+    source: Option<std::sync::Arc<ProbeSource>>,
 }
 
 impl Session {
     fn presses(&self) -> &'static [(u64, u64)] {
-        if self.savepoint_plan {
+        if self.theater_plan {
+            THEATER_PRESSES
+        } else if self.savepoint_plan {
             SAVEPOINT_PRESSES
         } else if self.files_plan {
             FILES_PRESSES
@@ -196,7 +230,9 @@ impl Session {
     }
 
     fn captures(&self) -> &'static [u64] {
-        if self.savepoint_plan {
+        if self.theater_plan {
+            THEATER_CAPTURES
+        } else if self.savepoint_plan {
             SAVEPOINT_CAPTURES
         } else if self.files_plan {
             FILES_CAPTURES
@@ -206,7 +242,9 @@ impl Session {
     }
 
     fn end(&self) -> u64 {
-        if self.savepoint_plan {
+        if self.theater_plan {
+            THEATER_END
+        } else if self.savepoint_plan {
             SAVEPOINT_END
         } else if self.files_plan {
             FILES_END
@@ -281,6 +319,15 @@ fn setup(
         }
     }
     s.white = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
+    if let Some(th) = s.theater.as_mut() {
+        for k in 0..th.menu.image_sizes.len() {
+            let slot = match th.menu.replacements[k].take() {
+                Some(t) => frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale),
+                None => s.white,
+            };
+            th.sheets.push(slot);
+        }
+    }
     s.font_sheet = frame.add_sheet(
         &mut images,
         std::mem::take(&mut s.font.rgba),
@@ -412,6 +459,29 @@ fn tick(
         }
     }
 
+    if let (Some(th), Some(t)) = (s.theater.as_ref(), s.title.as_ref())
+        && t.state == State::Theater
+        && let Some(ui) = th.ui.as_ref()
+    {
+        let seqs = &th.menu.layout.sequences;
+        if let (Some(pictures), Some(ui_seq)) = (seqs.first(), seqs.get(1)) {
+            let font = Font {
+                widths: &s.font.widths,
+                pad: 1,
+            };
+            for (sheet, quads) in ui.draw(pictures, ui_seq, &font) {
+                let slot = match sheet {
+                    visual::theater::Sheet::Image(k) => th.sheets.get(k).copied(),
+                    visual::theater::Sheet::Ui => th.sheets.get(50).copied(),
+                    visual::theater::Sheet::Font => Some(s.font_sheet),
+                    visual::theater::Sheet::White => Some(s.white),
+                };
+                if let Some(slot) = slot {
+                    s.snapshot.push((slot, quads));
+                }
+            }
+        }
+    }
     // Music: collect the background decode, then start the stream the
     // frame after the title asked for it (only when nothing plays).
     if let Some(slot) = &s.music_rx
@@ -449,7 +519,14 @@ fn tick(
         && s.fade.state == fade::State::Idle
         && !music_pending
     {
-        let mut t = Title::new(&s.menu.layout, s.first_boot, false);
+        let unlocked = s.theater.as_ref().is_some_and(|t| t.unlocked);
+        let mut t = Title::new(&s.menu.layout, s.first_boot, unlocked);
+        // Back from a Theater scene (FUN_1402b4590 with the theater bit):
+        // the list opens again on the same rows.
+        if s.theater.as_ref().is_some_and(|t| t.resume.is_some()) {
+            t.state = State::Theater;
+            t.cursor = 2;
+        }
         t.continue_only = crate::sandbox::on();
         let scene = t.main.scene;
         s.title = Some(t);
@@ -488,9 +565,88 @@ fn tick(
                         s.dialog = None;
                         s.event(serde_json::json!({"event":"new_game_dialog","tick":tick,
                             "confirmed":confirmed,"mode":values[0],"vibration_on":values[1] == 0}));
+                        if confirmed && !crate::sandbox::on() {
+                            // Story mode: the fresh image the room starts
+                            // from, and story events on (crate::story).
+                            s.loaded_image =
+                                Some(Box::new(crate::story::new_game(crate::story::Choice {
+                                    difficulty: values[0] as u8,
+                                    vibration: values[1] == 0,
+                                })));
+                            crate::story::enable();
+                        }
                         events.extend(t.new_game_result(confirmed));
                     }
                 }
+            }
+        } else if t.state == State::Theater {
+            let mut logged = Vec::new();
+            if let Some(th) = s.theater.as_mut() {
+                let resume = th.resume.take();
+                let (views, texts) = (th.views.clone(), th.texts.clone());
+                let ui = th
+                    .ui
+                    .get_or_insert_with(|| visual::theater::Theater::new(views, texts, resume));
+                let outs = if s.handoff.is_some() {
+                    Vec::new()
+                } else {
+                    ui.frame(s.pad.pressed, s.pad.repeat)
+                };
+                let cursors = ui.cursors();
+                for out in outs {
+                    match out {
+                        visual::theater::Out::Sound(n) => events.push(Event::Sound(n)),
+                        visual::theater::Out::Leave => {
+                            th.ui = None;
+                            t.state = State::Menu;
+                            t.timer = 0.;
+                        }
+                        visual::theater::Out::Play { chapter, scene } => {
+                            let picked = s
+                                .source
+                                .as_ref()
+                                .ok_or_else(|| "no source".to_owned())
+                                .and_then(|src| {
+                                    th.queue(src, chapter, scene).map_err(|e| e.to_string())
+                                });
+                            match picked {
+                                Ok(queue) => {
+                                    let mut args = vec![
+                                        "event".to_owned(),
+                                        s.root_manifest.0.clone(),
+                                        s.root_manifest.1.clone(),
+                                        "--event".to_owned(),
+                                        queue[0].clone(),
+                                        "--theater".to_owned(),
+                                        crate::theater::cursors_arg(cursors),
+                                    ];
+                                    if queue.len() > 1 {
+                                        args.push("--theater-queue".into());
+                                        args.push(queue[1..].join("|"));
+                                    }
+                                    s.theater_request = Some(args);
+                                    // FUN_1402b9a20 play: fade out 15
+                                    // frames black, the BGM to silence.
+                                    events.push(Event::FadeOut(15));
+                                    events.push(Event::FadeBgm(0));
+                                    t.action = Some(Action::Theater);
+                                    s.handoff = Some(Action::Theater);
+                                    logged.push(serde_json::json!({"event":"theater_play",
+                                        "tick":tick,"chapter":chapter,"scene":scene,"queue":queue}));
+                                }
+                                Err(e) => {
+                                    eprintln!("Theater scene unavailable: {e}");
+                                    events.push(Event::Sound(visual::theater::SOUND_LOCKED));
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                t.state = State::Menu;
+            }
+            for l in logged {
+                s.event(l);
             }
         } else {
             events = t.frame(&s.menu.layout, trig, 1.);
@@ -501,6 +657,23 @@ fn tick(
         }
         let mut loaded = None;
         let widths = s.font.widths.clone();
+        if s.save_clear
+            && let Some(f) = s.files.as_mut()
+            && f.ui.is_none()
+        {
+            s.save_clear = false;
+            let menu = save::menu::Menu::new(
+                save::menu::Kind::SavePoint { world_map: false },
+                &f.backend,
+                f.last_slot,
+            );
+            f.ui = Some(visual::file_menu::FileMenu::new(
+                menu,
+                f.texts.clone(),
+                &f.menu.layout,
+                widths.clone(),
+            ));
+        }
         if s.savepoint_plan
             && tick == 720
             && let Some(f) = s.files.as_mut()
@@ -600,7 +773,7 @@ fn tick(
         let black = s.fade.state == fade::State::Held;
         let back_done = t.state == State::Back && black;
         let left = match s.handoff {
-            Some(Action::Demo) => black,
+            Some(Action::Demo | Action::Theater) => black,
             Some(_) => t.main.dead,
             None => false,
         };
@@ -711,7 +884,12 @@ fn finish(
                 }
                 // In the game the next part loads in this window; a title
                 // the developer list started asks the launcher instead.
-                if !crate::host::handoff(&format!("{a:?}")) {
+                let theater = a == Action::Theater
+                    && session
+                        .theater_request
+                        .take()
+                        .is_some_and(crate::save_files::start_next);
+                if !theater && !crate::host::handoff(&format!("{a:?}")) {
                     crate::load_timer::trace(&format!("handoff title {a:?}"));
                     println!("kh2fm-handoff {a:?}");
                 }
@@ -771,6 +949,9 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let (mut log_path, mut limit, mut autoplay) = (None, None, None);
     let mut files_plan = false;
     let mut savepoint_plan = false;
+    let mut theater_resume = None;
+    let mut save_clear = false;
+    let mut theater_plan = false;
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
         match option.to_str() {
@@ -788,6 +969,19 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
             Some("--autoplay-savepoint") if autoplay.is_none() => {
                 files_plan = true;
                 savepoint_plan = true;
+                autoplay = options.next().cloned();
+            }
+            // After the ending's Save (FUN_14031ad20(4, 10)): the save menu
+            // over the title with the clear image.
+            Some("--save-clear") => save_clear = true,
+            Some("--theater-resume") => {
+                theater_resume = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(crate::theater::parse_cursors);
+            }
+            Some("--autoplay-theater") if autoplay.is_none() => {
+                theater_plan = true;
                 autoplay = options.next().cloned();
             }
             Some("--autoplay-files") if autoplay.is_none() => {
@@ -857,6 +1051,31 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         }
     } else {
         save_files::FileBackend::open(&crate::launcher::data_dir(), Path::new(&args[0]))?
+    };
+    // The Theater: its list, the saved files' flags and the title row.
+    let mut backend = backend;
+    if save_clear {
+        match std::fs::read(crate::save_files::handoff_path())
+            .ok()
+            .and_then(|b| save::data::SaveData::from_bytes(&b).ok())
+        {
+            Some(image) => backend.set_snapshot(image),
+            None => save_clear = false,
+        }
+    }
+    let theater = if crate::sandbox::on() {
+        None
+    } else {
+        let images: Vec<save::data::SaveData> = (0..save::menu::Backend::slots(&backend).len())
+            .filter_map(|i| save::menu::Backend::load(&mut backend, i))
+            .collect();
+        match crate::theater::Screen::load(&source, &images, theater_resume) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("Theater unavailable: {e}");
+                None
+            }
+        }
     };
     let files = match save_files::Files::load(
         &source,
@@ -953,6 +1172,15 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         savepoint_plan,
         loaded_slot: None,
         loaded_image: None,
+        theater,
+        theater_request: None,
+        save_clear,
+        theater_plan,
+        root_manifest: (
+            args[0].to_string_lossy().into_owned(),
+            args[1].to_string_lossy().into_owned(),
+        ),
+        source: Some(std::sync::Arc::new(source)),
     };
     eprintln!(
         "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, M/Start skips the intro, Esc quits."

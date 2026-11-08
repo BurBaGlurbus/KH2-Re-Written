@@ -1,0 +1,465 @@
+//! The title's Theater (FUN_1402b9a20 and its helpers): the chapter list,
+//! each chapter's scene list with "Play all" first, locked rows as "?????",
+//! the chapter picture behind them, and the list's pad rules and sounds.
+//! Drawn on `menu/eventviewer.2ld` (seq 0 the chapter pictures, seq 1 the
+//! UI) and the system font.
+//!
+//! Not built: the panel's slide in and out (groups 11..15), the scroll bar
+//! (groups 22/24 and the thumb), the voice toggle (JP builds only).
+use crate::field_command_menu::{self, Font};
+use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
+
+/// Logical title pad bits (mode 7, 0x1405c3c00).
+pub const DECIDE: u64 = 0x4;
+pub const CANCEL: u64 = 0x8;
+pub const UP: u64 = 0x10;
+pub const DOWN: u64 = 0x20;
+pub const START: u64 = 0x100;
+pub const R1: u64 = 0x4000;
+pub const L1: u64 = 0x8000;
+
+/// se000 numbers (title sound profile 1).
+pub const SOUND_MOVE: u32 = 1;
+pub const SOUND_DECIDE: u32 = 2;
+pub const SOUND_CANCEL: u32 = 4;
+pub const SOUND_LOCKED: u32 = 5;
+
+/// Visible rows: chapters 11, scenes 10 (FUN_1402f7720).
+const CHAPTER_ROWS: usize = 11;
+const SCENE_ROWS: usize = 10;
+/// Row pitch (group field +0x1c).
+const PITCH: f32 = 28.;
+/// List anchors (groups 21 and 23).
+const CHAPTER_ANCHOR: [f32; 2] = [32., 70.];
+const SCENE_ANCHOR: [f32; 2] = [32., 98.];
+/// The row text's offset from its row (sg4 at (18, -12)).
+const TEXT_OFFSET: [f32; 2] = [18., -12.];
+/// Row groups: 25 normal, 26 the cursor.
+const ROW: usize = 25;
+const ROW_CURSOR: usize = 26;
+/// The locked picture.
+pub const LOCKED_IMAGE: usize = 49;
+/// The picture's frames to wait after a change, and its fade-in
+/// (group 1: alpha 0 to 0x60 over 16 frames).
+const PICTURE_DELAY: u32 = 5;
+const PICTURE_FADE: f32 = 16.;
+const PICTURE_ALPHA: f32 = 0x60 as f32 / 128.;
+
+/// One chapter as the list shows it.
+#[derive(Clone, Debug)]
+pub struct ChapterView {
+    pub name: Vec<u8>,
+    /// Its flag is set (or it has none) in the union of saved flags.
+    pub available: bool,
+    pub scenes: Vec<Vec<u8>>,
+}
+
+/// The texts the screen uses besides the chapter and scene names.
+#[derive(Clone, Debug, Default)]
+pub struct Texts {
+    /// sys 0x4f13 "Select a chapter." and 0x4f14 "Select a movie.".
+    pub help: [Vec<u8>; 2],
+    /// sys 0x4f2e "Play all".
+    pub play_all: Vec<u8>,
+}
+
+/// What a frame asks of the title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Out {
+    Sound(u32),
+    /// Play a scene; `scene` 0 is "Play all" (the chapter's first scene,
+    /// the rest following).
+    Play {
+        chapter: usize,
+        scene: usize,
+    },
+    /// Back to the title menu.
+    Leave,
+}
+
+/// The cursors the title keeps across a played scene (DAT_140900640).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cursors {
+    pub chapter: (usize, usize),
+    pub scene: (usize, usize),
+    /// The scene list was open.
+    pub in_scenes: bool,
+}
+
+pub struct Theater {
+    chapters: Vec<ChapterView>,
+    texts: Texts,
+    in_scenes: bool,
+    /// (cursor row, top) of each list.
+    chapter: (usize, usize),
+    scene: (usize, usize),
+    picture: Option<(usize, f32)>,
+    pending: Option<(usize, u32)>,
+}
+
+/// FUN_1402f9440's move for one list: `total` rows, `visible` shown.
+fn step(
+    (cur, top): (usize, usize),
+    total: usize,
+    visible: usize,
+    pressed: u64,
+    repeat: u64,
+) -> (usize, usize) {
+    if total == 0 {
+        return (0, 0);
+    }
+    let visible = visible.min(total);
+    let abs = top + cur;
+    let fresh = |bit| pressed & bit != 0;
+    if repeat & DOWN != 0 {
+        if abs + 1 < total {
+            return if cur + 1 < visible {
+                (cur + 1, top)
+            } else {
+                (cur, top + 1)
+            };
+        }
+        if fresh(DOWN) {
+            return (0, 0);
+        }
+    } else if repeat & UP != 0 {
+        if abs > 0 {
+            return if cur > 0 {
+                (cur - 1, top)
+            } else {
+                (cur, top - 1)
+            };
+        }
+        if fresh(UP) {
+            return (visible - 1, total - visible);
+        }
+    } else if repeat & R1 != 0 {
+        // FUN_1402f8650, page down.
+        let page = visible;
+        if abs + 1 < total {
+            let mut nt = top + page;
+            let mut nc = cur;
+            if nt + nc < total {
+                if nt + visible >= total {
+                    nt = total - visible;
+                    if nt + nc >= total {
+                        nc = total - nt - 1;
+                    }
+                }
+            } else {
+                nt = total - visible;
+                nc = total - nt - 1;
+            }
+            return (nc, nt);
+        }
+        if fresh(R1) {
+            return (0, 0);
+        }
+    } else if repeat & L1 != 0 {
+        // Page up.
+        let page = visible as isize;
+        if abs == 0 && !fresh(L1) {
+            return (cur, top);
+        }
+        let nt = top as isize - page;
+        if nt < 0 {
+            if top == 0 && cur == 0 {
+                let nt = total - visible;
+                return (total - nt - 1, nt);
+            }
+            let abs = abs as isize - page;
+            return if abs < 0 { (0, 0) } else { (abs as usize, 0) };
+        }
+        return (cur, nt as usize);
+    }
+    (cur, top)
+}
+
+impl Theater {
+    pub fn new(chapters: Vec<ChapterView>, texts: Texts, resume: Option<Cursors>) -> Self {
+        let c = resume.unwrap_or_default();
+        let mut t = Theater {
+            chapters,
+            texts,
+            in_scenes: c.in_scenes,
+            chapter: c.chapter,
+            scene: c.scene,
+            picture: None,
+            pending: None,
+        };
+        t.request_picture();
+        t
+    }
+
+    pub fn cursors(&self) -> Cursors {
+        Cursors {
+            chapter: self.chapter,
+            scene: self.scene,
+            in_scenes: self.in_scenes,
+        }
+    }
+
+    fn chapter_index(&self) -> usize {
+        self.chapter.0 + self.chapter.1
+    }
+
+    /// FUN_1402bb940: the picture of the chapter at the cursor (49 when
+    /// locked), shown after the old one and five frames.
+    fn request_picture(&mut self) {
+        let k = self.chapter_index();
+        let image = match self.chapters.get(k) {
+            Some(c) if c.available && k < LOCKED_IMAGE => k,
+            _ => LOCKED_IMAGE,
+        };
+        if self.picture.map(|p| p.0) != Some(image) {
+            self.pending = Some((image, PICTURE_DELAY));
+            self.picture = None;
+        }
+    }
+
+    /// One frame (FUN_1402ba0b0); `pressed` this frame's new bits,
+    /// `repeat` the repeating ones.
+    pub fn frame(&mut self, pressed: u64, repeat: u64) -> Vec<Out> {
+        let mut out = Vec::new();
+        if let Some((image, delay)) = self.pending {
+            if delay <= 1 {
+                self.picture = Some((image, 0.));
+                self.pending = None;
+            } else {
+                self.pending = Some((image, delay - 1));
+            }
+        } else if let Some((_, t)) = self.picture.as_mut() {
+            *t += 1.;
+        }
+        let k = self.chapter_index();
+        let (total, visible) = if self.in_scenes {
+            (
+                self.chapters.get(k).map_or(0, |c| c.scenes.len() + 1),
+                SCENE_ROWS,
+            )
+        } else {
+            (self.chapters.len(), CHAPTER_ROWS)
+        };
+        let before = if self.in_scenes {
+            self.scene
+        } else {
+            self.chapter
+        };
+        let after = step(before, total, visible, pressed, repeat);
+        if after != before {
+            out.push(Out::Sound(SOUND_MOVE));
+            if self.in_scenes {
+                self.scene = after;
+            } else {
+                self.chapter = after;
+                self.request_picture();
+            }
+            return out;
+        }
+        if pressed & DECIDE != 0 {
+            let available = self.chapters.get(k).is_some_and(|c| c.available);
+            if !available {
+                out.push(Out::Sound(SOUND_LOCKED));
+            } else if self.in_scenes {
+                out.push(Out::Sound(SOUND_DECIDE));
+                out.push(Out::Play {
+                    chapter: k,
+                    scene: self.scene.0 + self.scene.1,
+                });
+            } else {
+                out.push(Out::Sound(SOUND_DECIDE));
+                self.in_scenes = true;
+                self.scene = (0, 0);
+            }
+        } else if pressed & CANCEL != 0 {
+            out.push(Out::Sound(SOUND_CANCEL));
+            if self.in_scenes {
+                self.in_scenes = false;
+            } else {
+                out.push(Out::Leave);
+            }
+        } else if pressed & START != 0 {
+            out.push(Out::Sound(SOUND_CANCEL));
+            out.push(Out::Leave);
+        }
+        out
+    }
+
+    /// The draws: the chapter picture (sheet of its image), the black
+    /// backdrop, rows and their text, the chapter title and the help line.
+    /// `ui` is seq 1, `pictures` seq 0.
+    pub fn draw(&self, pictures: &Sequence, ui: &Sequence, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let mut out = Vec::new();
+        // The black backdrop (sg23 [-88,-4,600,420], opaque).
+        out.push((
+            Sheet::White,
+            vec![Quad {
+                corners: [[-88., -4.], [600., -4.], [-88., 420.], [600., 420.]],
+                uv: [0, 0, 1, 1],
+                colors: [[0., 0., 0., 1.]; 4],
+                blend: 0,
+            }],
+        ));
+        if let Some((image, t)) = self.picture {
+            let mut player = Player::new(pictures, 1);
+            player.update(pictures, t.min(PICTURE_FADE));
+            let alpha = PICTURE_ALPHA * (t / PICTURE_FADE).min(1.);
+            let m = Modifiers::default();
+            let mut quads = pictures.quads(&player, [0., 0.], &m);
+            if quads.is_empty() {
+                // The picture group as the spec gives it: the 256 x 144
+                // picture stretched over [-87, 599] x [-2, 418].
+                quads.push(Quad {
+                    corners: [[-87., -2.], [599., -2.], [-87., 418.], [599., 418.]],
+                    uv: [0, 0, 256, 144],
+                    colors: [[1., 1., 1., alpha]; 4],
+                    blend: 0,
+                });
+            }
+            out.push((Sheet::Image(image), quads));
+        }
+        let m = Modifiers::default();
+        let k = self.chapter_index();
+        let rows: Vec<(Vec<u8>, bool)> = if self.in_scenes {
+            let c = &self.chapters[k];
+            std::iter::once(self.texts.play_all.clone())
+                .chain(c.scenes.iter().cloned())
+                .map(|name| (name, c.available))
+                .collect()
+        } else {
+            self.chapters
+                .iter()
+                .map(|c| {
+                    if c.available {
+                        (c.name.clone(), true)
+                    } else {
+                        (b"?????".to_vec(), false)
+                    }
+                })
+                .collect()
+        };
+        let ((cur, top), visible, anchor) = if self.in_scenes {
+            (self.scene, SCENE_ROWS, SCENE_ANCHOR)
+        } else {
+            (self.chapter, CHAPTER_ROWS, CHAPTER_ANCHOR)
+        };
+        for (i, (name, playable)) in rows.iter().skip(top).take(visible).enumerate() {
+            let at = [anchor[0], anchor[1] + PITCH * i as f32];
+            let group = if i == cur { ROW_CURSOR } else { ROW };
+            let player = Player::new(ui, group);
+            out.push((Sheet::Ui, ui.quads(&player, at, &m)));
+            // Group 3 playable 0x80ffffff, group 6 not 0x800000ff.
+            let colour = if *playable {
+                [1., 1., 1., 1.]
+            } else {
+                [1., 0., 0., 1.]
+            };
+            out.push((
+                Sheet::Font,
+                field_command_menu::text_quads(
+                    name,
+                    [at[0] + TEXT_OFFSET[0], at[1] + TEXT_OFFSET[1]],
+                    colour,
+                    font,
+                ),
+            ));
+        }
+        if self.in_scenes {
+            let name = &self.chapters[k].name;
+            out.push((
+                Sheet::Font,
+                field_command_menu::text_quads(
+                    name,
+                    [SCENE_ANCHOR[0], SCENE_ANCHOR[1] - 43.],
+                    [
+                        0xf0 as f32 / 255.,
+                        0xf0 as f32 / 255.,
+                        0xf0 as f32 / 255.,
+                        1.,
+                    ],
+                    font,
+                ),
+            ));
+        }
+        out.push((
+            Sheet::Font,
+            field_command_menu::text_quads(
+                &self.texts.help[usize::from(self.in_scenes)],
+                [32., 388.],
+                [1., 1., 1., 1.],
+                font,
+            ),
+        ));
+        out
+    }
+}
+
+/// Which sheet a draw uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Image(usize),
+    Ui,
+    Font,
+    White,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn theater(chapters: usize, scenes: usize) -> Theater {
+        let chapters = (0..chapters)
+            .map(|k| ChapterView {
+                name: vec![b'A' + k as u8],
+                available: k != 1,
+                scenes: vec![b"s".to_vec(); scenes],
+            })
+            .collect();
+        Theater::new(chapters, Texts::default(), None)
+    }
+
+    #[test]
+    fn the_cursor_wraps_only_on_a_fresh_press() {
+        assert_eq!(step((0, 0), 20, 11, UP, UP), (10, 9));
+        assert_eq!(step((0, 0), 20, 11, 0, UP), (0, 0));
+        assert_eq!(step((10, 9), 20, 11, 0, DOWN), (10, 9));
+        assert_eq!(step((10, 9), 20, 11, DOWN, DOWN), (0, 0));
+        assert_eq!(step((10, 0), 20, 11, 0, DOWN), (10, 1));
+    }
+
+    #[test]
+    fn paging_follows_the_list_rules() {
+        // R1 from the top: a page down, kept inside the list.
+        assert_eq!(step((3, 0), 20, 11, R1, R1), (3, 9));
+        assert_eq!(step((3, 9), 20, 11, 0, R1), (10, 9));
+        // L1 at the first row wraps only on a fresh press.
+        assert_eq!(step((0, 0), 20, 11, 0, L1), (0, 0));
+        assert_eq!(step((0, 0), 20, 11, L1, L1), (10, 9));
+        assert_eq!(step((4, 3), 20, 11, L1, L1), (0, 0));
+    }
+
+    #[test]
+    fn locked_chapters_refuse_and_scenes_play() {
+        let mut t = theater(3, 4);
+        t.frame(DOWN, DOWN);
+        assert_eq!(t.frame(DECIDE, DECIDE), vec![Out::Sound(SOUND_LOCKED)]);
+        t.frame(UP, UP);
+        assert_eq!(t.frame(DECIDE, DECIDE), vec![Out::Sound(SOUND_DECIDE)]);
+        t.frame(DOWN, DOWN);
+        assert_eq!(
+            t.frame(DECIDE, DECIDE),
+            vec![
+                Out::Sound(SOUND_DECIDE),
+                Out::Play {
+                    chapter: 0,
+                    scene: 1
+                }
+            ]
+        );
+        assert_eq!(t.frame(CANCEL, CANCEL), vec![Out::Sound(SOUND_CANCEL)]);
+        assert_eq!(
+            t.frame(CANCEL, CANCEL),
+            vec![Out::Sound(SOUND_CANCEL), Out::Leave]
+        );
+    }
+}

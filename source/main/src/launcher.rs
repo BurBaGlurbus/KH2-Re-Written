@@ -1186,6 +1186,9 @@ fn game_flow(dir: &Path, b: &Bound) {
             "Continue" => install::test_args(&dir, "wm", &b),
             "Demo" | "Title" => install::test_args(&dir, "title", &b),
             "Load" => loaded_args(&dir, &b).map(|(args, _)| args),
+            // New Game: the room at the fresh image's place (tt01) with the
+            // story events on (crate::story).
+            "NewGame" => install::test_args(&dir, "load", &b),
             _ => return None,
         };
         match args {

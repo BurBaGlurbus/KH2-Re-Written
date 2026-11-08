@@ -12,6 +12,7 @@ pub mod bdscript;
 pub mod command_table;
 pub mod enemy_actions;
 pub mod event_script;
+pub mod event_viewer;
 pub mod font;
 pub mod font_cell;
 pub mod gummi_stage;

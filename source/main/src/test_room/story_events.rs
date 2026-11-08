@@ -36,7 +36,8 @@ const OTHER_HANDLERS: [i32; 32] = [
 
 /// Never in the sandbox, which has no story (crate::sandbox).
 pub fn enabled() -> bool {
-    !crate::sandbox::on() && std::env::var_os("KH2RW_STORY_EVENTS").is_some()
+    !crate::sandbox::on()
+        && (std::env::var_os("KH2RW_STORY_EVENTS").is_some() || crate::story::on())
 }
 
 /// The event name's bytes (a type-22 entry's name).
@@ -425,6 +426,29 @@ fn start_event(
     then_map: bool,
 ) {
     let mut image = game_save::capture(game, c, Some(a));
+    // The last fight's jump to es program 51 (eh20 evt 74, signal 7): the
+    // ending chain of events and movies, then the ending screen.
+    if (world, programs[0]) == crate::ending::CHAIN_START {
+        image.seal();
+        let args = game.save.args.clone();
+        let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+            && crate::save_files::write_handoff(&image).is_ok()
+            && match (args.first(), args.get(1)) {
+                (Some(root), Some(manifest)) => crate::save_files::start_next(
+                    crate::ending::chain_args(root, manifest, event, &image),
+                ),
+                _ => false,
+            };
+        if started {
+            game.limit = Some(game.tick);
+        }
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"ending_chain","tick":tick,"name":event,
+            "started":started}),
+        );
+        return;
+    }
     // A world-map jump: the save holds the map's entrance beside `world`
     // (FUN_140154e20) and the event program starts the map after it.
     let (world, number, entrance) = if then_map {

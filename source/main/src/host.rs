@@ -234,6 +234,19 @@ pub fn handoff(action: &str) -> bool {
     }
 }
 
+/// `handoff` with arguments added to the part it starts (the Theater's
+/// rows for the title after a scene).
+pub fn handoff_with(action: &str, extra: &[String]) -> bool {
+    match flow(action) {
+        Some(mut next) => {
+            next.args.extend(extra.iter().map(PathBuf::from));
+            request(next);
+            true
+        }
+        None => false,
+    }
+}
+
 /// How the window opens.
 pub struct Boot {
     pub visible: bool,
@@ -556,6 +569,7 @@ fn part_name(program: &str) -> &str {
         "wm" => "World map",
         "gummi" => "Gummi flight",
         "event" => "Event",
+        "ending" => "Ending",
         "launcher" => "Launcher",
         _ => "Test room",
     }
@@ -705,6 +719,7 @@ pub fn prepare(request: Request) -> Prepared {
         "title" => crate::title::prepare(args).map_err(text),
         "wm" => crate::world_map::prepare(args).map_err(text),
         "event" => crate::cutscene::prepare(args).map_err(text),
+        "ending" => crate::ending::prepare(args).map_err(text),
         "gummi" => crate::gummi_flight::prepare(args).map_err(text),
         "launcher" => crate::launcher::prepare(args).map_err(text),
         "room" | "talk" | "play" | "tt" | "eh" => {

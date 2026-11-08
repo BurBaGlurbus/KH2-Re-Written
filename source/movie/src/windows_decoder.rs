@@ -298,7 +298,11 @@ pub(crate) fn run(
             )
         };
         if let Err(e) = read {
-            error = Some(e.to_string());
+            // After the last picture the reader can fail instead of
+            // reporting the sound's end; that is the end, not an error.
+            if !ended[0] {
+                error = Some(e.to_string());
+            }
             break;
         }
         // Stream 0 is the video, 1 the sound, in the order the reader sees

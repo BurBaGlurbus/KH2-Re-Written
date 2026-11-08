@@ -47,6 +47,7 @@ pub mod skin;
 pub mod smoothing;
 pub mod sound;
 pub mod sprite_player;
+pub mod theater;
 pub mod title;
 pub mod title_banner;
 pub mod treasure_info;

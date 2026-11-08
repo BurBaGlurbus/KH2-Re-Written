@@ -70,6 +70,8 @@ pub struct Loaded {
     /// The pause menu (audio-spec section 5).
     pub pause: PauseSource,
     pub font: SystemFont,
+    /// The balloon window art, for an event with 0x2D records.
+    pub window: Option<hud::Sheet>,
     /// ReadEffect PAX files and motion triggers for the effect player.
     pub paxes: EffectFiles,
     /// The resident common effect textures (`effect/texcommon.dpd`).
@@ -84,6 +86,9 @@ const LANGUAGE: &str = "us";
 /// `evtp` flags have bit 0; the list is `menu/<lang>/pause.2ld` with the
 /// system font.
 pub const PAUSE_DEFINITION: u16 = 4;
+/// In the Theater (FUN_1403ac5a0): definition 0x24, "Continue" / "Return
+/// to Menu".
+pub const THEATER_PAUSE_DEFINITION: u16 = 0x24;
 
 pub struct PauseSource {
     pub layout: Menu2ld,
@@ -107,7 +112,7 @@ pub fn motion_path(script: &str, actor: &str, prefix: &str) -> Option<String> {
     Some(format!("anm/{prefix}/{dir}/{actor}/{file}.anb"))
 }
 
-pub fn load(source: &ProbeSource, id: &EventId) -> Result<Loaded> {
+pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded> {
     source.verify_session()?;
     let mut library = Library::open(source)?;
     let ard = library.read(&format!("ard/{LANGUAGE}/{}{:02}.ard", id.world, id.area))?;
@@ -158,6 +163,8 @@ pub fn load(source: &ProbeSource, id: &EventId) -> Result<Loaded> {
             Command::Voices(v) => voice_names.extend(v.iter().map(|v| v.name.clone())),
             Command::ReadBgm { bgm, .. } | Command::SetBgm { bgm, .. } => music_ids.push(*bgm),
             Command::Subtitle { message, .. } => message_ids.push(*message),
+            // SeqDialog's balloons (0x2D) read the same world messages.
+            Command::Dialog { message, .. } => message_ids.push(*message as u16),
             _ => {}
         }
     }
@@ -264,7 +271,26 @@ pub fn load(source: &ProbeSource, id: &EventId) -> Result<Loaded> {
     for bank in bank_numbers {
         banks.push(library.read(&format!("se/se{bank:03}.win32.scd"))?);
     }
-    let pause = load_pause(source, &mut library)?;
+    let definition = if theater {
+        THEATER_PAUSE_DEFINITION
+    } else {
+        PAUSE_DEFINITION
+    };
+    let pause = load_pause(source, &mut library, definition)?;
+    // The balloon's window art (YS::WINDOW_BALLOON, FUN_1403bb270): the
+    // window SEQD of fontinfo.bar over the world message file's image.
+    let window = if commands.iter().any(|c| matches!(c, Command::Dialog { .. })) {
+        let info = locator(&library, &format!("msg/{LANGUAGE}/fontinfo.bar"))?;
+        match hud::load_window_sheet(source, info, (mi, mo, mh)) {
+            Ok(sheet) => Some(sheet),
+            Err(e) => {
+                eprintln!("balloon window art unavailable: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let font = hud::load_font(
         source,
         locator(&library, &format!("msg/{LANGUAGE}/fontimage.bar"))?,
@@ -315,6 +341,7 @@ pub fn load(source: &ProbeSource, id: &EventId) -> Result<Loaded> {
         banks,
         pause,
         font,
+        window,
         paxes,
         texcommon,
         summary,
@@ -322,7 +349,7 @@ pub fn load(source: &ProbeSource, id: &EventId) -> Result<Loaded> {
 }
 
 /// `pause.2ld`, pause definition 4 with its messages and the system font.
-fn load_pause(source: &ProbeSource, library: &mut Library) -> Result<PauseSource> {
+fn load_pause(source: &ProbeSource, library: &mut Library, wanted: u16) -> Result<PauseSource> {
     let (pi, po, ph) = locator(library, &format!("menu/{LANGUAGE}/pause.2ld"))?;
     let layout = menu_screen::load(source, pi, po, ph)?;
     let missions = library.read("14mission.bar")?;
@@ -336,7 +363,7 @@ fn load_pause(source: &ProbeSource, library: &mut Library) -> Result<PauseSource
             .get(slct.offset as usize..slct.offset as usize + slct.size as usize)
             .ok_or("pause definition table exceeds its file")?,
     )?;
-    let definition = pause_definition::find(&definitions, PAUSE_DEFINITION)
+    let definition = pause_definition::find(&definitions, wanted)
         .ok_or("event pause definition absent")?
         .clone();
     let (si, so, sh) = locator(library, &format!("msg/{LANGUAGE}/sys.bar"))?;

@@ -8,6 +8,7 @@ pub mod chests;
 pub mod crowds;
 pub mod cutscene;
 pub mod early_renderer;
+pub mod ending;
 pub mod gummi_flight;
 pub mod host;
 pub mod image_inspector;
@@ -16,6 +17,7 @@ pub mod launcher;
 pub mod load_timer;
 pub mod loading_screen;
 pub mod model_inspector;
+pub mod movie_player;
 pub mod npcs;
 pub mod pc_controls;
 #[cfg(feature = "perf-diag")]
@@ -29,6 +31,8 @@ pub mod skate;
 #[cfg(feature = "skate3")]
 pub mod skate_hud;
 pub mod skate_rig;
+pub mod story;
 pub mod test_room;
+pub mod theater;
 pub mod title;
 pub mod world_map;
