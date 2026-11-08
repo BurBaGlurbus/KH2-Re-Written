@@ -201,7 +201,7 @@ impl Screen {
             .into_iter()
             .find_map(|n| locate(&library, n).ok())
             .ok_or("eventviewer.2ld is not installed")?;
-        let menu = visual::menu_screen::load(source, layout.0, layout.1, layout.2)?;
+        let menu = visual::menu_screen::load_with_originals(source, layout.0, layout.1, layout.2)?;
         // Unlocked by a cleared file; KH2RW_THEATER=1 opens it for tests
         // [rewrite test aid].
         let unlocked = flag_in(&flags, CLEAR_FLAG)

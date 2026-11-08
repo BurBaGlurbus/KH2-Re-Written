@@ -268,10 +268,40 @@ pub fn load_entry_layout(
     build(inner, &hd, 0)
 }
 
+/// `load`, where an image without an HD replacement is drawn from its
+/// original 8-bit IMGD (the Theater's chapter pictures, the ending's).
+pub fn load_with_originals(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+) -> Result<Menu2ld, Box<dyn std::error::Error>> {
+    let mut checked = source.open_index(index)?;
+    let e = checked
+        .inventory
+        .entries
+        .get(ordinal)
+        .filter(|e| e.name_hash == name_hash)
+        .ok_or("2LD archive entry mismatch")?;
+    let archive = original_payload::read_original(&mut checked.reader, e)?.bytes;
+    let hd = replacement_payload::read_all_replacements(&mut checked.reader, e)?;
+    checked.verify_unchanged()?;
+    build_with(&archive, &hd, 0, true)
+}
+
 fn build(
     archive: &[u8],
     hd: &[replacement_payload::ReplacementSample],
     nth: usize,
+) -> Result<Menu2ld, Box<dyn std::error::Error>> {
+    build_with(archive, hd, nth, false)
+}
+
+fn build_with(
+    archive: &[u8],
+    hd: &[replacement_payload::ReplacementSample],
+    nth: usize,
+    originals: bool,
 ) -> Result<Menu2ld, Box<dyn std::error::Error>> {
     let table = bar::read_bar(archive)?;
     let slice = |kind: u16| -> Result<&[u8], Box<dyn std::error::Error>> {
@@ -286,8 +316,10 @@ fn build(
             .ok_or_else(|| "2LD entry exceeds archive".into())
     };
     let layout = menu_layout::read_layd(slice(LAYD)?)?;
-    let image_sizes = menu_layout::read_imgz(slice(IMGZ)?)?
-        .into_iter()
+    let imgds = menu_layout::read_imgz(slice(IMGZ)?)?;
+    let image_sizes = imgds
+        .iter()
+        .copied()
         .map(|imgd| {
             image_structure::read_imgd_header(imgd).map(|h| [h.width as u32, h.height as u32])
         })
@@ -308,7 +340,26 @@ fn build(
             texel_scale: 1.,
         });
     }
+    if originals {
+        if replacements.len() < image_sizes.len() {
+            replacements.resize_with(image_sizes.len(), || None);
+        }
+        for (k, imgd) in imgds.iter().enumerate() {
+            if replacements[k].is_none()
+                && let Ok(d) = image_structure::decode_imgd_indexed8_linear(imgd)
+            {
+                replacements[k] = Some(Texture {
+                    size: [d.header.width as u32, d.header.height as u32],
+                    rgba: d.pixels_rgba,
+                    texel_scale: 1.,
+                });
+            }
+        }
+    }
     for (k, size) in image_sizes.iter().enumerate() {
+        if originals && replacements.get(k).is_none_or(Option::is_none) {
+            continue;
+        }
         let t = replacements
             .get_mut(k)
             .and_then(Option::as_mut)

@@ -375,7 +375,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .into_iter()
         .find_map(|n| locate(&library, n).ok())
         .ok_or("ending.2ld is not installed")?;
-    let menu = menu_screen::load(&source, layout.0, layout.1, layout.2)?;
+    let menu = menu_screen::load_with_originals(&source, layout.0, layout.1, layout.2)?;
     let diff = image.u8_at(DIFFICULTY);
     let (start, hold) = picture_scenes(diff, false);
     let mut task = data::menu_layout::LayoutTask::new(&menu.layout, start);
