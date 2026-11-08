@@ -9,7 +9,7 @@
 //! the scene: `effect view (x right, y down, z forward)` â†” camera local
 //! (x right, y up, âˆ’z forward), `game (x, y, z)` â†” scene `(x, âˆ’y, z)`.
 use super::ActorRuntime;
-use super::load::{EffectFiles, FrameTrigger};
+use super::load::{EffectFiles, EventCrowd, FrameTrigger};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::{
@@ -174,6 +174,9 @@ pub struct Fx {
     missing: Vec<(usize, u16)>,
     meshes: EffectMeshes<BatchKey>,
     reported: Vec<u32>,
+    /// The crowds the event's SeqMob records make (YS::CROWD_EVENT,
+    /// YS::CROWD_N_MU060), each shown from its record's frame on.
+    crowds: Vec<EventCrowd>,
     pub log: Vec<serde_json::Value>,
 }
 
@@ -237,6 +240,7 @@ impl Fx {
             materials: HashMap::new(),
             meshes: EffectMeshes::default(),
             reported: Vec::new(),
+            crowds: files.crowds,
             log: Vec::new(),
         }
     }
@@ -505,6 +509,44 @@ impl Fx {
             }
         }
         self.spawned_effects = alive;
+        // The event crowds' pools (FUN_140412b90): each record follows its
+        // object (FUN_14041f100) and is a point of the object's own program
+        // 203 groups (FUN_140412450 → FUN_1404d7ed0), as the field's crowds.
+        for c in &mut self.crowds {
+            if (c.frame as f32) > frame {
+                continue;
+            }
+            let mut list = Vec::new();
+            for m in &mut c.members {
+                enemy::crowd::event_follow(m, c.at, c.yaw);
+                if m.alpha == 0 {
+                    continue;
+                }
+                let Some((at, next)) =
+                    c.sprites
+                        .point_frame(m.kind.group, m.frame, self.rng.unit())
+                else {
+                    continue;
+                };
+                m.frame = next;
+                let p = m.position;
+                let v = ::effect::math::apply(&view, [p[0], p[1], p[2], 1.]);
+                list.extend(
+                    c.sprites
+                        .quads(&c.dpd, m.kind.group, at, [v[0], v[1], v[2]], m.alpha),
+                );
+            }
+            if !c.shown {
+                c.shown = true;
+                self.log
+                    .push(serde_json::json!({"event":"event_crowd","actor":c.actor,
+                    "frame":frame,"members":c.members.len(),"quads":list.len(),
+                    "at":c.at,"first":c.members.first().map(|m| m.position)}));
+            }
+            if !list.is_empty() {
+                quads.push((c.dpd.clone(), [0xff; 16], 0, list));
+            }
+        }
         visual::refraction::publish(
             visual::refraction::Host::Effects,
             to_scene,
@@ -638,6 +680,7 @@ impl Fx {
             .values()
             .map(|r| &r.dpd)
             .chain(self.paxes.values().flat_map(|p| p.dpds.iter()))
+            .chain(self.crowds.iter().map(|c| &c.dpd))
             .chain(self.common.as_ref())
             .find(|d| Arc::as_ptr(d) as usize == key.dpd)
             .cloned();

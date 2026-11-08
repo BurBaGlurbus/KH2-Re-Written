@@ -21,7 +21,9 @@ pub struct Curve {
     pub joint_id: i16,
     pub channel: u8,
     pub key_count: u8,
-    pub key_start: i16,
+    /// The curve's first key: an unsigned index (an event motion's key
+    /// table can pass 32767 keys).
+    pub key_start: u16,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Table {
@@ -116,7 +118,7 @@ fn curves(bytes: &[u8], offset: u32, records: u32) -> io::Result<Vec<Curve>> {
             joint_id: half(b, 0),
             channel: b[2],
             key_count: b[3],
-            key_start: half(b, 4),
+            key_start: half(b, 4) as u16,
         })
         .collect())
 }
@@ -254,8 +256,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
     let external_effectors = table(body, h[36], external_count, 2)?;
     let extra = span(body, header[2], count(header[3])?)?;
     for curve in forward_curves.iter().chain(&inverse_curves) {
-        let start =
-            usize::try_from(curve.key_start).map_err(|_| invalid("negative motion key start"))?;
+        let start = usize::from(curve.key_start);
         if start + curve.key_count as usize > keys.len() {
             return Err(invalid("curve key range outside table"));
         }
@@ -383,8 +384,7 @@ impl InterpolatedMotion {
             }
         }
         for curve in &self.forward_curves {
-            let start = usize::try_from(curve.key_start)
-                .map_err(|_| invalid("negative sample key start"))?;
+            let start = usize::from(curve.key_start);
             let end = start
                 .checked_add(curve.key_count as usize)
                 .filter(|&end| end <= self.keys.len())

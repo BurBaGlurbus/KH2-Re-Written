@@ -276,7 +276,7 @@ pub fn bone_lengths(bones: &[BoneRecord]) -> Vec<f32> {
 /// by 3.14 or more; the PS2 reference does not (P_EX100_HTLF 732 at 104,
 /// P_EX330 231 at 168), so that rule is left out here.
 pub fn sample_curve(m: &InterpolatedMotion, curve: &Curve, frame: f32) -> io::Result<Option<f32>> {
-    let start = usize::try_from(curve.key_start).map_err(|_| invalid("negative key start"))?;
+    let start = usize::from(curve.key_start);
     let end = start + curve.key_count as usize;
     if curve.key_count == 0 {
         return Ok(None);

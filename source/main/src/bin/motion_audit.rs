@@ -145,7 +145,7 @@ fn audit_motion(bones: &[model_skeleton::BoneRecord], m: &motion::InterpolatedMo
     });
     let mut key_types = [0usize; 4];
     for c in m.forward_curves.iter().chain(&m.inverse_curves) {
-        let start = usize::try_from(c.key_start).unwrap_or(0);
+        let start = usize::from(c.key_start);
         for k in start..(start + c.key_count as usize).min(m.keys.len()) {
             key_types[(m.keys[k][0] & 3) as usize] += 1;
         }

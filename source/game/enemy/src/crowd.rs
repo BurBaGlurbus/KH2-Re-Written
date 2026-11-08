@@ -162,14 +162,28 @@ pub fn place_m_ex660(rng: &mut Lcg, at: [f32; 3], floor: &impl Floor) -> Vec<Mem
 /// `at` for `count` members: `cols = sqrt(count / (z / x))` columns and
 /// `cols * (z / x)` rows, each point moved at random within its cell.
 pub fn grid(rng: &mut Lcg, at: [f32; 3], size: [f32; 3], count: u32) -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    grid_each(rng, at, size, count, |_, p| out.push(p));
+    out
+}
+
+/// [`grid`] as the executable walks it: FUN_140412bf0 yields one cell at a
+/// time (three draws of the generator for its place) and the caller's loop
+/// body (`each`, which may draw again) runs before the next cell is made.
+pub fn grid_each(
+    rng: &mut Lcg,
+    at: [f32; 3],
+    size: [f32; 3],
+    count: u32,
+    mut each: impl FnMut(&mut Lcg, [f32; 3]),
+) {
     let ratio = size[2] / size[0];
     let cols = (count as f32 / ratio).abs().sqrt() as i32;
     let rows = (cols as f32 * ratio) as i32;
     if cols <= 0 || rows <= 0 {
-        return Vec::new();
+        return;
     }
     let cell = [size[0] / cols as f32, size[2] / rows as f32];
-    let mut out = Vec::with_capacity((cols * rows) as usize);
     for j in 0..rows {
         for i in 0..cols {
             let mut p = [
@@ -180,10 +194,9 @@ pub fn grid(rng: &mut Lcg, at: [f32; 3], size: [f32; 3], count: u32) -> Vec<[f32
             p[0] += unit(rng.step()) * cell[0];
             p[1] -= unit(rng.step()) * size[1];
             p[2] += unit(rng.step()) * cell[1];
-            out.push(p);
+            each(rng, p);
         }
     }
-    out
 }
 
 /// FUN_140427570: an M_EX760 spawn's members: 30 cells of a 1000 x 1000
@@ -208,12 +221,16 @@ pub fn place_m_ex760(rng: &mut Lcg, at: [f32; 3], group: u8, floor: &impl Floor)
         }
     }
     let mut out = Vec::new();
-    for (k, p) in grid(rng, at, SIZE, COUNT).into_iter().enumerate() {
+    let mut k = 0usize;
+    // The rare cell's lift is drawn in the loop body, between the cells.
+    grid_each(rng, at, SIZE, COUNT, |rng, p| {
+        let cell = k;
+        k += 1;
         let mut p = drop_to_floor(floor, p);
         if (at[1] - p[1]).abs() > SAME_FLOOR {
-            continue;
+            return;
         }
-        let kind = if rare >> (k % 32) & 1 != 0 {
+        let kind = if rare >> (cell % 32) & 1 != 0 {
             p[1] -= unit(rng.step()) * RARE_RANGE + RARE_LEAST + M_EX760_RARE.height;
             M_EX760_RARE
         } else {
@@ -223,8 +240,103 @@ pub fn place_m_ex760(rng: &mut Lcg, at: [f32; 3], group: u8, floor: &impl Floor)
         let mut m = Member::new(p, kind);
         m.group = group;
         out.push(m);
-    }
+    });
     out
+}
+
+/// FUN_1404129d0's sub types of YS::CROWD_EVENT (FUN_14041f140) and its
+/// YS::CROWD_N_MU060 (FUN_1403e5be0, the Land of Dragons townspeople).
+pub const SUB_EVENT: [u8; 3] = [10, 11, 14];
+pub const SUB_N_MU060: u8 = 15;
+/// Their pools' record counts (FUN_14041f660's last argument).
+pub const POOL_EVENT: usize = 1000;
+pub const POOL_N_MU060: usize = 6000;
+/// CROWD_EVENT's kind table (obj+0xc00 = DAT_142aea948): never written, so
+/// sprite group 0 and no height.
+pub const EVENT_KIND: Kind = Kind {
+    group: 0,
+    enemy: 0,
+    height: 0.,
+};
+/// CROWD_N_MU060's two kinds (DAT_14074d4d0 and DAT_14074d4e0): sprite
+/// group 0 standing 108.8 over the floor, group 3 standing 112.
+pub const N_MU060_KINDS: [Kind; 2] = [
+    Kind {
+        group: 0,
+        enemy: 0,
+        height: 108.8,
+    },
+    Kind {
+        group: 3,
+        enemy: 0,
+        height: 112.,
+    },
+];
+
+/// Whether sub type `sub` is an event crowd (placed by an event's SeqMob).
+pub fn is_event_crowd(sub: u8) -> bool {
+    SUB_EVENT.contains(&sub) || sub == SUB_N_MU060
+}
+
+/// The pool an event crowd's members share (one per objentry).
+pub fn event_pool(sub: u8) -> usize {
+    if sub == SUB_N_MU060 {
+        POOL_N_MU060
+    } else {
+        POOL_EVENT
+    }
+}
+
+/// The crowd's vt+0xf0, which an event's SeqMob (0x4F, FUN_1402d23b0) calls
+/// once on the object it made at `at`: CROWD_EVENT's FUN_14041eed0 and
+/// CROWD_N_MU060's FUN_1403e5990. The members fill a `size` rectangle round
+/// the object (FUN_140412820, `count` cells); a townsperson takes one of
+/// its two kinds by the generator's sign (negative: the second), drops to
+/// the floor (FUN_1403f3dd0 with 1000 and 200, mask 4) and stands its kind's
+/// height over it. Each record keeps its offset from the object (+0x38,
+/// FUN_14013fd20) and follows the object's matrix every frame
+/// ([`event_follow`], FUN_14041f100). Engine frame.
+pub fn place_event(
+    rng: &mut Lcg,
+    sub: u8,
+    at: [f32; 3],
+    size: [f32; 3],
+    count: u32,
+    floor: &impl Floor,
+) -> Vec<Member> {
+    let mut out = Vec::new();
+    grid_each(rng, at, size, count, |rng, p| {
+        let (p, kind) = if sub == SUB_N_MU060 {
+            let kind = N_MU060_KINDS[usize::from((rng.step() as i32) < 0)];
+            let mut p = drop_to_floor(floor, p);
+            p[1] -= kind.height;
+            (p, kind)
+        } else {
+            (p, EVENT_KIND)
+        };
+        let mut m = Member::new(p, kind);
+        m.velocity = sub_v(p, at);
+        m.state = State::Follow;
+        out.push(m);
+    });
+    out
+}
+
+fn sub_v(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// FUN_14041f100: an event crowd's member stands at its offset (+0x38) in
+/// the object's matrix (obj+0x40): the object's place and its yaw (engine,
+/// radians; [I] the turn the event player gives its actors).
+pub fn event_follow(m: &mut Member, at: [f32; 3], yaw: f32) {
+    let (s, c) = yaw.sin_cos();
+    let o = m.velocity;
+    m.position = [
+        at[0] + o[0] * c - o[2] * s,
+        at[1] + o[1],
+        at[2] + o[0] * s + o[2] * c,
+    ];
 }
 
 /// FUN_140425ed0's eight sway offsets (DAT_140754eb0, 16 bytes each):
@@ -315,6 +427,9 @@ pub enum State {
     Respawn,
     /// FUN_140425590: an M_EX660 member falling at Sora as it fades.
     Dive,
+    /// FUN_14041f100: an event crowd's member, standing at its offset in
+    /// its object's matrix.
+    Follow,
     /// No callback: the record is freed.
     Gone,
 }
@@ -394,6 +509,10 @@ impl View {
     }
 }
 
+/// The attack parameter id whose attacks sweep members (FUN_140427d30's
+/// `+0x18 == 0x44`): ATKP 68, the blow M_EX770 makes.
+pub const SWEEP_ATTACK: i32 = 0x44;
+
 /// What a crowd asks of the game round it.
 pub trait Host: Floor {
     /// FUN_14041eb30: the box round a member (256 out, 512 up) is in view.
@@ -412,8 +531,9 @@ pub trait Host: Floor {
     fn sora_can_act(&self) -> bool;
     /// FUN_1403aabe0: a signal for the area's scripts.
     fn signal(&mut self, signal: i32);
-    /// FUN_140427d30's scan for an object of kind 0x44 [U: which objects
-    /// those are was not traced]; its presence lets members be swept.
+    /// FUN_140427d30's scan of the attack list (FUN_1403cfe70) for a live
+    /// attack whose parameter id (+0x18) is [`SWEEP_ATTACK`]; while one is
+    /// out, members in front of Sora can be swept.
     fn sweeping(&self) -> bool {
         false
     }
@@ -799,7 +919,7 @@ pub fn m_ex760_step(
                 }
             }
         }
-        State::Dive | State::Gone => {}
+        State::Dive | State::Follow | State::Gone => {}
     }
 }
 
@@ -965,6 +1085,56 @@ mod tests {
         assert_eq!(g.len(), 25);
         assert!(g.iter().all(|p| (-500.0..=500.0).contains(&p[0])));
         assert!(g[0][0] < -300. && g[24][0] > 300.);
+    }
+
+    #[test]
+    fn an_event_crowd_fills_its_box_and_follows_its_object() {
+        let mut rng = Lcg(3);
+        let at = [100., -100., 2000.];
+        let ms = place_event(
+            &mut rng,
+            SUB_EVENT[2],
+            at,
+            [1600., 0., 1000.],
+            100,
+            &Flat(0.),
+        );
+        // cols = sqrt(100 / (1000 / 1600)) = 12, rows = 12 * 0.625 = 7.
+        assert_eq!(ms.len(), 84);
+        assert!(
+            ms.iter()
+                .all(|m| m.kind == EVENT_KIND && m.state == State::Follow)
+        );
+        assert!(ms.iter().all(|m| m.position[1] == at[1]));
+        let mut m = ms[0];
+        event_follow(&mut m, at, 0.);
+        assert_eq!(m.position, m.base);
+        // A half turn puts the offset on the other side of the object.
+        event_follow(&mut m, at, std::f32::consts::PI);
+        let o = m.velocity;
+        assert!((m.position[0] - (at[0] - o[0])).abs() < 0.01);
+        assert!((m.position[2] - (at[2] - o[2])).abs() < 0.01);
+    }
+
+    #[test]
+    fn townspeople_stand_their_kinds_height_over_the_floor() {
+        let mut rng = Lcg(11);
+        let ms = place_event(
+            &mut rng,
+            SUB_N_MU060,
+            [0., -500., 0.],
+            [2000., 0., 2000.],
+            60,
+            &Flat(0.),
+        );
+        assert!(!ms.is_empty());
+        for m in &ms {
+            assert!(N_MU060_KINDS.contains(&m.kind));
+            assert_eq!(m.position[1], -m.kind.height);
+        }
+        assert!(ms.iter().any(|m| m.kind.group == 3) && ms.iter().any(|m| m.kind.group == 0));
+        assert_eq!(event_pool(SUB_N_MU060), 6000);
+        assert!(is_event_crowd(14) && !is_event_crowd(SUB_M_EX760));
     }
 
     #[test]

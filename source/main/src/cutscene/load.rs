@@ -51,6 +51,27 @@ pub struct EffectFiles {
     pub paxes: Vec<(i16, object_effect::Pax)>,
     /// Frame triggers by (actor id, script animation path).
     pub triggers: HashMap<(i16, String), Vec<FrameTrigger>>,
+    /// The crowds the event's SeqMob records make.
+    pub crowds: Vec<EventCrowd>,
+}
+
+/// A crowd an event places (SeqMob 0x4F, FUN_1402d23b0): the actor's
+/// object (objentry type 0x16, sub type 10/11/14 YS::CROWD_EVENT or 15
+/// YS::CROWD_N_MU060) is made at the record's place and yaw when its frame
+/// comes, and its members are placed then (vt+0xf0). Here the members are
+/// placed while the event loads, so the frame they appear costs nothing.
+pub struct EventCrowd {
+    pub actor: i16,
+    pub frame: i16,
+    /// The object's place (the script's y-down space) and its yaw
+    /// (radians, the record's degrees through DAT_1405b15b4).
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub dpd: std::sync::Arc<object_effect::Dpd>,
+    pub sprites: std::sync::Arc<::effect::prize::Prize>,
+    pub members: Vec<enemy::crowd::Member>,
+    /// Its first frame was reported.
+    pub shown: bool,
 }
 
 pub struct Loaded {
@@ -103,6 +124,104 @@ fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 1
         .find(name)
         .ok_or_else(|| format!("{name} is not in the installed packages"))?;
     Ok((found.index, found.ordinal, found.name_hash))
+}
+
+/// The crowds of the event's SeqMob records. FUN_1402d23b0 makes the actor's
+/// object only while it has none (FUN_1404ad270 of its handle), so an
+/// actor's later records place nothing [I: unless the object went away in
+/// between, which the event player does not model]. Each objentry's
+/// members share one pool (FUN_14041f660: 1000 records, 6000 for the
+/// townspeople). The townspeople stand on the map's floor (mask 4).
+fn event_crowds(
+    library: &mut Library,
+    commands: &[Command],
+    actors: &HashMap<i16, objentry::ObjectEntry>,
+    map: &[u8],
+) -> Vec<EventCrowd> {
+    if actors.is_empty() {
+        return Vec::new();
+    }
+    let floor = crate::area::map_collision(map, u64::MAX).ok();
+    let mut sources: HashMap<
+        u32,
+        Option<(
+            std::sync::Arc<object_effect::Dpd>,
+            std::sync::Arc<::effect::prize::Prize>,
+        )>,
+    > = HashMap::new();
+    let mut used: HashMap<u32, usize> = HashMap::new();
+    let mut rng = enemy::world::Lcg::default();
+    let mut out: Vec<EventCrowd> = Vec::new();
+    for c in commands {
+        let Command::Mob {
+            frame,
+            actor,
+            position,
+            param,
+            area,
+            yaw,
+        } = c
+        else {
+            continue;
+        };
+        let Some(entry) = actors.get(actor) else {
+            continue;
+        };
+        if out.iter().any(|e| e.actor == *actor) {
+            continue;
+        }
+        let source = sources.entry(entry.object_id).or_insert_with(|| {
+            let dpd = crate::crowds::crowd_dpd(library, entry)?;
+            let sprites = ::effect::prize::Prize::new(&dpd)?;
+            Some((dpd, std::sync::Arc::new(sprites)))
+        });
+        let Some((dpd, sprites)) = source.clone() else {
+            eprintln!("crowd {:#x}: no sprites in its archive", entry.object_id);
+            continue;
+        };
+        let mut members = match &floor {
+            Some(world) => enemy::crowd::place_event(
+                &mut rng,
+                entry.sub_type,
+                *position,
+                *area,
+                (*param).max(0) as u32,
+                &crate::crowds::MapFloor(world),
+            ),
+            None => enemy::crowd::place_event(
+                &mut rng,
+                entry.sub_type,
+                *position,
+                *area,
+                (*param).max(0) as u32,
+                &NoFloor,
+            ),
+        };
+        let pool = used.entry(entry.object_id).or_default();
+        let room = enemy::crowd::event_pool(entry.sub_type).saturating_sub(*pool);
+        members.truncate(room);
+        *pool += members.len();
+        out.push(EventCrowd {
+            actor: *actor,
+            frame: *frame,
+            at: *position,
+            yaw: yaw.to_radians(),
+            dpd,
+            sprites,
+            members,
+            shown: false,
+        });
+    }
+    out
+}
+
+/// No map collision: members stay where the grid put them.
+struct NoFloor;
+
+impl enemy::crowd::Floor for NoFloor {
+    fn floor(&self, _: [f32; 3], _: [f32; 3], _: u32) -> Option<[f32; 3]> {
+        None
+    }
 }
 
 /// `anm_<dir>/<file>` for actor `actor` gives `anm/<lang>/<dir>/<actor>/<file>.anb`.
@@ -182,6 +301,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     let mut ids: Vec<_> = actor_names.keys().copied().collect();
     ids.sort_unstable();
     let mut actors = Vec::new();
+    let mut crowd_actors: HashMap<i16, objentry::ObjectEntry> = HashMap::new();
     for id in ids {
         let (object, name) = actor_names[&id].clone();
         let entry = objects
@@ -189,6 +309,19 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             .find(|o| o.object_id == object as u32)
             .ok_or_else(|| format!("object entry {object:#x} absent"))?;
         let model_name = String::from_utf8_lossy(&entry.model_name).into_owned();
+        // A crowd's archive holds its members' effect and no model.
+        if entry.object_type == enemy::crowd::OBJECT_TYPE
+            && enemy::crowd::is_event_crowd(entry.sub_type)
+        {
+            crowd_actors.insert(id, entry.clone());
+            actors.push(Actor {
+                id,
+                name,
+                model_name,
+                model: InspectionModel::empty(),
+            });
+            continue;
+        }
         let (index, ordinal, name_hash) = locator(&library, &format!("obj/{model_name}.mdlx"))?;
         let mut models = model_inspection::read_models(
             source,
@@ -322,9 +455,11 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         let pax = object_effect::read_pax_file(&mut library, &format!("event/effect/{name}.pax"))?;
         pax_files.push((id, pax));
     }
+    let crowds = event_crowds(&mut library, &commands, &crowd_actors, &map);
     let paxes = EffectFiles {
         paxes: pax_files,
         triggers,
+        crowds,
     };
     let texcommon = match object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd") {
         Ok(dpd) => Some(dpd),
