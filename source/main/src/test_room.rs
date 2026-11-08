@@ -74,6 +74,7 @@ pub mod command_layout;
 pub mod crowd;
 pub mod debug_menu;
 pub mod field_tutorial;
+pub mod light_cycle_race;
 pub mod mickey;
 pub mod nav_map;
 pub mod piece;
@@ -1771,6 +1772,10 @@ pub struct Game {
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
+    /// The Light Cycle's turn prompt task and this frame's HUD plays
+    /// (light_cycle_race.rs).
+    pub cycle_prompt: player::light_cycle::Prompt,
+    pub cycle_prompt_plays: Vec<player::light_cycle::PromptPlay>,
     /// The area's zone task (FUN_1403a4f90): Sora's zone tag (+0xcf4,
     /// `touch_zone`; `None` without an area) and each battle actor's, by
     /// actor id. Scripts read them the frame after.
@@ -1879,6 +1884,8 @@ pub struct Hud {
     /// The running mission's gauges (boss::GaugeWidget), made once as it
     /// starts.
     pub mission_gauges: Option<Vec<MissionGaugeHud>>,
+    /// The Light Cycle's `tr_cy.2ld` turn arrows (light_cycle_race.rs).
+    pub cycle_prompt: Option<(Arc<Sheet>, visual::cycle_prompt::CyclePrompt)>,
     /// The limit whose `comd` sheet the command menu wears while its
     /// special deck is up (FUN_14015de90).
     pub menu_skin: Option<(Arc<party_limit::LimitSource>, usize)>,
@@ -7285,6 +7292,7 @@ pub fn setup(
             radar_loading: None,
             limit_hud: None,
             mission_gauges: None,
+            cycle_prompt: None,
             menu_skin: None,
             object_skin: None,
             gauge: Gauge::new(
@@ -9726,6 +9734,8 @@ pub fn simulate(
                     skateboard_room::rail_zone(id);
                 } else if let ::area::Request::Group { object } = request {
                     a.groups.push(object);
+                } else if let ::area::Request::CyclePrompt { mask, show } = request {
+                    game.cycle_prompt.ask(mask, show);
                 } else if let ::area::Request::BgGroups { on, off } = request {
                     for (bit, state) in [(on, true), (off, false)] {
                         if let Some(bit) = bit {
@@ -9751,6 +9761,8 @@ pub fn simulate(
                 }
             }
         }
+        // The Light Cycle's prompt task (FUN_14040c640) after the zones asked.
+        light_cycle_race::prompt_tick(&mut game);
         // A door's fade to black is done: the next world opens (game_save.rs).
         if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
             && a.pending.is_some()
@@ -11793,6 +11805,7 @@ pub fn hud_tick(
         }
     }
     mission_gauges(&game, &mut hud);
+    light_cycle_race::hud_update(&mut game, &mut hud);
     hud.updated = true;
 }
 
@@ -11913,6 +11926,7 @@ pub fn hud_present(
         object_skin,
         treasure,
         mission_gauges,
+        cycle_prompt,
         exp_popups,
         next_exp,
         munny_window,
@@ -12036,6 +12050,16 @@ pub fn hud_present(
                 texel_scale: g.sheet.texel_scale as f32,
             });
             draws.extend(g.gauge.draw(&g.sheet.sequence, at));
+        }
+        // The Light Cycle's turn arrows (tr_cy.2ld).
+        if let Some((sheet, prompt)) = cycle_prompt.as_ref() {
+            let at = textures.len();
+            textures.push(Texture {
+                rgba: &sheet.texture_rgba,
+                size: sheet.texture_size.map(|v| v as usize),
+                texel_scale: sheet.texel_scale as f32,
+            });
+            draws.extend(prompt.draw(&sheet.sequence, at));
         }
         if let Some((font_sheet, widths)) = menu_font.as_ref() {
             let font = field_command_menu::Font { widths, pad: 1 };
@@ -17566,6 +17590,8 @@ fn prepare_with(
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
+        cycle_prompt: Default::default(),
+        cycle_prompt_plays: Vec::new(),
         sora_zone: None,
         actor_zones: Vec::new(),
         story_signals: Vec::new(),
@@ -18102,6 +18128,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<minigame_room::Minigames>()
             .init_resource::<skateboard_room::Boards>()
             .init_resource::<carpet_room::Carpet>()
+            .init_resource::<light_cycle_race::CycleBody>()
             .init_resource::<pooh_room::Pooh>()
             .add_systems(
                 Startup,
@@ -18205,6 +18232,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             skateboard_room::present,
                             carpet_room::present,
                             pooh_room::present,
+                            light_cycle_race::present,
                         ),
                         dissolve_present,
                         camera_control,

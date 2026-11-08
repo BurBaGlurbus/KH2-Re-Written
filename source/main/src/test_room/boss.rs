@@ -669,6 +669,12 @@ pub struct Mission {
     /// +0x0d: the bonus the clear grants; +0x14 the clear sound.
     pub bonus: u8,
     pub clear_sound: u32,
+    /// The kind-1 sub-record's start event (FUN_1403a31a0 case 0 ->
+    /// FUN_1403faf60 into mission +0x68), which the area's mission load
+    /// plays at once (FUN_1403a3fd0 -> FUN_1403fb000(+0x68)): the record's
+    /// +4 byte is the event's BAR entry ("re_lightcycle-0a" for tr02's
+    /// Light Cycle missions).
+    start_event: Option<Overlay>,
     /// The kind-2 sub-record's overlay ("re_deadboss-0a") and 00battle.bin's
     /// third event ("re_deadboss2-0a", FUN_1403f4b10(2)).
     boss_event: Option<Overlay>,
@@ -682,6 +688,9 @@ pub struct Mission {
     pub gauges: Vec<enemy::world::Gauge>,
     /// The gauges that have a layout, drawn while the mission runs.
     pub widgets: Vec<GaugeWidget>,
+    /// The Light Cycle's turn prompt sheet (`file/us/tr_cy.2ld` `tr_c`),
+    /// which FUN_1403fc530 makes for missions 0x32..=0x34 (FUN_14040c4e0).
+    pub cycle_sheet: Option<Arc<visual::hud::Sheet>>,
 }
 
 /// A mission gauge's HUD widget (FUN_1403fc150): the record's +0x10 names
@@ -857,6 +866,7 @@ impl Mission {
         // Sub-records from +0x1c: {u16 kind, u16 count, count * 4 bytes}
         // up to kind 0; kind 2 names the boss overlay's entry (FUN_1403a31a0).
         let mut boss_entry = None;
+        let mut start_entry = None;
         let mut gauges = Vec::new();
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
@@ -866,6 +876,9 @@ impl Mission {
         while let (Some(kind), Some(count)) = (u16_at(at), u16_at(at + 2)) {
             if kind == 0 {
                 break;
+            }
+            if kind == 1 {
+                start_entry = rec.get(at + 4).map(|&b| b as usize);
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
@@ -928,6 +941,14 @@ impl Mission {
             })
             .collect();
         let boss_event = boss_entry.and_then(entry).and_then(Overlay::read);
+        let start_event = start_entry
+            .filter(|&e| e != 0)
+            .and_then(entry)
+            .and_then(Overlay::read)
+            .map(|mut o| {
+                o.frame = Some(0.);
+                o
+            });
         let clear_event = library.read("00battle.bin").ok().and_then(|b| {
             let t = data::bar::read_bar(&b).ok()?;
             let e = t.entries.iter().filter(|e| e.entry_type == 22).nth(2)?;
@@ -939,18 +960,23 @@ impl Mission {
             message: u16_at(6).unwrap_or(0),
             bonus: *rec.get(0xd)?,
             clear_sound: u32_at(0x14)?,
+            start_event,
             boss_event,
             clear_event,
             state: 0,
             gauges,
             widgets,
+            cycle_sheet: None,
         })
     }
 
     /// The fade the running overlays draw (at their own event frames).
     pub fn fade(&self) -> Option<[f32; 4]> {
         let mut out = None;
-        for o in [&self.boss_event, &self.clear_event].into_iter().flatten() {
+        for o in [&self.start_event, &self.boss_event, &self.clear_event]
+            .into_iter()
+            .flatten()
+        {
             let Some(f) = o.frame else {
                 continue;
             };
@@ -1031,6 +1057,11 @@ pub fn mission_tick(
                         && let Some(text) = mission_text(&gallery.source, world, m.message)
                     {
                         game.info_texts.push(text);
+                    }
+                    let mut m = m;
+                    if player::light_cycle::MISSIONS.contains(&id) {
+                        m.cycle_sheet =
+                            super::light_cycle_race::sheet(&gallery.source).map(Arc::new);
                     }
                     game.mission = Some(m);
                 }
@@ -1217,6 +1248,7 @@ pub fn mission_tick(
     let mut blur = None;
     if let Some(m) = game.mission.as_mut() {
         for (o, anchor) in [
+            (&mut m.start_event, Anchor::Sora),
             (&mut m.boss_event, Anchor::DeadBoss),
             (&mut m.clear_event, Anchor::Sora),
         ] {
@@ -1272,7 +1304,7 @@ pub fn mission_tick(
             m.state = 5;
             done = true;
         }
-        let speeds = [&m.boss_event, &m.clear_event]
+        let speeds = [&m.start_event, &m.boss_event, &m.clear_event]
             .into_iter()
             .flatten()
             .filter(|o| o.running())
@@ -1286,7 +1318,13 @@ pub fn mission_tick(
         let frames: Vec<_> = game
             .mission
             .iter()
-            .flat_map(|m| [m.boss_event.as_ref(), m.clear_event.as_ref()])
+            .flat_map(|m| {
+                [
+                    m.start_event.as_ref(),
+                    m.boss_event.as_ref(),
+                    m.clear_event.as_ref(),
+                ]
+            })
             .map(|o| o.and_then(|o| o.frame.zip(o.anchor)))
             .collect();
         game.event(serde_json::json!({"event":"overlay_camera","tick":tick,
