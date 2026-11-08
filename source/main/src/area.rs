@@ -744,6 +744,16 @@ impl AreaSource {
                 // −z) that is (sin Y, −cos Y) = (sin φ, cos φ), φ = π − Y.
                 (Vec3::new(x, -y, -z), std::f32::consts::PI - s.yaw)
             })
+            // A course minigame (FUN_1403fc530's escape and ride) places Sora
+            // itself; its program has no player spawn.
+            .or_else(|| {
+                state
+                    .setup
+                    .missions
+                    .iter()
+                    .any(|(id, _)| minigame::start_for_mission(*id).is_some())
+                    .then_some((Vec3::ZERO, 0.))
+            })
             .ok_or_else(|| format!("{name} has no player spawn for entrance {entrance}"))?;
         Ok((
             room,

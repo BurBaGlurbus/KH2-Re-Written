@@ -114,6 +114,7 @@ pub mod limit_tour;
 pub mod magic_room;
 pub mod magic_tour;
 pub mod menu_friend;
+pub mod minigame_room;
 pub mod outfit;
 pub mod party_anim_tour;
 pub mod party_blade;
@@ -131,6 +132,7 @@ pub mod sephiroth;
 pub mod settings_room;
 pub mod shop_room;
 pub mod shortcut_menu;
+pub mod skateboard_room;
 pub mod soak_tour;
 pub mod spell_fx;
 pub mod status_forms;
@@ -8431,6 +8433,8 @@ pub fn simulate(
     let talking = game.talking
         || area.as_deref().is_some_and(|a| a.transition.is_some())
         || skate.riding()
+        || skateboard_room::riding()
+        || minigame_room::holds_sora()
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {
         (Vec2::ZERO, false, false)
@@ -17973,6 +17977,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<area_enemies::AreaEnemies>()
             .init_resource::<sephiroth::Fight>()
             .init_resource::<boss_fight::Fight>()
+            .init_resource::<minigame_room::Minigames>()
+            .init_resource::<skateboard_room::Boards>()
             .add_systems(
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),
@@ -17994,7 +18000,13 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         // The command manager's reaction search and Triangle
                         // (FUN_1403b2340) run before Sora's update.
                         reaction_command::tick.in_set(RoomSet::ReactionCommand),
-                        simulate.in_set(RoomSet::Simulate),
+                        // A minigame and a board have the last word on where Sora is.
+                        (
+                            simulate.in_set(RoomSet::Simulate),
+                            minigame_room::tick,
+                            skateboard_room::tick,
+                        )
+                            .chain(),
                         summon::tick.in_set(RoomSet::SummonTick),
                         skate_tick,
                         area_tick,

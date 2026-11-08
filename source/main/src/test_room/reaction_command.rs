@@ -488,6 +488,8 @@ pub fn tick(
             });
         }
     }
+    // The area's skateboards (Hop On, skateboard_room.rs).
+    inputs.shapes.extend(super::skateboard_room::shapes());
     // The area's shops.
     if let Some(a) = area.as_deref() {
         for g in &a.current.shops {
@@ -1113,6 +1115,13 @@ fn carry_out(
         // FUN_1403a8b10 case 0x20: the chest opens (chest.rs).
         rc::Source::Shape if (CHEST..CHEST + 0x100).contains(&c.target.owner) => {
             game.chest_wanted = Some((c.target.owner - CHEST) as usize);
+        }
+        // The board's script, trigger 11 with Hop On (skateboard_room.rs).
+        rc::Source::Shape
+            if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
+                .contains(&c.target.owner) =>
+        {
+            super::skateboard_room::hop_on(c.target.owner);
         }
         // FUN_1403a8b10 case 0x7f, FUN_1403aabe0: a shop's signal.
         rc::Source::Shape if (SHOP..SHOP + 0x100).contains(&c.target.owner) => {

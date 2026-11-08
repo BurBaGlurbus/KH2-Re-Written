@@ -2954,6 +2954,7 @@ dependencies = [
  "glam 0.32.1",
  "gummi",
  "image",
+ "minigame",
  "player",
  "rfd",
  "save",
