@@ -908,6 +908,18 @@ fn inputs(
                 )
             })
         });
+    // Mickey's record 1 (FUN_140414eb0) while his turn runs.
+    let offered = super::mickey::offer(game)
+        .map(|c| {
+            (
+                c,
+                rc::Target {
+                    owner: super::mickey::OWNER,
+                    ..Default::default()
+                },
+            )
+        })
+        .or(offered);
     rc::Inputs {
         sora,
         sora_target,
@@ -1060,6 +1072,11 @@ fn carry_out(
     row: Option<rc::Row>,
     tick: u64,
 ) {
+    // FUN_140415500: Mickey's own commands.
+    if c.target.owner == super::mickey::OWNER {
+        super::mickey::press(game, c.command);
+        return;
+    }
     match c.source {
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered

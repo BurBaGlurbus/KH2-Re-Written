@@ -445,6 +445,10 @@ pub fn tick(
         let hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
         let in_form = game.drive.as_ref().is_some_and(|d| d.shown != 0);
         if hp == Some(0) && game.sora.player.dead() && !in_form {
+            // FUN_1403fc7a0 mode 0: Mickey may come first (mickey.rs).
+            if super::mickey::start(&mut game, area.as_deref()) {
+                return;
+            }
             res.rt = Some(Rt::new((game.sora.player.position, game.sora.player.yaw)));
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));

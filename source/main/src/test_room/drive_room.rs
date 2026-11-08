@@ -166,6 +166,14 @@ fn u16_at(b: &[u8], at: usize) -> Option<u16> {
 }
 
 impl FormSources {
+    /// A float of the SSTM record (03system pref `sstm`, DAT_142ae5760).
+    pub fn sstm_f32(&self, offset: usize) -> Option<f32> {
+        let sstm = bar_entry(&self.pref, b"sstm").ok()?;
+        let at = u32::from_le_bytes(sstm.get(4..8)?.try_into().ok()?) as usize;
+        let b = sstm.get(at + offset..at + offset + 4)?;
+        Some(f32::from_le_bytes(b.try_into().ok()?))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         system: &[u8],
@@ -707,6 +715,9 @@ impl FormSources {
                         motion::SINK,
                         motion::RISE,
                     ]
+                } else if object.character == super::mickey::CHARACTER {
+                    // Mickey's own commands' motions (FUN_140415500).
+                    super::mickey::scripted()
                 } else {
                     vec![player::WALL_RECOIL_AIR]
                 },

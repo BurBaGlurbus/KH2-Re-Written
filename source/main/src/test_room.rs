@@ -69,13 +69,14 @@ pub mod actor_push;
 pub mod boss;
 pub mod character_kit;
 pub mod chest;
-pub mod crowd;
 pub mod cleanup;
 pub mod command_layout;
+pub mod crowd;
 pub mod debug_menu;
-pub mod piece;
 pub mod field_tutorial;
+pub mod mickey;
 pub mod nav_map;
+pub mod piece;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -131,7 +132,6 @@ pub mod second_deck;
 pub mod sephiroth;
 pub mod settings_room;
 pub mod shop_room;
-pub mod world_menu_room;
 pub mod shortcut_menu;
 pub mod skateboard_room;
 pub mod soak_tour;
@@ -144,6 +144,7 @@ pub mod victim_hit;
 pub mod wall_hit;
 pub mod weapon_trail;
 pub mod world_map_camp;
+pub mod world_menu_room;
 pub mod world_player_tour;
 
 pub fn player_object_default() -> String {
@@ -990,11 +991,7 @@ pub fn step_room_bank(
 
 /// The room's ambient bed (a looped sound) from the same row.
 /// The room's 12soundinfo 3D rate (−1 without a row).
-pub fn room_rate(
-    info: &Option<(u8, visual::footsteps::WorldInfo)>,
-    world: u8,
-    area: u8,
-) -> i16 {
+pub fn room_rate(info: &Option<(u8, visual::footsteps::WorldInfo)>, world: u8, area: u8) -> i16 {
     info.as_ref()
         .filter(|(w, _)| *w == world)
         .map_or(-1, |(_, i)| i.rate(area))
@@ -1765,6 +1762,10 @@ pub struct Game {
     /// signals posted for it, and whether its clear has finished.
     pub mission: Option<boss::Mission>,
     pub mission_tried: bool,
+    /// King Mickey's turn after Sora's fall (mickey.rs).
+    pub mickey: Option<mickey::MickeyTurn>,
+    /// The engine generator (DAT_140783ca0) for Mickey's roll.
+    pub mickey_rng: enemy::world::Lcg,
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
@@ -11312,8 +11313,10 @@ pub fn play_sounds(
             }
         };
         let out = resolved.as_ref().map(|r| r.placed(placed));
-        game.event(serde_json::json!({"event":"sound","tick":tick,"id":id,"cause":cause,
-            "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}));
+        game.event(
+            serde_json::json!({"event":"sound","tick":tick,"id":id,"cause":cause,
+            "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}),
+        );
         if let (Some(output), Some(r), Some((gain, pan))) = (output.as_ref(), resolved, out)
             && gain > 0.
             && let Ok(mut mixer) = output.mixer.lock()
@@ -17532,6 +17535,8 @@ fn prepare_with(
         sora_weight: 100.,
         scene_tint: [0x80; 3],
         mission: None,
+        mickey: None,
+        mickey_rng: enemy::world::Lcg::default(),
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
@@ -18116,6 +18121,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             field_npc_tick,
                             chest::tick,
+                            mickey::tick,
                             crowd::tick,
                             piece::tick,
                             chest::count_journal,

@@ -24,6 +24,7 @@ pub mod limit_form;
 pub mod lion;
 pub mod magic;
 pub mod merman;
+pub mod mickey;
 pub mod party_hit;
 pub mod party_members;
 pub mod party_motion;

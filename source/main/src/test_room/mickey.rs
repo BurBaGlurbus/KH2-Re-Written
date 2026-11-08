@@ -1,0 +1,215 @@
+//! King Mickey's turn in the field (`player::mickey`): the roll at Sora's
+//! fall (FUN_1403fc7a0 mode 0), Mickey made beside him and given the
+//! controls (FUN_1404158c0, here Sora's body worn as Mickey's object), his
+//! deck's record 1 (FUN_140414eb0), the commands his own handler takes
+//! (FUN_140415500), and the hand-back when the revive lands. Mickey's own
+//! fall goes on to the game over (FUN_1404150e0 → command 0x22a).
+//!
+//! [Not built] The prompt the task opens first (pause definition 10,
+//! FUN_1403ad480(10), results 8 and 9), the party leaving the field
+//! (FUN_140400a30), Sora's body lying in Mickey's slot 0xfc while Mickey
+//! plays, and Mickey's own HP: he takes Sora's maximum here.
+use super::*;
+use player::mickey::{self, Requests, Turn};
+
+/// The reaction search's owner for Mickey's offers.
+pub const OWNER: u32 = 0xffff_0003;
+/// Mickey's objentry character (+0x4c): P_EX200 and P_EX220.
+pub const CHARACTER: u16 = 4;
+/// [I] The blend of Mickey's own motions (DAT_140623bac, as FUN_140415500).
+const BLEND: f32 = 8.;
+
+/// The turn under way.
+pub struct MickeyTurn {
+    pub turn: Turn,
+    /// Where Sora fell and his yaw: the revive's target and where he stands up.
+    pub sora_at: [f32; 3],
+    pub sora_yaw: f32,
+    /// SSTM +0xd4: frames to a point of light.
+    pub point_frames: f32,
+    /// Mickey fell: the game over runs, and no new roll comes until Sora
+    /// is up again.
+    pub fell: bool,
+}
+
+/// SSTM words (DAT_142ae5760): +0xd4 light step, +0xd8 base, +0xdc least.
+fn sstm(game: &Game, offset: usize) -> Option<f32> {
+    game.drive.as_ref()?.src.sstm_f32(offset)
+}
+
+/// FUN_1403fc7a0's roll, when Sora has fallen; true when Mickey comes (the
+/// game over waits for his fall).
+pub fn start(game: &mut Game, area: Option<&AreaRes>) -> bool {
+    if game.mickey.is_some() || game.versus {
+        return false;
+    }
+    let mission = game.mission.as_ref().map(|m| m.flags);
+    let friend_standing = game
+        .party
+        .iter()
+        .any(|m| !m.stored && m.follower.down.is_none());
+    let appearances = game.save.base.u16_at(mickey::SAVE_APPEARANCES);
+    let (Some(base), Some(least), Some(step)) =
+        (sstm(game, 0xd8), sstm(game, 0xdc), sstm(game, 0xd4))
+    else {
+        return false;
+    };
+    let roll = game.mickey_rng.step();
+    let tick = game.tick;
+    let comes = mickey::comes(mission, friend_standing, appearances, base, least, roll);
+    game.event(
+        serde_json::json!({"event":"mickey_roll","tick":tick,"mission":mission,
+        "friend_standing":friend_standing,"appearances":appearances,"base":base,
+        "least":least,"comes":comes}),
+    );
+    if !comes {
+        return false;
+    }
+    // memt's member slot 10 for the place (FUN_1403e2e40 + 0x24).
+    let Some(object) = area
+        .and_then(|a| a.current.members.objects.get(mickey::MEMBER_SLOT).copied())
+        .filter(|&o| o != 0)
+    else {
+        return false;
+    };
+    let n = mickey::counted(appearances);
+    game.save.base.set_u16(mickey::SAVE_APPEARANCES, n);
+    let readout = game.save.base.u16_at(mickey::SAVE_APPEAR_READOUT);
+    game.save
+        .base
+        .set_u16(mickey::SAVE_APPEAR_READOUT, mickey::counted(readout));
+    let sora_at = game.sora.player.position;
+    let sora_yaw = game.sora.player.yaw;
+    // FUN_1404158c0: Mickey round Sora (FUN_1403f3fa0, 200 out), facing him.
+    let front = Vec3::new(sora_yaw.sin(), 0., sora_yaw.cos());
+    let at = Vec3::from_array(sora_at) + front * mickey::ARRIVE_RADIUS;
+    game.sora.player.position = at.to_array();
+    game.sora.player.yaw = (-front.x).atan2(-front.z);
+    game.sora.player.revive();
+    game.sora.vitals.hp = game.sora.vitals.target.max_hp;
+    drive_room::set_outfit(game, Some(u32::from(object)));
+    game.mickey = Some(MickeyTurn {
+        turn: Turn::default(),
+        sora_at,
+        sora_yaw,
+        point_frames: step,
+        fell: false,
+    });
+    game.event(
+        serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
+        "appearances":n,"at":at.to_array()}),
+    );
+    true
+}
+
+/// One frame of Mickey's turn (FUN_140414eb0) and his fall.
+pub fn tick(mut game: ResMut<Game>) {
+    let tick = game.tick;
+    // [Tour aid] With `KH2RW_TOUR_MICKEY=1`, the party is knocked out five
+    // ticks before `KH2RW_TOUR_DEFEAT`'s fall, so Mickey's roll can pass.
+    let tour = std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1");
+    if tour
+        && std::env::var("KH2RW_TOUR_DEFEAT")
+            .ok()
+            .and_then(|t| t.parse::<u64>().ok())
+            .is_some_and(|t| tick + 5 == t)
+    {
+        for member in &mut game.party {
+            member.follower.ko(3600.);
+        }
+    }
+    let Some(mut m) = game.mickey.take() else {
+        return;
+    };
+    if m.fell {
+        // The game over's reload stands Sora up: the next fall rolls again.
+        if game.sora.vitals.hp > 0 && !game.sora.player.dead() {
+            return;
+        }
+        game.mickey = Some(m);
+        return;
+    }
+    // FUN_1404150e0: Mickey falls; the game over follows (the task's own
+    // check sees the player down again; Sora's body is worn back for it).
+    if game.sora.vitals.hp == 0 {
+        game.event(serde_json::json!({"event":"mickey_falls","tick":tick}));
+        drive_room::set_outfit(&mut game, None);
+        m.fell = true;
+        game.mickey = Some(m);
+        return;
+    }
+    // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Triangle every 20 ticks of his turn.
+    if tour && tick.is_multiple_of(20) {
+        game.rc_queued = true;
+    }
+    // [I] FUN_1403c7e70 (a motion of his runs) is taken to hold while the
+    // light motion's time runs.
+    let r = m.turn.tick(m.turn.gathering > 0., m.point_frames);
+    apply(&mut game, &r);
+    if r.lit {
+        game.event(serde_json::json!({"event":"mickey_light_full","tick":tick}));
+    }
+    game.mickey = Some(m);
+}
+
+/// FUN_140415500: a command taken from Mickey's record 1.
+pub fn press(game: &mut Game, command: u16) {
+    let Some(mut m) = game.mickey.take_if(|m| !m.fell) else {
+        return;
+    };
+    let tick = game.tick;
+    let r = m.turn.press(command);
+    game.event(
+        serde_json::json!({"event":"mickey_command","tick":tick,"command":command,
+        "light":[m.turn.light.lights, m.turn.light.points]}),
+    );
+    let revive = r.as_ref().is_some_and(|r| r.revive);
+    if let Some(r) = r {
+        apply(game, &r);
+    }
+    if revive {
+        // FUN_1403dd510 and the hand-back: Sora stands where he fell.
+        drive_room::set_outfit(game, None);
+        game.sora.player.position = m.sora_at;
+        game.sora.player.yaw = m.sora_yaw;
+        game.sora.vitals.hp = game.sora.vitals.target.max_hp;
+        game.event(serde_json::json!({"event":"mickey_revives_sora","tick":tick}));
+        return;
+    }
+    game.mickey = Some(m);
+}
+
+fn apply(game: &mut Game, r: &Requests) {
+    let Game { sora, clips, .. } = game;
+    if let Some(slot) = r.motion
+        && sora.player.capture_motion(slot as u16, BLEND, clips)
+    {
+        if let Some(next) = r.then {
+            sora.player.queue_motion(next as u16, BLEND);
+        }
+        game.action_started = game.tick;
+    }
+}
+
+/// Record 1's offer while Mickey plays: his light, or the revive on Sora.
+pub fn offer(game: &Game) -> Option<u16> {
+    game.mickey
+        .as_ref()
+        .filter(|m| !m.fell)
+        .map(|m| m.turn.command())
+}
+
+/// The motions Mickey's kit loads for his own commands.
+pub fn scripted() -> Vec<u16> {
+    use player::mickey::motion;
+    [
+        motion::PEARL,
+        motion::PEARL_NEXT,
+        motion::LIGHT,
+        motion::REVIVE,
+        motion::LIGHT_DONE,
+    ]
+    .iter()
+    .map(|&m| m as u16)
+    .collect()
+}
