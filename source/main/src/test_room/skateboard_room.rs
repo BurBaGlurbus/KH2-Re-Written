@@ -58,6 +58,8 @@ pub fn hop_on(owner: u32) {
 
 struct Board {
     object: u32,
+    /// Its objentry model name (F_TT010, F_TT010_SORA, ...).
+    model: Vec<u8>,
     /// Scene position (Y up) and yaw.
     position: Vec3,
     yaw: f32,
@@ -79,6 +81,9 @@ pub struct Boards {
     seen_loads: Option<u32>,
     ride: Option<Ride>,
     shapes: HashMap<u32, Option<data::object_collision::Entry>>,
+    /// The area load whose boards are drawn.
+    drawn: Option<u32>,
+    models: HashMap<u32, Option<Arc<BoardModel>>>,
 }
 
 fn is_board(name: &[u8]) -> bool {
@@ -170,6 +175,7 @@ pub fn tick(
             let [x, y, z] = s.entity.position;
             boards.list.push(Board {
                 object: id,
+                model: o.model_name.to_vec(),
                 position: Vec3::new(x, -y, -z),
                 yaw: s.yaw,
                 shape,
@@ -367,5 +373,118 @@ fn apply(game: &mut Game, object: u32, events: Vec<BoardEvent>, tick: u64) {
             }
             _ => {}
         }
+    }
+}
+
+/// The board's model in its riding stand pose (board motion 0x97, the
+/// counterpart of Sora's 0xfc), read once per model.
+struct BoardModel {
+    model: data::model_inspection::InspectionModel,
+    pose: Vec<Vec3>,
+}
+
+/// The board's own motion slot the model is posed in.
+const STAND_SLOT: usize = 0x97;
+
+fn board_model(source: &data::probe_source::ProbeSource, model: &str) -> Option<BoardModel> {
+    let library = data::path_lookup::Library::open(source).ok()?;
+    let found = library.find(&format!("obj/{model}.mdlx"))?;
+    let mut models =
+        data::model_inspection::read_model_at(source, found.index, found.ordinal, found.name_hash)
+            .ok()?;
+    if models.is_empty() {
+        return None;
+    }
+    let mut model_data = models.remove(0);
+    model_data.merge_parts_by_texture();
+    let set = library.find(&format!("obj/{model}.mset"))?;
+    let motion =
+        data::motion::read_slots_each(source, set.index, set.ordinal, set.name_hash, &[STAND_SLOT])
+            .ok()?
+            .into_iter()
+            .next()
+            .flatten()?;
+    let pose = crate::npcs::build_anim(&model_data, &Arc::new(motion), None)
+        .ok()?
+        .frames
+        .into_iter()
+        .next()?;
+    Some(BoardModel {
+        model: model_data,
+        pose,
+    })
+}
+
+/// A drawn board: its index in the area's list.
+#[derive(Component)]
+pub struct BoardPart(usize);
+
+/// Draws the area's boards: at their spawn points, or under Sora's feet
+/// while he rides one (`obj_attach`, the board carried by the rider).
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut boards: ResMut<Boards>,
+    game: Res<Game>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    root: Option<Res<SceneRoot>>,
+    mut parts: Query<(&BoardPart, &mut Transform)>,
+) {
+    let Some(root) = root else { return };
+    if boards.drawn != boards.seen_loads {
+        boards.drawn = boards.seen_loads;
+        for k in 0..boards.list.len() {
+            let object = boards.list[k].object;
+            let name = String::from_utf8_lossy(&boards.list[k].model)
+                .trim_end_matches(' ')
+                .to_string();
+            let Some(model) = boards
+                .models
+                .entry(object)
+                .or_insert_with(|| board_model(&gallery.source, &name).map(Arc::new))
+                .clone()
+            else {
+                continue;
+            };
+            let b = &boards.list[k];
+            let holder = commands
+                .spawn((
+                    RoomPart,
+                    BoardPart(k),
+                    ChildOf(root.0),
+                    Transform::from_translation(b.position)
+                        .with_rotation(Quat::from_rotation_y(b.yaw)),
+                    Visibility::default(),
+                ))
+                .id();
+            for (_, entity) in spawn_model(
+                &mut commands,
+                &model.model,
+                &model.pose,
+                holder,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+            ) {
+                if let Some(entity) = entity {
+                    commands.entity(entity).insert(RoomPart);
+                }
+            }
+        }
+    }
+    let riding = boards.ride.as_ref().map(|r| r.board);
+    for (part, mut transform) in &mut parts {
+        let Some(b) = boards.list.get(part.0) else {
+            continue;
+        };
+        *transform = if riding == Some(part.0) {
+            Transform::from_translation(Vec3::from_array(game.sora.player.position))
+                .with_rotation(Quat::from_rotation_y(game.sora.player.yaw))
+        } else {
+            Transform::from_translation(b.position).with_rotation(Quat::from_rotation_y(b.yaw))
+        };
     }
 }

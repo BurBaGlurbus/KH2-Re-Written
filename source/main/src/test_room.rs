@@ -18130,7 +18130,12 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         texa_tick,
                         (bob_levels, bob_present).chain(),
                         field_npc_spawn_new,
-                        (field_npc_present, chest::present, piece::present),
+                        (
+                            field_npc_present,
+                            chest::present,
+                            piece::present,
+                            skateboard_room::present,
+                        ),
                         dissolve_present,
                         camera_control,
                         first_person_fade,
