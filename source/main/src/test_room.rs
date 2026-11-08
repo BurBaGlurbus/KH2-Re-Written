@@ -9695,6 +9695,8 @@ pub fn simulate(
                             job: start_area_job(&a.source, (world, area, entrance)),
                         });
                     }
+                } else if let ::area::Request::Rail { id } = request {
+                    skateboard_room::rail_zone(id);
                 } else if let ::area::Request::Group { object } = request {
                     a.groups.push(object);
                 } else if let ::area::Request::BgGroups { on, off } = request {

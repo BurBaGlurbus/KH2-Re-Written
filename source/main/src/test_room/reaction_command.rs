@@ -895,6 +895,18 @@ fn inputs(
                 }),
                 _ => None,
             })
+        })
+        // The board's Grind while a rail is in reach (skateboard_room.rs).
+        .or_else(|| {
+            super::skateboard_room::grind_offer().map(|(c, owner)| {
+                (
+                    c,
+                    rc::Target {
+                        owner,
+                        ..Default::default()
+                    },
+                )
+            })
         });
     rc::Inputs {
         sora,
@@ -1049,6 +1061,13 @@ fn carry_out(
     tick: u64,
 ) {
     match c.source {
+        // Grind (523): the board's script runs `skateboard_ride_edge`.
+        rc::Source::Offered
+            if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
+                .contains(&c.target.owner) =>
+        {
+            super::skateboard_room::grind_taken();
+        }
         rc::Source::Shape | rc::Source::Partner | rc::Source::Offered if c.target.owner < SORA => {
             // Sora's update (FUN_1403a89a0) runs the request the same tick
             // (FUN_1403d6fc0 → vt+0x138 → FUN_1403a8b10); the press already

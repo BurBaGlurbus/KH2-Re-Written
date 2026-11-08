@@ -102,6 +102,10 @@ pub enum Request {
     Signal { signal: u32, id: u16 },
     /// Type 8: switch background groups (0-based).
     BgGroups { on: Option<u8>, off: Option<u8> },
+    /// Type 10: the player is in a rail point's zone; FUN_1403fe320 case 9
+    /// keeps the point's id as the player's rail (+0xddc), the path a
+    /// skateboard grinds along.
+    Rail { id: u16 },
     /// Type 2: the player is in a group point's zone; the host runs
     /// [`Area::group_spawn`] for object `object`.
     Group { object: usize },
@@ -524,8 +528,9 @@ fn hit(
             let off = (a.group_off != 0).then(|| a.group_off - 1);
             (false, Some(Request::BgGroups { on, off }))
         }
-        // Types 2, 6, 7, 9 and 10 (respawns, battle zones, region ids)
-        // are not modelled yet.
+        10 => (true, Some(Request::Rail { id: o.point.id })),
+        // Types 2, 6, 7 and 9 (respawns, battle zones, region ids) are not
+        // modelled yet.
         _ => (true, None),
     }
 }

@@ -43,6 +43,15 @@ static WANTED: Mutex<Option<usize>> = Mutex::new(None);
 /// player chose.
 static MENU: Mutex<Option<[u16; 3]>> = Mutex::new(None);
 static CHOSEN: Mutex<Option<u16>> = Mutex::new(None);
+/// The player's rail (+0xddc: the kind-10 point whose zone he entered last,
+/// FUN_1403fe320 case 9), Grind (523) offered on the manager's record 1
+/// this tick, and Grind taken.
+static RAIL_ID: Mutex<Option<u16>> = Mutex::new(None);
+static GRIND_OFFER: Mutex<Option<u32>> = Mutex::new(None);
+static GRIND_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Grind's command (FUN_1403b2850(mgr, 1, 523, board, 1, 100)).
+pub const GRIND: u16 = 523;
 
 /// The board's commands: Jump (the mode's Jump slot) and Get Off.
 const JUMP: u16 = 454;
@@ -61,6 +70,108 @@ const AIR_ONLY: [u16; 2] = [513, 514];
 /// shows them in place of its rows).
 pub fn menu() -> Option<[u16; 3]> {
     MENU.lock().ok().and_then(|m| *m)
+}
+
+/// A kind-10 zone named the player's rail.
+pub fn rail_zone(id: u16) {
+    if let Ok(mut r) = RAIL_ID.lock() {
+        *r = Some(id);
+    }
+}
+
+/// Grind on the manager's record 1 (owner: the board) while the rail is in
+/// reach.
+pub fn grind_offer() -> Option<(u16, u32)> {
+    GRIND_OFFER
+        .lock()
+        .ok()
+        .and_then(|o| *o)
+        .map(|owner| (GRIND, owner))
+}
+
+/// Grind was taken: the board's script runs `skateboard_ride_edge` (6:39).
+pub fn grind_taken() {
+    GRIND_TAKEN.store(true, Ordering::Relaxed);
+}
+
+/// A rail: a kind-10 point's walk path as the rider's route (+0x630,
+/// FUN_1403b9de0 → FUN_14054e130), in the exe's space.
+struct RouteRail<'a> {
+    id: u16,
+    route: &'a mut enemy::route::Route,
+}
+
+fn v4(p: [f32; 3]) -> [f32; 4] {
+    [p[0], p[1], p[2], 1.]
+}
+
+fn v3(p: [f32; 4]) -> [f32; 3] {
+    [p[0], p[1], p[2]]
+}
+
+impl board::Rail for RouteRail<'_> {
+    fn id(&self) -> u64 {
+        u64::from(self.id)
+    }
+    fn reset_to(&mut self, p: [f32; 3]) {
+        self.route.reset_to(&v4(p));
+    }
+    fn position(&self) -> [f32; 3] {
+        v3(self.route.position())
+    }
+    fn direction(&self) -> [f32; 3] {
+        v3(self.route.direction())
+    }
+    fn first_point(&self) -> [f32; 3] {
+        v3(self.route.first_point())
+    }
+    fn last_point(&self) -> [f32; 3] {
+        v3(self.route.last_point())
+    }
+    fn set_forward(&mut self, forward: bool) {
+        self.route.set_forward(forward);
+    }
+    fn follow_direction(
+        &mut self,
+        position: [f32; 3],
+        facing: [f32; 3],
+        ahead: f32,
+        blend: f32,
+    ) -> [f32; 3] {
+        let mut f = v4(facing);
+        f[3] = 0.;
+        v3(self.route.follow_direction(&v4(position), &f, ahead, blend))
+    }
+}
+
+/// The area's rails: each kind-10 point's first walk path. The header's
+/// bytes 0..2 are the path's id and 4 its flags (bit 0 closed, bit 1 no
+/// smoothing) [I: read from the route reader's fields].
+fn rails(area: &AreaRes) -> HashMap<u16, enemy::route::Route> {
+    let mut out = HashMap::new();
+    for o in &area.current.state.objects {
+        if o.point.kind != 10 {
+            continue;
+        }
+        let Some(w) = o.point.walk_paths.first() else {
+            continue;
+        };
+        let path = enemy::route::WalkPath {
+            id: u16::from_le_bytes([w.header[0], w.header[1]]),
+            flags: w.header[4],
+            group: w.header[5],
+            points: w.points.clone(),
+        };
+        let start = v4(path.points.first().copied().unwrap_or_default());
+        let (route, _) = enemy::route::Route::from_path(
+            &path,
+            enemy::route::Build::default(),
+            &start,
+            &mut || 0,
+        );
+        out.insert(o.point.id, route);
+    }
+    out
 }
 
 /// A row of the riding menu was chosen.
@@ -115,6 +226,7 @@ pub struct Boards {
     /// The area load whose boards are drawn.
     drawn: Option<u32>,
     models: HashMap<u32, Option<Arc<BoardModel>>>,
+    rails: HashMap<u16, enemy::route::Route>,
 }
 
 fn is_board(name: &[u8]) -> bool {
@@ -186,6 +298,10 @@ pub fn tick(
         boards.seen_loads = Some(area.loads);
         boards.list.clear();
         boards.ride = None;
+        boards.rails = rails(&area);
+        if let Ok(mut r) = RAIL_ID.lock() {
+            *r = None;
+        }
         RIDING.store(false, Ordering::Relaxed);
         for s in &area.current.spawns {
             let Some(o) = area.source.object(s.entity.object) else {
@@ -340,7 +456,8 @@ pub fn tick(
         }
         return;
     }
-    let Some(ride) = boards.ride.as_mut() else {
+    let Boards { ride, rails, .. } = &mut *boards;
+    let Some(ride) = ride.as_mut() else {
         return;
     };
     // The stick on the camera's ground plane, as the field's (game space).
@@ -369,8 +486,48 @@ pub fn tick(
         world: &game.world,
         normal: std::cell::Cell::new(ride.normal),
     };
-    let mut events = ride.rider.step(&input, &frame, &floor, None);
+    // The tour stands the rider beside the area's first rail at tick 100,
+    // facing along it, as if he had ridden into its zone [tour setup].
+    if tour()
+        && tick == 100
+        && let Some((&id, route)) = rails.iter().min_by_key(|(id, _)| **id)
+    {
+        let (p, q) = (route.first_point(), route.last_point());
+        let (dx, dz) = (q[0] - p[0], q[2] - p[2]);
+        let len = dx.hypot(dz).max(1.);
+        // A quarter of the way along, 120 to the side.
+        let at = [
+            p[0] + dx * 0.25,
+            p[1] + (q[1] - p[1]) * 0.25,
+            p[2] + dz * 0.25,
+        ];
+        ride.rider.position = [at[0] - dz / len * 120., at[1], at[2] + dx / len * 120.];
+        ride.rider.yaw = dx.atan2(dz);
+        rail_zone(id);
+    }
+    // Grind taken: `skateboard_ride_edge` (6:39) on the player's rail.
+    let rail_id = RAIL_ID.lock().ok().and_then(|r| *r);
+    let grind = GRIND_TAKEN.swap(false, Ordering::Relaxed);
+    let mut events = Vec::new();
+    let mut rail = rail_id.and_then(|id| rails.get_mut(&id).map(|route| RouteRail { id, route }));
+    if grind && let Some(r) = rail.as_mut() {
+        events.extend(ride.rider.ride_edge(r, &frame));
+    }
+    events.extend(ride.rider.step(
+        &input,
+        &frame,
+        &floor,
+        rail.as_mut().map(|r| r as &mut dyn board::Rail),
+    ));
+    let offered = events.iter().any(|e| matches!(e, BoardEvent::OfferGrind));
+    let ground = grind && rail.is_some();
+    if let Ok(mut o) = GRIND_OFFER.lock() {
+        *o = offered.then_some(BOARD + k as u32);
+    }
     ride.normal = floor.normal.get();
+    if ground {
+        game.event(serde_json::json!({"event":"skateboard_grind","tick":tick,"rail":rail_id}));
+    }
     // The board script's trigger-11 cases for the menu's tricks.
     if let Some(command) = chosen.filter(|c| ![JUMP, GET_OFF].contains(c)) {
         events.extend(trick(&mut ride.rider, command));
@@ -496,7 +653,7 @@ pub fn present(
         for k in 0..boards.list.len() {
             let object = boards.list[k].object;
             let name = String::from_utf8_lossy(&boards.list[k].model)
-                .trim_end_matches(' ')
+                .trim_end_matches('\0')
                 .to_string();
             let Some(model) = boards
                 .models
