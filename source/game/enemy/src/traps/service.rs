@@ -350,7 +350,6 @@ forward_traps! {
     enable_occ_bone = "obj_enable_occ_bone", Some(0), None, None;
     disable_anmatr_effect = "obj_motion_disable_anmatr_effect", Some(0), None, None;
     enable_anmatr_effect = "obj_motion_enable_anmatr_effect", Some(0), None, None;
-    action_lightcycle = "obj_action_lightcycle", Some(0), None, None;
     carpet_idle = "obj_carpet_obj_idle", Some(0), None, None;
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
     prize_appear = "prize_appear", None, None, Some(0);
@@ -404,6 +403,17 @@ forward_traps! {
 /// A request that returns an AI object the host made: forward it and hand the
 /// script a null object (the executable returns 0 when the other subsystem
 /// has nothing).
+/// 1:268: the object enters `YS::ACTION_LIGHTCYCLE` (action 0x17,
+/// FUN_1403b4da0): its enter FUN_140421c40 sets the forward speed (obj+0x28)
+/// to the run speed. The host still hears of it.
+fn action_lightcycle(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    forward(ctx, m, args, "obj_action_lightcycle", Some(0), None, None)?;
+    let run = ctx.env.lightcycle_speed();
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    ctx.object(id)?.sys.cycle = Some(run);
+    Ok(())
+}
+
 macro_rules! forward_object_traps {
     ($($name:ident = $label:literal, $object:expr;)*) => {$(
         fn $name(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {

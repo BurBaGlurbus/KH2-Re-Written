@@ -5456,10 +5456,12 @@ mod tests {
         rider.cycle_tuning = Some(light_cycle::Tuning {
             walk: 12.,
             run: 50.,
+            object_keep: 0.95,
         });
         rider.cycle = light_cycle::Cycle::start(&light_cycle::Tuning {
             walk: 12.,
             run: 50.,
+            object_keep: 0.95,
         });
         for _ in 0..10 {
             rider.tick(&Input::default(), &p, &c, &flat);

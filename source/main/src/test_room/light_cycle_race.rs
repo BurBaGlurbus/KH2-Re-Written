@@ -9,6 +9,27 @@ use super::*;
 const TURN_LEFT: u64 = 0x4_0000_0000;
 const TURN_RIGHT: u64 = 0x8_0000_0000;
 
+/// PRTY record 54 as ACTION_LIGHTCYCLE caches it (DAT_142af7bc8): the run
+/// speed (+4) the enemy riders' push and FUN_140421940 read, and +0x28,
+/// the speed share they keep. Set when the room reads the rider's record.
+static TUNING: std::sync::Mutex<Option<player::light_cycle::Tuning>> = std::sync::Mutex::new(None);
+
+pub fn set_tuning(t: player::light_cycle::Tuning) {
+    if let Ok(mut g) = TUNING.lock() {
+        *g = Some(t);
+    }
+}
+
+/// (run speed, kept share) for the enemy riders; zeros before the record
+/// is read.
+pub fn tuning() -> (f32, f32) {
+    TUNING
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .map_or((0., 0.), |t| (t.run, t.object_keep))
+}
+
 /// FUN_140563050's sheet: `file/us/tr_cy.2ld`, sequence `tr_c`.
 pub fn sheet(source: &data::probe_source::ProbeSource) -> Option<visual::hud::Sheet> {
     let library = data::path_lookup::Library::open(source).ok()?;

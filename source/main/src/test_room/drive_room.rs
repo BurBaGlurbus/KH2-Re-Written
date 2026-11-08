@@ -252,7 +252,11 @@ impl FormSources {
             .map(|(w, _)| player::light_cycle::Tuning {
                 walk: f32::from_bits(w[0]),
                 run: f32::from_bits(w[1]),
+                object_keep: f32::from_bits(w[10]),
             });
+        if let Some(t) = cycle {
+            super::light_cycle_race::set_tuning(t);
+        }
         Ok(FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),

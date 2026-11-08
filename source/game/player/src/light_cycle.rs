@@ -61,6 +61,9 @@ pub struct Tuning {
     pub walk: f32,
     /// +0x04: the forward speed.
     pub run: f32,
+    /// +0x28: the share of last tick's forward speed an obj+0x6c8 bit 7
+    /// object keeps (FUN_1404215d0; the enemy riders).
+    pub object_keep: f32,
 }
 
 /// Which prompt the HUD took (player obj+0xe18: 1 left, 2 right).
@@ -252,6 +255,7 @@ mod tests {
     const T: Tuning = Tuning {
         walk: 12.,
         run: 50.,
+        object_keep: 0.95,
     };
 
     #[test]

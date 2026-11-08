@@ -194,6 +194,14 @@ pub const LASER_PARTNER: u32 = 0xffff_fff0;
 pub const ENEMY: u32 = 1;
 
 impl Env for BrainEnv<'_> {
+    /// PRTY 54's run speed (DAT_142af7bc8 + 4) and kept share, read with the
+    /// rider's record (light_cycle_race.rs).
+    fn lightcycle_speed(&self) -> f32 {
+        super::light_cycle_race::tuning().0
+    }
+    fn lightcycle_keep(&self) -> f32 {
+        super::light_cycle_race::tuning().1
+    }
     /// The final ride's sections (minigame_room.rs): the points the
     /// `eh22_path_*` traps move between.
     fn event_path(&self) -> Vec<(i32, i32)> {
