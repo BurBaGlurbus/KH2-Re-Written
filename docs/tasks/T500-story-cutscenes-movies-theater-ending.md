@@ -68,6 +68,14 @@ Private evidence (outside the checkout): specs under `%LOCALAPPDATA%\KH2FinalRew
 - The balloon text 0x47d3: the third message slot is the next world's file, prefetched when an event's jump changes world (FUN_1402d8720 → FUN_1403adb30 / FUN_1403adbf0); the text is still not found.
 - Jiminy's Journal completion (FUN_140348b30) sums every Journal category through FUN_140348e10 and FUN_1403451a0; not ported yet.
 
+## Third pass (2026-11-08)
+
+- #179: the panel slides out (group 14 to the left before the scene list, 15 to the right before the chapters or the title) for 16 frames, and input waits for it (FUN_1402ba0b0 phase 2). The way back to the title no longer needs the launcher: the title hands its config to the event (`--then-title`). Checked end to end with `KH2RW_CHAIN=1`: `--autoplay-theater-play` picked "Waking from a Dream", tt01's event played, and the title came back with the Theater open in the same chapter on the same row (`screens	p-back`).
+- #178: the title's idle demo hands over to es01 event 994 (`lop`) with the any-button skip, then the title. A movie event now ends with its movie, not at its EndFrame (the demo stopped early before this).
+- #180: `progress_is_fm_secret_movie` on Critical (the three items 0x251..0x253 held) uses the save's item stock, so `sec2` follows `sec` there; Standard and Proud still need the Journal completion. The report's colour codes (0x07) colour their runs ("Time(s)" in yellow).
+- Event loads may decode up to 256 texture images across their actors (was 64; tt01's scenes need more).
+- The room's program-table change is still held (`%USERPROFILE%\kh2-story-out\test_room-programs.patch`): another thread's edits to `test_room.rs` were still uncommitted in the shared folder.
+
 ## Uncertainty
 
 - Look-at axes, the depth-of-field math, the cross-fade modes and the light rigs are not known.
