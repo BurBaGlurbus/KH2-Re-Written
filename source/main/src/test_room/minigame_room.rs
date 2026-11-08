@@ -27,6 +27,8 @@ use minigame::{Base, Game as MiniGameKind};
 /// The escape's camera: 60 degrees in the game's 4:3 horizontal sense
 /// (`escape` module), converted as the talk camera's.
 const ESCAPE_FOV: f32 = 60.;
+/// A walker play request already handed to the ride.
+const NO_PLAY: u32 = u32::MAX;
 
 pub enum Play {
     Escape {
@@ -38,6 +40,9 @@ pub enum Play {
         ride: Box<Ride>,
         /// Sora's position the ride carries (game space).
         position: [f32; 3],
+        /// The actors whose walkers were seen: a walker's requests count
+        /// from the tick after (its default 0 is not one).
+        seen: std::collections::HashSet<u32>,
     },
     /// A game whose rules are not in yet: only its base runs.
     BaseOnly,
@@ -48,9 +53,18 @@ pub struct Run {
     pub mission: u32,
     pub play: Play,
     pub started: u64,
-    /// The end signal went out (the escape's 0x15).
+    /// The end signal went out (the escape's 0x15) and was logged.
     pub ended: bool,
     pub camera: Option<boss::OverlayView>,
+}
+
+/// The running ride's sections as (first, last) frames, for the scripts'
+/// `event_path` (DAT_142b59840's MPOP list).
+static COURSE_POINTS: std::sync::Mutex<Vec<(i32, i32)>> = std::sync::Mutex::new(Vec::new());
+
+/// The ride's section frames for `eh22_path_move_next` / `_before`.
+pub fn course_points() -> Vec<(i32, i32)> {
+    COURSE_POINTS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
 static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -70,7 +84,7 @@ pub struct Minigames {
 
 impl Minigames {
     pub fn running(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| !r.ended)
+        self.run.is_some()
     }
 }
 
@@ -112,6 +126,7 @@ fn start(
             Play::Ride {
                 ride: Box::new(Ride::new(&mpop, &tiaf).ok()?),
                 position: at,
+                seen: Default::default(),
             }
         }
         _ => Play::BaseOnly,
@@ -152,7 +167,7 @@ pub fn tick(
     mut games: ResMut<Minigames>,
     mut game: ResMut<Game>,
     area: Option<Res<AreaRes>>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
+    mut gallery: ResMut<enemy_gallery::EnemyGallery>,
     mut rig: ResMut<CameraRig>,
 ) {
     let Some(area) = area else { return };
@@ -173,6 +188,14 @@ pub fn tick(
                 "loaded":run.is_some(),
                 "rules":run.as_ref().is_some_and(|r| !matches!(r.play, Play::BaseOnly))}),
             );
+            if let Some(Run {
+                play: Play::Ride { ride, .. },
+                ..
+            }) = run.as_ref()
+                && let Ok(mut p) = COURSE_POINTS.lock()
+            {
+                *p = ride.sections.iter().map(|s| (s.start, s.end)).collect();
+            }
             games.run = run;
             break;
         }
@@ -180,12 +203,12 @@ pub fn tick(
     let holds = games
         .run
         .as_ref()
-        .is_some_and(|r| !r.ended && !matches!(r.play, Play::BaseOnly));
+        .is_some_and(|r| !matches!(r.play, Play::BaseOnly));
     HOLDS_SORA.store(holds, std::sync::atomic::Ordering::Relaxed);
     let Some(run) = games.run.as_mut() else {
         return;
     };
-    if run.ended || area.transition.is_some() {
+    if area.transition.is_some() {
         return;
     }
     run.base.camera_task();
@@ -219,7 +242,31 @@ pub fn tick(
             run.camera = Some(view(&camera, vertical(ESCAPE_FOV)));
             game.sora.player.position = from_world(sora.pos).to_array();
         }
-        Play::Ride { ride, position } => {
+        Play::Ride {
+            ride,
+            position,
+            seen,
+        } => {
+            // The dragon's script moves the rail (traps 5:28..5:32 on its
+            // world's walker, the MG object's +0x110..+0x128): a move it
+            // started plays here; a play request goes to task A.
+            for a in gallery.actors.iter_mut() {
+                let id = a.id as u32;
+                let Some(b) = a.battle.as_mut() else { continue };
+                let enemy_battle::Brain::Script(script) = &mut b.brain else {
+                    continue;
+                };
+                let walker = script.eh22_mut();
+                if walker.moving != 0 && !ride.is_moving() {
+                    ride.play_section(walker.current, walker.moving == 1);
+                }
+                // FUN_1405540d0 keeps the request (-1: none) for task A;
+                // `u32::MAX` marks one already handed over.
+                if walker.play_value != NO_PLAY && !seen.insert(id) {
+                    ride.request_play(walker.play_value as i32, walker.play);
+                }
+                walker.play_value = NO_PLAY;
+            }
             let events = ride.step(&RideInput {
                 stick: [stick.x, stick.y],
                 player_pos: *position,
@@ -236,6 +283,16 @@ pub fn tick(
                         run.camera = Some(view(&c.world, c.fov_rad));
                     }
                     RideEvent::SectionDone { section } => {
+                        // The host ends the walker's move once it arrived.
+                        for a in gallery.actors.iter_mut() {
+                            if let Some(b) = a.battle.as_mut()
+                                && let enemy_battle::Brain::Script(script) = &mut b.brain
+                            {
+                                let walker = script.eh22_mut();
+                                walker.moving = 0;
+                                walker.value = ride.time;
+                            }
+                        }
                         game.event(serde_json::json!({"event":"minigame_section_done",
                             "tick":tick,"section":section}));
                     }
@@ -248,7 +305,15 @@ pub fn tick(
     }
     rig.extra_view = run.camera.or(rig.extra_view);
     // FUN_1403aabe0: the end signal goes to the area's signal entries.
-    for signal in signals.into_iter().take(1) {
+    // FUN_1403aabe0: the signal goes to the area's signal entries and to
+    // every script, the mission's among them (its rule takes the clear).
+    // The escape raises 0x15 every second tick past its last frame, and the
+    // course keeps running until the mission hands the area on.
+    for signal in signals {
+        game.mission_signals.push((signal as i32, 0));
+        if run.ended {
+            continue;
+        }
         run.ended = true;
         let jump = area
             .source

@@ -14552,9 +14552,11 @@ pub fn camp_tick(
             || game.sephiroth_tour
             || game.enemy_battle_tour
             || game.outfit_tour.is_some()
+            || minigame_room::holds_sora()
         {
             // The magic, Sephiroth, enemy combat and outfit tours never open the
-            // camp (the enemy roster runs past the camp check's ticks).
+            // camp (the enemy roster runs past the camp check's ticks), nor does
+            // a run a course minigame drives.
             0
         } else if game.versus {
             // A screen's script's keys.

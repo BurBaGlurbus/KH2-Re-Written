@@ -194,6 +194,11 @@ pub const LASER_PARTNER: u32 = 0xffff_fff0;
 pub const ENEMY: u32 = 1;
 
 impl Env for BrainEnv<'_> {
+    /// The final ride's sections (minigame_room.rs): the points the
+    /// `eh22_path_*` traps move between.
+    fn event_path(&self) -> Vec<(i32, i32)> {
+        super::minigame_room::course_points()
+    }
     fn battle(&self) -> bool {
         self.facts.battle
     }
@@ -831,6 +836,12 @@ pub struct MadeTarget {
 }
 
 impl ScriptBrain {
+    /// The `eh22_path_*` walker of this script's world (minigame_room.rs
+    /// keeps the final ride in step with it).
+    pub fn eh22_mut(&mut self) -> &mut enemy::world::Eh22 {
+        &mut self.world.eh22
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn load(
         source: &ProbeSource,
