@@ -1,35 +1,315 @@
 //! The area's crowds each tick (`crate::crowds`): their members step with
 //! the camera and Sora (FUN_14041f830 → FUN_140412b90 after the crowd's
-//! own tick), and the unattended `--crowd-tour` turns the view over them.
+//! own tick), they make their real enemies through the area's enemies
+//! (`area_enemies`, on with `KH2RW_AREA_ENEMIES=1`), and each of those that
+//! falls is the crowd's message 0x4b. The unattended `--crowd-tour` stands
+//! Sora in the first group and turns the view.
 use super::*;
+use enemy::crowd::{Floor, Host, Sora, View};
 
-/// The tour: Sora stands at the first crowd's first group or member from
-/// tick 20, the camera turns a full circle by tick 260.
+/// The tour: Sora stands 1000 out from the first crowd's first group from
+/// tick 20, facing it (members past 700 hold their places), then from tick
+/// 150 at its centre (they scatter, or make their enemies), the view turning.
 const TOUR_PLACE: u64 = 20;
+const TOUR_IN: u64 = 150;
+const TOUR_DEFEAT: u64 = 200;
 pub const CAPTURES: [u64; 4] = [60, 120, 180, 240];
 pub const END: u64 = 300;
+/// FUN_14041eb30's box round a member (DAT_1407536c0 / DAT_1407536d0).
+const BOX_LOW: [f32; 3] = [-256., -512., -256.];
+const BOX_HIGH: [f32; 3] = [256., 0., 256.];
+/// [I] The view's width for the frustum test (the room draws 16:9).
+const ASPECT: f32 = 16. / 9.;
+/// [I] The serials the room gives a crowd's enemies: the area's enemies take
+/// their AI only with a serial (a made object has no spawn record).
+const SERIAL: u16 = 0xc000;
 
-pub fn tick(mut game: ResMut<Game>, mut rig: ResMut<CameraRig>, area: Option<ResMut<AreaRes>>) {
+/// The crowd's view of the field this tick.
+struct Field<'a> {
+    game: &'a mut Game,
+    gallery: Option<&'a mut enemy_gallery::EnemyGallery>,
+    view: View,
+    tan_up: f32,
+    /// Enemies asked of the gallery this tick (it makes them next).
+    asked: Vec<u32>,
+    culled: Vec<u64>,
+}
+
+impl Field<'_> {
+    fn sees(&self, p: [f32; 3]) -> [bool; 6] {
+        let c = self.view.to_camera(p);
+        let h = c[2] * self.tan_up;
+        let w = h * ASPECT;
+        [
+            c[2] < 1.,
+            c[0] < -w,
+            c[0] > w,
+            c[1] < -h,
+            c[1] > h,
+            c[2] > 100_000.,
+        ]
+    }
+
+    fn fighting(&self) -> impl Iterator<Item = &enemy_gallery::GalleryActor> {
+        self.gallery
+            .iter()
+            .flat_map(|g| g.actors.iter())
+            .filter(|a| {
+                a.battle
+                    .as_ref()
+                    .is_some_and(|b| b.brain.alive() && !b.brain.gone())
+            })
+    }
+}
+
+impl Floor for Field<'_> {
+    fn floor(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<[f32; 3]> {
+        match &self.game.world {
+            RoomWorld::Map(map) => map
+                .line(to_world(from), to_world(to), mask)
+                .map(|(p, _)| to_world(p)),
+            RoomWorld::Triangles(_) => None,
+        }
+    }
+}
+
+impl Host for Field<'_> {
+    /// FUN_1403f3ed0: out only when every corner of the box is outside one
+    /// side of the view.
+    fn in_view(&self, at: [f32; 3]) -> bool {
+        let mut out = [true; 6];
+        for k in 0..8 {
+            let corner = std::array::from_fn(|i| {
+                at[i]
+                    + if k >> i & 1 == 0 {
+                        BOX_LOW[i]
+                    } else {
+                        BOX_HIGH[i]
+                    }
+            });
+            let s = self.sees(corner);
+            for (o, x) in out.iter_mut().zip(s) {
+                *o &= x;
+            }
+        }
+        !out.iter().any(|&o| o)
+    }
+
+    fn spawn(&mut self, enemy: u32, at: [f32; 3], yaw: f32, args: [i32; 2]) -> bool {
+        if !area_enemies::enabled() {
+            return false;
+        }
+        let pending = self.asked.len();
+        let Some(gallery) = self.gallery.as_deref_mut() else {
+            return false;
+        };
+        let standing = gallery
+            .actors
+            .iter()
+            .filter(|a| a.battle.as_ref().is_none_or(|b| !b.brain.gone()))
+            .count();
+        if standing + pending >= enemy_gallery::MAX_ACTORS {
+            return false;
+        }
+        let Some(entry) = gallery.catalog.entries.iter().position(|e| {
+            e.object_id == enemy
+                && enemy_battle::supported(e)
+                && e.model_available
+                && (e.motions_available || e.animation_name.is_empty())
+        }) else {
+            return false;
+        };
+        let serial = SERIAL | (gallery.actors.len() + pending) as u16;
+        gallery.queue_spawn_with(
+            entry,
+            Vec3::from_array(to_world(at)),
+            ::area::wrap(std::f32::consts::PI - yaw),
+            serial,
+            args,
+            enemy_script::Carried::default(),
+        );
+        self.asked.push(enemy);
+        true
+    }
+
+    fn cull_out_of_view(&mut self) {
+        let out = self
+            .fighting()
+            .find(|a| !self.in_view(to_world(a.position.to_array())))
+            .map(|a| a.id);
+        if let (Some(id), Some(g)) = (out, self.gallery.as_deref_mut()) {
+            let keep = g.selected;
+            g.selected = Some(id);
+            g.remove_selected();
+            g.selected = keep.filter(|&k| k != id);
+            self.culled.push(id);
+        }
+    }
+
+    fn live(&self, enemy: Option<u32>) -> u32 {
+        let catalog = self.gallery.as_deref().map(|g| &g.catalog);
+        let made = self
+            .fighting()
+            .filter(|a| {
+                enemy.is_none_or(|k| {
+                    catalog
+                        .is_some_and(|c| c.entries.get(a.entry).is_some_and(|e| e.object_id == k))
+                })
+            })
+            .count();
+        let asked = self
+            .asked
+            .iter()
+            .filter(|&&k| enemy.is_none_or(|e| e == k))
+            .count();
+        (made + asked) as u32
+    }
+
+    /// [I] The room has no event holding the field while it runs.
+    fn in_event(&self) -> bool {
+        false
+    }
+
+    fn sora_can_act(&self) -> bool {
+        self.game.sora.vitals.hp > 0
+    }
+
+    fn signal(&mut self, signal: i32) {
+        self.game.mission_signals.push((signal, 0));
+        let tick = self.game.tick;
+        self.game
+            .event(serde_json::json!({"event":"crowd_signal","tick":tick,"signal":signal}));
+    }
+}
+
+pub fn tick(
+    mut game: ResMut<Game>,
+    mut rig: ResMut<CameraRig>,
+    area: Option<ResMut<AreaRes>>,
+    gallery: Option<ResMut<enemy_gallery::EnemyGallery>>,
+    mut alive: Local<std::collections::HashMap<u64, u32>>,
+) {
     let Some(mut area) = area else { return };
     let tick = game.tick;
     if game.crowd_tour {
         tour(&mut game, &mut rig, &area, tick);
     }
+    if area.current.crowds.is_empty() {
+        alive.clear();
+        return;
+    }
     // The camera rig is in the engine's frame (+Y down), as the members.
-    let eye = Vec3::from_array(rig.camera.eye);
-    let look = Vec3::from_array(rig.camera.look_at);
-    let forward = (look - eye).normalize_or_zero();
-    let sora = to_world(game.sora.player.position);
+    let view = View::look(rig.camera.eye, rig.camera.look_at);
+    let tan_up = (rig.camera.vertical_fov() * 0.5).tan();
+    let sora_at = to_world(game.sora.player.position);
+    let yaw = game.sora.player.yaw;
+    // Scene facing (sin, cos) in the engine's frame.
+    let sora = Sora {
+        at: sora_at,
+        facing: [yaw.sin(), 0., -yaw.cos()],
+    };
+    let mut gallery = gallery;
+    // A crowd's enemy that left (its script's leave) is freed, as the
+    // engine frees a leaving object; the room keeps others' actors.
+    if let Some(g) = gallery.as_deref_mut() {
+        let left: Vec<u64> = g
+            .actors
+            .iter()
+            .filter(|a| a.spawn_serial & SERIAL == SERIAL)
+            .filter(|a| a.battle.as_ref().is_some_and(|b| b.brain.gone()))
+            .map(|a| a.id)
+            .collect();
+        for id in left {
+            let keep = g.selected.filter(|&k| k != id);
+            g.select(id);
+            g.remove_selected();
+            g.selected = keep;
+        }
+    }
+    // [Tour aid] One of the crowd's enemies is struck down at tick 200, so
+    // the count of the fallen shows in the run.
+    if game.crowd_tour
+        && tick == TOUR_DEFEAT
+        && let Some(g) = gallery.as_deref_mut()
+    {
+        let kinds: Vec<u32> = area
+            .current
+            .crowds
+            .iter()
+            .flat_map(|c| c.enemies())
+            .collect();
+        let target = g
+            .actors
+            .iter()
+            .filter(|a| a.battle.as_ref().is_some_and(|b| b.brain.alive()))
+            .find(|a| {
+                g.catalog
+                    .entries
+                    .get(a.entry)
+                    .is_some_and(|e| kinds.contains(&e.object_id))
+            })
+            .map(|a| a.id);
+        if let Some(id) = target {
+            g.select(id);
+            g.defeat_selected();
+        }
+    }
+    // The crowds' enemies struck down since the last tick (message 0x4b):
+    // up last tick, now at 0 HP. [I] One that leaves (its script's leave)
+    // sends nothing.
+    let mut fallen: Vec<u32> = Vec::new();
+    if let Some(g) = gallery.as_deref() {
+        let mut now = std::collections::HashMap::new();
+        for a in &g.actors {
+            let (Some(e), Some(b)) = (g.catalog.entries.get(a.entry), a.battle.as_ref()) else {
+                continue;
+            };
+            if b.brain.alive() && !b.brain.gone() {
+                now.insert(a.id, e.object_id);
+            } else if b.brain.hp() <= 0
+                && let Some(&kind) = alive.get(&a.id)
+            {
+                fallen.push(kind);
+            }
+        }
+        *alive = now;
+    }
     let started = std::time::Instant::now();
     let mut members = 0;
+    let mut field = Field {
+        game: &mut game,
+        gallery: gallery.as_deref_mut(),
+        view,
+        tan_up,
+        asked: Vec::new(),
+        culled: Vec::new(),
+    };
     for c in &mut area.current.crowds {
-        c.tick(eye, forward, sora);
+        let kinds = c.enemies();
+        for _ in fallen.iter().filter(|k| kinds.contains(k)) {
+            c.fallen(&mut field, sora.at);
+        }
+        c.tick(&mut field, &view, &sora);
         members += c.members.len();
     }
-    if members > 0 && (tick % 60 == 0 || game.crowd_tour) {
+    let (asked, culled) = (field.asked.len(), field.culled.len());
+    for id in std::mem::take(&mut field.culled) {
+        alive.remove(&id);
+    }
+    if tick.is_multiple_of(60) || game.crowd_tour {
         let micros = started.elapsed().as_micros() as u64;
+        let counts: Vec<_> = area
+            .current
+            .crowds
+            .iter()
+            .map(|c| {
+                serde_json::json!({"object":c.object,"members":c.counts.members,
+                "killed":c.counts.killed,"live":c.counts.live,"charge":c.counts.charge})
+            })
+            .collect();
         game.event(serde_json::json!({"event":"crowd_tick","tick":tick,
-            "members":members,"micros":micros}));
+            "members":members,"micros":micros,"asked":asked,"culled":culled,
+            "fallen":fallen.len(),"crowds":counts}));
     }
 }
 
@@ -54,27 +334,19 @@ fn tour(game: &mut Game, rig: &mut CameraRig, area: &AreaRes, tick: u64) {
     let at = c
         .groups
         .first()
-        .copied()
+        .map(|g| g.at)
         .or(c.members.first().map(|m| m.base));
     let Some(at) = at else { return };
     if tick >= TOUR_PLACE {
-        // Sora stands at the first group's spawn and turns a full circle
-        // over the capture ticks, so the group is in view at every one.
         let p = to_world(at);
-        let turn = (tick - TOUR_PLACE) as f32 / 240. * std::f32::consts::TAU;
-        game.sora.player.position = [p[0], p[1] + 50., p[2]];
-        game.sora.player.yaw = turn;
+        if tick < TOUR_IN {
+            game.sora.player.position = [p[0] + 1000., p[1] + 50., p[2]];
+            game.sora.player.yaw = -std::f32::consts::FRAC_PI_2;
+        } else {
+            let turn = (tick - TOUR_IN) as f32 / 150. * std::f32::consts::TAU;
+            game.sora.player.position = [p[0], p[1] + 50., p[2]];
+            game.sora.player.yaw = turn;
+        }
         rig.recenter_queued = true;
-    }
-    if CAPTURES.contains(&tick) {
-        let eye = Vec3::from_array(rig.camera.eye);
-        let forward = (Vec3::from_array(rig.camera.look_at) - eye).normalize_or_zero();
-        let ahead = c
-            .members
-            .iter()
-            .filter(|m| m.alpha > 0 && (Vec3::from_array(m.position) - eye).dot(forward) > 0.)
-            .count();
-        game.event(serde_json::json!({"event":"crowd_view","tick":tick,
-            "eye":rig.camera.eye,"look":rig.camera.look_at,"ahead":ahead}));
     }
 }

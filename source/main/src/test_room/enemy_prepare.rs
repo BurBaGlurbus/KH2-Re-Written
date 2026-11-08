@@ -278,6 +278,8 @@ fn fighters_of(area: &::area::Area) -> Option<(Arc<ProbeSource>, Vec<Entry>, u16
         .iter()
         .flat_map(|o| &o.point.entities)
         .map(|e| e.object)
+        // A crowd's members turn into real enemies of their own kinds.
+        .flat_map(|id| std::iter::once(id).chain(crate::crowds::enemies_of(id)))
         .filter(|id| r.fighters.contains_key(id))
         .collect();
     ids.sort_unstable();

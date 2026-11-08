@@ -903,6 +903,7 @@ impl AreaSource {
     /// engine's default seed here; the game's is wherever play left it.
     fn crowds(&mut self, spawns: &[Spawn], map: &collision::World) -> Vec<crate::crowds::Crowd> {
         use enemy::crowd;
+        crate::crowds::forget();
         let floor = crate::crowds::MapFloor(map);
         let mut rng = enemy::world::Lcg::default();
         let mut out: Vec<crate::crowds::Crowd> = Vec::new();
@@ -926,7 +927,12 @@ impl AreaSource {
                     out.len() - 1
                 }
             };
-            out[k].add_spawn(&mut rng, s.entity.position, &floor);
+            out[k].add_spawn(
+                &mut rng,
+                s.entity.position,
+                [s.entity.arg1 as i32, s.entity.arg2 as i32],
+                &floor,
+            );
         }
         out
     }

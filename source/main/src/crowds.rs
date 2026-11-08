@@ -4,10 +4,24 @@
 //! points of the crowd object's own effect (the PAX in `obj/<name>.mdlx`, its
 //! program 203 sprite groups, the draw FUN_1404d7ed0 that the prizes and Trinity
 //! Limit's shots use).
-use bevy::prelude::*;
 use data::object_effect::Dpd;
-use enemy::crowd::{self, Floor, Member};
-use std::sync::Arc;
+use enemy::crowd::{self, Counts, Floor, Group, Host, Member, Sora, State, View};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// The real enemies each crowd objentry of the loaded area makes, for the
+/// enemy read-ahead (`enemy_prepare`), so none is read as it appears.
+static ENEMIES: Mutex<Option<HashMap<u32, Vec<u32>>>> = Mutex::new(None);
+
+/// The real enemies `object`'s crowd makes, if it is a crowd of the area.
+pub fn enemies_of(object: u32) -> Vec<u32> {
+    ENEMIES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&object).cloned())
+        .unwrap_or_default()
+}
 
 /// One crowd objentry's pool (FUN_14041f660 / FUN_14041f7c0).
 pub struct Crowd {
@@ -17,10 +31,14 @@ pub struct Crowd {
     pub dpd: Option<Arc<Dpd>>,
     pub sprites: Option<Arc<::effect::prize::Prize>>,
     pub members: Vec<Member>,
-    /// M_EX760: each group's spawn (DAT_142af8410 + 0x20 g), engine frame.
-    pub groups: Vec<[f32; 3]>,
+    /// M_EX760: each spawn's group (DAT_142af8410 + 0x20 g), engine frame.
+    pub groups: Vec<Group>,
+    /// The class's globals.
+    pub counts: Counts,
     /// M_EX660: the eight sway offsets (DAT_140754eb0).
     pub sway: crowd::Sway,
+    /// The engine generator (DAT_140783ca0) for the crowd's draws.
+    pub rng: enemy::world::Lcg,
     /// Spawns whose members did not fit the pool.
     pub refused: u32,
     /// The time the placement took (the loading thread's, not a frame's).
@@ -40,7 +58,9 @@ impl Crowd {
             sprites,
             members: Vec::new(),
             groups: Vec::new(),
+            counts: Counts::default(),
             sway: crowd::Sway::default(),
+            rng: enemy::world::Lcg::default(),
             refused: 0,
             placed_micros: 0,
         }
@@ -54,56 +74,98 @@ impl Crowd {
         }
     }
 
-    /// FUN_140425990 / FUN_140427570 for one spawn (engine frame).
-    pub fn add_spawn(&mut self, rng: &mut enemy::world::Lcg, at: [f32; 3], floor: &impl Floor) {
+    /// The real enemies the crowd's members turn into.
+    pub fn enemies(&self) -> Vec<u32> {
+        if self.sub == crowd::SUB_M_EX760 {
+            vec![crowd::M_EX760_KIND.enemy, crowd::M_EX760_RARE.enemy]
+        } else {
+            vec![crowd::M_EX660_KIND.enemy]
+        }
+    }
+
+    /// FUN_140425990 / FUN_140427570 for one spawn (engine frame) and its
+    /// init (FUN_140425370 / FUN_140426620: argument 1 is the made enemies'
+    /// argument; for M_EX660 an argument 2 of 100 starts the charge).
+    pub fn add_spawn(
+        &mut self,
+        rng: &mut enemy::world::Lcg,
+        at: [f32; 3],
+        args: [i32; 2],
+        floor: &impl Floor,
+    ) {
         let started = std::time::Instant::now();
         let made = if self.sub == crowd::SUB_M_EX760 {
             let group = self.groups.len() as u8;
-            self.groups.push(at);
             crowd::place_m_ex760(rng, at, group, floor)
         } else {
+            if args[1] == 100 {
+                self.counts.charge = true;
+            }
             crowd::place_m_ex660(rng, at, floor)
         };
+        if args[0] != 0 {
+            self.counts.arg1 = args[0];
+        }
         // The pool's allocator gives no record once its count is used up.
         let room = self.capacity().saturating_sub(self.members.len());
-        self.refused += made.len().saturating_sub(room) as u32;
+        let taken = made.len().min(room);
+        self.refused += (made.len() - taken) as u32;
+        if self.sub == crowd::SUB_M_EX760 {
+            let mut g = Group::new(at);
+            g.members = taken as i32;
+            self.groups.push(g);
+        }
+        self.counts.members += taken as i32;
         self.members.extend(made.into_iter().take(room));
+        ENEMIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(self.object, self.enemies());
         self.placed_micros += started.elapsed().as_micros() as u64;
     }
 
-    /// FUN_140425ed0 / FUN_140427d30 and each member's callback for a tick:
-    /// `eye` and `forward` are the camera (engine frame), `sora` Sora's place.
-    pub fn tick(&mut self, eye: Vec3, forward: Vec3, sora: [f32; 3]) {
+    /// FUN_140425ed0 / FUN_140427d30 and each member's callback for a tick.
+    pub fn tick(&mut self, host: &mut impl Host, view: &View, sora: &Sora) {
+        // The records whose callback ended are freed (FUN_140411b90).
+        self.members.retain(|m| m.state != State::Gone);
         if self.sub == crowd::SUB_M_EX760 {
-            let reach = crowd::groups_in_reach(&self.groups, sora);
-            let camera_to_sora = (Vec3::from_array(sora) - eye).length();
+            crowd::m_ex760_tick(host, &mut self.groups, &mut self.counts, view, sora);
             for m in &mut self.members {
-                if !reach.get(m.group as usize).copied().unwrap_or(false) {
-                    continue;
-                }
-                let d = Vec2::new(sora[0] - m.position[0], sora[2] - m.position[2]);
-                // [Not built] under 700 the member chases or becomes an enemy.
-                if d.length() >= 700. {
-                    let view = view_of(eye, forward, m.position);
-                    crowd::m_ex760_far(m, view, camera_to_sora);
-                }
+                crowd::m_ex760_step(
+                    host,
+                    m,
+                    &mut self.groups,
+                    &mut self.counts,
+                    view,
+                    sora,
+                    &mut self.rng,
+                );
             }
         } else {
             self.sway.tick();
-            for m in &mut self.members {
-                let ahead = (Vec3::from_array(m.base) - eye).dot(forward);
-                crowd::m_ex660_step(m, &self.sway, ahead, sora);
+            self.counts.near.clear();
+            for (k, m) in self.members.iter_mut().enumerate() {
+                crowd::m_ex660_member(m, k, &self.sway, view, sora.at, &mut self.counts);
             }
+            crowd::m_ex660_spawn(host, &self.counts, view, sora.at, &mut self.rng);
+        }
+    }
+
+    /// Message 0x4b: one of the crowd's enemies fell (FUN_140425200 /
+    /// FUN_140426600).
+    pub fn fallen(&mut self, host: &mut impl Host, sora: [f32; 3]) {
+        if self.sub == crowd::SUB_M_EX760 {
+            self.counts.killed += 1;
+        } else {
+            crowd::m_ex660_fallen(host, &mut self.members, &mut self.counts, sora);
         }
     }
 }
 
-/// A point in the camera's frame: x and y across, z ahead.
-fn view_of(eye: Vec3, forward: Vec3, p: [f32; 3]) -> [f32; 3] {
-    let d = Vec3::from_array(p) - eye;
-    let right = forward.cross(Vec3::Y).normalize_or_zero();
-    let up = right.cross(forward).normalize_or_zero();
-    [d.dot(right), d.dot(up), d.dot(forward)]
+/// Forgets the last area's crowds (a new area's load starts this).
+pub fn forget() {
+    *ENEMIES.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The map's floor for the crowds' placement (FUN_14040c2b0's segment).
@@ -142,15 +204,30 @@ mod tests {
         let mut c = Crowd::new(1367, crowd::SUB_M_EX660, None);
         let mut rng = enemy::world::Lcg(5);
         for _ in 0..31 {
-            c.add_spawn(&mut rng, [0., 0., 0.], &Flat);
+            c.add_spawn(&mut rng, [0., 0., 0.], [0, 0], &Flat);
         }
         assert_eq!(c.members.len(), crowd::POOL_M_EX660);
         assert_eq!(c.refused, 31 * 49 - 1500);
+        assert_eq!(c.counts.members, 1500);
+        assert_eq!(enemies_of(1367), vec![crowd::M_EX660_KIND.enemy]);
     }
 
     #[test]
-    fn the_view_frame_puts_ahead_on_z() {
-        let v = view_of(Vec3::ZERO, Vec3::Z, [0., 0., 500.]);
-        assert!((v[2] - 500.).abs() < 1e-3 && v[0].abs() < 1e-3);
+    fn an_m_ex760_spawn_makes_a_group_of_its_members() {
+        let mut c = Crowd::new(1366, crowd::SUB_M_EX760, None);
+        let mut rng = enemy::world::Lcg(5);
+        c.add_spawn(&mut rng, [0., 0., 0.], [0, 0], &Flat);
+        assert_eq!(c.groups.len(), 1);
+        assert_eq!(c.groups[0].members, c.members.len() as i32);
+        assert_eq!(c.counts.members, c.members.len() as i32);
+    }
+
+    #[test]
+    fn argument_2_of_100_starts_the_charge() {
+        let mut c = Crowd::new(1367, crowd::SUB_M_EX660, None);
+        let mut rng = enemy::world::Lcg(5);
+        c.add_spawn(&mut rng, [0., 0., 0.], [3, 100], &Flat);
+        assert!(c.counts.charge);
+        assert_eq!(c.counts.arg1, 3);
     }
 }
