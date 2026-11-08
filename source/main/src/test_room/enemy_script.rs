@@ -701,6 +701,8 @@ pub struct ScriptBrain {
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
     pub sora_hp: Vec<i32>,
     pub sora_mpdrive: Vec<f32>,
+    /// Puzzle pieces `jigsaw_get` gave (1:364): (puzzle, piece).
+    pub jigsaw: Vec<(u8, u8)>,
     /// Presentation requests for the host: the trap's name, the object it
     /// names and its argument words.
     pub presentations: Vec<(&'static str, Option<u32>, [u32; 8])>,
@@ -1053,6 +1055,7 @@ impl ScriptBrain {
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
+            jigsaw: Vec::new(),
             presentations: Vec::new(),
             command_image: None,
             occ: Vec::new(),
@@ -1800,6 +1803,11 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.sora_hp.push(words[0] as i32),
+                Event::Service {
+                    name: "jigsaw_get",
+                    words,
+                    ..
+                } => self.jigsaw.push((words[0] as u8, words[1] as u8)),
                 Event::Service {
                     name: "obj_start_mpdrive",
                     object: Some(PLAYER_OBJECT),

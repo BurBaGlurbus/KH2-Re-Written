@@ -393,6 +393,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             _ => {}
         }
         let hp = std::mem::take(&mut a.sora_hp);
+        game.jigsaw_got.append(&mut a.jigsaw);
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);

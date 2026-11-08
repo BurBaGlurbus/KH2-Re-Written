@@ -113,6 +113,8 @@ pub struct AreaSource {
     members: MemberTable,
     /// 03system `trsr`.
     treasures: Vec<data::journal_table::Treasure>,
+    /// `15jigsaw.bin` (FUN_1403e7310): where each puzzle piece lies.
+    pieces: Vec<data::journal_table::Piece>,
 }
 
 /// The object that offers a door between worlds or the like: a type-8 object
@@ -245,6 +247,8 @@ pub struct LoadedArea {
     pub npcs: Vec<FieldNpc>,
     /// The treasure chests of this area's spawns (objentry type 10).
     pub chests: Vec<crate::chests::Chest>,
+    /// The puzzle pieces of this area's spawns (objentry type 0x18).
+    pub pieces: Vec<crate::pieces::FieldPiece>,
     /// Spawn-type-2 townspeople waiting for their zone.
     pub deferred: Vec<Deferred>,
     /// Libretto scripts by talk id and their message texts.
@@ -463,6 +467,11 @@ impl AreaSource {
                 data::journal_table::read_treasures(bytes).ok()
             })
             .unwrap_or_default();
+        let pieces = library
+            .read("15jigsaw.bin")
+            .ok()
+            .and_then(|b| data::journal_table::read_pieces(&b).ok())
+            .unwrap_or_default();
         Ok(Self {
             source,
             library,
@@ -471,6 +480,7 @@ impl AreaSource {
             program_areas,
             members,
             treasures,
+            pieces,
             arif,
             last_pair: None,
             place_names,
@@ -502,6 +512,7 @@ impl AreaSource {
             kind_index: self.kind_index.clone(),
             kind_programs: self.kind_programs.clone(),
             treasures: self.treasures.clone(),
+            pieces: self.pieces.clone(),
             kind_base: self.kind_base + self.kinds.len(),
             rng: self.rng,
             place_names: HashMap::new(),
@@ -680,6 +691,7 @@ impl AreaSource {
         let save_entrances = self.save_entrances(&spawns);
         let world_points = self.world_points(&spawns);
         let chests = self.chests(world, area, &spawns);
+        let pieces = self.pieces(world, area, &spawns);
         let gates = self.gates(code, &spawns, &state.setup.events);
         // Every placement of the active points: a town's shopkeepers pop in by
         // zone (spawn type 2), which `activate` passes over.
@@ -741,6 +753,7 @@ impl AreaSource {
                 bobs,
                 npcs,
                 chests,
+                pieces,
                 deferred,
                 scripts,
                 lines,
@@ -824,6 +837,52 @@ impl AreaSource {
                 item: row.map(|r| r.item),
                 bit: row.map_or(0, |r| r.opened),
                 state: ChestState::Unread,
+            });
+        }
+        out
+    }
+
+    /// The spawns of type-0x18 objects (FUN_1403df930 → FUN_14041b010), each
+    /// on its `15jigsaw.bin` row (world, area, entity arg1; FUN_14041b1a0).
+    fn pieces(&mut self, world: u8, area: u8, spawns: &[Spawn]) -> Vec<crate::pieces::FieldPiece> {
+        use crate::pieces::{FieldPiece, OBJECT_TYPE, PieceKind, PieceState};
+        let mut kinds: HashMap<u32, Arc<PieceKind>> = HashMap::new();
+        let mut out = Vec::new();
+        for s in spawns {
+            let id = s.entity.object;
+            let Some(&oi) = self.object_index.get(&id) else {
+                continue;
+            };
+            if self.objects[oi].object_type != OBJECT_TYPE {
+                continue;
+            }
+            let kind = match kinds.get(&id) {
+                Some(k) => k.clone(),
+                None => {
+                    let object = self.objects[oi].clone();
+                    match PieceKind::load(&self.source, &mut self.library, &object) {
+                        Ok(k) => {
+                            let k = Arc::new(k);
+                            kinds.insert(id, k.clone());
+                            k
+                        }
+                        Err(e) => {
+                            eprintln!("Puzzle piece {id} not loaded: {e}");
+                            continue;
+                        }
+                    }
+                }
+            };
+            let record =
+                crate::pieces::record(&self.pieces, world, area, s.entity.arg1 as u8).copied();
+            let [x, y, z] = s.entity.position;
+            out.push(FieldPiece {
+                kind,
+                object: id,
+                position: Vec3::new(x, -y, -z),
+                yaw: s.yaw,
+                record,
+                state: PieceState::Unread,
             });
         }
         out

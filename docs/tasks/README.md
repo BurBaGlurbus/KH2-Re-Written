@@ -375,3 +375,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T448](T448-sidecar-ex400-ex420-traces.md) | Traces: Sidecar's Megalaser, B_EX400's Merge, B_EX420's deck | PARTIAL (traces): sources named; Sidecar needs its ride, B_EX400/B_EX420 their motions and frame effects in a run. |
 | [T449](T449-gpu-heat-idle.md) | GPU heat while standing still: where it goes, and 4× anti-aliasing at 200% | PASS for the cause and the 200% change; the owner's own conditions are NOT RUN. |
 | [T452](T452-synthesis.md) | Synthesis at the Moogle shops: mixdata, the rules, every page | PARTIAL: rules and pages unit-tested; no tour run yet. |
+| [T480](T480-field-puzzle-pieces.md) | Puzzle pieces in the field: placement, the take, `jigsaw_get` (#185) | PASS for the trace and the take in hb08; the Journal after a field take is NOT RUN. |

@@ -122,6 +122,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 327) => prize_get_all,
         (1, 342) => prize_appear_num,
         (1, 362) => treasure_get,
+        (1, 364) => jigsaw_get,
         (1, 296) => tutorial_open,
         (1, 359) => hook_command_image,
         (1, 360) => reset_command_image,
@@ -358,6 +359,10 @@ forward_traps! {
     prize_get_all = "prize_get_all_tr", Some(0), None, None;
     prize_appear_num = "prize_appear_num", None, None, Some(0);
     treasure_get = "treasure_get", None, None, None;
+    // 1:364 FUN_140431820: bit (piece & 31) of word (piece >> 5) + puzzle * 2
+    // of the save's piece words (save+0x24a0) is set; nothing else. The host
+    // owns the save.
+    jigsaw_get = "jigsaw_get", None, None, None;
     // FUN_1404316e0 makes a menu::TutorialWidget; the room has none.
     tutorial_open = "trap_tutorial_open", None, None, None;
     hook_command_image = "obj_hook_command_image", Some(0), None, None;

@@ -72,6 +72,7 @@ pub mod chest;
 pub mod cleanup;
 pub mod command_layout;
 pub mod debug_menu;
+pub mod piece;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -1630,6 +1631,13 @@ pub struct Game {
     pub chest_wanted: Option<usize>,
     /// The unattended `--chest-tour`.
     pub chest_tour: bool,
+    /// The unattended `--piece-tour`.
+    pub piece_tour: bool,
+    /// Pieces a script's `jigsaw_get` gave this tick: (puzzle, piece).
+    pub jigsaw_got: Vec<(u8, u8)>,
+    /// Texts due in the prize window as they are (FUN_1401595d0 with a
+    /// message already made, as a taken puzzle piece's name).
+    pub treasure_texts: Vec<Vec<u8>>,
     /// Action start tick and clip tick already scanned for sound triggers.
     pub sound_frame: Option<(u64, u32)>,
     pub effect_queue: Vec<EffectRequest>,
@@ -5982,6 +5990,14 @@ pub fn area_transition(
         &next,
         root.0,
     );
+    piece::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &next,
+        root.0,
+    );
     spawn_field_npcs(
         &mut commands,
         &mut meshes,
@@ -7281,6 +7297,14 @@ pub fn setup(
             a.current.state.setup.bg_mask,
         );
         chest::spawn(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+            &a.current,
+            world,
+        );
+        piece::spawn(
             &mut commands,
             &mut meshes,
             &mut materials,
@@ -11408,6 +11432,9 @@ pub fn hud_tick(
     let Hud { sheets, panels, .. } = &mut *hud;
     panels.update(&sheets[0].sequence);
     // FUN_1403c4330: `09 icon name`.
+    for t in std::mem::take(&mut game.treasure_texts) {
+        hud.treasure.push_prize(t);
+    }
     for id in std::mem::take(&mut game.treasure_items) {
         let text = camp.as_ref().and_then(|c| {
             let r = c.source.items.table.iter().find(|r| r.id == id)?;
@@ -16108,6 +16135,7 @@ fn prepare_with(
     let mut growth_tour = false;
     let mut prize_tour = false;
     let mut chest_tour = false;
+    let mut piece_tour = false;
     let mut npc_tour = false;
     let mut save_point_tour = false;
     let mut badge_tour = false;
@@ -16502,6 +16530,15 @@ fn prepare_with(
                         .ok_or("chest tour capture directory absent")?,
                 );
             }
+            Some("--piece-tour") if autoplay.is_none() => {
+                piece_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("piece tour capture directory absent")?,
+                );
+            }
             Some("--prize-tour") if autoplay.is_none() => {
                 prize_tour = true;
                 autoplay = Some(
@@ -16757,6 +16794,8 @@ fn prepare_with(
             .unwrap_or_else(|| magic_tour::captures(magic_shift))
     } else if chest_tour {
         chest::CAPTURES.to_vec()
+    } else if piece_tour {
+        piece::CAPTURES.to_vec()
     } else if prize_tour {
         prize_room::CAPTURES.to_vec()
     } else if growth_tour {
@@ -16815,6 +16854,8 @@ fn prepare_with(
         magic_tour::end() + magic_shift
     } else if chest_tour {
         chest::END
+    } else if piece_tour {
+        piece::END
     } else if prize_tour {
         prize_room::END
     } else if growth_tour {
@@ -17121,6 +17162,9 @@ fn prepare_with(
         decide_now: false,
         chest_wanted: None,
         chest_tour,
+        piece_tour,
+        jigsaw_got: Vec::new(),
+        treasure_texts: Vec::new(),
         sound_frame: None,
         effect_queue: Vec::new(),
         fx_queue: Vec::new(),
@@ -17733,6 +17777,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             field_npc_tick,
                             chest::tick,
+                            piece::tick,
                             chest::count_journal,
                             chest::sync_holdings,
                             story_events::tick,
@@ -17776,7 +17821,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         texa_tick,
                         (bob_levels, bob_present).chain(),
                         field_npc_spawn_new,
-                        (field_npc_present, chest::present),
+                        (field_npc_present, chest::present, piece::present),
                         dissolve_present,
                         camera_control,
                         first_person_fade,
