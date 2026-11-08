@@ -78,6 +78,7 @@ pub mod mickey;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
+pub mod spot_sounds;
 pub mod tutorial_pause;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
@@ -1641,6 +1642,10 @@ pub struct Game {
     /// How far this room's sounds carry (12soundinfo's 3D rate,
     /// FUN_1401def80).
     pub sound_range: f32,
+    /// The room reverb's wet return (presetWet × the 12soundinfo level).
+    pub reverb_wet: f32,
+    /// The room's spot sounds (`spot_sounds`).
+    pub spots: Vec<spot_sounds::Spot>,
     /// Items whose name window is due (FUN_1401595d0): the boxes that arrived.
     pub treasure_items: Vec<u16>,
     /// This tick's defeated objects' keys (FUN_1403db680) and the reaction
@@ -6081,7 +6086,22 @@ pub fn area_transition(
         0,
     );
     area.rendered = next.npcs.len();
-    game.world = RoomWorld::Map(MapWorld::new(next.take_collision()));
+    let collision = next.take_collision();
+    // FUN_140172a30 at collision load: the flagged polygons' spot sounds.
+    let spot = game
+        .step_info
+        .as_ref()
+        .filter(|(w, _)| *w == next.world)
+        .and_then(|(_, i)| i.spot(next.area));
+    game.spots = spot_sounds::collect(&collision, spot);
+    game.reverb_wet = audio::reverb::PRESET_WET
+        * audio::reverb::level(
+            game.step_info
+                .as_ref()
+                .filter(|(w, _)| *w == next.world)
+                .map_or(-1, |(_, i)| i.reverb(next.area)),
+        );
+    game.world = RoomWorld::Map(MapWorld::new(collision));
     game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
     game.ambient = room_ambient(&game.step_info, next.world, next.area);
     game.sound_range =
@@ -11095,7 +11115,11 @@ pub fn rumble_output(
     }
 }
 
+/// Sora's motion sounds, voices and footsteps play at his origin
+/// (FUN_1403b5b40: obj+0x670) through FUN_1401de150; the 500xxx weapon ids
+/// at the wielder (FUN_1403dadf0).
 pub fn sora_sounds(game: &mut Game) {
+    let origin = game.sora.player.position;
     let clip = game.poses[&game.sora.player.pose_key()];
     let frame = game.sora.player.motion_frame(&game.clips);
     let started = game.action_started;
@@ -11105,7 +11129,7 @@ pub fn sora_sounds(game: &mut Game) {
     };
     for &(at, id) in &game.clip_poses[clip].sounds {
         if from.is_none_or(|f| at > f) && at <= frame {
-            game.sound_queue.push((id, "swing"));
+            game.sound_at.push((id, "swing", origin));
         }
     }
     game.sound_frame = Some((started, frame));
@@ -11130,7 +11154,7 @@ pub fn sora_sounds(game: &mut Game) {
             // the same tick (vtbl priority 3 against 4) gives way [I].
             let dying = game.sora.player.dead() && from.is_none();
             if dying && let Some(id) = v.pick(1, 2) {
-                game.sound_queue.push((id, "voice"));
+                game.sound_at.push((id, "voice", origin));
             }
             for &(at, n) in &clip.voices {
                 if from.is_none_or(|f| at > f)
@@ -11138,7 +11162,7 @@ pub fn sora_sounds(game: &mut Game) {
                     && !(dying && at == 0)
                     && let Some(id) = v.pick(1, n)
                 {
-                    game.sound_queue.push((id, "voice"));
+                    game.sound_at.push((id, "voice", origin));
                 }
             }
         }
@@ -11154,7 +11178,7 @@ pub fn sora_sounds(game: &mut Game) {
     game.move_se_scan = Some((key.0, key.1, looped));
     for &(at, id) in &clip.sounds {
         if from.is_none_or(|f| at > f) && at <= looped {
-            game.sound_queue.push((id, "move_se"));
+            game.sound_at.push((id, "move_se", origin));
         }
     }
     // Frame trigger 2: footsteps on the floor polygon's material. Only map
@@ -11171,7 +11195,7 @@ pub fn sora_sounds(game: &mut Game) {
                 && at <= looped
                 && let Some(id) = game.steps.id(game.step_bank, p0, material)
             {
-                game.sound_queue.push((id, "footstep"));
+                game.sound_at.push((id, "footstep", origin));
             }
         }
     }
@@ -11348,8 +11372,65 @@ pub fn play_sounds(
             && gain > 0.
             && let Ok(mut mixer) = output.mixer.lock()
         {
+            // A 3D-bus sound also feeds the room reverb [I: which voices
+            // send is not traced, FUN_1400cf070's wantReverb].
             for layer in r.layers {
-                mixer.play_panned(layer, id, gain, 1., pan);
+                if r.bus != 0 && visual::sound::bus_3d(r.bus) {
+                    mixer.play_reverberant(layer, id, gain, 1., pan);
+                } else {
+                    mixer.play_panned(layer, id, gain, 1., pan);
+                }
+            }
+        }
+    }
+    // The room reverb's level (FUN_140137c00) and the spot sounds.
+    if let Some(output) = audio.output.as_ref()
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        mixer.set_reverb(game.reverb_wet);
+    }
+    if let Some(l) = listener.as_ref()
+        && !game.spots.is_empty()
+    {
+        let (start, stop) = spot_sounds::step(&mut game.spots, l);
+        let Audio { output, banks, .. } = &mut *audio;
+        for (i, at) in start {
+            let id = game.spots[i].sound;
+            let key = spot_sounds::SPOT_KEY | i as u32;
+            let Ok(Some(r)) = banks.request(id) else {
+                continue;
+            };
+            let (gain, pan) = r.placed(l.place(at, range));
+            game.spots[i].follow = Some((r.raw, r.music));
+            let polygon = game.spots[i].polygon;
+            game.event(serde_json::json!({"event":"spot_sound","tick":tick,"id":id,
+                "polygon":polygon,"at":at,"gain":gain,"pan":pan}));
+            if let Some(output) = output.as_ref()
+                && let Ok(mut mixer) = output.mixer.lock()
+            {
+                for layer in r.layers {
+                    mixer.play_reverberant(layer, key, gain, 1., pan);
+                }
+            }
+        }
+        if let Some(output) = output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for i in stop {
+                mixer.stop(spot_sounds::SPOT_KEY | i as u32);
+                let polygon = game.spots[i].polygon;
+                game.event(serde_json::json!({"event":"spot_sound_stop","tick":tick,
+                    "polygon":polygon}));
+            }
+            // A playing spot is heard from its fixed place as the camera
+            // moves (the LayoutManager's per-VSYNC distance and pan).
+            for (i, s) in game.spots.iter().enumerate() {
+                if let (spot_sounds::State::Playing(at), Some((raw, music))) = (&s.state, s.follow)
+                {
+                    let (v, pan) = l.place(*at, range);
+                    let gain = audio::spatial::curve(raw * v, music);
+                    mixer.steer(spot_sounds::SPOT_KEY | i as u32, gain, pan);
+                }
             }
         }
     }
@@ -12212,7 +12293,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         action_started,
         autoplay,
         log,
-        sound_queue,
+        sound_at,
         effect_queue,
         fx_calls,
         magic,
@@ -12521,7 +12602,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             if let Some(&id) = rt.hit_sounds.get(&atkp)
                 && id >= 0
             {
-                sound_queue.push((id as u32, "hit"));
+                sound_at.push((id as u32, "hit", rt.enemy.position));
             }
             // Spark at the contact point on the target's hit shape
             // (FUN_1403d1b40; a sphere here, so height = radius).
@@ -12843,7 +12924,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         if let Some(&id) = rt.hit_sounds.get(&atkp)
             && id >= 0
         {
-            sound_queue.push((id as u32, "sora_hit"));
+            sound_at.push((id as u32, "sora_hit", player.position));
         }
         // Sora's own victim sound (FUN_140410d60), from his object's bank.
         if counted {
@@ -13018,7 +13099,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     {
         for &(at, id) in &c.sounds {
             if from.is_none_or(|t| at > t) && at <= e.motion_tick {
-                sound_queue.push((id, "enemy"));
+                sound_at.push((id, "enemy", e.position));
             }
         }
     }
@@ -13993,6 +14074,7 @@ pub fn finish(
     music: Option<Res<MusicRes>>,
     compose: Option<Res<Compose>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
 ) {
     // Unattended runs warm up once the music decodes have finished (they
     // compete with the first pipeline compiles).
@@ -14122,11 +14204,13 @@ pub fn finish(
         game.event(serde_json::json!({"event":"party_camp_verdict","pass":pass}));
     }
     let window_closed = closed.read().count() > 0;
-    if keys.just_pressed(KeyCode::Escape)
-        || window_closed
-        || autoplay_done
-        || game.limit.is_some_and(|n| game.tick >= n)
-    {
+    // Esc opens the Game Settings overlay (`game_settings`); its Quit Game
+    // leaves, as on PC.
+    let quit = match &game_settings {
+        Some(g) => g.quit,
+        None => keys.just_pressed(KeyCode::Escape),
+    };
+    if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
         let code = if game.autoplay.is_some() && (!autoplay_done || game.autoplay_failed) {
             1
         } else {
@@ -14525,6 +14609,7 @@ pub fn field_running(
     debug: Res<debug_menu::DebugMenu>,
     game_over: Option<Res<game_over::GameOverRes>>,
     tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
@@ -14532,6 +14617,7 @@ pub fn field_running(
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
                 && tutorial_pause.is_none_or(|p| !p.up())
+                && game_settings.is_none_or(|g| !g.up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
 }
@@ -14574,6 +14660,11 @@ pub fn camp_tick(
     } else {
         glyph.map_or(c.glyph, usize::from)
     };
+    // Button Icons (CButtonIcon): a chosen type replaces the pad's own
+    // (FUN_1403af840 with Auto off).
+    if g != 0 && (1..=3).contains(&settings.current.button_icons) {
+        g = usize::from(settings.current.button_icons);
+    }
     // A window given a controller alone shows a pad's glyphs from the start.
     if g == 0
         && let Some(f) = input::pad_family(&pads, &controls)
@@ -17516,6 +17607,8 @@ fn prepare_with(
         info_texts: Vec::new(),
         sound_at: Vec::new(),
         sound_range: audio::spatial::silence_range(-1),
+        reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
+        spots: Vec::new(),
         treasure_items: Vec::new(),
         defeated_keys: Vec::new(),
         command_presses: Vec::new(),
@@ -17944,7 +18037,11 @@ fn prepare_with(
     } else {
         input_assign
     };
-    let controls = crate::pc_controls::load(input_assign, unattended_input);
+    let mut controls = crate::pc_controls::load(input_assign, unattended_input);
+    // The Game Settings overlay's saved Key Configuration.
+    if !unattended_input && let Some(keys) = &settings.current.keys {
+        keys.apply(&mut controls.bindings);
+    }
     let part_args = args.clone();
     let part = crate::host::Part::new(window_title, move |app: &mut crate::host::PartApp| {
         if let Some(area) = area_res {
@@ -18127,6 +18224,16 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             )
             .add_systems(Update, crate::skate::toggle)
             .add_systems(Update, settings_room::apply_settings)
+            .init_resource::<crate::game_settings::GameSettings>()
+            .add_systems(
+                Update,
+                (
+                    crate::game_settings::tick,
+                    crate::game_settings::open_keys,
+                    crate::game_settings::draw,
+                )
+                    .chain(),
+            )
             .add_systems(Update, rumble_output)
             .add_systems(
                 FixedUpdate,

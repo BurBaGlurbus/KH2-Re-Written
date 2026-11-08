@@ -260,6 +260,8 @@ pub fn balloons(
                         ),
                         _ => continue,
                     };
+                    event.log.push(serde_json::json!({"event":"dialog_open",
+                        "frame":frame,"kind":d.kind,"message":d.message}));
                     windows.push((key, window, 0));
                 }
             }

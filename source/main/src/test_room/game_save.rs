@@ -1457,6 +1457,18 @@ mod party_swap_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn held_ticks_do_not_count_as_play_time() {
+        let mut s = SaveState {
+            play_start: 1000,
+            ..Default::default()
+        };
+        assert_eq!(s.play_frames(60), 1060);
+        // A tutorial held the clock for 40 of those ticks (FUN_1401570f0).
+        s.clock_held = 40;
+        assert_eq!(s.play_frames(60), 1020);
+    }
+
     fn item(id: u16, kind: u8, flags: u8, slot: u16) -> Item {
         Item {
             id,
