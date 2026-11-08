@@ -5479,7 +5479,7 @@ mod tests {
         );
         rider.tick(&Input::default(), &p, &c, &flat);
         assert!(rider.position[0] > x, "{:?}", rider.position);
-        rider.cycle.turn = Some(light_cycle::Side::Right);
+        rider.cycle.turn = Some(light_cycle::Side::Left);
         rider.tick(&Input::default(), &p, &c, &flat);
         assert!((rider.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         assert!(!rider.dead());

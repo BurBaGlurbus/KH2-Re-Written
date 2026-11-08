@@ -17845,7 +17845,19 @@ fn prepare_with(
         };
         game.enemy = Some(EnemyRuntime {
             sora_target_radius: e.sora_target_radius,
-            enabled: !game.enemy_battle_tour && !game.sephiroth && !game.boss_fight,
+            // The test room's own Shadow stays out of the Light Cycle's
+            // missions (it is not in their spawn groups).
+            enabled: !game.enemy_battle_tour
+                && !game.sephiroth
+                && !game.boss_fight
+                && !area_res.as_ref().is_some_and(|a| {
+                    a.current
+                        .state
+                        .setup
+                        .missions
+                        .iter()
+                        .any(|(id, _)| player::light_cycle::MISSIONS.contains(id))
+                }),
             // FUN_1403ee1d0 at the end of the area loader: the area's op
             // 0x1e level when it gives one (hb01 btl 75: 80), else the story's
             // `btlv` sum. With no area the config's level stands in.

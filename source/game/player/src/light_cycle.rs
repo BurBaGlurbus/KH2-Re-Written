@@ -102,11 +102,13 @@ impl Cycle {
         }
     }
 
-    /// TRPLAYER slot 4: a taken prompt turns `yaw` by 90 degrees once.
+    /// TRPLAYER slot 4: a taken prompt turns `yaw` by 90 degrees once. The
+    /// exe turns the engine facing by -π/2 for the left prompt; `yaw` is the
+    /// room's (π minus the engine's), so left adds a quarter turn here.
     pub fn take_turn(&mut self, yaw: f32) -> f32 {
         match self.turn.take() {
-            Some(Side::Left) => yaw - SIDE_TURN,
-            Some(Side::Right) => yaw + SIDE_TURN,
+            Some(Side::Left) => yaw + SIDE_TURN,
+            Some(Side::Right) => yaw - SIDE_TURN,
             None => yaw,
         }
     }
@@ -278,7 +280,7 @@ mod tests {
     fn a_prompt_turns_a_quarter_once() {
         let mut c = Cycle::start(&T);
         c.turn = Some(Side::Right);
-        assert!((c.take_turn(0.) - SIDE_TURN).abs() < 1e-6);
+        assert!((c.take_turn(0.) + SIDE_TURN).abs() < 1e-6);
         assert_eq!(c.take_turn(1.), 1.);
     }
 

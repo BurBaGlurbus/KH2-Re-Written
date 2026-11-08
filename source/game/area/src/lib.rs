@@ -35,6 +35,10 @@ pub const FRIEND_1: u32 = 567;
 pub const FRIEND_2: u32 = 568;
 /// The world map cursor (`WM_CURSOR`, objentry type 0x11 sub-kind 2).
 pub const WORLD_MAP_CURSOR: u32 = 0x3a1;
+/// P_EX100_TR_LIGHTCYCLE: tr02's Light Cycle spawn groups (`b_99`, `b_97`)
+/// place it directly; it is objentry type 0, which FUN_1403df930 hands the
+/// player factory (FUN_1403a7cb0, `YS::TRPLAYER`).
+pub const LIGHT_CYCLE_RIDER: u32 = 0x5f5;
 
 /// A spawn object (the 0x58-byte runtime record).
 #[derive(Clone, Debug)]
@@ -327,13 +331,14 @@ impl Area {
         }
     }
 
-    /// The player entity this entrance uses, if any: the party leader, or on
-    /// the world map the cursor (FUN_140393f50 sub-kind 2 creates it as the
-    /// player-class worldmap::Player).
+    /// The player entity this entrance uses, if any: the party leader, the
+    /// Light Cycle's rider, or on the world map the cursor (FUN_140393f50
+    /// sub-kind 2 creates it as the player-class worldmap::Player).
     pub fn player_spawn(spawns: &[Spawn]) -> Option<&Spawn> {
         spawns
             .iter()
             .find(|s| s.entity.object == PLAYER)
+            .or_else(|| spawns.iter().find(|s| s.entity.object == LIGHT_CYCLE_RIDER))
             .or_else(|| spawns.iter().find(|s| s.entity.object == WORLD_MAP_CURSOR))
     }
 

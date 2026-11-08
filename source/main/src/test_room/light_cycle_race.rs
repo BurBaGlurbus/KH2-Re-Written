@@ -149,11 +149,22 @@ pub fn present(
     if shown || !riding {
         return;
     }
-    let Some(model) = body
-        .model
-        .get_or_insert_with(|| carpet_room::object_model(&gallery.source, CYCLE_BODY).map(Arc::new))
-        .clone()
-    else {
+    if body.model.is_none() {
+        // Its set keeps motions in variant slots as the rider's does
+        // (motion 0 at slot 2), so the pose is the rider's riding motion's.
+        let model = skateboard_room::posed_model(&gallery.source, "F_TR140", "F_TR140", 2)
+            .or_else(|| carpet_room::object_model(&gallery.source, CYCLE_BODY))
+            .map(Arc::new);
+        eprintln!(
+            "light cycle body F_TR140: {}",
+            model.as_ref().map_or("not loaded".to_owned(), |m| format!(
+                "{} bones",
+                m.pose.len()
+            ))
+        );
+        body.model = Some(model);
+    }
+    let Some(model) = body.model.clone().flatten() else {
         return;
     };
     let holder = commands
