@@ -256,6 +256,28 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             });
         }
     }
+    // The final ride's vehicle shots (minigame_room.rs): Laser's homing
+    // shots, each an attack sphere of its own.
+    for (key, atkp, centre, radius) in super::minigame_room::vehicle_volumes() {
+        if !ensure_attack_rows(rt, atkp, 0) {
+            continue;
+        }
+        volumes.push(Volume {
+            key: super::minigame_room::VEHICLE_KEY | key,
+            atkp,
+            sub: 0,
+            centres: vec![(centre, radius, radius, None)],
+            moving: None,
+            magic: None,
+            guard: false,
+            member: None,
+            stats: None,
+            origin: None,
+            swept: false,
+            pax: None,
+            container: None,
+        });
+    }
     // The party's attacks (party_room::tick, one tick old).
     // The combat tour is Sora's exercise of three actors: the party stays out.
     // `KH2RW_PARTY_COMBAT` lets the party fight in it for a one-off check.

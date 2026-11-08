@@ -22,6 +22,7 @@ use minigame::course::{
     math,
 };
 use minigame::sidecar::ride::{Ride, RideEvent, RideInput};
+use minigame::sidecar::vehicle::{self, Shot, Sidecar, SidecarEvent};
 use minigame::{Base, Game as MiniGameKind};
 
 /// The escape's camera: 60 degrees in the game's 4:3 horizontal sense
@@ -43,6 +44,10 @@ pub enum Play {
         /// The actors whose walkers were seen: a walker's requests count
         /// from the tick after (its default 0 is not one).
         seen: std::collections::HashSet<u32>,
+        /// The vehicle's command rules and its flying shots.
+        vehicle: Sidecar,
+        shots: Vec<(u64, Shot)>,
+        next_shot: u64,
     },
     /// A game whose rules are not in yet: only its base runs.
     BaseOnly,
@@ -73,6 +78,42 @@ static ESCAPE_CARPET: std::sync::Mutex<Option<([f32; 3], [f32; 4])>> = std::sync
 /// Where the escape puts its carpet object (carpet_room.rs draws it).
 pub fn escape_carpet() -> Option<([f32; 3], [f32; 4])> {
     ESCAPE_CARPET.lock().ok().and_then(|c| *c)
+}
+
+/// Keys of the vehicle's shots among the attack volumes.
+pub const VEHICLE_KEY: u64 = 1 << 61;
+/// The ride's deck (sheet mode 0xb, FUN_1404060e0): Laser, Drain, Attack.
+const VEHICLE_MENU: [u16; 3] = [vehicle::CMD_LASER, vehicle::CMD_DRAIN, 1];
+/// A Laser shot's attack (ATKP 1342) and its sphere (the vehicle script).
+const SHOT_ATTACK: u16 = 1342;
+const SHOT_RADIUS: f32 = 150.;
+
+/// The vehicle's shots this tick: key, attack, scene centre, radius.
+static VEHICLE_VOLUMES: std::sync::Mutex<Vec<(u64, u16, Vec3, f32)>> =
+    std::sync::Mutex::new(Vec::new());
+static VEHICLE_MENU_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static VEHICLE_CHOSEN: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
+
+/// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
+pub fn vehicle_volumes() -> Vec<(u64, u16, Vec3, f32)> {
+    VEHICLE_VOLUMES
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_default()
+}
+
+/// The ride's command rows while it runs.
+pub fn vehicle_menu() -> Option<[u16; 3]> {
+    VEHICLE_MENU_ON
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then_some(VEHICLE_MENU)
+}
+
+/// A ride command was chosen.
+pub fn vehicle_choose(command: u16) {
+    if let Ok(mut c) = VEHICLE_CHOSEN.lock() {
+        *c = Some(command);
+    }
 }
 
 static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -135,6 +176,9 @@ fn start(
                 ride: Box::new(Ride::new(&mpop, &tiaf).ok()?),
                 position: at,
                 seen: Default::default(),
+                vehicle: Sidecar::default(),
+                shots: Vec::new(),
+                next_shot: 0,
             }
         }
         _ => Play::BaseOnly,
@@ -180,6 +224,11 @@ pub fn tick(
 ) {
     let Some(area) = area else { return };
     let tick = game.tick;
+    // The ride sets these again while it runs.
+    VEHICLE_MENU_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
+        v.clear();
+    }
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
@@ -260,6 +309,9 @@ pub fn tick(
             ride,
             position,
             seen,
+            vehicle,
+            shots,
+            next_shot,
         } => {
             // The dragon's script moves the rail (traps 5:28..5:32 on its
             // world's walker, the MG object's +0x110..+0x128): a move it
@@ -314,6 +366,87 @@ pub fn tick(
                 }
             }
             game.sora.player.position = from_world(*position).to_array();
+            // The vehicle (B_EX270_SIDECAR's script rules): the deck's
+            // command, the Laser volley's shots homing on the dragon.
+            VEHICLE_MENU_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+            // `KH2RW_RIDE_TOUR=1` (unattended): Laser every 40 ticks from
+            // tick 100. [Tour setup.]
+            if std::env::var_os("KH2RW_RIDE_TOUR").is_some()
+                && tick >= 100
+                && tick.is_multiple_of(40)
+            {
+                vehicle_choose(vehicle::CMD_LASER);
+            }
+            let mut fired = Vec::new();
+            if let Some(cmd) = VEHICLE_CHOSEN.lock().ok().and_then(|mut c| c.take()) {
+                fired.extend(vehicle.command(cmd));
+                game.event(
+                    serde_json::json!({"event":"vehicle_command","tick":tick,"command":cmd}),
+                );
+            }
+            fired.extend(vehicle.step(0., 1.));
+            let forward = {
+                let m = ride.cur;
+                Vec3::new(m[2][0], m[2][1], m[2][2]).normalize_or(Vec3::Z)
+            };
+            for e in fired {
+                match e {
+                    SidecarEvent::ShotFired {
+                        yaw_jitter_range: (lo, hi),
+                    } => {
+                        // The script's random_range [I: the host's rand]:
+                        // a fixed spread over the volley.
+                        let k = (*next_shot % 3) as f32 / 2.;
+                        let jitter = lo + (hi - lo) * k;
+                        let dir = Quat::from_rotation_y(jitter) * forward;
+                        let shot = Shot::new(*position, dir.to_array());
+                        shots.push((*next_shot, shot));
+                        *next_shot += 1;
+                        game.event(serde_json::json!({"event":"vehicle_shot","tick":tick}));
+                    }
+                    other => game.event(serde_json::json!({"event":"vehicle_event",
+                        "tick":tick,"what":format!("{other:?}")})),
+                }
+            }
+            // The shots home on the nearest HIT sphere of the objects the
+            // dragon's script made (its parts) [I: the script's homing target
+            // is not traced].
+            let here = from_world(*position);
+            let dragon = gallery
+                .actors
+                .iter()
+                .filter_map(|a| a.battle.as_ref())
+                .filter_map(|b| match &b.brain {
+                    enemy_battle::Brain::Script(s) => Some(s.made_targets()),
+                    _ => None,
+                })
+                .flatten()
+                .flat_map(|t| t.spheres.into_iter().map(|(c, _)| c))
+                .min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)))
+                .map(|p| to_world(p.to_array()));
+            // `step` wants the unit vector to the target; it says when the
+            // shot ends (90 frames, or a hit).
+            shots.retain_mut(|(_, s)| {
+                let to = dragon.map(|t| {
+                    (Vec3::from_array(t) - Vec3::from_array(s.pos))
+                        .normalize_or_zero()
+                        .to_array()
+                });
+                !s.step(to, false, 1.)
+            });
+            if tick.is_multiple_of(30)
+                && let Some((_, s)) = shots.first()
+            {
+                let d = dragon.map(|t| Vec3::from_array(t).distance(Vec3::from_array(s.pos)));
+                game.event(serde_json::json!({"event":"vehicle_shot_at","tick":tick,
+                    "pos":s.pos,"age":s.age,"speed":s.speed,"to_dragon":d,"dragon":dragon,"sora":*position}));
+            }
+            if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
+                *v = shots
+                    .iter()
+                    .map(|(k, s)| (*k, SHOT_ATTACK, from_world(s.pos), SHOT_RADIUS))
+                    .collect();
+            }
         }
         Play::BaseOnly => {}
     }

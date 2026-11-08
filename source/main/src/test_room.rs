@@ -8635,7 +8635,7 @@ pub fn simulate(
         }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
-        if let Some(rows) = skateboard_room::menu() {
+        if let Some(rows) = skateboard_room::menu().or_else(minigame_room::vehicle_menu) {
             let names = game.reaction_commands.as_ref().map(|r| &r.names);
             for (i, row) in m.menu.items.iter_mut().enumerate() {
                 match rows.get(i) {
@@ -8939,6 +8939,16 @@ pub fn simulate(
             second_deck::decide(&mut game, &mut m.menu, decision, &deck_room)
         } else {
             decision
+        };
+        // The final ride's deck row goes to the vehicle (minigame_room.rs).
+        let decision = match (decision, minigame_room::vehicle_menu()) {
+            (Decision::Execute(row) | Decision::Open(row), Some(rows)) => {
+                if let Some(&cmd) = rows.get(row) {
+                    minigame_room::vehicle_choose(cmd);
+                }
+                Decision::None
+            }
+            (d, _) => d,
         };
         // A riding menu row goes to the board's script (skateboard_room.rs).
         let decision = match (decision, skateboard_room::menu()) {
