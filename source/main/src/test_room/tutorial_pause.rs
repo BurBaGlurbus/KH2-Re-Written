@@ -148,8 +148,10 @@ pub fn tick(
             menu: List::new(&src.definition, Vec::new(), 0, false, None),
             ticks: 0,
         });
-        game.event(serde_json::json!({"event":"tutorial_pause_open","tick":tick,
-            "definition":DEFINITION}));
+        game.event(
+            serde_json::json!({"event":"tutorial_pause_open","tick":tick,
+            "definition":DEFINITION}),
+        );
     }
     let (Some(open), Some(src)) = (pause.open.as_mut(), pause.src.as_ref()) else {
         return;

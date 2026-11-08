@@ -74,11 +74,11 @@ pub mod command_layout;
 pub mod crowd;
 pub mod debug_menu;
 pub mod field_tutorial;
-pub mod tutorial_pause;
 pub mod mickey;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
+pub mod tutorial_pause;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -14561,7 +14561,8 @@ pub fn camp_tick(
     let c = &mut *c;
     // FUN_1401572b0: while a system tutorial has pushed its pause definition,
     // Start opens that (`tutorial_pause`) instead of the camp.
-    let tutorial_held = tutorial.is_some_and(|t| t.open()) || tutorial_pause.is_some_and(|p| p.up());
+    let tutorial_held =
+        tutorial.is_some_and(|t| t.open()) || tutorial_pause.is_some_and(|p| p.up());
     let (data, keyboard, glyph) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
     if keyboard {
         c.keyboard_last = true;
