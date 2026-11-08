@@ -29,6 +29,9 @@ pub struct Balloons {
     pub done: Vec<usize>,
 }
 
+/// A sound source drained by hand.
+pub type Drain = Box<dyn FnMut(&mut [f32]) + Send + Sync>;
+
 /// The movie of a movie event (op 0x44).
 #[derive(Resource)]
 pub struct MovieState {
@@ -38,7 +41,7 @@ pub struct MovieState {
     /// A picture has been shown (the screen is black until then).
     pub shown: bool,
     /// The sound when there is no output device: drained by the clock.
-    pub drain: Option<Box<dyn FnMut(&mut [f32]) + Send + Sync>>,
+    pub drain: Option<Drain>,
     /// The title's attract demo: any button skips after frame 9
     /// (FUN_1402db0e0).
     pub demo: bool,

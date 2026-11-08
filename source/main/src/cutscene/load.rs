@@ -127,6 +127,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     let mut voice_names = Vec::new();
     let mut music_ids = Vec::new();
     let mut message_ids = Vec::new();
+    let mut dialog_ids: Vec<u16> = Vec::new();
     let mut bank_numbers = Vec::new();
     let mut effect_files = Vec::new();
     for command in &commands {
@@ -163,8 +164,8 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             Command::Voices(v) => voice_names.extend(v.iter().map(|v| v.name.clone())),
             Command::ReadBgm { bgm, .. } | Command::SetBgm { bgm, .. } => music_ids.push(*bgm),
             Command::Subtitle { message, .. } => message_ids.push(*message),
-            // SeqDialog's balloons (0x2D) read the same world messages.
-            Command::Dialog { message, .. } => message_ids.push(*message as u16),
+            // SeqDialog's balloons (0x2D): loaded below, each optional.
+            Command::Dialog { message, .. } => dialog_ids.push(*message as u16),
             _ => {}
         }
     }
@@ -262,7 +263,25 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         mh,
         &message_ids.iter().map(|&m| m as u32).collect::<Vec<_>>(),
     )?;
-    let messages = message_ids.iter().copied().zip(texts).collect();
+    let mut messages: HashMap<u16, Vec<u8>> = message_ids.iter().copied().zip(texts).collect();
+    // A balloon's text: the world's messages, else sys.bar [I: which file
+    // FUN_1403bb270's message id indexes was not traced].
+    dialog_ids.sort_unstable();
+    dialog_ids.dedup();
+    if !dialog_ids.is_empty() {
+        let ids: Vec<u32> = dialog_ids.iter().map(|&m| u32::from(m & 0x7fff)).collect();
+        let world = hud::load_messages_optional(source, mi, mo, mh, &ids)?;
+        let (si, so, sh) = locator(&library, &format!("msg/{LANGUAGE}/sys.bar"))?;
+        let sys = hud::load_messages_optional(source, si, so, sh, &ids)?;
+        for ((id, w), s) in dialog_ids.iter().zip(world).zip(sys) {
+            match w.or(s) {
+                Some(text) => {
+                    messages.insert(*id, text);
+                }
+                None => eprintln!("balloon message {id:#x} not found"),
+            }
+        }
+    }
     // se000 holds the pause list's sounds (FUN_1401dd170: bank 2 = se000).
     if !bank_numbers.contains(&0) {
         bank_numbers.push(0);

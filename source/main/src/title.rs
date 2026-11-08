@@ -321,10 +321,9 @@ fn setup(
     s.white = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
     if let Some(th) = s.theater.as_mut() {
         for k in 0..th.menu.image_sizes.len() {
-            let slot = match th.menu.replacements[k].take() {
-                Some(t) => frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale),
-                None => s.white,
-            };
+            let slot = th.menu.replacements[k]
+                .take()
+                .map(|t| frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale));
             th.sheets.push(slot);
         }
     }
@@ -469,10 +468,19 @@ fn tick(
                 widths: &s.font.widths,
                 pad: 1,
             };
-            for (sheet, quads) in ui.draw(pictures, ui_seq, &font) {
+            let mut draws = ui.draw(pictures, ui_seq, &font);
+            // The logo layout over the backdrop and picture, under the rows.
+            if let Some(task) = th.task.as_ref() {
+                let logo = menu_screen::draw(&th.menu, task, [0, 0])
+                    .into_iter()
+                    .map(|b| (visual::theater::Sheet::Image(b.image), b.quads));
+                let at = draws.len().min(2);
+                draws.splice(at..at, logo);
+            }
+            for (sheet, quads) in draws {
                 let slot = match sheet {
-                    visual::theater::Sheet::Image(k) => th.sheets.get(k).copied(),
-                    visual::theater::Sheet::Ui => th.sheets.get(50).copied(),
+                    visual::theater::Sheet::Image(k) => th.sheets.get(k).copied().flatten(),
+                    visual::theater::Sheet::Ui => th.sheets.get(50).copied().flatten(),
                     visual::theater::Sheet::Font => Some(s.font_sheet),
                     visual::theater::Sheet::White => Some(s.white),
                 };
@@ -583,6 +591,15 @@ fn tick(
             let mut logged = Vec::new();
             if let Some(th) = s.theater.as_mut() {
                 let resume = th.resume.take();
+                if th.task.is_none() {
+                    let scene = usize::from(resume.is_some());
+                    let mut task = data::menu_layout::LayoutTask::new(&th.menu.layout, scene);
+                    task.next = Some(1);
+                    th.task = Some(task);
+                }
+                if let Some(task) = th.task.as_mut() {
+                    task.update(&th.menu.layout, 1.);
+                }
                 let (views, texts) = (th.views.clone(), th.texts.clone());
                 let ui = th
                     .ui
@@ -598,6 +615,7 @@ fn tick(
                         visual::theater::Out::Sound(n) => events.push(Event::Sound(n)),
                         visual::theater::Out::Leave => {
                             th.ui = None;
+                            th.task = None;
                             t.state = State::Menu;
                             t.timer = 0.;
                         }

@@ -301,22 +301,19 @@ impl Theater {
             }],
         ));
         if let Some((image, t)) = self.picture {
-            let mut player = Player::new(pictures, 1);
-            player.update(pictures, t.min(PICTURE_FADE));
+            // Seq 0 group 1 (sg2): the 256 x 144 picture stretched over
+            // [-87, 599] x [-2, 418], alpha 0 to 0x60 over 16 frames.
+            let _ = pictures;
             let alpha = PICTURE_ALPHA * (t / PICTURE_FADE).min(1.);
-            let m = Modifiers::default();
-            let mut quads = pictures.quads(&player, [0., 0.], &m);
-            if quads.is_empty() {
-                // The picture group as the spec gives it: the 256 x 144
-                // picture stretched over [-87, 599] x [-2, 418].
-                quads.push(Quad {
+            out.push((
+                Sheet::Image(image),
+                vec![Quad {
                     corners: [[-87., -2.], [599., -2.], [-87., 418.], [599., 418.]],
                     uv: [0, 0, 256, 144],
                     colors: [[1., 1., 1., alpha]; 4],
                     blend: 0,
-                });
-            }
-            out.push((Sheet::Image(image), quads));
+                }],
+            ));
         }
         let m = Modifiers::default();
         let k = self.chapter_index();
@@ -333,7 +330,8 @@ impl Theater {
                     if c.available {
                         (c.name.clone(), true)
                     } else {
-                        (b"?????".to_vec(), false)
+                        // FUN_1403008d0: five "?" (DAT_1405bac98).
+                        (crate::pause_menu::encode_text("?????"), false)
                     }
                 })
                 .collect()

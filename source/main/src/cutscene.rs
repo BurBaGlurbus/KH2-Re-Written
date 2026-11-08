@@ -1045,6 +1045,7 @@ fn compose(
     layer(&mut frame, 2);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish(
     mut commands: Commands,
     mut event: ResMut<Event>,

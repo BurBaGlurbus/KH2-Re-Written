@@ -25,6 +25,9 @@ pub struct Dialog {
     pub kind: i16,
 }
 
+/// The two motors' keys of a 0x35 record: (time, strength) pairs.
+pub type Motors = [Vec<(u32, u32)>; 2];
+
 #[derive(Clone, Debug, Default)]
 pub struct ScreenEffects {
     pub shakes: Vec<Shake>,
@@ -33,7 +36,7 @@ pub struct ScreenEffects {
     /// 0x53: (frame, fade frames).
     pub voice_fades: Vec<(i32, i32)>,
     /// 0x35: (frame, the two motors' keys).
-    pub rumbles: Vec<(i32, [Vec<(u32, u32)>; 2])>,
+    pub rumbles: Vec<(i32, Motors)>,
     pub dialogs: Vec<Dialog>,
     /// 0x1B: (frame, frames, mode).
     pub cross_fades: Vec<(i32, i32, bool)>,

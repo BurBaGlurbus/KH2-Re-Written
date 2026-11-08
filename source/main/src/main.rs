@@ -44,6 +44,7 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
         },
         "tt" | "eh" => test_room::main(args, false),
         "event" => cutscene::main(args, false),
+        "ending" => kh2rw::host::run_program("ending", args),
         "sephiroth" => sephiroth::main(args, false),
         "wm" => world_map::main(args, false),
         "gummi" => gummi_flight::main(args, false),
@@ -57,7 +58,7 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: kh2fm [title|room|talk|play|tt|eh|event|sephiroth|wm|gummi|model_inspector|image_inspector|--version] [program arguments]"
+                "usage: kh2fm [title|room|talk|play|tt|eh|event|ending|sephiroth|wm|gummi|model_inspector|image_inspector|--version] [program arguments]"
             );
             ExitCode::FAILURE
         }

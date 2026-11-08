@@ -129,7 +129,7 @@ const SUMMON_NAMES: [u32; 4] = [0x4594, 0x4592, 0x4591, 0x4593];
 fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Vec<u8>> {
     let diff = image.u8_at(DIFFICULTY).min(3) as usize;
     let count = |n: u16| {
-        let mut v = n.to_string().into_bytes();
+        let mut v = visual::pause_menu::encode_number(&n.to_string());
         v.extend(text(TIMES));
         v
     };
@@ -157,14 +157,14 @@ fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Ve
     }
     let named = |name: Vec<u8>, n: u16| {
         let mut v = name;
-        v.push(b' ');
+        v.push(0x01);
         v.extend(count(n));
         v
     };
     vec![
         text(DIFFICULTY_NAMES[diff]),
-        b"0%".to_vec(),
-        format!("{}%", (gummi / 2700. * 100.) as i32).into_bytes(),
+        visual::pause_menu::encode_number("0%"),
+        visual::pause_menu::encode_number(&format!("{}%", (gummi / 2700. * 100.) as i32)),
         count(image.u16_at(0x3fd0)),
         count(image.u16_at(0x3db2)),
         named(text(FORM_NAMES[best.0]), best.1.max(0) as u16),
@@ -191,6 +191,28 @@ struct Ending {
     ticks: u32,
     left: Option<bool>,
     autoplay: Option<u32>,
+    /// `--capture <new png>`: one picture at tick 300 (unattended checks).
+    capture: Option<PathBuf>,
+}
+
+fn capture_once(mut commands: Commands, mut ending: ResMut<Ending>) {
+    if ending.ticks < 300 {
+        return;
+    }
+    let Some(path) = ending.capture.take() else {
+        return;
+    };
+    commands
+        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+        .observe(
+            move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
+                if let Ok(image) = captured.image.clone().try_into_dynamic()
+                    && let Err(e) = image.save(&path)
+                {
+                    eprintln!("Ending capture failed: {e}");
+                }
+            },
+        );
 }
 
 fn setup(
@@ -350,10 +372,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     }
     let mut image_path = None;
     let mut autoplay = None;
+    let mut capture = None;
     let mut options = args[2..].iter();
     while let Some(o) = options.next() {
         match o.to_str() {
             Some("--load-image") => image_path = options.next().cloned(),
+            Some("--capture") => capture = options.next().cloned(),
             Some("--autoplay") => {
                 autoplay = options
                     .next()
@@ -426,6 +450,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         ticks: 0,
         left: None,
         autoplay,
+        capture,
     };
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (ending; rewrite)",
@@ -434,7 +459,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 .insert_resource(Time::<Fixed>::from_hz(60.))
                 .add_systems(Startup, setup)
                 .add_systems(FixedUpdate, tick)
-                .add_systems(Update, draw);
+                .add_systems(Update, (draw, capture_once));
         },
     ))
 }

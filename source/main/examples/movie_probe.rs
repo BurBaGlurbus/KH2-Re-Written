@@ -3,7 +3,10 @@
 //! sound drained as the mixer would) and writes the last picture as a PNG
 //! into a new private folder.
 //!
-//! cargo run -p main --release --example movie_probe --locked -- <Steam-root> <manifest> <name> <new-output-dir> [--seconds 3]
+//! With `--fast` the sound is drained as fast as the decoder goes (no
+//! waiting), to reach a late picture quickly.
+//!
+//! cargo run -p main --release --example movie_probe --locked -- <Steam-root> <manifest> <name> <new-output-dir> [--seconds 3] [--fast]
 use std::path::PathBuf;
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,13 +31,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir(&out)?;
     let movie = kh2rw::movie_player::open(&source, &args[2])?;
     println!("format {:?}", movie.format);
+    let fast = args.iter().any(|a| a == "--fast");
     let mut sound = movie.sound();
     let mut buffer = vec![0f32; 2 * 480];
     let mut last = None;
     let mut pictures = 0;
     let started = std::time::Instant::now();
     while movie.clock() < seconds && !movie.finished() {
-        if started.elapsed().as_secs_f64() > seconds * 4. + 10. {
+        if !fast && started.elapsed().as_secs_f64() > seconds * 4. + 10. {
             return Err(format!("decoder stalled at {:.2} s", movie.clock()).into());
         }
         // 10 ms of sound per step, as the output callback would take it.
@@ -43,7 +47,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             pictures += 1;
             last = Some(frame);
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        if !fast {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     println!(
         "clock {:.2} s, pictures {pictures}, error {:?}",

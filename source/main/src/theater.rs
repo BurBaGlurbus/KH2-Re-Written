@@ -106,10 +106,13 @@ pub fn chapters(
     Ok(event_viewer::read(&library.read("eventviewer.bar")?)?)
 }
 
+/// `07localset.bin`: per world, (program, area) sorted by program.
+pub type ProgramAreas = Vec<Vec<(u16, u16)>>;
+
 /// The world map's program table (`07localset.bin`).
 pub fn program_areas(
     library: &mut Library,
-) -> Result<Vec<Vec<(u16, u16)>>, Box<dyn std::error::Error>> {
+) -> Result<ProgramAreas, Box<dyn std::error::Error>> {
     Ok(data::world_map::read_program_areas(
         &library.read("07localset.bin")?,
     )?)
@@ -129,8 +132,11 @@ pub struct Screen {
     pub resume: Option<visual::theater::Cursors>,
     /// The list while it is open.
     pub ui: Option<visual::theater::Theater>,
-    /// Sheet slot per layout image.
-    pub sheets: Vec<usize>,
+    /// Sheet slot per layout image (None: the picture could not be read).
+    pub sheets: Vec<Option<usize>>,
+    /// The main layout (the THEATER logo and lines): scene 0 then 1, or 1
+    /// at once when coming back from a scene (FUN_1402bbc00).
+    pub task: Option<data::menu_layout::LayoutTask>,
 }
 
 fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16]), String> {
@@ -218,6 +224,7 @@ impl Screen {
             resume,
             ui: None,
             sheets: Vec::new(),
+            task: None,
         })
     }
 
