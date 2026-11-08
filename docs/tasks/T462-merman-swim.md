@@ -26,7 +26,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 - `player::Player`: `merman_tuning` and `swim`; with the merman's tuning set, `tick` swims instead of walking (no gravity, no jump, no attacks), on the two-frame step, colliding with the map.
 - `drive_room`: while the body on screen is `YS::LMPLAYER` the swim is on; the vertical part is the room's logical pad bits; the merman's kit loads motions 0x97..0x9b.
 - `world_player_tour` [Test]: `KH2RW_WORLD_PLAYER_TOUR=11,<area>` swims forward, forward and up, then straight down.
-- `event::musical`: the note record, the zones, the judgements' score/combo/counter, the mash, op 0x34's seek, song 3's clamp and each song's clear rule, with tests from 902's first note. Not yet joined to the event player or drawn.
+- `event::musical`: the note record, the zones, the judgements' score/combo/counter, the mash, op 0x34's seek, song 3's clamp and each song's clear rule, with tests from 902's first note.
+- `cutscene::musical`: `kh2fm event --event lm:<area>:90x` plays the song: ops 0x32/0x33/0x34/0x51 from the script, the notes on the event's frames with the pad's Square / Triangle / decide (keyboard, mouse or gamepad as the room reads them), op 0x34's jump on a hit (the skipped stretch's notes dropped), the judgement sounds (12101..12103) and the result (12020 / 12021), and `file/us/mg_lm_mu.2ld`'s prompt base groups (0x67..0x6f), popups (0x8c..0x8e) and result (0x8f / 0x90). An unattended run presses each note on its Perfect frame.
 
 ## Checks
 
@@ -36,6 +37,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | `cargo test -p player --locked --lib` (request, motions, velocity, tuning, a swim in three dimensions) | PASS |
 | `cargo test -p event --locked --lib musical`; clippy of `event` | PASS (5 tests) |
 | Unattended Atlantica run (lm01, warped from lk05; `kh2-wp-out\lm1`) | PASS: kind 8, class `Merman`; forward at 7 (fast swim, motion 2), forward and up (vertical 8), straight down with motion 0x9a; the Drive row greyed |
+| Event 902 (lm01) played unattended (`kh2-wp-out\mu902`) | PASS: notes spawn on their frames and are judged Perfect (150 for V 100), the combo builds to 10, op 0x34 jumps on hits (331 → 526, …), signal 100 clears song 2 (max combo ≥ 5) and the CLEAR art shows; the ring prompt draws under the sung subtitles |
+| Played by hand with a pad | NOT RUN |
 | Against the installed game | NOT RUN |
 
 ## Uncertainty
@@ -47,8 +50,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 
 ## Verdict
 
-PARTIAL: free swimming and the musicals' rules follow the executable; the swim dash, the dolphin and a playable musical (event ops 0x32–0x34/0x51 in the event player, the `mg_lm_mu.2ld` HUD, the result) are not built.
+PARTIAL: free swimming and the musicals follow the executable and a song plays from start to its clear screen; the swim dash and dolphin triggers, the prompts' follow of the actor bone, the button glyph, the rings' countdown, the gauges, the field signals 0x12/99 and the song select (`lm_al.2ld`) are not built.
 
 ## Next
 
-Decode ops 0x32/0x33/0x34/0x51 in `data::event_script`, run `event::musical` from the event player with the pad, and draw the prompts and result from `mg_lm_mu.2ld`; find the Atlantica scripts that send 0x1a5/0x1a6.
+Place the prompts at the note's actor bone (FUN_14016b320), draw the glyph and GAUGE3/GAUGE4, raise 0x12/99 to the area, and find the Atlantica scripts that send 0x1a5/0x1a6.

@@ -5,6 +5,7 @@
 pub(crate) mod blur;
 mod fx;
 mod load;
+mod musical;
 pub(crate) mod screen;
 mod texa;
 
@@ -1160,6 +1161,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         return Ok(crate::host::Part::finished());
     }
     let timeline = Timeline::new(&loaded.commands);
+    // Atlantica's musicals (events 900..905) run their prompts over the event.
+    let musical = id
+        .name
+        .parse::<u16>()
+        .is_ok_and(|n| (900..=905).contains(&n))
+        .then(|| musical::load_layout(&source))
+        .and_then(|layout| musical::Musical::new(&id.name, &timeline, layout));
     let mut motions_by_actor: HashMap<i16, HashMap<String, Arc<InterpolatedMotion>>> =
         HashMap::new();
     for ((actor, name), m) in loaded.motions {
@@ -1284,7 +1292,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 visual::frame_limit::ORIGINAL_FPS,
             ))
             .add_systems(Startup, setup)
-            .add_systems(FixedUpdate, tick)
+            .add_systems(Startup, musical::setup.after(setup))
+            .add_systems(FixedUpdate, (tick, musical::tick).chain())
             .add_systems(
                 Update,
                 (
@@ -1296,10 +1305,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     focus_switch,
                     room_animation,
                     compose,
+                    musical::compose,
                     finish,
                 )
                     .chain(),
             );
+            if let Some(m) = musical {
+                app.insert_resource(m);
+            }
             if autoplaying {
                 app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| time.pause());
             }

@@ -26,7 +26,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | --- | --- |
 | `cargo fmt --check` on the changed files; clippy in a private copy of `main` with only this work | PASS |
 | `cargo test -p player --locked --lib` (ride, strafe, quarter turn, crash, the place's player) | PASS |
-| Unattended tr02 run, rider worn by the tour (`kh2-wp-out\tr2`, `tr3`) | PARTIAL: the class is `LightCycle`, the rider steers and leans (0x97/0x98); with the room's params it rode at 8 (fixed: PRTY 54 from the rider's object), then it held the start motion 0x2c, which only the mission script ends. The run after the tour's release is NOT RUN |
+| Unattended tr02 run, rider worn by the tour (`kh2-wp-out\tr2`, `tr3`) | PARTIAL: the class is `LightCycle`, the rider steers and leans (0x97/0x98); with the room's params it rode at 8 (fixed: PRTY 54 from the rider's object), then it held the start motion 0x2c, which only the mission script ends |
+| The same with the tour releasing 0x2c at tick 600 (`kh2-wp-out\tr4`) | PASS: the forward speed eases 0 → 29.5 → 44.6 → 49.4 → 50, the stick leans (0x98) and moves it sideways at 12; it rode on into tr02's exit and the room changed |
 | Against the installed game | NOT RUN |
 
 ## Uncertainty
