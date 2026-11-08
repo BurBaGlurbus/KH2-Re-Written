@@ -3660,9 +3660,26 @@ pub fn load_camp_source(
                 .and_then(|b| data::mixdata::read(&b).map_err(|e| e.to_string()));
             let (mixdata, synthesis_texts) = match mixdata {
                 Ok(mix) => {
+                    // A message missing from sys.bar only blanks its line.
                     let ids: Vec<u16> = shop_room::synthesis_message_ids(&mix);
-                    let texts = msg(&ids.iter().map(|&i| u32::from(i)).collect::<Vec<_>>())?;
-                    (Some(mix), ids.into_iter().zip(texts).collect())
+                    let wanted: Vec<u32> = ids.iter().map(|&i| u32::from(i)).collect();
+                    let texts = hud::load_messages_optional(
+                        source,
+                        &m.messages.index,
+                        m.messages.ordinal,
+                        m.messages.name_hash,
+                        &wanted,
+                    )?;
+                    let missing = texts.iter().filter(|t| t.is_none()).count();
+                    if missing != 0 {
+                        eprintln!("Synthesis: {missing} messages absent from sys.bar");
+                    }
+                    let texts = ids
+                        .into_iter()
+                        .zip(texts)
+                        .filter_map(|(id, t)| Some((id, t?)))
+                        .collect();
+                    (Some(mix), texts)
                 }
                 Err(e) => {
                     eprintln!("Synthesis data rejected: {e}");

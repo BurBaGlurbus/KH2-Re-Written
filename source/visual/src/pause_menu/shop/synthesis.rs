@@ -85,7 +85,7 @@ pub const MESSAGES: &[u16] = &[
     0xbf1e, 0xbf1f, 0xbf20, 0xbf1d, 0xbc95, 0xbd71, 0xbecb, 0xbecc, 0xbecd, 0xbd90, 0xbcdf, 0xbce1,
     0xbd8c, 0xbd8d, 0xbd8e, 0xbd8f, 0xbd8a, 0xbd8b, 0xc237, 0xbeb6, 0xbeb7, 0xbbc6, 0xbbc7, 0xbbc8,
     0xbe22, 0xbce5, 0xbce7, 0xc194, 0xc1c3, 0xcc7d, 0xc1c4, 0xc1c5, 0xbf21, 0xbf1a, 0xbf1b, 0xbef4,
-    0xbef5, 0xbf06, 0xbef6, 0xbed1, 0xbbbc, 0xbce0, 0xbbbf, 0xbd91, 0xbce6, 0x36f8,
+    0xbef5, 0xbf06, 0xbef6, 0xbed1, 0xbbbc, 0xbce0, 0xbbbf, 0xbd91, 0xbce6,
 ];
 
 /// What the host hands the screen for synthesis, and gets back.
@@ -221,6 +221,30 @@ impl Shop {
         let mut out = vec![0x09, icon.unwrap_or(i.icon)];
         out.extend_from_slice(&i.name);
         out
+    }
+
+    /// FUN_1403008d0: an item's name with every letter masked [I: '?'].
+    fn masked(&self, id: u16) -> Vec<u8> {
+        let Some(i) = self.data.info(id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut k = 0;
+        while k < i.name.len() {
+            let b = i.name[k];
+            if b < 0x20 && b != 0x01 {
+                k += crate::dialogue::code_length(b).max(1);
+                continue;
+            }
+            out.push(if b == 0x01 { b } else { 0x49 });
+            k += 1;
+        }
+        out
+    }
+
+    /// A masked row with no item behind it.
+    fn masked_text(&self) -> Vec<u8> {
+        vec![0x49; 3]
     }
 
     fn material_icon(&self, id: u16) -> Option<u8> {
@@ -740,7 +764,7 @@ impl Shop {
             let name = if e.masked {
                 self.data
                     .info(result)
-                    .map_or(Vec::new(), |_| self.msg(0x36f8))
+                    .map_or(Vec::new(), |_| self.masked(result))
             } else {
                 self.named(result, None)
             };
@@ -1471,7 +1495,7 @@ impl Shop {
             };
             let masked = log && s.save.lifetime[i] == 0;
             let name = if masked {
-                self.msg(0x36f8)
+                self.masked(m.id)
             } else {
                 self.data.info(m.id).map_or(Vec::new(), |x| x.name.clone())
             };
@@ -1564,8 +1588,10 @@ impl Shop {
                 let m = self.put(seq, PRIO_SUB, DONE_MARK, None, Some(row), [0.; 2], None);
                 self.synth.content.push(m);
             }
-            let reward = if !done {
-                self.msg(0x36f8)
+            let reward = if !done && cond.kind == 0 {
+                self.masked(cond.reward)
+            } else if !done {
+                self.masked_text()
             } else if cond.kind == 0 {
                 self.named(cond.reward, self.material_icon(cond.reward))
             } else {
