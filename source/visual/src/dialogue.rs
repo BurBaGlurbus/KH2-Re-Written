@@ -415,7 +415,20 @@ pub struct TalkWindow {
     glyphs: Vec<Glyph>,
     /// A notice: no arrow, no advance.
     held: bool,
+    /// A tutorial's fixed box width (FUN_1403bc530: 0x1b0).
+    box_width: Option<i32>,
+    /// WINDOW_SYSTEM_TUTORIAL closes itself after its last page
+    /// (FUN_1403bcb90 calls slot 7).
+    auto_close: bool,
+    /// The picture of code 0x0f: its player and absolute position.
+    picture: Option<(Player, [i32; 2])>,
 }
+
+/// WINDOW_TUTORIAL's window type (+0x258 = 4): box groups 79, 80, 81.
+pub const TUTORIAL_TYPE: usize = 4;
+/// FUN_1403bb2d0's tutorial position (0x100, 0x34): the box's top edge at 52.
+pub const TUTORIAL_POSITION: [i32; 2] = [0x100, 0x34];
+pub const TUTORIAL_WIDTH: i32 = 0x1b0;
 
 impl TalkWindow {
     /// FUN_1403bb700 → FUN_1403bb2d0: box at its open group, tail group 47
@@ -439,6 +452,43 @@ impl TalkWindow {
             widths: widths.to_vec(),
             glyphs: Vec::new(),
             held: false,
+            box_width: None,
+            auto_close: false,
+            picture: None,
+        }
+    }
+
+    /// YS::WINDOW_TUTORIAL (FUN_1403bb790, `system` false: it waits in
+    /// state 3 for its owner) or YS::WINDOW_SYSTEM_TUTORIAL (FUN_1403bb600,
+    /// `system` true: it closes itself after the last page). FUN_1403bb2d0
+    /// with type 4, no tail, centred at (0x100, 0x34 + h / 2); the draw
+    /// (FUN_1403bc530) fixes the box width at 432 and adds the page's picture.
+    pub fn tutorial(
+        seq: &Sequence,
+        message: Vec<u8>,
+        colour: u32,
+        widths: &[u8],
+        system: bool,
+    ) -> Self {
+        let mut w = Self::new(seq, message, colour, widths);
+        if seq.groups.len() > BOX_OPEN + 2 + 3 * TUTORIAL_TYPE {
+            w.window_type = TUTORIAL_TYPE;
+            w.box_player = Player::new(seq, BOX_OPEN + 3 * TUTORIAL_TYPE);
+        }
+        w.tail = None;
+        w.position = [TUTORIAL_POSITION[0], TUTORIAL_POSITION[1] + w.size.1 / 2];
+        w.box_width = Some(TUTORIAL_WIDTH);
+        w.auto_close = system;
+        w.read_picture();
+        w
+    }
+
+    /// The current page's picture code, if it has one.
+    fn read_picture(&mut self) {
+        if let Some(p) = page_picture(&self.text.bytes, self.text.page) {
+            self.picture = p
+                .filter(|(group, _)| *group < self.seq.groups.len())
+                .map(|(group, at)| (Player::new(&self.seq, group), at));
         }
     }
 
@@ -512,12 +562,17 @@ impl TalkWindow {
                     sounds.push(ADVANCE_SOUND);
                     if self.text.next_page(&self.widths) {
                         self.state = 1;
+                        self.read_picture();
                     } else {
                         // FUN_1403bcb40: the arrow vanishes; state 3.
                         if let Some(a) = self.arrow.as_mut() {
                             Self::set(a, &self.seq, ARROW_CLOSE);
                         }
                         self.state = 3;
+                        // FUN_1403bcb90: a system tutorial closes itself.
+                        if self.auto_close {
+                            self.state = 4;
+                        }
                     }
                 }
             }
@@ -541,8 +596,12 @@ impl TalkWindow {
         // arrow when state > 1.
         let (w, h) = self.size;
         let group = self.box_player.group;
-        self.seq.fit_nine_slice(group, w, h);
+        self.seq
+            .fit_nine_slice(group, self.box_width.unwrap_or(w), h);
         self.box_player.update(&self.seq, 1.);
+        if let Some((p, _)) = self.picture.as_mut() {
+            p.update(&self.seq, 1.);
+        }
         if self.state > 0
             && let Some(tail) = self.tail.as_mut()
         {
@@ -617,8 +676,41 @@ impl TalkWindow {
                 sheet,
             });
         }
+        // FUN_1403bc530: the picture at its absolute position while the
+        // text shows.
+        if (1..=5).contains(&self.state)
+            && let Some((p, at)) = &self.picture
+        {
+            out.push(Draw::Quads {
+                quads: self.seq.quads(p, at.map(|v| v as f32), &m),
+                z: 0,
+                sheet,
+            });
+        }
         out
     }
+}
+
+/// The picture code `0x0f a x y` of the page from `at` (FUN_1403b0280 case
+/// 0xf → window slot 10, FUN_1403bccd0): the last one on the page wins; `a`
+/// 0 clears it, else group `a + 1` plays at absolute (x, y).
+fn page_picture(bytes: &[u8], at: usize) -> Option<Option<(usize, [i32; 2])>> {
+    let mut found = None;
+    let mut i = at;
+    while let Some(&b) = bytes.get(i) {
+        if b == 0 || b == 0x10 {
+            break;
+        }
+        if b == 0x0f
+            && let Some(c) = bytes.get(i + 1..i + 6)
+        {
+            let x = i16::from_le_bytes([c[1], c[2]]) as i32;
+            let y = i16::from_le_bytes([c[3], c[4]]) as i32;
+            found = Some((c[0] != 0).then_some((c[0] as usize + 1, [x, y])));
+        }
+        i = next(bytes, i);
+    }
+    found
 }
 
 /// A libretto talk script: {u16 op, u16 argCount, u32 args[argCount]}
@@ -663,6 +755,16 @@ pub fn read_script(bytes: &[u8]) -> Vec<Op> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_picture_code_names_its_group_and_place() {
+        let b = [
+            b'A', 0x0f, 3, 0x0f, 0x00, 0x84, 0x01, b'B', 0x10, 0x0f, 0, 0, 0, 0, 0, 0,
+        ];
+        assert_eq!(page_picture(&b, 0), Some(Some((4, [15, 388]))));
+        assert_eq!(page_picture(&b, 9), Some(None));
+        assert_eq!(page_picture(b"AB\0", 0), None);
+    }
 
     #[test]
     fn code_lengths_follow_the_exe_table() {

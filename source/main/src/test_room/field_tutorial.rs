@@ -1,0 +1,304 @@
+//! Tutorial windows during play (field-tutorial research).
+//!
+//! The callers are an area's ARD world scripts named `tutorial-*` (BAR type
+//! 3), run from their UNIT_MAIN (trigger 3) as the area starts [I: how the
+//! area starts them was not traced; the rewrite starts every `tutorial-*`
+//! script of the area's ARD once on entry]. Each checks its save flag
+//! (0:59), opens the window with native 1:296 (FUN_1404316e0) and sets the
+//! flag (0:57), so a seen tutorial is skipped by the script itself. The
+//! flags are the save's u32 words at 0x2400 (DAT_1409abcb0).
+//!
+//! 1:296 makes a YS::WINDOW_SYSTEM_TUTORIAL (FUN_1403bb600) inside a
+//! WINDOW_OBJ2D at sprite priority 25000: the message (`id & 0x7fff` in the
+//! world's table, then sys.bar, FUN_1403ad9a0) in the window box type 4 with
+//! 03system `ftst` colour 6. It pages on decide or cancel (trigger & 0x40c)
+//! with se000 #24 and closes itself after the last page. While it exists
+//! native 1:301 reports true (DAT_142a16328): scripts that poll it wait,
+//! and eh18's waits between its two tutorials. The exe does not queue
+//! windows; a second open replaces the first. The field keeps running.
+//!
+//! Not built: the play clock's stop (DAT_140abb854 bit 3) and Start opening
+//! the bare pause definition 0xc while a window is up (FUN_1403ad610(0xc)).
+use super::*;
+use std::sync::Arc;
+use visual::dialogue::TalkWindow;
+
+/// DAT_1409abcb0 − the save structure's base: the flag words 0:57 / 0:59
+/// address by `flag >> 5`.
+pub const SAVE_FLAGS: usize = 0x2400;
+/// [I] The words kept: the shipped tutorials use flags 33..43, and the
+/// puzzle words start at 0x24a0.
+const SAVE_FLAG_WORDS: usize = 8;
+/// FUN_1403bb2d0's colour id for the tutorial windows (`ftst` 6).
+const COLOUR_ID: u32 = 6;
+/// sys.bar's message for an id no table has (FUN_1403ad9a0).
+const MISSING: u32 = 0xadc;
+
+/// The window's art for one world: the window SEQD and box image, the
+/// event font, the text colour and palette, and the messages.
+pub struct Art {
+    pub sheet: visual::hud::Sheet,
+    pub font: visual::hud::SystemFont,
+    colour: u32,
+    palette: visual::dialogue::Palette,
+    world_table: Option<(&'static str, usize, [u8; 16])>,
+    sys_table: Option<(&'static str, usize, [u8; 16])>,
+}
+
+impl Art {
+    fn load(source: &ProbeSource, world: u8) -> Result<Self, String> {
+        let library = data::path_lookup::Library::open(source).map_err(|e| e.to_string())?;
+        let locate = |name: &str| {
+            library
+                .find(name)
+                .map(|f| (f.index, f.ordinal, f.name_hash))
+        };
+        let code = crate::area::world_code(world).ok_or("world without a code")?;
+        let messages = locate(&format!("msg/us/{code}.bar"));
+        let sys_table = locate("msg/us/sys.bar");
+        let info = locate("msg/us/fontinfo.bar").ok_or("fontinfo.bar absent")?;
+        let image = locate("msg/us/fontimage.bar").ok_or("fontimage.bar absent")?;
+        let sheet = visual::hud::load_window_sheet(
+            source,
+            info,
+            messages.or(sys_table).ok_or("no message archive")?,
+        )
+        .map_err(|e| e.to_string())?;
+        let font =
+            visual::hud::load_font(source, image, info, b"evt\0").map_err(|e| e.to_string())?;
+        let mut library = library;
+        let system = library.read("03system.bin").map_err(|e| e.to_string())?;
+        let colour =
+            visual::hud::ftst_colour(&system, COLOUR_ID, world as usize).unwrap_or(0x80f0_f0f0);
+        let palette =
+            visual::hud::ftst_palette(&system, world as usize).unwrap_or_else(|_| Arc::from([]));
+        Ok(Self {
+            sheet,
+            font,
+            colour,
+            palette,
+            world_table: messages,
+            sys_table,
+        })
+    }
+
+    /// FUN_1403ad9a0.
+    fn message(&self, source: &ProbeSource, id: u32) -> Vec<u8> {
+        let find = |table: Option<(&'static str, usize, [u8; 16])>, id: u32| {
+            let (i, o, h) = table?;
+            visual::hud::load_messages_optional(source, i, o, h, &[id & 0x7fff])
+                .ok()?
+                .into_iter()
+                .next()?
+        };
+        find(self.world_table, id)
+            .or_else(|| find(self.sys_table, id))
+            .or_else(|| find(self.sys_table, MISSING))
+            .unwrap_or_default()
+    }
+}
+
+/// The area's tutorial scripts, the window up and its art.
+#[derive(Resource, Default)]
+pub struct FieldTutorial {
+    area: Option<(u8, u8)>,
+    scripts: Vec<(String, enemy_script::ScriptBrain)>,
+    art: Option<(u8, Arc<Art>)>,
+    window: Option<(TalkWindow, Arc<Art>)>,
+}
+
+impl FieldTutorial {
+    /// The window and its art, for the HUD's draw.
+    pub fn window(&self) -> Option<(&TalkWindow, &Art)> {
+        self.window.as_ref().map(|(w, a)| (w, a.as_ref()))
+    }
+
+    /// Native 1:301's answer (DAT_142a16328).
+    pub fn open(&self) -> bool {
+        self.window.is_some()
+    }
+}
+
+/// An ARD's `tutorial-*` world scripts: (program name, payload).
+pub fn tutorial_scripts(ard: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Ok(table) = data::bar::read_bar(ard) else {
+        return Vec::new();
+    };
+    table
+        .entries
+        .iter()
+        .filter(|e| e.entry_type == 3)
+        .filter_map(|e| ard.get(e.offset as usize..e.offset as usize + e.size as usize))
+        .filter(|p| p.starts_with(b"tutorial-"))
+        .map(|p| {
+            let end = p.iter().position(|&b| b == 0).unwrap_or(p.len()).min(32);
+            (String::from_utf8_lossy(&p[..end]).into_owned(), p.to_vec())
+        })
+        .collect()
+}
+
+fn read_flags(game: &Game) -> Vec<u32> {
+    let d = &game.save.base;
+    if d.bytes().len() < SAVE_FLAGS + SAVE_FLAG_WORDS * 4 {
+        return vec![0; SAVE_FLAG_WORDS];
+    }
+    (0..SAVE_FLAG_WORDS)
+        .map(|i| d.u32_at(SAVE_FLAGS + i * 4))
+        .collect()
+}
+
+fn write_flags(game: &mut Game, flags: &[u32]) {
+    let d = &mut game.save.base;
+    if d.bytes().len() < SAVE_FLAGS + SAVE_FLAG_WORDS * 4 {
+        return;
+    }
+    for (i, &w) in flags.iter().take(SAVE_FLAG_WORDS).enumerate() {
+        d.set_u32(SAVE_FLAGS + i * 4, w);
+    }
+}
+
+/// Each field tick: a new area starts its tutorial scripts; the scripts
+/// run with 1:301 answered; a 1:296 opens the window; the window pages on
+/// decide or cancel and goes when closed.
+pub fn tick(
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    tutorial: Option<ResMut<FieldTutorial>>,
+    mut commands: Commands,
+) {
+    let Some(mut t) = tutorial else {
+        commands.insert_resource(FieldTutorial::default());
+        return;
+    };
+    let tick = game.tick;
+    if let Some(a) = area.as_ref() {
+        let key = (a.current.world, a.current.area);
+        if t.area != Some(key) {
+            t.area = Some(key);
+            t.scripts.clear();
+            let ard = crate::area::world_code(key.0).and_then(|code| {
+                let mut library = data::path_lookup::Library::open(&gallery.source).ok()?;
+                library
+                    .read(&format!("ard/us/{code}{:02}.ard", key.1))
+                    .or_else(|_| library.read(&format!("ard/{code}{:02}.ard", key.1)))
+                    .ok()
+            });
+            for (name, payload) in ard.as_deref().map(tutorial_scripts).unwrap_or_default() {
+                match enemy_script::ScriptBrain::mission(payload) {
+                    Ok(brain) => {
+                        game.event(serde_json::json!({"event":"tutorial_script","tick":tick,
+                            "world":key.0,"area":key.1,"program":name}));
+                        t.scripts.push((name, brain));
+                    }
+                    Err(e) => eprintln!("{name}: {e}"),
+                }
+            }
+        }
+    }
+    // The scripts run with the save's flags and 1:301's answer.
+    let open = t.open();
+    let mut asked = Vec::new();
+    if !t.scripts.is_empty() {
+        let mut rng = game
+            .enemy
+            .as_mut()
+            .map_or_else(Default::default, |e| std::mem::take(&mut e.rng));
+        let player = game.sora.player.position;
+        let mut flags = read_flags(&game);
+        for (_, brain) in &mut t.scripts {
+            brain.facts.tutorial_open = open;
+            *brain.save_flags_mut() = flags.clone();
+            brain.mission_tick(&game.world, player, &mut rng);
+            flags.clone_from(brain.save_flags_mut());
+            asked.append(&mut brain.tutorials);
+        }
+        if let Some(e) = game.enemy.as_mut() {
+            e.rng = rng;
+        }
+        write_flags(&mut game, &flags);
+    }
+    // FUN_1404316e0: the window (a second replaces the first).
+    if let Some(&id) = asked.last()
+        && let Some((world, _)) = t.area
+    {
+        let art = match &t.art {
+            Some((w, a)) if *w == world => Some(a.clone()),
+            _ => match Art::load(&gallery.source, world) {
+                Ok(a) => {
+                    let a = Arc::new(a);
+                    t.art = Some((world, a.clone()));
+                    Some(a)
+                }
+                Err(e) => {
+                    eprintln!("Tutorial window art unavailable: {e}");
+                    None
+                }
+            },
+        };
+        if let Some(art) = art {
+            let text = art.message(&gallery.source, id);
+            let w = TalkWindow::tutorial(
+                &art.sheet.sequence,
+                text,
+                art.colour,
+                &art.font.widths,
+                true,
+            )
+            .with_palette(art.palette.clone());
+            t.window = Some((w, art));
+            game.event(serde_json::json!({"event":"tutorial_open","tick":tick,"message":id}));
+        }
+    }
+    // FUN_1403bce30: decide or cancel pages on (and closes after the last).
+    let waiting = t.window.as_ref().is_some_and(|(w, _)| w.state == 2);
+    let advance = waiting
+        && (std::mem::take(&mut game.advance_queued)
+            || (game.autoplay.is_some() && tick.is_multiple_of(120)));
+    if let Some((w, _)) = t.window.as_mut() {
+        for s in w.step(advance) {
+            game.sound_queue.push((s, "tutorial_window"));
+        }
+        if w.deleted() {
+            t.window = None;
+            game.event(serde_json::json!({"event":"tutorial_close","tick":tick}));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(entries: &[(u16, &[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut out = b"BAR\x01".to_vec();
+        out.extend((entries.len() as u32).to_le_bytes());
+        out.extend([0; 8]);
+        let mut at = 16 + entries.len() * 16;
+        let mut body: Vec<u8> = Vec::new();
+        for (kind, name, payload) in entries {
+            out.extend(kind.to_le_bytes());
+            out.extend([0, 0]);
+            out.extend(*name);
+            out.extend((at as u32).to_le_bytes());
+            out.extend((payload.len() as u32).to_le_bytes());
+            body.extend(*payload);
+            at += payload.len();
+        }
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn only_the_tutorial_programs_are_taken() {
+        let ard = bar(&[
+            (3, b"camp", b"tutorial-campme\0\0rest"),
+            (3, b"tt_a", b"tt-area\0"),
+            (12, b"m_00", b"tutorial-not-a-script"),
+        ]);
+        let found = tutorial_scripts(&ard);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "tutorial-campme");
+        assert!(found[0].1.ends_with(b"rest"));
+    }
+}

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 mod cpal_device;
 pub mod memory;
+pub mod spatial;
 #[cfg(windows)]
 mod winmm;
 
@@ -61,6 +62,9 @@ struct Voice {
     position: f64,
     step: f64,
     gain: f32,
+    /// Left and right gains of a mono voice (the panner's, `spatial`); a
+    /// voice of two or more channels keeps its own.
+    pan: [f32; 2],
     /// Gain change per output frame, the target, and whether reaching it
     /// stops (or pauses) the voice.
     fade: Option<(f32, f32, FadeEnd)>,
@@ -118,6 +122,11 @@ impl Mixer {
     /// Starts `clip`; `key` identifies the request for `stop`. The oldest
     /// voice is dropped past the voice limit.
     pub fn play(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32) {
+        self.play_panned(clip, key, gain, pitch, [1., 1.]);
+    }
+
+    /// `play` with left and right gains for a mono clip.
+    pub fn play_panned(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32, pan: [f32; 2]) {
         if clip.frames() == 0 {
             return;
         }
@@ -134,12 +143,14 @@ impl Mixer {
             self.voices.remove(oldest);
         }
         let step = clip.rate as f64 / RATE as f64 * pitch as f64;
+        let pan = if clip.channels == 1 { pan } else { [1., 1.] };
         self.voices.push(Voice {
             clip,
             key,
             position: 0.,
             step,
             gain,
+            pan,
             fade: None,
             paused: false,
         });
@@ -273,8 +284,8 @@ impl Mixer {
                 } else {
                     a
                 };
-                pair[0] += (a[0] + (b[0] - a[0]) * t) * v.gain * bus;
-                pair[1] += (a[1] + (b[1] - a[1]) * t) * v.gain * bus;
+                pair[0] += (a[0] + (b[0] - a[0]) * t) * v.gain * bus * v.pan[0];
+                pair[1] += (a[1] + (b[1] - a[1]) * t) * v.gain * bus * v.pan[1];
                 v.position += v.step;
                 match ended {
                     Some(FadeEnd::Stop) => return false,
@@ -375,6 +386,19 @@ mod tests {
         mixer.mix(&mut out);
         assert!(mixer.playing(77));
         assert!(!mixer.playing(5));
+    }
+
+    #[test]
+    fn a_mono_voice_takes_its_pan_and_a_stereo_one_keeps_its_own() {
+        let mut m = Mixer::default();
+        m.play_panned(clip(&[1000], 1, RATE), 1, 1., 1., [1., 0.25]);
+        let mut out = [0i16; 2];
+        m.mix(&mut out);
+        assert_eq!(out, [1000, 250]);
+        let mut m = Mixer::default();
+        m.play_panned(clip(&[1000, 400], 2, RATE), 1, 1., 1., [0., 0.]);
+        m.mix(&mut out);
+        assert_eq!(out, [1000, 400]);
     }
 
     #[test]

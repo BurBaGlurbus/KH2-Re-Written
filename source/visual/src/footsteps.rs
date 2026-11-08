@@ -21,6 +21,8 @@ const SORA_BANK: usize = 0x0e;
 /// for none).
 const AMBIENT_BANK: usize = 0x06;
 const AMBIENT_NUMBER: usize = 0x08;
+/// The 3D rate (+0x02).
+const RATE: usize = 0x02;
 
 /// One world's 12soundinfo rows.
 pub struct WorldInfo {
@@ -52,6 +54,12 @@ impl WorldInfo {
     fn word(&self, room: u8, at: usize) -> Option<i16> {
         let row = self.rows.get(room as usize)?;
         Some(i16::from_le_bytes([row[at], row[at + 1]]))
+    }
+
+    /// The room's 3D rate (+0x02; −1, and a room without a row, for the
+    /// default), which sets how far sounds carry (FUN_1401def80).
+    pub fn rate(&self, room: u8) -> i16 {
+        self.word(room, RATE).unwrap_or(-1)
     }
 
     /// The ambient bed's request id (`bank * 1000 + number`) in `room`;

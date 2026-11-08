@@ -501,6 +501,42 @@ pub fn keyboard_prompt(xx: u8) -> Option<&'static [u8]> {
     })
 }
 
+/// The widest line of `bytes` at `size` (FUN_1403aed80's measure, the
+/// width `text_quads` aligns by).
+pub fn text_width(bytes: &[u8], size: f32, font: &Font) -> f32 {
+    let k = size / FONT_REFERENCE;
+    let text: Vec<u8> = bytes.iter().copied().take_while(|&b| b != 0x10).collect();
+    draw_lines(&text)
+        .iter()
+        .map(|l| line_width(l, k, font))
+        .fold(0., f32::max)
+}
+
+fn line_width(line: &[u8], k: f32, font: &Font) -> f32 {
+    let narrow = (k * 6. + 0.5) as i32 as f32;
+    let advance = |w: u8| (w as f64 * k as f64 + 0.5) as i32 as f32;
+    let mut w = 0.;
+    let mut i = 0;
+    while i < line.len() {
+        match line[i] {
+            0x01 | 0x20 => w += narrow,
+            0x09 => w += line.get(i + 1).map_or(0., |&c| icon_width(c) as f32),
+            b if b < 0x20 => {}
+            _ => {
+                w += dialogue::glyph_index(line, i)
+                    .and_then(|g| font.widths.get(g))
+                    .map_or(0., |&w| advance(w))
+            }
+        }
+        i += if line[i] < 0x20 {
+            dialogue::code_length(line[i]).max(1)
+        } else {
+            1
+        };
+    }
+    w
+}
+
 /// System font text as FUN_1403aed80 / FUN_1403afd90 / FUN_1403b0280 /
 /// FUN_1404070f0 lay it out (fonts 0..2 share the sys glyphs, cell 18x24,
 /// reference 18, spacing 5): `origin` is the top of the first line; each
@@ -533,29 +569,10 @@ pub fn text_quads(
     let icon_advance = |w: u8| ((w as f32 * 16.) * k) as i32 as f32 / 16.;
     let text: Vec<u8> = bytes.iter().copied().take_while(|&b| b != 0x10).collect();
     let lines = draw_lines(&text);
-    let width = |line: &[u8]| -> f32 {
-        let mut w = 0.;
-        let mut i = 0;
-        while i < line.len() {
-            match line[i] {
-                0x01 | 0x20 => w += narrow,
-                0x09 => w += line.get(i + 1).map_or(0., |&c| icon_width(c) as f32),
-                b if b < 0x20 => {}
-                _ => {
-                    w += dialogue::glyph_index(line, i)
-                        .and_then(|g| font.widths.get(g))
-                        .map_or(0., |&w| advance(w))
-                }
-            }
-            i += if line[i] < 0x20 {
-                dialogue::code_length(line[i]).max(1)
-            } else {
-                1
-            };
-        }
-        w
-    };
-    let w = lines.iter().map(|l| width(l)).fold(0., f32::max);
+    let w = lines
+        .iter()
+        .map(|l| line_width(l, k, font))
+        .fold(0., f32::max);
     let x0 = match align {
         1 => origin[0] - w,
         2 => origin[0] - (w as i32 >> 1) as f32,

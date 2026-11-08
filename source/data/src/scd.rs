@@ -31,13 +31,122 @@ pub struct Bank<'a> {
     audio: Vec<usize>,
 }
 
-/// One playable sound: its volume, loop attribute and layers.
+/// One playable sound: its volume, loop attribute and layers, and the
+/// header fields the engine reads (SoundBasicDesc, FUN_1400baee0): +1 the
+/// bus, +2 the priority, +3 the type, +4 the attribute bits, +8 the volume.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
     pub volume: f32,
     pub looped: bool,
-    /// Audio stream indices played together.
+    /// Audio stream indices played together (a normal sound's layers).
     pub audio: Vec<u16>,
+    pub bus: u8,
+    pub priority: u8,
+    pub kind: Kind,
+    /// +4: bit 0 loop, bit 3 ignores positions, bit 5 music.
+    pub attributes: u32,
+    /// A random or order sound's items (8 bytes each).
+    pub items: Vec<Item>,
+}
+
+impl Sound {
+    /// Attribute bit 5 (FUN_1400b9010): music keeps a linear volume.
+    pub fn music(&self) -> bool {
+        self.attributes & 0x20 != 0
+    }
+}
+
+/// The class the sound factory makes from the type byte (FUN_140099330).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Types 1, 11, 15 (RootSound): every layer plays.
+    Normal,
+    /// Types 2 and 12 (RandomSound): one weighted group per start.
+    Random,
+    /// Types 5 and 13 (OrderSound): the next group per start.
+    Order,
+    /// Type 16 and the rest, for which the factory makes no sound.
+    Silent,
+}
+
+/// An item of a random or order sound (FUN_1400c24c0): +0 track, +2 audio
+/// (bit 14: no audio), +4 weight (cumulative percent for random; non-zero
+/// for an order sound's always-on layer), +6 group (consecutive items of a
+/// group play together).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Item {
+    pub track: u16,
+    pub audio: Option<u16>,
+    pub weight: u16,
+    pub group: u16,
+}
+
+/// FUN_1400c2910 for a value `r` in 0..100 (`(rng & 0xffff) * 100 >> 16`):
+/// the first group head whose span is not empty and whose cumulative weight
+/// reaches `r`; when its track was the last pick, the head with the widest
+/// span among the others (the first on ties). Returns the indices of that
+/// group's consecutive items, or none when nothing qualifies.
+pub fn pick_random(items: &[Item], r: u32, last_track: Option<u16>) -> Vec<usize> {
+    let mut heads = Vec::new();
+    let (mut previous_cum, mut previous_group) = (0u32, None);
+    for (i, item) in items.iter().enumerate() {
+        if Some(item.group) == previous_group {
+            continue;
+        }
+        let cum = u32::from(item.weight);
+        heads.push((i, cum.saturating_sub(previous_cum)));
+        previous_cum = cum;
+        previous_group = Some(item.group);
+    }
+    let Some(&(mut chosen, _)) = heads
+        .iter()
+        .find(|&&(i, span)| span > 0 && r <= u32::from(items[i].weight))
+    else {
+        return Vec::new();
+    };
+    if Some(items[chosen].track) == last_track {
+        let mut widest: Option<(usize, u32)> = None;
+        for &(i, span) in &heads {
+            if Some(items[i].track) != last_track && widest.is_none_or(|(_, w)| span > w) {
+                widest = Some((i, span));
+            }
+        }
+        if let Some((i, _)) = widest {
+            chosen = i;
+        }
+    }
+    group_from(items, chosen)
+}
+
+/// FUN_1400c3c40 for a grouped order sound (type 13): the first index after
+/// `last` (cyclically) that starts another group with weight 0 (else 0),
+/// its group, and every item whose weight is not 0. Returns (items to play,
+/// index to remember).
+pub fn pick_order(items: &[Item], last: Option<usize>) -> (Vec<usize>, usize) {
+    let n = items.len();
+    if n == 0 {
+        return (Vec::new(), 0);
+    }
+    let last_group = last.and_then(|l| items.get(l)).map(|i| i.group);
+    let start = last.map_or(0, |l| l + 1);
+    let next = (0..n)
+        .map(|k| (start + k) % n)
+        .find(|&i| Some(items[i].group) != last_group && items[i].weight == 0)
+        .unwrap_or(0);
+    let mut play = group_from(items, next);
+    for (i, item) in items.iter().enumerate() {
+        if item.weight != 0 && !play.contains(&i) {
+            play.push(i);
+        }
+    }
+    (play, next)
+}
+
+fn group_from(items: &[Item], first: usize) -> Vec<usize> {
+    let group = items[first].group;
+    (first..items.len())
+        .take_while(|&i| items[i].group == group)
+        .collect()
 }
 
 /// Decoded stream: interleaved samples, loop frames as stored.
@@ -111,30 +220,57 @@ impl Bank<'_> {
             return Ok(None);
         };
         let b = self.bytes;
-        let layers = *b.get(at).ok_or_else(|| invalid("truncated SCD sound"))? as usize;
-        let kind = *b
-            .get(at + 3)
+        let head = b
+            .get(at..at + 4)
             .ok_or_else(|| invalid("truncated SCD sound"))?;
-        let attributes = u16_at(b, at + 4)?;
+        let (layers, bus, priority, kind) = (head[0] as usize, head[1], head[2], head[3]);
+        let attributes = u32_at(b, at + 4)?;
         let volume = f32::from_bits(u32_at(b, at + 8)?);
-        // Random/selection sounds (types 12/13) carry 8-byte items; none
-        // of the banks used here have them.
-        if kind != 1 {
-            return Ok(Some(Sound {
-                volume,
-                looped: false,
-                audio: Vec::new(),
-            }));
-        }
-        let first = at + if self.version >= 4 { 0x40 } else { 0x10 };
-        let audio = (0..layers)
-            .map(|i| u16_at(b, first + i * 4 + 2))
-            .collect::<io::Result<_>>()?;
-        Ok(Some(Sound {
+        let kind = match kind {
+            1 | 11 | 15 => Kind::Normal,
+            2 | 12 => Kind::Random,
+            5 | 13 => Kind::Order,
+            _ => Kind::Silent,
+        };
+        let mut sound = Sound {
             volume,
-            looped: attributes & 1 != 0,
-            audio,
-        }))
+            looped: false,
+            audio: Vec::new(),
+            bus,
+            priority,
+            kind,
+            attributes,
+            items: Vec::new(),
+        };
+        // FUN_1400a45b0: the items follow the 0x10 (version 3) or 0x40
+        // (version 4) byte header; 4 bytes for a normal sound's layers, 8
+        // for the random and order kinds (at most 16, FUN_1400c24c0).
+        let first = at + if self.version >= 4 { 0x40 } else { 0x10 };
+        match kind {
+            Kind::Normal => {
+                sound.looped = attributes & 1 != 0;
+                sound.audio = (0..layers)
+                    .map(|i| u16_at(b, first + i * 4 + 2))
+                    .collect::<io::Result<_>>()?;
+            }
+            Kind::Random | Kind::Order => {
+                sound.looped = attributes & 1 != 0;
+                sound.items = (0..layers.min(16))
+                    .map(|i| {
+                        let at = first + i * 8;
+                        let audio = u16_at(b, at + 2)?;
+                        Ok(Item {
+                            track: u16_at(b, at)?,
+                            audio: (audio & 0x4000 == 0).then_some(audio),
+                            weight: u16_at(b, at + 4)?,
+                            group: u16_at(b, at + 6)?,
+                        })
+                    })
+                    .collect::<io::Result<_>>()?;
+            }
+            Kind::Silent => {}
+        }
+        Ok(Some(sound))
     }
 
     /// Decodes audio stream `index`; None for an empty stream (codec −1).
@@ -537,6 +673,67 @@ mod tests {
         let mut bytes = bank(3);
         bytes[0] = b'X';
         assert!(read(&bytes).is_err());
+    }
+
+    fn items(rows: &[(u16, u16, u16, u16)]) -> Vec<Item> {
+        rows.iter()
+            .map(|&(track, audio, weight, group)| Item {
+                track,
+                audio: Some(audio),
+                weight,
+                group,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_random_sound_takes_the_first_reached_group_without_repeating() {
+        // Seven groups of one, cumulative 20..100.
+        let list = items(&[
+            (10, 46, 20, 0),
+            (11, 47, 40, 1),
+            (12, 48, 60, 2),
+            (13, 42, 70, 3),
+            (14, 51, 80, 4),
+            (15, 50, 90, 5),
+            (16, 49, 100, 6),
+        ]);
+        assert_eq!(pick_random(&list, 0, None), vec![0]);
+        assert_eq!(pick_random(&list, 20, None), vec![0]);
+        assert_eq!(pick_random(&list, 21, None), vec![1]);
+        assert_eq!(pick_random(&list, 99, None), vec![6]);
+        // A repeat takes the widest other span: track 11 (20), the first.
+        assert_eq!(pick_random(&list, 5, Some(10)), vec![1]);
+        // Two-track groups play together.
+        let pairs = items(&[(1, 5, 50, 0), (2, 17, 50, 0), (3, 6, 100, 1)]);
+        assert_eq!(pick_random(&pairs, 30, None), vec![0, 1]);
+        assert_eq!(pick_random(&pairs, 80, None), vec![2]);
+    }
+
+    #[test]
+    fn an_order_sound_steps_its_groups_and_keeps_its_layers() {
+        let list = items(&[(0, 1, 0, 0), (1, 2, 0, 1), (2, 3, 5, 2), (3, 4, 0, 3)]);
+        assert_eq!(pick_order(&list, None), (vec![0, 2], 0));
+        assert_eq!(pick_order(&list, Some(0)), (vec![1, 2], 1));
+        assert_eq!(pick_order(&list, Some(1)), (vec![3, 2], 3));
+        assert_eq!(pick_order(&list, Some(3)), (vec![0, 2], 0));
+    }
+
+    #[test]
+    fn the_header_names_bus_kind_and_items() {
+        let mut bytes = bank(4);
+        // Sound 1 becomes a random sound on bus 2 with one 8-byte item
+        // (its header's first item bytes).
+        let sound1 = 0x30 + 0x28 + 0x40 + 4;
+        bytes[sound1] = 1;
+        bytes[sound1 + 1] = 2;
+        bytes[sound1 + 3] = 12;
+        bytes[sound1 + 4] = 0x20;
+        let bank = read(&bytes).unwrap();
+        let s = bank.sound(1).unwrap().unwrap();
+        assert_eq!((s.bus, s.kind, s.music()), (2, Kind::Random, true));
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(bank.sound(0).unwrap().unwrap().kind, Kind::Normal);
     }
 
     #[test]

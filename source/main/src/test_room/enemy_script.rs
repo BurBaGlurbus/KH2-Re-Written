@@ -183,6 +183,8 @@ pub struct HostFacts {
     /// The first party member: where it stands, its heading and its
     /// character id ([`Env::partner`]).
     pub partner: Option<(Vec3, f32, u16)>,
+    /// A system tutorial window is open (DAT_142a16328, native 1:301).
+    pub tutorial_open: bool,
 }
 
 /// The first party member as a target of the final Xemnas's lasers.
@@ -194,6 +196,9 @@ pub const ENEMY: u32 = 1;
 impl Env for BrainEnv<'_> {
     fn battle(&self) -> bool {
         self.facts.battle
+    }
+    fn tutorial_open(&self) -> bool {
+        self.facts.tutorial_open
     }
     fn effect_active(&self, handle: u32) -> bool {
         self.fx.active(handle)
@@ -701,6 +706,8 @@ pub struct ScriptBrain {
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
     pub sora_hp: Vec<i32>,
     pub sora_mpdrive: Vec<f32>,
+    /// The messages `trap_tutorial_open` (1:296) asked to show.
+    pub tutorials: Vec<u32>,
     /// Puzzle pieces `jigsaw_get` gave (1:364): (puzzle, piece).
     pub jigsaw: Vec<(u8, u8)>,
     /// Presentation requests for the host: the trap's name, the object it
@@ -876,6 +883,12 @@ impl ScriptBrain {
             .map(Box::new)
             .map_err(|e| format!("mission script rejected: {e:?}"))?;
         Ok(brain)
+    }
+
+    /// The save's flag words the gimmick natives read and set (0:57 /
+    /// 0:59, DAT_1409abcb0).
+    pub fn save_flags_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.world.save_flags
     }
 
     /// Its object's id in the engine's list.
@@ -1055,6 +1068,7 @@ impl ScriptBrain {
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
+            tutorials: Vec::new(),
             jigsaw: Vec::new(),
             presentations: Vec::new(),
             command_image: None,
@@ -1803,6 +1817,11 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.sora_hp.push(words[0] as i32),
+                Event::Service {
+                    name: "trap_tutorial_open",
+                    words,
+                    ..
+                } => self.tutorials.push(words[0]),
                 Event::Service {
                     name: "jigsaw_get",
                     words,

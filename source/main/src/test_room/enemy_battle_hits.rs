@@ -405,7 +405,18 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             );
             // FUN_1403ed110: No Experience (bit 116) takes the kill's EXP.
             if !player.abilities.has(player::abilities::bit::NO_EXPERIENCE) {
-                super::prize_room::grant_exp(rt, vitals, exp, log, tick);
+                let to_next = super::prize_room::grant_exp(rt, vitals, exp, log, tick);
+                // FUN_14017ca70 at the actor's TARGET point (FUN_1403b58c0),
+                // else its body's centre.
+                if exp > 0 && to_next > 0 {
+                    let at = battle
+                        .pose
+                        .targets
+                        .first()
+                        .or(battle.pose.body.first())
+                        .map_or(Vec3::from_array(battle.brain.position()), |s| s.centre);
+                    rt.exp_popups.push((at, exp, to_next));
+                }
             }
             if let Some(d) = drive.as_mut()
                 && d.active

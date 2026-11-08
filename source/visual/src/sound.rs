@@ -87,11 +87,53 @@ fn object_asset(
     Some(bank)
 }
 
-/// One resolved request: its layers, the sound's volume and loop flag.
+/// One resolved request: its layers, its gain when it plays without a
+/// position (`volume`), the sound's own volume (`raw`), loop flag, bus and
+/// whether it is music (attribute bit 5).
 pub struct Request {
     pub layers: Vec<Clip>,
     pub volume: f32,
+    pub raw: f32,
     pub looped: bool,
+    pub bus: u8,
+    pub music: bool,
+}
+
+/// The engine config's 3D buses (`KHHD2.8.config` BUS chunk, byte 2 bit 0;
+/// IsBusAdapted3D FUN_14008fe00): 2, 3, 7 and 8. A sound on one is a
+/// PointSound heard from where it is (or, with no position, from the
+/// listener: full volume, centred).
+pub fn bus_3d(bus: u8) -> bool {
+    matches!(bus, 2 | 3 | 7 | 8)
+}
+
+impl Request {
+    pub fn positional(&self) -> bool {
+        bus_3d(self.bus)
+    }
+
+    /// The gain and stereo gains a layer plays at for a placement's volume
+    /// and pan (`audio::spatial::Listener::place`): 3D buses take them,
+    /// others play centred at full volume; the volume goes through the
+    /// game's curve.
+    pub fn placed(&self, (v, pan): (f32, [f32; 2])) -> (f32, [f32; 2]) {
+        if !self.positional() {
+            return (self.volume, [1., 1.]);
+        }
+        (audio::spatial::curve(self.raw * v, self.music), pan)
+    }
+}
+
+/// A request's gain without a position: the curve of its volume, and on a
+/// 3D bus the panner's centre (the listener's own place, FUN_1401deb50),
+/// which for both channels alike is that factor.
+pub fn unplaced_gain(raw: f32, bus: u8, music: bool) -> f32 {
+    let v = audio::spatial::curve(raw, music);
+    if bus_3d(bus) {
+        v * audio::spatial::centred()[0]
+    } else {
+        v
+    }
 }
 
 #[derive(Default)]
@@ -101,6 +143,12 @@ pub struct Banks {
     /// When each decoded clip was last asked for (a counter of requests).
     used: HashMap<(u16, usize), u64>,
     requests: u64,
+    /// A bank's last pick per random or order sound (its vtable +0xb8 /
+    /// +0xc0): the random's track, the order's item index.
+    picks: HashMap<(u16, usize), i32>,
+    /// The picks' random numbers [I: the engine's lagged-Fibonacci
+    /// sequence is shared with other users, so any uniform source serves].
+    random: u32,
 }
 
 impl Banks {
@@ -169,9 +217,37 @@ impl Banks {
         let Some(sound) = bank.sound(no)? else {
             return Ok(None);
         };
+        // The layers this start plays: a normal sound's all; a random or
+        // order sound's pick (FUN_1400c2910 / FUN_1400c3c40).
+        let audio_list: Vec<u16> = match sound.kind {
+            scd::Kind::Normal => sound.audio.clone(),
+            scd::Kind::Random => {
+                self.random ^= self.random << 13;
+                self.random ^= self.random >> 17;
+                self.random ^= self.random << 5;
+                if self.random == 0 {
+                    self.random = 0x9a31_9039;
+                }
+                let r = ((self.random & 0xffff) * 100) >> 16;
+                let last = self.picks.get(&(number, no)).map(|&t| t as u16);
+                let play = scd::pick_random(&sound.items, r, last);
+                if let Some(&first) = play.first() {
+                    self.picks
+                        .insert((number, no), i32::from(sound.items[first].track));
+                }
+                play.iter().filter_map(|&i| sound.items[i].audio).collect()
+            }
+            scd::Kind::Order => {
+                let last = self.picks.get(&(number, no)).map(|&i| i as usize);
+                let (play, next) = scd::pick_order(&sound.items, last);
+                self.picks.insert((number, no), next as i32);
+                play.iter().filter_map(|&i| sound.items[i].audio).collect()
+            }
+            scd::Kind::Silent => Vec::new(),
+        };
         let mut layers = Vec::new();
         self.requests += 1;
-        for &audio in &sound.audio {
+        for &audio in &audio_list {
             self.used.insert((number, audio as usize), self.requests);
             let decoded = match self.decoded.entry((number, audio as usize)) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -194,8 +270,11 @@ impl Banks {
         }
         Ok(Some(Request {
             layers,
-            volume: sound.volume,
+            volume: unplaced_gain(sound.volume, sound.bus, sound.music()),
+            raw: sound.volume,
             looped: sound.looped,
+            bus: sound.bus,
+            music: sound.music(),
         }))
     }
 }
@@ -267,6 +346,25 @@ pub fn decode_music_in_background(bytes: Vec<u8>) -> MusicSlot {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
+
+    #[test]
+    fn a_request_without_a_position_takes_the_curve_and_the_centre() {
+        // Bus 2 (3D): 2v - v^2, then the panner's centre.
+        let g = unplaced_gain(0.5, 2, false);
+        assert!((g - 0.75 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        // Bus 5 (not 3D) and music keep the rest.
+        assert!((unplaced_gain(0.5, 5, false) - 0.75).abs() < 1e-5);
+        assert!((unplaced_gain(0.5, 5, true) - 0.5).abs() < 1e-5);
+        let r = Request {
+            layers: Vec::new(),
+            volume: 0.75,
+            raw: 0.5,
+            looped: false,
+            bus: 5,
+            music: false,
+        };
+        assert_eq!(r.placed((0.1, [0., 1.])), (0.75, [1., 1.]));
+    }
 
     fn clip(frames: usize) -> Option<Clip> {
         Some(Clip {

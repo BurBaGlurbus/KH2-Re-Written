@@ -165,7 +165,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         log,
         autoplay,
         drive,
-        sound_queue,
+        sound_at,
         fx_queue,
         fx_release,
         items,
@@ -216,7 +216,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             .unwrap_or(0.);
         let before = drop.position;
         if let Some(id) = drop.tick(floor) {
-            sound_queue.push((id, "box_bounce"));
+            // FUN_1403f88c0 → FUN_1401de150: at the box.
+            sound_at.push((id, "box_bounce", drop.position));
         }
         // [I] The map's walls stop it, as its object's map body does; the
         // radius is the box's own size.
@@ -248,7 +249,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             }
             game_save::note_obtained(&mut save.base, &save.items, drop.item);
             drop.take_off(anchor);
-            sound_queue.push((enemy_prizes::BOX_FLY_SOUND, "box_fly"));
+            // FUN_1403f8a10 → FUN_1401de150.
+            sound_at.push((enemy_prizes::BOX_FLY_SOUND, "box_fly", drop.position));
             log_event(
                 log,
                 serde_json::json!({"event":"item_pickup","tick":tick,"item":drop.item,
@@ -267,7 +269,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             .floor(orb.position[0], orb.position[2], orb.position[1] + 30.)
             .unwrap_or(0.);
         if let Some(id) = orb.tick(floor) {
-            sound_queue.push((id, "prize_bounce"));
+            // FUN_1404132d0 → FUN_1401de150: at the prize.
+            sound_at.push((id, "prize_bounce", orb.position));
         }
         // A dead Sora collects nothing (FUN_1403dc500: 0x9b8 bit 2), and
         // the leader in Antiform passes over HP prizes, kinds 0 and 1
@@ -333,7 +336,11 @@ pub fn tick(game: &mut Game, tick: u64) {
                 }
                 m.heal_ticks = m.heal_ticks.max(heal);
             }
-            sound_queue.push((enemy_prizes::sounds(orb.kind).1, "prize_pickup"));
+            sound_at.push((
+                enemy_prizes::sounds(orb.kind).1,
+                "prize_pickup",
+                orb.position,
+            ));
             if e.hp > 0 {
                 m.hp = (m.hp + e.hp).min(m.max_hp);
             }
@@ -341,6 +348,10 @@ pub fn tick(game: &mut Game, tick: u64) {
                 m.mp.add(e.mp);
             }
             rt.munny += e.munny as u32;
+            // FUN_1403dca50 → FUN_14017b650: the munny window.
+            if e.munny > 0 {
+                rt.munny_pickups.push(e.munny as u32);
+            }
             log_event(
                 log,
                 serde_json::json!({"event":"prize","tick":tick,"kind":orb.kind,"member":k,"hp":m.hp}),
@@ -366,8 +377,13 @@ pub fn tick(game: &mut Game, tick: u64) {
             }
             rt.heal_ticks = rt.heal_ticks.max(heal);
         }
-        // FUN_140413650: the descriptor's pickup sound.
-        sound_queue.push((enemy_prizes::sounds(orb.kind).1, "prize_pickup"));
+        // FUN_140413650: the descriptor's pickup sound, at the prize
+        // (FUN_1401de150).
+        sound_at.push((
+            enemy_prizes::sounds(orb.kind).1,
+            "prize_pickup",
+            orb.position,
+        ));
         if e.hp > 0 {
             vitals.hp = (vitals.hp + e.hp).min(vitals.target.max_hp);
         }
@@ -385,6 +401,9 @@ pub fn tick(game: &mut Game, tick: u64) {
             }
         }
         rt.munny += e.munny as u32;
+        if e.munny > 0 {
+            rt.munny_pickups.push(e.munny as u32);
+        }
         log_event(
             log,
             serde_json::json!({"event":"prize","tick":tick,"kind":orb.kind,
@@ -411,7 +430,17 @@ fn kill(
     let exp = enemy_prizes::kill_exp(enemy_exp, level_exp, critical, boost);
     // FUN_1403ed110: No Experience (ability bit 116) takes the kill's EXP.
     if !player.abilities.has(abilities::bit::NO_EXPERIENCE) {
-        grant_exp(rt, vitals, exp, log, tick);
+        let to_next = grant_exp(rt, vitals, exp, log, tick);
+        // FUN_14017ca70 at the enemy's point (FUN_1403b58c0: its TARGET
+        // shape [I: the kind 0x11 point], else its position).
+        if exp > 0 && to_next > 0 {
+            let at = super::enemy_targets(rt)
+                .first()
+                .map_or(Vec3::from_array(rt.enemy.position), |t| {
+                    Vec3::from_array(t.centre)
+                });
+            rt.exp_popups.push((at, exp, to_next));
+        }
     }
     // FUN_1403dc170: counts scaled by Jackpot, munny converted by Drive
     // Converter, three item rolls with Lucky Lucky.
@@ -461,16 +490,17 @@ fn kill(
 }
 
 /// EXP into Sora's total, then each level gained (FUN_140410af0's level
-/// loop). The debug menu's level-up uses it too.
+/// loop). The debug menu's level-up uses it too. Returns the EXP Sora
+/// still needs for his next level, 0 past level 98 (FUN_1403a14b0).
 pub fn grant_exp(
     rt: &mut EnemyRuntime,
     vitals: &mut Vitals,
     exp: u32,
     log: &mut Option<std::fs::File>,
     tick: u64,
-) {
+) -> u32 {
     if exp == 0 {
-        return;
+        return to_next(rt, vitals.level);
     }
     rt.exp_total = (rt.exp_total + exp).min(9_999_999);
     let before = vitals.level;
@@ -516,4 +546,15 @@ pub fn grant_exp(
         serde_json::json!({"event":"exp","tick":tick,"gain":exp,"total":rt.exp_total,
             "level":vitals.level}),
     );
+    to_next(rt, vitals.level)
+}
+
+/// FUN_1403a14b0: the level's threshold less the total, none past 98.
+fn to_next(rt: &EnemyRuntime, level: u8) -> u32 {
+    if level > 98 {
+        return 0;
+    }
+    rt.sora_levels
+        .get((level as usize).saturating_sub(1))
+        .map_or(0, |r| r.exp.saturating_sub(rt.exp_total))
 }

@@ -660,6 +660,9 @@ pub struct Mission {
     script: Option<Box<enemy_script::ScriptBrain>>,
     /// +0x04: flag bits (bit 0 forces battle style 2, FUN_1403ab690).
     pub flags: u16,
+    /// +0x06: the objective's message, which the information bar shows
+    /// as the mission starts (FUN_1403a3fd0).
+    pub message: u16,
     /// +0x0d: the bonus the clear grants; +0x14 the clear sound.
     pub bonus: u8,
     pub clear_sound: u32,
@@ -938,6 +941,7 @@ impl Mission {
         Some(Mission {
             script,
             flags: u16_at(4)?,
+            message: u16_at(6).unwrap_or(0),
             bonus: *rec.get(0xd)?,
             clear_sound: u32_at(0x14)?,
             boss_event,
@@ -966,6 +970,30 @@ impl Mission {
         }
         out
     }
+}
+
+/// FUN_1403ad9a0 for a mission's message: `id & 0x7fff` in the world's
+/// message table, then sys.bar.
+fn mission_text(source: &data::probe_source::ProbeSource, world: u8, id: u16) -> Option<Vec<u8>> {
+    let library = data::path_lookup::Library::open(source).ok()?;
+    let mut files = Vec::new();
+    if let Some(code) = crate::area::world_code(world) {
+        files.push(format!("msg/us/{code}.bar"));
+    }
+    files.push("msg/us/sys.bar".to_owned());
+    files.iter().find_map(|f| {
+        let found = library.find(f)?;
+        visual::hud::load_messages_optional(
+            source,
+            found.index,
+            found.ordinal,
+            found.name_hash,
+            &[u32::from(id & 0x7fff)],
+        )
+        .ok()?
+        .into_iter()
+        .next()?
+    })
 }
 
 /// The mission's per-frame task (FUN_1403a35c0), run every fixed step even
@@ -1001,6 +1029,13 @@ pub fn mission_tick(
                     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
                         t.gauges.clone_from(&m.gauges);
                         t.gauge_signals.clear();
+                    }
+                    // FUN_1403a3fd0: the objective in the information bar.
+                    let world = area.as_ref().map_or(0, |a| a.current.world);
+                    if m.message != 0
+                        && let Some(text) = mission_text(&gallery.source, world, m.message)
+                    {
+                        game.info_texts.push(text);
                     }
                     game.mission = Some(m);
                 }

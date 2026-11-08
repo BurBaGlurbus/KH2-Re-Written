@@ -72,6 +72,8 @@ pub mod chest;
 pub mod cleanup;
 pub mod command_layout;
 pub mod debug_menu;
+pub mod field_tutorial;
+pub mod nav_map;
 pub mod piece;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
@@ -982,6 +984,13 @@ pub fn step_room_bank(
 }
 
 /// The room's ambient bed (a looped sound) from the same row.
+/// The room's 12soundinfo 3D rate (−1 without a row).
+pub fn room_rate(info: &Option<(u8, visual::footsteps::WorldInfo)>, world: u8, area: u8) -> i16 {
+    info.as_ref()
+        .filter(|(w, _)| *w == world)
+        .map_or(-1, |(_, i)| i.rate(area))
+}
+
 pub fn room_ambient(
     info: &Option<(u8, visual::footsteps::WorldInfo)>,
     world: u8,
@@ -1615,6 +1624,14 @@ pub struct Game {
     pub autoplay_failed: bool,
     /// Sound requests raised this tick: (id, cause).
     pub sound_queue: Vec<(u32, &'static str)>,
+    /// Texts for the information bar raised this tick (FUN_14017b710).
+    pub info_texts: Vec<Vec<u8>>,
+    /// Sound requests with a place (FUN_1401de150): (id, cause, scene
+    /// position).
+    pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
+    /// How far this room's sounds carry (12soundinfo's 3D rate,
+    /// FUN_1401def80).
+    pub sound_range: f32,
     /// Items whose name window is due (FUN_1401595d0): the boxes that arrived.
     pub treasure_items: Vec<u16>,
     /// This tick's defeated objects' keys (FUN_1403db680) and the reaction
@@ -1820,6 +1837,23 @@ pub struct Hud {
     pub panels: visual::level_up::Panels,
     /// The windows that name an obtained item.
     pub treasure: visual::treasure_info::TreasureInfo,
+    /// dk::Exp popups at kills (priority 3800, `fiel`).
+    pub exp_popups: visual::exp_popup::ExpPopups,
+    /// dk::NEXT_EXP (slot 14) and dk::GET_MUNNY (slot 17), `fiel`.
+    pub next_exp: visual::field_counter::Counter,
+    pub munny_window: visual::field_counter::Counter,
+    /// dk::INFORMATION_WINDOW (slot 1, priority 8000, `gaug`).
+    pub info_bar: visual::info_bar::InfoBar,
+    /// dk::Radar (slot 18, priority 5000) with its picture's and frame's
+    /// textures, the (world, area, op 0x0e picture) it was made for and
+    /// the thread loading the next one.
+    pub radar: Option<(
+        visual::radar::Radar,
+        visual::menu_screen::Texture,
+        visual::menu_screen::Texture,
+    )>,
+    pub radar_key: Option<(u8, u8, u32)>,
+    pub radar_loading: Option<std::thread::JoinHandle<Option<nav_map::Loaded>>>,
     /// A party limit's gauge and combo counter while it runs.
     pub limit_hud: Option<party_limit::LimitHud>,
     /// The running mission's gauges (boss::GaugeWidget), made once as it
@@ -3310,6 +3344,10 @@ pub struct EnemyRuntime {
     /// Ticks left of the heal effect on Sora (FUN_1403d7bd0: +0xd40).
     pub heal_ticks: f32,
     pub bonus_taken: Vec<u8>,
+    /// Kills that open an EXP popup: (scene point, EXP, EXP Sora still
+    /// needs), and the munny of each prize picked up, for the HUD.
+    pub exp_popups: Vec<(Vec3, u32, u32)>,
+    pub munny_pickups: Vec<u32>,
     /// Last frame's attack sphere centres by (window instance, sphere).
     pub previous: HashMap<(u64, usize), Vec3>,
     pub indices: Vec<Vec<u32>>,
@@ -6012,6 +6050,8 @@ pub fn area_transition(
     game.world = RoomWorld::Map(MapWorld::new(next.take_collision()));
     game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
     game.ambient = room_ambient(&game.step_info, next.world, next.area);
+    game.sound_range =
+        audio::spatial::silence_range(room_rate(&game.step_info, next.world, next.area));
     let (position, yaw) = next.player;
     // A new object in the new room; what belongs to Sora stays his.
     let mut fresh = Player::new(position.to_array(), yaw);
@@ -7197,6 +7237,13 @@ pub fn setup(
         commands.insert_resource(Hud {
             panels: Default::default(),
             treasure: Default::default(),
+            exp_popups: Default::default(),
+            next_exp: visual::field_counter::Counter::new(visual::field_counter::Kind::NextExp),
+            munny_window: visual::field_counter::Counter::new(visual::field_counter::Kind::Munny),
+            info_bar: Default::default(),
+            radar: None,
+            radar_key: None,
+            radar_loading: None,
             limit_hud: None,
             mission_gauges: None,
             menu_skin: None,
@@ -11072,7 +11119,12 @@ pub fn sora_dust(game: &mut Game) {
 /// Plays this tick's requests and keeps the low-HP alarm (system sound 9,
 /// looped) in step with the gauge's low-HP state: started when HP <= max/4
 /// and stopped when HP recovers or Sora is KO (FUN_14017f050).
-pub fn play_sounds(mut game: ResMut<Game>, mut audio: ResMut<Audio>, hud: Option<Res<Hud>>) {
+pub fn play_sounds(
+    mut game: ResMut<Game>,
+    mut audio: ResMut<Audio>,
+    hud: Option<Res<Hud>>,
+    rig: Option<Res<CameraRig>>,
+) {
     let tick = game.tick;
     let mut requests = std::mem::take(&mut game.sound_queue);
     // A map effect that ended fades its sound over half a second
@@ -11156,10 +11208,44 @@ pub fn play_sounds(mut game: ResMut<Game>, mut audio: ResMut<Audio>, hud: Option
             }
         }
     }
+    // Requests with a place (FUN_1401de150): a sound on a 3D bus is heard
+    // from there, the camera listening (FUN_140137e20); one out of range
+    // is silent.
+    let listener = rig
+        .as_ref()
+        .map(|r| audio::spatial::Listener::looking(r.camera.eye, r.camera.look_at));
+    let range = game.sound_range;
+    for (id, cause, at) in std::mem::take(&mut game.sound_at) {
+        let placed = listener.map_or((1., audio::spatial::centred()), |l| {
+            l.place(to_world(at), range)
+        });
+        let Audio { output, banks, .. } = &mut *audio;
+        let resolved = match banks.request(id) {
+            Ok(r) => r,
+            Err(error) => {
+                eprintln!("Sound {id} failed to decode: {error}");
+                None
+            }
+        };
+        let out = resolved.as_ref().map(|r| r.placed(placed));
+        game.event(
+            serde_json::json!({"event":"sound","tick":tick,"id":id,"cause":cause,
+            "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}),
+        );
+        if let (Some(output), Some(r), Some((gain, pan))) = (output.as_ref(), resolved, out)
+            && gain > 0.
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for layer in r.layers {
+                mixer.play_panned(layer, id, gain, 1., pan);
+            }
+        }
+    }
 }
 
 /// HUD frame: test-room debug keys (F4 blow hit, F5/F6 HP -/+2, F7/F8 MP -/+10, F9 drive +10)
 /// or the unattended script change stats, then the gauge logic runs.
+#[allow(clippy::too_many_arguments)]
 pub fn hud_tick(
     keys: Res<ButtonInput<KeyCode>>,
     mut game: ResMut<Game>,
@@ -11168,6 +11254,7 @@ pub fn hud_tick(
     targeting: Res<enemy_target::Targeting>,
     rig: Option<Res<CameraRig>>,
     camp: Option<Res<CampRes>>,
+    area: Option<Res<AreaRes>>,
 ) {
     if keys.just_pressed(KeyCode::F4) && game.autoplay.is_none() {
         game.debug_blow = true;
@@ -11492,6 +11579,85 @@ pub fn hud_tick(
     for id in treasure.update_event(&sheets[0].sequence, confirm) {
         game.sound_queue.push((id, "treasure_event"));
     }
+    // A kill's EXP popup opens NEXT_EXP with it (FUN_14017ca70 →
+    // FUN_14017b890); each munny pickup adds to GET_MUNNY (FUN_14017b650).
+    let (kills, munny) = game.enemy.as_mut().map_or_else(Default::default, |rt| {
+        (
+            std::mem::take(&mut rt.exp_popups),
+            std::mem::take(&mut rt.munny_pickups),
+        )
+    });
+    let infos = std::mem::take(&mut game.info_texts);
+    let Hud {
+        sheets,
+        field,
+        slots,
+        exp_popups,
+        next_exp,
+        munny_window,
+        info_bar,
+        menu,
+        ..
+    } = &mut *hud;
+    for (at, exp, to_next) in kills {
+        exp_popups.push(&field.sequence, to_world(at.to_array()), exp);
+        next_exp.show(&field.sequence, slots, to_next);
+    }
+    for amount in munny {
+        munny_window.show(&field.sequence, slots, amount);
+    }
+    exp_popups.update(&field.sequence, |at| {
+        camera.map_or([0.; 3], |camera| camera.project(at))
+    });
+    next_exp.update(&field.sequence, slots);
+    munny_window.update(&field.sequence, slots);
+    if let Some(m) = menu.as_ref() {
+        let font = field_command_menu::Font {
+            widths: &m.font.widths,
+            pad: 1,
+        };
+        for text in infos {
+            if let Some(se) = info_bar.show(&sheets[0].sequence, slots, &font, text) {
+                game.sound_queue.push((se, "info_bar"));
+            }
+        }
+    }
+    info_bar.update(&sheets[0].sequence, slots);
+    // dk::Radar (FUN_14017a470): made for the area and the picture its
+    // script's op 0x0e names; the files load on a thread of their own.
+    if let Some(a) = area.as_ref() {
+        let key = (a.current.world, a.current.area, a.current.state.setup.radar);
+        if hud.radar_key != Some(key) {
+            hud.radar_key = Some(key);
+            hud.radar = None;
+            let source = gallery.source.clone();
+            hud.radar_loading = crate::area::world_code(key.0)
+                .map(|code| std::thread::spawn(move || nav_map::load(&source, code, key.1, key.2)));
+        }
+    }
+    if hud.radar_loading.as_ref().is_some_and(|h| h.is_finished()) {
+        let loaded = hud
+            .radar_loading
+            .take()
+            .and_then(|h| h.join().ok())
+            .flatten();
+        let Hud { radar, slots, .. } = &mut *hud;
+        *radar = loaded.map(|l| {
+            let r = visual::radar::Radar::new(l.picture, visual::radar::WIDE_ORIGIN, slots);
+            (r, l.texture, l.frame)
+        });
+    }
+    // FUN_140179fe0 draws while the save's config bit 3 (Navigation Map)
+    // is set and no forced battle runs (FUN_1402e53b0, FUN_1403abd00); the
+    // cursor turns by atan2(f.x, f.z) of the player's heading.
+    let player = (game.config_flags & 8 != 0 && game.battle_style != 2).then(|| {
+        let p = &game.sora.player;
+        (to_world(p.position), p.yaw.sin().atan2(-p.yaw.cos()))
+    });
+    let Hud { radar, slots, .. } = &mut *hud;
+    if let Some((r, _, _)) = radar.as_mut() {
+        r.update(slots, player);
+    }
     // A party limit's gauge and combo counter (FUN_1403d96d0 shows them,
     // FUN_1403d8f40 hides them).
     let values = game
@@ -11607,6 +11773,7 @@ pub fn hud_present(
     skate: Res<crate::skate::Skate>,
     debug: Res<debug_menu::DebugMenu>,
     gallery: Res<enemy_gallery::EnemyGallery>,
+    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
     mut canvas: ResMut<visual::hud_canvas::HudCanvas>,
     mut commands: Commands,
 ) {
@@ -11635,6 +11802,11 @@ pub fn hud_present(
         object_skin,
         treasure,
         mission_gauges,
+        exp_popups,
+        next_exp,
+        munny_window,
+        info_bar,
+        radar,
         ..
     } = &mut *hud;
     // The limit file whose sheets the texture list borrows while a limit's
@@ -11653,6 +11825,18 @@ pub fn hud_present(
         rgba: &field.texture_rgba,
         size: field.texture_size.map(|v| v as usize),
         texel_scale: field.texel_scale as f32,
+    });
+    // The radar's frame (radar.tm2) and picture.
+    let radar_sheets = radar.as_ref().map(|(_, picture, frame)| {
+        let at = textures.len();
+        for t in [frame, picture] {
+            textures.push(Texture {
+                rgba: &t.rgba,
+                size: t.size.map(|v| v as usize),
+                texel_scale: t.texel_scale,
+            });
+        }
+        at
     });
     let mut lock_on = reticle_draw.take();
     if let Some(Draw::Quads { sheet, .. }) = lock_on.as_mut() {
@@ -11699,10 +11883,17 @@ pub fn hud_present(
         };
     }
     if !skate.replaces_hud() {
-        // The reticle (priority 4000) draws before the command menu.
-        if let Some(reticle) = lock_on {
-            draws.insert(0, reticle);
+        // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
+        // GET_MUNNY (4600) draw before the command menu.
+        let mut early = exp_popups.draw(&field.sequence, field_sheet);
+        early.extend(lock_on);
+        early.extend(next_exp.draw(&field.sequence, field_sheet));
+        early.extend(munny_window.draw(&field.sequence, field_sheet));
+        // The radar (5000).
+        if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets) {
+            early.extend(r.draw(at, at + 1));
         }
+        draws.splice(0..0, early);
         let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
         for friend in friends.iter_mut().flatten() {
             draws.extend(friend.draw(&seqs));
@@ -11737,6 +11928,8 @@ pub fn hud_present(
         }
         if let Some((font_sheet, widths)) = menu_font.as_ref() {
             let font = field_command_menu::Font { widths, pad: 1 };
+            // The information bar (8000) before the level-up panels (9000).
+            draws.extend(info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet));
             draws.extend(panels.draw(&sheets[0].sequence, &font, 0, *font_sheet));
             let picture = treasure.picture().map(|t| {
                 textures.push(Texture {
@@ -11748,6 +11941,21 @@ pub fn hud_present(
             });
             draws.extend(treasure.draw(&sheets[0].sequence, &font, 0, *font_sheet, picture));
         }
+    }
+    // A field tutorial's window (WINDOW_OBJ2D, priority 25000).
+    if let Some((w, art)) = tutorial.as_ref().and_then(|t| t.window()) {
+        let first = textures.len();
+        textures.push(Texture {
+            rgba: &art.sheet.texture_rgba,
+            size: art.sheet.texture_size.map(|v| v as usize),
+            texel_scale: art.sheet.texel_scale as f32,
+        });
+        textures.push(Texture {
+            rgba: &art.font.rgba,
+            size: art.font.size.map(|v| v as usize),
+            texel_scale: art.font.texel_scale as f32,
+        });
+        draws.extend(w.draw(first, first + 1));
     }
     // Message windows (task priority 25000) draw above the HUD.
     if let Some(t) = &talk {
@@ -17154,6 +17362,9 @@ fn prepare_with(
         rendered_frames: 0,
         autoplay_failed: false,
         sound_queue: Vec::new(),
+        info_texts: Vec::new(),
+        sound_at: Vec::new(),
+        sound_range: audio::spatial::silence_range(-1),
         treasure_items: Vec::new(),
         defeated_keys: Vec::new(),
         command_presses: Vec::new(),
@@ -17513,6 +17724,8 @@ fn prepare_with(
             level_effect: false,
             heal_ticks: 0.,
             bonus_taken: Vec::new(),
+            exp_popups: Vec::new(),
+            munny_pickups: Vec::new(),
             previous: HashMap::new(),
             indices: Vec::new(),
             hit_sounds: e.hit_sounds,
@@ -17781,6 +17994,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             chest::count_journal,
                             chest::sync_holdings,
                             story_events::tick,
+                            field_tutorial::tick,
                             area_reset::tick,
                         )
                             .chain(),

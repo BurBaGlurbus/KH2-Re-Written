@@ -49,9 +49,45 @@ impl HudSlots {
     }
 }
 
+/// FUN_140182c60: a stacking window's y follows its slot's stack. While the
+/// stack differs from the whole y (+0x2c), the float y (+0x30) takes one
+/// step of FUN_140165bd0 with (0.4, 1.2, 0.5, 0.1): with d = y − target that
+/// is y − 0.4·d + 0.048·sign(d), and the whole y is the float truncated.
+pub fn ease(y: &mut f32, whole: &mut i32, target: i32) {
+    if target == *whole {
+        return;
+    }
+    let d = *y - target as f32;
+    if d != 0. {
+        let len = d.abs();
+        let step = ((0.4 * d * d / len) * 0.5 + (0.1 - len) * 1.2) * 0.4;
+        *y += d.signum() * step;
+    }
+    *whole = *y as i32;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_eases_forty_percent_of_the_gap() {
+        let (mut y, mut whole) = (0., 0);
+        ease(&mut y, &mut whole, 45);
+        assert!((y - (18. - 0.048)).abs() < 1e-4);
+        assert_eq!(whole, 17);
+        // From below it settles 0.12 short, one unit under the target.
+        for _ in 0..200 {
+            ease(&mut y, &mut whole, 45);
+        }
+        assert_eq!(whole, 44);
+        // From above it reaches the target and stops.
+        let (mut y, mut whole) = (45., 45);
+        for _ in 0..200 {
+            ease(&mut y, &mut whole, 0);
+        }
+        assert_eq!(whole, 0);
+    }
 
     #[test]
     fn a_slot_stacks_the_heights_below_it_in_its_sub_slot() {

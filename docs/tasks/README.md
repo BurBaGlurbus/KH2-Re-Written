@@ -376,3 +376,6 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T449](T449-gpu-heat-idle.md) | GPU heat while standing still: where it goes, and 4× anti-aliasing at 200% | PASS for the cause and the 200% change; the owner's own conditions are NOT RUN. |
 | [T452](T452-synthesis.md) | Synthesis at the Moogle shops: mixdata, the rules, every page | PARTIAL: rules and pages unit-tested; no tour run yet. |
 | [T480](T480-field-puzzle-pieces.md) | Puzzle pieces in the field: placement, the take, `jigsaw_get` (#185) | PASS for the trace and the take in hb08; the Journal after a field take is NOT RUN. |
+| [T470](T470-field-hud-windows.md) | Field HUD: EXP popup, NEXT EXP, munny window, information bar, navigation map (#183) | PASS for the build and unit checks; the windows on screen and against the game are NOT RUN. |
+| [T471](T471-field-tutorials.md) | Tutorial windows during play: the areas' `tutorial-*` scripts and the system tutorial window (#184) | PASS for the build and unit checks; seeing them in the field is NOT RUN. |
+| [T472](T472-sound-engine-placement.md) | Sound engine: random and order sounds, the volume curve, positional sound (#182) | PARTIAL: kinds, curve and placement follow the executable for the sounds wired; reverb, spot sounds and most placed sources remain. |
