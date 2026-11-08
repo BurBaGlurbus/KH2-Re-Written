@@ -23,6 +23,11 @@ const AUTOPLAY_READ_TICKS: u32 = 60;
 pub struct Balloons {
     pub sheet: Option<visual::hud::Sheet>,
     pub art: Option<usize>,
+    /// The font image's `icon` plane and its sheet (code 0x09).
+    pub icon_plane: Option<visual::hud::SystemFont>,
+    pub icons: Option<usize>,
+    /// WINDOW_TUTORIAL's text colour (`ftst` 6 of the world).
+    pub tutorial_colour: u32,
     /// ((put, message), window, ticks it has waited in state 2).
     pub windows: Vec<((i16, i16), TalkWindow, u32)>,
     /// Dialog records already carried out, by index.
@@ -222,6 +227,7 @@ pub fn balloons(
         sheet,
         windows,
         done,
+        tutorial_colour,
         ..
     } = balloons;
     for (i, d) in event.timeline.screen.dialogs.iter().enumerate() {
@@ -232,19 +238,32 @@ pub fn balloons(
         let key = (d.put, d.message);
         match d.mode {
             0 => {
-                // Kind 0 the balloon; a tutorial (kind 1) is drawn the same
-                // way here [I: YS::WINDOW_TUTORIAL not ported].
+                // Kind 0 YS::WINDOW_BALLOON (FUN_1403bb270), kind 1
+                // YS::WINDOW_TUTORIAL (FUN_1403bb790: type 4, 432 wide, top
+                // at 52, `ftst` 6, the picture code; it waits in state 3).
                 if let (Some(sheet), Some(text)) =
                     (sheet.as_ref(), messages.get(&(d.message as u16)))
-                    && d.kind <= 1
                 {
-                    windows.push((
-                        key,
-                        TalkWindow::balloon(&sheet.sequence, text.clone(), BALLOON_COLOUR, widths),
-                        0,
-                    ));
+                    let window = match d.kind {
+                        0 => TalkWindow::balloon(
+                            &sheet.sequence,
+                            text.clone(),
+                            BALLOON_COLOUR,
+                            widths,
+                        ),
+                        1 => TalkWindow::tutorial(
+                            &sheet.sequence,
+                            text.clone(),
+                            *tutorial_colour,
+                            widths,
+                            false,
+                        ),
+                        _ => continue,
+                    };
+                    windows.push((key, window, 0));
                 }
             }
+            // FUN_1402d0100 mode 1: the window's slot 7 (FUN_1403bc170).
             1 => {
                 for (k, w, _) in windows.iter_mut() {
                     if *k == key {
@@ -357,7 +376,7 @@ pub fn compose_balloons(balloons: &Balloons, font_sheet: usize, frame: &mut Ui2d
         return;
     };
     for (_, w, _) in &balloons.windows {
-        for draw in w.draw(art, font_sheet) {
+        for draw in w.draw_with_icons(art, font_sheet, balloons.icons) {
             if let visual::gauge::Draw::Quads { quads, sheet, .. } = draw {
                 frame.draws.push((sheet, quads));
             }

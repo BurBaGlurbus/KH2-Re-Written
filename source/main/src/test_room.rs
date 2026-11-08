@@ -74,6 +74,7 @@ pub mod command_layout;
 pub mod crowd;
 pub mod debug_menu;
 pub mod field_tutorial;
+pub mod tutorial_pause;
 pub mod mickey;
 pub mod nav_map;
 pub mod piece;
@@ -12066,7 +12067,15 @@ pub fn hud_present(
             size: art.font.size.map(|v| v as usize),
             texel_scale: art.font.texel_scale as f32,
         });
-        draws.extend(w.draw(first, first + 1));
+        let icons = art.icons.as_ref().map(|i| {
+            textures.push(Texture {
+                rgba: &i.rgba,
+                size: i.size.map(|v| v as usize),
+                texel_scale: i.texel_scale as f32,
+            });
+            first + 2
+        });
+        draws.extend(w.draw_with_icons(first, first + 1, icons));
     }
     // Message windows (task priority 25000) draw above the HUD.
     if let Some(t) = &talk {
@@ -14515,12 +14524,14 @@ pub fn field_running(
     camp: Option<Res<CampRes>>,
     debug: Res<debug_menu::DebugMenu>,
     game_over: Option<Res<game_over::GameOverRes>>,
+    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
     game: Res<Game>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
     game.field_step
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
+                && tutorial_pause.is_none_or(|p| !p.up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
 }
@@ -14543,9 +14554,14 @@ pub fn camp_tick(
     debug: Res<debug_menu::DebugMenu>,
     controls: Res<input::Controls>,
     area: Option<Res<AreaRes>>,
+    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
+    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
 ) {
     let Some(mut c) = camp else { return };
     let c = &mut *c;
+    // FUN_1401572b0: while a system tutorial has pushed its pause definition,
+    // Start opens that (`tutorial_pause`) instead of the camp.
+    let tutorial_held = tutorial.is_some_and(|t| t.open()) || tutorial_pause.is_some_and(|p| p.up());
     let (data, keyboard, glyph) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
     if keyboard {
         c.keyboard_last = true;
@@ -15134,6 +15150,7 @@ pub fn camp_tick(
             game.event(serde_json::json!({"event":"camp_open","tick":tick}));
         }
     } else if c.curtain.is_none()
+        && !tutorial_held
         // A member being replaced: the camp's order is read from the field.
         && game.party.iter().all(|m| m.replacing.is_none())
         && (c.pad.pressed & 0x2 != 0
@@ -18118,6 +18135,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         shop_room::open,
                         world_menu_room::open,
                         camp_tick,
+                        tutorial_pause::tick,
                         shop_room::shop_points,
                     )
                         .chain()
@@ -18244,6 +18262,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             camp_present,
                             game_over::present,
+                            tutorial_pause::present,
                             game_over::snap,
                             perf_overlay::sample,
                             perf_overlay::present.in_set(RoomSet::PerfPresent),

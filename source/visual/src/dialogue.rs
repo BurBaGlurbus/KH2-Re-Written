@@ -101,6 +101,9 @@ struct Style {
     scale: f32,
     width_scale: f32,
     extra: i32,
+    /// The pad kind 0x09 prompts resolve with (FUN_1403af840): 0 keyboard,
+    /// 1 Xbox, 2 PlayStation, 3 generic.
+    pad: u8,
 }
 
 impl Default for Style {
@@ -109,8 +112,34 @@ impl Default for Style {
             scale: 1.,
             width_scale: 1.,
             extra: 0,
+            pad: 1,
         }
     }
+}
+
+impl Style {
+    fn with_pad(pad: u8) -> Self {
+        Style {
+            pad,
+            ..Style::default()
+        }
+    }
+}
+
+/// The icon-plane cells `09 b` draws (FUN_1403af9e0): a bound key's caps
+/// while the keyboard was used last, else the pad's prompt (or the raw cell).
+pub fn icon_cells(b: u8, pad: u8) -> Vec<u8> {
+    match crate::sprite_player::keyboard_prompt(b) {
+        Some(cells) if pad == 0 => cells.to_vec(),
+        _ => vec![crate::sprite_player::prompt_icon(b, pad.max(1))],
+    }
+}
+
+/// FUN_1403e2130's advance of one icon at line scale `k`, in 1/16 px and
+/// not rounded to whole pixels (text-codes §1.4; the width scale is
+/// ignored).
+fn icon_advance(icon: u8, k: f32) -> f32 {
+    ((crate::sprite_player::icon_width(icon) as f32 * 16.) * k) as i32 as f32 / 16.
 }
 
 impl Style {
@@ -151,6 +180,13 @@ fn measure_line(bytes: &[u8], mut i: usize, widths: &[u8], s: &mut Style) -> (us
             0x02 => return (next(bytes, i), w, h),
             0x03 | 0x0a | 0x0b | 0x0c => s.apply(bytes, i),
             0x15 | 0x16 => w += 0x20,
+            0x09 => {
+                let raw = bytes.get(i + 1).copied().unwrap_or(0);
+                w += icon_cells(raw, s.pad)
+                    .into_iter()
+                    .map(|c| icon_advance(c, s.scale))
+                    .sum::<f32>() as i32;
+            }
             b if b >= 0x20 => {
                 let idx = glyph_index(bytes, i).unwrap_or(0);
                 let mut width = widths.get(idx).copied().unwrap_or(0) as i32;
@@ -169,8 +205,8 @@ fn measure_line(bytes: &[u8], mut i: usize, widths: &[u8], s: &mut Style) -> (us
 }
 
 /// One page from `i`: (width, height, start of the next page if any).
-fn measure_page(bytes: &[u8], mut i: usize, widths: &[u8]) -> (i32, i32, Option<usize>) {
-    let mut s = Style::default();
+fn measure_page(bytes: &[u8], mut i: usize, widths: &[u8], pad: u8) -> (i32, i32, Option<usize>) {
+    let mut s = Style::with_pad(pad);
     let (mut w, mut h) = (0, 0);
     loop {
         let (stop, lw, lh) = measure_line(bytes, i, widths, &mut s);
@@ -188,9 +224,14 @@ fn measure_page(bytes: &[u8], mut i: usize, widths: &[u8]) -> (i32, i32, Option<
 /// FUN_1403aeaa0: the largest page extent over all pages, rounded up to
 /// even.
 pub fn measure(bytes: &[u8], widths: &[u8]) -> (i32, i32) {
+    measure_for_pad(bytes, widths, 1)
+}
+
+/// [`measure`] with the 0x09 prompts resolved for pad kind `pad`.
+pub fn measure_for_pad(bytes: &[u8], widths: &[u8], pad: u8) -> (i32, i32) {
     let (mut w, mut h, mut at) = (0, 0, Some(0));
     while let Some(i) = at {
-        let (pw, ph, next) = measure_page(bytes, i, widths);
+        let (pw, ph, next) = measure_page(bytes, i, widths, pad);
         w = w.max(pw);
         h = h.max(ph);
         at = next;
@@ -218,6 +259,10 @@ pub struct Text {
     page_size: (i32, i32),
     pub colour: u32,
     pub palette: Palette,
+    /// The pad kind the 0x09 prompts resolve with (see `Style::pad`).
+    pub pad: u8,
+    /// This frame's 0x09 icons (cells of the font image's `icon` plane).
+    pub icons: Vec<Glyph>,
 }
 
 impl Text {
@@ -232,6 +277,8 @@ impl Text {
             page_size: (0, 0),
             colour,
             palette: Arc::from([]),
+            pad: 1,
+            icons: Vec::new(),
         };
         t.start_page(0, widths);
         t
@@ -243,7 +290,7 @@ impl Text {
         self.page = at;
         self.complete = false;
         self.budget = 0.;
-        let (w, h, _) = measure_page(&self.bytes, at, widths);
+        let (w, h, _) = measure_page(&self.bytes, at, widths, self.pad);
         self.page_size = (w, h);
         let mut i = at;
         while let Some(&b) = self.bytes.get(i) {
@@ -283,9 +330,10 @@ impl Text {
         let (pw, ph) = self.page_size;
         let left = (x - pw / 2) as f32;
         let top = (y - ph / 2) as f32;
-        let mut s = Style::default();
+        let mut s = Style::with_pad(self.pad);
         let mut word = self.colour;
         let mut out = Vec::new();
+        self.icons.clear();
         let mut i = self.page;
         let mut cursor_y = top;
         let mut budget = self.budget;
@@ -335,6 +383,29 @@ impl Text {
                         word = with_base_alpha(c, self.colour);
                     }
                     0x0a..=0x0c => s.apply(&self.bytes, i),
+                    // FUN_1403b0280 case 9 → FUN_140406ed0 (text-codes §1.3):
+                    // a square of trunc(28k) − 4 px, 2 px right of the pen,
+                    // its bottom at the line baseline + 4k − 1, untinted at
+                    // the text alpha (no typewriter fade); it costs a glyph.
+                    0x09 => {
+                        let raw = self.bytes.get(i + 1).copied().unwrap_or(0);
+                        let k = s.scale;
+                        let alpha = color(word)[3];
+                        for icon in icon_cells(raw, s.pad) {
+                            let side = ((28. * k) as i32 - 4) as f32;
+                            let t = (k * 64. + cursor_y * 16.) as i32;
+                            let bottom = (t - 16) as f32 / 16.;
+                            let left = cursor_x + 2.;
+                            let (u, v) = ((icon as i32 % 21) * 24, (icon as i32 / 21) * 24);
+                            self.icons.push(Glyph {
+                                rect: [left, bottom - side, left + side, bottom],
+                                uv: [u, v, u + 24, v + 24],
+                                rgba: [1., 1., 1., alpha],
+                            });
+                            cursor_x += icon_advance(icon, k);
+                        }
+                        budget -= self.cost;
+                    }
                     0x14 => {
                         let n = i16::from_le_bytes([
                             self.bytes.get(i + 1).copied().unwrap_or(0),
@@ -530,6 +601,18 @@ impl TalkWindow {
         self.size
     }
 
+    /// The pad kind the text's 0x09 prompts resolve with (FUN_1403af840,
+    /// read as the text draws): the extents follow the cells drawn.
+    pub fn set_pad(&mut self, pad: u8) {
+        if self.text.pad == pad {
+            return;
+        }
+        self.text.pad = pad;
+        self.size = measure_for_pad(&self.text.bytes, &self.widths, pad);
+        let (w, h, _) = measure_page(&self.text.bytes, self.text.page, &self.widths, pad);
+        self.text.page_size = (w, h);
+    }
+
     fn set(player: &mut Player, seq: &Sequence, group: usize) {
         if player.group != group {
             *player = Player::new(seq, group);
@@ -635,6 +718,17 @@ impl TalkWindow {
     /// FUN_1403bc3b0 / FUN_1403bbeb0: box at the window position, tail at
     /// its anchor, text, then the arrow at (x + w/2, y + h/2).
     pub fn draw(&self, sheet: usize, font_sheet: usize) -> Vec<Draw> {
+        self.draw_with_icons(sheet, font_sheet, None)
+    }
+
+    /// [`Self::draw`] with the text's 0x09 icons from `icon_sheet` (the font
+    /// image's `icon` plane); without it the icons are left out.
+    pub fn draw_with_icons(
+        &self,
+        sheet: usize,
+        font_sheet: usize,
+        icon_sheet: Option<usize>,
+    ) -> Vec<Draw> {
         let m = Modifiers::default();
         let [x, y] = self.position;
         let (w, h) = self.size;
@@ -664,6 +758,16 @@ impl TalkWindow {
                 quads: glyph_quads(&self.glyphs),
                 z: 0,
                 sheet: font_sheet,
+            });
+        }
+        if let Some(icon_sheet) = icon_sheet
+            && !self.text.icons.is_empty()
+            && (1..=5).contains(&self.state)
+        {
+            out.push(Draw::Quads {
+                quads: glyph_quads(&self.text.icons),
+                z: 0,
+                sheet: icon_sheet,
             });
         }
         if self.state > 1
@@ -767,6 +871,31 @@ mod tests {
     }
 
     #[test]
+    fn a_button_icon_is_measured_drawn_and_charged_like_a_glyph() {
+        let widths = [10u8; 200];
+        // "A{09 dc}B": the Xbox cell of 0xdc is 37 (24 wide, column 16 of
+        // row 1); a PlayStation pad draws 70.
+        let text = [0x21, 0x09, 0xdc, 0x22, 0x00];
+        assert_eq!(measure_for_pad(&text, &widths, 1), (44, 24));
+        let mut t = Text::new(text.to_vec(), 0x40808080, &widths);
+        let g = t.draw(0, 0, &widths);
+        assert_eq!(g.len(), 2);
+        assert_eq!(t.icons.len(), 1);
+        let icon = t.icons[0];
+        // Page 44 x 24 centred at 0: left -22, baseline 12; the pen after
+        // 'A' is -12, the square of 24 px starts 2 px right of it and ends
+        // 3 px under the baseline.
+        assert_eq!(icon.rect, [-10., -9., 14., 15.]);
+        assert_eq!(icon.uv, [16 * 24, 24, 17 * 24, 48]);
+        assert_eq!(icon.rgba, [1., 1., 1., 0.5]);
+        // 'B' follows the icon's 24-px advance.
+        assert_eq!(g[1].rect[0], 12.);
+        t.pad = 2;
+        t.draw(0, 0, &widths);
+        assert_eq!(t.icons[0].uv[0], (70 % 21) * 24);
+    }
+
+    #[test]
     fn code_lengths_follow_the_exe_table() {
         let expect = [
             (0x01, 1),
@@ -794,8 +923,8 @@ mod tests {
         let widths = [10u8; 200];
         // "AAA{nl}AA{10}A" → page 1: 30 x (24+2+24) = 50; page 2: 10 x 24.
         let text = [0x21, 0x21, 0x21, 0x02, 0x21, 0x21, 0x10, 0x21];
-        assert_eq!(measure_page(&text, 0, &widths), (30, 50, Some(7)));
-        assert_eq!(measure_page(&text, 7, &widths), (10, 24, None));
+        assert_eq!(measure_page(&text, 0, &widths, 1), (30, 50, Some(7)));
+        assert_eq!(measure_page(&text, 7, &widths, 1), (10, 24, None));
         assert_eq!(measure(&text, &widths), (30, 50));
         // A space is a third of the cell: 8 px; odd extents round up.
         assert_eq!(measure(&[0x21, 0x01], &widths), (18, 24));

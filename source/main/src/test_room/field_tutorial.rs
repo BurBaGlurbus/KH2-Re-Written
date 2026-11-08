@@ -15,10 +15,14 @@
 //! with se000 #24 and closes itself after the last page. While it exists
 //! native 1:301 reports true (DAT_142a16328): scripts that poll it wait,
 //! and eh18's waits between its two tutorials. The exe does not queue
-//! windows; a second open replaces the first. The field keeps running.
+//! windows; a second open replaces the first. The field keeps running, but
+//! the play clock stands still (the ctor sets DAT_140abb854 bit 3, which
+//! FUN_1401570f0 checks) and Start opens the bare pause definition 0xc the
+//! ctor pushes (FUN_1403ad610(0xc), see `tutorial_pause`).
 //!
-//! Not built: the play clock's stop (DAT_140abb854 bit 3) and Start opening
-//! the bare pause definition 0xc while a window is up (FUN_1403ad610(0xc)).
+//! The text's button icons (code 0x09) are drawn from the font image's
+//! `icon` plane, resolved for the device used last (FUN_1403af9e0 /
+//! FUN_1403af840).
 use super::*;
 use std::sync::Arc;
 use visual::dialogue::TalkWindow;
@@ -39,6 +43,8 @@ const MISSING: u32 = 0xadc;
 pub struct Art {
     pub sheet: visual::hud::Sheet,
     pub font: visual::hud::SystemFont,
+    /// The font image's `icon` plane (code 0x09).
+    pub icons: Option<visual::hud::SystemFont>,
     colour: u32,
     palette: visual::dialogue::Palette,
     world_table: Option<(&'static str, usize, [u8; 16])>,
@@ -66,6 +72,7 @@ impl Art {
         .map_err(|e| e.to_string())?;
         let font =
             visual::hud::load_font(source, image, info, b"evt\0").map_err(|e| e.to_string())?;
+        let icons = visual::hud::load_font(source, image, info, b"icon").ok();
         let mut library = library;
         let system = library.read("03system.bin").map_err(|e| e.to_string())?;
         let colour =
@@ -75,6 +82,7 @@ impl Art {
         Ok(Self {
             sheet,
             font,
+            icons,
             colour,
             palette,
             world_table: messages,
@@ -165,6 +173,7 @@ pub fn tick(
     area: Option<Res<AreaRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     tutorial: Option<ResMut<FieldTutorial>>,
+    camp: Option<Res<CampRes>>,
     mut commands: Commands,
 ) {
     let Some(mut t) = tutorial else {
@@ -250,12 +259,20 @@ pub fn tick(
             game.event(serde_json::json!({"event":"tutorial_open","tick":tick,"message":id}));
         }
     }
+    // FUN_1401570f0: the play clock stands still while the window exists.
+    if t.window.is_some() {
+        game.save.clock_held += 1;
+    }
+    // FUN_1403af840: the prompts follow the device used last (the camp's
+    // glyph set: 0 the keyboard, 1..3 a pad's family).
+    let pad = camp.as_ref().map_or(1, |c| c.glyph.min(3) as u8);
     // FUN_1403bce30: decide or cancel pages on (and closes after the last).
     let waiting = t.window.as_ref().is_some_and(|(w, _)| w.state == 2);
     let advance = waiting
         && (std::mem::take(&mut game.advance_queued)
             || (game.autoplay.is_some() && tick.is_multiple_of(120)));
     if let Some((w, _)) = t.window.as_mut() {
+        w.set_pad(pad);
         for s in w.step(advance) {
             game.sound_queue.push((s, "tutorial_window"));
         }
