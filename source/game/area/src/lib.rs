@@ -109,6 +109,13 @@ pub enum Request {
     /// Type 2: the player is in a group point's zone; the host runs
     /// [`Area::group_spawn`] for object `object`.
     Group { object: usize },
+    /// Type 7 (FUN_1403fe320 case 6 -> FUN_14040c550): the player is in a
+    /// Light Cycle turn zone. `mask` (the point's +0x1c word) names the
+    /// sides offered (bit 0 left, bit 1 right); `show` is the zone's
+    /// activator byte +0x28 bit 0: the arrows only show (request bit 0)
+    /// instead of being offered for a turn (bit 1). Asked again every frame
+    /// the player stays inside.
+    CyclePrompt { mask: u32, show: bool },
 }
 
 /// Where FUN_1403fe6f0 makes a group entity (its spawn argument).
@@ -529,7 +536,18 @@ fn hit(
             (false, Some(Request::BgGroups { on, off }))
         }
         10 => (true, Some(Request::Rail { id: o.point.id })),
-        // Types 2, 6, 7 and 9 (respawns, battle zones, region ids) are not
+        // Case 6 returns 0: the object's other zones are still tested.
+        7 => {
+            let a = &o.point.activators[o.zones[zi].activator];
+            (
+                false,
+                Some(Request::CyclePrompt {
+                    mask: o.point.header_word(),
+                    show: a.raw[0x28] & 1 != 0,
+                }),
+            )
+        }
+        // Types 2, 6 and 9 (respawns, battle zones, region ids) are not
         // modelled yet.
         _ => (true, None),
     }
