@@ -26,6 +26,9 @@
 //!
 //! The start argument follows the mission: 0 for the `MS?00` mission, 1 for
 //! the story `MS?01` and 2 for the `_FREE` replay.
+pub mod agrabah;
+pub mod course;
+pub mod sidecar;
 /// The games FUN_1403fc530 can start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Game {
