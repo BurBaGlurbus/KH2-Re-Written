@@ -554,6 +554,13 @@ pub enum HitVictim {
 }
 /// The effect owner id of an enemy attack's hit spark.
 pub const ENEMY_HIT_OWNER: u8 = 0xf9;
+/// The effect owners of the crowd of lasers' four elements (this plus the
+/// list: 0 the beams, 1 struck, 2 reflected, 3 gone).
+pub const LASER_FX: u8 = 0xe0;
+/// FUN_14053a3f0: the crowd's elements of its owner's container, in list
+/// order (0xe on the beams, 0x46 on the struck marks, 0x45 on the reflected
+/// ones, 0x46 on the gone ones).
+const LASER_ELEMENTS: [u16; 4] = [0xe, 0x46, 0x45, 0x46];
 /// Sora's key in the object sound banks (the PLAYER objentry id 0x236) and
 /// in the victim hit counters.
 pub const PLAYER_OBJECT: u32 = 0x236;
@@ -1640,6 +1647,13 @@ pub struct Game {
     /// Where each placed request that follows its effect is this tick (id,
     /// scene position; FUN_1402c58f0 -> FUN_1401deee0).
     pub sound_follow: Vec<(u32, [f32; 3])>,
+    /// The final Xemnas's crowd of lasers as its host left it this tick
+    /// (actor, object, crowd), for its effects to draw.
+    pub laser_show: Option<(u64, u32, enemy::traps::laser::Crowd)>,
+    /// The looks the crowd's effects wrote back, for its host's next tick.
+    pub laser_looks: Option<enemy_script::LaserLooks>,
+    /// The actor whose crowd's four effects are started.
+    pub laser_fx: Option<u64>,
     /// How far this room's sounds carry (12soundinfo's 3D rate,
     /// FUN_1401def80).
     pub sound_range: f32,
@@ -10162,6 +10176,34 @@ pub fn effects_tick(
         rival::swap(&mut game, r);
     }
     game.rivals = rivals;
+    // The crowd of lasers' elements (FUN_14053a3f0 starts them as the crowd
+    // is built, FUN_1403b6630 on its owner); they end with the crowd [I].
+    let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
+    if crowd.map(|c| c.0) != game.laser_fx {
+        if game.laser_fx.take().is_some() {
+            game.fx_release.extend((0..4).map(|k| LASER_FX + k));
+        }
+        if let Some((actor, object)) = crowd
+            && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
+        {
+            game.laser_fx = Some(actor);
+            for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
+                game.fx_queue.push(drive_fx::Placed {
+                    req: drive_fx::FxRequest {
+                        pax: pax.clone(),
+                        id,
+                        owner: LASER_FX + k as u8,
+                    },
+                    anchor: drive_fx::Anchor::World {
+                        at: Vec3::ZERO,
+                        pitch: 0.,
+                        yaw: 0.,
+                    },
+                });
+            }
+            game.event(serde_json::json!({"event":"laser_effects","tick":tick,"actor":actor,"object":object}));
+        }
+    }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     for request in std::mem::take(&mut game.effect_queue) {
         let (pax, element, world, label, bound) = match request {
@@ -17551,6 +17593,9 @@ fn prepare_with(
         info_texts: Vec::new(),
         sound_at: Vec::new(),
         sound_follow: Vec::new(),
+        laser_show: None,
+        laser_looks: None,
+        laser_fx: None,
         sound_range: audio::spatial::silence_range(-1),
         treasure_items: Vec::new(),
         defeated_keys: Vec::new(),

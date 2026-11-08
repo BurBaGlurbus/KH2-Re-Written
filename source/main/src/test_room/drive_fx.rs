@@ -1028,7 +1028,34 @@ pub fn tick(
             game.sound_follow
                 .push((id, effect_point(&r.instance.world)));
         }
+        // The crowd of lasers' lists, in the scene's frame (FUN_1402bebf0).
+        let laser = r.owner.wrapping_sub(super::LASER_FX);
+        let shown = game
+            .laser_show
+            .as_ref()
+            .filter(|_| laser < 4)
+            .map(|(actor, _, crowd)| {
+                r.instance.user = laser_lists(crowd, laser);
+                super::enemy_script::LaserLooks {
+                    actor: *actor,
+                    beams: crowd.beams.iter().map(|b| b.look()).collect(),
+                    marks: [&crowd.struck, &crowd.reflected, &crowd.gone]
+                        .map(|l| l.iter().map(|m| m.look).collect()),
+                }
+            });
+        if laser < 4 && shown.is_none() {
+            // The crowd is gone: its lists with it.
+            r.instance.user = ::effect::UserLists::default();
+        }
         let mut q = r.instance.frame(&view, &mut fx.rng);
+        if let Some(fresh) = shown {
+            let looks = game.laser_looks.get_or_insert(fresh);
+            let user = std::mem::take(&mut r.instance.user);
+            match laser {
+                0 => looks.beams = user.segments.iter().map(|s| s.look).collect(),
+                k => looks.marks[k as usize - 1] = user.points.iter().map(|p| p.look).collect(),
+            }
+        }
         let tint = faded.map_or(r.tint, |a| {
             let t = r.tint;
             [t[0], t[1], t[2], t[3] * a]
@@ -1406,6 +1433,42 @@ pub fn present(
     }
     fx.batches = batches;
     fx.meshes.finish(&mut commands, &mut seen);
+}
+
+/// The list a crowd of lasers' element draws (0 the beams' segments, 1..3
+/// the struck, reflected and gone marks), engine points turned to the
+/// scene's frame.
+fn laser_lists(crowd: &enemy::traps::laser::Crowd, list: u8) -> ::effect::UserLists {
+    let scene = |v: [f32; 3]| [v[0], -v[1], -v[2]];
+    let marks = match list {
+        0 => {
+            return ::effect::UserLists {
+                points: Vec::new(),
+                segments: crowd
+                    .beams
+                    .iter()
+                    .map(|b| ::effect::UserSegment {
+                        direction: scene(b.velocity),
+                        at: scene(b.position),
+                        look: b.look(),
+                    })
+                    .collect(),
+            };
+        }
+        1 => &crowd.struck,
+        2 => &crowd.reflected,
+        _ => &crowd.gone,
+    };
+    ::effect::UserLists {
+        points: marks
+            .iter()
+            .map(|m| ::effect::UserPoint {
+                at: scene(m.at),
+                look: m.look,
+            })
+            .collect(),
+        segments: Vec::new(),
+    }
 }
 
 /// An effect instance's place (FUN_1402be970 reads the instance matrix's

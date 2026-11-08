@@ -485,6 +485,18 @@ pub struct ScriptReports {
     /// What the final Xemnas's lasers touched: "struck" or "reflected",
     /// and whom (Sora is [`PLAYER_OBJECT`], the partner [`LASER_PARTNER`]).
     pub laser: Vec<(&'static str, u32)>,
+    /// The crowd of lasers as this tick left it, for its effects to draw.
+    pub crowd: Option<enemy::traps::laser::Crowd>,
+}
+
+/// What the crowd's effects wrote back into its lists when they drew (the
+/// frames they stepped, the alphas of shapes that ended): the beams' looks
+/// and the struck, reflected and gone marks' looks, in list order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaserLooks {
+    pub actor: u64,
+    pub beams: Vec<[u8; 4]>,
+    pub marks: [Vec<[u8; 4]>; 3],
 }
 
 /// The attack objects a world's scripts have placed.
@@ -1477,6 +1489,23 @@ impl ScriptBrain {
         }
     }
 
+    /// The crowd's effects' draws write their looks into the crowd's own
+    /// lists (FUN_1404db590 / FUN_1404e2fe0), seen by its next update.
+    pub fn apply_laser_looks(&mut self, looks: &LaserLooks) {
+        let Some(crowd) = self.world.laser.as_mut() else {
+            return;
+        };
+        for (b, &l) in crowd.beams.iter_mut().zip(&looks.beams) {
+            b.set_look(l);
+        }
+        let lists = [&mut crowd.struck, &mut crowd.reflected, &mut crowd.gone];
+        for (list, looks) in lists.into_iter().zip(&looks.marks) {
+            for (m, &l) in list.iter_mut().zip(looks) {
+                m.look = l;
+            }
+        }
+    }
+
     /// The attacks the script's objects applied to the enemy directly.
     pub fn take_enemy_strikes(&mut self) -> Vec<(usize, [i32; 2], u64, Option<Vec3>)> {
         std::mem::take(&mut self.enemy_strikes)
@@ -1932,6 +1961,7 @@ impl ScriptBrain {
             unsupported: new(&self.unsupported, &mut self.reported),
             occ: std::mem::take(&mut self.occ),
             laser: std::mem::take(&mut self.laser_log),
+            crowd: self.world.laser.clone(),
         }
     }
 
