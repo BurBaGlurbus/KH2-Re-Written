@@ -754,7 +754,9 @@ fn tick(
     fx.step(frame, &event.timeline, &event.actors);
     let logged = std::mem::take(&mut fx.log);
     event.log.extend(logged);
-    if event.timeline.end_frame > 0 && frame >= event.timeline.end_frame as f32 {
+    // A movie event ends with its movie, not at EndFrame (FUN_1402cf980,
+    // FUN_1402db0b0).
+    if !movie_event && event.timeline.end_frame > 0 && frame >= event.timeline.end_frame as f32 {
         event.finished = true;
     }
 }
