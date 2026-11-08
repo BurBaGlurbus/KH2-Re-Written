@@ -28,6 +28,7 @@
 //! the story `MS?01` and 2 for the `_FREE` replay.
 pub mod agrabah;
 pub mod course;
+pub mod pooh;
 pub mod sidecar;
 /// The games FUN_1403fc530 can start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
