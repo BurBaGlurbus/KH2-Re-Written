@@ -1360,18 +1360,18 @@ impl JournalSave {
                 (data.u32_at(at) as u8, data.u32_at(at + 4))
             })
             .collect();
-        let count =
-            |at: usize, end: usize| (at..end).map(|a| data.u8_at(a).count_ones()).sum::<u32>();
+        let (moogle_seen, materials, collections, recipes) =
+            player::synthesis::Save::read(|at| data.u8_at(at)).journal();
         Self {
             limit_counts,
             minigames,
             menu_flags: read_bits(data, state::MENU_FLAGS, state::MENU_FLAG_WORDS * 4),
             synthesis: journal::Synthesis {
-                moogle_seen: data.u32_at(state::SYNTHESIS_SEEN) & (1 | 1 << 10) != 0,
+                moogle_seen,
                 level: data.u8_at(state::SYNTHESIS_LEVEL),
-                materials: count(state::SYNTHESIS_MATERIALS, state::SYNTHESIS_COLLECTIONS),
-                collections: count(state::SYNTHESIS_COLLECTIONS, state::SYNTHESIS_RECIPES),
-                recipes: count(state::SYNTHESIS_RECIPES, state::SYNTHESIS_SEEN),
+                materials,
+                collections,
+                recipes,
             },
             opened_bits: read_bits(data, state::CHESTS, state::CHEST_BYTES),
             story_flags: read_bits(data, state::FLAGS, state::FLAG_WORDS * 4),

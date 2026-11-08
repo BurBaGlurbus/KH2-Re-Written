@@ -3653,11 +3653,29 @@ pub fn load_camp_source(
                 .iter()
                 .map(|i| (i.id, i.buy))
                 .collect();
+            // `menu/<lang>/mixdata.bar` and its texts (FUN_14029f260).
+            let mixdata = data::path_lookup::Library::open(source)
+                .and_then(|mut l| Ok(l.read("menu/us/mixdata.bar")?))
+                .map_err(|e| e.to_string())
+                .and_then(|b| data::mixdata::read(&b).map_err(|e| e.to_string()));
+            let (mixdata, synthesis_texts) = match mixdata {
+                Ok(mix) => {
+                    let ids: Vec<u16> = shop_room::synthesis_message_ids(&mix);
+                    let texts = msg(&ids.iter().map(|&i| u32::from(i)).collect::<Vec<_>>())?;
+                    (Some(mix), ids.into_iter().zip(texts).collect())
+                }
+                Err(e) => {
+                    eprintln!("Synthesis data rejected: {e}");
+                    (None, Default::default())
+                }
+            };
             Some(shop_room::ShopSource {
                 table,
                 prices,
                 texts: shop_room::ShopSource::texts(msg(&shop_room::ShopSource::MESSAGES)?),
                 names,
+                mixdata,
+                synthesis_texts,
             })
         }
         Err(e) => {
@@ -13764,6 +13782,8 @@ pub struct CampRes {
     pub shop: Option<visual::pause_menu::shop::Shop>,
     pub shop_art: Option<shop_room::ShopArt>,
     pub shop_faces: Vec<Option<usize>>,
+    /// Progress flags a synthesis collection set, for the area's progress.
+    pub shop_flags: Vec<i16>,
     /// Cursor memory and the save's config bits / game mode.
     pub memory: pause_menu::Memory,
     /// What FUN_1403030e0 compares: party count, forms held, world; and the
@@ -17525,6 +17545,7 @@ fn prepare_with(
                 shop: None,
                 shop_art: None,
                 shop_faces: Vec::new(),
+                shop_flags: Vec::new(),
                 memory: pause_menu::Memory::default(),
                 memory_key: None,
                 memory_row: None,

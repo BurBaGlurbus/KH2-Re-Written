@@ -22,6 +22,90 @@ pub struct ShopSource {
     pub texts: shop::Texts,
     /// Each row's name, by signal.
     pub names: HashMap<i16, Vec<u8>>,
+    /// `mixdata.bar` and the synthesis texts by message id.
+    pub mixdata: Option<data::mixdata::MixData>,
+    pub synthesis_texts: BTreeMap<u16, Vec<u8>>,
+}
+
+/// Every message synthesis shows: the screen's, the levels' and the
+/// collection lists'.
+pub fn synthesis_message_ids(mix: &data::mixdata::MixData) -> Vec<u16> {
+    let mut ids: Vec<u16> = shop::SYNTHESIS_MESSAGES.to_vec();
+    for l in &mix.levels {
+        ids.extend([l.name, l.description]);
+    }
+    ids.extend(mix.conditions.iter().map(|c| c.text));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Story flag 0x4837 (FUN_1402f5db0): the debug "show everything".
+const SHOW_ALL: u32 = 0x4837;
+
+/// FUN_14029f260's synthesis half: mixdata, the material list (every kind
+/// 0x10 item in table order, FUN_1402ab390) and the save's block.
+fn synthesis_setup(
+    src: &ShopSource,
+    table: &[pause_menu::items::ItemInfo],
+    save: &save::data::SaveData,
+    flag: impl Fn(u32) -> bool,
+) -> Option<shop::SynthesisSetup> {
+    use player::synthesis as s;
+    let mix = src.mixdata.as_ref()?;
+    let materials = table
+        .iter()
+        .filter(|i| i.kind == 0x10)
+        .take(s::MATERIALS)
+        .map(|i| s::Material {
+            id: i.id,
+            kind: i.amount as u8,
+            rank: (i.amount >> 8) as u8,
+        })
+        .collect();
+    let book = s::Book {
+        recipes: mix
+            .recipes
+            .iter()
+            .map(|r| s::Recipe {
+                id: r.id,
+                unlock: r.unlock,
+                rank: r.rank,
+                item: r.item,
+                upgraded: r.upgraded,
+                materials: r.materials.clone(),
+            })
+            .collect(),
+        conditions: mix
+            .conditions
+            .iter()
+            .map(|c| s::Condition {
+                reward: c.reward,
+                kind: c.kind,
+                material_type: c.material_type,
+                material_rank: c.material_rank,
+                count_kinds: c.count_kinds,
+                count: c.count,
+                flag: c.flag,
+            })
+            .collect(),
+        levels: mix.levels.iter().map(|l| (l.bit, l.exp)).collect(),
+        per_rank: mix.exp.per_rank,
+        bright: mix.exp.bright,
+        recipe_flag: mix.exp.flag,
+        recipe_bit: mix.exp.bit,
+        materials,
+    };
+    Some(shop::SynthesisSetup {
+        book,
+        save: s::Save::read(|at| save.u8_at(at)),
+        show_all: flag(SHOW_ALL),
+        recipes_allowed: flag(u32::from(mix.exp.flag)),
+        messages: src.synthesis_texts.clone(),
+        levels: mix.levels.iter().map(|l| (l.name, l.description)).collect(),
+        conditions: mix.conditions.iter().map(|c| c.text).collect(),
+        story_flags: Vec::new(),
+    })
 }
 
 impl ShopSource {
@@ -134,6 +218,18 @@ pub fn open(
 ) {
     let Some(mut c) = camp else { return };
     let c = &mut *c;
+    let mut area = area;
+    // A closed synthesis' shop unlocks (FUN_1403e3930).
+    if !c.shop_flags.is_empty()
+        && let Some(a) = area.as_deref_mut()
+    {
+        let p = a.source.progress_mut();
+        for f in std::mem::take(&mut c.shop_flags) {
+            if f >= 0 {
+                p.set(f as u32);
+            }
+        }
+    }
     if let Some((signal, munny)) = tour_request(game.tick) {
         game.shop_wanted = Some(signal);
         if let (Some(m), Some(rt)) = (munny, game.enemy.as_mut()) {
@@ -161,7 +257,6 @@ pub fn open(
         return;
     };
     // FUN_1402fba40's first step: the visited flag.
-    let mut area = area;
     let goods = match area.as_deref_mut() {
         Some(a) => {
             let p = a.source.progress_mut();
@@ -197,6 +292,12 @@ pub fn open(
         members: party.iter().map(|m| m.0.clone()).collect(),
         picture_sequence: c.source.picture_sequence.clone(),
         model: (row.model, [row.x, row.y], row.height),
+        synthesis: if goods.synthesize {
+            let flag = |f: u32| area.as_deref().is_some_and(|a| a.source.progress().test(f));
+            synthesis_setup(src, table, &game.save.base, flag)
+        } else {
+            None
+        },
     };
     let Some(art) = c.shop_art.as_ref() else {
         return;
@@ -256,6 +357,7 @@ pub fn tick(
         .filter(|(_, s)| s.is_some())
         .map(|(&id, _)| id)
         .collect();
+    screen.held = c.pad.held;
     let sounds = screen.frame(&art.menu.layout, c.pad.pressed, c.pad.repeat);
     game.tick += 1;
     play(audio, game, &sounds);
@@ -293,6 +395,14 @@ fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
         game.save.base.set_u8(SEEN + k, b);
     }
     game.save.base.set_u8(NOTICES, data.notices);
+    if let Some(s) = data.synthesis {
+        s.save.write(|at, v| game.save.base.set_u8(at, v));
+        c.shop_flags.extend(s.story_flags);
+        game.event(
+            serde_json::json!({"event":"synthesis_close","exp":s.save.exp,
+            "level":s.save.level,"made":s.save.made}),
+        );
+    }
     let (tick, munny) = (game.tick, data.munny);
     game.event(serde_json::json!({"event":"shop_close","tick":tick,"munny":munny}));
 }

@@ -3,9 +3,8 @@
 //! panel (FUN_14029d440), Yes or No (FUN_14029cfa0) and the first-visit notice.
 //! Every sprite uses SEQD 2 on image 1 (`DAT_14073fb3c`, `DAT_14073fb38`).
 //!
-//! There are no categories: Buy is one list, Sell is one list. Synthesis, which
-//! branches from the top rows' third row, isn't built, so that row closes the
-//! screen's way back to the top.
+//! There are no categories: Buy is one list, Sell is one list. Synthesis
+//! branches from the top rows' third row (`synthesis`).
 use super::picture::{Picture, PictureCache};
 use super::{
     MenuList, Pad, Pick, SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN, bits,
@@ -20,6 +19,9 @@ use std::collections::BTreeMap;
 use super::equip::ItemStats;
 use super::items::{Equipment, ItemInfo};
 use player::shop as rules;
+
+mod synthesis;
+pub use synthesis::{MESSAGES as SYNTHESIS_MESSAGES, Setup as SynthesisSetup};
 
 pub const SEQUENCE: usize = 2;
 pub const IMAGE: usize = 1;
@@ -54,7 +56,7 @@ struct Page {
     title: [usize; 3],
 }
 
-const PAGES: [Page; 3] = [
+const PAGES: [Page; 4] = [
     Page {
         scene: [15, 17, 16],
         help_box: [197, 199, 198],
@@ -72,6 +74,13 @@ const PAGES: [Page; 3] = [
         help_box: [241, 243, 242],
         help: [179, 180],
         title: [249, 251, 250],
+    },
+    // Synthesis (0x1405b84c8, 0x1405b84d8, 0x1405b84d0, less FLAT).
+    Page {
+        scene: [8, 10, 9],
+        help_box: [57, 59, 58],
+        help: [181, 182],
+        title: [60, 62, 61],
     },
 ];
 
@@ -127,10 +136,18 @@ const DUCKS: [u16; 3] = [0x501, 0x502, 0x503];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Top,
-    Goods { buying: bool },
-    Quantity { buying: bool },
-    Confirm { buying: bool },
+    Goods {
+        buying: bool,
+    },
+    Quantity {
+        buying: bool,
+    },
+    Confirm {
+        buying: bool,
+    },
     Notice,
+    /// States 8 to 0x17 (`Shop::synth`).
+    Synthesis,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -192,6 +209,8 @@ pub struct Data {
     pub picture_sequence: Option<Sequence>,
     /// The shopkeeper: objentry id, projection offset and depth (row +6..+0xc).
     pub model: (u16, [i16; 2], i16),
+    /// A workshop's synthesis: mixdata, the save's block, and what it set.
+    pub synthesis: Option<SynthesisSetup>,
 }
 
 impl Data {
@@ -303,6 +322,9 @@ pub struct Shop {
     picture_holder: Option<Id>,
     faces: Vec<Player>,
     empty: bool,
+    synth: synthesis::Synth,
+    /// The pad's held buttons (FUN_1402f89c0's fast count).
+    pub held: u64,
 }
 
 fn group_at(seq: &Sequence, g: usize) -> [f32; 2] {
@@ -381,6 +403,8 @@ impl Shop {
             picture_holder: None,
             faces,
             empty: false,
+            synth: synthesis::Synth::default(),
+            held: 0,
         };
         shop.layout
             .set_scene(PAGES[0].scene[0], Some(PAGES[0].scene[2]));
@@ -400,6 +424,7 @@ impl Shop {
             && self.columns.iter().all(|&c| !self.sprites.alive(c))
             && self.panel.is_none_or(|p| !self.sprites.alive(p))
             && self.holder.is_none_or(|h| !self.sprites.alive(h))
+            && self.synth_gone()
     }
 
     fn create(
@@ -644,8 +669,10 @@ impl Shop {
                 && self.frame_sprite.is_none_or(|f| !self.sprites.alive(f));
             if dead {
                 self.kill_badges();
-                if let Some(State::Goods { buying }) = self.next.take() {
-                    self.enter_goods(seq, buying);
+                match self.next.take() {
+                    Some(State::Goods { buying }) => self.enter_goods(seq, buying),
+                    Some(State::Synthesis) => self.enter_synthesis(seq),
+                    _ => {}
                 }
             } else if pad.trig != 0 {
                 let rows = self.top.rows.clone();
@@ -685,8 +712,16 @@ impl Shop {
                         self.substate = 2;
                         self.next = Some(State::Goods { buying: k == 0 });
                     }
-                    // Synthesis isn't built: the row refuses.
-                    2 => sounds.push(SOUND_INVALID),
+                    // FUN_1402ad830 when the rows are gone.
+                    2 => {
+                        sounds.push(SOUND_DECIDE);
+                        self.close(seq, self.frame_sprite, FRAME[2]);
+                        let rows = self.top.rows.clone();
+                        self.close_rows(seq, &rows, TOP_ROWS[1]);
+                        self.hide_help(seq);
+                        self.substate = 2;
+                        self.next = Some(State::Synthesis);
+                    }
                     _ => {
                         sounds.push(SOUND_DECIDE);
                         self.start_exit(seq);
@@ -1482,6 +1517,7 @@ impl Shop {
             State::Goods { buying } if !self.empty => Some((&self.goods, Self::rows_for(buying))),
             State::Confirm { .. } => Some((&self.choice, CONFIRM_ROWS)),
             State::Notice => Some((&self.choice, CHOICE_ROWS)),
+            State::Synthesis => self.synth_active(),
             _ => None,
         }
     }
@@ -1492,7 +1528,12 @@ impl Shop {
         let live = list
             .as_ref()
             .is_some_and(|(rows, _, _)| rows.iter().any(|&r| self.sprites.alive(r)));
-        if self.substate == 1 && live {
+        let substate = if self.state == State::Synthesis {
+            self.synth_substate()
+        } else {
+            self.substate
+        };
+        if substate == 1 && live {
             let (rows, cursor, groups) = list.expect("live");
             if moved {
                 for (i, &r) in rows.iter().enumerate() {
@@ -1528,7 +1569,7 @@ impl Shop {
                 let dim = self.dim.take();
                 self.kill(dim);
             }
-        } else if self.substate == 2 || !live {
+        } else if substate == 2 || !live {
             let (glove, dim) = (self.glove.take(), self.dim.take());
             self.kill(glove);
             self.kill(dim);
@@ -1605,6 +1646,11 @@ impl Shop {
                         self.notice_tick(seq, &pad, &mut sounds);
                         false
                     }
+                    State::Synthesis => {
+                        let moved = self.synth_tick(seq, &pad, &mut sounds);
+                        self.synth_sync();
+                        moved
+                    }
                 };
                 self.driver(seq, moved);
             }
@@ -1678,8 +1724,9 @@ impl Shop {
         });
         if let Some((g, a)) = title {
             let at = group_at(seq, g);
+            let name = self.synth_title().unwrap_or(&self.data.name);
             let q = sprite_player::text_quads(
-                &self.data.name,
+                name,
                 [a.at[0] + at[0], a.at[1] + at[1]],
                 TEXT_SIZE,
                 2,

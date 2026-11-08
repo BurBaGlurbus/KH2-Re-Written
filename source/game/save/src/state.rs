@@ -112,14 +112,11 @@ pub const CHEST_BYTES: usize = 0x40;
 /// Destination block words (`DAT_1409ab7a8`, two `u16` per 'dsa' entry).
 pub const DSA: usize = 0x1ef8;
 /// Limit use counters (`u16` by record), minigame records (`{state, value}`
-/// of 8 bytes) and the synthesis fields the journal reads.
+/// of 8 bytes) and the Moogle's level. The rest of the synthesis block
+/// (+0x49f4 .. +0x4c34) is `player::synthesis::Save`.
 pub const LIMIT_COUNTS: usize = 0x3d48;
 pub const MINIGAMES: usize = 0x3db4;
 pub const MINIGAME_COUNT: usize = 0x40;
-pub const SYNTHESIS_MATERIALS: usize = 0x49f4;
-pub const SYNTHESIS_COLLECTIONS: usize = 0x49fc;
-pub const SYNTHESIS_RECIPES: usize = 0x4a10;
-pub const SYNTHESIS_SEEN: usize = 0x4a28;
 pub const SYNTHESIS_LEVEL: usize = 0x4c34;
 /// Seen bits of the stock list and the abilities (camp badges, T255).
 pub const SEEN_ITEMS: usize = 0x41a8;

@@ -31,6 +31,7 @@ pub mod ptya;
 pub mod reaction_command;
 pub mod shadow;
 pub mod shop;
+pub mod synthesis;
 pub mod skateboard;
 pub mod soldier;
 pub mod targeting;

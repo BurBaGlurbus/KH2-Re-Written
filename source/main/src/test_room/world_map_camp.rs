@@ -85,6 +85,7 @@ pub fn load(
             shop: None,
             shop_art: None,
             shop_faces: Vec::new(),
+            shop_flags: Vec::new(),
             memory: pause_menu::Memory::default(),
             config_flags: 0x40b,
             game_mode: 1,
