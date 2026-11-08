@@ -386,3 +386,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T463](T463-light-cycle.md) | Space Paranoids: riding the Light Cycle | PARTIAL: the ride, steering, quarter turn and crash; the prompt HUD, its offers, the cycle body and the clear are open. |
 | [T453](T453-world-screens.md) | World screens: Land of Dragons, Space Paranoids, Ansem's Study, Port Royal | PARTIAL: four screens open, list, confirm and answer; soldier model, tr extras and the helm's marks open. |
 | [T454](T454-coliseum-cups.md) | Olympus Coliseum: cup menus, Phil's training menu, score records | PARTIAL: menus, jump to the first round and the records are in; later rounds, prizes, banner open. |
+| [T455](T455-twilight-town-jobs-struggle.md) | Twilight Town: the job board, Struggle counts, the Grandstander ball | PARTIAL: board, counts and the ball's blow are in; orbs, Struggle HUD, notebook and the job starts open. |

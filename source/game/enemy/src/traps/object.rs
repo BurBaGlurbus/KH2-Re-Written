@@ -15,6 +15,9 @@ use crate::world::{Ctx, Event, SysRef, TrapFn};
 type Args = [Slot; 16];
 
 pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
+    if (table, index) == (6, 25) {
+        return Some(tt_ball_blow);
+    }
     if table != 1 {
         return None;
     }
@@ -365,6 +368,26 @@ fn jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fa
             land: slot + 2,
         };
     }
+    Ok(())
+}
+
+/// 6:25 FUN_14053e0d0: `obj_tt_ball_blow(obj, dir, up, speed)`, the
+/// Grandstander ball (F_TT020) struck: the velocity is `dir.xz` normalised
+/// times `speed` with `up` upward, then action 0x24 `Ts::ACTION_TT_BALL_BLOW`
+/// (FUN_14053adc0, built on `YS::ACTION_JUMP`) starts motion 3
+/// (FUN_14053b4d0). [I] The jump's arc stands for that action's own frame
+/// (FUN_14053adf0) with the apex `up² / 2G`; the runtime factors it reads
+/// (DAT_142ae5760 +0x18 / +0x20) and its wall bounce (0.8, at most 5° a
+/// frame) are not built.
+fn tt_ball_blow(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let d = read_sanitized(ctx, m, args[1].value)?;
+    let (up, speed) = (args[2].as_float(), args[3].as_float());
+    let height = up * up / (2. * player::actor_physics::G);
+    let env = ctx.env;
+    let obj = ctx.object(id)?;
+    obj.sys.launch_jump([d[0], 0., -d[2]], height, speed);
+    obj.sys.motion_start(3, 0., env.clips(obj.sys.model));
     Ok(())
 }
 

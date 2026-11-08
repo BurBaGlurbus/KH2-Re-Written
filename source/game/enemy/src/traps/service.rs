@@ -41,7 +41,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 50) => mission_warning_count,
         (4, 57) => mission_warning_gauge,
         (4, 58) => mission_reset_warning_count,
-        (6, 25) => tt_ball_blow,
         (10, 43) => set_use_mp,
         // Lights.
         (1, 181) => light_create,
@@ -311,7 +310,6 @@ forward_traps! {
     mission_warning_count = "mission_warning_count", None, None, None;
     mission_warning_gauge = "mission_warning_gauge", None, None, None;
     mission_reset_warning_count = "mission_reset_warning_count", None, None, None;
-    tt_ball_blow = "obj_tt_ball_blow", Some(0), None, Some(1);
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;
