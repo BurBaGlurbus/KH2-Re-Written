@@ -149,13 +149,7 @@ fn event_crowds(
         return Vec::new();
     }
     let floor = crate::area::map_collision(map, u64::MAX).ok();
-    let mut sources: HashMap<
-        u32,
-        Option<(
-            std::sync::Arc<object_effect::Dpd>,
-            std::sync::Arc<::effect::prize::Prize>,
-        )>,
-    > = HashMap::new();
+    let mut sources: HashMap<u32, Option<CrowdSource>> = HashMap::new();
     let mut used: HashMap<u32, usize> = HashMap::new();
     let mut rng = enemy::world::Lcg::default();
     let mut out: Vec<EventCrowd> = Vec::new();
@@ -222,6 +216,12 @@ fn event_crowds(
     }
     out
 }
+
+/// A crowd objentry's effect and the sprites its members are drawn with.
+type CrowdSource = (
+    std::sync::Arc<object_effect::Dpd>,
+    std::sync::Arc<::effect::prize::Prize>,
+);
 
 /// No map collision: members stay where the grid put them.
 struct NoFloor;
