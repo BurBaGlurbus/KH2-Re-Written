@@ -97,6 +97,23 @@ pub fn node_local(n: &Node, t: f32) -> Mat4 {
     m
 }
 
+/// FUN_140558490: the node's direction at path frame `t`, from the keys
+/// by index (not by time): key `max(0, (int)(t - start_time))` to the next
+/// one, or the last two keys past the end; y and z negated as the
+/// evaluator's, normalized. A node with fewer than two keys gives zero.
+pub fn node_tangent(n: &Node, t: f32) -> Vec3 {
+    let count = n.keys.len();
+    if count < 2 {
+        return [0.0; 3];
+    }
+    let i = ((t - n.start_time) as i32).max(0) as usize;
+    let i = if i < count - 1 { i } else { count - 2 };
+    let (a, b) = (key_pos(n, i), key_pos(n, i + 1));
+    let mut d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    normalize(&mut d);
+    d
+}
+
 /// The per-node cache filled once per tick (task FUN_140548310 at task
 /// priority 0x36b1 [O]); every node is evaluated at the same frame.
 #[derive(Debug, Clone)]
@@ -164,6 +181,25 @@ mod tests {
             start_time: 0.0,
             keys,
         }
+    }
+
+    #[test]
+    fn tangent_steps_by_key_index() {
+        let n = node(
+            0,
+            0,
+            0xff,
+            0,
+            vec![
+                key([0.0, 0.0, 0.0], [0.0; 3], 0.0, 0),
+                key([0.0, 2.0, 0.0], [0.0; 3], 1.0, 0),
+                key([3.0, 2.0, 0.0], [0.0; 3], 2.0, 0),
+            ],
+        );
+        assert_eq!(node_tangent(&n, 0.5), [0.0, -1.0, 0.0]);
+        assert_eq!(node_tangent(&n, 1.2), [1.0, 0.0, 0.0]);
+        assert_eq!(node_tangent(&n, 9.0), [1.0, 0.0, 0.0]);
+        assert_eq!(node_tangent(&n, -4.0), [0.0, -1.0, 0.0]);
     }
 
     #[test]

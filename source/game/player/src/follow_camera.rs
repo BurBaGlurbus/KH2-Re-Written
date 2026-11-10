@@ -44,6 +44,55 @@ pub const OUTDOOR: Mode = Mode {
     up_curve: 0.008,
 };
 
+/// The other rows of the field camera's table (DAT_140718c00, 24 bytes a
+/// row, copied into the camera by FUN_140165a70). The image stores 0 for
+/// their field of view; the start-up initializer FUN_140003e40 writes π/3
+/// (DAT_140718bd8 / +0xbdc / +0xbe0) into rows 1 to 3.
+pub const ROWS: [Mode; 4] = [
+    OUTDOOR,
+    Mode {
+        fov: std::f32::consts::FRAC_PI_3,
+        radius: 600.,
+        lock_radius: 520.,
+        radius_min: 400.,
+        radius_max: 700.,
+        up_curve: 0.005,
+    },
+    Mode {
+        fov: std::f32::consts::FRAC_PI_3,
+        radius: 600.,
+        lock_radius: 520.,
+        radius_min: 400.,
+        radius_max: 633.,
+        up_curve: 0.005,
+    },
+    Mode {
+        fov: std::f32::consts::FRAC_PI_3,
+        radius: 600.,
+        lock_radius: 520.,
+        radius_min: 400.,
+        radius_max: 700.,
+        up_curve: 0.005,
+    },
+];
+
+/// The row a room's player camera starts from (FUN_1403aa850 /
+/// FUN_1403aaa80, run as the player is made): the area program's camera
+/// kind (op 0x13, DAT_142a0f7d0) picks it. Kind 0 takes row 1 when the
+/// room's arif flag word has bit 1 (FUN_1403a5ad0) and row 0 otherwise;
+/// kind 2 takes row 2; kinds 1 and 3 take row 0 and then switch the camera
+/// to modes 5 (FUN_140175960) and 8 (FUN_140177c40), which are not built
+/// here, so the field camera keeps running on row 0. Other kinds leave the
+/// camera's row as it was (`None`).
+pub fn area_row(kind: u32, arif_bit1: bool) -> Option<Mode> {
+    match kind {
+        0 => Some(ROWS[arif_bit1 as usize]),
+        1 | 3 => Some(ROWS[0]),
+        2 => Some(ROWS[2]),
+        _ => None,
+    }
+}
+
 /// Look-at point height above the player's position.
 pub const LOOK_AT_HEIGHT: f32 = 170.;
 /// Eye target sits this far below the look-at point before the radius curve.
@@ -1520,5 +1569,16 @@ mod tests {
         step.stick = [0., 1.];
         camera.tick(&step, &|_, _| None);
         assert_eq!(camera.yaw, before);
+    }
+    #[test]
+    fn area_kind_picks_the_table_row() {
+        assert_eq!(area_row(0, false), Some(OUTDOOR));
+        assert_eq!(area_row(0, true), Some(ROWS[1]));
+        assert_eq!(area_row(2, false).map(|m| m.radius_max), Some(633.));
+        assert_eq!(area_row(2, true), Some(ROWS[2]));
+        assert_eq!(area_row(1, true), Some(OUTDOOR));
+        assert_eq!(area_row(3, true), Some(OUTDOOR));
+        assert_eq!(area_row(4, false), None);
+        assert_eq!(ROWS[1].fov.to_bits(), 0x3f86_0a92);
     }
 }

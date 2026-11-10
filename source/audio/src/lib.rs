@@ -142,19 +142,6 @@ impl Mixer {
         self.start(clip, key, gain, pitch, pan, true);
     }
 
-    /// New gain and left/right gains for the voices of `key` (a sound
-    /// that follows the listener, FUN_1401deee0's per-frame update).
-    pub fn steer(&mut self, key: u32, gain: f32, pan: [f32; 2]) {
-        for v in self.voices.iter_mut().filter(|v| v.key == key) {
-            if v.fade.is_none() {
-                v.gain = gain;
-            }
-            if v.clip.channels == 1 {
-                v.pan = pan;
-            }
-        }
-    }
-
     /// The reverb's wet return (presetWet × the room's level); 0 turns it
     /// off.
     pub fn set_reverb(&mut self, wet: f32) {
@@ -198,6 +185,21 @@ impl Mixer {
             paused: false,
             send,
         });
+    }
+
+    /// Moves the voices of `key` to a new gain and stereo place (a placed
+    /// request that follows its source, FUN_1401deee0). A fading voice
+    /// keeps its fade's gain; voices of two or more channels keep their
+    /// own pan.
+    pub fn place(&mut self, key: u32, gain: f32, pan: [f32; 2]) {
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            if v.fade.is_none() {
+                v.gain = gain;
+            }
+            if v.clip.channels == 1 {
+                v.pan = pan;
+            }
+        }
     }
 
     /// Ramps the voices of `key` linearly to `target` over `seconds`.
@@ -446,6 +448,19 @@ mod tests {
         mixer.mix(&mut out);
         assert!(mixer.playing(77));
         assert!(!mixer.playing(5));
+    }
+
+    #[test]
+    fn a_placed_voice_moves_with_its_source() {
+        let mut m = Mixer::default();
+        let mut looped = clip(&[1000, 1000], 1, RATE);
+        looped.loop_frames = Some((0, 2));
+        m.play_panned(looped, 9, 1., 1., [1., 0.25]);
+        m.place(9, 0.5, [0.2, 1.]);
+        m.place(10, 0., [0., 0.]);
+        let mut out = [0i16; 2];
+        m.mix(&mut out);
+        assert_eq!(out, [100, 500]);
     }
 
     #[test]

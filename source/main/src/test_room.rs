@@ -556,6 +556,13 @@ pub enum HitVictim {
 }
 /// The effect owner id of an enemy attack's hit spark.
 pub const ENEMY_HIT_OWNER: u8 = 0xf9;
+/// The effect owners of the crowd of lasers' four elements (this plus the
+/// list: 0 the beams, 1 struck, 2 reflected, 3 gone).
+pub const LASER_FX: u8 = 0xe0;
+/// FUN_14053a3f0: the crowd's elements of its owner's container, in list
+/// order (0xe on the beams, 0x46 on the struck marks, 0x45 on the reflected
+/// ones, 0x46 on the gone ones).
+const LASER_ELEMENTS: [u16; 4] = [0xe, 0x46, 0x45, 0x46];
 /// Sora's key in the object sound banks (the PLAYER objentry id 0x236) and
 /// in the victim hit counters.
 pub const PLAYER_OBJECT: u32 = 0x236;
@@ -1639,6 +1646,16 @@ pub struct Game {
     /// Sound requests with a place (FUN_1401de150): (id, cause, scene
     /// position).
     pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
+    /// Where each placed request that follows its effect is this tick (id,
+    /// scene position; FUN_1402c58f0 -> FUN_1401deee0).
+    pub sound_follow: Vec<(u32, [f32; 3])>,
+    /// The final Xemnas's crowd of lasers as its host left it this tick
+    /// (actor, object, crowd), for its effects to draw.
+    pub laser_show: Option<(u64, u32, enemy::traps::laser::Crowd)>,
+    /// The looks the crowd's effects wrote back, for its host's next tick.
+    pub laser_looks: Option<enemy_script::LaserLooks>,
+    /// The actor whose crowd's four effects are started.
+    pub laser_fx: Option<u64>,
     /// How far this room's sounds carry (12soundinfo's 3D rate,
     /// FUN_1401def80).
     pub sound_range: f32,
@@ -1807,6 +1824,9 @@ pub struct Audio {
     pub alarm: bool,
     /// The ambient bed that is playing (its request id).
     pub ambient: Option<u32>,
+    /// Placed requests that are playing: their raw volume, music flag and
+    /// whether their bus is 3D, kept so a moved source is placed again.
+    pub placed: HashMap<u32, (f32, bool, bool)>,
 }
 
 pub struct MenuState {
@@ -6118,8 +6138,17 @@ pub fn area_transition(
     fresh.ceiling_stop = old.ceiling_stop;
     game.sora.player = fresh;
     rig.collision = CameraCollision::new(&room);
+    let row = follow_camera::area_row(
+        next.state.setup.camera_mode,
+        area.source.camera_row_flag(world, number),
+    )
+    .unwrap_or(rig.camera.mode);
+    game.event(
+        serde_json::json!({"event":"camera_row","world":world,"area":number,
+        "kind":next.state.setup.camera_mode,"radius":row.radius,"fov":row.fov}),
+    );
     rig.camera = FollowCamera::new(
-        follow_camera::OUTDOOR,
+        row,
         &camera_input(
             &game.sora.player,
             game.sora.player.position,
@@ -8018,11 +8047,12 @@ pub fn menu_model_present(
         visual::room::set_positions(&mut meshes, &handle.0, positions);
     }
     // The member model is base Sora's walk; in a Drive form the room's
-    // clips are the form's.
+    // clips are the form's, and while a body change is still loading they
+    // are the old body's (Mickey's, just after he hands back).
     if game
         .drive
         .as_ref()
-        .is_some_and(|d| d.shown != 0 || d.outfit.is_some())
+        .is_some_and(|d| d.shown != 0 || d.outfit.is_some() || d.outfit_pending)
     {
         return;
     }
@@ -10167,6 +10197,34 @@ pub fn effects_tick(
         rival::swap(&mut game, r);
     }
     game.rivals = rivals;
+    // The crowd of lasers' elements (FUN_14053a3f0 starts them as the crowd
+    // is built, FUN_1403b6630 on its owner); they end with the crowd [I].
+    let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
+    if crowd.map(|c| c.0) != game.laser_fx {
+        if game.laser_fx.take().is_some() {
+            game.fx_release.extend((0..4).map(|k| LASER_FX + k));
+        }
+        if let Some((actor, object)) = crowd
+            && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
+        {
+            game.laser_fx = Some(actor);
+            for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
+                game.fx_queue.push(drive_fx::Placed {
+                    req: drive_fx::FxRequest {
+                        pax: pax.clone(),
+                        id,
+                        owner: LASER_FX + k as u8,
+                    },
+                    anchor: drive_fx::Anchor::World {
+                        at: Vec3::ZERO,
+                        pitch: 0.,
+                        yaw: 0.,
+                    },
+                });
+            }
+            game.event(serde_json::json!({"event":"laser_effects","tick":tick,"actor":actor,"object":object}));
+        }
+    }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     for request in std::mem::take(&mut game.effect_queue) {
         let (pax, element, world, label, bound) = match request {
@@ -10505,10 +10563,16 @@ pub fn effects_tick(
                 (pax, element, world, "system", None)
             }
         };
-        // The element's own sound [inferred: played as a plain request id].
-        // Only a positive id plays (FUN_1402c58f0); 0 is "no sound".
+        // The element's own sound: FUN_1402c58f0 requests it through
+        // FUN_1401de150 at the instance's place (FUN_1402be970). Only a
+        // positive id plays; 0 is "no sound". These sparks start with no
+        // wait and stay where they start.
         if element.sound > 0 {
-            game.sound_queue.push((element.sound as u32, "effect_se"));
+            game.sound_at.push((
+                element.sound as u32,
+                "effect_se",
+                [world[3][0], world[3][1], world[3][2]],
+            ));
         }
         let Some(dpx) = pax.effect(element.effect_number) else {
             continue;
@@ -11355,7 +11419,12 @@ pub fn play_sounds(
         let placed = listener.map_or((1., audio::spatial::centred()), |l| {
             l.place(to_world(at), range)
         });
-        let Audio { output, banks, .. } = &mut *audio;
+        let Audio {
+            output,
+            banks,
+            placed: playing,
+            ..
+        } = &mut *audio;
         let resolved = match banks.request(id) {
             Ok(r) => r,
             Err(error) => {
@@ -11369,16 +11438,22 @@ pub fn play_sounds(
             "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}),
         );
         if let (Some(output), Some(r), Some((gain, pan))) = (output.as_ref(), resolved, out)
-            && gain > 0.
             && let Ok(mut mixer) = output.mixer.lock()
         {
-            // A 3D-bus sound also feeds the room reverb [I: which voices
-            // send is not traced, FUN_1400cf070's wantReverb].
-            for layer in r.layers {
-                if r.bus != 0 && visual::sound::bus_3d(r.bus) {
-                    mixer.play_reverberant(layer, id, gain, 1., pan);
-                } else {
-                    mixer.play_panned(layer, id, gain, 1., pan);
+            // A followed request starts even when silent here: it may come
+            // into range as its source moves.
+            let follows = game.sound_follow.iter().any(|f| f.0 == id);
+            if gain > 0. || follows {
+                playing.insert(id, (r.raw, r.music, r.positional()));
+                // A 3D-bus sound also feeds the room reverb [I: which voices
+                // send is not traced, FUN_1400cf070's wantReverb].
+                let send = r.bus != 0 && visual::sound::bus_3d(r.bus);
+                for layer in r.layers {
+                    if send {
+                        mixer.play_reverberant(layer, id, gain, 1., pan);
+                    } else {
+                        mixer.play_panned(layer, id, gain, 1., pan);
+                    }
                 }
             }
         }
@@ -11429,9 +11504,30 @@ pub fn play_sounds(
                 {
                     let (v, pan) = l.place(*at, range);
                     let gain = audio::spatial::curve(raw * v, music);
-                    mixer.steer(spot_sounds::SPOT_KEY | i as u32, gain, pan);
+                    mixer.place(spot_sounds::SPOT_KEY | i as u32, gain, pan);
                 }
             }
+        }
+    }
+    // A playing request follows its effect (FUN_1401deee0 every frame;
+    // FUN_1401374e0 then moves the voice).
+    let follow = std::mem::take(&mut game.sound_follow);
+    let Audio { output, placed, .. } = &mut *audio;
+    if let Some(output) = output.as_ref()
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        placed.retain(|id, _| mixer.playing(*id));
+        for (id, at) in follow {
+            let Some(&(raw, music, positional)) = placed.get(&id) else {
+                continue;
+            };
+            if !positional {
+                continue;
+            }
+            let (v, pan) = listener.map_or((1., audio::spatial::centred()), |l| {
+                l.place(to_world(at), range)
+            });
+            mixer.place(id, audio::spatial::curve(raw * v, music), pan);
         }
     }
 }
@@ -17607,6 +17703,10 @@ fn prepare_with(
         sound_queue: Vec::new(),
         info_texts: Vec::new(),
         sound_at: Vec::new(),
+        sound_follow: Vec::new(),
+        laser_show: None,
+        laser_looks: None,
+        laser_fx: None,
         sound_range: audio::spatial::silence_range(-1),
         reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
         spots: Vec::new(),
@@ -17765,6 +17865,7 @@ fn prepare_with(
         banks: loaded.banks,
         alarm: false,
         ambient: None,
+        placed: HashMap::new(),
     };
     let (talk, npc_model) = match loaded.npc {
         Some(n) => {
@@ -18011,9 +18112,26 @@ fn prepare_with(
     if let Some(e) = extension.as_mut() {
         e.setup_game(&mut game, &args)?;
     }
+    // The room's camera row (FUN_1403aa850 as the player is made).
+    let row = area_res
+        .as_ref()
+        .and_then(|a| {
+            follow_camera::area_row(
+                a.current.state.setup.camera_mode,
+                a.source.camera_row_flag(a.current.world, a.current.area),
+            )
+        })
+        .unwrap_or(follow_camera::OUTDOOR);
+    if let Some(a) = &area_res {
+        game.event(
+            serde_json::json!({"event":"camera_row","world":a.current.world,
+            "area":a.current.area,"kind":a.current.state.setup.camera_mode,
+            "radius":row.radius,"fov":row.fov}),
+        );
+    }
     let rig = CameraRig {
         camera: FollowCamera::new(
-            follow_camera::OUTDOOR,
+            row,
             &camera_input(
                 &game.sora.player,
                 game.sora.player.position,

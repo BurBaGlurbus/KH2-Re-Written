@@ -845,7 +845,7 @@ pub struct DriveRt {
     /// The object worn in base Sora's place (the debug menu's Outfits), and
     /// what the last choice came to, for its notice.
     pub outfit: Option<u32>,
-    outfit_pending: bool,
+    pub outfit_pending: bool,
     /// The change is the place's, not the menu's: no notice.
     outfit_quiet: bool,
     pub outfit_result: Option<String>,

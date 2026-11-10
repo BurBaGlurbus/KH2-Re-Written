@@ -89,6 +89,7 @@ const MATRIX_LOOP_YXZ: u32 = 232;
 pub(crate) fn has_update(kind: u32) -> bool {
     !crate::extra::without_update(kind)
         && kind != crate::shipoly::KIND
+        && !crate::user_ctrl::handles(kind)
         && !matches!(
             kind,
             KE_TH_RES8
@@ -105,6 +106,7 @@ pub(crate) fn has_update(kind: u32) -> bool {
 
 pub(crate) fn has_draw(kind: u32) -> bool {
     crate::extra::draws(kind)
+        || crate::user_ctrl::handles(kind)
         || crate::lens::draws(kind)
         || crate::refraction::handles(kind)
         || matches!(
@@ -200,6 +202,7 @@ pub(crate) fn create(p: &Program, part: &mut Part, ctx: &mut Ctx) {
         }
         crate::shipoly::KIND => crate::shipoly::create(p, part),
         crate::thunder::KIND => crate::thunder::create(p, part, ctx),
+        k if crate::user_ctrl::handles(k) => crate::user_ctrl::create(ctx),
         models::VT_MIME
         | models::DRAW_MDL_TS3
         | models::VERTEX_AP
@@ -479,6 +482,7 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
         crate::shipoly::KIND => crate::shipoly::draw(p, cursor, part, ctx),
         crate::thunder::KIND => crate::thunder::draw(p, cursor, part, ctx),
         k if crate::extra::draws(k) => crate::extra::draw(p, cursor, part, ctx),
+        k if crate::user_ctrl::handles(k) => crate::user_ctrl::draw(p, cursor, part, ctx),
         k if crate::lens::draws(k) => crate::lens::draw(p, cursor, part, ctx),
         k if crate::refraction::handles(k) => crate::refraction::draw(p, cursor, part, ctx),
         models::VT_MIME

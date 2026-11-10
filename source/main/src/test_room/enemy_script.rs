@@ -242,6 +242,25 @@ impl Env for BrainEnv<'_> {
         let v = cam.compute_affine().inverse().transform_point3(p.into());
         (v.z < 0.).then_some([v.x, -v.y, -v.z, scale])
     }
+    /// 1:252 FUN_140430bf0: a point in the camera's frame (x right, y
+    /// down, z ahead) through the camera's inverse view, into the scripts'
+    /// frame. While a course holds the view (the final ride, the escape)
+    /// its camera is the one the exe has; otherwise the room's camera fact
+    /// (the inverse of `camera_view`).
+    fn camera_apply_pos(&self, v: [f32; 4]) -> Option<[f32; 4]> {
+        if let Some(m) = super::minigame_room::course_camera() {
+            let g = minigame::course::math::transform_point(&m, [v[0], v[1], v[2]]);
+            let p = super::from_world(g);
+            return Some([p.x, p.y, p.z, 1.]);
+        }
+        let (eye, look, _) = self.facts.camera?;
+        let cam = bevy::prelude::Transform::from_translation(eye.into())
+            .looking_at(look.into(), bevy::prelude::Vec3::Y);
+        let p = cam
+            .compute_affine()
+            .transform_point3(bevy::prelude::Vec3::new(v[0], -v[1], -v[2]));
+        Some([p.x, p.y, p.z, 1.])
+    }
     fn movement_spec(&self, index: i32) -> Option<player::actor_physics::ObjParams> {
         (index == 0x3e).then_some(self.facts.flight_spec).flatten()
     }
@@ -485,6 +504,18 @@ pub struct ScriptReports {
     /// What the final Xemnas's lasers touched: "struck" or "reflected",
     /// and whom (Sora is [`PLAYER_OBJECT`], the partner [`LASER_PARTNER`]).
     pub laser: Vec<(&'static str, u32)>,
+    /// The crowd of lasers as this tick left it, for its effects to draw.
+    pub crowd: Option<enemy::traps::laser::Crowd>,
+}
+
+/// What the crowd's effects wrote back into its lists when they drew (the
+/// frames they stepped, the alphas of shapes that ended): the beams' looks
+/// and the struck, reflected and gone marks' looks, in list order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaserLooks {
+    pub actor: u64,
+    pub beams: Vec<[u8; 4]>,
+    pub marks: [Vec<[u8; 4]>; 3],
 }
 
 /// The attack objects a world's scripts have placed.
@@ -1477,6 +1508,23 @@ impl ScriptBrain {
         }
     }
 
+    /// The crowd's effects' draws write their looks into the crowd's own
+    /// lists (FUN_1404db590 / FUN_1404e2fe0), seen by its next update.
+    pub fn apply_laser_looks(&mut self, looks: &LaserLooks) {
+        let Some(crowd) = self.world.laser.as_mut() else {
+            return;
+        };
+        for (b, &l) in crowd.beams.iter_mut().zip(&looks.beams) {
+            b.set_look(l);
+        }
+        let lists = [&mut crowd.struck, &mut crowd.reflected, &mut crowd.gone];
+        for (list, looks) in lists.into_iter().zip(&looks.marks) {
+            for (m, &l) in list.iter_mut().zip(looks) {
+                m.look = l;
+            }
+        }
+    }
+
     /// The attacks the script's objects applied to the enemy directly.
     pub fn take_enemy_strikes(&mut self) -> Vec<(usize, [i32; 2], u64, Option<Vec3>)> {
         std::mem::take(&mut self.enemy_strikes)
@@ -1932,6 +1980,7 @@ impl ScriptBrain {
             unsupported: new(&self.unsupported, &mut self.reported),
             occ: std::mem::take(&mut self.occ),
             laser: std::mem::take(&mut self.laser_log),
+            crowd: self.world.laser.clone(),
         }
     }
 

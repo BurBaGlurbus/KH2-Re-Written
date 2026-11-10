@@ -355,14 +355,145 @@ impl JournalData {
         if flagged && self.kills.get(character as usize).is_some_and(|&n| n != 0) {
             return true;
         }
-        self.diag.iter().any(|r| {
-            let cond = if r.kind == 2 {
-                false
-            } else {
-                r.cond != 0xffff && self.flags.contains(&r.cond)
-            };
-            cond && r.entries.iter().any(|e| e.character == character)
-        })
+        self.diag
+            .iter()
+            .any(|r| self.link_active(r) && r.entries.iter().any(|e| e.character == character))
+    }
+
+    /// FUN_1403451a0: a `diag` row's condition, an item held (kind 2) or a
+    /// story flag.
+    fn link_active(&self, r: &data::journal_table::Diag) -> bool {
+        if r.kind == 2 {
+            self.owned_items.contains(&r.cond)
+        } else {
+            self.flag(r.cond)
+        }
+    }
+
+    /// FUN_140348b30: Jiminy's Journal completion, found / total * 100
+    /// truncated, over the categories FUN_140348e10 walks (characters,
+    /// reports, album, limits, missions, minigames, chests, maps, synthesis,
+    /// puzzles, the 15 story worlds) and the `diag` rows.
+    pub fn completion(&self) -> i32 {
+        let (mut found, mut total) = (0u32, 0u32);
+        let mut count = |n: usize, hits: usize| {
+            total += n as u32;
+            found += hits as u32;
+        };
+        // Characters: the availability bits of rows 0..count.
+        count(
+            self.chars.len(),
+            (0..self.chars.len() as u16)
+                .filter(|&c| self.char_available(c))
+                .count(),
+        );
+        count(
+            self.reports.len(),
+            self.reports
+                .iter()
+                .filter(|r| self.owned_items.contains(&r.item))
+                .count(),
+        );
+        count(
+            self.albums.len(),
+            self.albums.iter().filter(|a| self.flag(a.flag)).count(),
+        );
+        count(
+            self.limits.len(),
+            (0..self.limits.len())
+                .filter(|&i| self.limit_counts.get(i).is_some_and(|&n| n > 0))
+                .count(),
+        );
+        let record = |r: u16| {
+            self.minigame_records
+                .get(r as usize)
+                .copied()
+                .unwrap_or((0, 0))
+        };
+        count(
+            self.quests.len(),
+            self.quests
+                .iter()
+                .filter(|q| {
+                    // Show-all only ever gives 3, never 2: it does not count.
+                    lists::quest_status(
+                        q,
+                        false,
+                        |f| self.flag(f),
+                        |f| self.menu_flags.contains(&f),
+                        record,
+                    ) == 2
+                })
+                .count(),
+        );
+        count(
+            self.minigames.len(),
+            self.minigames
+                .iter()
+                .filter(|m| record(m.record).0 > 1)
+                .count(),
+        );
+        // Chests count only once their flag is set (no world test here).
+        for t in &self.treasures {
+            if t.kind == 0 && t.flag & 0xf7ff != 0 && self.flag(t.flag) {
+                count(
+                    1,
+                    usize::from(t.opened != 0 && self.opened_bits.contains(&t.opened)),
+                );
+            }
+        }
+        for t in &self.treasures {
+            if self.item_names.get(&t.item).is_some_and(|i| i.map) {
+                count(1, usize::from(self.owned_items.contains(&t.item)));
+            }
+        }
+        // Synthesis Notes (FUN_1403498f0): four lines.
+        let s = &self.synthesis;
+        let materials = s.materials > 0;
+        count(
+            4,
+            usize::from(s.moogle_seen && s.level + 1 > 8)
+                + usize::from(materials && s.materials >= 60)
+                + usize::from(materials && s.collections >= 54)
+                + usize::from(s.moogle_seen && s.recipes >= 59),
+        );
+        // Puzzles (FUN_140349530): each piece, each board slot of an owned
+        // piece, and each finished puzzle.
+        let mut seen = std::collections::BTreeSet::new();
+        for p in &self.pieces {
+            if seen.insert((p.puzzle, p.piece)) {
+                count(
+                    1,
+                    usize::from(self.puzzle.owned.contains(&(p.puzzle, p.piece))),
+                );
+            }
+        }
+        for p in &self.puzzles {
+            let slots = if p.big { 48 } else { 12 };
+            let owned = (0..slots)
+                .filter(|&n| self.puzzle.owned.contains(&(p.id, n as u8)))
+                .count();
+            count(slots, owned);
+        }
+        for k in 0..self.puzzles.len() {
+            count(
+                1,
+                usize::from(k < 16 && self.puzzle.completed >> k & 1 != 0),
+            );
+        }
+        // The 15 story worlds: the last `stor` row of each (FUN_14034adb0).
+        for w in 0..15i8 {
+            let last = self.stories.iter().rev().find(|r| r.world == w);
+            count(1, usize::from(last.is_none_or(|r| self.flag(r.flag))));
+        }
+        count(
+            self.diag.len(),
+            self.diag.iter().filter(|r| self.link_active(r)).count(),
+        );
+        if total == 0 {
+            return 0;
+        }
+        (found as f32 / total as f32 * 100.) as i32
     }
 
     /// FUN_1403272a0.

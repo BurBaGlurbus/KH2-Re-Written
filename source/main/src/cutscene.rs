@@ -86,6 +86,8 @@ struct Event {
     /// The ending chain: the events still to play, then the ending screen.
     ending: bool,
     ending_queue: Option<String>,
+    /// `--journal`: the Journal completion the ending chain carries.
+    journal: Option<String>,
     /// Steam root and manifest, for the next scene.
     source_args: [PathBuf; 2],
     /// `--resume`: Sora's place for a room that comes back in place after an
@@ -1298,10 +1300,16 @@ fn finish(
                     if let Some(rest) = rest {
                         args.extend(["--ending-queue".to_owned(), rest]);
                     }
+                    if let Some(j) = &event.journal {
+                        args.extend(["--journal".to_owned(), j.clone()]);
+                    }
                     args
                 }
                 None => {
                     let mut args = vec!["ending".to_owned(), root, manifest];
+                    if let Some(j) = &event.journal {
+                        args.extend(["--journal".to_owned(), j.clone()]);
+                    }
                     let handoff = crate::save_files::handoff_path();
                     if handoff.is_file() {
                         args.extend([
@@ -1346,6 +1354,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut theater = None;
     let mut theater_queue = None;
     let mut ending = false;
+    let mut journal = None;
     let mut then_title = None;
     let mut ending_queue = None;
     let mut then_room = None;
@@ -1370,6 +1379,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
             Some("--ending") => ending = true,
+            Some("--journal") => {
+                journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
             Some("--then-title") => {
                 then_title = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
@@ -1554,6 +1566,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 theater_queue,
                 ending,
                 ending_queue,
+                journal,
                 then_title,
                 source_args,
                 captures,

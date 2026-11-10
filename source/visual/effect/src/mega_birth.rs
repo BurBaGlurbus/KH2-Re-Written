@@ -997,6 +997,7 @@ mod tests {
                     catch_up: false,
                     flags: &mut [0; 3],
                     trail: None,
+                    user: &mut crate::UserLists::default(),
                 };
                 if first {
                     create(&p, part, &mut ctx);

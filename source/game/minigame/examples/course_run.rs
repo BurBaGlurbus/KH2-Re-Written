@@ -91,6 +91,82 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         println!("  section {section}: {ticks} ticks, Sora at {pos:?}");
     }
+    // Hunny Slider's course (po_07: #1 MPOP, #2 TIAFPBIN): its records and
+    // the node tree's ids and subs.
+    let po7 = library.read("minigame/po_07.bar")?;
+    let t42: Vec<_> = data_entries(&po7)?
+        .into_iter()
+        .filter(|(t, _)| *t == 0x2a)
+        .map(|(_, b)| b.to_vec())
+        .collect();
+    if let (Some(m), Some(t)) = (t42.get(1), t42.get(2)) {
+        let (mpop, tiaf) = (read_mpop(m)?, read_tiaf(t)?);
+        for s in &mpop.sections {
+            println!(
+                "po_07 section {}..{} node {} extras {}",
+                s.start,
+                s.end,
+                s.node_id,
+                s.extras.len()
+            );
+        }
+        let mut ids: Vec<(u8, u8, u8, usize)> = tiaf
+            .nodes
+            .iter()
+            .map(|n| (n.id, n.sub, n.parent, n.keys.len()))
+            .collect();
+        ids.truncate(40);
+        println!("po_07 nodes {}: {ids:?}", tiaf.nodes.len());
+        for (i, n) in tiaf.nodes.iter().enumerate().take(5) {
+            for k in [0usize, 150, 300, 600, 1000] {
+                if let Some(k) = n.keys.get(k) {
+                    println!(
+                        "po_07 raw node#{i} key t {} pos {:?} rot {:?}",
+                        k.time, k.pos, k.rot
+                    );
+                }
+            }
+        }
+        // Where each record's Sora frame (sub 2) and camera (sub 1) are at
+        // the record's start and end.
+        let mut cache = minigame::course::path::NodeCache::new(&tiaf);
+        for s in &mpop.sections {
+            for t in [s.start as f32, s.end as f32] {
+                cache.evaluate(&tiaf, t);
+                let p = |sub| cache.world(&tiaf, s.node_id, sub).map(|m| (m[3], m[2]));
+                println!(
+                    "po_07 node {} at {t}: sora {:?} camera {:?}",
+                    s.node_id,
+                    p(2),
+                    p(1)
+                );
+            }
+        }
+    }
+    // A Blustery Rescue's camera path (po_06 #1 TIAFPBIN): each node's
+    // id, key count and first / last keys.
+    let po6 = library.read("minigame/po_06.bar")?;
+    if let Some((_, t)) = data_entries(&po6)?
+        .into_iter()
+        .filter(|(t, _)| *t == 0x2a)
+        .nth(1)
+    {
+        let tiaf = read_tiaf(t)?;
+        for n in &tiaf.nodes {
+            let (f, l) = (n.keys.first(), n.keys.last());
+            println!(
+                "po_06 node {} sub {} parent {} flags {} start {} keys {}: first {:?} last {:?}",
+                n.id,
+                n.sub,
+                n.parent,
+                n.flags,
+                n.start_time,
+                n.keys.len(),
+                f,
+                l
+            );
+        }
+    }
     Ok(())
 }
 
