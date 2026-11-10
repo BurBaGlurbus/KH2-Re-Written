@@ -2983,17 +2983,35 @@ pub fn room_loaded(game: &mut Game) {
 pub fn follow_party_table(game: &mut Game, world: u8) {
     let row = game_save::world_party(&game.save.party_table, world);
     // The members the row does not hold stay out of the field (the 100 Acre
-    // Wood's row is Sora alone); one the row holds again comes back.
-    for m in &mut game.party {
-        let t = game_save::character_type(m.kind.character);
-        let in_row = row[1..].iter().any(|&b| game_save::party_type(b) == t);
-        if !in_row && !m.away && !m.stored {
-            m.away = true;
-            m.stored = true;
-        } else if in_row && m.away {
-            m.away = false;
-            m.stored = false;
-        }
+    // Wood's row is Sora alone); one the row holds again comes back. Only a
+    // row the save holds (or the 100 Acre Wood's, which nothing fills) says
+    // so: the room starts its party from the first area's members without
+    // writing that world's row, and the room's own row stands in for an
+    // unset one.
+    let known = world == game_save::WORLD_100_ACRE_WOOD
+        || game
+            .save
+            .party_table
+            .get(world as usize)
+            .is_some_and(|r| *r != [0; 4]);
+    let state: Vec<(u8, bool, bool)> = game
+        .party
+        .iter()
+        .map(|m| (m.kind.character, m.away, m.stored))
+        .collect();
+    let mut moved = Vec::new();
+    for (i, away) in row_moves(known, row, &state) {
+        let m = &mut game.party[i];
+        m.away = away;
+        m.stored = away;
+        moved.push((m.kind.character, away));
+    }
+    if !moved.is_empty() {
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"party_away","tick":tick,"world":world,
+            "row":row,"moved":moved}),
+        );
     }
     if game.party.iter().any(|m| m.stored) {
         return;
@@ -3016,6 +3034,31 @@ pub fn follow_party_table(game: &mut Game, world: u8) {
     let tick = game.tick;
     let party: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
     game.event(serde_json::json!({"event":"party_order","tick":tick,"world":world,"party":party}));
+}
+
+/// `follow_party_table`'s moves for members (character, away, stored): with
+/// a `known` row, one it does not hold (the reserve slot counts) leaves the
+/// field unless already stored, and one away that it holds comes back.
+/// Returns (member index, away).
+pub fn row_moves(known: bool, row: [u8; 4], members: &[(u8, bool, bool)]) -> Vec<(usize, bool)> {
+    if !known {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(character, away, stored))| {
+            let t = game_save::character_type(character);
+            let in_row = row[1..].iter().any(|&b| game_save::party_type(b) == t);
+            if !in_row && !away && !stored {
+                Some((i, true))
+            } else if in_row && away {
+                Some((i, false))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// The meshes, gauges and camp models follow `follow_party_table`.
@@ -4509,6 +4552,30 @@ pub fn present(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_row_keeps_out_whom_it_does_not_hold() {
+        // Donald (2) and Goofy (3) and a guest (character 6, type 3).
+        let party = [(2, false, false), (3, false, false)];
+        // An unset row: the room's party stands.
+        assert!(row_moves(false, game_save::ROOM_PARTY, &party).is_empty());
+        // The 100 Acre Wood's Sora-alone row: both leave.
+        let pooh = data::member_table::NEW_RECORD;
+        assert_eq!(row_moves(true, pooh, &party), vec![(0, true), (1, true)]);
+        // Both away, and a row with them again: both come back.
+        let away = [(2, true, true), (3, true, true)];
+        assert_eq!(
+            row_moves(true, game_save::ROOM_PARTY, &away),
+            vec![(0, false), (1, false)]
+        );
+        // A guest's world (Beast, Goofy, Donald in reserve): nobody leaves.
+        let guest = [(6, false, false), (3, false, false)];
+        assert!(row_moves(true, [0, 3, 2, 1], &guest).is_empty());
+        // A row without Goofy: Goofy leaves, a member already stored stays.
+        let stored = [(2, false, false), (3, false, true)];
+        assert!(row_moves(true, [0, 1, 0x12, 0x12], &stored).is_empty());
+        assert_eq!(row_moves(true, [0, 1, 0x12, 0x12], &party), vec![(1, true)]);
+    }
 
     #[test]
     fn the_battle_flag_switches_on_after_45_ticks_and_off_after_120() {
