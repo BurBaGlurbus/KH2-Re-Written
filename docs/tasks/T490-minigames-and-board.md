@@ -82,6 +82,14 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
       - **The reaches:** from the objects' collision records (mdlx type 23).
       - **The move speeds:** FUN_1403a8fa0's request; FUN_1403b89a0 divides the action's step back out.
       - **The Wee tornado's pull:** FUN_14055bdb0.
+    - **Decoded routines (`bdd896a3` and the voices commit):**
+      - **Pickups:** each game's player answers the prize test (vt+0x198). Balloon Bounce's (FUN_14054dc30) always takes, so a prize is taken once its age passes +0x100; it scores, plays 10007 and flies in to 80 above Sora over 80 frames (FUN_140428af0). Hunny Slider's (FUN_14054bd00) takes within the course's +0xc, or +0x10 while Pooh rides, never during the hit motion.
+      - **The Rescue's spawn table:** FUN_140552e10 makes each spot and prop when MGOarashi's slot 5 says so (the game has begun, and the object's bounds are in the view: FUN_140549850 / FUN_140185f90), after its MGIF row's wait (+0x10 seconds).
+      - **Pooh knocked off the sled:** FUN_14055d090 (motion 0x99, an arc from the course's +0x28 / +0x2c peaking at +0x40), FUN_14055c510 (the arc), FUN_14055cdc0 / FUN_14054cf60 (his place across, inside the walls, 70 from Sora), FUN_14055c5e0 (the hazards' push). The sled plays the hit too.
+      - **Pooh at the hand:** in both games he is attached to Sora's bone 0x43 (FUN_14055f800; FUN_14054ca90 -> FUN_14055cd00).
+      - **Voices:** every class of the three games forwards vt+0xa0 to FUN_1403dad90, the object's YS::VOICE_EE (+0xbb4). The lists once read as motions (Tigger's and Roo's "flourishes", Pooh's cheers, Piglet's, the gopher's) are voice lines with a priority. The chatter is FUN_14055e1d0 / FUN_14055e040. Lines play from each object's own voice bank (`obj/<model>.a.us`, read through `enemy_assets::want`).
+      - **The Grab label:** the deck's hold (FUN_1403a89a0, run by every minigame player each frame) keeps a command taken with Triangle until Sora's next request; the room already does this from the command rows.
+      - **The worn body's PRTY:** PO06_PLAYER's objentry +0x4e is 58, and the kit plays by that record when it is set, as the exe's MG player object does (2 / 8 are its walk and run).
     - **Animated objects (`5586fae5`):** Tigger, Roo, the slide's Pooh and sled play their motions (each part's mesh rebuilt from `npcs::Anim` frames every tick). These objects keep their motions at their own ids. Balloon Bounce's Pooh stands at his spawn in motion 0.
   - **A Blustery Rescue (po06):** the camera scrolls along po_06's path (FUN_1405422b0: the path-direction speed rule, eye +150, 40 degrees). Pooh (0x61d), Piglet (0x61e), the Wee/Giant spots (0x7ef/0x7f0) and the blown props come from the area's spawn sets and are drawn.
     - Sora's offers follow FUN_14054ae70. Grab (496) takes Pooh's hand and lets the scroll run; Rescue (497) on Piglet sends 0x1f1, and the mission clears. The tornado spots offer Wee/Giant Tornado (578/579) and run the player's tornado modes.
@@ -118,7 +126,11 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 | eh22 ride, dragon placement (`r13`..`r20-eh22`) | FAIL. The shots fly toward target shapes 30,000–60,000 units from Sora and end after 90 frames without a hit. The rail stays on its first section.<br>`r18`..`r20` (`KH2RW_RIDE_DEBUG`): the dragon (actor 1) stays at its ARD spawn, the origin, with root translation 0. Its five target shapes (groups 2..6, radius 5000: tail, cannons, wings) are posed by the motion 9,000–76,000 units out. The homing bombs it makes (entry 180) now appear around the camera. |
 | po08 bodies, Tigger, Roo (`r4`..`r6-po08`) | PASS for the motions: after the body loads (tick 67), every bounce motion plays (only the 3 asked before it missed). Tigger is seen at the view's edge; Roo is not seen in the two captures. |
 | po07 leans (`r9`..`r11-po07`) | PASS: PO07_PLAYER worn at tick 60; Sora is drawn leaning on the sled beside Pooh on the trail (`r11` capture 1). |
-| po06 body (`r3`, `r4-po06`) | Worn at tick 14. Sora shows at the screen's edge at tick 1500 (`r4`); the clamp is now 400. The deck still showed "Grab" after the hand was taken [not traced]. |
+| po06 body (`r3`, `r4-po06`) | Worn at tick 14. Sora shows at the screen's edge at tick 1500 (`r4`); the clamp is now 400. The deck still showed "Grab" after the hand was taken (the deck's hold; see above). |
+| po08 pickups (`r18`..`r21-po08`) | PASS. Each burst's 3 prizes are taken 21 frames after it, score and play 10007 (`r18`: 416, 478). In `r20` three coin sprites are seen flying in to Sora at 1530 and 1550. Tigger, Roo and Pooh say lines from PO08_N_PO020 / PO08_N_PO070 / PO08_N_PO010 (`r21`: 11 lines in 1540 frames). |
+| po07 knock, drops, voices (`r21`..`r34-po07`) | PASS to the clear at 7136 (`r23`, `r24`). 8 knocks; Pooh lands inside the walls each time, and all 8 Saves and the Grab are taken; one hazard pushed him (`r23`). Reaches read: 40 alone, 200..270 with Pooh. Pooh's lines: the ride chatter, the knock line, 0x14 on each Save. In `r33` Pooh rides in front of Sora at the hand. Black frames: `r26`, `r27`, `r29` and `r30` (with Pooh at the hand) captured uniform black from somewhere between 200 and 600; with the bone read but Pooh left beside Sora (`r31`) they were clean, and `r32`..`r34` (Pooh at the hand, non-finite bone points dropped and logged, none seen) were clean. The cause is not found. |
+| po06 spawn table, hand, Wee pull (`r15`..`r21-po06`) | PASS to the clear at 4601 / 4600. 30 spots and props have a row wait. Pooh at the hand is 118 above and 5 across from Sora (bone 0x43, the same through the HIT bones and the full skeleton). With `KH2RW_POOH_TOUR_WEE=1` the Wee Tornado is taken at 1105 and pulls 3–4 props for 50 frames (range 350, strength 20, near 70, gain 0.01); in the capture at 1150 the deck holds "Wee Tornado" and Sora flies with Pooh at his hand, but the pulled props are at the frame's top edge. |
+| party rule in other worlds (`pb-*`: bb02 guest, he05, hb04, mu00, lk05) | The five places start with their parties (bb02: Beast and Goofy, Donald in reserve, row [0,3,2,1]); no member was moved. None of these runs changed area, so the rule's area-change path is checked only by `party_room::tests::a_world_row_keeps_out_whom_it_does_not_hold`. The rule now acts only on a row the save holds (or the 100 Acre Wood's): the room starts its party from the first area's members without writing that world's row. |
 
 ## Uncertainty
 
@@ -149,19 +161,17 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 - **The 100 Acre Wood games** play in the room, with these gaps:
   - **Balloon Bounce:**
     - (Done in `712261ae`; kept for the record.) The trampoline sheet was not drawn. FUN_140546ab0 draws MGJump +0x114, a grid mesh, through FUN_1402e1110 with the `tram` texture (TIM2, po_08 type 10), placed by DAT_140601900..950: origin (0, -300, 0), box ±1000 × ±20 × ±1000, turned π about y. Sora bounces at that height, above the map's blue sheet, so he looks to stand behind it.
-    - Pooh does not bounce in the original: he watches and plays reactions (POOH_CHEER / POOH_SPECIAL), and his set holds only slot 0.
-    - The prizes' pickup reach is a stand-in [I]: the descriptor radius + 60, since the player's vt+0x198 test is not traced.
+    - Pooh does not bounce in the original: he watches and says lines (POOH_CHEER / POOH_SPECIAL), and his set holds only slot 0.
+    - MGJump's slot 7 keeps an expired prize inside its rectangle (+0x7eb0..+0x7ec0, not traced); every prize is taken before it expires, so they go [U]. The prize drawer's use of the alpha byte is not read (0xff is drawn as full) [I].
+    - DAT_140755070 (the fly-in frames) is left by MGJump, so it is 80 only until another game sets it; the room always uses 80 [I].
   - **Hunny Slider:**
-    - Sora's sideways speed is a stand-in (8 per frame) for the engine's mode-3 movement [I].
     - The walls are cast in the course frame, not in the frame turned to the floor's normal [I].
-    - The reach radii (drops 120, hazards 150, Grab and Save 200), the drops' kinds by size, and Pooh's place while off the sled are stand-ins [I]. Pooh's knock body (FUN_14055d090) and the gopher's reaction (FUN_140561600) are not traced.
-    - Not in: Pooh's hits, the pods' motions, the sled's and Pooh's leans, the course-4 drop, and the light sets.
+    - From course byte 7 past 250 the pickup tests 8 points (+0xf40) whose writer is not traced; Sora's place stands in [U]. The drops' kinds by size are [I]. A hazard's reach on Pooh is Sora's spheres [I], and whether Save asks for Pooh's line (FUN_14055cd00's flag) is [I]. Story flag 0x2437's line variant is not read.
+    - The gopher's reaction to a hit (FUN_140561600) is not traced.
   - **A Blustery Rescue:**
-    - The move speed is the room's PRTY walk/run (2 / 8). Whether the worn body's own PRTY record (PO06 moveset 58) replaces Sora's is not checked.
     - The camera is not too high. Its path (y/z flipped as the evaluator does, confirmed by `m_11`'s props at y -10,700 meeting it later) frames the floating props 9..17 m above the ground where Sora and Pooh spawn, so Sora must rise into view. ACTION_PO_OARASHI's walk zeroes the vertical, and the blown speed (MCF2 +0x10/+0x14/+0x18) is 0 in the install, so the lift is elsewhere and not traced.
-    - The shape-5 reach radii are a stand-in (200) [I], and Pooh's place at Sora's hand is [I].
-    - Piglet's and the props' screen test uses a 4:3 aspect [I]. Each prop starts drifting once it first comes on screen [I]: what holds them until then is not traced.
-    - The pull toward the Wee spot (FUN_14055bdb0) is not translated, and the balloon is not carried.
+    - The view the spawn table and Piglet test is the camera's with a 4:3 aspect and no far plane [I]; the spawn bounds are the posed model's half sizes, yaw not applied [I]. Entries linked to another (+0x30) are not read, and the row wait runs in every game state [U].
+    - Pooh's turn at the hand (DAT_1406057a0) is not drawn. The balloon is not carried, and the props' prizes (FUN_140559b60's timers, FUN_1404286a0) are not in.
 - **Coverage ledger:** `docs/progress/coverage.json` is unchanged. No function here has a qualified acceptance record or a controlled comparison yet.
 
 ## Verdict
@@ -179,8 +189,4 @@ Still open: the ride's rail. The dragon's target shapes are not where its parts 
 
 Trace how B_EX330 and its made parts are placed relative to the eh22 rail frame (its spawn, `obj_set_xyzrot` 8:2, and any per-frame carry like ACTION_EH_SIDECAR's slot 7). Then make the parts hittable, run the ride to its end, and add it to the launcher's boss page.
 
-For the 100 Acre Wood games:
-
-- Hunny Slider: the hazards, honey pots, gopher, Save/Grab and lean motions, and the mode-3 sideways speed.
-- A Blustery Rescue: Sora's rise in the wind, Piglet's drift and the props' blow.
-- Balloon Bounce: Tigger, Roo and the trampoline's drawing.
+For the 100 Acre Wood games: the Rescue props' prizes, the slider's eight-point pickup, the gopher's hit reaction, and the cause of the black frames seen in four slider runs.
