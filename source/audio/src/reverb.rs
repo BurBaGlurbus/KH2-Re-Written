@@ -114,8 +114,8 @@ mod tests {
 
     #[test]
     fn the_rooms_level_scales_preset_fours_wet_return() {
-        assert_eq!(level(-1), 0.2);
-        assert_eq!(level(50), 0.5);
+        assert!((level(-1) - 0.2).abs() < 1e-6);
+        assert!((level(50) - 0.5).abs() < 1e-6);
         assert!((PRESET_WET * level(20) - 0.06).abs() < 1e-6);
     }
 
