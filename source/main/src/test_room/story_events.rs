@@ -214,9 +214,28 @@ fn run_entry(
             "jump":format!("{jump:?}")}));
         return false;
     }
-    let Fired { event, flag } = a
+    let Fired { event, flag, gifts } = a
         .source
         .fire_entry(&mut a.current.state.setup.events, index);
+    // FUN_1403a1b60 for each gift: the item into the stock (FUN_1403c3f00)
+    // and the row's opened bit (save+0x23ac). [Not built] The notice ring it
+    // also fills (DAT_142a0f6d8), which the event shows.
+    for g in &gifts {
+        if let Some(items) = game.items.as_mut() {
+            items.give(g.item);
+        }
+        let Game { save, .. } = &mut *game;
+        game_save::note_obtained(&mut save.base, &save.items, g.item);
+        if g.opened != 0 {
+            let at = save::state::CHESTS + g.opened as usize / 8;
+            let b = game.save.base.u8_at(at);
+            game.save.base.set_u8(at, b | 1 << (g.opened % 8));
+        }
+        game.event(
+            serde_json::json!({"event":"story_gift","tick":tick,"row":g.id,
+            "item":g.item}),
+        );
+    }
     let name = event.filter(|_| !skip).map(|(name, _)| event_name(name));
     // The jump is read when the event ends (FUN_1403ac750 case 9), after the
     // entry's flag: FUN_1403a46e0's redirect sees it.

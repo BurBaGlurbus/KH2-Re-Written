@@ -208,6 +208,7 @@ mod tests {
     #[test]
     fn a_chest_finds_its_row_by_place_and_sub_index() {
         let t = |kind, world, room, sub, item| Treasure {
+            id: 0,
             item,
             kind,
             game_world: world,

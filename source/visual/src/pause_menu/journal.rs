@@ -2310,6 +2310,7 @@ mod tests {
     fn a_chest_or_a_map_counts_for_the_badge_until_its_world_is_seen() {
         let world = data::journal_table::journal_world(2);
         let chest = data::journal_table::Treasure {
+            id: 0,
             item: 7,
             kind: 0,
             game_world: 2,

@@ -339,6 +339,8 @@ pub fn read_reports(bytes: &[u8]) -> io::Result<Vec<Report>> {
 /// event gift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Treasure {
+    /// +0: the row's id (an event gift is looked up by it, FUN_1403a1a60).
+    pub id: u16,
     /// +2: the item inside.
     pub item: u16,
     /// +4: 0 chest, 1 event gift.
@@ -364,6 +366,7 @@ pub fn read_treasures(bytes: &[u8]) -> io::Result<Vec<Treasure>> {
         .0
         .iter()
         .map(|r| Treasure {
+            id: u16_at(r, 0),
             item: u16_at(r, 2),
             kind: r[4],
             game_world: r[5],

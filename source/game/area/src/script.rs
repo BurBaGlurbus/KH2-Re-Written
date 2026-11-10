@@ -17,7 +17,9 @@ pub struct EventEntry {
     pub e0c: Option<i16>,
     pub party: Option<i16>,
     pub party_reset: Option<i16>,
-    pub preload: Vec<u32>,
+    /// Sub-op 6: the `trsr` rows (event gifts, kind 1) firing the entry
+    /// gives (FUN_1403f61a0 → FUN_1403a1a60 / FUN_1403a1b60).
+    pub gifts: Vec<u32>,
     pub mode: Option<i16>,
     pub opt: bool,
 }
@@ -349,7 +351,7 @@ fn event_entry(a: &[u32]) -> Result<EventEntry, ard::ArdError> {
             5 => e.party_reset = Some(v),
             6 => {
                 let n = v.max(0) as usize;
-                e.preload = a[i + 1..(i + 1 + n).min(a.len())].to_vec();
+                e.gifts = a[i + 1..(i + 1 + n).min(a.len())].to_vec();
                 i += n + 1;
                 continue;
             }
@@ -375,7 +377,7 @@ mod tests {
             e0c: None,
             party: None,
             party_reset: None,
-            preload: Vec::new(),
+            gifts: Vec::new(),
             mode: None,
             opt: false,
         };

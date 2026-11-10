@@ -183,6 +183,8 @@ fn signal_jump(
 pub struct Fired {
     pub event: Option<(u32, i16)>,
     pub flag: Option<i16>,
+    /// The event gifts' `trsr` rows the entry gives.
+    pub gifts: Vec<data::journal_table::Treasure>,
 }
 
 /// FUN_1403a4bd0's reading of an entry's jump: kinds 1, 2 and 4, and kind 3,
@@ -1250,9 +1252,21 @@ impl AreaSource {
         if let Some(f) = entry.e0c.filter(|&f| f >= 0) {
             self.progress.set_menu_flag(f as u32);
         }
+        // FUN_1403a1a60: each gift is the event-gift row (kind 1) of its id.
+        let gifts = entry
+            .gifts
+            .iter()
+            .filter_map(|&id| {
+                self.treasures
+                    .iter()
+                    .find(|t| t.kind == 1 && u32::from(t.id) == id)
+                    .copied()
+            })
+            .collect();
         Fired {
             event: entry.event,
             flag,
+            gifts,
         }
     }
 
