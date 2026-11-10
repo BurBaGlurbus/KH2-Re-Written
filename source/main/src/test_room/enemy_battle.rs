@@ -1283,6 +1283,7 @@ impl BattleActor {
                     spawn_args: spawned.args,
                     carried: spawned.carried,
                     character: entry.character,
+                    entry_weight: assets.weight,
                     entry_flags: entry.flags,
                     object_id: adopted
                         .as_ref()

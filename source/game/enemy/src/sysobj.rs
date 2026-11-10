@@ -480,6 +480,8 @@ pub struct Sysobj {
     pub collision: Vec<u32>,
     /// The object entry's id and part id (`obj_get_entry_id`, `obj_part`).
     pub entry_id: u32,
+    /// The object entry's weight (+0x50, `obj_get_weight`).
+    pub entry_weight: f32,
     pub entry_part: u16,
     /// The spawn record's serial (the ushort at +0x1e of the record +0x9f0
     /// points to; `trap_obj_search_by_serial` matches it). 0 when the object
@@ -866,6 +868,7 @@ impl Sysobj {
             attacker: None,
             collision: Vec::new(),
             entry_id: 0,
+            entry_weight: 0.,
             entry_part: 0,
             spawn_serial: 0,
             rtn_flags: Vec::new(),

@@ -590,6 +590,8 @@ pub struct ScriptSetup {
     pub carried: Carried,
     /// The objentry character id (+0x4c).
     pub character: u16,
+    /// The objentry weight (+0x50).
+    pub entry_weight: f32,
     /// The objentry's +0x48 word (bit 3: it flies, `obj_is_entry_fly`).
     pub entry_flags: u16,
     /// Its id in the engine's list ([`next_fighter_id`]); 0 for an object
@@ -906,6 +908,7 @@ impl ScriptBrain {
             spawn_args: [0; 2],
             carried: Carried::default(),
             character: 0,
+            entry_weight: 0.,
             entry_flags: 0,
             object_id: next_fighter_id(),
         };
@@ -1162,6 +1165,7 @@ impl ScriptBrain {
     fn entry_fields(&self, sys: &mut Sysobj) {
         sys.turn_rate = actor_physics::ObjParams::defaults(sys.sstm.fall_max).turn;
         sys.entry_id = self.setup.entry_id;
+        sys.entry_weight = self.setup.entry_weight;
         // Objentry +0x4c, what `obj_search_by_part` looks for.
         sys.entry_part = self.setup.character;
         sys.spawn_serial = self.setup.spawn_serial;

@@ -6183,6 +6183,7 @@ pub fn area_transition(
         next.state.setup.missions.iter().map(|m| m.0),
     );
     outfit::enter_place(&mut game, &members);
+    enemy::world::set_place_battle(next.programs[1]);
     area.current = next;
     area.loads += 1;
     // The old area's effects end with it; the new area's start next tick.
@@ -17118,6 +17119,7 @@ fn prepare_with(
         .and_then(|(_, a)| room_ambient(&loaded.step_info, a.world, a.area));
     let area_res = loaded.area.map(|(mut source, mut current)| {
         let here = (current.world, current.area, current.state.entrance);
+        enemy::world::set_place_battle(current.programs[1]);
         if current.world_points.contains(&true) {
             source
                 .progress_mut()
