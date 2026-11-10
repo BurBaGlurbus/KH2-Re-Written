@@ -1773,7 +1773,7 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
 }
 
 /// FUN_1403a3540: missions of kinds 2, 25 and 32 and a repeat clear open
-/// choice menu 0x1a (FUN_1403ad480 / FUN_1402e4c20) [not built]; any other
+/// pause definition 0x1a (FUN_1403ad480 / FUN_1402e4c20, mission_choice.rs); any other
 /// end raises its code to the area's entries (FUN_1403aabe0).
 fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
     let Some((code, arg)) = end else {
@@ -1786,6 +1786,7 @@ fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
             serde_json::json!({"event":"mission_end_menu","tick":tick,"menu":0x1a,
             "code":code,"arg":arg}),
         );
+        game.choice_wanted = Some((mission_choice::REPEAT_CLEAR_MENU, kind == 0x1e));
         return;
     }
     if story_events::enabled() {

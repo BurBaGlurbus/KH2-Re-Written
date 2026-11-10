@@ -76,6 +76,7 @@ pub mod debug_menu;
 pub mod field_tutorial;
 pub mod light_cycle_race;
 pub mod mickey;
+pub mod mission_choice;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
@@ -1820,6 +1821,9 @@ pub struct Game {
     /// mission sets it): Sora's fall raises 0x5a instead of the game over
     /// (FUN_140403300); and whether it was raised for this fall.
     pub no_gameover: bool,
+    /// A mission's end asked for a mode-8 list (FUN_1403a3540): the
+    /// definition and whether the mission was the Coliseum's (kind 0x1e).
+    pub choice_wanted: Option<(u16, bool)>,
     pub no_gameover_raised: bool,
     /// The game speed (DAT_140717424) a running overlay set, the share of a
     /// field step it has accumulated, and whether the field steps now.
@@ -14944,6 +14948,7 @@ pub fn field_running(
     debug: Res<debug_menu::DebugMenu>,
     game_over: Option<Res<game_over::GameOverRes>>,
     tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
+    mission_choice: Option<Res<mission_choice::MissionChoice>>,
     game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
 ) -> bool {
@@ -14952,6 +14957,7 @@ pub fn field_running(
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
                 && tutorial_pause.is_none_or(|p| !p.up())
+                && mission_choice.is_none_or(|p| !p.up())
                 && game_settings.is_none_or(|g| !g.up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
@@ -18033,6 +18039,7 @@ fn prepare_with(
         struggle_prize: false,
         struggle_orbs: Vec::new(),
         no_gameover: false,
+        choice_wanted: None,
         no_gameover_raised: false,
         game_speed: 1.,
         speed_carry: 0.,
@@ -18651,6 +18658,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         world_menu_room::open,
                         camp_tick,
                         tutorial_pause::tick,
+                        mission_choice::tick,
                         shop_room::shop_points,
                     )
                         .chain()
@@ -18779,6 +18787,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             camp_present,
                             game_over::present,
                             tutorial_pause::present,
+                            mission_choice::present,
                             game_over::snap,
                             perf_overlay::sample,
                             perf_overlay::present.in_set(RoomSet::PerfPresent),
