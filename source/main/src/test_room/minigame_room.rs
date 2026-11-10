@@ -61,6 +61,17 @@ pub struct Run {
     /// The end signal went out (the escape's 0x15) and was logged.
     pub ended: bool,
     pub camera: Option<boss::OverlayView>,
+    /// The course camera's matrix (game space, camera to world).
+    pub camera_world: Option<math::Mat4>,
+}
+
+/// The running course's camera matrix (game space, camera to world), for
+/// the scripts' `camera_apply_pos` (enemy_script.rs).
+static COURSE_CAMERA: std::sync::Mutex<Option<math::Mat4>> = std::sync::Mutex::new(None);
+
+/// The course camera while a course holds the view.
+pub fn course_camera() -> Option<math::Mat4> {
+    COURSE_CAMERA.lock().ok().and_then(|c| *c)
 }
 
 /// The running ride's sections as (first, last) frames, for the scripts'
@@ -198,6 +209,7 @@ fn start(
         started: tick,
         ended: false,
         camera: None,
+        camera_world: None,
     })
 }
 
@@ -282,6 +294,9 @@ pub fn tick(
         .as_ref()
         .is_some_and(|r| !matches!(r.play, Play::BaseOnly));
     HOLDS_SORA.store(holds, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut c) = COURSE_CAMERA.lock() {
+        *c = games.run.as_ref().and_then(|r| r.camera_world);
+    }
     let Some(run) = games.run.as_mut() else {
         return;
     };
@@ -317,6 +332,7 @@ pub fn tick(
             }
             let (camera, _) = escape.task_camera();
             run.camera = Some(view(&camera, vertical(ESCAPE_FOV)));
+            run.camera_world = Some(camera);
             game.sora.player.position = from_world(sora.pos).to_array();
             if let Ok(mut c) = ESCAPE_CARPET.lock() {
                 *c = Some((carpet.pos, carpet.rot));
@@ -364,6 +380,7 @@ pub fn tick(
                     }
                     RideEvent::Camera(c) => {
                         run.camera = Some(view(&c.world, c.fov_rad));
+                        run.camera_world = Some(c.world);
                     }
                     RideEvent::SectionDone { section } => {
                         // The host ends the walker's move once it arrived.

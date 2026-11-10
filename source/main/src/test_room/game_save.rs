@@ -24,6 +24,9 @@ pub struct SaveState {
     pub base: SaveData,
     pub items: Vec<Item>,
     pub play_start: u32,
+    /// Ticks the play clock stood still (DAT_140abb854 ≠ 0: FUN_1401570f0
+    /// only counts while it is 0), e.g. while a system tutorial is up.
+    pub clock_held: u64,
     pub world_frames: [u32; 19],
     /// The world the frames since `world_tick` belong to.
     pub world: Option<u8>,
@@ -48,6 +51,7 @@ impl Default for SaveState {
             base: SaveData::blank(),
             items: Vec::new(),
             play_start: 0,
+            clock_held: 0,
             world_frames: [0; 19],
             world: None,
             world_tick: 0,
@@ -64,7 +68,7 @@ impl Default for SaveState {
 impl SaveState {
     /// The play time so far (FUN_1401574e0 caps it at 0xcdfe5c4).
     pub fn play_frames(&self, tick: u64) -> u32 {
-        (u64::from(self.play_start) + tick).min(0xcdf_e5c4) as u32
+        (u64::from(self.play_start) + tick.saturating_sub(self.clock_held)).min(0xcdf_e5c4) as u32
     }
 
     /// FUN_1401574e0's world counter, brought up to `tick`: the frames since
@@ -1101,6 +1105,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     let stock = read_stock(&game.save.items, data);
     game.save.base = data.clone();
     game.save.play_start = p.play_frames;
+    game.save.clock_held = 0;
     game.save.world_frames = p.world_frames;
     game.save.world = Some(p.world);
     game.save.world_tick = 0;
@@ -1451,6 +1456,18 @@ mod party_swap_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_ticks_do_not_count_as_play_time() {
+        let mut s = SaveState {
+            play_start: 1000,
+            ..Default::default()
+        };
+        assert_eq!(s.play_frames(60), 1060);
+        // A tutorial held the clock for 40 of those ticks (FUN_1401570f0).
+        s.clock_held = 40;
+        assert_eq!(s.play_frames(60), 1020);
+    }
 
     fn item(id: u16, kind: u8, flags: u8, slot: u16) -> Item {
         Item {

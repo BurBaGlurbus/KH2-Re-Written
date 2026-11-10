@@ -61,6 +61,9 @@ pub struct Tuning {
     pub walk: f32,
     /// +0x04: the forward speed.
     pub run: f32,
+    /// +0x28: the share of last tick's forward speed an obj+0x6c8 bit 7
+    /// object keeps (FUN_1404215d0; the enemy riders).
+    pub object_keep: f32,
 }
 
 /// Which prompt the HUD took (player obj+0xe18: 1 left, 2 right).
@@ -99,11 +102,13 @@ impl Cycle {
         }
     }
 
-    /// TRPLAYER slot 4: a taken prompt turns `yaw` by 90 degrees once.
+    /// TRPLAYER slot 4: a taken prompt turns `yaw` by 90 degrees once. The
+    /// exe turns the engine facing by -π/2 for the left prompt; `yaw` is the
+    /// room's (π minus the engine's), so left adds a quarter turn here.
     pub fn take_turn(&mut self, yaw: f32) -> f32 {
         match self.turn.take() {
-            Some(Side::Left) => yaw - SIDE_TURN,
-            Some(Side::Right) => yaw + SIDE_TURN,
+            Some(Side::Left) => yaw + SIDE_TURN,
+            Some(Side::Right) => yaw - SIDE_TURN,
             None => yaw,
         }
     }
@@ -153,6 +158,98 @@ impl Cycle {
     }
 }
 
+/// The `tr_cy.2ld` turn prompt's task (FUN_14040c4e0 makes it for the
+/// missions above; its update LAB_14040c4a0 -> FUN_14040c640). The area's
+/// type-7 zones ask for it every frame (FUN_14040c550): `request` bit 0
+/// shows the arrows, bit 1 offers the turn; the request is cleared after
+/// each update.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prompt {
+    /// [0]: 0 hidden, 1 shown, 2 offered, 3 taken.
+    pub state: u8,
+    /// [1]: the sides of the last request (bit 0 left, bit 1 right).
+    pub mask: u32,
+    /// [2]: this frame's request flags.
+    pub request: u32,
+}
+
+/// What a prompt update asks the HUD to play: `(side, n)` with side 0 left,
+/// 1 right and n 0 show, 1 hide, 2 offer, 3 chosen, 4 not chosen
+/// (FUN_1405631f0's index into DAT_140608de0).
+pub type PromptPlay = (usize, usize);
+
+/// DAT_140608de0: the animation group of `(side, n)`.
+pub const PROMPT_GROUPS: [[usize; 5]; 2] = [[4, 5, 2, 1, 3], [9, 10, 7, 6, 8]];
+
+impl Prompt {
+    /// FUN_14040c550 for a zone: the sides and either the show or the offer
+    /// flag. Several zones in one frame add their flags; the last mask wins.
+    pub fn ask(&mut self, mask: u32, show: bool) {
+        self.mask = mask;
+        self.request |= if show { 1 } else { 2 };
+    }
+
+    /// FUN_14040c640 for one frame. `left` / `right` are the frame's fresh
+    /// presses of the left (L1, L2) and right (R1, R2) turn buttons
+    /// (pad bits 0x4_0000_0000 / 0x8_0000_0000); `free` is the rider's
+    /// motion outside 10..=39 (FUN_1403d4880) or obj+0x18c bit 4. Returns
+    /// the HUD plays and the side taken (player obj+0xe18).
+    pub fn update(
+        &mut self,
+        left: bool,
+        right: bool,
+        free: bool,
+    ) -> (Vec<PromptPlay>, Option<Side>) {
+        let mut plays = Vec::new();
+        let mut taken = None;
+        let sides = |mask: u32| (0..2).filter(move |s| mask & (1 << s) != 0);
+        if self.request & 2 != 0 {
+            if self.state < 2 {
+                plays.extend(sides(self.mask).map(|s| (s, 2)));
+                self.state = 2;
+            }
+            if self.state == 2 && free {
+                if left && self.mask & 1 != 0 {
+                    plays.push((0, 3));
+                    if self.mask & 2 != 0 {
+                        plays.push((1, 4));
+                    }
+                    taken = Some(Side::Left);
+                    self.state = 3;
+                } else if right && self.mask & 2 != 0 {
+                    plays.push((1, 3));
+                    if self.mask & 1 != 0 {
+                        plays.push((0, 4));
+                    }
+                    taken = Some(Side::Right);
+                    self.state = 3;
+                }
+            }
+        } else if self.request & 1 != 0 {
+            if self.state < 1 {
+                // FUN_1405631f0 for both sides with group n 0.
+                plays.extend([(0, 0), (1, 0)]);
+                self.state = 1;
+            }
+        } else {
+            match self.state {
+                1 => plays.extend([(0, 1), (1, 1)]),
+                2 => plays.extend([(0, 4), (1, 4)]),
+                _ => {}
+            }
+            self.state = 0;
+        }
+        self.request = 0;
+        (plays, taken)
+    }
+}
+
+/// FUN_1403d4880: the rider may take a prompt when its motion is outside
+/// 10..=39.
+pub fn prompt_free(motion: u16) -> bool {
+    !(10..=39).contains(&motion)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +257,7 @@ mod tests {
     const T: Tuning = Tuning {
         walk: 12.,
         run: 50.,
+        object_keep: 0.95,
     };
 
     #[test]
@@ -182,8 +280,38 @@ mod tests {
     fn a_prompt_turns_a_quarter_once() {
         let mut c = Cycle::start(&T);
         c.turn = Some(Side::Right);
-        assert!((c.take_turn(0.) - SIDE_TURN).abs() < 1e-6);
+        assert!((c.take_turn(0.) + SIDE_TURN).abs() < 1e-6);
         assert_eq!(c.take_turn(1.), 1.);
+    }
+
+    #[test]
+    fn the_prompt_offers_takes_and_hides() {
+        let mut p = Prompt::default();
+        p.ask(3, false);
+        let (plays, taken) = p.update(false, false, true);
+        assert_eq!(plays, vec![(0, 2), (1, 2)]);
+        assert_eq!(taken, None);
+        // Not free (motion 0x1e): no turn.
+        p.ask(3, false);
+        assert_eq!(p.update(true, false, false).1, None);
+        p.ask(3, false);
+        let (plays, taken) = p.update(false, true, true);
+        assert_eq!(plays, vec![(1, 3), (0, 4)]);
+        assert_eq!(taken, Some(Side::Right));
+        assert_eq!(p.state, 3);
+        // Taken: no more turns while the zone lasts; leaving resets it.
+        p.ask(3, false);
+        assert_eq!(p.update(true, false, true), (vec![], None));
+        assert_eq!(p.update(false, false, true), (vec![], None));
+        assert_eq!(p.state, 0);
+        // A left-only zone ignores the right button.
+        p.ask(1, false);
+        assert_eq!(p.update(false, true, true).1, None);
+        assert_eq!(p.update(false, false, true).0, vec![(0, 4), (1, 4)]);
+        p.ask(2, true);
+        assert_eq!(p.update(false, false, true).0, vec![(0, 0), (1, 0)]);
+        assert_eq!(p.update(false, false, true).0, vec![(0, 1), (1, 1)]);
+        assert!(prompt_free(0x2c) && !prompt_free(0x1e));
     }
 
     #[test]

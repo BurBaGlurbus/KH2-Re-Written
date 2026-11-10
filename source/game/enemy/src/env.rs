@@ -314,6 +314,11 @@ pub trait Env {
     fn lightcycle_speed(&self) -> f32 {
         0.0
     }
+    /// PRTY record 54's +0x28: the share of last tick's forward speed an
+    /// enemy rider keeps (FUN_1404215d0, obj+0x6c8 bit 7).
+    fn lightcycle_keep(&self) -> f32 {
+        0.0
+    }
     /// The battle target table's choice for an actor (`None`: no entry).
     fn pick_target(&self, _kind: i32, _from: Vec3) -> Option<u32> {
         None

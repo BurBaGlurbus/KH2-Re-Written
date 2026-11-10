@@ -261,7 +261,10 @@ pub fn object_model(
             .trim_end_matches('\0')
             .to_string()
     };
-    skateboard_room::posed_model(source, &name(&o.model_name), &name(&o.animation_name), 0)
+    // Posed in its first motion slot that holds one (Balloon Bounce's
+    // Tigger and Roo have only slots 3..5).
+    let (model, set) = (name(&o.model_name), name(&o.animation_name));
+    (0..8).find_map(|slot| skateboard_room::posed_model(source, &model, &set, slot))
 }
 
 /// Draws the carpet: at the escape's carpet node while the Ruins escape

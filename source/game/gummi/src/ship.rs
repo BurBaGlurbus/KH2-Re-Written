@@ -1,0 +1,536 @@
+//! The Gummi Ship in flight (gb::PLAYER, `DAT_140af0540`, FUN_1401fd1e0
+//! state 2): its offset in the field plane, the stick's speed and the dodge
+//! roll (FUN_1401ffe80, FUN_1401fe860), the screen box (FUN_1401e9b00), the
+//! bank (FUN_1401fd930) and the roll (FUN_1401fda40); the basic gun's burst
+//! (gb::GUN, FUN_1401f0f00, G_BL500's SEARCH_GUN) and its shots
+//! (gb::PLAYER_SHOT, FUN_14023e060 / FUN_1402228b0).
+//!
+//! Units are the exe's: speeds per 30 Hz frame, `dt` 1.0 per 60 Hz tick.
+//! Several blends are per tick with no `dt`, as in the exe.
+use crate::rail::wrap;
+
+const DEGREE: f32 = std::f32::consts::PI / 180.;
+
+/// `gumibattle/playerparam.bin` (loader FUN_1401fbd60, "1i 22f 1i 1f 1i 3f
+/// 12c", 0x80-byte records after `{i32 version, i32 count}`). The flight uses
+/// record id 0 (FUN_1401fbd10(0)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerParam {
+    pub id: i32,
+    /// +0x04 max speed, +0x08 acceleration, +0x0c deceleration.
+    pub max_speed: f32,
+    pub accel: f32,
+    pub decel: f32,
+    /// +0x10: the slow-down each source takes off (FUN_1401ff930).
+    pub slow_step: f32,
+    /// +0x14 the bank angle (degrees), +0x18 its blend.
+    pub bank: f32,
+    pub bank_blend: f32,
+    /// +0x1c / +0x20: the knock-back's speed and ticks; +0x24 the hit tilt.
+    pub knock_speed: f32,
+    pub knock_time: f32,
+    pub hit_tilt: f32,
+    /// +0x40 the dodge's ticks, +0x44 its invincibility, +0x48 its roll
+    /// (degrees a tick).
+    pub dodge_time: f32,
+    pub dodge_invincible: f32,
+    pub dodge_roll: f32,
+    /// +0x60: the lock-on step (ticks).
+    pub lock_step: f32,
+    /// +0x6c: invincibility after a hit.
+    pub hit_invincible: f32,
+}
+
+fn f32_at(b: &[u8], o: usize) -> Option<f32> {
+    Some(f32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+
+fn i32_at(b: &[u8], o: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+
+/// The records of a `{i32 version, i32 count}` table of `size`-byte records.
+fn records(bytes: &[u8], size: usize) -> Option<impl Iterator<Item = &[u8]>> {
+    let count = usize::try_from(i32_at(bytes, 4)?).ok()?;
+    let body = bytes.get(8..8 + count.checked_mul(size)?)?;
+    Some(body.chunks_exact(size))
+}
+
+impl PlayerParam {
+    pub const SIZE: usize = 0x80;
+
+    fn from_record(r: &[u8]) -> Option<Self> {
+        let f = |o| f32_at(r, o);
+        Some(PlayerParam {
+            id: i32_at(r, 0)?,
+            max_speed: f(0x04)?,
+            accel: f(0x08)?,
+            decel: f(0x0c)?,
+            slow_step: f(0x10)?,
+            bank: f(0x14)?,
+            bank_blend: f(0x18)?,
+            knock_speed: f(0x1c)?,
+            knock_time: f(0x20)?,
+            hit_tilt: f(0x24)?,
+            dodge_time: f(0x40)?,
+            dodge_invincible: f(0x44)?,
+            dodge_roll: f(0x48)?,
+            lock_step: f(0x60)?,
+            hit_invincible: f(0x6c)?,
+        })
+    }
+
+    /// FUN_1401fbd10: the record with `id`.
+    pub fn read(bytes: &[u8], id: i32) -> Option<Self> {
+        records(bytes, Self::SIZE)?
+            .filter_map(Self::from_record)
+            .find(|p| p.id == id)
+    }
+}
+
+/// `gumibattle/missileparam.bin` (loader FUN_1401f0590, "2i 4f 1i 4c 4f",
+/// 0x30-byte records).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MissileParam {
+    pub id: i32,
+    pub kind: i32,
+    /// +0x08 speed (per tick), +0x0c acceleration, +0x10 life (ticks).
+    pub speed: f32,
+    pub accel: f32,
+    pub life: f32,
+    /// +0x14 [I] the hit size.
+    pub size: f32,
+    pub damage: i32,
+    /// +0x1c: the shot lives in the rail's space.
+    pub rail_local: bool,
+    /// +0x20: for the search gun's shots, the homing turn (degrees a tick).
+    pub p0: f32,
+}
+
+impl MissileParam {
+    pub const SIZE: usize = 0x30;
+
+    fn from_record(r: &[u8]) -> Option<Self> {
+        Some(MissileParam {
+            id: i32_at(r, 0)?,
+            kind: i32_at(r, 4)?,
+            speed: f32_at(r, 8)?,
+            accel: f32_at(r, 0xc)?,
+            life: f32_at(r, 0x10)?,
+            size: f32_at(r, 0x14)?,
+            damage: i32_at(r, 0x18)?,
+            rail_local: *r.get(0x1c)? != 0,
+            p0: f32_at(r, 0x20)?,
+        })
+    }
+
+    /// FUN_1401f0290: the record with `id`.
+    pub fn read(bytes: &[u8], id: i32) -> Option<Self> {
+        records(bytes, Self::SIZE)?
+            .filter_map(Self::from_record)
+            .find(|p| p.id == id)
+    }
+}
+
+/// The flight pad (mode 2, table 0x1405c3710) as the ship reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pad {
+    /// +0x30: the left stick (x right, y down, each in -1..1) and its
+    /// length, at most 1.
+    pub stick: [f32; 3],
+    /// Logical bits held and newly pressed (+0x00 / +0x08).
+    pub held: u64,
+    pub pressed: u64,
+}
+
+pub mod button {
+    /// Logical 0x100: the decide button, fire (press) and lock-on (hold).
+    pub const FIRE: u64 = 0x100;
+    /// Logical 0x400: the back button, the dodge roll.
+    pub const DODGE: u64 = 0x400;
+}
+
+/// The ship's state (+0x5d8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    Init,
+    Idle,
+    Playing,
+    Goal,
+    Dead,
+}
+
+/// gb::PLAYER's flight fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ship {
+    pub state: State,
+    /// Field +0x80: the ship's offset in the field plane (x right, y down,
+    /// z out of the plane), reset to 0.
+    pub offset: [f32; 3],
+    /// +0x448 / +0x454: the move direction (the last stick) and speed.
+    pub move_dir: [f32; 2],
+    pub speed: f32,
+    /// +0x458 / +0x464: the dodge's (or knock-back's) direction and speed;
+    /// +0x5e0 / +0x5e4 / +0x5e8 its start speed, length and ticks left.
+    pub dodge_dir: [f32; 2],
+    pub dodge_speed: f32,
+    pub dodge_v0: f32,
+    pub dodge_total: f32,
+    pub dodge_left: f32,
+    /// +0x5c8 barrel roll, +0x5cc bank, +0x5d0 roll speed (radians).
+    pub roll: f32,
+    pub bank: f32,
+    pub roll_speed: f32,
+    /// +0x5dc: invincibility ticks left (flag 0x20 while it runs).
+    pub invincible: f32,
+    /// Flag 0x4000: rolling; 0x80: a dodge runs.
+    pub rolling: bool,
+    pub dodging: bool,
+}
+
+/// FUN_140225f10 / FUN_140226120: a stat's factor, `stat / 100 + 1`
+/// clamped.
+pub fn stat_factor(stat: f32, lo: f32, hi: f32) -> f32 {
+    (stat / 100. + 1.).clamp(lo, hi)
+}
+
+/// FUN_1403b4d30: the 30 Hz decay `x` spread over one 60 Hz tick.
+pub fn half_step_decay(x: f32) -> f32 {
+    ((8. * x + 1.).sqrt() - 1.) * 0.5 * 0.35 + (2. * x / (x + 1.)) * 0.65
+}
+
+/// FUN_1401e9b00's screen box (DAT_1405b4e6c/140623bec,
+/// DAT_1405b4e68/140623be8).
+pub const BOX_X: f32 = 180.;
+pub const BOX_Y: f32 = 140.;
+
+impl Ship {
+    /// FUN_140200b50: the flight starts.
+    pub fn start(&mut self) {
+        self.state = State::Playing;
+    }
+
+    /// FUN_1401fd1e0 case 2 for one tick with default stats (speed and
+    /// dodge stat 0, no slow-down source) in field mode 0: the dodge
+    /// (FUN_1401fe860), the move (FUN_1401ffe80) into the box
+    /// (FUN_1401e9b00), the bank (FUN_1401fd930), the roll (FUN_1401fda40)
+    /// and the invincibility clock; then the field's z decay (FUN_1401e94a0).
+    pub fn tick(&mut self, p: &PlayerParam, pad: &Pad, dt: f32) {
+        if self.state != State::Playing {
+            return;
+        }
+        // FUN_1401fe860: a dodge starts on the back button.
+        if pad.pressed & button::DODGE != 0 && !self.dodging {
+            let k = stat_factor(0., 0., 3.);
+            self.dodge_dir = self.move_dir;
+            self.dodge_speed = k * self.speed;
+            self.dodge_v0 = k * self.speed;
+            self.dodge_total = p.dodge_time;
+            self.dodge_left = p.dodge_time;
+            self.dodging = true;
+            let w = if self.dodge_dir[0] >= 0. {
+                -p.dodge_roll
+            } else {
+                p.dodge_roll
+            };
+            self.roll_speed = w * DEGREE;
+            self.rolling = true;
+            if self.invincible <= 0. {
+                self.invincible = p.dodge_invincible;
+            }
+        }
+        // FUN_1401ffe80.
+        if self.dodge_left > 0. {
+            self.dodge_speed = self.dodge_left / self.dodge_total * self.dodge_v0;
+            self.dodge_left -= dt;
+            if self.dodge_left <= 0. {
+                self.dodge_speed = 0.;
+                self.dodging = false;
+                self.rolling = false;
+            }
+        }
+        let ks = stat_factor(0., 0.1, 3.);
+        let (vmax, acc) = (ks * p.max_speed, ks * p.accel);
+        // FUN_1401ff930 with no source: 1.
+        let slow = 1.;
+        let [sx, sy, mag] = pad.stick;
+        if mag > 0. {
+            self.move_dir = [sx, sy];
+            self.speed = (self.speed + 2. * acc).min(mag * vmax);
+        } else {
+            self.speed -= 2. * ks * p.decel;
+            if self.speed < 0. {
+                self.speed = 0.;
+                self.move_dir = [0.; 2];
+            }
+        }
+        self.speed *= slow;
+        let h = dt * 0.5;
+        let delta = [0, 1]
+            .map(|k| self.speed * self.move_dir[k] * h + self.dodge_speed * self.dodge_dir[k] * h);
+        // FUN_1401e9b00.
+        self.offset[0] = (self.offset[0] + delta[0]).clamp(-BOX_X, BOX_X);
+        self.offset[1] = (self.offset[1] + delta[1]).clamp(-BOX_Y, BOX_Y);
+        // FUN_1401fd930: field modes 0 and 2 bank against the stick.
+        let mut target = 0.;
+        if !self.rolling {
+            if sx > 0. {
+                target = -p.bank * DEGREE * mag * slow;
+            } else if sx < 0. {
+                target = p.bank * DEGREE * mag * slow;
+            }
+        }
+        self.bank = wrap(self.bank + ks * (target - self.bank) * p.bank_blend);
+        // FUN_1401fda40's roll.
+        if !self.rolling {
+            self.roll_speed = 0.;
+            self.roll *= if dt <= 2. {
+                half_step_decay(0.85)
+            } else {
+                0.85
+            };
+        } else {
+            self.roll += dt * self.roll_speed;
+            self.roll_speed *= if dt < 2. { half_step_decay(0.95) } else { 0.95 };
+        }
+        self.roll = wrap(self.roll);
+        if self.invincible > 0. {
+            self.invincible -= dt;
+        }
+        // FUN_1401e94a0: the offset's z falls back into the plane.
+        self.offset[2] += (0. - self.offset[2]) * 0.2;
+    }
+
+    /// The ship's roll about its forward axis: bank plus barrel roll
+    /// (FUN_140200650's FUN_1403b6fb0 angle).
+    pub fn roll_angle(&self) -> f32 {
+        wrap(self.bank + self.roll)
+    }
+}
+
+/// gb::GUN in its burst mode, as G_BL500's SEARCH_GUN sets it
+/// (FUN_1401f2620(gun, 6.0, 2); no reload: FUN_1401f2380 zeroes it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gun {
+    /// +0x80 / +0x84: the burst delay and its timer; +0x93 / +0x94 the burst
+    /// count and counter; +0x88 / +0x8c the reload and its timer.
+    pub delay: f32,
+    pub timer: f32,
+    pub count: u8,
+    pub counter: u8,
+    pub reload: f32,
+    pub reload_left: f32,
+    /// +0x9c bit 0: a fire request.
+    pub request: bool,
+}
+
+/// G_BL500's burst: 2 shots 6 ticks apart (DAT_140623b9c).
+pub const BASIC_BURST: (f32, u8) = (6., 2);
+
+impl Gun {
+    pub fn burst(delay: f32, count: u8) -> Self {
+        Gun {
+            delay,
+            timer: 0.,
+            count,
+            counter: 0,
+            reload: 0.,
+            reload_left: 0.,
+            request: false,
+        }
+    }
+
+    /// FUN_1401f26a0(gun, 0): the button's request; a burst gun starts its
+    /// burst again.
+    pub fn trigger(&mut self) {
+        self.request = true;
+        self.counter = 0;
+    }
+
+    /// FUN_1401f0f00 for a burst gun: the shots fired this tick.
+    pub fn tick(&mut self, dt: f32) -> u32 {
+        let mut shots = 0;
+        if self.request && self.reload_left <= 0. {
+            self.timer -= dt;
+            if self.timer <= 0. {
+                loop {
+                    if self.counter >= self.count {
+                        self.counter = 0;
+                        self.timer = 0.;
+                        self.request = false;
+                        break;
+                    }
+                    shots += 1;
+                    self.counter += 1;
+                    self.timer = self.delay;
+                    if self.delay > 0. {
+                        break;
+                    }
+                }
+            }
+        }
+        self.reload_left = if self.request {
+            (self.reload_left - dt).max(0.)
+        } else {
+            self.reload
+        };
+        shots
+    }
+}
+
+/// gb::PLAYER_SHOT in the rail's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+    pub speed: f32,
+    pub accel: f32,
+    pub life: f32,
+    pub damage: i32,
+}
+
+/// FUN_14023e060: a shot starts this far along its direction from the
+/// muzzle (DAT_140623be4).
+pub const SHOT_LEAD: f32 = 100.;
+
+impl Shot {
+    /// FUN_14023e060 from a muzzle and a unit direction.
+    pub fn new(muzzle: [f32; 3], direction: [f32; 3], m: &MissileParam, damage: i32) -> Self {
+        Shot {
+            position: std::array::from_fn(|k| muzzle[k] + direction[k] * SHOT_LEAD),
+            direction,
+            speed: m.speed,
+            accel: m.accel,
+            life: m.life,
+            damage,
+        }
+    }
+
+    /// FUN_1402228b0 with no target: false once its life is out.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        for k in 0..3 {
+            self.position[k] += self.direction[k] * dt * self.speed;
+        }
+        self.speed += dt * self.accel;
+        self.life -= dt;
+        self.life >= 0.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn param() -> PlayerParam {
+        let mut r = vec![0u8; PlayerParam::SIZE];
+        let mut put = |o: usize, v: f32| r[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        for (o, v) in [
+            (0x04, 10.),
+            (0x08, 2.),
+            (0x0c, 2.),
+            (0x10, 0.4),
+            (0x14, 60.),
+            (0x18, 0.3),
+            (0x40, 30.),
+            (0x44, 20.),
+            (0x48, 30.),
+        ] {
+            put(o, v);
+        }
+        let mut file = Vec::new();
+        file.extend(1i32.to_le_bytes());
+        file.extend(1i32.to_le_bytes());
+        file.extend(r);
+        PlayerParam::read(&file, 0).expect("record 0")
+    }
+
+    #[test]
+    fn the_stick_accelerates_to_five_a_tick_and_the_box_holds() {
+        let p = param();
+        let mut s = Ship::default();
+        s.start();
+        let pad = Pad {
+            stick: [1., 0., 1.],
+            ..Pad::default()
+        };
+        let mut xs = Vec::new();
+        for _ in 0..4 {
+            s.tick(&p, &pad, 1.);
+            xs.push(s.speed);
+        }
+        assert_eq!(xs, vec![4., 8., 10., 10.]);
+        assert!((s.offset[0] - (2. + 4. + 5. + 5.)).abs() < 1e-4);
+        // It banks against the stick, toward -60 degrees.
+        assert!(s.bank < 0.);
+        for _ in 0..100 {
+            s.tick(&p, &pad, 1.);
+        }
+        assert_eq!(s.offset[0], BOX_X);
+        // Released: it stops in three ticks.
+        let idle = Pad::default();
+        for _ in 0..3 {
+            s.tick(&p, &idle, 1.);
+        }
+        assert_eq!(s.speed, 0.);
+        assert_eq!(s.move_dir, [0.; 2]);
+    }
+
+    #[test]
+    fn a_dodge_rolls_and_fades() {
+        let p = param();
+        let mut s = Ship::default();
+        s.start();
+        let right = Pad {
+            stick: [1., 0., 1.],
+            ..Pad::default()
+        };
+        for _ in 0..3 {
+            s.tick(&p, &right, 1.);
+        }
+        let dodge = Pad {
+            pressed: button::DODGE,
+            ..right
+        };
+        s.tick(&p, &dodge, 1.);
+        assert!(s.rolling && s.dodging);
+        assert!(s.roll < 0., "a dodge to the right rolls negative");
+        assert_eq!(s.invincible, 19.);
+        for _ in 0..30 {
+            s.tick(&p, &right, 1.);
+        }
+        assert!(!s.dodging && !s.rolling);
+        assert!((half_step_decay(0.85) - 0.911_046).abs() < 1e-5);
+        assert!((half_step_decay(0.95) - 0.971_534).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_basic_gun_fires_two_shots_six_ticks_apart() {
+        let mut g = Gun::burst(BASIC_BURST.0, BASIC_BURST.1);
+        g.trigger();
+        let fired: Vec<u32> = (0..14).map(|_| g.tick(1.)).collect();
+        assert_eq!(fired.iter().sum::<u32>(), 2);
+        assert_eq!(fired[0], 1);
+        assert_eq!(fired[6], 1);
+        assert!(!g.request);
+        let m = MissileParam {
+            id: 5,
+            kind: 1,
+            speed: 120.,
+            accel: 0.,
+            life: 30.,
+            size: 100.,
+            damage: 0,
+            rail_local: true,
+            p0: 0.,
+        };
+        let mut s = Shot::new([0.; 3], [0., 0., -1.], &m, 35);
+        assert_eq!(s.position, [0., 0., -100.]);
+        let mut ticks = 0;
+        while s.tick(1.) {
+            ticks += 1;
+        }
+        assert_eq!(ticks, 30);
+        assert!((s.position[2] + 100. + 120. * 31.).abs() < 1e-2);
+    }
+}

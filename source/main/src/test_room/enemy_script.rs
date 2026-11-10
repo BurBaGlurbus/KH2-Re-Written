@@ -194,6 +194,14 @@ pub const LASER_PARTNER: u32 = 0xffff_fff0;
 pub const ENEMY: u32 = 1;
 
 impl Env for BrainEnv<'_> {
+    /// PRTY 54's run speed (DAT_142af7bc8 + 4) and kept share, read with the
+    /// rider's record (light_cycle_race.rs).
+    fn lightcycle_speed(&self) -> f32 {
+        super::light_cycle_race::tuning().0
+    }
+    fn lightcycle_keep(&self) -> f32 {
+        super::light_cycle_race::tuning().1
+    }
     /// The final ride's sections (minigame_room.rs): the points the
     /// `eh22_path_*` traps move between.
     fn event_path(&self) -> Vec<(i32, i32)> {
@@ -241,6 +249,25 @@ impl Env for BrainEnv<'_> {
             .looking_at(look.into(), bevy::prelude::Vec3::Y);
         let v = cam.compute_affine().inverse().transform_point3(p.into());
         (v.z < 0.).then_some([v.x, -v.y, -v.z, scale])
+    }
+    /// 1:252 FUN_140430bf0: a point in the camera's frame (x right, y
+    /// down, z ahead) through the camera's inverse view, into the scripts'
+    /// frame. While a course holds the view (the final ride, the escape)
+    /// its camera is the one the exe has; otherwise the room's camera fact
+    /// (the inverse of `camera_view`).
+    fn camera_apply_pos(&self, v: [f32; 4]) -> Option<[f32; 4]> {
+        if let Some(m) = super::minigame_room::course_camera() {
+            let g = minigame::course::math::transform_point(&m, [v[0], v[1], v[2]]);
+            let p = super::from_world(g);
+            return Some([p.x, p.y, p.z, 1.]);
+        }
+        let (eye, look, _) = self.facts.camera?;
+        let cam = bevy::prelude::Transform::from_translation(eye.into())
+            .looking_at(look.into(), bevy::prelude::Vec3::Y);
+        let p = cam
+            .compute_affine()
+            .transform_point3(bevy::prelude::Vec3::new(v[0], -v[1], -v[2]));
+        Some([p.x, p.y, p.z, 1.])
     }
     fn movement_spec(&self, index: i32) -> Option<player::actor_physics::ObjParams> {
         (index == 0x3e).then_some(self.facts.flight_spec).flatten()

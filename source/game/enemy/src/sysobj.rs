@@ -377,6 +377,9 @@ pub struct Sysobj {
     /// +0x10/+0x1c: the movement the script requested (direction, speed).
     pub move_direction: Vec3,
     pub move_speed: f32,
+    /// In `YS::ACTION_LIGHTCYCLE` (`obj_action_lightcycle`): the forward
+    /// speed (obj+0x28).
+    pub cycle: Option<f32>,
     /// The weapon objects of this object (`obj+0xd60 + 8 * slot`) and whether
     /// a weapon's motion follows its owner's (`trap_obj_motion_sync`). The
     /// object a weapon is attached to is [`Sysobj::attached`].
@@ -885,6 +888,7 @@ impl Sysobj {
             fly: None,
             steer: None,
             steer_moving: false,
+            cycle: None,
             jump: None,
             jump_float: (false, 0.),
             head_bump: false,
@@ -1492,6 +1496,8 @@ impl Sysobj {
         }
         if self.fly.is_some() {
             self.update_fly(clips, env);
+        } else if let Some(speed) = self.cycle {
+            self.update_cycle(speed, env);
         } else if let Some(steer) = self.steer {
             self.update_steer(steer, env);
         } else if let Some(hop) = self.hop {
@@ -1543,6 +1549,38 @@ impl Sysobj {
         }
         self.request_direction = [0.; 3];
         self.request_speed = 0.;
+    }
+
+    /// One step of `YS::ACTION_LIGHTCYCLE` for a battle object (obj+0x6c8
+    /// bit 7). FUN_1404216e0: the script's move (`obj_set_movement`, local:
+    /// x sideways, z forward) gets the run speed added forward; FUN_1404215d0:
+    /// the forward speed keeps PRTY 54's +0x28 of last tick's, and the
+    /// vector turns by the facing. On the two-frame step, as the player's.
+    /// [U] The lean motions (0x97/0x98) and the bit-7 wall hits (attacks
+    /// 0x3e0/0x3e1) are not carried out.
+    fn update_cycle(&mut self, speed: f32, env: &dyn Env) {
+        let run = env.lightcycle_speed();
+        if self.sampler.due(run) {
+            let keep = env.lightcycle_keep();
+            let (x, z) = if self.move_speed > 0. {
+                (
+                    self.move_direction[0] * self.move_speed,
+                    self.move_direction[2] * self.move_speed,
+                )
+            } else {
+                (0., 0.)
+            };
+            let z = z + run;
+            let z = z + (speed - z) * keep;
+            self.cycle = Some(z);
+            let (s, c) = self.yaw.sin_cos();
+            let world = [x * c + z * s, 0., -x * s + z * c];
+            self.velocity = [world[0], 0., world[2], self.velocity[3]];
+            self.sampler
+                .store(world.map(|v| v * actor_physics::PHYSICS_STEP));
+        }
+        let d = self.sampler.displacement();
+        self.apply_movement(d, env);
     }
 
     /// FUN_140421c80: one step of physics mode 5. Like every mode routine it

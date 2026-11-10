@@ -5,6 +5,7 @@ pub mod menu;
 pub mod rail;
 pub mod record;
 pub mod rules;
+pub mod ship;
 
 pub use record::{
     Mission, RECORD_BYTES, RECORD_COUNT, RECORDS, obtained, read_records, record_index,

@@ -1690,6 +1690,11 @@ pub struct ObjectMesh {
 static NEXT_COLLIDER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 impl MapWorld {
+    /// The map's collision (engine coordinates).
+    pub fn collision(&self) -> &collision::World {
+        &self.world
+    }
+
     /// The visible collision polygons as scene-coordinate triangles.
     pub fn triangles(&self) -> Vec<[Vec3; 3]> {
         let scene = |v: [f32; 3]| Vec3::from_array(engine(v));

@@ -5458,10 +5458,12 @@ mod tests {
         rider.cycle_tuning = Some(light_cycle::Tuning {
             walk: 12.,
             run: 50.,
+            object_keep: 0.95,
         });
         rider.cycle = light_cycle::Cycle::start(&light_cycle::Tuning {
             walk: 12.,
             run: 50.,
+            object_keep: 0.95,
         });
         for _ in 0..10 {
             rider.tick(&Input::default(), &p, &c, &flat);
@@ -5479,7 +5481,7 @@ mod tests {
         );
         rider.tick(&Input::default(), &p, &c, &flat);
         assert!(rider.position[0] > x, "{:?}", rider.position);
-        rider.cycle.turn = Some(light_cycle::Side::Right);
+        rider.cycle.turn = Some(light_cycle::Side::Left);
         rider.tick(&Input::default(), &p, &c, &flat);
         assert!((rider.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         assert!(!rider.dead());

@@ -252,7 +252,11 @@ impl FormSources {
             .map(|(w, _)| player::light_cycle::Tuning {
                 walk: f32::from_bits(w[0]),
                 run: f32::from_bits(w[1]),
+                object_keep: f32::from_bits(w[10]),
             });
+        if let Some(t) = cycle {
+            super::light_cycle_race::set_tuning(t);
+        }
         Ok(FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),
@@ -715,6 +719,11 @@ impl FormSources {
                         motion::SINK,
                         motion::RISE,
                     ]
+                } else if matches!(object.object_id, 0x35b..=0x35d) {
+                    // The 100 Acre Wood games' player objects (PO06/07/08_PLAYER):
+                    // their sets hold only the games' own motions (the bounce,
+                    // the slide's leans and hit), all taken.
+                    (0..=255).collect()
                 } else if object.character == super::mickey::CHARACTER {
                     // Mickey's own commands' motions (FUN_140415500).
                     super::mickey::scripted()

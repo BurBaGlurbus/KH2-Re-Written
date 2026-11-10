@@ -723,3 +723,53 @@ fn a_carried_object_does_not_push_its_holder() {
     s.flags |= 2;
     assert!(!s.pushes_against(holder));
 }
+
+/// PRTY 54 for the enemy riders: run 50, keep 0.95.
+struct Track;
+
+impl Env for Track {
+    fn floor(&self, _: f32, _: f32, _: f32) -> Option<f32> {
+        Some(0.)
+    }
+    fn clips(&self, _: u32) -> &dyn Clips {
+        &Thirty
+    }
+    fn player_position(&self) -> Vec3 {
+        [0.; 3]
+    }
+    fn target_position(&self, _: u32) -> Option<Vec3> {
+        None
+    }
+    fn lightcycle_speed(&self) -> f32 {
+        50.
+    }
+    fn lightcycle_keep(&self) -> f32 {
+        0.95
+    }
+}
+
+#[test]
+fn an_enemy_rider_rides_forward_at_the_run_speed_and_strafes_on_its_move() {
+    let mut s = Sysobj::bare();
+    s.cycle = Some(50.);
+    for _ in 0..20 {
+        s.end_tick(&Track);
+    }
+    // Facing +z at yaw 0: forward along z at 50 a tick, no sideways drift.
+    assert!(close(s.cycle.unwrap(), 50.));
+    assert!(
+        s.position[2] > 900. && s.position[0].abs() < 1e-3,
+        "{:?}",
+        s.position
+    );
+    // A sideways move (local x) shifts it; from standing it eases back up.
+    let x0 = s.position[0];
+    s.move_direction = [1., 0., 0.];
+    s.move_speed = 12.;
+    s.cycle = Some(0.);
+    for _ in 0..2 {
+        s.end_tick(&Track);
+    }
+    assert!(s.position[0] > x0 + 20.);
+    assert!(close(s.cycle.unwrap(), 2.5), "{:?}", s.cycle);
+}
