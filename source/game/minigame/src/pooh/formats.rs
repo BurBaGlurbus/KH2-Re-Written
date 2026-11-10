@@ -100,6 +100,12 @@ impl Mcf2 {
 pub struct SliderTuning {
     /// +0x00: path frames per frame before the 0.5 step (FUN_140545f20).
     pub speed: f32,
+    /// +0x0c / +0x10: how near Sora takes a prize, with Pooh off the sled
+    /// and with Pooh on it (MGHachimitsuPlayer's vt+0x198, FUN_14054bd00:
+    /// player +0xe88 is Pooh, object 0x65e, and his +0x6a0 holder is set
+    /// while he rides).
+    pub take_reach: f32,
+    pub take_reach_with_pooh: f32,
     /// +0x14 / +0x18: distances past which an object is out of range
     /// (FUN_1405459a0 / FUN_1405445d0).
     pub range_near: f32,
@@ -108,16 +114,33 @@ pub struct SliderTuning {
     pub hit_stun: f32,
     /// +0x34: Pooh's hit cooldown (+0xe64, FUN_14055c5e0).
     pub pooh_hit_cooldown: f32,
+    /// +0x28 / +0x2c: Pooh's knock-off speed and angle (radians), +0x40 the
+    /// height its arc peaks at (FUN_14055d090); +0x30 his sideways push per
+    /// frame while the hit cooldown runs (FUN_14055cdc0).
+    pub knock_speed: f32,
+    pub knock_angle: f32,
+    pub knock_height: f32,
+    pub pooh_push: f32,
+    /// +0x24: a taken prize's fly-in frames (FUN_14042a6c0 at the course's
+    /// start, FUN_1405460d0 / FUN_1405462b0).
+    pub prize_flight: f32,
 }
 
 impl SliderTuning {
     pub fn from_mcf2(m: &Mcf2, record: usize) -> Option<Self> {
         Some(SliderTuning {
             speed: m.f32(record, 0)?,
+            take_reach: m.f32(record, 0xc)?,
+            take_reach_with_pooh: m.f32(record, 0x10)?,
             range_near: m.f32(record, 0x14)?,
             range_far: m.f32(record, 0x18)?,
             hit_stun: m.f32(record, 0x1c)?,
             pooh_hit_cooldown: m.f32(record, 0x34)?,
+            knock_speed: m.f32(record, 0x28)?,
+            knock_angle: m.f32(record, 0x2c)?,
+            knock_height: m.f32(record, 0x40)?,
+            pooh_push: m.f32(record, 0x30)?,
+            prize_flight: m.f32(record, 0x24)?,
         })
     }
 }

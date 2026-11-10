@@ -6,7 +6,147 @@
 //!
 //! Lateral positions are in centimetres across the course frame (MGHachimitsu +0x170).
 
+use crate::pooh::formats::SliderTuning;
 use crate::pooh::objects::common::*;
+
+/// FUN_14055d090: Pooh's motion as he is knocked off the sled.
+pub const POOH_KNOCKED: u16 = 0x99;
+/// FUN_14055c510: the arc ends when falling below this height (DAT_1406239f8).
+const LANDED: f32 = 0.1;
+
+/// MGHachimitsuPo off the sled, from the knock (FUN_14055d090) until he is
+/// saved: his arc (slot 2, FUN_14055c510), his sideways place in the course
+/// frame (FUN_14055cdc0) and the hazards' push (slot 5, FUN_14055c5e0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoohOff {
+    /// +0xd84: his place across the course frame.
+    pub lateral: f32,
+    /// +0xe58: his height above the floor (drawn at -height in game y,
+    /// FUN_14055cfa0).
+    pub height: f32,
+    /// +0xe44 / +0xe48: the knock's sideways and upward speed.
+    vx: f32,
+    vy: f32,
+    /// +0xe68: the upward speed lost per frame, so the arc peaks at +0x40.
+    fall: f32,
+    /// +0xe40: still in the air.
+    pub airborne: bool,
+    /// +0xd88: pushed toward +x (he was on the -x side).
+    toward_plus: bool,
+    /// +0xe64: the hazards' push frames left.
+    push: f32,
+}
+
+impl PoohOff {
+    /// FUN_14055d090(pooh, side) with `side` Sora's place across the frame
+    /// (player +0xe98): the angle is +0x2c from the -x side and pi less it
+    /// from the other, the speed +0x28, so Pooh flies toward the middle.
+    pub fn knock(lateral: f32, side: f32, t: &SliderTuning) -> Self {
+        let toward_plus = side < 0.0;
+        let a = if toward_plus {
+            t.knock_angle
+        } else {
+            std::f32::consts::PI - t.knock_angle
+        };
+        let (vx, vy) = (a.cos() * t.knock_speed, a.sin() * t.knock_speed);
+        PoohOff {
+            lateral,
+            height: 0.0,
+            vx,
+            vy,
+            fall: vy * vy / (t.knock_height + t.knock_height),
+            airborne: true,
+            toward_plus,
+            push: 0.0,
+        }
+    }
+
+    /// One frame: the arc rises by its speed and slows by `fall`; it lands
+    /// once falling below 0.1. In the air he moves sideways by the knock's
+    /// speed; on the ground the push moves him +0x30 a frame away from his
+    /// side while it lasts.
+    pub fn step(&mut self, t: &SliderTuning) {
+        if self.airborne {
+            self.height += self.vy * FRAME;
+            self.vy -= FRAME * self.fall;
+            if self.vy < 0.0 && self.height < LANDED {
+                self.airborne = false;
+                self.height = 0.0;
+            }
+        }
+        if self.airborne {
+            self.lateral += FRAME * self.vx;
+        } else if 0.0 < self.push {
+            let d = if self.toward_plus {
+                t.pooh_push
+            } else {
+                -t.pooh_push
+            };
+            self.lateral += d * FRAME;
+            self.push -= FRAME;
+        }
+    }
+
+    /// FUN_14055c5e0: a hazard reaches him on the ground with no push
+    /// running: he is pushed away from the side he is on for +0x34 frames.
+    /// Returns whether it took.
+    pub fn hit(&mut self, t: &SliderTuning) -> bool {
+        if self.airborne || 0.0 < self.push {
+            return false;
+        }
+        self.toward_plus = self.lateral < 0.0;
+        self.push = t.pooh_hit_cooldown;
+        true
+    }
+
+    /// FUN_14054ca90 offers Save only once he has landed (FUN_14055cfe0).
+    pub fn can_save(&self) -> bool {
+        !self.airborne
+    }
+
+    /// FUN_14054cf60 while he is off the sled: Sora's place across (`sora`,
+    /// player +0xe98) and his are kept within `lo..hi` (the walls, 30 in,
+    /// FUN_1405457f0); once he has landed neither may come within
+    /// `POOH_GAP` of the other (Pooh moves first, then Sora). Returns
+    /// Sora's place.
+    pub fn place(&mut self, mut sora: f32, lo: f32, hi: f32) -> f32 {
+        let clamp = |mut v: f32| {
+            if v < lo {
+                v = lo;
+            }
+            if hi < v {
+                v = hi;
+            }
+            v
+        };
+        let mut p = self.lateral;
+        sora = clamp(sora);
+        if !self.airborne {
+            let g = POOH_GAP;
+            if sora < p && p < sora + g {
+                p = sora + g;
+            }
+            if p < sora && sora < p + g {
+                p = sora - g;
+            }
+            p = clamp(p);
+            if p < sora && sora < p + g {
+                sora = p + g;
+            }
+            if sora < p && p < sora + g {
+                sora = p - g;
+            }
+        } else {
+            p = clamp(p);
+        }
+        self.lateral = p;
+        sora
+    }
+}
+
+/// FUN_14054cf60: Sora and Pooh are kept this far apart (DAT_1405b53a4 40
+/// plus DAT_140623bcc 30).
+pub const POOH_GAP: f32 = 70.0;
 
 /// The po_07 MCF2 fields the objects read (record = MPOP course byte - 1, 0x80 bytes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,6 +465,59 @@ impl Gopher {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn knocked_pooh_arcs_to_the_middle_lands_and_is_pushed() {
+        use super::*;
+        let t = SliderTuning {
+            speed: 1.0,
+            take_reach: 100.0,
+            take_reach_with_pooh: 150.0,
+            range_near: 0.0,
+            range_far: 0.0,
+            hit_stun: 90.0,
+            pooh_hit_cooldown: 3.0,
+            knock_speed: 10.0,
+            knock_angle: std::f32::consts::FRAC_PI_4,
+            knock_height: 50.0,
+            pooh_push: 5.0,
+            prize_flight: 30.0,
+        };
+        // Sora on the +x side: Pooh flies toward -x.
+        let mut p = PoohOff::knock(100.0, 30.0, &t);
+        let mut peak = 0.0f32;
+        let mut frames = 0;
+        while p.airborne {
+            p.step(&t);
+            peak = peak.max(p.height);
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert!((peak - 50.0).abs() < 4.0, "peak {peak}");
+        assert!(p.lateral < 100.0);
+        assert!(p.can_save());
+        let landed = p.lateral;
+        // He flew past the middle; a hazard on the ground pushes him away
+        // from the side he is on, for 3 frames only.
+        assert!(landed < 0.0);
+        assert!(p.hit(&t));
+        assert!(!p.hit(&t));
+        for _ in 0..5 {
+            p.step(&t);
+        }
+        assert_eq!(p.lateral, landed + 15.0);
+        // Placed: inside the walls and 70 from Sora.
+        let mut q = PoohOff::knock(100.0, 30.0, &t);
+        q.lateral = 400.0;
+        assert_eq!(q.place(0.0, -270.0, 270.0), 0.0);
+        assert_eq!(q.lateral, 400.0f32.min(270.0));
+        while q.airborne {
+            q.step(&t);
+        }
+        q.lateral = 20.0;
+        assert_eq!(q.place(0.0, -270.0, 270.0), 0.0);
+        assert_eq!(q.lateral, 70.0);
+    }
+
     use super::*;
 
     fn t() -> SlideObjTuning {

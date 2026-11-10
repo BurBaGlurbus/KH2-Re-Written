@@ -153,14 +153,44 @@ pub struct Prize {
     pub up: f32,
 }
 
+/// What a thrown prize did this frame (FUN_1404290d0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PrizeStep {
+    /// Still flying out.
+    Flying,
+    /// The player took it: it flies in (`PrizeFlight`) and scores now.
+    Taken,
+    /// Its life (+0xfc) is over; the game's slot 7 (vt+0x38) decides
+    /// whether it goes (FUN_140549a10).
+    Expired,
+}
+
+/// The pickup sound (descriptor DAT_1405d5780 +0xc, FUN_1401de150).
+pub const PRIZE_SOUND: u32 = 10007;
+/// DAT_140755070: the frames a taken prize flies in. MGOarashi's ctor sets
+/// it to MCF2 +0x24 and MGHachimitsu to the course's +0x24
+/// (FUN_14042a6c0); MGJump leaves it, so 80 until another game sets it.
+pub const PRIZE_FLIGHT: f32 = 80.0;
+/// FUN_1402e2e10: the place prizes fly to is the player's position plus
+/// his rotation of (0, -80, 0) (player +0xe38, reached through his
+/// vt+0x188 +0x30), 80 above his feet.
+pub const PRIZE_TARGET_LIFT: f32 = 80.0;
+
 impl Prize {
     /// FUN_1404290d0, one frame of a thrown prize: after its start delay
     /// (+0xf8, here `ring_speed`) the angle (+0x138) turns by +0x140 (`tilt`)
     /// and the radius (+0x144, `radius`) grows by +0x14c (`lift`); the prize
     /// sits on the circle (cos, sin, 0) * radius about the balloon (+0x108,
-    /// `centre`). It may be taken once its age passes +0x100 (`spread`) and
-    /// is gone at +0xfc (`up`, 120). Returns false when it is gone.
-    pub fn step(&mut self, centre: V3, age: &mut f32, radius: &mut f32) -> bool {
+    /// `centre`). Once its age is past +0x100 (`spread`) the player's test
+    /// (FUN_140429610 -> his vt+0x198) is asked; then the age counts on to
+    /// +0xfc (`up`, 120).
+    pub fn step(
+        &mut self,
+        centre: V3,
+        age: &mut f32,
+        radius: &mut f32,
+        touch: impl FnOnce(V3) -> bool,
+    ) -> PrizeStep {
         if self.ring_speed <= *age {
             self.angle += FRAME * self.tilt;
             *radius += FRAME * self.lift;
@@ -168,13 +198,73 @@ impl Prize {
         let a = wrap_angle(self.angle);
         self.angle = a;
         self.pos = add(centre, scale([a.cos(), a.sin(), 0.0], *radius));
+        if self.spread <= *age && *age != self.spread && touch(self.pos) {
+            return PrizeStep::Taken;
+        }
         *age += FRAME;
-        *age < self.up
+        if self.up <= *age {
+            PrizeStep::Expired
+        } else {
+            PrizeStep::Flying
+        }
+    }
+}
+
+/// A taken prize flying in to the player (FUN_140428af0, swapped in by
+/// FUN_1404290d0 when the player takes it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrizeFlight {
+    pub kind: u8,
+    pub pos: V3,
+    angle: f32,
+    tilt: f32,
+    radius: f32,
+    /// +0x108..: the balloon's offset from the player at the take,
+    /// normalised, and its length (+0x114).
+    dir: V3,
+    dist: f32,
+    /// +0x3c: frames left, from `total`.
+    left: f32,
+    total: f32,
+    /// +0x16: the prize's alpha, 255 * left / total.
+    pub alpha: u8,
+}
+
+impl PrizeFlight {
+    /// At the take: the balloon centre less the player's target,
+    /// normalised (FUN_140142080), and the frames reset to `total`.
+    pub fn new(prize: &Prize, centre: V3, radius: f32, target: V3, total: f32) -> Self {
+        let mut dir = sub(centre, target);
+        let dist = normalize(&mut dir);
+        PrizeFlight {
+            kind: prize.kind,
+            pos: prize.pos,
+            angle: prize.angle,
+            tilt: prize.tilt,
+            radius,
+            dir,
+            dist,
+            left: total,
+            total,
+            alpha: 255,
+        }
     }
 
-    /// FUN_1404290d0's test before the pickup (FUN_140429610).
-    pub fn takeable(&self, age: f32) -> bool {
-        self.spread <= age && age != self.spread
+    /// FUN_140428af0: one frame less; the circle and the balloon's offset
+    /// both shrink by left / total about the player's target; the angle
+    /// keeps turning. Returns false when the frames run out.
+    pub fn step(&mut self, target: V3) -> bool {
+        self.left -= FRAME;
+        if self.left <= 0.0 {
+            return false;
+        }
+        self.angle += FRAME * self.tilt;
+        let f = self.left / self.total;
+        let a = wrap_angle(self.angle);
+        let ring = scale([a.cos(), a.sin(), 0.0], f * self.radius);
+        self.pos = add(ring, add(scale(self.dir, self.dist * f), target));
+        self.alpha = (f * 255.0) as i32 as u8;
+        true
     }
 }
 
@@ -210,14 +300,42 @@ mod tests {
             up: 4.0,
         };
         let (mut age, mut r) = (0.0, 0.0);
-        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        let c = [100.0, 0.0, 0.0];
+        // Not asked before its age passes +0x100.
+        let never = |_| -> bool { panic!("asked too early") };
+        assert_eq!(p.step(c, &mut age, &mut r, never), PrizeStep::Flying);
         assert_eq!((age, r), (1.0, 0.0));
-        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
-        assert!(p.takeable(age));
-        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        assert_eq!(p.step(c, &mut age, &mut r, never), PrizeStep::Flying);
+        assert_eq!(p.step(c, &mut age, &mut r, |_| false), PrizeStep::Flying);
         assert_eq!(r, 10.0);
         assert!((p.pos[0] - (100.0 + 10.0 * 0.5f32.cos())).abs() < 1e-4);
-        assert!(!p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        assert_eq!(p.step(c, &mut age, &mut r, |_| false), PrizeStep::Expired);
+    }
+
+    #[test]
+    fn taken_prize_flies_in_to_the_target() {
+        let p = Prize {
+            kind: 1,
+            pos: [110.0, 0.0, 0.0],
+            angle: 0.0,
+            ring_speed: 0.0,
+            tilt: 0.0,
+            lift: 0.0,
+            spread: 0.0,
+            up: 120.0,
+        };
+        let mut f = PrizeFlight::new(&p, [100.0, 0.0, 0.0], 10.0, [0.0, -80.0, 0.0], 4.0);
+        assert!(f.step([0.0, -80.0, 0.0]));
+        // 3/4 of the ring (7.5) and of the offset (sqrt(100^2 + 80^2)).
+        let off = (100.0f32 * 100.0 + 80.0 * 80.0).sqrt() * 0.75;
+        let want = [
+            7.5 + 100.0 / (100.0f32.hypot(80.0)) * off,
+            -80.0 + 80.0 / 100.0f32.hypot(80.0) * off,
+        ];
+        assert!((f.pos[0] - want[0]).abs() < 1e-3 && (f.pos[1] - want[1]).abs() < 1e-3);
+        assert_eq!(f.alpha, 191);
+        assert!(f.step([0.0, -80.0, 0.0]) && f.step([0.0, -80.0, 0.0]));
+        assert!(!f.step([0.0, -80.0, 0.0]));
     }
 
     #[test]

@@ -90,6 +90,14 @@ pub fn blade_tip(game: &Game, slot: usize) -> Option<Vec3> {
     )
 }
 
+/// Sora's bone `bone` (its index in his skeleton) in scene coordinates
+/// this frame, as an object attached to it (FUN_1403d9fe0) sits.
+pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
+    let pose = sora_pose(game);
+    let m = pose.bones.as_ref()?.get(&bone)?;
+    Some(pose.root.transform_point3(m.w_axis.truncate()))
+}
+
 /// A start request that names its anchor (Sora's own use [`FxRequest`]).
 pub struct Placed {
     pub req: FxRequest,
@@ -1170,19 +1178,26 @@ pub fn tick(
             quads.push((dpd.clone(), [0xff; 16], 0, list));
         }
     }
-    // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind,
-    // at the prize's place (pooh_room.rs).
+    // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind
+    // (+0x14, the descriptor's first byte), at the prize's place, already in
+    // game space (pooh_room.rs).
     if let Some((dpd, prize)) = &fx.prize_po {
         let mut list = Vec::new();
-        for (kind, at, age) in super::pooh_room::prizes() {
+        for (kind, at, age, alpha) in super::pooh_room::prizes() {
             let Some(frame) = prize.frame(kind, age, 0.) else {
                 continue;
             };
-            let centre = to_world(at);
-            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            list.extend(prize.quads(dpd, kind, frame, [v[0], v[1], v[2]], 0x80));
+            let v = ::effect::math::apply(&view, [at[0], at[1], at[2], 1.]);
+            list.extend(prize.quads(dpd, kind, frame, [v[0], v[1], v[2]], alpha));
         }
         if !list.is_empty() {
+            let (tick, n) = (game.tick, list.len());
+            if tick.is_multiple_of(10) {
+                game.event(
+                    serde_json::json!({"event":"balloon_bounce_prizes_drawn","tick":tick,
+                    "quads":n}),
+                );
+            }
             quads.push((dpd.clone(), [0xff; 16], 0, list));
         }
     }

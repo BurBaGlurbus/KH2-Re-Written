@@ -568,6 +568,13 @@ mod tests {
             range_far: 8100.0,
             hit_stun: 90.0,
             pooh_hit_cooldown: 10.0,
+            knock_speed: 10.0,
+            knock_angle: 1.0,
+            knock_height: 100.0,
+            pooh_push: 5.0,
+            take_reach: 100.0,
+            take_reach_with_pooh: 150.0,
+            prize_flight: 30.0,
         }
     }
 

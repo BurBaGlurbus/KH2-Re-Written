@@ -42,12 +42,16 @@ pub const OWNER: u32 = 0xffff_0600;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static OFFER: Mutex<Option<u16>> = Mutex::new(None);
 static TAKEN: AtomicBool = AtomicBool::new(false);
-/// Balloon Bounce's flying prizes: (kind, game-space place, age), for the
+/// Balloon Bounce's flying prizes: (kind, game-space place, age, alpha with
+/// 0x80 full), for the
 /// prize sprites (drive_fx.rs, `obj/PRIZE_PO.mdlx`).
-static PRIZES: Mutex<Vec<(u8, [f32; 3], u32)>> = Mutex::new(Vec::new());
+static PRIZES: Mutex<Vec<PrizeDraw>> = Mutex::new(Vec::new());
+
+/// A prize to draw: kind, game-space place, age, alpha (0x80 full).
+pub type PrizeDraw = (u8, [f32; 3], u32, u8);
 
 /// Balloon Bounce's flying prizes this tick.
-pub fn prizes() -> Vec<(u8, [f32; 3], u32)> {
+pub fn prizes() -> Vec<PrizeDraw> {
     PRIZES.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
@@ -103,6 +107,8 @@ struct Game8 {
     /// The prizes popped balloons threw (FUN_140562c50): each with its
     /// balloon's place, age and radius (FUN_1404290d0).
     prizes: Vec<(minigame::pooh::objects::common::Prize, [f32; 3], f32, f32)>,
+    /// The taken prizes flying in to Sora (FUN_140428af0).
+    flights: Vec<minigame::pooh::objects::common::PrizeFlight>,
     over: bool,
 }
 
@@ -339,10 +345,10 @@ struct Slide {
     /// Sora holds it (player +0x200).
     gopher: Option<[f32; 3]>,
     gopher_held: bool,
-    /// Pooh off the sled after a hit (FUN_14055d090): where he stays, and
-    /// his knock drift frames left (MCF2 +0x30 per frame for +0x34).
-    pooh_off: Option<[f32; 3]>,
-    pooh_knock: f32,
+    /// Pooh off the sled after a hit (FUN_14055d090), until saved.
+    pooh_off: Option<minigame::pooh::objects::hunny_slider::PoohOff>,
+    /// Pooh's place across the frame while he rides (FUN_14054cf60).
+    pooh_lateral: f32,
     /// Sora's stun after a hit (+0xea0 = MCF2 +0x1c).
     stun: f32,
     /// The course frame's x axis last frame (the tour steers by it).
@@ -375,8 +381,8 @@ const SLIDE_GOPHER: u32 = 0x65f;
 /// sphere (PO07_F_PO040 shape 6, radius 45; FUN_140544ec0 tests only those
 /// within 1000); Save is offered within Pooh's reaction shape (PO07_N_PO010
 /// shape 5, 200) and Grab within the gopher's (PO07_N_PO090 shape 5, 400).
-/// [I] A drop is taken within 120: the drops have no collision record and
-/// their pickup (the prize system) is not traced.
+/// A drop is taken within the course's MCF2 +0xc, or +0x10 while Pooh
+/// rides (FUN_14054bd00); this stands in without a record.
 const SLIDE_DROP_REACH: f32 = 120.;
 const SLIDE_HAZARD_REACH: f32 = 40. + 45.;
 const SLIDE_SAVE_REACH: f32 = 200.;
@@ -413,8 +419,15 @@ struct Rescue {
     /// row (FUN_140559b60); None without a row.
     spot_drift: Vec<Option<br::BlownProp>>,
     prop_drift: Vec<Option<br::BlownProp>>,
+    /// FUN_140552e10's spawn table: whether each spot and prop is made yet
+    /// (it is neither drawn nor offered before), the frames its spawn still
+    /// waits, and its MGIF row's wait (+0x10, seconds) in frames.
     spot_seen: Vec<bool>,
     prop_seen: Vec<bool>,
+    spot_wait: Vec<Option<f32>>,
+    prop_wait: Vec<Option<f32>>,
+    spot_delay: Vec<f32>,
+    prop_delay: Vec<f32>,
     /// The Wee spot's pull: range, strength, near distance, gain (MCF2
     /// +0xc0 / +0xbc / +0xc4 / +0xc8).
     wee_pull: (f32, f32, f32, f32),
@@ -455,7 +468,12 @@ fn request(game: &Game, share: f32) -> f32 {
         p.walk_speed
     }
 }
-/// [I] Pooh's place beside Sora while he holds the hand.
+/// FUN_14055f800: Pooh taking the hand is attached to Sora at bone 0x43
+/// (FUN_1403d9fe0), at no offset (FUN_14055ed70 / FUN_14055c5e0 zero his
+/// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0) [the turn
+/// is not drawn]).
+const RESCUE_HAND_BONE: usize = 0x43;
+/// [I] Pooh's place beside Sora without a posed bone 0x43.
 const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
 /// [Tour setup] How near the camera's point Piglet must be before the tour
 /// goes for him.
@@ -498,6 +516,8 @@ fn load_rescue(
     let mut props = Vec::new();
     let mut spot_drift = Vec::new();
     let mut prop_drift = Vec::new();
+    let mut spot_delay = Vec::new();
+    let mut prop_delay = Vec::new();
     for o in objects {
         for e in &o.point.entities {
             let p = [e.position[0], e.position[1], 0.];
@@ -516,10 +536,12 @@ fn load_rescue(
                 RESCUE_WEE | RESCUE_GIANT => {
                     spots.push((e.object == RESCUE_GIANT, p));
                     spot_drift.push(prop_drift_of(&mgif, o, e, p, &mcf2));
+                    spot_delay.push(row_delay(&mgif, o, e));
                 }
                 x if RESCUE_PROPS.contains(&x) => {
                     props.push((x, p));
                     prop_drift.push(prop_drift_of(&mgif, o, e, p, &mcf2));
+                    prop_delay.push(row_delay(&mgif, o, e));
                 }
                 _ => {}
             }
@@ -548,6 +570,10 @@ fn load_rescue(
         ),
         spot_seen: vec![false; spot_drift.len()],
         prop_seen: vec![false; prop_drift.len()],
+        spot_wait: vec![None; spot_drift.len()],
+        prop_wait: vec![None; prop_drift.len()],
+        spot_delay,
+        prop_delay,
         spot_drift,
         prop_drift,
         last: None,
@@ -587,6 +613,65 @@ fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Pigl
         rate,
         pos,
     }
+}
+
+/// FUN_140552e10: an MGIF row's spawn wait (+0x10, seconds) in frames
+/// (DAT_140623bd4 = 60 per second); none without a row.
+fn row_delay(mgif: &[u8], o: &::area::SpawnObject, e: &data::ard::Entity) -> f32 {
+    o.point
+        .entities
+        .iter()
+        .position(|x| std::ptr::eq(x, e))
+        .and_then(|i| mgif_row(mgif, o.set.to_le_bytes(), i))
+        .map_or(0., |row| {
+            f32::from(i16::from_le_bytes([row[0x10], row[0x11]])) * 60.
+        })
+}
+
+/// FUN_140552e10's spawn step for one table entry: once `due` (the
+/// game's slot 5 says so) it is made at once, or after its row's wait
+/// when that is 1 s or more (the wait runs only in MG +0x4c states 0 and 2
+/// [U: the state in play is not traced; the wait always runs]). Returns
+/// whether it exists.
+fn spawn_step(
+    seen: &mut bool,
+    wait: &mut Option<f32>,
+    delay: f32,
+    due: impl FnOnce() -> bool,
+) -> bool {
+    if *seen {
+        return true;
+    }
+    match wait {
+        Some(w) => {
+            *w -= 1.;
+            if *w <= 0. {
+                *seen = true;
+            }
+        }
+        None if due() => {
+            if delay >= 60. {
+                *wait = Some(delay);
+            } else {
+                *seen = true;
+            }
+        }
+        None => {}
+    }
+    *seen
+}
+
+/// A model's half size on each axis (the largest |coordinate| of its
+/// posed vertices), standing in for the bounds its model object gives
+/// (FUN_1405533e0 -> the model's vt+0x18) [I].
+fn half_size(m: &skateboard_room::PosedModel) -> [f32; 3] {
+    let mut h = [0f32; 3];
+    for v in &m.pose {
+        for (k, c) in v.to_array().into_iter().enumerate() {
+            h[k] = h[k].max(c.abs());
+        }
+    }
+    h
 }
 
 /// A spot's or prop's drift from its MGIF row (FUN_14055aa30: the same
@@ -685,7 +770,7 @@ fn load_slide(
         gopher,
         gopher_held: false,
         pooh_off: None,
-        pooh_knock: 0.,
+        pooh_lateral: 0.,
         stun: 0.,
         frame_x: [1., 0., 0.],
         offer: None,
@@ -743,6 +828,7 @@ fn load(
         pooh_at: None,
         tram,
         prizes: Vec::new(),
+        flights: Vec::new(),
         over: false,
     })
 }
@@ -1023,44 +1109,73 @@ pub fn tick(
             _ => {}
         }
     }
-    // The thrown prizes fly (FUN_1404290d0); Sora takes those he touches
-    // once they may be taken (FUN_140429610). MGJump's vt+0x48
-    // (FUN_140547ce0) scores [10, 5, 1] by kind on counter 0 in FREE only.
-    // [I] Sora's touch is within the prize's descriptor radius (DAT_1405d5780
-    // +4: 37.2 / 24.8 / 12.4) plus 60: the player's vt+0x198 is not traced.
-    let sora_at = g.player.pos;
+    // The thrown prizes fly (FUN_1404290d0). Once one may be taken the
+    // player's test is asked (FUN_140429610: he must be in the object list
+    // and free of +0x120 & 0x10080000, the prize's +0x28 bit 0 is set at
+    // its birth); MGJumpPlayer's vt+0x198 (FUN_14054dc30) answers yes, so
+    // every prize is taken as soon as it may be, wherever Sora is. Taken,
+    // it scores at once through MGJump's vt+0x48 (FUN_140547ce0: [10, 5, 1]
+    // by kind on counter 0, FREE only), plays its sound and flies in.
+    use minigame::pooh::objects::common::{
+        PRIZE_FLIGHT, PRIZE_SOUND, PRIZE_TARGET_LIFT, PrizeFlight, PrizeStep,
+    };
+    let target = {
+        let p = g.player.pos;
+        [p[0], p[1] - PRIZE_TARGET_LIFT, p[2]]
+    };
     let mut taken = Vec::new();
+    let mut flights = std::mem::take(&mut g.flights);
     g.prizes.retain_mut(|(prize, centre, age, radius)| {
-        if !prize.step(*centre, age, radius) {
-            return false;
+        match prize.step(*centre, age, radius, |_| true) {
+            PrizeStep::Flying => true,
+            PrizeStep::Taken => {
+                taken.push((prize.kind, prize.pos));
+                flights.push(PrizeFlight::new(
+                    prize,
+                    *centre,
+                    *radius,
+                    target,
+                    PRIZE_FLIGHT,
+                ));
+                false
+            }
+            // [U] MGJump's slot 7 (FUN_140547260) keeps a prize inside its
+            // rectangle (+0x7eb0..+0x7ec0, not traced); every prize is
+            // taken before this here, so it goes.
+            PrizeStep::Expired => false,
         }
-        let reach = [37.2, 24.8, 12.4][usize::from(prize.kind).min(2)] + 60.;
-        let d = (0..3)
-            .map(|i| (prize.pos[i] - sora_at[i]).powi(2))
-            .sum::<f32>()
-            .sqrt();
-        if prize.takeable(*age) && d < reach {
-            taken.push(prize.kind);
-            return false;
-        }
-        true
     });
-    for kind in taken {
+    flights.retain_mut(|f| f.step(target));
+    g.flights = flights;
+    for (kind, at) in taken {
         if let Some(m) = g.mission.as_mut()
             && m.mode == pooh::Mode::Free
             && let Some(&p) = pooh::PRIZE_POINTS.get(usize::from(kind))
         {
             m.add(0, p, &mut mission_events);
         }
+        game.sound_at.push((
+            PRIZE_SOUND,
+            "balloon_bounce_prize",
+            from_world(at).to_array(),
+        ));
         game.event(
             serde_json::json!({"event":"balloon_bounce_prize_taken","tick":tick,"kind":kind}),
         );
     }
     if let Ok(mut l) = PRIZES.lock() {
+        // The prize's alpha byte (+0x16) is 0xff from its birth
+        // (FUN_140412d40) and the fly-in's 255 * left / total; 0xff is the
+        // drawer's 0x80 [I: the prize drawer's use of +0x16 is not read].
         *l = g
             .prizes
             .iter()
-            .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32))
+            .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32, 0x80))
+            .chain(
+                g.flights
+                    .iter()
+                    .map(|f| (f.kind, f.pos, 0, (u16::from(f.alpha) * 0x80 / 0xff) as u8)),
+            )
             .collect();
     }
     // The mission's script rules: clear or fail ends the game.
@@ -1137,7 +1252,9 @@ fn slide_tick(
             &area.current.state.objects,
         );
         game.event(serde_json::json!({"event":"hunny_slider_start","tick":tick,
-            "variant":start.variant,"loaded":pooh.slide.is_some()}));
+            "variant":start.variant,"loaded":pooh.slide.is_some(),
+            "reach":pooh.slide.as_ref().map(|s| s.game.tuning.iter()
+                .map(|t| [t.take_reach, t.take_reach_with_pooh, t.prize_flight]).collect::<Vec<_>>())}));
     }
     let Some(s) = pooh.slide.as_mut() else { return };
     if s.over {
@@ -1159,9 +1276,15 @@ fn slide_tick(
             .filter(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 900.)
             .map(|d| d[0] * x[0] + d[1] * x[1] + d[2] * x[2])
             .find(|across| across.abs() < 250.);
-        match near {
-            Some(across) => -across.signum(),
-            None => ((tick as f32) * 0.03).sin(),
+        // Pooh off the sled and landed: go back for him.
+        let pooh = s
+            .pooh_off
+            .filter(|p| p.can_save())
+            .map(|p| p.lateral - s.lateral);
+        match (near, pooh) {
+            (Some(across), _) => -across.signum(),
+            (None, Some(d)) if d.abs() > 20. => d.signum(),
+            _ => ((tick as f32) * 0.03).sin(),
         }
     } else {
         (Vec2::new(x, -y).normalize_or_zero() * magnitude).x
@@ -1187,7 +1310,8 @@ fn slide_tick(
     // FUN_140544ec0 / FUN_14054c8c0: a hazard hits Sora (not stunned); a
     // held gopher takes it instead (FUN_140561600 [U]: the gopher is let go
     // here), else counter 0 -1 (MS201, in the slider), the hit motion
-    // 0x0e, and Pooh is knocked off (FUN_14055d090 [U body]).
+    // 0x0e on Sora and the sled, and Pooh, if he rides, is knocked off
+    // toward the middle (FUN_14055d090 with Sora's place across, +0xe98).
     let mut sora_hit = false;
     if s.stun > 0. {
         s.stun -= 1.;
@@ -1212,17 +1336,53 @@ fn slide_tick(
     });
     if sora_hit {
         s.stun = tuning.map_or(90., |t| t.hit_stun);
-        s.pooh_off = s.pooh;
-        s.pooh_knock = 10.;
+        if s.pooh_off.is_none()
+            && let Some(t) = tuning.as_ref()
+        {
+            let lateral = s.pooh_lateral;
+            s.pooh_off = Some(minigame::pooh::objects::hunny_slider::PoohOff::knock(
+                lateral, s.lateral, t,
+            ));
+            s.pooh_motion = (minigame::pooh::objects::hunny_slider::POOH_KNOCKED, tick);
+        }
+        s.sled_motion = (minigame::pooh::objects::hunny_slider::HIT, tick);
         let gm = &mut *game;
         gm.sora.player.capture_motion(0x0e, 8., &gm.clips);
         s.lean = None;
         game.event(serde_json::json!({"event":"hunny_slider_hit","tick":tick}));
     }
-    // The pods Sora reaches (FUN_140545b40 counts and scores them).
+    // FUN_14055c5e0: a hazard reaching Pooh on the ground pushes him
+    // (+0x30 a frame for +0x34 frames). [I] His reach is Sora's (the HIT
+    // and attack spheres) and the hazard is spent as Sora's is.
+    if let (Some(off), Some(t), Some(at)) = (s.pooh_off.as_mut(), tuning.as_ref(), s.pooh)
+        && !off.airborne
+    {
+        for h in s.hazards.iter_mut().filter(|h| !h.1) {
+            if d3(h.0, at) < SLIDE_HAZARD_REACH && off.hit(t) {
+                h.1 = true;
+                game.event(serde_json::json!({"event":"hunny_slider_pooh_pushed","tick":tick}));
+                break;
+            }
+        }
+    }
+    // The pods Sora reaches (FUN_140545b40 counts and scores them). The
+    // prize system asks MGHachimitsuPlayer's vt+0x198 (FUN_14054bd00): none
+    // while his motion is the hit (0x0e); else within the course's +0xc
+    // of his place, +0x10 while Pooh rides (player +0xe88 is Pooh). [U] From course byte 7 past
+    // 250 (+0xea5, FUN_140545660) it tests 8 points (+0xf40) whose writer
+    // is not traced; his place stands in for them.
+    let reach = tuning.map_or(SLIDE_DROP_REACH, |t| {
+        if s.pooh_off.is_none() {
+            t.take_reach_with_pooh
+        } else {
+            t.take_reach
+        }
+    });
+    let can_take =
+        game.sora.player.motion_id(&game.clips) != minigame::pooh::objects::hunny_slider::HIT;
     let mut prizes = Vec::new();
     s.drops.retain(|d| {
-        let take = d3(d.1, sora_at) < SLIDE_DROP_REACH;
+        let take = can_take && d3(d.1, sora_at) <= reach;
         if take {
             prizes.push(d.2);
         }
@@ -1231,9 +1391,8 @@ fn slide_tick(
     // FUN_14054ca90's offers: Grab (498) on the gopher not held and in
     // reach, else Save (461) on Pooh off the sled and in reach.
     let gopher_near = !s.gopher_held && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_GRAB_REACH);
-    let pooh_near = s.pooh_knock <= 0.
-        && s.pooh_off
-            .is_some_and(|p| d3(p, sora_at) < SLIDE_SAVE_REACH);
+    let pooh_near = s.pooh_off.is_some_and(|p| p.can_save())
+        && s.pooh.is_some_and(|p| d3(p, sora_at) < SLIDE_SAVE_REACH);
     let offer = if gopher_near {
         Some(Command::GrabGopher as u16)
     } else if pooh_near {
@@ -1313,6 +1472,7 @@ fn slide_tick(
     };
     s.cache.evaluate(&s.tiaf, s.game.pos);
     let mut play_lean = None;
+    let mut pooh_landed = None;
     if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
         let hit = |a: [f32; 3], b: [f32; 3]| match &game.world {
             RoomWorld::Map(w) => w
@@ -1380,25 +1540,41 @@ fn slide_tick(
             s.lateral - SLIDE_POOH_GAP
         };
         s.walls = (left, right);
+        // Off the sled, Pooh keeps his own place across the course frame
+        // (FUN_14055cdc0 reads it back each frame), and FUN_14054cf60 keeps
+        // him and Sora inside the walls and apart.
+        if let (Some(off), Some(t)) = (s.pooh_off.as_mut(), tuning.as_ref()) {
+            let was = off.airborne;
+            off.step(t);
+            if was && !off.airborne {
+                pooh_landed = Some((off.lateral, s.lateral));
+            }
+            s.lateral = off.place(s.lateral, lo, hi);
+        }
         let here = floor(s.lateral);
         game.sora.player.position = from_world(here).to_array();
         // FUN_1403b6420 with the frame's z column, as the ride's pose.
         game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
+        s.pooh_lateral = pooh_lateral;
         s.pooh = Some(floor(pooh_lateral));
-        // FUN_14055cdc0: knocked, Pooh drifts away from his side by MCF2
-        // +0x30 per frame for +0x34 frames and stays off the sled until
-        // saved [I: he keeps the slide's pace, placed in the frame].
-        if let Some(off) = s.pooh_off.as_mut() {
-            if s.pooh_knock > 0. {
-                s.pooh_knock -= 1.;
-                let side = if pooh_lateral > s.lateral { 1. } else { -1. };
-                *off = floor(pooh_lateral + side * 10. * (10. - s.pooh_knock));
-            } else {
-                *off = floor(pooh_lateral + 100.);
-            }
-            s.pooh = Some(*off);
+        // Pooh off the sled is drawn at his place, his arc's height above
+        // the floor (FUN_14055cfa0: -height in game y, along the frame's y).
+        if let Some(off) = s.pooh_off.as_ref() {
+            let p = floor(off.lateral);
+            let y = [frame[1][0], frame[1][1], frame[1][2]];
+            s.pooh = Some([
+                p[0] - y[0] * off.height,
+                p[1] - y[1] * off.height,
+                p[2] - y[2] * off.height,
+            ]);
         }
         s.sled = Some(here);
+    }
+    if let Some((lateral, sora)) = pooh_landed {
+        game.event(
+            serde_json::json!({"event":"hunny_slider_pooh_landed","tick":tick,
+            "lateral":lateral,"sora":sora}),
+        );
     }
     if let Some(lean) = play_lean {
         let gm = &mut *game;
@@ -1473,9 +1649,18 @@ fn rescue_tick(
             "pooh":pooh.rescue.as_ref().map(|r| r.pooh),
             "piglet":pooh.rescue.as_ref().and_then(|r| r.piglet),
             "spots":pooh.rescue.as_ref().map(|r| r.spots.len()),
+            "waits":pooh.rescue.as_ref().map(|r| r.spot_delay.iter().chain(&r.prop_delay)
+                .filter(|d| **d > 0.).count()),
             "props":pooh.rescue.as_ref().map(|r| r.props.len())}),
         );
     }
+    let pooh = &mut *pooh;
+    let half: HashMap<u32, [f32; 3]> = pooh
+        .models
+        .iter()
+        .filter(|(k, _)| RESCUE_PROPS.contains(*k) || [RESCUE_WEE, RESCUE_GIANT].contains(*k))
+        .filter_map(|(k, m)| m.as_ref().map(|m| (*k, half_size(m))))
+        .collect();
     let Some(r) = pooh.rescue.as_mut() else {
         return;
     };
@@ -1535,7 +1720,9 @@ fn rescue_tick(
         }
     }
     if r.holding {
-        r.pooh = [r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.];
+        r.pooh = super::drive_fx::sora_bone(game, RESCUE_HAND_BONE)
+            .map(|p| to_world(p.to_array()))
+            .unwrap_or([r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.]);
     }
     // Piglet drifts over the screen once he is seen (FUN_14055a050). His
     // place on screen is FUN_140543c00's -1..1 [I: the view's 4:3
@@ -1560,29 +1747,67 @@ fn rescue_tick(
         d.step(screen, scroll, &mut r.rng);
         r.piglet = Some(d.pos);
     }
-    // The spots and the blown props drift and bob (FUN_140559b60). [I] Each
-    // starts once it first comes on screen: what holds them until the
-    // camera reaches them in the exe (the +0xd30 timer branch, which only
-    // scrolls them, or the engine's culling) is not traced.
+    // The spots and the blown props are made by the spawn table
+    // (FUN_140552e10) when MGOarashi's slot 5 (FUN_140543450) says so: the
+    // game has begun (+0x54) and the object's bounds, turned by its yaw and
+    // placed at its point (FUN_140549850), are inside the view
+    // (FUN_140185f90: not all eight corners beyond one clip plane).
+    // [I] The view is the camera's with a 4:3 aspect and no far plane; the
+    // bounds are the posed model's (yaw not applied, half sizes on each
+    // axis); entries linked to another (+0x30, made after it sets 0x20)
+    // are not read. Once made they drift and bob (FUN_140559b60).
     let view = node_local(&r.path, r.game.scroll.pos);
-    let on_screen = |p: [f32; 3]| {
-        let eye = [
-            view[3][0] + RESCUE_EYE[0],
-            view[3][1] + RESCUE_EYE[1],
-            view[3][2] + RESCUE_EYE[2],
-        ];
-        let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-        let along = |k: usize| rel[0] * view[k][0] + rel[1] * view[k][1] + rel[2] * view[k][2];
-        let depth = along(2).max(1.);
-        let tv = (minigame_room::vertical(40.) * 0.5).tan();
-        (along(0) / (depth * tv * 4. / 3.)).abs() <= 1. && (along(1) / (depth * tv)).abs() <= 1.
+    let eye = [
+        view[3][0] + RESCUE_EYE[0],
+        view[3][1] + RESCUE_EYE[1],
+        view[3][2] + RESCUE_EYE[2],
+    ];
+    let tv = (minigame_room::vertical(40.) * 0.5).tan();
+    let in_view = |p: [f32; 3], h: [f32; 3]| {
+        let mut all = 0x3fu8;
+        for c in 0..8 {
+            let q = [
+                p[0] + if c & 1 == 0 { -h[0] } else { h[0] },
+                p[1] + if c & 2 == 0 { -h[1] } else { h[1] },
+                p[2] + if c & 4 == 0 { -h[2] } else { h[2] },
+            ];
+            let rel = [q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]];
+            let along = |k: usize| rel[0] * view[k][0] + rel[1] * view[k][1] + rel[2] * view[k][2];
+            let (x, y, w) = (along(0) / (tv * 4. / 3.), along(1) / tv, along(2));
+            let mut code = 0u8;
+            if x > w {
+                code |= 1;
+            }
+            if x < -w {
+                code |= 2;
+            }
+            if y > w {
+                code |= 4;
+            }
+            if y < -w {
+                code |= 8;
+            }
+            if w < 1. {
+                code |= 0x20;
+            }
+            all &= code;
+        }
+        all == 0
     };
     let scroll_x = r.last_move[0];
     for (k, d) in r.spot_drift.iter_mut().enumerate() {
-        if let Some(d) = d.as_mut()
-            && (r.spot_seen[k] || on_screen(d.pos))
-        {
-            r.spot_seen[k] = true;
+        let (giant, at) = r.spots[k];
+        let h = half
+            .get(&if giant { RESCUE_GIANT } else { RESCUE_WEE })
+            .copied()
+            .unwrap_or_default();
+        let made = spawn_step(
+            &mut r.spot_seen[k],
+            &mut r.spot_wait[k],
+            r.spot_delay[k],
+            || in_view(at, h),
+        );
+        if made && let Some(d) = d.as_mut() {
             d.step(scroll_x);
             r.spots[k].1 = d.pos;
         }
@@ -1597,17 +1822,23 @@ fn rescue_tick(
         .then(|| {
             r.spots
                 .iter()
-                .filter(|(giant, _)| !giant)
-                .map(|(_, p)| *p)
+                .zip(&r.spot_seen)
+                .filter(|((giant, _), seen)| !giant && **seen)
+                .map(|((_, p), _)| *p)
                 .min_by(|a, b| dist2(*a, r.sora).total_cmp(&dist2(*b, r.sora)))
         })
         .flatten();
     let pull = r.wee_pull;
     for (k, d) in r.prop_drift.iter_mut().enumerate() {
-        if let Some(d) = d.as_mut()
-            && (r.prop_seen[k] || on_screen(d.pos))
-        {
-            r.prop_seen[k] = true;
+        let (object, at) = r.props[k];
+        let h = half.get(&object).copied().unwrap_or_default();
+        let made = spawn_step(
+            &mut r.prop_seen[k],
+            &mut r.prop_wait[k],
+            r.prop_delay[k],
+            || in_view(at, h),
+        );
+        if made && let Some(d) = d.as_mut() {
             d.step(scroll_x);
             if let Some(spot) = wee {
                 let v = [spot[0] - d.pos[0], spot[1] - d.pos[1]];
@@ -1626,8 +1857,9 @@ fn rescue_tick(
     let near_spot = |giant: bool| {
         r.spots
             .iter()
-            .filter(|(g, _)| *g == giant)
-            .map(|(_, p)| dist2(*p, r.sora))
+            .zip(&r.spot_seen)
+            .filter(|((g, _), seen)| *g == giant && **seen)
+            .map(|((_, p), _)| dist2(*p, r.sora))
             .fold(None, |a: Option<f32>, d| Some(a.map_or(d, |a| a.min(d))))
             .map(|d| (d, RESCUE_REACH))
     };
@@ -1803,10 +2035,16 @@ pub fn present(
     if let Some(r) = pooh.rescue.as_ref() {
         balloons.push((RESCUE_POOH, r.pooh));
         balloons.extend(r.piglet.map(|p| (RESCUE_PIGLET, p)));
-        for &(giant, p) in &r.spots {
+        for (&(giant, p), _) in r.spots.iter().zip(&r.spot_seen).filter(|(_, s)| **s) {
             balloons.push((if giant { RESCUE_GIANT } else { RESCUE_WEE }, p));
         }
-        balloons.extend(r.props.iter().copied());
+        balloons.extend(
+            r.props
+                .iter()
+                .zip(&r.prop_seen)
+                .filter(|(_, s)| **s)
+                .map(|(p, _)| *p),
+        );
     }
     let mut drawn = vec![false; balloons.len()];
     for (entity, part, mut transform) in &mut parts {
