@@ -2674,11 +2674,13 @@ impl Player {
         }
         let push = std::mem::take(&mut self.push);
         disp[0] += push[0];
+        disp[1] += push[1];
         disp[2] += push[2];
         let airborne = self.in_air();
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
-        if airborne || disp[0] != 0. || disp[2] != 0. {
+        // A ride's vertical carry (FUN_14040a0a0) moves a body that stands.
+        if airborne || disp[0] != 0. || disp[2] != 0. || push[1] != 0. {
             let body = Body {
                 radius: p.radius,
                 height: p.height,

@@ -1628,7 +1628,7 @@ fn map_pax(
     Some(pax)
 }
 
-fn map_collision(map: &[u8], mask: u64) -> Result<collision::World> {
+pub(crate) fn map_collision(map: &[u8], mask: u64) -> Result<collision::World> {
     let table = bar::read_bar(map)?;
     let e = table
         .entries

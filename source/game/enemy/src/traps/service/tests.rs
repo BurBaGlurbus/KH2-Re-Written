@@ -278,3 +278,24 @@ fn an_action_param_is_the_hosts_record_in_engine_memory() {
     assert_eq!(world.static_read(record + 0x20), Some(1.5f32.to_bits()));
     assert_eq!(world.static_read(record + 0x7c), Some(0));
 }
+
+#[test]
+fn mission_natives_read_the_place_the_weight_and_set_no_gameover() {
+    let (mut world, mut me, mut f) = setup();
+    crate::world::set_place_battle(59);
+    let v = call(&mut world, &mut me, &mut f, lookup(1, 26).unwrap(), &[]);
+    assert_eq!(v.as_int(), 59);
+    me.sys.entry_weight = 120.;
+    let ai = ai_object(&mut f, 0, 0);
+    let v = call(
+        &mut world,
+        &mut me,
+        &mut f,
+        lookup(1, 310).unwrap(),
+        &[Slot::address(ai)],
+    );
+    assert_eq!(v.as_float(), 120.);
+    call(&mut world, &mut me, &mut f, lookup(1, 317).unwrap(), &[]);
+    assert_ne!(world.status & crate::world::status::NO_GAMEOVER, 0);
+    assert!(lookup(4, 15).is_some());
+}

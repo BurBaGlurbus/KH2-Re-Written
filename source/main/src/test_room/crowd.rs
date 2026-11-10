@@ -174,6 +174,20 @@ impl Host for Field<'_> {
         self.game.sora.vitals.hp > 0
     }
 
+    /// FUN_140427d30 walks the attack list (DAT_142a24b40 through
+    /// FUN_1403cfe70) for one whose parameter id (+0x18) is 0x44: ATKP 68,
+    /// the radius-100 blow M_EX770's script makes (`attack_new(68, -1, 0)`).
+    fn sweeping(&self) -> bool {
+        self.gallery.iter().flat_map(|g| g.actors.iter()).any(|a| {
+            a.battle.as_ref().is_some_and(|b| {
+                b.brain
+                    .script_attacks()
+                    .iter()
+                    .any(|k| k.id == enemy::crowd::SWEEP_ATTACK)
+            })
+        })
+    }
+
     fn signal(&mut self, signal: i32) {
         self.game.mission_signals.push((signal, 0));
         let tick = self.game.tick;

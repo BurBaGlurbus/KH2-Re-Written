@@ -535,6 +535,22 @@ pub mod status {
     pub const PETERPAN_PRIZE_DRAIN: u32 = 1 << 11;
     /// `status_hide_shadow` / `status_show_shadow`.
     pub const HIDE_SHADOW: u32 = 1 << 12;
+    /// `status_no_gameover` (FUN_140430920): bit 17, which the player
+    /// code reads as the special battle mode.
+    pub const NO_GAMEOVER: u32 = 1 << 17;
+}
+
+/// The place record's battle program (`DAT_14071700e`: world, room, door,
+/// map, battle, event at 0x140717008), which `area_battle_set`
+/// (FUN_14042e390) answers. The host sets it when a place becomes current.
+static PLACE_BATTLE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn set_place_battle(program: i16) {
+    PLACE_BATTLE.store(i32::from(program), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn place_battle() -> i32 {
+    PLACE_BATTLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An object search a script made (kept while `World::trace` is on).

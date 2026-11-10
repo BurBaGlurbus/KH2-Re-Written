@@ -499,6 +499,17 @@ pub struct ScriptEffect {
     pub at: Option<Vec3>,
 }
 
+/// A script's request about its own object's meshes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Occ {
+    /// `obj_enable_occ` / `obj_disable_occ` (bone None, FUN_14042c440 /
+    /// FUN_14042c470) and their `_bone` forms (FUN_14042c4a0 /
+    /// FUN_14042c4d0): on or off.
+    Switch(Option<i32>, bool),
+    /// `obj_clear_occ` (FUN_14042c500): the meshes are gone.
+    Clear,
+}
+
 /// See [`ScriptBrain::take_reports`].
 #[derive(Debug, Default)]
 pub struct ScriptReports {
@@ -507,8 +518,8 @@ pub struct ScriptReports {
     pub services: Vec<&'static str>,
     pub unsupported: Vec<&'static str>,
     /// `obj_enable_occ` / `obj_disable_occ` and their `_bone` forms on the
-    /// script's own object: the bone (None for all its meshes) and on/off.
-    pub occ: Vec<(Option<i32>, bool)>,
+    /// script's own object, and `obj_clear_occ`.
+    pub occ: Vec<Occ>,
     /// What the final Xemnas's lasers touched: "struck" or "reflected",
     /// and whom (Sora is [`PLAYER_OBJECT`], the partner [`LASER_PARTNER`]).
     pub laser: Vec<(&'static str, u32)>,
@@ -606,6 +617,8 @@ pub struct ScriptSetup {
     pub carried: Carried,
     /// The objentry character id (+0x4c).
     pub character: u16,
+    /// The objentry weight (+0x50).
+    pub entry_weight: f32,
     /// The objentry's +0x48 word (bit 3: it flies, `obj_is_entry_fly`).
     pub entry_flags: u16,
     /// Its id in the engine's list ([`next_fighter_id`]); 0 for an object
@@ -761,7 +774,7 @@ pub struct ScriptBrain {
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
     /// See [`ScriptReports::occ`].
-    pub occ: Vec<(Option<i32>, bool)>,
+    pub occ: Vec<Occ>,
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
@@ -922,6 +935,7 @@ impl ScriptBrain {
             spawn_args: [0; 2],
             carried: Carried::default(),
             character: 0,
+            entry_weight: 0.,
             entry_flags: 0,
             object_id: next_fighter_id(),
         };
@@ -1178,6 +1192,7 @@ impl ScriptBrain {
     fn entry_fields(&self, sys: &mut Sysobj) {
         sys.turn_rate = actor_physics::ObjParams::defaults(sys.sstm.fall_max).turn;
         sys.entry_id = self.setup.entry_id;
+        sys.entry_weight = self.setup.entry_weight;
         // Objentry +0x4c, what `obj_search_by_part` looks for.
         sys.entry_part = self.setup.character;
         sys.spawn_serial = self.setup.spawn_serial;
@@ -1925,8 +1940,15 @@ impl ScriptBrain {
                     ..
                 } if object == Some(self.object.id) => {
                     let bone = name.ends_with("_bone").then_some(words[1] as i32);
-                    self.occ.push((bone, name.starts_with("obj_enable")));
+                    self.occ
+                        .push(Occ::Switch(bone, name.starts_with("obj_enable")));
                 }
+                // 1:344 FUN_14042c500: the object's meshes are dropped.
+                Event::Service {
+                    name: "obj_clear_occ",
+                    object,
+                    ..
+                } if object == Some(self.object.id) => self.occ.push(Occ::Clear),
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }

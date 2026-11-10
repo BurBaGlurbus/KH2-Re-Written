@@ -1108,6 +1108,7 @@ fn spawn(
         super::enemy_script::ScriptSetup {
             object_type: object.object_type,
             entry_id: object.object_id,
+            entry_weight: object.weight(),
             ..Default::default()
         },
         None,

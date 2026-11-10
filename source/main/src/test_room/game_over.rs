@@ -15,6 +15,11 @@
 //!    (`FUN_140152990` type 1), restores the party's HP and reloads the room
 //!    at the last entrance (`FUN_1403a0660`'s record, `FUN_1403a5650`).
 //!
+//! With Mickey's roll passed (FUN_1403fc7a0 task byte +0x14) the task
+//! opens pause definition 10 over the field instead (its callback
+//! FUN_1403fcc50): result 9 brings Mickey (state 7, FUN_1404158c0), result 8
+//! goes on to the ordinary list above (GAMEOVER.mset, state 8).
+//!
 //! What this does not reproduce is listed in the task record.
 use super::*;
 use data::path_lookup::Library;
@@ -39,6 +44,11 @@ const BLUR_WEIGHT: f32 = 56. / 128.;
 /// Ticks between the white-out holding and the list opening: the task's
 /// states 3 to 5 wait one frame each [inferred].
 const LOAD_TICKS: u32 = 3;
+/// The prompt FUN_1403fc7a0 opens when Mickey may come, and its results
+/// (FUN_1403fcc50).
+pub const MICKEY_DEFINITION: u16 = 10;
+pub const MICKEY_COMES: u16 = 9;
+pub const MICKEY_REFUSED: u16 = 8;
 /// Continue's fade (`FUN_140156ce0(…, 0xf)`): n = 15, so 30 ticks.
 const LEAVE_FADE: u32 = 15;
 
@@ -63,6 +73,8 @@ pub struct Source {
     pause: Menu2ld,
     definition: Definition,
     texts: Vec<Vec<u8>>,
+    /// Definition 10 and its messages, when the table has it.
+    mickey: Option<(Definition, Vec<Vec<u8>>)>,
     font: SystemFont,
 }
 
@@ -144,6 +156,14 @@ impl Source {
         let sys = locate(library, "msg/us/sys.bar")?;
         let ids: Vec<u32> = definition.items.iter().map(|i| i.message as u32).collect();
         let texts = hud::load_messages(source, sys.index, sys.ordinal, sys.name_hash, &ids)?;
+        let mickey = pause_definition::find(&definitions, MICKEY_DEFINITION)
+            .cloned()
+            .and_then(|d| {
+                let ids: Vec<u32> = d.items.iter().map(|i| i.message as u32).collect();
+                hud::load_messages(source, sys.index, sys.ordinal, sys.name_hash, &ids)
+                    .ok()
+                    .map(|t| (d, t))
+            });
         let image = locate(library, "msg/us/fontimage.bar")?;
         let info = locate(library, "msg/us/fontinfo.bar")?;
         let font = hud::load_system_font(
@@ -158,6 +178,7 @@ impl Source {
             pause,
             definition,
             texts,
+            mickey,
             font,
         })
     }
@@ -216,6 +237,8 @@ pub struct Rt {
     pub fell_at: ([f32; 3], f32),
     /// Whether the field steps this tick (the speed's accumulator).
     pub steps: bool,
+    /// Mickey's roll passed: the list is definition 10's prompt.
+    pub mickey: bool,
 }
 
 impl Rt {
@@ -232,6 +255,7 @@ impl Rt {
             black: Fade::default(),
             fell_at,
             steps: true,
+            mickey: false,
         }
     }
 
@@ -368,7 +392,11 @@ impl GameOverRes {
 
     /// The model's motion time in ticks while the list is up.
     pub fn model_time(&self) -> Option<f32> {
-        let r = self.rt.as_ref().filter(|r| r.phase == Phase::Screen)?;
+        // The prompt has no model: the set loads on result 8 (FUN_1403fcc50).
+        let r = self
+            .rt
+            .as_ref()
+            .filter(|r| r.phase == Phase::Screen && !r.mickey)?;
         let length = self.src.length.max(1.);
         // t += dt each frame, wrapping on the motion's length.
         let t = r.screen_ticks as f32 % length;
@@ -445,11 +473,13 @@ pub fn tick(
         let hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
         let in_form = game.drive.as_ref().is_some_and(|d| d.shown != 0);
         if hp == Some(0) && game.sora.player.dead() && !in_form {
-            // FUN_1403fc7a0 mode 0: Mickey may come first (mickey.rs).
-            if super::mickey::start(&mut game, area.as_deref()) {
-                return;
-            }
-            res.rt = Some(Rt::new((game.sora.player.position, game.sora.player.yaw)));
+            // FUN_1403fc7a0 mode 0: the roll for Mickey (mickey.rs); with it
+            // the list is his prompt.
+            let mickey =
+                res.src.mickey.is_some() && super::mickey::roll(&mut game, area.as_deref());
+            let mut r = Rt::new((game.sora.player.position, game.sora.player.yaw));
+            r.mickey = mickey;
+            res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
             game.sound_queue.push((GAME_OVER_SOUND, "game_over"));
@@ -470,7 +500,9 @@ pub fn tick(
     } = res;
     let Some(r) = rt.as_mut() else { return };
     let phase_before = r.phase;
-    let pad = if *tour {
+    // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Mickey's prompt takes its first row.
+    let mickey_tour = r.mickey && std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1");
+    let pad = if *tour || mickey_tour {
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)
     } else {
@@ -509,19 +541,49 @@ pub fn tick(
         }
         Phase::Screen => {
             let seq = &src.pause.layout.sequences[0];
-            let menu = r.menu.get_or_insert_with(|| {
-                List::new(&src.definition, src.texts.clone(), 0, true, *last)
+            let prompt = src.mickey.as_ref().filter(|_| r.mickey);
+            let menu = r.menu.get_or_insert_with(|| match prompt {
+                Some((d, t)) => List::new(d, t.clone(), 0, false, None),
+                None => List::new(&src.definition, src.texts.clone(), 0, true, *last),
             });
             r.screen_ticks += 1;
             menu.update_sprites(seq);
             let out = menu.frame(seq, pad.0, pad.1);
-            *last = Some(menu.cursor());
+            if !r.mickey {
+                *last = Some(menu.cursor());
+            }
             for sound in out.sounds {
                 game.sound_queue.push((sound, "game_over_menu"));
             }
             // Result 2 is Continue (FUN_1403fcbe0); result 1 is Load Game,
             // which needs the save screens (issue #32).
-            if out.picked == Some(2) {
+            if r.mickey {
+                match out.picked {
+                    // Result 9 (state 7): Mickey comes and the game over ends.
+                    Some(MICKEY_COMES) => {
+                        let tick = game.tick;
+                        game.event(serde_json::json!({"event":"mickey_prompt",
+                            "tick":tick,"result":MICKEY_COMES}));
+                        if super::mickey::arrive(&mut game, area.as_deref()) {
+                            *rt = None;
+                            game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
+                            return;
+                        }
+                        r.mickey = false;
+                        r.menu = None;
+                    }
+                    // Result 8 (state 8): the ordinary list.
+                    Some(MICKEY_REFUSED) => {
+                        let tick = game.tick;
+                        game.event(serde_json::json!({"event":"mickey_prompt",
+                            "tick":tick,"result":MICKEY_REFUSED}));
+                        r.mickey = false;
+                        r.menu = None;
+                        r.screen_ticks = 0;
+                    }
+                    _ => {}
+                }
+            } else if out.picked == Some(2) {
                 r.start_leaving();
             }
         }

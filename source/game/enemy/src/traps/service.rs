@@ -112,6 +112,11 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 256) => enable_occ,
         (1, 335) => disable_occ_bone,
         (1, 336) => enable_occ_bone,
+        (1, 344) => clear_occ,
+        (1, 26) => area_battle_set,
+        (1, 310) => obj_get_weight,
+        (1, 317) => no_gameover,
+        (4, 15) => mission_deactivate2d,
         (1, 270) => disable_anmatr_effect,
         (1, 271) => enable_anmatr_effect,
         (1, 268) => action_lightcycle,
@@ -348,6 +353,8 @@ forward_traps! {
     enable_occ = "obj_enable_occ", Some(0), None, None;
     disable_occ_bone = "obj_disable_occ_bone", Some(0), None, None;
     enable_occ_bone = "obj_enable_occ_bone", Some(0), None, None;
+    // 1:344 FUN_14042c500: the object's meshes are dropped (the host's).
+    clear_occ = "obj_clear_occ", Some(0), None, None;
     disable_anmatr_effect = "obj_motion_disable_anmatr_effect", Some(0), None, None;
     enable_anmatr_effect = "obj_motion_enable_anmatr_effect", Some(0), None, None;
     carpet_idle = "obj_carpet_obj_idle", Some(0), None, None;
@@ -377,6 +384,9 @@ forward_traps! {
     // Bell) stands up again with its sheet's HP; the host revives it.
     reraise = "obj_reraise", Some(0), None, None;
     mission_activate2d = "mission_activate2d", None, None, None;
+    // 4:15 FUN_1403fb4d0: the running mission's 2D widgets are taken down
+    // (FUN_1403fc0f0) when up, else +4 bit 1 asks for it; the host's.
+    mission_deactivate2d = "mission_deactivate2d", None, None, None;
     mission_set_timer_param = "mission_set_timer_param", None, None, None;
     mission_set_count_param = "mission_set_count_param", None, None, None;
     event_continue_control_off = "event_continue_control_off", None, None, None;
@@ -705,6 +715,26 @@ fn set_status(ctx: &mut Ctx<'_>, bit: u32, on: bool) {
     } else {
         ctx.world.status &= !bit;
     }
+}
+
+/// 1:26 FUN_14042e390: the current place's battle program (DAT_14071700e).
+fn area_battle_set(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    args[0] = Slot::int(crate::world::place_battle());
+    Ok(())
+}
+
+/// 1:310 FUN_14042c020: the object's entry weight (objentry +0x50, a float).
+fn obj_get_weight(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let weight = ctx.object(id)?.sys.entry_weight;
+    args[0] = Slot::float(weight);
+    Ok(())
+}
+
+/// 1:317 FUN_140430920: DAT_142a11400 bit 17.
+fn no_gameover(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    set_status(ctx, status::NO_GAMEOVER, true);
+    Ok(())
 }
 
 /// 1:187 and 1:188 FUN_140430840 / FUN_140430850: DAT_142a11400 bit 3.

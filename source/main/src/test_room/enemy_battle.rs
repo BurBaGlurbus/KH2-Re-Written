@@ -1283,6 +1283,7 @@ impl BattleActor {
                     spawn_args: spawned.args,
                     carried: spawned.carried,
                     character: entry.character,
+                    entry_weight: assets.weight,
                     entry_flags: entry.flags,
                     object_id: adopted
                         .as_ref()
@@ -1832,8 +1833,13 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 if let Some(battle) = actor.battle.as_mut() {
                     let reports = battle.brain.take_script_reports();
                     if let RoomWorld::Map(map) = &game.world {
-                        for &(bone, on) in &reports.occ {
-                            map.switch_colliders(actor.id, bone, on);
+                        for &occ in &reports.occ {
+                            match occ {
+                                super::enemy_script::Occ::Switch(bone, on) => {
+                                    map.switch_colliders(actor.id, bone, on)
+                                }
+                                super::enemy_script::Occ::Clear => map.clear_colliders(actor.id),
+                            }
                         }
                         // Its own meshes stay out of its body's solve (CB+0x80).
                         if let Brain::Script(a) = &mut battle.brain {
