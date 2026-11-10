@@ -144,6 +144,23 @@ struct Slide {
     /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
     pooh: Option<[f32; 3]>,
     sled: Option<[f32; 3]>,
+    /// The honey drops (PO07_PRIZE_L/M/S): (object, place, pod kind).
+    drops: Vec<(u32, [f32; 3], u8)>,
+    /// The hazards (subtype 0x15 PO07_F_PO040): place, struck (+0x100).
+    hazards: Vec<([f32; 3], bool)>,
+    /// The gopher (MGHachimitsuGopher, MGHachimitsu +0x200) and whether
+    /// Sora holds it (player +0x200).
+    gopher: Option<[f32; 3]>,
+    gopher_held: bool,
+    /// Pooh off the sled after a hit (FUN_14055d090): where he stays, and
+    /// his knock drift frames left (MCF2 +0x30 per frame for +0x34).
+    pooh_off: Option<[f32; 3]>,
+    pooh_knock: f32,
+    /// Sora's stun after a hit (+0xea0 = MCF2 +0x1c).
+    stun: f32,
+    /// The course frame's x axis last frame (the tour steers by it).
+    frame_x: [f32; 3],
+    offer: Option<u16>,
     over: bool,
 }
 
@@ -159,6 +176,19 @@ const PLAYER_PO08: u32 = 0x35d;
 /// 0x6a2 / 0x6a3).
 const BOUNCE_TIGGER: u32 = 0x6a2;
 const BOUNCE_ROO: u32 = 0x6a3;
+/// Hunny Slider's honey drops (S/M/L), hazards and gopher.
+const SLIDE_DROP_S: u32 = 2054;
+const SLIDE_DROP_M: u32 = 2055;
+const SLIDE_DROP_L: u32 = 2056;
+const SLIDE_HAZARD: u32 = 0x660;
+const SLIDE_GOPHER: u32 = 0x65f;
+/// [I] The pods', hazards', gopher's and Pooh's reach (their shape radii
+/// are collision records not decoded): a drop is taken within 120, a hazard
+/// hits within 150 (FUN_140544ec0 tests only those within 1000), Grab and
+/// Save are offered within 200.
+const SLIDE_DROP_REACH: f32 = 120.;
+const SLIDE_HAZARD_REACH: f32 = 150.;
+const SLIDE_OFFER_REACH: f32 = 200.;
 /// MGHachimitsuPo, drawn beside Sora, and the sled under him.
 const SLIDE_POOH: u32 = 0x65e;
 const SLIDE_SLED: u32 = 0x661;
@@ -376,6 +406,7 @@ fn load_slide(
     source: &data::probe_source::ProbeSource,
     variant: u8,
     mission: Option<&str>,
+    objects: &[::area::SpawnObject],
 ) -> Option<Slide> {
     let mut library = data::path_lookup::Library::open(source).ok()?;
     let bytes = library.read("minigame/po_07.bar").ok()?;
@@ -393,7 +424,30 @@ fn load_slide(
     let tiaf = read_tiaf(t42.get(2)?).ok()?;
     // The slide needs its mission: the course clear is the mission's signal.
     let mission = mission_of(&mut library, mission, pooh::Game::HunnySlider, variant)?;
-    let mut game = HunnySlider::new(mission, courses, tuning, 0, [0; 3]);
+    // The area's objects: the honey drops, the hazards and the gopher.
+    let mut drops = Vec::new();
+    let mut hazards = Vec::new();
+    let mut gopher = None;
+    for o in objects {
+        for e in &o.point.entities {
+            match e.object {
+                SLIDE_DROP_L | SLIDE_DROP_M | SLIDE_DROP_S => {
+                    let kind = (e.object - SLIDE_DROP_S) as u8;
+                    // [I] pod kind by size: L 0, M 1, S 2 (points 10, 5, 1).
+                    drops.push((e.object, e.position, 2 - kind));
+                }
+                SLIDE_HAZARD => hazards.push((e.position, false)),
+                SLIDE_GOPHER => gopher = gopher.or(Some(e.position)),
+                _ => {}
+            }
+        }
+    }
+    // FUN_140553560(k): the pods placed of each kind.
+    let mut placed = [0; 3];
+    for d in &drops {
+        placed[usize::from(d.2)] += 1;
+    }
+    let mut game = HunnySlider::new(mission, courses, tuning, 0, placed);
     game.begin(pooh::mission::ScoreRecord::default());
     let cache = NodeCache::new(&tiaf);
     Some(Slide {
@@ -406,6 +460,15 @@ fn load_slide(
         lean: None,
         pooh: None,
         sled: None,
+        drops,
+        hazards,
+        gopher,
+        gopher_held: false,
+        pooh_off: None,
+        pooh_knock: 0.,
+        stun: 0.,
+        frame_x: [1., 0., 0.],
+        offer: None,
         over: false,
     })
 }
@@ -771,7 +834,12 @@ fn slide_tick(
             .missions
             .first()
             .map(|(_, n)| n.clone());
-        pooh.slide = load_slide(&gallery.source, start.variant, name.as_deref());
+        pooh.slide = load_slide(
+            &gallery.source,
+            start.variant,
+            name.as_deref(),
+            &area.current.state.objects,
+        );
         game.event(serde_json::json!({"event":"hunny_slider_start","tick":tick,
             "variant":start.variant,"loaded":pooh.slide.is_some()}));
     }
@@ -783,7 +851,22 @@ fn slide_tick(
     ACTIVE.store(true, Ordering::Relaxed);
     let [x, y, magnitude] = controller::analog(game.pad_data.left);
     let side = if tour() {
-        ((tick as f32) * 0.03).sin()
+        // [Tour setup] Sway, but steer away from a hazard close ahead
+        // (across last frame's course x axis).
+        let here = s.sled.unwrap_or([0.; 3]);
+        let x = s.frame_x;
+        let near = s
+            .hazards
+            .iter()
+            .filter(|h| !h.1)
+            .map(|h| [h.0[0] - here[0], h.0[1] - here[1], h.0[2] - here[2]])
+            .filter(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 900.)
+            .map(|d| d[0] * x[0] + d[1] * x[1] + d[2] * x[2])
+            .find(|across| across.abs() < 250.);
+        match near {
+            Some(across) => -across.signum(),
+            None => ((tick as f32) * 0.03).sin(),
+        }
     } else {
         (Vec2::new(x, -y).normalize_or_zero() * magnitude).x
     };
@@ -800,9 +883,89 @@ fn slide_tick(
             );
         }
     }
+    // Last frame's place of Sora (the sled) and Pooh.
+    let sora_at = s.sled.unwrap_or([0.; 3]);
+    let d3 = |a: [f32; 3], b: [f32; 3]| {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    // FUN_140544ec0 / FUN_14054c8c0: a hazard hits Sora (not stunned); a
+    // held gopher takes it instead (FUN_140561600 [U]: the gopher is let go
+    // here), else counter 0 -1 (MS201, in the slider), the hit motion
+    // 0x0e, and Pooh is knocked off (FUN_14055d090 [U body]).
+    let mut sora_hit = false;
+    if s.stun > 0. {
+        s.stun -= 1.;
+    } else {
+        for h in s.hazards.iter_mut().filter(|h| !h.1) {
+            if d3(h.0, sora_at) < SLIDE_HAZARD_REACH {
+                h.1 = true;
+                if std::mem::take(&mut s.gopher_held) {
+                    game.event(serde_json::json!({"event":"hunny_slider_gopher_lost","tick":tick}));
+                } else {
+                    sora_hit = true;
+                }
+                break;
+            }
+        }
+    }
+    let tuning = s.game.courses.get(s.game.index).and_then(|c| {
+        s.game
+            .tuning
+            .get(usize::from(c.course).checked_sub(1)?)
+            .copied()
+    });
+    if sora_hit {
+        s.stun = tuning.map_or(90., |t| t.hit_stun);
+        s.pooh_off = s.pooh;
+        s.pooh_knock = 10.;
+        let gm = &mut *game;
+        gm.sora.player.capture_motion(0x0e, 8., &gm.clips);
+        s.lean = None;
+        game.event(serde_json::json!({"event":"hunny_slider_hit","tick":tick}));
+    }
+    // The pods Sora reaches (FUN_140545b40 counts and scores them).
+    let mut prizes = Vec::new();
+    s.drops.retain(|d| {
+        let take = d3(d.1, sora_at) < SLIDE_DROP_REACH;
+        if take {
+            prizes.push(d.2);
+        }
+        !take
+    });
+    // FUN_14054ca90's offers: Grab (498) on the gopher not held and in
+    // reach, else Save (461) on Pooh off the sled and in reach.
+    let gopher_near =
+        !s.gopher_held && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_OFFER_REACH);
+    let pooh_near = s.pooh_knock <= 0.
+        && s.pooh_off
+            .is_some_and(|p| d3(p, sora_at) < SLIDE_OFFER_REACH);
+    let offer = if gopher_near {
+        Some(Command::GrabGopher as u16)
+    } else if pooh_near {
+        Some(Command::Save as u16)
+    } else {
+        None
+    };
+    let taken = TAKEN.swap(false, Ordering::Relaxed) || (tour() && offer.is_some());
+    if let (Some(c), true) = (offer, taken) {
+        game.event(serde_json::json!({"event":"hunny_slider_command","tick":tick,"command":c}));
+        if c == Command::GrabGopher as u16 {
+            s.gopher_held = true;
+            s.gopher = None;
+        } else {
+            // Save: Pooh back on, motion 0x14 / 0x15 [O; not played here].
+            s.pooh_off = None;
+        }
+    }
+    s.offer = offer;
+    if let Ok(mut o) = OFFER.lock() {
+        *o = offer;
+    }
     let mut events = s.game.step(&SliderInput {
         frames: 1,
-        ..SliderInput::default()
+        sora_hit,
+        pooh_hit: false,
+        prizes,
     });
     s.game.mission.drain(&mut events);
     for e in events {
@@ -859,6 +1022,7 @@ fn slide_tick(
         // exe casts them in the frame turned to the floor's normal; this
         // uses the course frame as it is.
         let x = [frame[0][0], frame[0][1], frame[0][2]];
+        s.frame_x = x;
         let along = |p: [f32; 3]| {
             let o = transform_point(&frame, [0., -80., 0.]);
             (p[0] - o[0]) * x[0] + (p[1] - o[1]) * x[1] + (p[2] - o[2]) * x[2]
@@ -901,6 +1065,19 @@ fn slide_tick(
         // FUN_1403b6420 with the frame's z column, as the ride's pose.
         game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
         s.pooh = Some(floor(pooh_lateral));
+        // FUN_14055cdc0: knocked, Pooh drifts away from his side by MCF2
+        // +0x30 per frame for +0x34 frames and stays off the sled until
+        // saved [I: he keeps the slide's pace, placed in the frame].
+        if let Some(off) = s.pooh_off.as_mut() {
+            if s.pooh_knock > 0. {
+                s.pooh_knock -= 1.;
+                let side = if pooh_lateral > s.lateral { 1. } else { -1. };
+                *off = floor(pooh_lateral + side * 10. * (10. - s.pooh_knock));
+            } else {
+                *off = floor(pooh_lateral + 100.);
+            }
+            s.pooh = Some(*off);
+        }
         s.sled = Some(here);
     }
     if let Some(lean) = play_lean {
@@ -1229,6 +1406,19 @@ pub fn present(
     if let Some(s) = pooh.slide.as_ref() {
         balloons.extend(s.pooh.map(|p| (SLIDE_POOH, p)));
         balloons.extend(s.sled.map(|p| (SLIDE_SLED, p)));
+        balloons.extend(s.gopher.map(|p| (SLIDE_GOPHER, p)));
+        for h in &s.hazards {
+            balloons.push((SLIDE_HAZARD, h.0));
+        }
+        // Only the drops near Sora are drawn (there are hundreds).
+        let here = s.sled.unwrap_or([0.; 3]);
+        for d in &s.drops {
+            let far =
+                (d.1[0] - here[0]).abs() + (d.1[1] - here[1]).abs() + (d.1[2] - here[2]).abs();
+            if far < 6000. {
+                balloons.push((d.0, d.1));
+            }
+        }
     }
     if let Some(r) = pooh.rescue.as_ref() {
         balloons.push((RESCUE_POOH, r.pooh));
