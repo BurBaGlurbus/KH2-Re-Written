@@ -187,6 +187,12 @@ struct Rescue {
     spots: Vec<(bool, [f32; 3])>,
     /// The blown props and the balloon: (object entry, position).
     props: Vec<(u32, [f32; 3])>,
+    /// MGOarashiGimObj's drift for each spot (first) and prop, from its MGIF
+    /// row (FUN_140559b60); None without a row.
+    spot_drift: Vec<Option<br::BlownProp>>,
+    prop_drift: Vec<Option<br::BlownProp>>,
+    spot_seen: Vec<bool>,
+    prop_seen: Vec<bool>,
     /// The camera point last frame (the scroll moves Sora with it), and its
     /// move this frame.
     last: Option<[f32; 3]>,
@@ -250,6 +256,8 @@ fn load_rescue(
     let mut piglet_drift = None;
     let mut spots = Vec::new();
     let mut props = Vec::new();
+    let mut spot_drift = Vec::new();
+    let mut prop_drift = Vec::new();
     for o in objects {
         for e in &o.point.entities {
             let p = [e.position[0], e.position[1], 0.];
@@ -265,8 +273,14 @@ fn load_rescue(
                         piglet_drift = Some(piglet_from_row(row, p, e.rotation[1], &mcf2));
                     }
                 }
-                RESCUE_WEE | RESCUE_GIANT => spots.push((e.object == RESCUE_GIANT, p)),
-                x if RESCUE_PROPS.contains(&x) => props.push((x, p)),
+                RESCUE_WEE | RESCUE_GIANT => {
+                    spots.push((e.object == RESCUE_GIANT, p));
+                    spot_drift.push(prop_drift_of(&mgif, o, e, p, &mcf2));
+                }
+                x if RESCUE_PROPS.contains(&x) => {
+                    props.push((x, p));
+                    prop_drift.push(prop_drift_of(&mgif, o, e, p, &mcf2));
+                }
                 _ => {}
             }
         }
@@ -286,6 +300,10 @@ fn load_rescue(
         rescued: false,
         spots,
         props,
+        spot_seen: vec![false; spot_drift.len()],
+        prop_seen: vec![false; prop_drift.len()],
+        spot_drift,
+        prop_drift,
         last: None,
         last_move: [0.; 3],
         over: false,
@@ -323,6 +341,35 @@ fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Pigl
         rate,
         pos,
     }
+}
+
+/// A spot's or prop's drift from its MGIF row (FUN_14055aa30: the same
+/// heading, speed and wobble as Piglet's, and the bob from the row's +0x1c
+/// amplitude and +0x1a period).
+fn prop_drift_of(
+    mgif: &[u8],
+    o: &::area::SpawnObject,
+    e: &data::ard::Entity,
+    p: [f32; 3],
+    mcf2: &Mcf2,
+) -> Option<br::BlownProp> {
+    let i = o.point.entities.iter().position(|x| std::ptr::eq(x, e))?;
+    let row = mgif_row(mgif, o.set.to_le_bytes(), i)?;
+    let g = piglet_from_row(row, p, e.rotation[1], mcf2);
+    let h = |k: usize| i16::from_le_bytes([row[k], row[k + 1]]);
+    Some(br::BlownProp {
+        dir: g.dir,
+        speed: g.speed,
+        wobble: [0.; 3],
+        phase: g.phase,
+        radius: g.radius,
+        rate: g.rate,
+        bob_amp: f32::from(h(0x1c)),
+        bob_period: f32::from(h(0x1a)),
+        bob_t: 0.,
+        bob: 0.,
+        pos: p,
+    })
 }
 
 fn load_slide(
@@ -1012,6 +1059,42 @@ fn rescue_tick(
         let scroll = r.last_move;
         d.step(screen, scroll, &mut r.rng);
         r.piglet = Some(d.pos);
+    }
+    // The spots and the blown props drift and bob (FUN_140559b60). [I] Each
+    // starts once it first comes on screen: what holds them until the
+    // camera reaches them in the exe (the +0xd30 timer branch, which only
+    // scrolls them, or the engine's culling) is not traced.
+    let view = node_local(&r.path, r.game.scroll.pos);
+    let on_screen = |p: [f32; 3]| {
+        let eye = [
+            view[3][0] + RESCUE_EYE[0],
+            view[3][1] + RESCUE_EYE[1],
+            view[3][2] + RESCUE_EYE[2],
+        ];
+        let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+        let along = |k: usize| rel[0] * view[k][0] + rel[1] * view[k][1] + rel[2] * view[k][2];
+        let depth = along(2).max(1.);
+        let tv = (minigame_room::vertical(40.) * 0.5).tan();
+        (along(0) / (depth * tv * 4. / 3.)).abs() <= 1. && (along(1) / (depth * tv)).abs() <= 1.
+    };
+    let scroll_x = r.last_move[0];
+    for (k, d) in r.spot_drift.iter_mut().enumerate() {
+        if let Some(d) = d.as_mut()
+            && (r.spot_seen[k] || on_screen(d.pos))
+        {
+            r.spot_seen[k] = true;
+            d.step(scroll_x);
+            r.spots[k].1 = d.pos;
+        }
+    }
+    for (k, d) in r.prop_drift.iter_mut().enumerate() {
+        if let Some(d) = d.as_mut()
+            && (r.prop_seen[k] || on_screen(d.pos))
+        {
+            r.prop_seen[k] = true;
+            d.step(scroll_x);
+            r.props[k].1 = d.pos;
+        }
     }
     // The offers (FUN_14054ae70).
     let near_spot = |giant: bool| {

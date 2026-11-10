@@ -321,6 +321,69 @@ impl Piglet {
     }
 }
 
+/// MGOarashiGimObj's drift (FUN_140559b60, the branch with no hit timer +0xd30): the
+/// tornado spots and the blown props move on their MGIF row as Piglet does
+/// (heading * speed, the scroll's x, the wobble circle) and bob up and down by
+/// `amp * sin(2 pi t / period)` (+0xdc0 / +0xdc4 from the row's +0x1c / +0x1a).
+/// FUN_140543380's pull toward the Wee spot while Sora's tornado runs
+/// (FUN_14055bdb0) is not translated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlownProp {
+    /// +0xd94 heading, +0xda0 speed.
+    pub dir: V3,
+    pub speed: f32,
+    /// +0xda4 the wobble (and bob) offset last frame; +0xdb4 phase, +0xdb8
+    /// radius, +0xdbc rate.
+    pub wobble: V3,
+    pub phase: f32,
+    pub radius: f32,
+    pub rate: f32,
+    /// +0xdc0 bob amplitude, +0xdc4 period, +0xdc8 clock, +0xdcc offset.
+    pub bob_amp: f32,
+    pub bob_period: f32,
+    pub bob_t: f32,
+    pub bob: f32,
+    pub pos: V3,
+}
+
+/// FUN_14055bbe0: an angle back into -pi..pi.
+fn wrap_pi(mut a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if a <= 0.0 {
+        while a < -PI {
+            a += TAU;
+        }
+    } else {
+        while PI < a {
+            a -= TAU;
+        }
+    }
+    a
+}
+
+impl BlownProp {
+    /// One frame; `scroll_x` is the camera's move along x (FUN_140543370).
+    pub fn step(&mut self, scroll_x: f32) {
+        let base = sub(self.pos, self.wobble);
+        let mut moved = add(base, scale(self.dir, FRAME * self.speed));
+        moved[0] += scroll_x;
+        self.phase = wrap_pi(FRAME * self.rate + self.phase);
+        let w = scale([self.phase.cos(), self.phase.sin(), 0.0], self.radius);
+        self.pos = add(moved, w);
+        self.pos[1] += self.bob;
+        self.wobble = sub(self.pos, moved);
+        self.pos[2] = 0.0;
+        if 0.0 < self.bob_period {
+            let before = self.bob_t * std::f32::consts::TAU;
+            self.bob_t += FRAME;
+            while self.bob_period < self.bob_t {
+                self.bob_t -= self.bob_period;
+            }
+            self.bob = (before / self.bob_period).sin() * self.bob_amp;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,6 +441,31 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 50);
+    }
+
+    #[test]
+    fn blown_prop_drifts_scrolls_and_bobs() {
+        let mut p = BlownProp {
+            dir: [1.0, 0.0, 0.0],
+            speed: 2.0,
+            wobble: [0.0; 3],
+            phase: 0.0,
+            radius: 0.0,
+            rate: 0.0,
+            bob_amp: 10.0,
+            bob_period: 4.0,
+            bob_t: 0.0,
+            bob: 0.0,
+            pos: [0.0, 100.0, 0.0],
+        };
+        p.step(3.0);
+        assert_eq!(p.pos, [5.0, 100.0, 0.0]);
+        p.step(0.0);
+        // the bob set last frame (sin(2 pi * 0 / 4) = 0) then sin(2 pi / 4) * 10
+        assert_eq!(p.pos[0], 7.0);
+        assert!((p.bob - 10.0).abs() < 1e-4);
+        p.step(0.0);
+        assert!((p.pos[1] - 110.0).abs() < 1e-3);
     }
 
     #[test]
