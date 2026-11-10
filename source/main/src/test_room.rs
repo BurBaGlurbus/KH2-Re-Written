@@ -8551,6 +8551,15 @@ pub fn simulate(
     } else {
         std::mem::take(&mut game.face_queued) | deck_buttons.face
     };
+    // Mickey's deck (mode 1, DAT_1405cc458): Square takes Pearl.
+    let face = if game.mickey.as_ref().is_some_and(|m| !m.fell)
+        && face & player::mickey::PEARL_FACE_BIT != 0
+    {
+        mickey::press(&mut game, player::mickey::command::PEARL);
+        face & !player::mickey::PEARL_FACE_BIT
+    } else {
+        face
+    };
     // The limit tour: full MP before each limit, and Trinity Limit.
     if game.limit_tour {
         if limit_tour::refill(tick) {

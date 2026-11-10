@@ -500,7 +500,9 @@ pub fn tick(
     } = res;
     let Some(r) = rt.as_mut() else { return };
     let phase_before = r.phase;
-    let pad = if *tour {
+    // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Mickey's prompt takes its first row.
+    let mickey_tour = r.mickey && std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1");
+    let pad = if *tour || mickey_tour {
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)
     } else {

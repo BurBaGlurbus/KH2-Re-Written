@@ -43,6 +43,7 @@ pub struct MickeyTurn {
     pub fell: bool,
     /// Sora's own numbers while Mickey's stand in their place.
     pub sora_vitals: fighter::Vitals,
+    pub sora_mp: player::magic::Mp,
     /// The friends FUN_140400a30 took off the field.
     pub left: Vec<usize>,
 }
@@ -97,6 +98,13 @@ fn mickey_hp(game: &Game) -> Option<(i32, i32)> {
     (r.max_hp != 0).then(|| (i32::from(r.hp.min(r.max_hp)), i32::from(r.max_hp)))
 }
 
+/// Mickey's MP: his record's maximum (+7), filled at once by FUN_1403c2040.
+/// [I] An empty record leaves him Sora's MP.
+fn mickey_mp(game: &Game) -> Option<i32> {
+    let r = save::state::Record::read(&game.save.base, usize::from(CHARACTER) - 1);
+    (r.max_mp != 0).then_some(i32::from(r.max_mp))
+}
+
 /// FUN_1404158c0 (step 7 of the game over, after result 9): Mickey is made
 /// beside Sora and takes the controls; the appearances count up.
 pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
@@ -129,6 +137,11 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     let front = Vec3::new(sora_yaw.sin(), 0., sora_yaw.cos());
     let at = Vec3::from_array(sora_at) + front * mickey::ARRIVE_RADIUS;
     let sora_vitals = game.sora.vitals.clone();
+    let sora_mp = game.sora.player.mp;
+    if let Some(mp) = mickey_mp(game) {
+        game.sora.player.mp = player::magic::Mp::new(mp);
+        game.sora.player.mp_charging = false;
+    }
     game.sora.player.position = at.to_array();
     game.sora.player.yaw = (-front.x).atan2(-front.z);
     game.sora.player.revive();
@@ -158,6 +171,7 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         point_frames: step,
         fell: false,
         sora_vitals,
+        sora_mp,
         left,
     });
     game.event(
@@ -172,6 +186,7 @@ fn hand_back(game: &mut Game, m: &MickeyTurn) {
     let hp = game.sora.vitals.hp;
     game.sora.vitals = m.sora_vitals.clone();
     game.sora.vitals.hp = hp;
+    game.sora.player.mp = m.sora_mp;
     for &i in &m.left {
         if let Some(member) = game.party.get_mut(i) {
             member.stored = false;
@@ -217,9 +232,13 @@ pub fn tick(mut game: ResMut<Game>) {
         game.mickey = Some(m);
         return;
     }
-    // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Triangle every 20 ticks of his turn.
-    if tour && tick.is_multiple_of(20) {
+    // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Triangle every 20 ticks of his turn,
+    // and Square (Pearl) at ticks 10 and 70 of each 300.
+    if tour && tick.is_multiple_of(20) && !(0..120).contains(&(tick % 300)) {
         game.rc_queued = true;
+    }
+    if tour && matches!(tick % 300, 10 | 70) {
+        game.face_queued |= mickey::PEARL_FACE_BIT;
     }
     // [I] FUN_1403c7e70 (a motion of his runs) is taken to hold while the
     // light motion's time runs.
@@ -254,6 +273,24 @@ pub fn press(game: &mut Game, command: u16) {
         return;
     };
     let tick = game.tick;
+    // [I] Pearl takes its MP cost (the command's +0x1c, 18) as a deck row
+    // with a cost does; without the MP it is not taken.
+    if command == mickey::command::PEARL {
+        let cost = game
+            .second_deck
+            .as_ref()
+            .and_then(|d| d.commands.get(&command))
+            .map_or(18, |c| i32::from(c.cost));
+        if game.sora.player.mp.cur < cost || game.sora.player.mp_charging {
+            game.event(
+                serde_json::json!({"event":"mickey_pearl_refused","tick":tick,
+                "mp":game.sora.player.mp.cur,"cost":cost}),
+            );
+            game.mickey = Some(m);
+            return;
+        }
+        game.sora.player.mp.cur -= cost;
+    }
     let r = m.turn.press(command);
     game.event(
         serde_json::json!({"event":"mickey_command","tick":tick,"command":command,
@@ -282,14 +319,21 @@ pub fn press(game: &mut Game, command: u16) {
 
 fn apply(game: &mut Game, r: &Requests) {
     let Game { sora, clips, .. } = game;
-    if let Some(slot) = r.motion
-        && sora.player.capture_motion(slot as u16, BLEND, clips)
-    {
+    let Some(slot) = r.motion else {
+        return;
+    };
+    let started = sora.player.capture_motion(slot as u16, BLEND, clips);
+    if started {
         if let Some(next) = r.then {
             sora.player.queue_motion(next as u16, BLEND);
         }
         game.action_started = game.tick;
     }
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"mickey_motion","tick":tick,"slot":slot,
+        "started":started}),
+    );
 }
 
 /// Record 1's offer while Mickey plays: his light, or the revive on Sora.

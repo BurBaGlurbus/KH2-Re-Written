@@ -43,6 +43,14 @@ pub mod command {
     /// Mickey's own fall (FUN_1404150e0).
     pub const FALL: u16 = 0x22a;
 }
+/// Mickey's deck: FUN_1404060e0 mode 1 hands FUN_1403b19b0 the three rows
+/// of DAT_1405cc458, (command, selector): 0x1c6 on selector 1 (FUN_1403b1590
+/// shows the reaction command there), Pearl on 3 (Square) and Attack on 4
+/// (Cross).
+pub const DECK: [(u16, u16); 3] = [(0x1c6, 1), (command::PEARL, 3), (1, 4)];
+/// The face bit of selector 3 (Square) in the room's list-deck buttons.
+pub const PEARL_FACE_BIT: u8 = 1 << 2;
+
 /// The motions FUN_140415500 and FUN_140414eb0 start.
 pub mod motion {
     pub const PEARL: i32 = 0xc2;
