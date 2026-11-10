@@ -325,6 +325,9 @@ struct Slide {
     lean: Option<u16>,
     pooh_motion: (u16, u64),
     sled_motion: (u16, u64),
+    /// The course-4 drop ran (+0x208), and the motion Pooh follows with.
+    dropped: bool,
+    pooh_then: Option<u16>,
     /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
     pooh: Option<[f32; 3]>,
     sled: Option<[f32; 3]>,
@@ -645,6 +648,8 @@ fn load_slide(
         lean: None,
         pooh_motion: (0, 0),
         sled_motion: (0, 0),
+        dropped: false,
+        pooh_then: None,
         pooh: None,
         sled: None,
         drops,
@@ -1253,6 +1258,25 @@ fn slide_tick(
     if s.game.index != course_before {
         s.lateral = 0.;
     }
+    // FUN_140543ca0 -> FUN_14054d5b0: once, on course 4 past 671
+    // (DAT_1406017d8), Sora and the sled play the drop 0xad, Pooh 0xad and
+    // then 0xfe.
+    if !s.dropped
+        && s.game
+            .courses
+            .get(s.game.index)
+            .is_some_and(|c| c.course == 4)
+        && 671. <= s.game.pos
+    {
+        s.dropped = true;
+        let drop = minigame::pooh::objects::hunny_slider::DROP;
+        let gm = &mut *game;
+        gm.sora.player.capture_motion(drop, 8., &gm.clips);
+        s.sled_motion = (drop, tick);
+        s.pooh_motion = (drop, tick);
+        s.pooh_then = Some(0xfe);
+        game.event(serde_json::json!({"event":"hunny_slider_drop","tick":tick}));
+    }
     let Some(course) = s.game.courses.get(s.game.index).map(|c| c.course) else {
         return;
     };
@@ -1308,7 +1332,9 @@ fn slide_tick(
         // FUN_14054bf10 (player slot 4): the lean for this frame's sideways
         // speed on Sora (the sled's and Pooh's own are not played), blend 8.
         let (lean, pooh_lean) = minigame::pooh::objects::hunny_slider::lean(s.lateral - before);
-        if s.lean != Some(lean) {
+        let dropping =
+            s.dropped && tick.saturating_sub(s.pooh_motion.1) < 60 && s.pooh_then.is_some();
+        if s.lean != Some(lean) && !dropping {
             s.lean = Some(lean);
             play_lean = Some(lean);
             // The sled plays Sora's lean, Pooh his own (blend 8).
@@ -1661,6 +1687,19 @@ pub fn present(
     // of each animated object.
     let mut animated: Vec<(u64, u32, [f32; 3], u16, u32)> = Vec::new();
     let now = pooh.clock;
+    // FUN_14054d5b0: Pooh follows his drop (0xad) with 0xfe when it ends.
+    {
+        let pooh = &mut *pooh;
+        if let Some(s) = pooh.slide.as_mut()
+            && let Some(next) = s.pooh_then
+            && let Some(Some(am)) = pooh.anim_models.get_mut(&SLIDE_POOH)
+            && let Some(a) = am.anim(&gallery.source, s.pooh_motion.0)
+            && now.saturating_sub(s.pooh_motion.1) >= u64::from(a.length())
+        {
+            s.pooh_motion = (next, now);
+            s.pooh_then = None;
+        }
+    }
     if let Some(g) = pooh.game.as_ref() {
         for (k, h) in g.hoppers.iter().enumerate() {
             let object = if h.who == bb::Hopper::Tigger {
