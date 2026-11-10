@@ -86,6 +86,10 @@ struct Game8 {
     /// Tigger (0x6a2) and Roo (0x6a3) hopping beside Sora
     /// (ACTION_PO_JUMP_TIGGER / _ROO), from the area's spawn sets.
     hoppers: Vec<bb::HopperState>,
+    /// Each hopper's motion and the tick it started.
+    hopper_motion: Vec<(u16, u64)>,
+    /// Pooh's spawn (PO08_N_PO010).
+    pooh_at: Option<[f32; 3]>,
     over: bool,
 }
 
@@ -99,7 +103,97 @@ pub struct Pooh {
     /// Sora wears the game's player body (set here, taken off at the end).
     wearing: bool,
     models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
+    /// The animated objects' models and motions, read on first use.
+    anim_models: HashMap<u32, Option<AnimModel>>,
+    /// The game tick last seen (the animations' clock).
+    clock: u64,
 }
+
+/// An object drawn with its motions: the model and each motion slot's
+/// per-tick vertex frames (`npcs::Anim`). The 100 Acre Wood objects keep
+/// their motions at their own ids (Tigger's hops 3..5, the slide Pooh's
+/// leans 0x9a / 0x9b sit in those slots).
+struct AnimModel {
+    model: data::model_inspection::InspectionModel,
+    set: (String, usize, [u8; 16]),
+    anims: HashMap<u16, Option<Arc<crate::npcs::Anim>>>,
+}
+
+impl AnimModel {
+    fn load(source: &data::probe_source::ProbeSource, object: u32) -> Option<Self> {
+        let mut library = data::path_lookup::Library::open(source).ok()?;
+        let objects = data::objentry::read(&library.read("00objentry.bin").ok()?).ok()?;
+        let o = objects.iter().find(|o| o.object_id == object)?;
+        let name = |b: &[u8]| {
+            String::from_utf8_lossy(b)
+                .trim_end_matches('\0')
+                .to_string()
+        };
+        let found = library.find(&format!("obj/{}.mdlx", name(&o.model_name)))?;
+        let mut models = data::model_inspection::read_model_at(
+            source,
+            found.index,
+            found.ordinal,
+            found.name_hash,
+        )
+        .ok()?;
+        if models.is_empty() {
+            return None;
+        }
+        let mut model = models.remove(0);
+        model.merge_parts_by_texture();
+        let set_name = name(&o.animation_name);
+        let set_name = set_name.trim_end_matches(".mset");
+        let set = library.find(&format!("obj/{set_name}.mset"))?;
+        Some(AnimModel {
+            model,
+            set: (set.index.to_owned(), set.ordinal, set.name_hash),
+            anims: HashMap::new(),
+        })
+    }
+
+    /// The motion at slot `id`, read once.
+    fn anim(
+        &mut self,
+        source: &data::probe_source::ProbeSource,
+        id: u16,
+    ) -> Option<Arc<crate::npcs::Anim>> {
+        let (index, ordinal, hash) = (&self.set.0, self.set.1, self.set.2);
+        let model = &self.model;
+        self.anims
+            .entry(id)
+            .or_insert_with(|| {
+                let m =
+                    data::motion::read_slots_each(source, index, ordinal, hash, &[usize::from(id)])
+                        .ok()?
+                        .into_iter()
+                        .next()
+                        .flatten()?;
+                crate::npcs::build_anim(model, &Arc::new(m), None)
+                    .ok()
+                    .map(Arc::new)
+            })
+            .clone()
+    }
+}
+
+/// The frame of an animation `t` ticks after it started: it holds the
+/// last frame or wraps to its loop start.
+fn anim_frame(a: &crate::npcs::Anim, t: u32) -> usize {
+    let len = a.length();
+    if t < len {
+        return t as usize;
+    }
+    let start = a.loop_start.min(len - 1);
+    (start + (t - start) % (len - start).max(1)) as usize
+}
+
+/// A drawn animated object (its key in this tick's list) and one of its
+/// parts.
+#[derive(Component)]
+pub struct AnimHolder(u64, u32);
+#[derive(Component)]
+pub struct AnimPart(u64, usize);
 
 /// A drawn object: its index in the drawn list and its object entry.
 #[derive(Component)]
@@ -139,8 +233,11 @@ struct Slide {
     groups_for: Option<usize>,
     /// The walls' distances along the frame's x this frame (left, right).
     walls: (f32, f32),
-    /// The lean motion playing on Sora (FUN_14054bf10).
+    /// The lean motion playing on Sora (FUN_14054bf10), and Pooh's and the
+    /// sled's with the tick each started.
     lean: Option<u16>,
+    pooh_motion: (u16, u64),
+    sled_motion: (u16, u64),
     /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
     pooh: Option<[f32; 3]>,
     sled: Option<[f32; 3]>,
@@ -175,6 +272,7 @@ const PLAYER_PO08: u32 = 0x35d;
 /// Balloon Bounce's Tigger and Roo (MGJumpPooh's class on objentries
 /// 0x6a2 / 0x6a3).
 const BOUNCE_TIGGER: u32 = 0x6a2;
+const BOUNCE_POOH: u32 = 0x663;
 const BOUNCE_ROO: u32 = 0x6a3;
 /// Hunny Slider's honey drops (S/M/L), hazards and gopher.
 const SLIDE_DROP_S: u32 = 2054;
@@ -458,6 +556,8 @@ fn load_slide(
         groups_for: None,
         walls: (0., 0.),
         lean: None,
+        pooh_motion: (0, 0),
+        sled_motion: (0, 0),
         pooh: None,
         sled: None,
         drops,
@@ -513,6 +613,8 @@ fn load(
         score: 0,
         mission,
         hoppers: Vec::new(),
+        hopper_motion: Vec::new(),
+        pooh_at: None,
         over: false,
     })
 }
@@ -585,6 +687,7 @@ pub fn tick(
     mut rig: ResMut<CameraRig>,
 ) {
     let tick = game.tick;
+    pooh.clock = tick;
     let start = minigame_room::current().filter(|(s, _)| {
         matches!(
             s.game,
@@ -649,6 +752,9 @@ pub fn tick(
         if let Some(g) = pooh.game.as_mut() {
             for o in &area.current.state.objects {
                 for e in &o.point.entities {
+                    if e.object == BOUNCE_POOH {
+                        g.pooh_at = Some(e.position);
+                    }
                     let who = match e.object {
                         BOUNCE_TIGGER => bb::Hopper::Tigger,
                         BOUNCE_ROO => bb::Hopper::Roo,
@@ -660,6 +766,7 @@ pub fn tick(
                     let h =
                         bb::HopperState::enter(who, e.position, &g.world.tuning, &mut g.world.rng);
                     g.hoppers.push(h);
+                    g.hopper_motion.push((bb::HOP_FALL, tick));
                 }
             }
         }
@@ -692,14 +799,26 @@ pub fn tick(
     // Sora; their motions are not played [I: no motion player state is
     // handed in].
     let sora_at = g.player.pos;
-    for h in &mut g.hoppers {
-        h.step(
-            bb::MotionNow::default(),
+    for (k, h) in g.hoppers.iter_mut().enumerate() {
+        let (motion, since) = g.hopper_motion.get(k).copied().unwrap_or((0, tick));
+        let now = bb::MotionNow {
+            motion,
+            time: (tick - since) as f32,
+            busy: false,
+        };
+        for e in h.step(
+            now,
             sora_at,
             &g.world.tramp,
             &g.world.tuning,
             &mut g.world.rng,
-        );
+        ) {
+            if let ObjEvent::Motion { motion, .. } | ObjEvent::QueueMotion { motion, .. } = e
+                && let Some(m) = g.hopper_motion.get_mut(k)
+            {
+                *m = (motion, tick);
+            }
+        }
     }
     // The wave schedule (MGJump's task, FUN_1405468b0).
     let names = g
@@ -1048,10 +1167,13 @@ fn slide_tick(
         };
         // FUN_14054bf10 (player slot 4): the lean for this frame's sideways
         // speed on Sora (the sled's and Pooh's own are not played), blend 8.
-        let (lean, _) = minigame::pooh::objects::hunny_slider::lean(s.lateral - before);
+        let (lean, pooh_lean) = minigame::pooh::objects::hunny_slider::lean(s.lateral - before);
         if s.lean != Some(lean) {
             s.lean = Some(lean);
             play_lean = Some(lean);
+            // The sled plays Sora's lean, Pooh his own (blend 8).
+            s.sled_motion = (lean, tick);
+            s.pooh_motion = (pooh_lean, tick);
         }
         // FUN_14054cf60: Pooh kept 70 apart, on the side with room.
         let pooh_lateral = if s.lateral + SLIDE_POOH_GAP <= hi.max(lo) {
@@ -1373,7 +1495,9 @@ pub fn present(
     mut pooh: ResMut<Pooh>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     root: Option<Res<SceneRoot>>,
-    mut parts: Query<(Entity, &BalloonPart, &mut Transform)>,
+    mut parts: Query<(Entity, &BalloonPart, &mut Transform), Without<AnimHolder>>,
+    mut holders: Query<(Entity, &AnimHolder, &mut Transform), Without<BalloonPart>>,
+    anim_parts: Query<(&AnimPart, &Mesh3d)>,
 ) {
     let Some(root) = root else { return };
     // (object entry, game-space position) of each drawn object.
@@ -1393,19 +1517,35 @@ pub fn present(
                 .collect()
         })
         .unwrap_or_default();
+    // (key, object, game-space position, motion, ticks since it started)
+    // of each animated object.
+    let mut animated: Vec<(u64, u32, [f32; 3], u16, u32)> = Vec::new();
+    let now = pooh.clock;
     if let Some(g) = pooh.game.as_ref() {
-        for h in &g.hoppers {
+        for (k, h) in g.hoppers.iter().enumerate() {
             let object = if h.who == bb::Hopper::Tigger {
                 BOUNCE_TIGGER
             } else {
                 BOUNCE_ROO
             };
-            balloons.push((object, h.pos));
+            let (m, since) = g.hopper_motion.get(k).copied().unwrap_or((0, now));
+            animated.push((k as u64, object, h.pos, m, now.saturating_sub(since) as u32));
+        }
+        // [I] Pooh (MGJumpPooh 0x663) stands at his spawn in motion 0: his
+        // own bounces (FUN_140555920's launch) are not run.
+        if let Some(p) = g.pooh_at {
+            animated.push((5, BOUNCE_POOH, p, 0, now as u32));
         }
     }
     if let Some(s) = pooh.slide.as_ref() {
-        balloons.extend(s.pooh.map(|p| (SLIDE_POOH, p)));
-        balloons.extend(s.sled.map(|p| (SLIDE_SLED, p)));
+        if let Some(p) = s.pooh {
+            let (m, since) = s.pooh_motion;
+            animated.push((10, SLIDE_POOH, p, m, now.saturating_sub(since) as u32));
+        }
+        if let Some(p) = s.sled {
+            let (m, since) = s.sled_motion;
+            animated.push((11, SLIDE_SLED, p, m, now.saturating_sub(since) as u32));
+        }
         balloons.extend(s.gopher.map(|p| (SLIDE_GOPHER, p)));
         for h in &s.hazards {
             balloons.push((SLIDE_HAZARD, h.0));
@@ -1471,6 +1611,101 @@ pub fn present(
             if let Some(entity) = entity {
                 commands.entity(entity).insert(RoomPart);
             }
+        }
+    }
+
+    // The animated objects: each part's mesh is rebuilt from its motion's
+    // frame every tick.
+    let pooh = &mut *pooh;
+    let mut alive = Vec::new();
+    for &(key, object, pos, motion, t) in &animated {
+        let Some(am) = pooh
+            .anim_models
+            .entry(object)
+            .or_insert_with(|| AnimModel::load(&gallery.source, object))
+            .as_mut()
+        else {
+            continue;
+        };
+        let Some(anim) = am
+            .anim(&gallery.source, motion)
+            .or_else(|| am.anim(&gallery.source, 0))
+        else {
+            continue;
+        };
+        let frame = &anim.frames[anim_frame(&anim, t).min(anim.frames.len() - 1)];
+        alive.push((key, object));
+        if let Some((_, _, mut tr)) = holders
+            .iter_mut()
+            .find(|(_, h, _)| h.0 == key && h.1 == object)
+        {
+            tr.translation = from_world(pos);
+            for (part, mesh) in &anim_parts {
+                if part.0 != key {
+                    continue;
+                }
+                let Some(p) = am.model.parts.get(part.1) else {
+                    continue;
+                };
+                let uvs = am
+                    .model
+                    .texture_routes
+                    .first()
+                    .and_then(|r| r.parts.get(part.1))
+                    .map(|r| {
+                        r.expanded_uv_bits
+                            .iter()
+                            .map(|uv| uv.map(f32::from_bits))
+                            .collect()
+                    })
+                    .unwrap_or_else(|| vec![[0., 0.]; p.indices.len()]);
+                let positions = p
+                    .indices
+                    .iter()
+                    .map(|&i| {
+                        frame
+                            .get(i as usize)
+                            .copied()
+                            .unwrap_or_default()
+                            .to_array()
+                    })
+                    .collect();
+                let colours = vec![[1.; 4]; p.indices.len()];
+                let _ = meshes.insert(
+                    &mesh.0,
+                    visual::room::part_mesh(&p.indices, positions, uvs, colours),
+                );
+            }
+            continue;
+        }
+        let holder = commands
+            .spawn((
+                RoomPart,
+                AnimHolder(key, object),
+                ChildOf(root.0),
+                Transform::from_translation(from_world(pos)),
+                Visibility::default(),
+            ))
+            .id();
+        for (ordinal, entity) in spawn_model(
+            &mut commands,
+            &am.model,
+            frame,
+            holder,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+        ) {
+            if let Some(entity) = entity {
+                commands
+                    .entity(entity)
+                    .insert((RoomPart, AnimPart(key, ordinal)));
+            }
+        }
+    }
+    for (entity, h, _) in &holders {
+        if !alive.contains(&(h.0, h.1)) {
+            commands.entity(entity).despawn();
         }
     }
 }
