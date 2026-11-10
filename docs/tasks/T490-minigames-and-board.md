@@ -5,7 +5,7 @@ Prerequisites: T211 (reaction command), T317-T322 (missions and boss fights), T3
 
 Commit labels: the first commits say T450/T451/T452 (`756ce20`, `a0dd726`, `781c497`, `688a051`, `37e5816`); other threads used those numbers for their own records, so this record carries all of this work under T490.
 
-Private evidence (outside the checkout): `research\minigames-20261107\` — `out\` (base, actions, area load, mission context decompiles, `ard_missions.txt`), `carpet\carpet-escape-spec.md`, `sidecar\sidecar-spec.md`, `pooh\pooh-spec.md`, `skateboard\skateboard-spec.md`, each with its decompiles and data dumps. Runs under `%USERPROFILE%\kh2-issues-out\minigames\` (`r2-al14`, `r3-eh22`, `r4-eh22`, `r14-tt03`..`r16-tt03`, `r1-tt04`, `r1-al00`). Room configs `.local\test-room\minigame-{al00,al14,eh22,po06,po07,po08,tt03,tt04}.json`.
+Private evidence (outside the checkout): `research\minigames-20261107\` — `out\` (base, actions, area load, mission context decompiles, `ard_missions.txt`), `carpet\carpet-escape-spec.md`, `sidecar\sidecar-spec.md`, `pooh\pooh-spec.md`, `skateboard\skateboard-spec.md`, each with its decompiles and data dumps. Runs under `%USERPROFILE%\kh2-issues-out\minigames\` (`r2-al14`, `r3-eh22`, `r4-eh22`, `r14-tt03`..`r16-tt03`, `r1-tt04`, `r1-al00`, `r1`..`r3-po08`, `r1`..`r8-po07`, `r1`..`r2-po06`, `r13`..`r16-eh22`, with each area's spawn sets in `po06-sets.txt` / `po07-sets.txt`). Room configs `.local\test-room\minigame-{al00,al14,eh22,po06,po07,po08,tt03,tt04}.json`.
 
 ## What the executable does
 
@@ -42,7 +42,8 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - `sidecar::ride` and `sidecar::vehicle` (`MG_EHSidecar`, the Laser/Drain/Megalaser rules).
   - `pooh` (the three games' readers, mission timers and counters, the scripts' clear and fail, prize points, the FREE record rule).
   - `pooh::objects` (each game's objects and the player's actions: Balloon Bounce's trampoline, bounce, Tigger and Roo, balloons, MPZ8 prizes, MSQ2 waves and camera; Hunny Slider's lanes, Pooh and the gopher; A Blustery Rescue's walk, its Grab / Rescue / tornado commands, Piglet and Pooh).
-  - 73 tests, all on synthetic bytes. Example `course_run` reads both installed course files and runs them.
+  - `course::path::node_tangent` (FUN_140558490, the path direction A Blustery Rescue's scroll reads).
+  - 74 tests, all on synthetic bytes. Example `course_run` reads both installed course files and runs them, and prints Hunny Slider's frames and the po_06 path.
 - **`player::skateboard`:** the board's modes and natives. The rider's ground is the host's body move (`Ground::settle`). 9 tests.
 - **`test_room::minigame_room`:**
   - When an area becomes current with a minigame mission, the room loads the BAR and starts the game.
@@ -50,7 +51,7 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - The ride takes the view, gives the scripts its sections (`event_path`) and follows each script's `eh22_path_*` walker.
   - The ride's deck: the command menu shows Laser, Drain and Attack (sheet mode 0xb). The vehicle's rules give cooldowns and the 3-shot volley; each Laser shot (ATKP 1342, radius 150) flies and homes, and joins the attack volumes (`enemy_battle_hits`).
   - The escape's carpet (AL14_CARPET) is drawn at its course node.
-  - The 100 Acre Wood games start their base only.
+  - The ride's deck rows carry the names from `eh.bar` (Laser, Drain); the shots home on the nearest target shape of the battle actors [I].
   - Autoplay keeps the camp shut while a course drives Sora.
   - An area with a minigame mission may have no player spawn.
 - **`test_room::skateboard_room`:**
@@ -61,13 +62,21 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - Kind-10 zones name the rail (`area::Request::Rail`). Grind (523) is offered on the manager's record 1 and runs `skateboard_ride_edge`.
   - `KH2RW_BOARD_TOUR=1` runs an unattended tour.
 - **`test_room::carpet_room`:** the field carpet (N_AL010_BTL) is drawn under Sora. While Sora wears P_EX100_AL_CARPET, `agrabah::carpet` drives him: the ride, the boost after aligned running, and the jump, all through the map solver. Its numbers are the body's PRTY record and 03system `sstm`. `KH2RW_CARPET_TOUR=1` runs it.
+- **`test_room::pooh_room`** (the 100 Acre Wood games):
+  - **Balloon Bounce (po08):** po_08's MCF2, MGIF, MSQ2 and MPZ8 and the mission record are read. The sequencer starts the waves, and the balloons of each named ARD set are made from their MGIF rows and drawn. Sora bounces in the bounce mode, Bounce (565) is offered on the manager's record 1, scores go to the mission's counters, and the mission's rules end the game. `KH2RW_POOH_TOUR=1` takes every Bounce.
+  - **Hunny Slider (po07):** the slide steps the MPOP records on the MCF2 speed. At the start and on each record it shows the record's background group and hides groups 0..15 otherwise (FUN_1405462b0).
+    - Each frame the TIAF nodes are evaluated at the slide position. The record's node sub 1 is the camera (FUN_140543e00, 60 degrees). Sora, Pooh (0x65e) and the sled (0x661) are placed in sub 2's frame (FUN_140543ca0).
+    - They are put onto the floor by the frame's y ray (FUN_140544be0), and kept between the walls that the ±600 rays find (FUN_140544690), with Pooh 70 apart.
+  - **A Blustery Rescue (po06):** the camera scrolls along po_06's path (FUN_1405422b0: the path-direction speed rule, eye +150, 40 degrees). Pooh (0x61d), Piglet (0x61e), the Wee/Giant spots (0x7ef/0x7f0) and the blown props come from the area's spawn sets and are drawn.
+    - Sora's offers follow FUN_14054ae70. Grab (496) takes Pooh's hand and lets the scroll run; Rescue (497) on Piglet sends 0x1f1, and the mission clears. The tornado spots offer Wee/Giant Tornado (578/579) and run the player's tornado modes.
 - **Examples in `data`:** `ard_missions` (every area's missions) and `file_dump` (installed files to a private folder outside the checkout).
 
 ## Checks
 
 | Check | Result |
 | --- | --- |
-| `cargo test -p minigame` | PASS, 53 tests |
+| `cargo test -p minigame` | PASS, 74 tests |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --workspace --locked --no-fail-fast` on a copy of `1a216101` | PASS: fmt and clippy clean; 1565 tests passed, 0 failed. A first `cargo test --locked`, run while a game run loaded the machine, failed `visual::frame_limit::locked_frames_run_one_tick_each_and_stay_on_real_time` (a real-time pacing test); it passed in the unloaded workspace run. |
 | `cargo test -p player skateboard` | PASS, 9 tests |
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` | PASS on a copy of HEAD at `9e380da` (earlier runs on intermediate HEADs needed other threads' lints patched in the copy only). |
 | `course_run` on the installed files | al_14: 5 sections, 32 nodes, end signal at tick 6701. eh_22: 5 sections of 600/900/600/300/300 ticks. |
@@ -82,23 +91,52 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 | al00 carpet model (`r2-al00`) | PASS: N_AL010_BTL is drawn under Sora. |
 | eh22 ride deck (`r5`..`r12-eh22`, `KH2RW_RIDE_TOUR=1`) | PARTIAL. Laser volleys fire (3 shots, 8 frames apart, every 40 ticks) and the shots fly. The room has one actor for B_EX330 (its controller, at the origin) and no made object with HIT spheres to home on or hit, so no hit lands and the rail does not move. The dragon's rail acts (`broken_tail`, `broken_rcannon`, ...) start when its sheet pools empty (sheet_hp(1) == 0, ...). |
 | `tools\Build-Launcher.ps1 -Skate3` (release, Skate 3 on) | PASS in the shared folder. |
+| po08 Balloon Bounce (`r1`..`r3-po08`, `KH2RW_POOH_TOUR=1`) | PASS. The waves spawn and Bounce is offered and taken; the story mission completes at the 10th bounce. |
+| po07 Hunny Slider (`r1`..`r8-po07`) | PASS to the clear. `r1`..`r3` showed only sky, because the record's background group was hidden; `r4` drew the slope; in `r5` Sora was off screen past the stand-in walls.<br>`r6`: walls found at about ±150..±300 and Pooh drawn on the trail.<br>`r8`: records 1-8 in order (ticks 1999, 2210, 3921, 5662, 5843, 6024, 7015), then MissionComplete at 7136 from the last record's clear segment. Sora is not checked by eye on screen (he sits at the wall, just off the frame edge, in `r6`). |
+| po06 A Blustery Rescue (`r1`, `r2-po06`) | PASS to the clear. Pooh, Piglet, 11 spots and 113 props were loaded. Grab was taken at 155 and Rescue at 4716, giving MissionComplete; the scroll speeds up on the path's vertical stretches. Sora's vertical move is the stand-in. |
+| eh22 ride, dragon placement (`r13`..`r16-eh22`) | FAIL. The shots fly toward target shapes 30,000–60,000 units from Sora and end after 90 frames without a hit. The rail stays on its first section. |
 
 ## Uncertainty
 
-- **What runs the ride's rail:** the dragon's acts `broken_*` (B_EX330 script words 463.., acts at 5141, 5197, 7376, ...) play the rail sections when a part's sheet pool reaches 0. The room does not yet make the dragon's parts hit targets, so the vehicle's shots cannot empty them. The shots' homing target is a stand-in [I].
+- **What runs the ride's rail:** the dragon's acts `broken_*` (B_EX330 script words 463.., acts at 5141, 5197, 7376, ...) play the rail sections when a part's sheet pool reaches 0. The shots' homing target is a stand-in [I]. The shots never reach the dragon's target shapes:
+  - Sora rides at z ≈ +114,000. The dragon's actor stays at the origin, and its target shapes sit 30,000–60,000 units away, at z +67,000..+76,000 (`r13`..`r16-eh22`). That is where the rail ends in the file's own coordinates, before the evaluator's y/z flip.
+  - The dragon's script turns its made parts (objects 512..) to yaw π with `obj_set_xyzrot` (8:2). Applying that turn did not move the shapes (`r16-eh22`), so the change was not kept.
+  - The dragon's world placement relative to the rail frame is not traced, so the parts cannot be made hittable yet.
 - **The escape's clear:** what the mission script does with 0x15, and the obstacles, are not traced.
 - **Unrecovered:** the escape's hits, the carpet object beside the riding body, CARPETBLOW, getting off the carpet, and `al_ca.2ld`.
 - **The board:**
   - Its riding range bit and the ollie's take-off frame are stand-ins.
   - The walk path's header bytes (id, flags) are read from the route reader's fields [I].
   - Trick holds (Method Grab +20 every 12 frames, Handstand +5 every 6) and Spin's jump are not run.
-- **The 100 Acre Wood games:** their objects and actions are translated (`pooh::objects`). The room does not run them yet: it would replace Sora's physics with the bounce mode, offer the games' reaction commands, spawn the waves from the ARD groups through MGIF, and draw balloons, Tigger, Roo and the trampoline. None is playable in the room.
+- **The 100 Acre Wood games** play in the room, with these gaps:
+  - **Balloon Bounce:** Tigger and Roo, the trampoline's drawing, Sora's bounce motions (ids 155/156/3/5 are not in his kit) and the prizes' flight are not in.
+  - **Hunny Slider:**
+    - Sora's sideways speed is a stand-in (8 per frame) for the engine's mode-3 movement [I].
+    - The walls are cast in the course frame, not in the frame turned to the floor's normal [I].
+    - Not in: the hazards and hits, the honey pots, the gopher, Save (461), Grab (498), the lean motions, the course-4 drop and the light sets.
+  - **A Blustery Rescue:**
+    - How Sora rises in the wind is not traced. The stick moves him vertically, and he is kept within an estimated view width [I].
+    - The shape-5 reach radii are a stand-in (200) [I], and Pooh's place at Sora's hand is [I].
+    - Piglet's drift (FUN_14055a050) is translated but not run, so Piglet stays at his spawn. The blown props do not move, and the balloon is not carried.
 - **Coverage ledger:** `docs/progress/coverage.json` is unchanged. No function here has a qualified acceptance record or a controlled comparison yet.
 
 ## Verdict
 
-PARTIAL. In the room, the escape plays to its mission clear; KH2's board mounts, rides, jumps, does tricks (held ones included), grinds and gets off; and the field carpet rides, drawn. Still open: the ride's rail (the dragon's parts as targets) and the Pooh games in the room.
+PARTIAL. In the room:
+
+- The escape plays to its mission clear.
+- KH2's board mounts, rides, jumps, does tricks (held ones included), grinds and gets off.
+- The field carpet rides and is drawn.
+- The three 100 Acre Wood games each play to their mission clear, with the stand-ins and gaps listed above.
+
+Still open: the ride's rail. The dragon's target shapes are not where its parts are drawn in the rail's frame, so no shot lands. The ride is not on the launcher, because it does not play through.
 
 ## Next
 
-Make the dragon's parts hit targets so the vehicle's shots empty their pools and the rail acts run. Wire `pooh::objects` into po06–po08, Balloon Bounce first.
+Trace how B_EX330 and its made parts are placed relative to the eh22 rail frame (its spawn, `obj_set_xyzrot` 8:2, and any per-frame carry like ACTION_EH_SIDECAR's slot 7). Then make the parts hittable, run the ride to its end, and add it to the launcher's boss page.
+
+For the 100 Acre Wood games:
+
+- Hunny Slider: the hazards, honey pots, gopher, Save/Grab and lean motions, and the mode-3 sideways speed.
+- A Blustery Rescue: Sora's rise in the wind, Piglet's drift and the props' blow.
+- Balloon Bounce: Tigger, Roo and the trampoline's drawing.
