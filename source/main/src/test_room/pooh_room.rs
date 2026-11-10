@@ -42,6 +42,14 @@ pub const OWNER: u32 = 0xffff_0600;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static OFFER: Mutex<Option<u16>> = Mutex::new(None);
 static TAKEN: AtomicBool = AtomicBool::new(false);
+/// Balloon Bounce's flying prizes: (kind, game-space place, age), for the
+/// prize sprites (drive_fx.rs, `obj/PRIZE_PO.mdlx`).
+static PRIZES: Mutex<Vec<(u8, [f32; 3], u32)>> = Mutex::new(Vec::new());
+
+/// Balloon Bounce's flying prizes this tick.
+pub fn prizes() -> Vec<(u8, [f32; 3], u32)> {
+    PRIZES.lock().map(|l| l.clone()).unwrap_or_default()
+}
 
 /// The game drives Sora: the field's own movement leaves the pad alone.
 pub fn active() -> bool {
@@ -92,6 +100,9 @@ struct Game8 {
     pooh_at: Option<[f32; 3]>,
     /// The `tram` picture (po_08 type 10 #0): width, height, RGBA.
     tram: Option<(u32, u32, Vec<u8>)>,
+    /// The prizes popped balloons threw (FUN_140562c50): each with its
+    /// balloon's place, age and radius (FUN_1404290d0).
+    prizes: Vec<(minigame::pooh::objects::common::Prize, [f32; 3], f32, f32)>,
     over: bool,
 }
 
@@ -698,6 +709,7 @@ fn load(
         hopper_motion: Vec::new(),
         pooh_at: None,
         tram,
+        prizes: Vec::new(),
         over: false,
     })
 }
@@ -780,6 +792,9 @@ pub fn tick(
     let Some((start, started)) = start else {
         if std::mem::take(&mut pooh.wearing) {
             drive_room::set_outfit(&mut game, None);
+        }
+        if let Ok(mut l) = PRIZES.lock() {
+            l.clear();
         }
         pooh.game = None;
         pooh.slide = None;
@@ -965,9 +980,51 @@ pub fn tick(
                     serde_json::json!({"event":"balloon_bounce_prizes","tick":tick,
                     "count":p.len()}),
                 );
+                g.prizes
+                    .extend(p.into_iter().map(|prize| (prize, prize.pos, 0., 0.)));
             }
             _ => {}
         }
+    }
+    // The thrown prizes fly (FUN_1404290d0); Sora takes those he touches
+    // once they may be taken (FUN_140429610). MGJump's vt+0x48
+    // (FUN_140547ce0) scores [10, 5, 1] by kind on counter 0 in FREE only.
+    // [I] Sora's touch is within the prize's descriptor radius (DAT_1405d5780
+    // +4: 37.2 / 24.8 / 12.4) plus 60: the player's vt+0x198 is not traced.
+    let sora_at = g.player.pos;
+    let mut taken = Vec::new();
+    g.prizes.retain_mut(|(prize, centre, age, radius)| {
+        if !prize.step(*centre, age, radius) {
+            return false;
+        }
+        let reach = [37.2, 24.8, 12.4][usize::from(prize.kind).min(2)] + 60.;
+        let d = (0..3)
+            .map(|i| (prize.pos[i] - sora_at[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        if prize.takeable(*age) && d < reach {
+            taken.push(prize.kind);
+            return false;
+        }
+        true
+    });
+    for kind in taken {
+        if let Some(m) = g.mission.as_mut()
+            && m.mode == pooh::Mode::Free
+            && let Some(&p) = pooh::PRIZE_POINTS.get(usize::from(kind))
+        {
+            m.add(0, p, &mut mission_events);
+        }
+        game.event(
+            serde_json::json!({"event":"balloon_bounce_prize_taken","tick":tick,"kind":kind}),
+        );
+    }
+    if let Ok(mut l) = PRIZES.lock() {
+        *l = g
+            .prizes
+            .iter()
+            .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32))
+            .collect();
     }
     // The mission's script rules: clear or fail ends the game.
     if let Some(m) = g.mission.as_mut() {

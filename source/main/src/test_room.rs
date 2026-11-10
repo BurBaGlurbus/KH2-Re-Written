@@ -4501,15 +4501,16 @@ pub fn load(
     // Sora's object effects (obj/P_EX100.a.us), 00effect's and the
     // resident common effect textures.
     timer.mark("magic");
-    let (base_pax, texcommon, prize_pax, prize_tt_pax) =
+    let (base_pax, texcommon, prize_pax, prize_tt_pax, prize_po_pax) =
         match data::path_lookup::Library::open(source) {
             Ok(mut library) => (
                 drive_room::object_pax(&mut library, &config.player_object_name),
                 object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd").ok(),
                 drive_room::file_pax(&mut library, "obj/PRIZE.mdlx"),
                 drive_room::file_pax(&mut library, "obj/PRIZE_TT.mdlx"),
+                drive_room::file_pax(&mut library, "obj/PRIZE_PO.mdlx"),
             ),
-            Err(_) => (None, None, None, None),
+            Err(_) => (None, None, None, None, None),
         };
     let system_pax = config
         .effects
@@ -4689,6 +4690,7 @@ pub fn load(
         f.texcommon = texcommon;
         f.prize_pax = prize_pax.map(Arc::new);
         f.prize_tt_pax = prize_tt_pax.map(Arc::new);
+        f.prize_po_pax = prize_po_pax.map(Arc::new);
         if let Ok(library) = data::path_lookup::Library::open(source) {
             f.outfits = outfit::catalog(&objects, |path| library.find(path).is_some());
         }
@@ -18083,6 +18085,7 @@ fn prepare_with(
             src.texcommon.take(),
             src.prize_pax.take(),
             src.prize_tt_pax.take(),
+            src.prize_po_pax.take(),
         );
         let mut d = drive_room::DriveRt::new(src, Arc::clone(&source), loaded.enemy_character);
         if let Some(p) = loaded.kit.pax.take() {

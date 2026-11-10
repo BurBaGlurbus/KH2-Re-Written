@@ -264,6 +264,8 @@ pub struct DriveFx {
     prize: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
     /// `obj/PRIZE_TT.mdlx`'s, for the Struggle's orbs (group = template).
     prize_tt: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
+    /// `obj/PRIZE_PO.mdlx`'s, for Balloon Bounce's prizes (group = kind).
+    prize_po: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -400,7 +402,12 @@ impl DriveFx {
         out
     }
 
-    pub fn new(common: Option<Dpd>, prize: Option<Arc<Pax>>, prize_tt: Option<Arc<Pax>>) -> Self {
+    pub fn new(
+        common: Option<Dpd>,
+        prize: Option<Arc<Pax>>,
+        prize_tt: Option<Arc<Pax>>,
+        prize_po: Option<Arc<Pax>>,
+    ) -> Self {
         let sprites = |pax: Arc<Pax>| {
             let dpd = pax.dpds.first()?.clone();
             let sprites = ::effect::prize::Prize::new(&dpd)?;
@@ -408,15 +415,18 @@ impl DriveFx {
         };
         let prize = prize.and_then(sprites);
         let prize_tt = prize_tt.and_then(sprites);
+        let prize_po = prize_po.and_then(sprites);
         DriveFx {
             common: common.map(Arc::new),
             dpds: prize
                 .iter()
                 .chain(&prize_tt)
+                .chain(&prize_po)
                 .map(|(d, _)| d.clone())
                 .collect(),
             prize,
             prize_tt,
+            prize_po,
             ..Default::default()
         }
     }
@@ -1155,6 +1165,22 @@ pub fn tick(
             ]);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
             list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], 0x80));
+        }
+        if !list.is_empty() {
+            quads.push((dpd.clone(), [0xff; 16], 0, list));
+        }
+    }
+    // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind,
+    // at the prize's place (pooh_room.rs).
+    if let Some((dpd, prize)) = &fx.prize_po {
+        let mut list = Vec::new();
+        for (kind, at, age) in super::pooh_room::prizes() {
+            let Some(frame) = prize.frame(kind, age, 0.) else {
+                continue;
+            };
+            let centre = to_world(at);
+            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+            list.extend(prize.quads(dpd, kind, frame, [v[0], v[1], v[2]], 0x80));
         }
         if !list.is_empty() {
             quads.push((dpd.clone(), [0xff; 16], 0, list));

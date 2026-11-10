@@ -153,9 +153,72 @@ pub struct Prize {
     pub up: f32,
 }
 
+impl Prize {
+    /// FUN_1404290d0, one frame of a thrown prize: after its start delay
+    /// (+0xf8, here `ring_speed`) the angle (+0x138) turns by +0x140 (`tilt`)
+    /// and the radius (+0x144, `radius`) grows by +0x14c (`lift`); the prize
+    /// sits on the circle (cos, sin, 0) * radius about the balloon (+0x108,
+    /// `centre`). It may be taken once its age passes +0x100 (`spread`) and
+    /// is gone at +0xfc (`up`, 120). Returns false when it is gone.
+    pub fn step(&mut self, centre: V3, age: &mut f32, radius: &mut f32) -> bool {
+        if self.ring_speed <= *age {
+            self.angle += FRAME * self.tilt;
+            *radius += FRAME * self.lift;
+        }
+        let a = wrap_angle(self.angle);
+        self.angle = a;
+        self.pos = add(centre, scale([a.cos(), a.sin(), 0.0], *radius));
+        *age += FRAME;
+        *age < self.up
+    }
+
+    /// FUN_1404290d0's test before the pickup (FUN_140429610).
+    pub fn takeable(&self, age: f32) -> bool {
+        self.spread <= age && age != self.spread
+    }
+}
+
+/// FUN_14055bbe0 and its inline copies: an angle back into -pi..pi.
+pub fn wrap_angle(mut a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if a <= 0.0 {
+        while a < -PI {
+            a += TAU;
+        }
+    } else {
+        while PI < a {
+            a -= TAU;
+        }
+    }
+    a
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prize_waits_then_spins_out_and_ends() {
+        let mut p = Prize {
+            kind: 0,
+            pos: [0.0; 3],
+            angle: 0.0,
+            ring_speed: 2.0,
+            tilt: 0.5,
+            lift: 10.0,
+            spread: 1.0,
+            up: 4.0,
+        };
+        let (mut age, mut r) = (0.0, 0.0);
+        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        assert_eq!((age, r), (1.0, 0.0));
+        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        assert!(p.takeable(age));
+        assert!(p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+        assert_eq!(r, 10.0);
+        assert!((p.pos[0] - (100.0 + 10.0 * 0.5f32.cos())).abs() < 1e-4);
+        assert!(!p.step([100.0, 0.0, 0.0], &mut age, &mut r));
+    }
 
     #[test]
     fn rand_matches_msvc() {
