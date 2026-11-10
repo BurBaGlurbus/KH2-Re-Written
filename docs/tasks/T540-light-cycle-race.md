@@ -31,7 +31,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | Check | Result |
 | --- | --- |
 | Unit tests: prompt offer/take/hide, quarter turn sign, enemy rider forward/strafe | PASS |
-| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` | see the merge record below |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` (also after merging main), `cargo test --locked --no-fail-fast`, `cargo build --locked --release -p main --features skate3` | PASS |
 | tr02 unattended (`tr3`, program 0x49, `KH2RW_CYCLE_TURN=left`) | PASS: MS102A starts with its start event's camera; the rider holds 0x2c until tick 300, rides at 50 a tick, the zone shows the arrows at 663 and offers at 713, Left taken at 714 and 1160, no crash to tick 1600; capture at 400 shows the cycle body under the rider |
 | Enemy riders in the room | NOT RUN: b_93's group points did not fire on the route the tour rode |
 | Against the installed game | NOT RUN |

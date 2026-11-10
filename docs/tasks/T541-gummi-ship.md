@@ -23,6 +23,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 
 | Check | Result |
 | --- | --- |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked --no-fail-fast`, release build with `--features skate3` | PASS |
 | Unit tests: acceleration 4/8/10, box, stop in 3 ticks; dodge roll and fade; decay constants; burst 2 shots 6 apart; shot range | PASS |
 | Route 1 Level 1 unattended (`g1`) | PASS: playerparam max speed 10 and missile 5 (120, 30) read from the install; the stick takes the ship to x 180, then up-left to (−180, −140); fire presses give 2 shots each; the dodge at 400 gives 19 ticks of invincibility and the roll |
 | The ship drawn | NOT BUILT: no block mesh file found (`obj/G_BL500.mdlx` and `gumiblock/*.mdlx` are not in the packages) |
