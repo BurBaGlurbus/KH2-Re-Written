@@ -9605,6 +9605,7 @@ pub fn simulate(
                 && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
             {
                 sora.player.push[0] += carry.x;
+                sora.player.push[1] += carry.y;
                 sora.player.push[2] += carry.z;
                 sora.player.yaw += turn;
                 rode = Some((carry, turn));
