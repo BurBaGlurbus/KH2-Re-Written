@@ -1923,6 +1923,8 @@ pub struct Hud {
     /// The running mission's gauges (boss::GaugeWidget), made once as it
     /// starts.
     pub mission_gauges: Option<Vec<MissionGaugeHud>>,
+    /// And its counts' and combo counter's widgets (boss::CountWidget).
+    pub mission_counts: Option<Vec<MissionCountHud>>,
     /// The Light Cycle's `tr_cy.2ld` turn arrows (light_cycle_race.rs).
     pub cycle_prompt: Option<(Arc<Sheet>, visual::cycle_prompt::CyclePrompt)>,
     /// The limit whose `comd` sheet the command menu wears while its
@@ -7371,6 +7373,7 @@ pub fn setup(
             radar_loading: None,
             limit_hud: None,
             mission_gauges: None,
+            mission_counts: None,
             cycle_prompt: None,
             menu_skin: None,
             object_skin: None,
@@ -12022,6 +12025,7 @@ pub fn hud_tick(
         }
     }
     mission_gauges(&game, &mut hud);
+    mission_counts(&game, &mut hud);
     light_cycle_race::hud_update(&mut game, &mut hud);
     hud.updated = true;
 }
@@ -12033,6 +12037,92 @@ pub struct MissionGaugeHud {
     sheet: Arc<visual::hud::Sheet>,
     gauge: visual::limit_hud::LimitGauge,
     warned: bool,
+}
+
+pub struct MissionCountHud {
+    combo: bool,
+    index: u8,
+    sheet: Arc<visual::hud::Sheet>,
+    counter: visual::limit_hud::ComboCounter,
+}
+
+/// The mission's counts and combo counter: shown as the mission starts
+/// (FUN_1403fc080 -> FUN_1403f9da0: dk::COUNTER with the count's digits,
+/// FUN_1403b6f90 of its maximum, mode 1 when the maximum had bit 30, its
+/// second row the maximum; FUN_1403fa730 for the combo, its hits and best), each
+/// following its value; a disabled count is taken down (FUN_1403fa070).
+fn mission_counts(game: &Game, hud: &mut Hud) {
+    let Hud {
+        mission_counts,
+        slots,
+        ..
+    } = hud;
+    let Some(mission) = game.mission.as_ref() else {
+        for c in mission_counts.take().into_iter().flatten() {
+            c.counter.release(slots);
+        }
+        return;
+    };
+    let (counts, combo) = enemy_script::fighters_teamwork()
+        .lock()
+        .map(|t| (t.counts, t.combo))
+        .unwrap_or_default();
+    let shown = mission_counts.get_or_insert_with(|| {
+        mission
+            .count_widgets
+            .iter()
+            .filter_map(|w| {
+                // The combo counter is always two rows (FUN_1403fa730): the
+                // hits and the best.
+                let (max, two_rows) = if w.combo {
+                    (combo.max, true)
+                } else {
+                    let raw = mission
+                        .counts
+                        .iter()
+                        .find(|c| c.0 == w.index)
+                        .map_or(0, |c| c.2);
+                    ((raw & 0xbfff_ffff) as i32, raw >> 30 & 1 != 0)
+                };
+                let side = match w.side {
+                    0 => visual::limit_hud::Side::Left,
+                    1 => visual::limit_hud::Side::Right,
+                    _ => visual::limit_hud::Side::Centre,
+                };
+                let counter = visual::limit_hud::ComboCounter::with_mode(
+                    &w.sheet.sequence,
+                    side,
+                    w.slot,
+                    visual::limit_hud::digits_of(max),
+                    two_rows,
+                    slots,
+                )?;
+                Some(MissionCountHud {
+                    combo: w.combo,
+                    index: w.index,
+                    sheet: w.sheet.clone(),
+                    counter,
+                })
+            })
+            .collect()
+    });
+    shown.retain(|c| {
+        let gone = !c.combo && counts.get(usize::from(c.index)).is_some_and(|k| k.disabled);
+        if gone {
+            c.counter.release(slots);
+        }
+        !gone
+    });
+    for c in shown.iter_mut() {
+        if c.combo {
+            c.counter.set_value(combo.value);
+            c.counter.set_second(combo.best);
+        } else if let Some(k) = counts.get(usize::from(c.index)) {
+            c.counter.set_value(k.value);
+            c.counter.set_second(k.max);
+        }
+        c.counter.update(&c.sheet.sequence, slots);
+    }
 }
 
 /// The mission's gauges: shown as the mission starts (FUN_1403fc080), each
@@ -12143,6 +12233,7 @@ pub fn hud_present(
         object_skin,
         treasure,
         mission_gauges,
+        mission_counts,
         cycle_prompt,
         exp_popups,
         next_exp,
@@ -12267,6 +12358,16 @@ pub fn hud_present(
                 texel_scale: g.sheet.texel_scale as f32,
             });
             draws.extend(g.gauge.draw(&g.sheet.sequence, at));
+        }
+        // The mission's counts and combo counter (dk::COUNTER).
+        for c in mission_counts.iter_mut().flatten() {
+            let at = textures.len();
+            textures.push(Texture {
+                rgba: &c.sheet.texture_rgba,
+                size: c.sheet.texture_size.map(|v| v as usize),
+                texel_scale: c.sheet.texel_scale as f32,
+            });
+            draws.extend(c.counter.draw(&c.sheet.sequence, at));
         }
         // The Light Cycle's turn arrows (tr_cy.2ld).
         if let Some((sheet, prompt)) = cycle_prompt.as_ref() {

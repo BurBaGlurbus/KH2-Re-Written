@@ -702,6 +702,9 @@ pub struct Mission {
     pub gauges: Vec<enemy::world::Gauge>,
     /// The gauges that have a layout, drawn while the mission runs.
     pub widgets: Vec<GaugeWidget>,
+    /// The counts' and the combo counter's widgets (dk::COUNTER through
+    /// FUN_1403f9da0 -> FUN_14017b500).
+    pub count_widgets: Vec<CountWidget>,
     /// The Light Cycle's turn prompt sheet (`file/us/tr_cy.2ld` `tr_c`),
     /// which FUN_1403fc530 makes for missions 0x32..=0x34 (FUN_14040c4e0).
     pub cycle_sheet: Option<Arc<visual::hud::Sheet>>,
@@ -715,6 +718,16 @@ pub struct Mission {
 /// starts (FUN_1403a35c0 state 0 -> FUN_1403fc080, vtable +0x10 =
 /// FUN_1403f9e40, which makes a dk::MISSION_GAUGE with FUN_14017b750).
 pub struct GaugeWidget {
+    pub index: u8,
+    pub side: u8,
+    pub slot: usize,
+    pub sheet: Arc<visual::hud::Sheet>,
+}
+
+/// A count's or the combo counter's widget: as a gauge's, from the
+/// record's layout, side and slot.
+pub struct CountWidget {
+    pub combo: bool,
     pub index: u8,
     pub side: u8,
     pub slot: usize,
@@ -884,6 +897,8 @@ impl Mission {
         let mut clear_entry = None;
         let mut counts = Vec::new();
         let mut combo_max = None;
+        // (combo counter, number, side, slot, layout entry).
+        let mut count_layouts = Vec::new();
         let mut gauges = Vec::new();
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
@@ -920,6 +935,13 @@ impl Mission {
                     counts.push((index, first, max, warning));
                 } else if index == 0 {
                     combo_max = Some((max & 0xbfff_ffff) as i32);
+                }
+                // Its widget (FUN_1403fc150): the layout +0x10, side +0x12,
+                // slot 3 + the widget records before it.
+                if let (Some(layout), Some(&side)) = (u16_at(at + 0x10), rec.get(at + 0x12))
+                    && layout != 0
+                {
+                    count_layouts.push((kind == 7, index, side, 3 + widget_records, layout));
                 }
             }
             if kind == 6
@@ -979,6 +1001,36 @@ impl Mission {
                 })
             })
             .collect();
+        let count_widgets = count_layouts
+            .into_iter()
+            .filter_map(|(combo, index, side, slot, layout)| {
+                let found = found.as_ref()?;
+                let image = table.entries.get(layout as usize - 1)?;
+                let nth = table.entries[..layout as usize - 1]
+                    .iter()
+                    .filter(|e| {
+                        e.entry_type == image.entry_type && e.name_bytes == image.name_bytes
+                    })
+                    .count();
+                let sheet = visual::hud::load_nth(
+                    source,
+                    found.index,
+                    found.ordinal,
+                    found.name_hash,
+                    &image.name_bytes,
+                    Some(nth),
+                )
+                .map_err(|e| eprintln!("{name} count {index}: {e}"))
+                .ok()?;
+                Some(CountWidget {
+                    combo,
+                    index,
+                    side,
+                    slot,
+                    sheet: Arc::new(sheet),
+                })
+            })
+            .collect();
         let boss_event = boss_entry.and_then(entry).and_then(Overlay::read);
         let start_event = start_entry
             .filter(|&e| e != 0)
@@ -1015,6 +1067,7 @@ impl Mission {
             state: 0,
             gauges,
             widgets,
+            count_widgets,
             cycle_sheet: None,
         })
     }

@@ -281,6 +281,8 @@ pub struct ComboCounter {
     x: f32,
     stack: Stack,
     digits: usize,
+    /// +0x1cbc: mode 1 draws the second row (a separator and `best`).
+    two_rows: bool,
     value: i32,
     best: i32,
     /// +0x1ca4 / +0x1cb4: the values last drawn (-1 at creation).
@@ -313,6 +315,19 @@ impl ComboCounter {
         digits: usize,
         slots: &mut HudSlots,
     ) -> Option<Self> {
+        Self::with_mode(seq, side, kind, digits, true, slots)
+    }
+
+    /// FUN_14018be20 in either mode: mode 0 (a YS::MISSION_COUNT without
+    /// the maximum's bit 30) is the frame, the label and one row of digits.
+    pub fn with_mode(
+        seq: &Sequence,
+        side: Side,
+        kind: usize,
+        digits: usize,
+        two_rows: bool,
+        slots: &mut HudSlots,
+    ) -> Option<Self> {
         let needed = [
             COUNTER_FRAME,
             COUNTER_LABEL,
@@ -322,6 +337,7 @@ impl ComboCounter {
             DIGIT_2 + 9,
             BLANK_2,
         ];
+        let needed = if two_rows { &needed[..] } else { &needed[..4] };
         if !needed
             .iter()
             .chain(&COUNTER_ANCHOR)
@@ -352,6 +368,21 @@ impl ComboCounter {
         }
         // The second row after the separator; the separator sprite comes
         // last (its slot follows the digit slots).
+        if !two_rows {
+            let height = group_value(seq, COUNTER_FRAME, |g| g.ui_padding);
+            let stack = Stack::new(slots, kind, side, height);
+            return Some(ComboCounter {
+                elements,
+                x,
+                stack,
+                digits,
+                two_rows,
+                value: 0,
+                best: 0,
+                shown: -1,
+                shown_best: -1,
+            });
+        }
         let sep_width = group_value(seq, SEPARATOR, |g| g.text_position_x);
         let width_2 = group_value(seq, DIGIT_2, |g| g.text_position_x);
         for i in 0..digits {
@@ -372,11 +403,22 @@ impl ComboCounter {
             x,
             stack,
             digits,
+            two_rows,
             value: 0,
             best: 0,
             shown: -1,
             shown_best: -1,
         })
+    }
+
+    /// The first row's value alone (a mission count's +0x38).
+    pub fn set_value(&mut self, value: i32) {
+        self.value = value;
+    }
+
+    /// The second row's value (a mission count's maximum, +0x24).
+    pub fn set_second(&mut self, value: i32) {
+        self.best = value;
     }
 
     /// The hits (+0x38) and the best (+0x50, FUN_1403fa8b0 only raises it).
@@ -410,7 +452,7 @@ impl ComboCounter {
             self.write_row(seq, 2, self.value, DIGIT, BLANK);
             self.shown = self.value;
         }
-        if self.shown_best != self.best {
+        if self.two_rows && self.shown_best != self.best {
             let first = 2 + self.digits;
             self.write_row(seq, first, self.best, DIGIT_2, BLANK_2);
             self.shown_best = self.best;
