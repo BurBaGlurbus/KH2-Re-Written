@@ -81,6 +81,9 @@ struct Game8 {
     /// The mission's timer, counters and script rules (the record of the
     /// area's mission BAR, `minigame::pooh::mission`).
     mission: Option<Mission>,
+    /// Tigger (0x6a2) and Roo (0x6a3) hopping beside Sora
+    /// (ACTION_PO_JUMP_TIGGER / _ROO), from the area's spawn sets.
+    hoppers: Vec<bb::HopperState>,
     over: bool,
 }
 
@@ -91,6 +94,8 @@ pub struct Pooh {
     rescue: Option<Rescue>,
     /// The minigame start this resource was built for.
     built_for: Option<u64>,
+    /// Sora wears the game's player body (set here, taken off at the end).
+    wearing: bool,
     models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
 }
 
@@ -132,6 +137,8 @@ struct Slide {
     groups_for: Option<usize>,
     /// The walls' distances along the frame's x this frame (left, right).
     walls: (f32, f32),
+    /// The lean motion playing on Sora (FUN_14054bf10).
+    lean: Option<u16>,
     /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
     pooh: Option<[f32; 3]>,
     sled: Option<[f32; 3]>,
@@ -142,6 +149,14 @@ struct Slide {
 /// (DAT_140601810 / 820); Pooh is kept 70 apart (40 + 30, FUN_14054cf60).
 const SLIDE_WALL: f32 = 600.;
 const SLIDE_POOH_GAP: f32 = 70.;
+/// The games' player objects (the area's b_40 sets).
+const PLAYER_PO06: u32 = 0x35b;
+const PLAYER_PO07: u32 = 0x35c;
+const PLAYER_PO08: u32 = 0x35d;
+/// Balloon Bounce's Tigger and Roo (MGJumpPooh's class on objentries
+/// 0x6a2 / 0x6a3).
+const BOUNCE_TIGGER: u32 = 0x6a2;
+const BOUNCE_ROO: u32 = 0x6a3;
 /// MGHachimitsuPo, drawn beside Sora, and the sled under him.
 const SLIDE_POOH: u32 = 0x65e;
 const SLIDE_SLED: u32 = 0x661;
@@ -188,8 +203,8 @@ const RESCUE_REACH: f32 = 200.;
 const RESCUE_WISH: f32 = 8.;
 /// [I] Pooh's place beside Sora while he holds the hand.
 const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
-/// [I] Half the view's width at the plane (1150 away, 40 degrees).
-const RESCUE_SCREEN: f32 = 520.;
+/// [I] Inside the view's half width at the plane (1150 away, 40 degrees).
+const RESCUE_SCREEN: f32 = 400.;
 
 fn load_rescue(
     source: &data::probe_source::ProbeSource,
@@ -282,6 +297,7 @@ fn load_slide(
         lateral: 0.,
         groups_for: None,
         walls: (0., 0.),
+        lean: None,
         pooh: None,
         sled: None,
         over: false,
@@ -327,6 +343,7 @@ fn load(
         ard,
         score: 0,
         mission,
+        hoppers: Vec::new(),
         over: false,
     })
 }
@@ -406,6 +423,9 @@ pub fn tick(
         )
     });
     let Some((start, started)) = start else {
+        if std::mem::take(&mut pooh.wearing) {
+            drive_room::set_outfit(&mut game, None);
+        }
         pooh.game = None;
         pooh.slide = None;
         pooh.rescue = None;
@@ -417,6 +437,18 @@ pub fn tick(
         return;
     };
     let Some(mut area) = area else { return };
+    // The game's player object (b_40's PO06/07/08_PLAYER, objentries
+    // 0x35b / 0x35c / 0x35d) is Sora's body while it runs: its model and
+    // its motions (the bounce, the slide, the walk in the wind).
+    if pooh.built_for != Some(started) {
+        let body = match start.game {
+            minigame::Game::Oarashi => PLAYER_PO06,
+            minigame::Game::Hachimitsu => PLAYER_PO07,
+            _ => PLAYER_PO08,
+        };
+        drive_room::set_outfit(&mut game, Some(body));
+        pooh.wearing = true;
+    }
     if start.game == minigame::Game::Oarashi {
         rescue_tick(
             &mut pooh, &mut game, &area, &gallery, &mut rig, start, started,
@@ -445,8 +477,25 @@ pub fn tick(
             area.current.area,
             name.as_deref(),
         );
+        if let Some(g) = pooh.game.as_mut() {
+            for o in &area.current.state.objects {
+                for e in &o.point.entities {
+                    let who = match e.object {
+                        BOUNCE_TIGGER => bb::Hopper::Tigger,
+                        BOUNCE_ROO => bb::Hopper::Roo,
+                        _ => continue,
+                    };
+                    if g.hoppers.iter().any(|h| h.who == who) {
+                        continue;
+                    }
+                    let h =
+                        bb::HopperState::enter(who, e.position, &g.world.tuning, &mut g.world.rng);
+                    g.hoppers.push(h);
+                }
+            }
+        }
         game.event(
-            serde_json::json!({"event":"balloon_bounce_start","tick":tick,
+            serde_json::json!({"event":"balloon_bounce_start","tick":tick,"hoppers":pooh.game.as_ref().map(|g| g.hoppers.len()),
             "variant":start.variant,"loaded":pooh.game.is_some(),
             "mission":pooh.game.as_ref().is_some_and(|g| g.mission.is_some())}),
         );
@@ -470,6 +519,19 @@ pub fn tick(
     let bounce = TAKEN.swap(false, Ordering::Relaxed);
     let input = PlayerInput { stick, bounce };
     let mut events = g.player.step(&input, &mut g.world);
+    // Tigger and Roo (slot 7, FUN_140555490 / FUN_1405552d0) hop beside
+    // Sora; their motions are not played [I: no motion player state is
+    // handed in].
+    let sora_at = g.player.pos;
+    for h in &mut g.hoppers {
+        h.step(
+            bb::MotionNow::default(),
+            sora_at,
+            &g.world.tramp,
+            &g.world.tuning,
+            &mut g.world.rng,
+        );
+    }
     // The wave schedule (MGJump's task, FUN_1405468b0).
     let names = g
         .world
@@ -667,6 +729,7 @@ fn slide_tick(
         return;
     };
     s.cache.evaluate(&s.tiaf, s.game.pos);
+    let mut play_lean = None;
     if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
         let hit = |a: [f32; 3], b: [f32; 3]| match &game.world {
             RoomWorld::Map(w) => w
@@ -707,11 +770,19 @@ fn slide_tick(
         // engine's own movement (mode 3, FUN_14054c8c0 adds his x speed);
         // the stick's 8 per frame stands in for it.
         let (lo, hi) = (left + 30., right - 30.);
+        let before = s.lateral;
         s.lateral = if lo <= hi {
             (s.lateral + side * 8.).clamp(lo, hi)
         } else {
             (left + right) * 0.5
         };
+        // FUN_14054bf10 (player slot 4): the lean for this frame's sideways
+        // speed on Sora (the sled's and Pooh's own are not played), blend 8.
+        let (lean, _) = minigame::pooh::objects::hunny_slider::lean(s.lateral - before);
+        if s.lean != Some(lean) {
+            s.lean = Some(lean);
+            play_lean = Some(lean);
+        }
         // FUN_14054cf60: Pooh kept 70 apart, on the side with room.
         let pooh_lateral = if s.lateral + SLIDE_POOH_GAP <= hi.max(lo) {
             s.lateral + SLIDE_POOH_GAP
@@ -725,6 +796,10 @@ fn slide_tick(
         game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
         s.pooh = Some(floor(pooh_lateral));
         s.sled = Some(here);
+    }
+    if let Some(lean) = play_lean {
+        let gm = &mut *game;
+        gm.sora.player.capture_motion(lean, 8., &gm.clips);
     }
     if let Some(camera) = s.cache.world(&s.tiaf, course, 1) {
         // MGHachimitsu +0x68 = 60 degrees (FUN_140543f70), set with
@@ -969,6 +1044,16 @@ pub fn present(
                 .collect()
         })
         .unwrap_or_default();
+    if let Some(g) = pooh.game.as_ref() {
+        for h in &g.hoppers {
+            let object = if h.who == bb::Hopper::Tigger {
+                BOUNCE_TIGGER
+            } else {
+                BOUNCE_ROO
+            };
+            balloons.push((object, h.pos));
+        }
+    }
     if let Some(s) = pooh.slide.as_ref() {
         balloons.extend(s.pooh.map(|p| (SLIDE_POOH, p)));
         balloons.extend(s.sled.map(|p| (SLIDE_SLED, p)));

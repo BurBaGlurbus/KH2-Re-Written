@@ -719,6 +719,11 @@ impl FormSources {
                         motion::SINK,
                         motion::RISE,
                     ]
+                } else if matches!(object.object_id, 0x35b..=0x35d) {
+                    // The 100 Acre Wood games' player objects (PO06/07/08_PLAYER):
+                    // their sets hold only the games' own motions (the bounce,
+                    // the slide's leans and hit), all taken.
+                    (0..=255).collect()
                 } else if object.character == super::mickey::CHARACTER {
                     // Mickey's own commands' motions (FUN_140415500).
                     super::mickey::scripted()
