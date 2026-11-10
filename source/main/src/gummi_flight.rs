@@ -1,9 +1,16 @@
 //! The Gummi Ship flight, as far as it is built: the stage map and the
 //! stage moving along its rail with the flight camera, from the start to
-//! the goal (`gummi::rail`). The ship, shooting, the enemies, the HUD and
-//! the goal event are not built yet [Not built]; at the goal the flight
-//! hands its result back to the world map, whose result panel and
-//! after-clear menu already run.
+//! the goal (`gummi::rail`); the ship flying in the field plane on the
+//! stick with its dodge, bank and roll, and its basic gun's shots
+//! (`gummi::ship`). The enemies, the HUD and the goal event are not built
+//! yet [Not built]; at the goal the flight hands its result back to the
+//! world map, whose result panel and after-clear menu already run.
+//!
+//! [Not built] The ship is not drawn: the exe builds it from the chosen
+//! blueprint (DAT_1409a8880), one object per block, and the blocks' meshes
+//! are not located in the installed packages (no `obj/G_BL500.mdlx`). Its
+//! rules fly a ship with one G_BL500 gun block (entry 0x1ed), the gun they
+//! fire.
 //!
 //! The battle mode loads `gumibattle/gm<route><level>.gbx` (FUN_1401f6f70)
 //! and the stage map it names (FUN_1401e7d10), an ordinary map BAR drawn by
@@ -20,8 +27,10 @@ use bevy::{
 };
 use data::{path_lookup::Library, probe_source::ProbeSource};
 use gummi::rail::{Camera, Point, Rail};
+use gummi::ship::{Gun, MissileParam, Pad, PlayerParam, Ship, Shot};
 use std::{fs::OpenOptions, path::PathBuf};
 use visual::area_fog::FogMaterial;
+use visual::{controller, input};
 
 /// The flight's 60 Hz tick (the frame time is 1.0 at this rate).
 const TICK_HZ: f64 = 60.;
@@ -41,6 +50,20 @@ struct Flight {
     progress: f32,
     /// The latest camera, in the engine's space.
     view: Option<gummi::rail::View>,
+    /// The latest rail frame (the matrix the ship and its shots are in).
+    frame: Option<gummi::rail::Frame>,
+    ship: Ship,
+    param: PlayerParam,
+    /// G_BL500's SEARCH_GUN: missile record 5 (FUN_1401f0290), damage the
+    /// block's attack.
+    missile: Option<MissileParam>,
+    gun: Gun,
+    shots: Vec<Shot>,
+    shots_fired: u32,
+    pad: controller::Pad,
+    /// This frame's raw buttons and left stick from the devices.
+    raw: u64,
+    stick: [f32; 3],
     tick: u64,
     finished: bool,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
@@ -60,6 +83,56 @@ struct StartupRes(Option<visual::room::LoadedRoom>);
 
 #[derive(Component)]
 struct FlightCamera;
+
+/// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6).
+const BASIC_GUN_DAMAGE: i32 = 35;
+/// The basic gun's missile record (FUN_1401f0290(·, 5)).
+const BASIC_GUN_MISSILE: i32 = 5;
+
+/// An engine point in the rail frame's space (rows: basis, then position).
+fn in_frame(m: &gummi::rail::Matrix, p: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| p[0] * m[0][k] + p[1] * m[1][k] + p[2] * m[2][k] + m[3][k])
+}
+
+/// The devices' buttons and left stick (the unattended script's instead,
+/// in `tick`).
+fn read_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
+    controls: Option<Res<input::Controls>>,
+    mut flight: ResMut<Flight>,
+) {
+    if flight.autoplay.is_some() {
+        return;
+    }
+    let default = input::Controls::default();
+    let controls = controls.as_deref().unwrap_or(&default);
+    let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, controls);
+    flight.stick = controller::analog(data.left);
+    flight.raw = controller::raw(&data);
+}
+
+/// [Test] The unattended run's script at tick `t`: the stick right, then up
+/// and left, the decide button tapped every 20 ticks from 120, a dodge at
+/// 400.
+fn autoplay_input(t: u64) -> ([f32; 3], u64) {
+    const DECIDE: u64 = 0x100_0000;
+    const BACK: u64 = 0x200_0000;
+    let stick = match t {
+        60..=239 => [1., 0., 1.],
+        240..=419 => [-0.7, -0.7, 1.],
+        _ => [0.; 3],
+    };
+    let mut raw = 0;
+    if t >= 120 && t.is_multiple_of(20) {
+        raw |= DECIDE;
+    }
+    if t == 400 {
+        raw |= BACK;
+    }
+    (stick, raw)
+}
 
 /// The engine's space (Y down) as the scene's.
 fn to_scene(p: [f32; 3]) -> Vec3 {
@@ -112,7 +185,8 @@ fn setup(
 }
 
 /// The stage and its camera for one 60 Hz tick (FUN_1401e8a30, then
-/// FUN_1401e2c40).
+/// FUN_1401e2c40), the ship (FUN_1401fd1e0) and its gun (FUN_1401fd040,
+/// FUN_1401f0f00) and shots (FUN_1402228b0).
 fn tick(mut flight: ResMut<Flight>) {
     if flight.finished {
         return;
@@ -124,6 +198,52 @@ fn tick(mut flight: ResMut<Flight>) {
         return;
     };
     f.view = Some(f.camera.update(&f.rail, &frame, 1.));
+    f.frame = Some(frame);
+    if f.autoplay.is_some() {
+        (f.stick, f.raw) = autoplay_input(f.tick);
+    }
+    f.pad.update_raw(f.raw, controller::MODE_GUMMI, 1.);
+    let pad = Pad {
+        stick: f.stick,
+        held: f.pad.held,
+        pressed: f.pad.pressed,
+    };
+    if f.ship.state == gummi::ship::State::Init {
+        f.ship.start();
+    }
+    f.ship.tick(&f.param, &pad, 1.);
+    // FUN_1401fd040: the fire button asks every gun block to fire.
+    if f.ship.state == gummi::ship::State::Playing && pad.pressed & gummi::ship::button::FIRE != 0 {
+        f.gun.trigger();
+    }
+    let fired = f.gun.tick(1.);
+    if let Some(m) = f.missile {
+        for _ in 0..fired {
+            // FUN_1401f1b20: the muzzle is the block's origin, the direction
+            // the block's forward. [I] The spec reads it as rail -Z in the
+            // exe's matrix order; in this rail frame the stage travels along
+            // +Z (logged as `travel_along_z`), and the shots go that way.
+            f.shots
+                .push(Shot::new(f.ship.offset, [0., 0., 1.], &m, BASIC_GUN_DAMAGE));
+            f.shots_fired += 1;
+        }
+    }
+    f.shots.retain_mut(|s| s.tick(1.));
+    if f.tick.is_multiple_of(20) {
+        let s = &f.ship;
+        let world = in_frame(&frame.matrix, s.offset);
+        // [Check] The rail's travel against its frame's z axis.
+        let ahead = f.rail.at(f.progress + 2.).map(|n| {
+            let d: [f32; 3] = std::array::from_fn(|k| n.position[k] - frame.position[k]);
+            d[0] * frame.matrix[2][0] + d[1] * frame.matrix[2][1] + d[2] * frame.matrix[2][2]
+        });
+        let entry = serde_json::json!({"event":"gummi_ship","tick":f.tick,"offset":s.offset,
+            "speed":s.speed,"bank":s.bank,"roll":s.roll,"dodging":s.dodging,
+            "invincible":s.invincible,"world":world,"shots":f.shots.len(),
+            "fired":f.shots_fired,"shot_z":f.shots.last().map(|s| s.position[2]),
+            "travel_along_z":ahead});
+        f.log.push(entry);
+    }
     if f.rail.at_goal(f.progress) {
         let (tick, progress) = (f.tick, f.progress);
         f.log
@@ -303,13 +423,25 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .collect(),
     };
     eprintln!(
-        "Gummi flight {path}: map {}, {} rail points. [Not built] the ship, enemies and HUD.",
+        "Gummi flight {path}: map {}, {} rail points. [Not built] enemies and HUD.",
         stage.map,
         rail.points.len()
     );
     let start = serde_json::json!({"event":"gummi_flight","stage":path,"map":stage.map,
         "rail":rail.points.len(),"route":route,"level":level,"ex":ex,"bounds":bounds,
         "rail_first":rail.points.first().map(|p| p.position),"rail_last":rail.points.last().map(|p| p.position)});
+    // FUN_1401fbd60 / FUN_1401fbd10(0) and FUN_1401f0590.
+    let param = PlayerParam::read(&library.read("gumibattle/playerparam.bin")?, 0)
+        .ok_or("playerparam.bin has no record 0")?;
+    let missile = library
+        .read("gumibattle/missileparam.bin")
+        .ok()
+        .and_then(|b| MissileParam::read(&b, BASIC_GUN_MISSILE));
+    eprintln!(
+        "Gummi ship: playerparam max speed {}, missile 5 {:?}",
+        param.max_speed,
+        missile.map(|m| (m.speed, m.life)),
+    );
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
@@ -323,6 +455,16 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 camera: Camera::default(),
                 progress: 0.,
                 view: None,
+                frame: None,
+                ship: Ship::default(),
+                param,
+                missile,
+                gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
+                shots: Vec::new(),
+                shots_fired: 0,
+                pad: controller::Pad::default(),
+                raw: 0,
+                stick: [0.; 3],
                 tick: 0,
                 finished: false,
                 back,
@@ -342,6 +484,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ))
             .add_systems(Startup, setup)
             .add_systems(FixedUpdate, tick)
+            .add_systems(PreUpdate, read_input)
             .add_systems(Update, (present, finish).chain());
             // The 2D layer (nothing yet) over the 3D scene, not clearing it.
             visual::overlay::configure_camera(app.world_mut(), 1, true);
