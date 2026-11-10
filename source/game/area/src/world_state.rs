@@ -752,6 +752,16 @@ impl Progress {
         }
     }
 
+    /// FUN_14041dcc0 (`trap_worldflag_set`): the world event's bit, and its
+    /// place in the queue unless it is of kind 1 while the hold flag is set.
+    /// The link table does not run.
+    pub fn set_world_event(&mut self, id: u8) {
+        if let Some(tables) = self.world_tables.clone() {
+            let hold = self.test(HOLD_FLAG);
+            self.world.mark_event(&tables, id, hold);
+        }
+    }
+
     /// FUN_1403e3930 (progress op 8): sets a menu flag, then the link table.
     pub fn set_menu_flag(&mut self, flag: u32) {
         set_bit(&mut self.world.menu_flags, flag);

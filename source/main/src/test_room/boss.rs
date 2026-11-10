@@ -679,9 +679,23 @@ pub struct Mission {
     /// third event ("re_deadboss2-0a", FUN_1403f4b10(2)).
     boss_event: Option<Overlay>,
     clear_event: Option<Overlay>,
+    /// The clear overlay of a completed mission (FUN_1403f4b10(1): the
+    /// second type-22 entry of 00battle.bin [I], unless a kind-13 record
+    /// names the mission's own, mission +0xc8).
+    complete_event: Option<Overlay>,
+    /// +0x08: the mission's kind (0x1e for the Coliseum's).
+    pub kind: u8,
+    /// The kind-5 records' counts (FUN_1403fc210: number, first value,
+    /// maximum, warning level) and the kind-7 record's combo maximum.
+    pub counts: Vec<(u8, i32, u32, i32)>,
+    pub combo_max: Option<i32>,
     /// FUN_1403a35c0's state after the clear started: 3 the boss overlay
-    /// runs, 4 the clear overlay runs, 5 done (signal 0x10).
+    /// runs, 4 the clear overlay runs, 5 done (the end's signal raised).
     pub state: u8,
+    /// The end's signal and argument (mission +0x434 / +0x438): 0x10 for
+    /// a dead boss, 7 for a completed mission, 0x9c for a completed one
+    /// whose entry already ran (FUN_1404334c0).
+    pub end: Option<(i32, i32)>,
     /// The kind-6 sub-records' gauges (FUN_1403a31a0 case 5, FUN_1403fc230):
     /// +4 the first value, +8 the maximum, +0xc the warning level, +0x13
     /// the gauge's number.
@@ -867,6 +881,9 @@ impl Mission {
         // up to kind 0; kind 2 names the boss overlay's entry (FUN_1403a31a0).
         let mut boss_entry = None;
         let mut start_entry = None;
+        let mut clear_entry = None;
+        let mut counts = Vec::new();
+        let mut combo_max = None;
         let mut gauges = Vec::new();
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
@@ -882,6 +899,28 @@ impl Mission {
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
+            }
+            // Kind 13 (FUN_1403a31a0 case 0xc): the mission's own clear
+            // overlay (+0xc8), which FUN_1403a35c0 state 3 plays in place
+            // of 00battle.bin's.
+            if kind == 13 {
+                clear_entry = rec.get(at + 4).map(|&b| b as usize);
+            }
+            // Kinds 5 and 7 (FUN_1403fc210 / FUN_1403fc1f0 -> FUN_1403fc150):
+            // vtable +0x30 with the first value, the maximum and the
+            // warning level, on count +0x13 or the combo counter.
+            if let (5 | 7, Some(first), Some(max), Some(warning), Some(&index)) = (
+                kind,
+                i32_at(at + 4),
+                u32_at(at + 8),
+                i32_at(at + 0xc),
+                rec.get(at + 0x13),
+            ) {
+                if kind == 5 {
+                    counts.push((index, first, max, warning));
+                } else if index == 0 {
+                    combo_max = Some((max & 0xbfff_ffff) as i32);
+                }
             }
             if kind == 6
                 && let (Some(value), Some(max), Some(warning), Some(&index)) = (
@@ -949,11 +988,16 @@ impl Mission {
                 o.frame = Some(0.);
                 o
             });
-        let clear_event = library.read("00battle.bin").ok().and_then(|b| {
-            let t = data::bar::read_bar(&b).ok()?;
-            let e = t.entries.iter().filter(|e| e.entry_type == 22).nth(2)?;
+        let battle = library.read("00battle.bin").ok();
+        let battle_event = |n: usize| {
+            let b = battle.as_ref()?;
+            let t = data::bar::read_bar(b).ok()?;
+            let e = t.entries.iter().filter(|e| e.entry_type == 22).nth(n)?;
             Overlay::read(b.get(e.offset as usize..e.offset as usize + e.size as usize)?)
-        });
+        };
+        let own_clear = || clear_entry.and_then(entry).and_then(Overlay::read);
+        let clear_event = own_clear().or_else(|| battle_event(2));
+        let complete_event = own_clear().or_else(|| battle_event(1));
         Some(Mission {
             script,
             flags: u16_at(4)?,
@@ -963,6 +1007,11 @@ impl Mission {
             start_event,
             boss_event,
             clear_event,
+            complete_event,
+            kind: *rec.get(8)?,
+            counts,
+            combo_max,
+            end: None,
             state: 0,
             gauges,
             widgets,
@@ -1024,7 +1073,7 @@ fn mission_text(source: &data::probe_source::ProbeSource, world: u8, id: u16) ->
 /// gates the field's steps.
 pub fn mission_tick(
     mut game: ResMut<Game>,
-    area: Option<Res<AreaRes>>,
+    mut area: Option<ResMut<AreaRes>>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
 ) {
     if game.mission.is_none() && !game.mission_tried {
@@ -1050,6 +1099,18 @@ pub fn mission_tick(
                     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
                         t.gauges.clone_from(&m.gauges);
                         t.gauge_signals.clear();
+                        // A new mission's counts and combo counter
+                        // (FUN_1403a2c30), then its records' (FUN_1403fc150);
+                        // they show as the mission starts (FUN_1403fc080).
+                        t.counts = Default::default();
+                        t.combo = Default::default();
+                        for &(index, first, max, warning) in &m.counts {
+                            t.define_count(i32::from(index), first, max, warning);
+                            if let Some(c) = t.counts.get_mut(usize::from(index)) {
+                                c.shown = true;
+                            }
+                        }
+                        t.combo.max = m.combo_max.unwrap_or(0);
                     }
                     // FUN_1403a3fd0: the objective in the information bar.
                     let world = area.as_ref().map_or(0, |a| a.current.world);
@@ -1073,13 +1134,27 @@ pub fn mission_tick(
     }
     medal_tick(&mut game, &mut gallery);
     reserved_signals(&mut game, &mut gallery);
-    // The gauges' ends (FUN_1403fa310) are signals like any other.
+    // The gauges' and counts' ends (FUN_1403fa310, FUN_1403fa230) are
+    // signals like any other. The combo counter's hold runs down first
+    // (FUN_1403a35c0 -> FUN_1403fa820).
     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
+        if game.mission.is_some() {
+            t.combo_tick(game.game_speed);
+        }
         let fired = std::mem::take(&mut t.gauge_signals);
         if game.tick.is_multiple_of(300) && game.mission.is_some() && !t.gauges.is_empty() {
             let values: Vec<_> = t.gauges.iter().map(|g| (g.index, g.value)).collect();
             let tick = game.tick;
             game.event(serde_json::json!({"event":"mission_gauges","tick":tick,"gauges":values}));
+        }
+        if game.tick.is_multiple_of(300)
+            && game.mission.as_ref().is_some_and(|m| !m.counts.is_empty())
+        {
+            let counts: Vec<_> = t.counts.iter().map(|c| c.value).collect();
+            let (combo, best, work) = (t.combo.value, t.combo.best, t.world_work);
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"mission_counts","tick":tick,
+                "counts":counts,"combo":combo,"best_combo":best,"world_work":work}));
         }
         game.mission_signals.extend(fired);
     }
@@ -1164,6 +1239,13 @@ pub fn mission_tick(
             m.struggle = std::array::from_fn(|k| base.u8_at(STRUGGLE + k));
         }
         let calls = script.mission_tick(&game.world, player, &mut rng);
+        // `trap_worldflag_set`: the save's world events.
+        let marks = std::mem::take(&mut script.mission_state().world_events);
+        if let Some(a) = area.as_deref_mut() {
+            for id in marks {
+                a.source.progress_mut().set_world_event(id);
+            }
+        }
         {
             let m = script.mission_state();
             let (records, struggle) = (m.records.clone(), m.struggle);
@@ -1194,6 +1276,7 @@ pub fn mission_tick(
         if let Some(e) = game.enemy.as_mut() {
             e.rng = rng;
         }
+        game.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
         if let Some(fault) = script.fault.take() {
             game.event(serde_json::json!({"event":"mission_fault","tick":tick,"fault":fault}));
         }
@@ -1207,11 +1290,15 @@ pub fn mission_tick(
             game.event(serde_json::json!({"event":"mission_call","tick":tick,
                 "call":format!("{call:?}")}));
             match call {
-                // [I] FUN_1404334c0 and FUN_1404334f0 have overlays and jumps
-                // of their own, not carried out: the fight ends as for a
-                // boss's death.
-                enemy::world::MissionCall::DeadBoss(_) | enemy::world::MissionCall::Complete(_) => {
-                    dead_boss(&mut game)
+                // FUN_1404334d0: FUN_1403a41e0 with 0x10.
+                enemy::world::MissionCall::DeadBoss(arg) => {
+                    end_mission(&mut game, area.as_deref(), 0x10, arg)
+                }
+                // FUN_1404334c0: 7, or 0x9c when the area's signal-7 entry
+                // for the argument already ran (a cup cleared again).
+                enemy::world::MissionCall::Complete(arg) => {
+                    let code = complete_code(game.mission.as_ref(), area.as_deref(), arg);
+                    end_mission(&mut game, area.as_deref(), code, arg)
                 }
                 enemy::world::MissionCall::Exit(_) => game.mission_cleared = true,
                 // [U] thunk_FUN_1403a3800's sound, game-over overlays and jump.
@@ -1246,6 +1333,7 @@ pub fn mission_tick(
     let mut done = false;
     let mut camera = None;
     let mut blur = None;
+    let mut repeat_sound = false;
     if let Some(m) = game.mission.as_mut() {
         for (o, anchor) in [
             (&mut m.start_event, Anchor::Sora),
@@ -1290,6 +1378,14 @@ pub fn mission_tick(
                 .filter(|o| o.running())
                 .map_or(0., |o| o.end() - o.frame.unwrap_or(0.));
             if left <= 4. {
+                // FUN_1403f4b10(2) after a dead boss, (1) otherwise; a repeat
+                // clear's sound 0x1b68 first.
+                if m.end.is_some_and(|(code, _)| code != 0x10) {
+                    if let Some(o) = m.complete_event.take() {
+                        m.clear_event = Some(o);
+                    }
+                    repeat_sound = m.end.is_some_and(|(code, _)| code == REPEAT_CLEAR);
+                }
                 if let Some(o) = m.clear_event.as_mut() {
                     o.frame = Some(0.);
                 }
@@ -1299,8 +1395,8 @@ pub fn mission_tick(
             && !m.boss_event.as_ref().is_some_and(Overlay::running)
             && !m.clear_event.as_ref().is_some_and(Overlay::running)
         {
-            // FUN_1403a3540(0x10, -1): the area's signal-0x10 entry (event
-            // 602 and its jump) takes over.
+            // FUN_1403a3540(code, arg): the area's entry for the end's
+            // signal (event 602 and its jump after a boss) takes over.
             m.state = 5;
             done = true;
         }
@@ -1333,9 +1429,15 @@ pub fn mission_tick(
     }
     game.overlay_camera = camera;
     game.overlay_blur = blur;
+    if repeat_sound {
+        game.sound_queue.push((0x1b68, "mission_repeat_clear"));
+    }
     if done {
         game.mission_cleared = true;
-        game.event(serde_json::json!({"event":"mission_clear","tick":tick}));
+        let end = game.mission.as_ref().and_then(|m| m.end);
+        let kind = game.mission.as_ref().map_or(0, |m| m.kind);
+        raise_end(&mut game, kind, end);
+        game.event(serde_json::json!({"event":"mission_clear","tick":tick,"end":end}));
     }
     // A slowed field steps once its accumulated speed reaches a whole step.
     game.speed_carry += game.game_speed;
@@ -1436,15 +1538,46 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
 /// won state (DAT_142a11400 bit 1: commands locked, Sora unhurt) and the boss
 /// overlay ("re_deadboss-0a"). [U] The HUD reset, the pause definitions and
 /// the overlays' opcodes 0x41/0x46/0x51 are not carried out.
-fn dead_boss(game: &mut Game) {
+/// The end code of a mission completed again (FUN_1404334c0).
+const REPEAT_CLEAR: i32 = 0x9c;
+
+/// FUN_1404334c0: a mission of kind 0x1e whose area entry for signal 7 and
+/// `arg` names a story flag that is already set ends with 0x9c, any other
+/// with 7.
+fn complete_code(mission: Option<&Mission>, area: Option<&AreaRes>, arg: i32) -> i32 {
+    let again = mission.is_some_and(|m| m.kind == 0x1e)
+        && area.is_some_and(|a| {
+            let events = &a.current.state.setup.events;
+            ::area::script::find_entry(events, 7, arg)
+                .and_then(|i| events[i].flag)
+                .is_some_and(|f| f >= 0 && a.source.progress().test(f as u32))
+        });
+    if again { REPEAT_CLEAR } else { 7 }
+}
+
+/// FUN_1403a41e0: the mission ends with `code` and `arg`. With the kind-2
+/// overlay (its end layout, mission +0xa0 [I]) the boss overlay plays and
+/// the end waits for the overlays (state 3, or state 4 with no clear
+/// overlay when no entry answers the code or +4 has bit 0x40); without one
+/// the end's signal goes out at once.
+fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
+    let answered = area.is_some_and(|a| {
+        ::area::script::find_entry(&a.current.state.setup.events, code, -1).is_some()
+    });
     let Some(m) = game.mission.as_mut() else {
         return;
     };
+    m.end = Some((code, arg));
     let (bonus, sound) = (m.bonus, m.clear_sound);
+    let clear = code == 0x10 || code == REPEAT_CLEAR || (answered && m.flags & 0x40 == 0);
     if let Some(o) = m.boss_event.as_mut() {
         o.frame = Some(0.);
+        m.state = if clear { 3 } else { 4 };
+    } else {
+        m.state = 4;
+        m.clear_event = None;
+        m.complete_event = None;
     }
-    m.state = 3;
     game.battle_won = true;
     if sound != 0 {
         // FUN_1401de0c0: bank 0 sound `sound`.
@@ -1460,6 +1593,86 @@ fn dead_boss(game: &mut Game) {
     }
     let tick = game.tick;
     game.event(
-        serde_json::json!({"event":"mission_dead_boss","tick":tick,"bonus":bonus,"sound":sound}),
+        serde_json::json!({"event":"mission_end","tick":tick,"code":code,"arg":arg,
+        "bonus":bonus,"sound":sound,"clear_overlay":clear}),
     );
+}
+
+/// FUN_1403a3540: missions of kinds 2, 25 and 32 and a repeat clear open
+/// choice menu 0x1a (FUN_1403ad480 / FUN_1402e4c20) [not built]; any other
+/// end raises its code to the area's entries (FUN_1403aabe0).
+fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
+    let Some((code, arg)) = end else {
+        return;
+    };
+    let menu = (kind < 0x21 && 0x1_0200_0004u64 >> kind & 1 != 0) || code == REPEAT_CLEAR;
+    let tick = game.tick;
+    if menu {
+        game.event(
+            serde_json::json!({"event":"mission_end_menu","tick":tick,"menu":0x1a,
+            "code":code,"arg":arg}),
+        );
+        return;
+    }
+    if story_events::enabled() {
+        game.story_signals.push((code, arg));
+    }
+}
+
+/// The objentry of `PRIZE_COLOSSEUM` (type 0x16).
+pub const PRIZE_COLOSSEUM: u32 = 0x859;
+
+/// Whether a place's sets hold a `PRIZE_COLOSSEUM` (the rounds' `b_z0`;
+/// each cup's last round has none).
+pub fn has_colosseum_prize(area: &::area::Area) -> bool {
+    area.objects
+        .iter()
+        .any(|o| o.point.entities.iter().any(|e| e.object == PRIZE_COLOSSEUM))
+}
+
+/// FUN_140414b50's points for one kill: one per small prize (each of the
+/// prize row's nine counts scaled by the drop rate, doubled in double-score
+/// mode, FUN_1403ecef0) and ten per big one (half the running combo, at
+/// most six).
+pub fn colosseum_points(counts: &[u8; 9], rate: f32, double: bool, combo: i32) -> (i32, i32) {
+    let rate = if double { rate * 2. } else { rate };
+    let small = counts
+        .iter()
+        .map(|&c| (f32::from(c) * rate).ceil() as i32)
+        .sum();
+    let big = (combo / 2).clamp(0, 6);
+    (small, big)
+}
+
+/// A kill with the Coliseum's prize up (FUN_1403dc170 -> FUN_140414b50):
+/// its points go to count 0 (FUN_1403fb330 [I: the count its second
+/// argument names, left as 0]) and to the world work's running score
+/// (+4), as each prize is made. [Not built] The prizes themselves, which
+/// fly to Sora (FUN_140414a10).
+pub fn colosseum_kill(counts: &[u8; 9], rate: f32) -> Option<i32> {
+    let store = enemy_script::fighters_teamwork();
+    let mut t = store.lock().ok()?;
+    let double = t.world_work[5] as i32 > 0;
+    let (small, big) = colosseum_points(counts, rate, double, t.combo.value);
+    let points = small + 10 * big;
+    let v = t.count(0).map_or(0, |c| c.value);
+    t.set_count(0, v + points);
+    t.world_work[1] = t.world_work[1].wrapping_add(points as u32);
+    Some(points)
+}
+
+#[cfg(test)]
+mod colosseum_tests {
+    use super::*;
+
+    #[test]
+    fn a_kill_scores_its_scaled_prizes_and_half_the_combo_in_tens() {
+        let counts = [2, 0, 1, 0, 3, 0, 0, 1, 0];
+        // 2 + 1 + 3 + 1 at rate 1; combo 9 -> 4 big prizes.
+        assert_eq!(colosseum_points(&counts, 1., false, 9), (7, 4));
+        // Jackpot 1.5 rounds each count up: 3 + 2 + 5 + 2.
+        assert_eq!(colosseum_points(&counts, 1.5, false, 0), (12, 0));
+        // Double score doubles the rate; the big prizes stop at six.
+        assert_eq!(colosseum_points(&counts, 1., true, 40), (14, 6));
+    }
 }

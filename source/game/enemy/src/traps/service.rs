@@ -35,9 +35,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 349) => effect_kill_all,
         (1, 358) => sheet_attack_level,
         (2, 0) => exec_damage,
-        (4, 5) => mission_set_count,
-        (4, 20) => mission_decrement_count,
-        (4, 41) => mission_add_count,
         (4, 50) => mission_warning_count,
         (4, 57) => mission_warning_gauge,
         (4, 58) => mission_reset_warning_count,
@@ -144,7 +141,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 277) => reraise,
         (4, 14) => mission_activate2d,
         (4, 17) => mission_set_timer_param,
-        (4, 18) => mission_set_count_param,
         (4, 56) => event_continue_control_off,
         (4, 38) => score_get,
         (8, 2) => set_xyzrot,
@@ -188,9 +184,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 32) => message_open,
         (1, 33) => message_close,
         (4, 4) => mission_information,
-        (4, 6) => mission_increment_count,
         (4, 48) => mission_set_count_figure,
-        (4, 29) => mission_get_count,
         (4, 40) => mission_get_timer_second,
         // The object list and the map.
         (1, 331) => obj_each_all,
@@ -309,9 +303,6 @@ forward_traps! {
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
     sheet_attack_level = "sheet_set_attack_level", None, None, None;
     exec_damage = "enemy_exec_damage", Some(0), None, None;
-    mission_set_count = "mission_set_count", None, None, None;
-    mission_decrement_count = "mission_decrement_count", None, None, None;
-    mission_add_count = "mission_add_count", None, None, None;
     mission_warning_count = "mission_warning_count", None, None, None;
     mission_warning_gauge = "mission_warning_gauge", None, None, None;
     mission_reset_warning_count = "mission_reset_warning_count", None, None, None;
@@ -324,7 +315,6 @@ forward_traps! {
     message_open = "message_open", None, None, None;
     message_close = "message_close", None, None, None;
     mission_information = "mission_information", None, None, None;
-    mission_increment_count = "mission_increment_count", None, None, None;
     mission_set_count_figure = "mission_set_count_figure_num", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
@@ -388,7 +378,6 @@ forward_traps! {
     // (FUN_1403fc0f0) when up, else +4 bit 1 asks for it; the host's.
     mission_deactivate2d = "mission_deactivate2d", None, None, None;
     mission_set_timer_param = "mission_set_timer_param", None, None, None;
-    mission_set_count_param = "mission_set_count_param", None, None, None;
     event_continue_control_off = "event_continue_control_off", None, None, None;
     set_xyzrot = "obj_set_xyzrot", Some(0), None, Some(1);
     laser_start = "special_last_xemnus_laser_start", Some(0), None, None;
@@ -901,7 +890,6 @@ host_value_traps! {
     score_score = "score_score", Some(0);
     player_can_capture_form = "player_can_capture_form", None;
 
-    mission_get_count = "mission_get_count", None;
     mission_get_timer_second = "mission_get_timer_second", None;
 }
 

@@ -1808,6 +1808,15 @@ pub struct Game {
     /// (story_events.rs; only with the switch on).
     pub story_signals: Vec<(i32, i32)>,
     pub mission_cleared: bool,
+    /// The place has a `PRIZE_COLOSSEUM` (objentry 0x859, the Coliseum
+    /// rounds' set `b_z0`): its singleton (DAT_142aea420) scores each kill
+    /// (FUN_140414b50).
+    pub colosseum_prize: bool,
+    /// DAT_142a11400 bit 17 (`trap_status_no_gameover`, a Coliseum round's
+    /// mission sets it): Sora's fall raises 0x5a instead of the game over
+    /// (FUN_140403300); and whether it was raised for this fall.
+    pub no_gameover: bool,
+    pub no_gameover_raised: bool,
     /// The game speed (DAT_140717424) a running overlay set, the share of a
     /// field step it has accumulated, and whether the field steps now.
     pub game_speed: f32,
@@ -6211,9 +6220,22 @@ pub fn area_transition(
         next.state.setup.missions.iter().map(|m| m.0),
     );
     outfit::enter_place(&mut game, &members);
-    enemy::world::set_place_battle(next.programs[1]);
+    enemy::world::set_place(enemy::world::Place {
+        world: next.world,
+        area: next.area,
+        entrance: next.state.entrance,
+        programs: next.programs,
+    });
+    game.colosseum_prize = boss::has_colosseum_prize(&next.state);
+    game.no_gameover_raised = false;
     area.current = next;
     area.loads += 1;
+    // The old place's mission goes with it (FUN_1403a3460); the new place
+    // loads its own (FUN_1403a3fa0), as a cup's next round does.
+    game.mission = None;
+    game.mission_tried = false;
+    game.mission_cleared = false;
+    game.mission_failed = false;
     // The old area's effects end with it; the new area's start next tick.
     game.fx_clear_map.push(None);
     game.map_fx_pending = true;
@@ -17255,7 +17277,12 @@ fn prepare_with(
         .and_then(|(_, a)| room_ambient(&loaded.step_info, a.world, a.area));
     let area_res = loaded.area.map(|(mut source, mut current)| {
         let here = (current.world, current.area, current.state.entrance);
-        enemy::world::set_place_battle(current.programs[1]);
+        enemy::world::set_place(enemy::world::Place {
+            world: current.world,
+            area: current.area,
+            entrance: current.state.entrance,
+            programs: current.programs,
+        });
         if current.world_points.contains(&true) {
             source
                 .progress_mut()
@@ -17820,6 +17847,9 @@ fn prepare_with(
         actor_zones: Vec::new(),
         story_signals: Vec::new(),
         mission_cleared: false,
+        colosseum_prize: false,
+        no_gameover: false,
+        no_gameover_raised: false,
         game_speed: 1.,
         speed_carry: 0.,
         field_step: true,
@@ -18155,6 +18185,9 @@ fn prepare_with(
         game.refresh_gear();
     }
     game.save.world = area_res.as_ref().map(|a| a.current.world);
+    game.colosseum_prize = area_res
+        .as_ref()
+        .is_some_and(|a| boss::has_colosseum_prize(&a.current.state));
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }

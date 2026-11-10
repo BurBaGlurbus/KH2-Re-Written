@@ -185,10 +185,18 @@ pub struct Fired {
     pub flag: Option<i16>,
 }
 
-/// FUN_1403a4bd0's reading of an entry's jump: kinds 1, 2 and 4.
+/// FUN_1403a4bd0's reading of an entry's jump: kinds 1, 2 and 4, and kind 3,
+/// the stored place `DAT_140717028` (a door's target, or the next door that
+/// `trap_area_set_next_entrance` wrote: a Coliseum cup's next round).
 fn entry_jump(entry: &EventEntry, program_areas: &[Vec<(u16, u16)>]) -> Option<SignalJump> {
     let [kind, world, area, entrance, program, _] = entry.jump?;
     match kind {
+        3 => enemy::world::next_place().map(|p| SignalJump::Field {
+            world: p.world,
+            area: p.area,
+            entrance: p.entrance,
+            programs: p.programs,
+        }),
         1 => Some(SignalJump::Field {
             world: world as u8,
             area: area as u8,

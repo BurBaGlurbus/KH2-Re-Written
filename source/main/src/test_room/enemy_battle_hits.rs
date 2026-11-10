@@ -136,6 +136,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         gallery_targets,
         enemy_battle_tour,
         battle_won,
+        colosseum_prize,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -383,6 +384,17 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             scatter.push((prize, battle.brain.position()));
         }
         for (prize, at) in scatter {
+            // FUN_1403dc170 ends with the Coliseum prize's scoring.
+            if *colosseum_prize
+                && let Some(points) =
+                    super::boss::colosseum_kill(&prize.counts, 1. + player.abilities.jackpot)
+            {
+                event(
+                    log,
+                    serde_json::json!({"event":"colosseum_points","tick":tick,"actor":actor.id,
+                        "points":points}),
+                );
+            }
             let floor = world
                 .floor(at[0], at[2], at[1] + 30.)
                 .unwrap_or(at[1].max(0.));

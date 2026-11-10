@@ -287,10 +287,63 @@ pub struct Teamwork {
     /// Signals waiting on an object's HP (the list at DAT_142a112b8).
     pub reserved: Vec<ReservedSignal>,
     /// The mission's gauges (mission +0x250 + 0x48 n) and the signals their
-    /// ends raised, for the host to post.
+    /// ends and its counts' ends raised, for the host to post.
     pub gauges: Vec<Gauge>,
     pub gauge_signals: Vec<(i32, i32)>,
+    /// The mission's three counts (`YS::MISSION_COUNT`, mission +0x160 +
+    /// 0x50 n) and its combo counter (`YS::COMBOCOUNTER`, +0x370).
+    pub counts: [Count; 3],
+    pub combo: Combo,
+    /// The world work (DAT_142ae7cc8, FUN_1403f7d80) scripts reach through
+    /// `trap_worldwork_get`: it outlives a mission, so a Coliseum cup carries
+    /// its score (+4), best combo (+0xc), kills (+0x10) and double-score
+    /// rounds (+0x14) from round to round.
+    pub world_work: [u32; WORLD_WORK_WORDS],
 }
+
+/// Words of the world work this crate keeps. [U] The executable's block is
+/// larger; the Coliseum's scripts use +4 to +0x14 and the cup's start clears
+/// up to +0x1b (FUN_1403e68f0).
+pub const WORLD_WORK_WORDS: usize = 8;
+
+/// A mission count (`YS::MISSION_COUNT`): a record of kind 5 (FUN_1403fc210
+/// -> FUN_1403fc150) gives its first value, maximum and warning level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
+    /// +0x1c is the record's number (not -1) and +0x18 bit 2 was set when
+    /// the mission's widgets went up (FUN_1403fc080): only then do its ends
+    /// raise signals.
+    pub shown: bool,
+    /// +0x18 bit 4 (`trap_mission_disable_count`, FUN_1403fa070).
+    pub disabled: bool,
+    /// +0x20, +0x24, +0x28.
+    pub first: i32,
+    pub max: i32,
+    pub warning: i32,
+    /// +0x38.
+    pub value: i32,
+    /// +0x18 bit 3.
+    pub warned: bool,
+}
+
+/// The combo counter (`YS::COMBOCOUNTER`, FUN_1403fa610): a record of kind 7
+/// gives its maximum. Each `trap_mission_add_combo_counter` sets how long it
+/// holds; when that runs out it drops back to 0 (FUN_1403fa820).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Combo {
+    /// +0x24, +0x38, +0x50 (the best of the mission), +0x54 (frames left).
+    pub max: i32,
+    pub value: i32,
+    pub best: i32,
+    pub hold: f32,
+    /// +0x18 bit 3.
+    pub warned: bool,
+}
+
+/// Signals a count raises (FUN_1403fa230): 0xe when it falls to 0 and 0x7b
+/// when it reaches its maximum.
+pub const COUNT_EMPTY: i32 = 0xe;
+pub const COUNT_FULL: i32 = 0x7b;
 
 /// A mission gauge: a record of kind 6 (FUN_1403fc230) gives its first value,
 /// its maximum and its warning level.
@@ -377,6 +430,93 @@ impl Teamwork {
             .iter()
             .copied()
             .find(|g| i32::from(g.index) == index)
+    }
+
+    /// FUN_1403fa230: count `index` takes `value`, held within 0 and its
+    /// maximum. Falling to 0 from above raises 0xe and reaching the maximum
+    /// from below 0x7b, for a shown count. [I] The signal's argument is the
+    /// value asked for, the register the executable leaves it in.
+    pub fn set_count(&mut self, index: i32, value: i32) {
+        let Some(c) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.counts.get_mut(i))
+        else {
+            return;
+        };
+        let v = if value < c.max {
+            if value < 1 {
+                if c.value > 0 && c.shown {
+                    self.gauge_signals.push((COUNT_EMPTY, value));
+                }
+                0
+            } else {
+                value
+            }
+        } else {
+            if c.value < c.max && c.shown {
+                self.gauge_signals.push((COUNT_FULL, value));
+            }
+            c.max
+        };
+        // The warning (vtable +0x20 / +0x28): with a level, at or below it
+        // for a count that starts above it, else at or above it.
+        if c.warning > 0 {
+            c.warned = if c.warning < c.first {
+                v <= c.warning
+            } else {
+                c.warning <= v
+            };
+        }
+        c.value = v;
+    }
+
+    pub fn count(&self, index: i32) -> Option<Count> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.counts.get(i))
+            .copied()
+    }
+
+    /// Vtable +0x30 (FUN_1403fa440): the first value (which the count
+    /// takes), the maximum when not 0 (bit 30 is a flag, +0x18 bit 1 [U])
+    /// and the warning level.
+    pub fn define_count(&mut self, index: i32, first: i32, max: u32, warning: i32) {
+        let Some(c) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.counts.get_mut(i))
+        else {
+            return;
+        };
+        c.first = first;
+        c.warning = warning;
+        if max != 0 {
+            c.max = (max & 0xbfff_ffff) as i32;
+        }
+        c.value = first;
+    }
+
+    /// FUN_1403fa790: the combo grows by `n` within 0 and its maximum, keeps
+    /// its best and holds for `hold` frames.
+    pub fn add_combo(&mut self, n: i32, hold: f32) {
+        let c = &mut self.combo;
+        let v = c.value + n;
+        c.value = if v < c.max { v.max(0) } else { c.max };
+        c.best = c.best.max(c.value);
+        c.hold = hold;
+    }
+
+    /// FUN_1403fa820, every frame: the hold runs down by the frame time and
+    /// at its end the combo is back to 0 (its maximum when that is below).
+    pub fn combo_tick(&mut self, frame_time: f32) {
+        let c = &mut self.combo;
+        if c.hold > 0. {
+            c.hold -= frame_time;
+            if c.hold <= 0. {
+                c.hold = 0.;
+                c.value = c.max.min(0);
+                c.warned = false;
+            }
+        }
     }
 }
 
@@ -540,17 +680,57 @@ pub mod status {
     pub const NO_GAMEOVER: u32 = 1 << 17;
 }
 
-/// The place record's battle program (`DAT_14071700e`: world, room, door,
-/// map, battle, event at 0x140717008), which `area_battle_set`
-/// (FUN_14042e390) answers. The host sets it when a place becomes current.
-static PLACE_BATTLE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-pub fn set_place_battle(program: i16) {
-    PLACE_BATTLE.store(i32::from(program), std::sync::atomic::Ordering::Relaxed);
+/// A place record (world, room, door, then the map, battle and event
+/// programs), as the executable keeps the current one at 0x140717008.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub world: u8,
+    pub area: u8,
+    pub entrance: u8,
+    pub programs: [i16; 3],
 }
 
+/// The current place (0x140717008), which `area_battle_set` (FUN_14042e390)
+/// and `area_entrance` (FUN_14042e3d0) answer. The host sets it when a place
+/// becomes current.
+static PLACE: std::sync::Mutex<Place> = std::sync::Mutex::new(Place {
+    world: 0,
+    area: 0,
+    entrance: 0,
+    programs: [0; 3],
+});
+
+/// `DAT_140717028`: the place a jump of kind 3 goes to (FUN_1403a46e0),
+/// which `trap_area_set_next_entrance` (FUN_14042e500) writes.
+static NEXT_PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
+
+pub fn set_place(place: Place) {
+    if let Ok(mut p) = PLACE.lock() {
+        *p = place;
+    }
+}
+
+pub fn place() -> Place {
+    PLACE.lock().map(|p| *p).unwrap_or_default()
+}
+
+/// The current place's battle program (`DAT_14071700e`).
 pub fn place_battle() -> i32 {
-    PLACE_BATTLE.load(std::sync::atomic::Ordering::Relaxed)
+    i32::from(place().programs[1])
+}
+
+/// FUN_14042e500: the next place is the current one, one door on (the
+/// door byte wraps as a byte does).
+pub fn set_next_entrance() {
+    let mut next = place();
+    next.entrance = next.entrance.wrapping_add(1);
+    if let Ok(mut p) = NEXT_PLACE.lock() {
+        *p = Some(next);
+    }
+}
+
+pub fn next_place() -> Option<Place> {
+    NEXT_PLACE.lock().ok().and_then(|p| *p)
 }
 
 /// An object search a script made (kept while `World::trace` is on).
@@ -1364,6 +1544,9 @@ impl World {
     }
 
     pub fn static_read(&self, handle: u32) -> Option<u32> {
+        if let Some(at) = world_work_word(handle) {
+            return self.teamwork.lock().ok()?.world_work.get(at).copied();
+        }
         if let Some(at) = handle
             .checked_sub(TEAMWORK_HANDLES)
             .filter(|&a| a < TEAMWORK_SPAN)
@@ -1376,6 +1559,12 @@ impl World {
     }
 
     pub fn static_write(&mut self, handle: u32, value: u32) -> bool {
+        if let Some(at) = world_work_word(handle) {
+            let Ok(mut team) = self.teamwork.lock() else {
+                return false;
+            };
+            return team.world_work.get_mut(at).map(|w| *w = value).is_some();
+        }
         if let Some(at) = handle
             .checked_sub(TEAMWORK_HANDLES)
             .filter(|&a| a < TEAMWORK_SPAN)
@@ -1404,6 +1593,13 @@ impl World {
     }
 }
 
+/// The world work's word at `handle`, when it is one (a word-aligned
+/// address inside the block).
+fn world_work_word(handle: u32) -> Option<usize> {
+    let at = handle.checked_sub(WORLD_WORK)?;
+    (at % 4 == 0 && (at / 4) < WORLD_WORK_WORDS as u32).then_some((at / 4) as usize)
+}
+
 /// Engine handles: statics at 0x6000_0000, objects at 0x6100_0000 + id.
 const STATIC_BASE: u32 = 0;
 pub const OBJECT_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0100_0000;
@@ -1424,6 +1620,8 @@ pub const TARGET_DUP_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0300_0000;
 /// Sora's lock-on target record (`trap_obj_lockon_target`: the record at +4 of
 /// the player's lock-on block, FUN_14042b9c0).
 pub const LOCKON_RECORD: u32 = TARGET_DUP_HANDLES + 0x00f0_0000;
+/// The world work's handle (`trap_worldwork_get`, FUN_1404317c0).
+pub const WORLD_WORK: u32 = script::EXTERN_SEGMENT + 0x0b00_0000;
 /// The engine object's target record (sys+0xbf8) is this far into its handle range.
 pub const TARGET_RECORD_OFFSET: u32 = 0x800;
 
@@ -1942,6 +2140,9 @@ pub struct MissionState {
     pub records: Vec<(u8, u32)>,
     /// The Struggle counts (save+0x3fc4, `u8[3][3]`: opponent, result).
     pub struggle: [u8; 9],
+    /// World events `trap_worldflag_set` asked for (FUN_14041dcc0), for the
+    /// host to mark (save+0x4038) and queue.
+    pub world_events: Vec<u8>,
 }
 
 /// Run one thread of `obj`'s script to its next yield.

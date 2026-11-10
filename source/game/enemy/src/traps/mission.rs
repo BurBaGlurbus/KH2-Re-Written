@@ -28,8 +28,153 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 37) => score_update,
         (4, 38) => score_get,
         (4, 42) => struggle_increment,
+        (0, 19) => worldflag_set,
+        (1, 196) => area_entrance,
+        (1, 298) => worldwork_get,
+        (1, 299) => set_next_entrance,
+        (4, 5) => set_count,
+        (4, 6) => increment_count,
+        (4, 20) => decrement_count,
+        (4, 41) => add_count,
+        (4, 18) => set_count_param,
+        (4, 29) => get_count,
+        (4, 44) => disable_count,
+        (4, 30) => get_max_combo,
+        (4, 33) => add_combo,
+        (4, 43) => set_max_combo,
         _ => return None,
     })
+}
+
+/// 0:19 FUN_14041dcc0: world event `args[0]` is marked and queued; the
+/// host owns the bits.
+fn worldflag_set(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = args[0].as_int();
+    if let Ok(id) = u8::try_from(id) {
+        ctx.world.mission.world_events.push(id);
+    }
+    Ok(())
+}
+
+/// 1:196 FUN_14042e3d0: the current place's door.
+fn area_entrance(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    args[0] = Slot::int(i32::from(crate::world::place().entrance));
+    Ok(())
+}
+
+/// 1:298 FUN_1404317c0: the world work's address (FUN_1403f7d80).
+fn worldwork_get(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    args[0] = Slot::address(crate::world::WORLD_WORK);
+    Ok(())
+}
+
+/// 1:299 FUN_14042e500: a jump of kind 3 goes on to the next door here.
+fn set_next_entrance(_: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    crate::world::set_next_entrance();
+    Ok(())
+}
+
+/// The mission's counts are kept in the store every script shares.
+fn with_counts<T>(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut crate::world::Teamwork) -> T,
+) -> Option<T> {
+    ctx.world.teamwork.lock().ok().map(|mut t| f(&mut t))
+}
+
+/// A count's value, 0 when there is none (FUN_1403fb640).
+fn count_value(t: &crate::world::Teamwork, index: i32) -> i32 {
+    t.count(index).map_or(0, |c| c.value)
+}
+
+/// 4:5 FUN_140433670: count `args[1]` takes the value.
+fn set_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (value, index) = (args[0].as_int(), args[1].as_int());
+    with_counts(ctx, |t| t.set_count(index, value));
+    Ok(())
+}
+
+/// 4:6 FUN_140433680: count `args[0]` goes up by one.
+fn increment_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    with_counts(ctx, |t| t.set_count(index, count_value(t, index) + 1));
+    Ok(())
+}
+
+/// 4:20 FUN_140433690: count `args[0]` goes down by one.
+fn decrement_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    with_counts(ctx, |t| t.set_count(index, count_value(t, index) - 1));
+    Ok(())
+}
+
+/// 4:41 FUN_1404336e0: count `args[1]` moves by `args[0]`.
+fn add_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (n, index) = (args[0].as_int(), args[1].as_int());
+    with_counts(ctx, |t| t.set_count(index, count_value(t, index) + n));
+    Ok(())
+}
+
+/// 4:18 FUN_1404336a0: count `args[3]`'s first value, maximum and warning
+/// level (vtable +0x30, FUN_1403fa440).
+fn set_count_param(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (first, max, warning, index) = (
+        args[0].as_int(),
+        args[1].as_int() as u32,
+        args[2].as_int(),
+        args[3].as_int(),
+    );
+    with_counts(ctx, |t| t.define_count(index, first, max, warning));
+    Ok(())
+}
+
+/// 4:29 FUN_1404336c0 -> FUN_1403fb640: count `args[0]`'s value.
+fn get_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    let v = with_counts(ctx, |t| count_value(t, index)).unwrap_or(0);
+    args[0] = Slot::int(v);
+    Ok(())
+}
+
+/// 4:44 FUN_1404336f0 -> FUN_1403fa070: count `args[0]` is taken down
+/// and stays down (+0x18 bit 4).
+fn disable_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    with_counts(ctx, |t| {
+        if let Some(c) = usize::try_from(index)
+            .ok()
+            .and_then(|i| t.counts.get_mut(i))
+        {
+            c.shown = false;
+            c.disabled = true;
+        }
+    });
+    Ok(())
+}
+
+/// 4:30 FUN_140433850 -> FUN_1403fb750(0): the combo counter's best.
+fn get_max_combo(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let v = with_counts(ctx, |t| t.combo.best).unwrap_or(0);
+    args[0] = Slot::int(v);
+    Ok(())
+}
+
+/// 4:33 FUN_140433890 -> FUN_1403fa790: the combo grows by `args[0]` and
+/// holds for `args[1]` frames.
+fn add_combo(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (n, hold) = (args[0].as_int(), args[1].as_float());
+    with_counts(ctx, |t| t.add_combo(n, hold));
+    Ok(())
+}
+
+/// 4:43 FUN_1404338a0 -> FUN_1403fa8b0: the combo counter's best is at
+/// least `args[0]` (the counter `args[1]` names; there is one).
+fn set_max_combo(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (v, index) = (args[0].as_int(), args[1].as_int());
+    if index == 0 {
+        with_counts(ctx, |t| t.combo.best = t.combo.best.max(v));
+    }
+    Ok(())
 }
 
 /// 1:41 FUN_14042ec90: FUN_1403aabe0 with the code and its argument.
@@ -425,5 +570,116 @@ mod gauge_tests {
         t.define_gauge(0, 100, 0x4000_0000 | 200, 10);
         let g = t.gauge(0).unwrap();
         assert_eq!((g.first, g.max, g.warning, g.value), (100, 200, 10, 80.));
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::*;
+    use crate::env::NullEnv;
+    use crate::script::{Instance, Thread};
+    use crate::world::{COUNT_EMPTY, COUNT_FULL, Object, World};
+
+    fn call(world: &mut World, table: u16, index: u16, a: &[Slot]) -> Slot {
+        let mut header = vec![0u8; 44];
+        header[..4].copy_from_slice(b"test");
+        for at in [16, 20, 24] {
+            header[at..at + 4].copy_from_slice(&64u32.to_le_bytes());
+        }
+        let mut inst = Instance::new(0, &header).unwrap();
+        let mut th = Thread::new(&inst, 0, 0, &[]);
+        let mut memory = Memory::new(&mut inst, &mut th);
+        let mut args = [Slot::default(); 16];
+        args[..a.len()].copy_from_slice(a);
+        let mut me = Object::bare(0);
+        let mut ctx = Ctx {
+            world,
+            me: &mut me,
+            env: &NullEnv,
+        };
+        lookup(table, index).unwrap()(&mut ctx, &mut memory, &mut args).unwrap();
+        args[0]
+    }
+
+    fn int(v: i32) -> Slot {
+        Slot::int(v)
+    }
+
+    #[test]
+    fn a_count_holds_in_range_and_signals_its_ends_when_shown() {
+        let mut world = World::default();
+        {
+            let mut t = world.teamwork.lock().unwrap();
+            t.define_count(0, 0, 99_999, 0);
+            t.counts[0].shown = true;
+        }
+        call(&mut world, 4, 5, &[int(30), int(0)]);
+        call(&mut world, 4, 41, &[int(12), int(0)]);
+        call(&mut world, 4, 6, &[int(0)]);
+        assert_eq!(call(&mut world, 4, 29, &[int(0)]).as_int(), 43);
+        call(&mut world, 4, 5, &[int(-4), int(0)]);
+        assert_eq!(call(&mut world, 4, 29, &[int(0)]).as_int(), 0);
+        call(&mut world, 4, 5, &[int(200_000), int(0)]);
+        assert_eq!(call(&mut world, 4, 29, &[int(0)]).as_int(), 99_999);
+        let t = world.teamwork.lock().unwrap();
+        assert_eq!(
+            t.gauge_signals,
+            vec![(COUNT_EMPTY, -4), (COUNT_FULL, 200_000)]
+        );
+    }
+
+    #[test]
+    fn a_count_param_keeps_the_maximum_when_zero_and_a_disabled_count_is_silent() {
+        let mut world = World::default();
+        {
+            let mut t = world.teamwork.lock().unwrap();
+            t.define_count(1, 0, 99_999, 0);
+            t.counts[1].shown = true;
+        }
+        // The Coliseum's high score row: first 0, maximum kept, warning at
+        // the record + 1.
+        call(&mut world, 4, 18, &[int(0), int(0), int(501), int(1)]);
+        let c = world.teamwork.lock().unwrap().counts[1];
+        assert_eq!((c.max, c.warning, c.value), (99_999, 501, 0));
+        call(&mut world, 4, 5, &[int(600), int(1)]);
+        assert!(world.teamwork.lock().unwrap().counts[1].warned);
+        call(&mut world, 4, 44, &[int(1)]);
+        call(&mut world, 4, 5, &[int(0), int(1)]);
+        assert!(world.teamwork.lock().unwrap().gauge_signals.is_empty());
+        // No such count: nothing, and 0 back.
+        call(&mut world, 4, 5, &[int(3), int(7)]);
+        assert_eq!(call(&mut world, 4, 29, &[int(7)]).as_int(), 0);
+    }
+
+    #[test]
+    fn the_combo_keeps_its_best_and_drops_when_its_hold_runs_out() {
+        let mut world = World::default();
+        world.teamwork.lock().unwrap().combo.max = 99;
+        for _ in 0..3 {
+            call(&mut world, 4, 33, &[int(1), Slot::float(600.)]);
+        }
+        assert_eq!(call(&mut world, 4, 30, &[]).as_int(), 3);
+        {
+            let mut t = world.teamwork.lock().unwrap();
+            t.combo_tick(599.);
+            assert_eq!(t.combo.value, 3);
+            t.combo_tick(1.);
+            assert_eq!((t.combo.value, t.combo.best), (0, 3));
+        }
+        call(&mut world, 4, 43, &[int(10), int(0)]);
+        assert_eq!(call(&mut world, 4, 30, &[]).as_int(), 10);
+    }
+
+    #[test]
+    fn the_world_work_is_one_block_every_script_reads() {
+        let mut world = World::default();
+        let w = call(&mut world, 1, 298, &[]).value;
+        assert_eq!(w, crate::world::WORLD_WORK);
+        assert!(world.static_write(w + 4, 120));
+        assert_eq!(world.static_read(w + 4), Some(120));
+        assert_eq!(world.teamwork.lock().unwrap().world_work[1], 120);
+        // Outside the block, or between its words: not the world work.
+        assert_eq!(world.static_read(w + 2), None);
+        assert_eq!(world.static_read(w + 0x40), None);
     }
 }

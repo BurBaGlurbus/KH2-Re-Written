@@ -1056,6 +1056,11 @@ impl ScriptBrain {
         self.record_faults();
     }
 
+    /// The global status bits its script set (DAT_142a11400).
+    pub fn status(&self) -> u32 {
+        self.world.status
+    }
+
     /// The mission's records and counts the host loads and stores.
     pub fn mission_state(&mut self) -> &mut enemy::world::MissionState {
         &mut self.world.mission

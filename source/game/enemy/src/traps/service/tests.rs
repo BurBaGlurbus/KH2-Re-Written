@@ -282,9 +282,39 @@ fn an_action_param_is_the_hosts_record_in_engine_memory() {
 #[test]
 fn mission_natives_read_the_place_the_weight_and_set_no_gameover() {
     let (mut world, mut me, mut f) = setup();
-    crate::world::set_place_battle(59);
+    // The place natives share one record (the only test that sets it).
+    let here = crate::world::Place {
+        world: 6,
+        area: 9,
+        entrance: 4,
+        programs: [0xbd, 59, 0xbd],
+    };
+    crate::world::set_place(here);
     let v = call(&mut world, &mut me, &mut f, lookup(1, 26).unwrap(), &[]);
     assert_eq!(v.as_int(), 59);
+    let v = call(
+        &mut world,
+        &mut me,
+        &mut f,
+        crate::traps::lookup(1, 196).unwrap(),
+        &[],
+    );
+    assert_eq!(v.as_int(), 4);
+    // 1:299: the next round is the next door of the same place.
+    call(
+        &mut world,
+        &mut me,
+        &mut f,
+        crate::traps::lookup(1, 299).unwrap(),
+        &[],
+    );
+    assert_eq!(
+        crate::world::next_place(),
+        Some(crate::world::Place {
+            entrance: 5,
+            ..here
+        })
+    );
     me.sys.entry_weight = 120.;
     let ai = ai_object(&mut f, 0, 0);
     let v = call(

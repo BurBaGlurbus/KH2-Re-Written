@@ -23,7 +23,8 @@ const TOUR_REACTION_REACH: f32 = 400.;
 #[derive(Resource, Default)]
 pub struct AreaEnemies {
     /// The area (world, area) whose standing enemies were placed.
-    placed: Option<(u8, u8)>,
+    /// And the area load it was (a cup's next round reloads the same place).
+    placed: Option<(u8, u8, u32)>,
     /// DAT_142ae5e60: the serials of the objects made in this area.
     listed: std::collections::HashSet<u16>,
     /// Actors whose AI was already asked for.
@@ -36,6 +37,83 @@ pub struct AreaEnemies {
     /// The free-point search's generator and lap counter (DAT_142ae5d78).
     rng: enemy::world::Lcg,
     ring_counter: u32,
+    /// The area's units (DAT_142ae8130, one per spawn point of a registered
+    /// set, FUN_1403a4e80): the ordinary enemies each still has out (+0x24),
+    /// and the point each placed one came from (+0x9e8).
+    units: Vec<i32>,
+    unit_of: std::collections::HashMap<u16, usize>,
+    /// The counted serials whose actor has been made (a queued spawn is not
+    /// down before it stood).
+    unit_seen: std::collections::HashSet<u16>,
+}
+
+/// Signals the units raise (FUN_1403fed40): one point's enemies are all
+/// down, and every point's are.
+pub const UNIT_CLEARED: i32 = 3;
+pub const UNITS_CLEARED: i32 = 2;
+
+/// A unit counts the ZAKO it made (objentry types 4 and 0x15, FUN_1403b2f50's
+/// bit 11) [I: the count's writer, FUN_1403fe590, is not traced].
+fn counted(source: &AreaSource, object: u32) -> bool {
+    source
+        .object(object)
+        .is_some_and(|o| matches!(o.object_type, 4 | 0x15))
+}
+
+/// FUN_1403fed40 for each counted enemy that went down since the last step:
+/// its unit's count drops (unless the unit is disabled); the unit's last
+/// raises 3, and the area's last 2. [U] The second condition on the
+/// object (its +0x9f0 record's +0x30 below 100) is not modelled.
+fn units_tick(
+    state: &mut AreaEnemies,
+    gallery: &enemy_gallery::EnemyGallery,
+    objects: &[::area::SpawnObject],
+    signals: &mut Vec<(i32, i32)>,
+) {
+    let mut down = Vec::new();
+    for &serial in state.unit_of.keys() {
+        let actor = gallery.actors.iter().find(|a| a.spawn_serial == serial);
+        match actor {
+            Some(a) => {
+                state.unit_seen.insert(serial);
+                if a.battle.as_ref().is_some_and(|b| !b.brain.alive()) {
+                    down.push(serial);
+                }
+            }
+            None if state.unit_seen.contains(&serial) => down.push(serial),
+            None => {}
+        }
+    }
+    for serial in down {
+        let Some(unit) = state.unit_of.remove(&serial) else {
+            continue;
+        };
+        if objects.get(unit).is_some_and(|o| o.flags & 1 != 0) {
+            continue;
+        }
+        let Some(n) = state.units.get_mut(unit) else {
+            continue;
+        };
+        *n -= 1;
+        if *n == 0 {
+            signals.push((UNIT_CLEARED, 0));
+        }
+        if state.units.iter().sum::<i32>() == 0 {
+            signals.push((UNITS_CLEARED, 0));
+        }
+    }
+}
+
+/// A placed enemy joins its unit's count.
+fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
+    if !counted(source, s.entity.object) || s.entity.serial == 0 {
+        return;
+    }
+    if state.units.len() <= s.point {
+        state.units.resize(s.point + 1, 0);
+    }
+    state.units[s.point] += 1;
+    state.unit_of.insert(s.entity.serial, s.point);
 }
 
 /// The map as the free-point search sees it (as the script brain's
@@ -297,13 +375,18 @@ pub fn tick(
     };
     let tick = game.tick;
     let here = (area.current.world, area.current.area);
-    if state.placed != Some(here) {
+    let load = area.loads;
+    if state.placed != Some((here.0, here.1, load)) {
         if tick < 30 {
             return;
         }
-        state.placed = Some(here);
-        // FUN_1403a2170: the list starts empty with the area.
+        state.placed = Some((here.0, here.1, load));
+        // FUN_1403a2170: the list starts empty with the area, and so do
+        // its units.
         state.listed.clear();
+        state.units = vec![0; area.current.state.objects.len()];
+        state.unit_of.clear();
+        state.unit_seen.clear();
         // [Tour setup] Points that start disabled wait for a mission or event
         // signal the room does not send (hb25's 1000 Heartless); the tour
         // opens the group points itself.
@@ -323,10 +406,13 @@ pub fn tick(
                 s.entity.serial,
             );
         }
-        let placed: Vec<_> = spawns
-            .iter()
-            .filter_map(|s| place(&mut gallery, s, None, game.sephiroth, here.0))
-            .collect();
+        let mut placed = Vec::new();
+        for s in &spawns {
+            if let Some(p) = place(&mut gallery, s, None, game.sephiroth, here.0) {
+                join_unit(&mut state, &area.source, s);
+                placed.push(p);
+            }
+        }
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
             .iter()
@@ -462,13 +548,10 @@ pub fn tick(
                 .is_some_and(|o| o.flags >> 3 & 1 != 0);
             let at = free_point(&mut state, &env, flying, g.place, Vec3::new(x, -y, -z));
             let world = area.current.world;
-            placed.extend(place(
-                &mut gallery,
-                &g.spawn,
-                Some(at),
-                game.sephiroth,
-                world,
-            ));
+            if let Some(p) = place(&mut gallery, &g.spawn, Some(at), game.sephiroth, world) {
+                join_unit(&mut state, &area.source, &g.spawn);
+                placed.push(p);
+            }
         }
         if !placed.is_empty() {
             let wave = area.current.state.objects[object].wave;
@@ -476,6 +559,20 @@ pub fn tick(
                 "point":area.current.state.objects[object].point.id,"wave":wave,"enemies":placed}));
         }
     }
+    let mut signals = Vec::new();
+    units_tick(
+        &mut state,
+        &gallery,
+        &area.current.state.objects,
+        &mut signals,
+    );
+    for &(code, arg) in &signals {
+        game.event(
+            serde_json::json!({"event":"area_units_signal","tick":tick,"code":code,
+            "arg":arg}),
+        );
+    }
+    game.mission_signals.extend(signals);
     // A summoner's call (M_EX740, `enemy_summon_entry`) adds a fighter of its
     // own, with a serial past the area's.
     let summoned: Vec<_> = gallery

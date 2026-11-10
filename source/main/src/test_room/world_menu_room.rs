@@ -212,6 +212,18 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
             game.answer_signal = Some(answer);
         }
         game.answer_jump = state.jump;
+        // FUN_1403e68f0 after the cup's jump: the world work's score (+4),
+        // best combo (+0xc) and +0x14..+0x1b start again, and reset kind
+        // 0xc heals the party and ends a form (FUN_1403a5650). The kill
+        // count (+0x10) is left as it was.
+        if state.jump.is_some() {
+            if let Ok(mut t) = super::enemy_script::fighters_teamwork().lock() {
+                for word in [1, 3, 5, 6] {
+                    t.world_work[word] = 0;
+                }
+            }
+            super::area_reset::apply(game, 0xc);
+        }
         let tick = game.tick;
         game.event(serde_json::json!({"event":"world_menu_close","tick":tick,
             "signal":up.signal,"answer":answer,"jump":state.jump}));

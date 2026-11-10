@@ -472,6 +472,17 @@ pub fn tick(
         // the fall (a form's KO is a different task, FUN_14040caa0).
         let hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
         let in_form = game.drive.as_ref().is_some_and(|d| d.shown != 0);
+        if hp == Some(0) && game.sora.player.dead() && !in_form && game.no_gameover {
+            // FUN_140403300: with no game over the fall raises 0x5a (a
+            // Coliseum round's mission fails on it).
+            if !game.no_gameover_raised {
+                game.no_gameover_raised = true;
+                game.mission_signals.push((0x5a, 0));
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"no_gameover_fall","tick":tick}));
+            }
+            return;
+        }
         if hp == Some(0) && game.sora.player.dead() && !in_form {
             // FUN_1403fc7a0 mode 0: the roll for Mickey (mickey.rs); with it
             // the list is his prompt.
