@@ -101,6 +101,7 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 - **What runs the ride's rail:** the dragon's acts `broken_*` (B_EX330 script words 463.., acts at 5141, 5197, 7376, ...) play the rail sections when a part's sheet pool reaches 0. The shots' homing target is a stand-in [I]. The shots never reach the dragon's target shapes:
   - Sora rides at z ≈ +114,000. The dragon's actor stays at the origin, and its target shapes sit 30,000–60,000 units away, at z +67,000..+76,000 (`r13`..`r16-eh22`). That is where the rail ends in the file's own coordinates, before the evaluator's y/z flip.
   - The dragon's script turns its made parts (objects 512..) to yaw π with `obj_set_xyzrot` (8:2). Applying that turn did not move the shapes (`r16-eh22`), so the change was not kept.
+  - The scripts' `camera_apply_pos` (1:252, FUN_140430bf0) now answers with the course camera while a course holds the view (`5b4c11f2`). Before that it answered nothing, so the dragon's script put its made objects at the origin. With the fix (`r17-eh22`), the dragon's body actor still stays at the origin, and its target shapes stay where they were.
   - The dragon's world placement relative to the rail frame is not traced, so the parts cannot be made hittable yet.
 - **The escape's clear:** what the mission script does with 0x15, and the obstacles, are not traced.
 - **Unrecovered:** the escape's hits, the carpet object beside the riding body, CARPETBLOW, getting off the carpet, and `al_ca.2ld`.
