@@ -44,6 +44,353 @@ impl RescueObjTuning {
     }
 }
 
+/// The blown props' objects: the honey pot (PO06_F_PO080) gives its prizes when hit while
+/// Sora holds Pooh (FUN_14055a520); 0x65b breaks into its own ring.
+pub const PROP_PLAIN: u32 = 0x65a;
+pub const PROP_BIG: u32 = 0x65b;
+pub const PROP_POT: u32 = 0x65d;
+
+/// A ring burst's MCF2 block (FUN_14055b4f0, the fields FUN_140562a90 also
+/// writes): rings, prizes per ring, then the floats.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct RingBurst {
+    pub rings: i32,
+    pub per_ring: i32,
+    /// +8: each ring's start delay (+0xf8 = ring * this).
+    pub delay: f32,
+    /// +0xc: the radius growth (+0x14c), +0x10 the turn (+0x140), +0x14
+    /// the age it may be taken from (+0x100).
+    pub lift: f32,
+    pub turn: f32,
+    pub takeable: f32,
+}
+
+impl RingBurst {
+    fn read(rec: &[u8], o: usize) -> Option<Self> {
+        let i = |k: usize| -> Option<i32> {
+            Some(i32::from_le_bytes(
+                rec.get(o + k..o + k + 4)?.try_into().ok()?,
+            ))
+        };
+        let f = |k: usize| -> Option<f32> {
+            Some(f32::from_le_bytes(
+                rec.get(o + k..o + k + 4)?.try_into().ok()?,
+            ))
+        };
+        Some(RingBurst {
+            rings: i(0)?,
+            per_ring: i(4)?,
+            delay: f(8)?,
+            lift: f(0xc)?,
+            turn: f(0x10)?,
+            takeable: f(0x14)?,
+        })
+    }
+
+    /// The prizes of the burst about `centre` (FUN_14055b4f0): ring `r`
+    /// waits `r * delay`, prize `i` of `n` starts at `i * 2pi / n - pi`.
+    pub fn prizes(&self, kind: u8, centre: V3) -> Vec<Prize> {
+        let mut out = Vec::new();
+        for ring in 0..self.rings.max(0) {
+            for i in 0..self.per_ring.max(0) {
+                out.push(Prize {
+                    kind,
+                    pos: centre,
+                    angle: i as f32 * std::f32::consts::TAU / self.per_ring as f32
+                        - std::f32::consts::PI,
+                    ring_speed: ring as f32 * self.delay,
+                    tilt: self.turn,
+                    lift: self.lift,
+                    spread: self.takeable,
+                    up: 120.0,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The props' MCF2 fields (record 0) for their hits and prizes.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct PropTuning {
+    /// +0x1c / +0x20: how near Sora takes a prize, holding Pooh and not
+    /// (MGOarashiPlayer's vt+0x198, FUN_14054a3e0); +0x24 the fly-in frames
+    /// (FUN_14042a6c0 at MGOarashi's start).
+    pub reach_holding: f32,
+    pub reach: f32,
+    pub flight: f32,
+    /// +0x28 / +0xd8: the rings a broken prop throws while Sora holds Pooh
+    /// (0x65b's own, kind 0; the others', kind 2).
+    pub ring: RingBurst,
+    pub ring_big: RingBurst,
+    /// +0x40: the honey pot's bursts, +0x50 frames apart (FUN_14055a520).
+    pub bursts: i32,
+    pub burst_gap: f32,
+    /// +0x44 prizes a burst, fanned over +0x48 radians, at speed +0x4c,
+    /// taken from age +0x54, falling +0x58 per second (FUN_140559b60).
+    pub per_burst: i32,
+    pub fan: f32,
+    pub speed: f32,
+    pub takeable: f32,
+    pub fall: f32,
+    /// +0x64 / +0x70 / +0x7c: the hits that break a prop (walking, Wee,
+    /// Giant) for the others, 0x65b and the honey pot (FUN_14055aa30).
+    pub limits: [i32; 3],
+    pub limits_big: [i32; 3],
+    pub limits_pot: [i32; 3],
+}
+
+impl PropTuning {
+    pub fn from_record(rec: &[u8]) -> Option<Self> {
+        let f = |o: usize| -> Option<f32> {
+            Some(f32::from_le_bytes(rec.get(o..o + 4)?.try_into().ok()?))
+        };
+        let i = |o: usize| -> Option<i32> {
+            Some(i32::from_le_bytes(rec.get(o..o + 4)?.try_into().ok()?))
+        };
+        let three = |o: usize| -> Option<[i32; 3]> { Some([i(o)?, i(o + 4)?, i(o + 8)?]) };
+        Some(PropTuning {
+            reach_holding: f(0x1c)?,
+            reach: f(0x20)?,
+            flight: f(0x24)?,
+            ring: RingBurst::read(rec, 0x28)?,
+            ring_big: RingBurst::read(rec, 0xd8)?,
+            bursts: i(0x40)?,
+            per_burst: i(0x44)?,
+            fan: f(0x48)?,
+            speed: f(0x4c)?,
+            burst_gap: f(0x50)?,
+            takeable: f(0x54)?,
+            fall: f(0x58)?,
+            limits: three(0x64)?,
+            limits_big: three(0x70)?,
+            limits_pot: three(0x7c)?,
+        })
+    }
+
+    fn limits_of(&self, object: u32) -> [i32; 3] {
+        match object {
+            PROP_BIG => self.limits_big,
+            PROP_POT => self.limits_pot,
+            _ => self.limits,
+        }
+    }
+}
+
+/// What a hit on a prop did (FUN_14055a520, Sora's branch).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PropHit {
+    /// It plays its hit motion 0x0e and is pushed (not 0x65a).
+    Knocked,
+    /// Its hits reached the limit: it goes (+0xde8, removed by
+    /// FUN_140559b60).
+    Broken,
+    /// A ring of prizes about it (FUN_14055b4f0), before it breaks.
+    Ring(Vec<Prize>),
+}
+
+/// A blown prop's hits and the honey pot's prize timers (+0xdd4, +0xde8,
+/// +0xdec..).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropHits {
+    pub hits: i32,
+    pub done: bool,
+    timers: [f32; 64],
+}
+
+impl Default for PropHits {
+    fn default() -> Self {
+        PropHits {
+            hits: 0,
+            done: false,
+            timers: [-1.0; 64],
+        }
+    }
+}
+
+/// FUN_14054b390's index into a prop's limits: the Wee tornado 1, the
+/// Giant 2, else 0.
+pub fn limit_index(mode: u32) -> usize {
+    match mode {
+        MODE_WEE => 1,
+        MODE_GIANT => 2,
+        _ => 0,
+    }
+}
+
+impl PropHits {
+    /// FUN_14055a520 for a hit by Sora: one more hit; holding Pooh the
+    /// honey pot arms its bursts (each free timer takes `(left - 1) * gap`)
+    /// and another prop at its limit throws its ring; at the limit it
+    /// breaks, else it is knocked.
+    pub fn hit(
+        &mut self,
+        object: u32,
+        holding: bool,
+        mode: u32,
+        centre: V3,
+        t: &PropTuning,
+    ) -> Vec<PropHit> {
+        let mut out = Vec::new();
+        if self.done {
+            return out;
+        }
+        self.hits += 1;
+        let limit = t.limits_of(object)[limit_index(mode)];
+        let reached = 0 < limit && limit <= self.hits;
+        if holding && (object == PROP_POT || reached) {
+            if object == PROP_POT {
+                let mut left = t.bursts;
+                for timer in self.timers.iter_mut() {
+                    if left < 1 {
+                        break;
+                    }
+                    if *timer < 0.0 {
+                        left -= 1;
+                        *timer = left as f32 * t.burst_gap;
+                    }
+                }
+            } else {
+                let (ring, kind) = if object == PROP_BIG {
+                    (t.ring_big, 0)
+                } else {
+                    (t.ring, 2)
+                };
+                out.push(PropHit::Ring(ring.prizes(kind, centre)));
+            }
+        }
+        if reached {
+            self.done = true;
+            out.push(PropHit::Broken);
+        } else if object != PROP_PLAIN {
+            out.push(PropHit::Knocked);
+        }
+        out
+    }
+
+    /// FUN_140559b60's timers: each that runs below 0 this frame throws a
+    /// burst. Returns how many.
+    pub fn step(&mut self) -> usize {
+        let mut due = 0;
+        for timer in self.timers.iter_mut() {
+            if 0.0 <= *timer {
+                *timer -= FRAME;
+                if *timer < 0.0 {
+                    due += 1;
+                }
+            }
+        }
+        due
+    }
+}
+
+/// A prize thrown by the honey pot (FUN_140559b60 -> FUN_1404286a0(.., 1, 1),
+/// updated by FUN_140428c90): it flies on its heading at its speed, the fall
+/// bends it, and it drifts with the scroll.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThrownPrize {
+    pub kind: u8,
+    pub pos: V3,
+    /// +0x128: heading (and +0x134 speed), +0x118 the pull per frame.
+    dir: V3,
+    speed: f32,
+    accel: V3,
+    /// +0x3c age, +0xf8 start, +0x100 takeable from, +0xfc life.
+    pub age: f32,
+    start: f32,
+    takeable: f32,
+    life: f32,
+}
+
+impl ThrownPrize {
+    /// The burst's prize `i` of `n` (FUN_140559b60): heading
+    /// (sin a, -cos a, 0) with a = i * fan / (n - 1) - fan / 2.
+    pub fn burst(centre: V3, t: &PropTuning) -> Vec<ThrownPrize> {
+        let n = t.per_burst.max(0);
+        (0..n)
+            .map(|i| {
+                let a = if n > 1 {
+                    i as f32 * t.fan / (n - 1) as f32 - t.fan * 0.5
+                } else {
+                    -t.fan * 0.5
+                };
+                ThrownPrize {
+                    kind: 1,
+                    pos: centre,
+                    dir: [a.sin(), -a.cos(), 0.0],
+                    speed: t.speed,
+                    accel: [0.0, t.fall / 60.0, 0.0],
+                    age: 0.0,
+                    start: 0.0,
+                    takeable: t.takeable,
+                    life: 120.0,
+                }
+            })
+            .collect()
+    }
+
+    /// FUN_140428c90, one frame; `touch` is the player's test once it may
+    /// be taken.
+    pub fn step(&mut self, scroll: V3, touch: impl FnOnce(V3) -> bool) -> PrizeStep {
+        if self.start <= self.age {
+            self.pos = add(self.pos, scale(self.dir, self.speed * FRAME));
+            let mut v = add(scale(self.dir, self.speed), scale(self.accel, FRAME));
+            self.speed = normalize(&mut v);
+            self.dir = v;
+        }
+        self.pos = add(self.pos, scroll);
+        if self.takeable <= self.age && self.age != self.takeable && touch(self.pos) {
+            return PrizeStep::Taken;
+        }
+        self.age += FRAME;
+        if self.life <= self.age {
+            PrizeStep::Expired
+        } else {
+            PrizeStep::Flying
+        }
+    }
+}
+
+/// FUN_140429930: a taken thrown prize flies straight in to the player's
+/// target over `total` frames (MGOarashi sets no turn, DAT_140755074 = 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StraightFlight {
+    pub kind: u8,
+    pub pos: V3,
+    dir: V3,
+    dist: f32,
+    left: f32,
+    total: f32,
+    pub alpha: u8,
+}
+
+impl StraightFlight {
+    pub fn new(kind: u8, pos: V3, target: V3, total: f32) -> Self {
+        let mut dir = sub(pos, target);
+        let dist = normalize(&mut dir);
+        StraightFlight {
+            kind,
+            pos,
+            dir,
+            dist,
+            left: total,
+            total,
+            alpha: 255,
+        }
+    }
+
+    pub fn step(&mut self, target: V3) -> bool {
+        self.left -= FRAME;
+        if self.left <= 0.0 {
+            return false;
+        }
+        let f = self.left / self.total;
+        self.pos = add(target, scale(self.dir, f * self.dist));
+        self.alpha = (f * 255.0) as i32 as u8;
+        true
+    }
+}
+
 /// Physics modes of the game.
 pub const MODE_WALK: u32 = 0x25;
 pub const MODE_WEE: u32 = 0x37;
@@ -384,6 +731,114 @@ impl BlownProp {
             }
             self.bob = (before / self.bob_period).sin() * self.bob_amp;
         }
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+
+    fn tuning() -> PropTuning {
+        PropTuning {
+            reach_holding: 60.0,
+            reach: 40.0,
+            flight: 30.0,
+            ring: RingBurst {
+                rings: 2,
+                per_ring: 5,
+                delay: 6.0,
+                lift: 10.0,
+                turn: 0.1,
+                takeable: 20.0,
+            },
+            ring_big: RingBurst {
+                rings: 5,
+                per_ring: 8,
+                delay: 6.0,
+                lift: 2.0,
+                turn: 0.07,
+                takeable: 30.0,
+            },
+            bursts: 5,
+            burst_gap: 3.0,
+            per_burst: 8,
+            fan: 0.5,
+            speed: 20.0,
+            takeable: 60.0,
+            fall: 40.0,
+            limits: [3, 2, 1],
+            limits_big: [4, 2, 1],
+            limits_pot: [2, 1, 1],
+        }
+    }
+
+    #[test]
+    fn the_pot_hit_holding_pooh_bursts_five_times_three_frames_apart() {
+        let t = tuning();
+        let mut h = PropHits::default();
+        assert_eq!(
+            h.hit(PROP_POT, true, MODE_WALK, [0.0; 3], &t),
+            vec![PropHit::Knocked]
+        );
+        let mut bursts = Vec::new();
+        for f in 0..20 {
+            for _ in 0..h.step() {
+                bursts.push(f);
+            }
+        }
+        assert_eq!(bursts, vec![0, 3, 6, 9, 12]);
+        // Not holding: no bursts; the second hit breaks it.
+        let mut h = PropHits::default();
+        h.hit(PROP_POT, false, MODE_WALK, [0.0; 3], &t);
+        assert_eq!(
+            h.hit(PROP_POT, false, MODE_WALK, [0.0; 3], &t),
+            vec![PropHit::Broken]
+        );
+        assert!(h.step() == 0 && h.done);
+    }
+
+    #[test]
+    fn a_prop_at_its_limit_throws_its_ring_only_while_holding() {
+        let t = tuning();
+        let mut h = PropHits::default();
+        assert_eq!(
+            h.hit(PROP_BIG, true, MODE_WEE, [0.0; 3], &t),
+            vec![PropHit::Knocked]
+        );
+        let out = h.hit(PROP_BIG, true, MODE_WEE, [0.0; 3], &t);
+        match &out[..] {
+            [PropHit::Ring(p), PropHit::Broken] => assert_eq!(p.len(), 40),
+            o => panic!("{o:?}"),
+        }
+        let mut h = PropHits::default();
+        assert_eq!(
+            h.hit(PROP_PLAIN, false, MODE_GIANT, [0.0; 3], &t),
+            vec![PropHit::Broken]
+        );
+    }
+
+    #[test]
+    fn a_thrown_prize_rises_falls_scrolls_and_flies_in() {
+        let t = tuning();
+        let mut p = ThrownPrize::burst([0.0; 3], &t);
+        assert_eq!(p.len(), 8);
+        let q = &mut p[3];
+        q.step([1.0, 0.0, 0.0], |_| false);
+        assert!(q.pos[1] < 0.0, "rises (game y down)");
+        let mut top = q.pos[1];
+        for _ in 0..58 {
+            q.step([1.0, 0.0, 0.0], |_| false);
+            top = top.min(q.pos[1]);
+        }
+        assert!(q.pos[1] > top, "falls again");
+        // Ages 59 and 60 are not past +0x100 (60); 61 is.
+        assert_eq!(q.step([0.0; 3], |_| true), PrizeStep::Flying);
+        assert_eq!(q.step([0.0; 3], |_| true), PrizeStep::Flying);
+        assert_eq!(q.step([0.0; 3], |_| true), PrizeStep::Taken);
+        let mut f = StraightFlight::new(q.kind, [100.0, 0.0, 0.0], [0.0; 3], 4.0);
+        assert!(f.step([0.0; 3]));
+        assert!((f.pos[0] - 75.0).abs() < 1e-3);
+        assert!(f.step([0.0; 3]) && f.step([0.0; 3]) && !f.step([0.0; 3]));
     }
 }
 

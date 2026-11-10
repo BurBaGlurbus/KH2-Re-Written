@@ -124,6 +124,10 @@ pub struct SliderTuning {
     pub knock_angle: f32,
     pub knock_height: f32,
     pub pooh_push: f32,
+    /// +0x38 / +0x3c: the gopher's knock-off speed and its second angle
+    /// (FUN_140561600 picks pi - +0x2c or +0x3c at random).
+    pub gopher_speed: f32,
+    pub gopher_angle: f32,
     /// +0x24: a taken prize's fly-in frames (FUN_14042a6c0 at the course's
     /// start, FUN_1405460d0 / FUN_1405462b0).
     pub prize_flight: f32,
@@ -145,6 +149,8 @@ impl SliderTuning {
             knock_angle: m.f32(record, 0x2c)?,
             knock_height: m.f32(record, 0x40)?,
             pooh_push: m.f32(record, 0x30)?,
+            gopher_speed: m.f32(record, 0x38)?,
+            gopher_angle: m.f32(record, 0x3c)?,
             prize_flight: m.f32(record, 0x24)?,
         })
     }

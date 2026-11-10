@@ -392,6 +392,8 @@ struct Slide {
     /// Sora holds it (player +0x200).
     gopher: Option<[f32; 3]>,
     gopher_held: bool,
+    /// The gopher knocked out of the hold, in its flight (FUN_140561600).
+    gopher_knock: Option<minigame::pooh::objects::hunny_slider::GopherKnock>,
     /// Pooh off the sled after a hit (FUN_14055d090), until saved.
     pooh_off: Option<minigame::pooh::objects::hunny_slider::PoohOff>,
     /// Pooh's place across the frame while he rides (FUN_14054cf60).
@@ -467,6 +469,18 @@ struct Rescue {
     chatter_wait: (f32, f32),
     /// [Tour setup] A Wee Tornado ran (`KH2RW_POOH_TOUR_WEE`).
     wee_done: bool,
+    /// The props' hits and prizes (FUN_14055a520 / FUN_140559b60): MCF2
+    /// fields, each prop's hits and whether Sora's attack touched it last
+    /// frame, each object's HIT sphere (collision kind 2: radius, offset).
+    prop_tuning: Option<br::PropTuning>,
+    prop_hits: Vec<br::PropHits>,
+    prop_touch: Vec<bool>,
+    prop_sphere: HashMap<u32, (f32, [f32; 3])>,
+    /// The props' prizes in flight, and those flying in to Sora.
+    ring_prizes: Vec<(minigame::pooh::objects::common::Prize, [f32; 3], f32, f32)>,
+    thrown_prizes: Vec<br::ThrownPrize>,
+    ring_flights: Vec<minigame::pooh::objects::common::PrizeFlight>,
+    straight_flights: Vec<br::StraightFlight>,
     rescued: bool,
     /// (giant, position) of each tornado spot.
     spots: Vec<(bool, [f32; 3])>,
@@ -621,6 +635,17 @@ fn load_rescue(
         pooh_chatter: None,
         piglet_chatter: None,
         wee_done: false,
+        prop_tuning: mcf2
+            .records
+            .first()
+            .and_then(|r| br::PropTuning::from_record(r)),
+        prop_hits: vec![br::PropHits::default(); prop_drift.len()],
+        prop_touch: vec![false; prop_drift.len()],
+        prop_sphere: prop_spheres(&mut library),
+        ring_prizes: Vec::new(),
+        thrown_prizes: Vec::new(),
+        ring_flights: Vec::new(),
+        straight_flights: Vec::new(),
         chatter_wait: (
             mcf2.f32(0, 0x100).unwrap_or(0.),
             mcf2.f32(0, 0x104).unwrap_or(0.),
@@ -679,6 +704,47 @@ fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Pigl
         rate,
         pos,
     }
+}
+
+/// The props' HIT spheres (their collision tables' first kind-2 entry:
+/// radius and offset, game space).
+fn prop_spheres(library: &mut data::path_lookup::Library) -> HashMap<u32, (f32, [f32; 3])> {
+    let mut out = HashMap::new();
+    let Some(objects) = library
+        .read("00objentry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok())
+    else {
+        return out;
+    };
+    for id in RESCUE_PROPS {
+        let Some(o) = objects.iter().find(|o| o.object_id == id) else {
+            continue;
+        };
+        let name = String::from_utf8_lossy(&o.model_name)
+            .trim_end_matches('\0')
+            .to_string();
+        let Ok(bytes) = library.read(&format!("obj/{name}.mdlx")) else {
+            continue;
+        };
+        let hit = super::character_kit::collision_entry(&bytes)
+            .and_then(|t| data::object_collision::read(t).ok())
+            .and_then(|e| e.into_iter().find(|e| e.kind == 2));
+        if let Some(e) = hit {
+            out.insert(
+                id,
+                (
+                    f32::from(e.radius),
+                    [
+                        f32::from(e.position[0]),
+                        f32::from(e.position[1]),
+                        f32::from(e.position[2]),
+                    ],
+                ),
+            );
+        }
+    }
+    out
 }
 
 /// FUN_140552e10: an MGIF row's spawn wait (+0x10, seconds) in frames
@@ -835,6 +901,7 @@ fn load_slide(
         hazards,
         gopher,
         gopher_held: false,
+        gopher_knock: None,
         pooh_off: None,
         pooh_lateral: 0.,
         pooh_chatter: None,
@@ -1428,7 +1495,24 @@ fn slide_tick(
             if d3(h.0, sora_at) < SLIDE_HAZARD_REACH {
                 h.1 = true;
                 if std::mem::take(&mut s.gopher_held) {
-                    game.event(serde_json::json!({"event":"hunny_slider_gopher_lost","tick":tick}));
+                    // FUN_140561600: it leaves the hold and flies off from
+                    // Sora's place, its line picked at random (FUN_14019be90(2)).
+                    if let Some(t) = s
+                        .game
+                        .courses
+                        .get(s.game.index)
+                        .and_then(|c| s.game.tuning.get(usize::from(c.course).checked_sub(1)?))
+                    {
+                        let pick = s.rng.index(2);
+                        s.gopher_knock =
+                            Some(minigame::pooh::objects::hunny_slider::GopherKnock::knock(
+                                s.lateral, pick, t,
+                            ));
+                    }
+                    game.event(
+                        serde_json::json!({"event":"hunny_slider_gopher_lost","tick":tick,
+                        "knock":s.gopher_knock.map(|g| [g.start, g.vx, g.vy])}),
+                    );
                 } else {
                     sora_hit = true;
                 }
@@ -1490,9 +1574,9 @@ fn slide_tick(
     // The pods Sora reaches (FUN_140545b40 counts and scores them). The
     // prize system asks MGHachimitsuPlayer's vt+0x198 (FUN_14054bd00): none
     // while his motion is the hit (0x0e); else within the course's +0xc
-    // of his place, +0x10 while Pooh rides (player +0xe88 is Pooh). [U] From course byte 7 past
-    // 250 (+0xea5, FUN_140545660) it tests 8 points (+0xf40) whose writer
-    // is not traced; his place stands in for them.
+    // of his place, +0x10 while Pooh rides (player +0xe88 is Pooh). From
+    // course byte 7 past 250 (+0xea5, FUN_140545660) it tests the 8 points
+    // at +0xf40 instead, which stay at the origin (`origin_pickup`).
     let reach = tuning.map_or(SLIDE_DROP_REACH, |t| {
         if s.pooh_off.is_none() {
             t.take_reach_with_pooh
@@ -1502,9 +1586,15 @@ fn slide_tick(
     });
     let can_take =
         game.sora.player.motion_id(&game.clips) != minigame::pooh::objects::hunny_slider::HIT;
+    let from = match s.game.courses.get(s.game.index) {
+        Some(c) if minigame::pooh::objects::hunny_slider::origin_pickup(c.course, s.game.pos) => {
+            [0.; 3]
+        }
+        _ => sora_at,
+    };
     let mut prizes = Vec::new();
     s.drops.retain(|d| {
-        let take = can_take && d3(d.1, sora_at) <= reach;
+        let take = can_take && d3(d.1, from) <= reach;
         if take {
             prizes.push(d.2);
         }
@@ -1512,7 +1602,9 @@ fn slide_tick(
     });
     // FUN_14054ca90's offers: Grab (498) on the gopher not held and in
     // reach, else Save (461) on Pooh off the sled and in reach.
-    let gopher_near = !s.gopher_held && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_GRAB_REACH);
+    let gopher_near = !s.gopher_held
+        && s.gopher_knock.is_none()
+        && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_GRAB_REACH);
     let pooh_near = s.pooh_off.is_some_and(|p| p.can_save())
         && s.pooh.is_some_and(|p| d3(p, sora_at) < SLIDE_SAVE_REACH);
     let offer = if gopher_near {
@@ -1610,6 +1702,7 @@ fn slide_tick(
     s.cache.evaluate(&s.tiaf, s.game.pos);
     let mut play_lean = None;
     let mut pooh_landed = None;
+    let mut gopher_gone = None;
     let mut hand_nan = false;
     if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
         let hit = |a: [f32; 3], b: [f32; 3]| match &game.world {
@@ -1713,6 +1806,25 @@ fn slide_tick(
                 s.pooh = Some(floor(pooh_lateral));
             }
         }
+        // The knocked gopher flies in the course frame from where it was
+        // (FUN_140560f90: its offset across, its height up) and goes when
+        // it lands (FUN_140561490). [The motion 0x97 is not drawn: the
+        // gopher is a still model here.]
+        if let Some(g) = s.gopher_knock.as_mut() {
+            if g.step() {
+                let p = floor(g.start + g.offset);
+                let y = [frame[1][0], frame[1][1], frame[1][2]];
+                s.gopher = Some([
+                    p[0] - y[0] * g.height,
+                    p[1] - y[1] * g.height,
+                    p[2] - y[2] * g.height,
+                ]);
+            } else {
+                gopher_gone = Some(g.offset);
+                s.gopher_knock = None;
+                s.gopher = None;
+            }
+        }
         // Pooh off the sled is drawn at his place, his arc's height above
         // the floor (FUN_14055cfa0: -height in game y, along the frame's y).
         if let Some(off) = s.pooh_off.as_ref() {
@@ -1747,6 +1859,12 @@ fn slide_tick(
     }
     if hand_nan {
         game.event(serde_json::json!({"event":"hunny_slider_hand_nan","tick":tick}));
+    }
+    if let Some(offset) = gopher_gone {
+        game.event(
+            serde_json::json!({"event":"hunny_slider_gopher_landed","tick":tick,
+            "offset":offset}),
+        );
     }
     if let Some((lateral, sora)) = pooh_landed {
         game.event(
@@ -1908,6 +2026,24 @@ fn rescue_tick(
     if r.player.mode == br::MODE_WEE {
         r.wee_done = true;
     }
+    // [Tour setup] With `KH2RW_POOH_TOUR_HIT=1`, holding Pooh the tour goes
+    // for the nearest made honey pot not hit yet.
+    let pot_goal = (std::env::var_os("KH2RW_POOH_TOUR_HIT").is_some() && r.holding)
+        .then(|| {
+            r.props
+                .iter()
+                .enumerate()
+                .filter(|(k, (o, p))| {
+                    *o == br::PROP_POT
+                        && r.prop_seen[*k]
+                        && !r.prop_hits[*k].done
+                        && r.prop_hits[*k].hits == 0
+                        && (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR
+                })
+                .map(|(_, (_, p))| *p)
+                .min_by(|a, b| dist2(*a, r.sora).total_cmp(&dist2(*b, r.sora)))
+        })
+        .flatten();
     let goal = if !r.holding {
         Some(r.pooh)
     } else if wee_goal.is_some() {
@@ -1915,6 +2051,7 @@ fn rescue_tick(
     } else {
         r.piglet
             .filter(|p| (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR)
+            .or(pot_goal)
             .or(Some(point))
     };
     // The stick's direction in the scroll plane (game y down) and share.
@@ -2101,6 +2238,142 @@ fn rescue_tick(
             "props":pulled,"pull":[pull.0,pull.1,pull.2,pull.3]}),
         );
     }
+    // Sora's attack on the props (FUN_14055a520 through the collision
+    // system): PO06_PLAYER's attack spheres (collision kind 6) sit on bone
+    // 0x43, where Pooh is held: group 3 (80), group 1 (150), group 2 (400).
+    // [I] Which state turns which group on is not traced (no motion of the
+    // body's kit names them): here 80 while Sora holds Pooh, 150 in the Wee
+    // tornado, 400 in the Giant, none otherwise. A hit counts when the
+    // spheres first touch [I: FUN_1404111c0's once-per-attack rule is not
+    // read], and a knocked prop is not pushed (FUN_1403d4960 is not read).
+    let mut prize_points = Vec::new();
+    if let Some(t) = r.prop_tuning {
+        let mode = r.player.mode;
+        let attack = match mode {
+            br::MODE_WEE => Some(150.),
+            br::MODE_GIANT => Some(400.),
+            _ if r.holding => Some(80.),
+            _ => None,
+        };
+        let hand = r.pooh;
+        let mut rings = Vec::new();
+        let mut thrown = Vec::new();
+        for k in 0..r.props.len() {
+            let (object, at) = r.props[k];
+            if !r.prop_seen[k] || r.prop_hits[k].done {
+                r.prop_touch[k] = false;
+                continue;
+            }
+            let (radius, off) = r.prop_sphere.get(&object).copied().unwrap_or((0., [0.; 3]));
+            let centre = [at[0] + off[0], at[1] + off[1], at[2] + off[2]];
+            let touch = attack.is_some_and(|a| dist2(centre, hand) < a + radius);
+            if touch && !r.prop_touch[k] {
+                for out in r.prop_hits[k].hit(object, r.holding, mode, at, &t) {
+                    let what = match &out {
+                        br::PropHit::Knocked => "knocked",
+                        br::PropHit::Broken => "broken",
+                        br::PropHit::Ring(_) => "ring",
+                    };
+                    game.event(
+                        serde_json::json!({"event":"blustery_rescue_prop_hit","tick":tick,
+                        "object":object,"index":k,"hits":r.prop_hits[k].hits,"outcome":what}),
+                    );
+                    if let br::PropHit::Ring(p) = out {
+                        rings.extend(p.into_iter().map(|p| (p, at, 0., 0.)));
+                    }
+                }
+            }
+            r.prop_touch[k] = touch;
+            // FUN_140559b60: each timer that runs out throws a burst from
+            // the prop (FUN_14055baf0: its place, z = 0).
+            for _ in 0..r.prop_hits[k].step() {
+                thrown.extend(br::ThrownPrize::burst([at[0], at[1], 0.], &t));
+            }
+        }
+        r.ring_prizes.extend(rings);
+        r.thrown_prizes.extend(thrown);
+        // The prizes fly and drift with the scroll (MGOarashi +0x130). Once
+        // they may be taken MGOarashiPlayer's vt+0x198 (FUN_14054a3e0) asks:
+        // within MCF2 +0x1c of Sora holding Pooh, +0x20 not. Taken, a prize
+        // scores 10 / 5 / 1 by kind on counter 0 (MGOarashi's vt+0x48,
+        // FUN_140543730), plays its sound and flies in over MCF2 +0x24
+        // frames (FUN_14042a6c0 at the start). Expired, it stays while it is
+        // in the view (slot 7, FUN_140542aa0).
+        use minigame::pooh::objects::common::{
+            PRIZE_SOUND, PRIZE_TARGET_LIFT, PrizeFlight, PrizeStep,
+        };
+        let scroll = r.last_move;
+        let sora = r.sora;
+        let reach = if r.holding { t.reach_holding } else { t.reach };
+        let near = |p: [f32; 3]| dist2(p, sora) <= reach;
+        let target = [sora[0], sora[1] - PRIZE_TARGET_LIFT, sora[2]];
+        let mut taken = Vec::new();
+        let mut ring_flights = std::mem::take(&mut r.ring_flights);
+        let mut straight = std::mem::take(&mut r.straight_flights);
+        r.ring_prizes.retain_mut(|(prize, centre, age, radius)| {
+            for i in 0..3 {
+                centre[i] += scroll[i];
+            }
+            match prize.step(*centre, age, radius, near) {
+                PrizeStep::Flying => true,
+                PrizeStep::Taken => {
+                    taken.push((prize.kind, prize.pos));
+                    ring_flights.push(PrizeFlight::new(prize, *centre, *radius, target, t.flight));
+                    false
+                }
+                PrizeStep::Expired => in_view(prize.pos, [0.; 3]),
+            }
+        });
+        r.thrown_prizes.retain_mut(|p| match p.step(scroll, near) {
+            PrizeStep::Flying => true,
+            PrizeStep::Taken => {
+                taken.push((p.kind, p.pos));
+                straight.push(br::StraightFlight::new(p.kind, p.pos, target, t.flight));
+                false
+            }
+            PrizeStep::Expired => in_view(p.pos, [0.; 3]),
+        });
+        ring_flights.retain_mut(|f| f.step(target));
+        straight.retain_mut(|f| f.step(target));
+        r.ring_flights = ring_flights;
+        r.straight_flights = straight;
+        for (kind, at) in taken {
+            if let Some(&p) = pooh::PRIZE_POINTS.get(usize::from(kind)) {
+                prize_points.push(p);
+            }
+            game.sound_at.push((
+                PRIZE_SOUND,
+                "blustery_rescue_prize",
+                from_world(at).to_array(),
+            ));
+            game.event(
+                serde_json::json!({"event":"blustery_rescue_prize_taken","tick":tick,"kind":kind}),
+            );
+        }
+        if let Ok(mut l) = PRIZES.lock() {
+            let scale = |a: u8| (u16::from(a) * 0x80 / 0xff) as u8;
+            *l = r
+                .ring_prizes
+                .iter()
+                .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32, 0x80))
+                .chain(
+                    r.thrown_prizes
+                        .iter()
+                        .map(|p| (p.kind, p.pos, p.age as u32, 0x80)),
+                )
+                .chain(
+                    r.ring_flights
+                        .iter()
+                        .map(|f| (f.kind, f.pos, 0, scale(f.alpha))),
+                )
+                .chain(
+                    r.straight_flights
+                        .iter()
+                        .map(|f| (f.kind, f.pos, 0, scale(f.alpha))),
+                )
+                .collect();
+        }
+    }
     // The offers (FUN_14054ae70).
     let near_spot = |giant: bool| {
         r.spots
@@ -2186,6 +2459,9 @@ fn rescue_tick(
         path_len: r.path_len,
         ..RescueInput::default()
     });
+    for p in prize_points {
+        r.game.mission.add(0, p, &mut events);
+    }
     r.game.mission.drain(&mut events);
     for e in events {
         match e {
@@ -2315,8 +2591,8 @@ pub fn present(
         balloons.extend(
             r.props
                 .iter()
-                .zip(&r.prop_seen)
-                .filter(|(_, s)| **s)
+                .zip(r.prop_seen.iter().zip(&r.prop_hits))
+                .filter(|(_, (s, h))| **s && !h.done)
                 .map(|(p, _)| *p),
         );
     }

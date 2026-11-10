@@ -144,6 +144,62 @@ impl PoohOff {
     }
 }
 
+/// FUN_140561600: the gopher's motion as it is knocked away.
+pub const GOPHER_KNOCKED: u16 = 0x97;
+/// DAT_140608040: the gopher's fall per frame in its flight.
+const GOPHER_FALL: f32 = 1.0 / 6.0;
+
+/// The gopher knocked out of Sora's hold by a hazard (FUN_140561600; its
+/// flight is slot 2, FUN_140561490, placed by FUN_140560f90): it flies off
+/// in the course frame from where it was and is gone when it lands. The
+/// game forgets it (MGHachimitsu +0x200 = 0), so Grab is not offered again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GopherKnock {
+    /// +0xdb0: where it was across the frame; +0xda0 / +0xda4 its flight's
+    /// sideways offset and height.
+    pub start: f32,
+    pub offset: f32,
+    pub height: f32,
+    /// +0xd90 / +0xd94: its speed across and up.
+    pub vx: f32,
+    pub vy: f32,
+}
+
+impl GopherKnock {
+    /// The angle is pi - +0x2c when `pick` (FUN_14019be90(2)) is 0, else
+    /// +0x3c; the speed +0x38.
+    pub fn knock(start: f32, pick: usize, t: &SliderTuning) -> Self {
+        let a = if pick == 0 {
+            std::f32::consts::PI - t.knock_angle
+        } else {
+            t.gopher_angle
+        };
+        GopherKnock {
+            start,
+            offset: 0.0,
+            height: 0.0,
+            vx: a.cos() * t.gopher_speed,
+            vy: a.sin() * t.gopher_speed,
+        }
+    }
+
+    /// One frame; false once it has landed (and is removed).
+    pub fn step(&mut self) -> bool {
+        self.offset += FRAME * self.vx;
+        self.height += self.vy * FRAME;
+        self.vy -= FRAME * GOPHER_FALL;
+        !(self.vy < 0.0 && self.height < LANDED)
+    }
+}
+
+/// FUN_140545660: from course byte 7 past 250 (DAT_140623bf0) the pickup
+/// tests the 8 points at player +0xf40 (+0xea5). Nothing in the exe writes
+/// them after the constructor (FUN_14054c220) sets each to the origin, so
+/// there the drops are tested against the world origin.
+pub fn origin_pickup(course: u8, pos: f32) -> bool {
+    course == 7 && 250.0 <= pos
+}
+
 /// FUN_14054cf60: Sora and Pooh are kept this far apart (DAT_1405b53a4 40
 /// plus DAT_140623bcc 30).
 pub const POOH_GAP: f32 = 70.0;
@@ -489,6 +545,41 @@ impl Gopher {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_knocked_gopher_arcs_and_is_gone_when_it_lands() {
+        use super::*;
+        let mut t = SliderTuning {
+            speed: 1.0,
+            take_reach: 100.0,
+            take_reach_with_pooh: 150.0,
+            range_near: 0.0,
+            range_far: 0.0,
+            hit_stun: 90.0,
+            pooh_hit_cooldown: 3.0,
+            chatter_min: 100.0,
+            chatter_max: 200.0,
+            knock_speed: 10.0,
+            knock_angle: std::f32::consts::FRAC_PI_3,
+            knock_height: 50.0,
+            pooh_push: 5.0,
+            gopher_speed: 6.0,
+            gopher_angle: std::f32::consts::FRAC_PI_4,
+            prize_flight: 30.0,
+        };
+        let mut g = GopherKnock::knock(40.0, 0, &t);
+        let mut frames = 0;
+        while g.step() {
+            frames += 1;
+            assert!(frames < 200);
+        }
+        // pi - 60 degrees: it goes toward -x; vy 5.2, fall 1/6: about 62
+        // frames up and down.
+        assert!(g.offset < 0.0 && (55..70).contains(&frames), "{frames}");
+        t.gopher_angle = 0.5;
+        assert!(GopherKnock::knock(0.0, 1, &t).vx > 0.0);
+        assert!(origin_pickup(7, 250.0) && !origin_pickup(7, 249.0) && !origin_pickup(6, 300.0));
+    }
+
+    #[test]
     fn knocked_pooh_arcs_to_the_middle_lands_and_is_pushed() {
         use super::*;
         let t = SliderTuning {
@@ -505,6 +596,8 @@ mod tests {
             knock_angle: std::f32::consts::FRAC_PI_4,
             knock_height: 50.0,
             pooh_push: 5.0,
+            gopher_speed: 10.0,
+            gopher_angle: 1.0,
             prize_flight: 30.0,
         };
         // Sora on the +x side: Pooh flies toward -x.
