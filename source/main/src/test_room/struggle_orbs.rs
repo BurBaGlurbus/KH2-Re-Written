@@ -11,8 +11,11 @@ use player::enemy_prizes::Orb;
 /// The objentry of `PRIZE_TT`.
 pub const PRIZE_TT: u32 = 0x5f4;
 
-/// Templates 0x1405ce6e0: the pickup centre sits this far above the orb.
-const CENTRE: f32 = 27.9;
+/// Templates 0x1405ce6e0: the pickup centre sits this far above the orb,
+/// and its se000 sounds on a bounce (+8) and on pickup (+0xc).
+pub const CENTRE: f32 = 27.9;
+const BOUNCE_SOUND: u32 = 0x29;
+const PICKUP_SOUND: u32 = 0x2a;
 
 /// A Struggle orb out in the room, and the template it was made from
 /// (Sora's orbs are template 0, the opponent's template 2).
@@ -95,13 +98,17 @@ fn tick_orbs(
     world: &RoomWorld,
     sora: ([f32; 3], f32, bool),
     opponents: &[[f32; 3]],
+    sounds: &mut Vec<(u32, &'static str, [f32; 3])>,
 ) -> Vec<usize> {
     let mut taken = Vec::new();
     let store = enemy_script::fighters_teamwork();
     orbs.retain_mut(|s| {
         let [x, y, z] = s.orb.position;
         let floor = world.floor(x, z, y + 30.).unwrap_or(y.min(0.));
-        s.orb.tick(floor);
+        // FUN_1404132d0's bounce plays the template's sound.
+        if s.orb.tick(floor).is_some() {
+            sounds.push((BOUNCE_SOUND, "struggle_orb_bounce", s.orb.position));
+        }
         let (at, draw, free) = sora;
         let side = if free && reaches(&s.orb, at, draw) {
             Some(0)
@@ -119,6 +126,7 @@ fn tick_orbs(
             t.set_count(side as i32, v + 1);
         }
         taken.push(side);
+        sounds.push((PICKUP_SOUND, "struggle_orb_pickup", s.orb.position));
         false
     });
     taken
@@ -144,7 +152,9 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         .map(|b| b.brain.position())
         .collect();
     let mut orbs = std::mem::take(&mut game.struggle_orbs);
-    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents);
+    let mut sounds = Vec::new();
+    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, &mut sounds);
+    game.sound_at.extend(sounds);
     game.struggle_orbs = orbs;
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));

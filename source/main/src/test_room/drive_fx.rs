@@ -262,6 +262,8 @@ pub struct DriveFx {
     common: Option<Arc<Dpd>>,
     /// `obj/PRIZE.mdlx`'s sprites for the prizes on the ground.
     prize: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
+    /// `obj/PRIZE_TT.mdlx`'s, for the Struggle's orbs (group = template).
+    prize_tt: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -398,16 +400,23 @@ impl DriveFx {
         out
     }
 
-    pub fn new(common: Option<Dpd>, prize: Option<Arc<Pax>>) -> Self {
-        let prize = prize.and_then(|pax| {
+    pub fn new(common: Option<Dpd>, prize: Option<Arc<Pax>>, prize_tt: Option<Arc<Pax>>) -> Self {
+        let sprites = |pax: Arc<Pax>| {
             let dpd = pax.dpds.first()?.clone();
             let sprites = ::effect::prize::Prize::new(&dpd)?;
             Some((dpd, sprites))
-        });
+        };
+        let prize = prize.and_then(sprites);
+        let prize_tt = prize_tt.and_then(sprites);
         DriveFx {
             common: common.map(Arc::new),
-            dpds: prize.iter().map(|(d, _)| d.clone()).collect(),
+            dpds: prize
+                .iter()
+                .chain(&prize_tt)
+                .map(|(d, _)| d.clone())
+                .collect(),
             prize,
+            prize_tt,
             ..Default::default()
         }
     }
@@ -1148,6 +1157,35 @@ pub fn tick(
             list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], 0x80));
         }
         if !list.is_empty() {
+            quads.push((dpd.clone(), [0xff; 16], 0, list));
+        }
+    }
+    // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
+    // at its pickup centre.
+    if let Some((dpd, prize)) = &fx.prize_tt
+        && !game.struggle_orbs.is_empty()
+    {
+        let mut list = Vec::new();
+        for s in &game.struggle_orbs {
+            let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
+                continue;
+            };
+            let centre = to_world([
+                s.orb.position[0],
+                s.orb.position[1] + super::struggle_orbs::CENTRE,
+                s.orb.position[2],
+            ]);
+            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+            list.extend(prize.quads(dpd, s.template, frame, [v[0], v[1], v[2]], 0x80));
+        }
+        if !list.is_empty() {
+            let (tick, n) = (game.tick, list.len());
+            if tick.is_multiple_of(30) {
+                game.event(
+                    serde_json::json!({"event":"struggle_orbs_drawn","tick":tick,
+                    "quads":n}),
+                );
+            }
             quads.push((dpd.clone(), [0xff; 16], 0, list));
         }
     }

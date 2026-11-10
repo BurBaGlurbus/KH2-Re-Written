@@ -107,6 +107,8 @@ pub struct FormSources {
     pub texcommon: Option<data::object_effect::Dpd>,
     /// `obj/PRIZE.mdlx`'s effect: the prizes' sprites.
     pub prize_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_TT.mdlx`'s: the Struggle's orbs (objentry 0x5f4).
+    pub prize_tt_pax: Option<Arc<data::object_effect::Pax>>,
     /// Lion Sora's dash numbers: his PRTY record (objentry +0x4e) and the
     /// SSTM fields ACTION_LKDASH reads.
     pub lion: Option<player::lion::Tuning>,
@@ -295,6 +297,7 @@ impl FormSources {
             system_pax: None,
             texcommon: None,
             prize_pax: None,
+            prize_tt_pax: None,
             revert_label: Vec::new(),
             lion,
             lion_start,
