@@ -1,14 +1,17 @@
 //! King Mickey's turn in the field (`player::mickey`): the roll at Sora's
-//! fall (FUN_1403fc7a0 mode 0), Mickey made beside him and given the
-//! controls (FUN_1404158c0, here Sora's body worn as Mickey's object), his
-//! deck's record 1 (FUN_140414eb0), the commands his own handler takes
-//! (FUN_140415500), and the hand-back when the revive lands. Mickey's own
-//! fall goes on to the game over (FUN_1404150e0 → command 0x22a).
+//! fall (FUN_1403fc7a0 mode 0), the prompt the game over opens for it (pause
+//! definition 10, `game_over.rs`), Mickey made beside him and given the
+//! controls (FUN_1404158c0, here Sora's body worn as Mickey's object), the
+//! friends leaving the field (FUN_140400a30), his own HP (his party record,
+//! FUN_1403c0620 -> FUN_1403c1d90), his deck's record 1 (FUN_140414eb0), the
+//! commands his own handler takes (FUN_140415500), and the hand-back when
+//! the revive lands. Mickey's own fall goes on to the game over
+//! (FUN_1404150e0 -> command 0x22a).
 //!
-//! [Not built] The prompt the task opens first (pause definition 10,
-//! FUN_1403ad480(10), results 8 and 9), the party leaving the field
-//! (FUN_140400a30), Sora's body lying in Mickey's slot 0xfc while Mickey
-//! plays, and Mickey's own HP: he takes Sora's maximum here.
+//! [Not built] Sora's body lying in Mickey's slot 0xfc while Mickey plays
+//! (the room has one player body, worn as Mickey's), Mickey's own strength
+//! and defence (his level row), the light's effects and messages, and the HP
+//! Sora gets back (full here).
 use super::*;
 use player::mickey::{self, Requests, Turn};
 
@@ -30,6 +33,10 @@ pub struct MickeyTurn {
     /// Mickey fell: the game over runs, and no new roll comes until Sora
     /// is up again.
     pub fell: bool,
+    /// Sora's own numbers while Mickey's stand in their place.
+    pub sora_vitals: fighter::Vitals,
+    /// The friends FUN_140400a30 took off the field.
+    pub left: Vec<usize>,
 }
 
 /// SSTM words (DAT_142ae5760): +0xd4 light step, +0xd8 base, +0xdc least.
@@ -37,9 +44,10 @@ fn sstm(game: &Game, offset: usize) -> Option<f32> {
     game.drive.as_ref()?.src.sstm_f32(offset)
 }
 
-/// FUN_1403fc7a0's roll, when Sora has fallen; true when Mickey comes (the
-/// game over waits for his fall).
-pub fn start(game: &mut Game, area: Option<&AreaRes>) -> bool {
+/// FUN_1403fc7a0's roll, when Sora has fallen: true when Mickey may come.
+/// The game over then opens its prompt (definition 10) in place of its list,
+/// and [`arrive`] runs when result 9 is picked.
+pub fn roll(game: &mut Game, area: Option<&AreaRes>) -> bool {
     if game.mickey.is_some() || game.versus {
         return false;
     }
@@ -49,44 +57,78 @@ pub fn start(game: &mut Game, area: Option<&AreaRes>) -> bool {
         .iter()
         .any(|m| !m.stored && m.follower.down.is_none());
     let appearances = game.save.base.u16_at(mickey::SAVE_APPEARANCES);
-    let (Some(base), Some(least), Some(step)) =
-        (sstm(game, 0xd8), sstm(game, 0xdc), sstm(game, 0xd4))
-    else {
+    let (Some(base), Some(least)) = (sstm(game, 0xd8), sstm(game, 0xdc)) else {
         return false;
     };
     let roll = game.mickey_rng.step();
     let tick = game.tick;
-    let comes = mickey::comes(mission, friend_standing, appearances, base, least, roll);
+    // [I] With no Mickey object for the place (memt's slot 10, which
+    // FUN_140415880 loads) there is nothing to make, so no prompt.
+    let comes = mickey::comes(mission, friend_standing, appearances, base, least, roll)
+        && mickey_object(area).is_some();
     game.event(
         serde_json::json!({"event":"mickey_roll","tick":tick,"mission":mission,
         "friend_standing":friend_standing,"appearances":appearances,"base":base,
         "least":least,"comes":comes}),
     );
-    if !comes {
-        return false;
-    }
-    // memt's member slot 10 for the place (FUN_1403e2e40 + 0x24).
-    let Some(object) = area
-        .and_then(|a| a.current.members.objects.get(mickey::MEMBER_SLOT).copied())
+    comes
+}
+
+/// memt's member slot 10 for the place (FUN_1403e2e40 + 0x24).
+fn mickey_object(area: Option<&AreaRes>) -> Option<u16> {
+    area.and_then(|a| a.current.members.objects.get(mickey::MEMBER_SLOT).copied())
         .filter(|&o| o != 0)
-    else {
+}
+
+/// Mickey's HP from his party record (FUN_1403c0620 -> FUN_1403c04e0 ->
+/// FUN_1403a14e0: record `character - 1`; FUN_1403c1d90: HP is the lesser of
+/// +4 and +5, the maximum +5). [I] A save with no numbers in that record (a
+/// room started without a story save) leaves him Sora's maximum.
+fn mickey_hp(game: &Game) -> Option<(i32, i32)> {
+    let r = save::state::Record::read(&game.save.base, usize::from(CHARACTER) - 1);
+    (r.max_hp != 0).then(|| (i32::from(r.hp.min(r.max_hp)), i32::from(r.max_hp)))
+}
+
+/// FUN_1404158c0 (step 7 of the game over, after result 9): Mickey is made
+/// beside Sora and takes the controls; the appearances count up.
+pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
+    let Some(object) = mickey_object(area) else {
         return false;
     };
+    let Some(step) = sstm(game, 0xd4) else {
+        return false;
+    };
+    let tick = game.tick;
+    let appearances = game.save.base.u16_at(mickey::SAVE_APPEARANCES);
     let n = mickey::counted(appearances);
     game.save.base.set_u16(mickey::SAVE_APPEARANCES, n);
     let readout = game.save.base.u16_at(mickey::SAVE_APPEAR_READOUT);
     game.save
         .base
         .set_u16(mickey::SAVE_APPEAR_READOUT, mickey::counted(readout));
+    // FUN_140400a30(0) (step 4): each friend still listed fades off the field.
+    let mut left = Vec::new();
+    for (i, m) in game.party.iter_mut().enumerate() {
+        if !m.stored {
+            m.stored = true;
+            m.follower.attack = None;
+            left.push(i);
+        }
+    }
     let sora_at = game.sora.player.position;
     let sora_yaw = game.sora.player.yaw;
     // FUN_1404158c0: Mickey round Sora (FUN_1403f3fa0, 200 out), facing him.
     let front = Vec3::new(sora_yaw.sin(), 0., sora_yaw.cos());
     let at = Vec3::from_array(sora_at) + front * mickey::ARRIVE_RADIUS;
+    let sora_vitals = game.sora.vitals.clone();
     game.sora.player.position = at.to_array();
     game.sora.player.yaw = (-front.x).atan2(-front.z);
     game.sora.player.revive();
-    game.sora.vitals.hp = game.sora.vitals.target.max_hp;
+    let sora_max = game.sora.vitals.target.max_hp;
+    let (hp, max) = mickey_hp(game).unwrap_or((sora_max, sora_max));
+    game.sora.vitals.target.max_hp = max;
+    game.sora.vitals.hp = hp;
+    game.sora.vitals.ko_ticks = 0;
     drive_room::set_outfit(game, Some(u32::from(object)));
     game.mickey = Some(MickeyTurn {
         turn: Turn::default(),
@@ -94,12 +136,26 @@ pub fn start(game: &mut Game, area: Option<&AreaRes>) -> bool {
         sora_yaw,
         point_frames: step,
         fell: false,
+        sora_vitals,
+        left,
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
-        "appearances":n,"at":at.to_array()}),
+        "appearances":n,"at":at.to_array(),"hp":hp,"max_hp":max}),
     );
     true
+}
+
+/// Sora's own numbers back, and the friends Mickey's arrival took away.
+fn hand_back(game: &mut Game, m: &MickeyTurn) {
+    let hp = game.sora.vitals.hp;
+    game.sora.vitals = m.sora_vitals.clone();
+    game.sora.vitals.hp = hp;
+    for &i in &m.left {
+        if let Some(member) = game.party.get_mut(i) {
+            member.stored = false;
+        }
+    }
 }
 
 /// One frame of Mickey's turn (FUN_140414eb0) and his fall.
@@ -134,6 +190,8 @@ pub fn tick(mut game: ResMut<Game>) {
     if game.sora.vitals.hp == 0 {
         game.event(serde_json::json!({"event":"mickey_falls","tick":tick}));
         drive_room::set_outfit(&mut game, None);
+        hand_back(&mut game, &m);
+        game.sora.vitals.hp = 0;
         m.fell = true;
         game.mickey = Some(m);
         return;
@@ -170,6 +228,7 @@ pub fn press(game: &mut Game, command: u16) {
     if revive {
         // FUN_1403dd510 and the hand-back: Sora stands where he fell.
         drive_room::set_outfit(game, None);
+        hand_back(game, &m);
         game.sora.player.position = m.sora_at;
         game.sora.player.yaw = m.sora_yaw;
         game.sora.vitals.hp = game.sora.vitals.target.max_hp;
