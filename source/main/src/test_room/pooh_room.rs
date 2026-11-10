@@ -415,6 +415,9 @@ struct Rescue {
     prop_drift: Vec<Option<br::BlownProp>>,
     spot_seen: Vec<bool>,
     prop_seen: Vec<bool>,
+    /// The Wee spot's pull: range, strength, near distance, gain (MCF2
+    /// +0xc0 / +0xbc / +0xc4 / +0xc8).
+    wee_pull: (f32, f32, f32, f32),
     /// The camera point last frame (the scroll moves Sora with it), and its
     /// move this frame.
     last: Option<[f32; 3]>,
@@ -434,10 +437,24 @@ const RESCUE_PROPS: [u32; 4] = [0x65a, 0x65b, 0x65c, 0x65d];
 const RESCUE_EYE: [f32; 3] = [0., 0., 150.];
 /// The reaction shapes (mdlx BAR type 23 shape 5) of Pooh (PO06_N_PO010),
 /// Piglet (PO06_N_PO030) and the Wee / Giant spots (PO06_F_PO010 / 020) are
-/// all radius 200. [I] Sora's wish speed is the engine's run speed, not
-/// traced for mode 0x25.
+/// all radius 200.
 const RESCUE_REACH: f32 = 200.;
-const RESCUE_WISH: f32 = 8.;
+
+/// FUN_1403a8fa0: the speed a stick share asks of the worn body (its PRTY
+/// walk and run speeds, in the kit's params): none without the stick, the
+/// run speed from 0.8 on, else the walk speed. The engine calls the
+/// action's velocity slot with a step (DAT_1405b18ec) and divides the
+/// result back by it (FUN_1403b89a0), so this is the move per frame.
+fn request(game: &Game, share: f32) -> f32 {
+    let p = &game.params;
+    if share <= 0. {
+        0.
+    } else if share >= 0.8 {
+        p.run_speed.max(p.walk_speed)
+    } else {
+        p.walk_speed
+    }
+}
 /// [I] Pooh's place beside Sora while he holds the hand.
 const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
 /// [Tour setup] How near the camera's point Piglet must be before the tour
@@ -523,6 +540,12 @@ fn load_rescue(
         rescued: false,
         spots,
         props,
+        wee_pull: (
+            mcf2.f32(0, 0xc0).unwrap_or(0.),
+            mcf2.f32(0, 0xbc).unwrap_or(0.),
+            mcf2.f32(0, 0xc4).unwrap_or(0.),
+            mcf2.f32(0, 0xc8).unwrap_or(0.),
+        ),
         spot_seen: vec![false; spot_drift.len()],
         prop_seen: vec![false; prop_drift.len()],
         spot_drift,
@@ -1327,13 +1350,14 @@ fn slide_tick(
         };
         let (left, right) = (wall(-1.), wall(1.));
         // FUN_1405457f0 / FUN_140544be0: 30 inside the walls, or the middle
-        // when they are closer than that. [I] Sora's sideways speed is the
-        // engine's own movement (mode 3, FUN_14054c8c0 adds his x speed);
-        // the stick's 8 per frame stands in for it.
+        // when they are closer than that. Sora's sideways speed is the
+        // engine's own movement (mode 3; FUN_14054c8c0 adds his x speed):
+        // the body's request for the stick's share, signed by the stick.
         let (lo, hi) = (left + 30., right - 30.);
         let before = s.lateral;
+        let speed = side.signum() * request(game, side.abs());
         s.lateral = if lo <= hi {
-            (s.lateral + side * 8.).clamp(lo, hi)
+            (s.lateral + speed).clamp(lo, hi)
         } else {
             (left + right) * 0.5
         };
@@ -1386,7 +1410,7 @@ fn slide_tick(
         rig.extra_view = Some(minigame_room::view(&camera, minigame_room::vertical(60.)));
         if tick.is_multiple_of(60) {
             game.event(serde_json::json!({"event":"hunny_slider_pose","tick":tick,
-                "record":s.game.index,"pos":s.game.pos,"sora":s.sled,"walls":s.walls,
+                "record":s.game.index,"pos":s.game.pos,"sora":s.sled,"walls":s.walls,"walk":game.params.walk_speed,"run":game.params.run_speed,
                 "lateral":s.lateral,
                 "eye":[camera[3][0],camera[3][1],camera[3][2]],
                 "look":[camera[2][0],camera[2][1],camera[2][2]]}));
@@ -1484,21 +1508,24 @@ fn rescue_tick(
             .filter(|p| (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR)
             .or(Some(point))
     };
-    let wish = if tour() {
-        goal.map_or([0.; 3], |g| {
-            let d = [g[0] - r.sora[0], g[1] - r.sora[1], 0.];
+    // The stick's direction in the scroll plane (game y down) and share.
+    let (dir, share) = if tour() {
+        goal.map_or(([0.; 2], 0.), |g| {
+            let d = [g[0] - r.sora[0], g[1] - r.sora[1]];
             let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.);
-            [d[0] / l * RESCUE_WISH, d[1] / l * RESCUE_WISH, 0.]
+            ([d[0] / l, d[1] / l], 1.)
         })
     } else {
         let [x, y, magnitude] = controller::analog(game.pad_data.left);
-        let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
-        [v.x * RESCUE_WISH, -v.y * RESCUE_WISH, 0.]
+        let v = Vec2::new(x, -y).normalize_or_zero();
+        ([v.x, -v.y], magnitude.min(1.))
     };
+    let speed = request(game, share);
+    let wish = [dir[0] * speed, dir[1] * speed, 0.];
     // MGOarashi's slot 8 (FUN_1405427e0) makes the wish (stick x, stick y,
     // 0) in the scroll plane, and ACTION_PO_OARASHI's walk (FUN_140543480)
-    // blends all of it: Sora floats up and down on the stick. [I] The
-    // wish's scale is the engine's move speed for the body, not traced.
+    // blends all of it: Sora floats up and down on the stick, at the
+    // body's request (FUN_1403a8fa0).
     let (step, mode_events) = r.player.step(wish, &r.tuning);
     r.sora[0] += step[0];
     r.sora[1] += step[1];
@@ -1560,12 +1587,38 @@ fn rescue_tick(
             r.spots[k].1 = d.pos;
         }
     }
+    // FUN_140543380 -> FUN_14055bdb0: while Sora is in the Wee tornado
+    // (FUN_14054b390 == 2, mode 0x37) each prop is pulled toward the Wee
+    // spot nearest Sora (MGOarashi +0x148): within the spot's range +0xd80,
+    // dir * +0xd84 * clamp((distance - +0xd88) * +0xd8c, -1, 1), on the
+    // scroll plane. The spot's fields are MCF2 +0xc0 / +0xbc / +0xc4 / +0xc8
+    // (FUN_14055aa30).
+    let wee = (r.player.mode == br::MODE_WEE)
+        .then(|| {
+            r.spots
+                .iter()
+                .filter(|(giant, _)| !giant)
+                .map(|(_, p)| *p)
+                .min_by(|a, b| dist2(*a, r.sora).total_cmp(&dist2(*b, r.sora)))
+        })
+        .flatten();
+    let pull = r.wee_pull;
     for (k, d) in r.prop_drift.iter_mut().enumerate() {
         if let Some(d) = d.as_mut()
             && (r.prop_seen[k] || on_screen(d.pos))
         {
             r.prop_seen[k] = true;
             d.step(scroll_x);
+            if let Some(spot) = wee {
+                let v = [spot[0] - d.pos[0], spot[1] - d.pos[1]];
+                let dist = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                let (range, strength, near, gain) = pull;
+                if dist > 0. && (range == 0. || dist < range) {
+                    let f = ((dist - near) * gain).clamp(-1., 1.);
+                    d.pos[0] += v[0] / dist * strength * f;
+                    d.pos[1] += v[1] / dist * strength * f;
+                }
+            }
             r.props[k].1 = d.pos;
         }
     }
@@ -1653,7 +1706,7 @@ fn rescue_tick(
     if tick.is_multiple_of(120) {
         game.event(
             serde_json::json!({"event":"blustery_rescue_pose","tick":tick,
-            "scroll":r.game.scroll.pos,"speed":r.game.scroll.speed,"sora":r.sora,
+            "scroll":r.game.scroll.pos,"speed":r.game.scroll.speed,"sora":r.sora,"walk":game.params.walk_speed,"run":game.params.run_speed,
             "pooh":r.pooh,"holding":r.holding,"eye":[camera[3][0],camera[3][1],camera[3][2]]}),
         );
     }
