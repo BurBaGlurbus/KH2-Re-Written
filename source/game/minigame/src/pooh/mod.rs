@@ -13,6 +13,7 @@
 pub mod formats;
 pub mod games;
 pub mod mission;
+pub mod objects;
 
 /// The three minigames the starter routes to an MG class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

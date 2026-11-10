@@ -40,6 +40,8 @@ pub struct Blur {
     /// `(frame, alpha byte)` switches in script order; alpha 0 = off.
     switches: Vec<(i32, u8)>,
     shown: usize,
+    /// A cross-fade (0x1B) holding the history since this frame.
+    frozen: Option<i32>,
 }
 
 fn quad(half: [f32; 2], alpha: f32) -> Mesh {
@@ -172,6 +174,7 @@ impl Blur {
             last_step: -1,
             switches,
             shown: 0,
+            frozen: None,
         }
     }
 
@@ -248,11 +251,26 @@ pub(super) fn drive(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let frame = event.frame;
+    // SeqCrossFade (0x1B, FUN_140163040): the picture of the moment is
+    // held and drawn over the live scene unzoomed, its alpha falling from
+    // 128 to 0 over the fade (FUN_140163110).
+    let fade = event.timeline.screen.cross_fade(frame);
+    if let Some((start, _)) = fade {
+        if blur.frozen != Some(start) {
+            blur.frozen = Some(start);
+            blur.history = blur.shown;
+            blur.set_zoom([1., 1.], &mut meshes);
+        }
+    } else if blur.frozen.take().is_some() {
+        blur.set_zoom(ZOOM, &mut meshes);
+    }
     // A new event frame: the last picture shown becomes the history.
     let step = frame.floor() as i32;
     if step != blur.last_step {
         blur.last_step = step;
-        blur.history = blur.shown;
+        if fade.is_none() {
+            blur.history = blur.shown;
+        }
     }
     let out = 1 - blur.history;
     for (i, entity) in blur.cameras.into_iter().enumerate() {
@@ -260,7 +278,7 @@ pub(super) fn drive(
             camera.is_active = i == out;
         }
     }
-    let weight = blur.weight(frame);
+    let weight = fade.map_or_else(|| blur.weight(frame), |(_, w)| w);
     if let Some(mut mesh) = meshes.get_mut(&blur.prev_meshes[out]) {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1., 1., 1., weight]; 4]);
     }

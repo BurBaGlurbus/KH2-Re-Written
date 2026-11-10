@@ -21,6 +21,14 @@ pub const OWNER: u32 = 0xffff_0003;
 pub const CHARACTER: u16 = 4;
 /// [I] The blend of Mickey's own motions (DAT_140623bac, as FUN_140415500).
 const BLEND: f32 = 8.;
+/// The spell-effect key of the system element started on Sora as Mickey
+/// comes (FUN_1404158c0: 00effect element 0x11).
+const ARRIVAL_FX: u64 = 0x4d43_4b59_0000_0011;
+/// The system element FUN_1404158c0 starts on Sora.
+const ARRIVAL_ELEMENT: u16 = 0x11;
+/// FUN_140414eb0: the elements of Mickey's own container started once his
+/// light is full (FUN_1403b6670 for 10 up to, not including, 0x16).
+const LIGHT_ELEMENTS: std::ops::Range<u16> = 10..0x16;
 
 /// The turn under way.
 pub struct MickeyTurn {
@@ -130,6 +138,19 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     game.sora.vitals.hp = hp;
     game.sora.vitals.ko_ticks = 0;
     drive_room::set_outfit(game, Some(u32::from(object)));
+    // FUN_1404158c0: system element 0x11 plays on Sora where he lies. [I]
+    // The one body here is Mickey's, so it stands at Sora's place, and it
+    // ends when Sora gets up.
+    let system_pax = game.drive.as_ref().and_then(|d| d.src.system_pax.clone());
+    game.fx_calls.push(spell_fx::Call {
+        pax: system_pax,
+        fx: player::magic::Fx::Start {
+            key: ARRIVAL_FX,
+            id: ARRIVAL_ELEMENT,
+            bound: None,
+            at: Some(sora_at),
+        },
+    });
     game.mickey = Some(MickeyTurn {
         turn: Turn::default(),
         sora_at,
@@ -205,7 +226,24 @@ pub fn tick(mut game: ResMut<Game>) {
     let r = m.turn.tick(m.turn.gathering > 0., m.point_frames);
     apply(&mut game, &r);
     if r.lit {
-        game.event(serde_json::json!({"event":"mickey_light_full","tick":tick}));
+        // FUN_140414eb0 (+0xe10 still 0): his own elements 10..0x15, bound
+        // to him (FUN_1403b6670), the first time the light is full.
+        let mut started = Vec::new();
+        if let Some(d) = game.drive.as_mut()
+            && let Some(pax) = d.paxes.get(&d.shown).cloned()
+        {
+            for id in LIGHT_ELEMENTS {
+                if pax.by_id(id).is_some() {
+                    started.push(id);
+                }
+                d.fx_requests.push(drive_fx::FxRequest {
+                    pax: pax.clone(),
+                    id,
+                    owner: d.shown,
+                });
+            }
+        }
+        game.event(serde_json::json!({"event":"mickey_light_full","tick":tick,"elements":started}));
     }
     game.mickey = Some(m);
 }
@@ -232,6 +270,10 @@ pub fn press(game: &mut Game, command: u16) {
         game.sora.player.position = m.sora_at;
         game.sora.player.yaw = m.sora_yaw;
         game.sora.vitals.hp = game.sora.vitals.target.max_hp;
+        game.fx_calls.push(spell_fx::Call {
+            pax: None,
+            fx: player::magic::Fx::Kill(ARRIVAL_FX),
+        });
         game.event(serde_json::json!({"event":"mickey_revives_sora","tick":tick}));
         return;
     }

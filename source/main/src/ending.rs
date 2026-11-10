@@ -73,22 +73,45 @@ pub fn secret_movie(flags: &[u8]) -> bool {
 
 /// `progress_is_fm_secret_movie` (trap 0:103, FUN_1403e6a60) by
 /// difficulty: Beginner never; Standard a complete Journal and Gummi
-/// table; Proud a complete Journal; Critical the three items 0x251..0x253.
-/// [Not built: the Journal completion and the item counts are not read
-/// here, so it is false.]
-pub fn fm_secret_movie(_image: &save::data::SaveData) -> bool {
-    false
+/// table; Proud a complete Journal; Critical the three items 0x251..0x253
+/// each held (FUN_1403c4380(id, 100) > 0). `stock` is the image's item
+/// counts, `journal` the Journal completion (FUN_140348b30).
+pub fn fm_secret_movie(
+    image: &save::data::SaveData,
+    stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
+) -> bool {
+    match image.u8_at(DIFFICULTY) {
+        1 => journal == 100 && gummi_percent(image) == 100,
+        2 => journal == 100,
+        3 => (0x251..=0x253).all(|id| stock.get(&id).is_some_and(|&n| n > 0)),
+        _ => false,
+    }
+}
+
+/// FUN_1402c7690: the Gummi routes' completion, the sum of the first 27
+/// mission records' +0x20 per cent over 2700, truncated.
+pub fn gummi_percent(image: &save::data::SaveData) -> i32 {
+    let sum: f32 = (0..27)
+        .map(|k| f32::from_bits(image.u32_at(gummi::record::RECORDS + 0x40 * k + 0x20)))
+        .filter(|v| v.is_finite())
+        .sum();
+    (sum / 2700. * 100.) as i32
 }
 
 /// The events of es00 the chain plays (es programs 51, 58, 60, 61 and the
 /// world scripts es_staffroll / es_ura_movie that pick signal 7 or 8): the
 /// beach, the staff roll (`ena`), then `sec` and `sec2` when earned.
-pub fn chain(image: &save::data::SaveData) -> Vec<&'static str> {
+pub fn chain(
+    image: &save::data::SaveData,
+    stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
+) -> Vec<&'static str> {
     let flags = image.slice(save::state::FLAGS, save::state::FLAG_WORDS * 4);
     let mut out = vec!["es:0:995", "es:0:998"];
     if secret_movie(flags) {
         out.push("es:0:999");
-        if fm_secret_movie(image) {
+        if fm_secret_movie(image, stock, journal) {
             out.push("es:0:993");
         }
     }
@@ -101,6 +124,8 @@ pub fn chain_args(
     manifest: &std::path::Path,
     first: &str,
     image: &save::data::SaveData,
+    stock: &std::collections::BTreeMap<u16, u8>,
+    journal: i32,
 ) -> Vec<String> {
     vec![
         "event".to_owned(),
@@ -110,7 +135,9 @@ pub fn chain_args(
         first.to_owned(),
         "--ending".to_owned(),
         "--ending-queue".to_owned(),
-        chain(image).join("|"),
+        chain(image, stock, journal).join("|"),
+        "--journal".to_owned(),
+        journal.to_string(),
     ]
 }
 
@@ -134,19 +161,18 @@ const FORM_NAMES: [u32; 6] = [0x01e5, 0x01e6, 0x4e7f, 0x01e7, 0x01e8, 0x01e9];
 const SUMMON_NAMES: [u32; 4] = [0x4594, 0x4592, 0x4591, 0x4593];
 
 /// The BATTLE REPORT values (FUN_14031c410).
-fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Vec<u8>> {
+fn report(
+    image: &save::data::SaveData,
+    journal: i32,
+    text: &dyn Fn(u32) -> Vec<u8>,
+) -> Vec<Vec<u8>> {
     let diff = image.u8_at(DIFFICULTY).min(3) as usize;
     let count = |n: u16| {
         let mut v = visual::pause_menu::encode_number(&n.to_string());
         v.extend(text(TIMES));
         v
     };
-    // Gummi routes: 9 routes x 3 levels of the record's +0x20 per cent
-    // (FUN_1402c7690) [I: the first 27 of the 0x40-byte records].
-    let gummi: f32 = (0..27)
-        .map(|k| f32::from_bits(image.u32_at(gummi::record::RECORDS + 0x40 * k + 0x20)))
-        .filter(|v| v.is_finite())
-        .sum();
+
     let forms: Vec<i16> = (0..6)
         .map(|k| image.u16_at(0x3fd6 + 2 * k) as i16)
         .collect();
@@ -171,8 +197,8 @@ fn report(image: &save::data::SaveData, text: &dyn Fn(u32) -> Vec<u8>) -> Vec<Ve
     };
     vec![
         text(DIFFICULTY_NAMES[diff]),
-        visual::pause_menu::encode_number("0%"),
-        visual::pause_menu::encode_number(&format!("{}%", (gummi / 2700. * 100.) as i32)),
+        visual::pause_menu::encode_number(&format!("{journal}%")),
+        visual::pause_menu::encode_number(&format!("{}%", gummi_percent(image))),
         count(image.u16_at(0x3fd0)),
         count(image.u16_at(0x3db2)),
         named(text(FORM_NAMES[best.0]), best.1.max(0) as u16),
@@ -437,6 +463,26 @@ impl Report {
     }
 }
 
+/// A message split at its colour codes (0x07 R G B A): each run with the
+/// colour set before it (None: the text's own white).
+fn colour_runs(bytes: &[u8]) -> Vec<(Vec<u8>, Option<[u8; 3]>)> {
+    let mut out = vec![(Vec::new(), None)];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x07 && i + 4 < bytes.len() {
+            out.push((Vec::new(), Some([bytes[i + 1], bytes[i + 2], bytes[i + 3]])));
+            i += 5;
+        } else {
+            if let Some(last) = out.last_mut() {
+                last.0.push(bytes[i]);
+            }
+            i += 1;
+        }
+    }
+    out.retain(|(t, _)| !t.is_empty());
+    out
+}
+
 /// Text size of a group (+0x18 TextScale; 0 = the default 14) [I: the
 /// units are taken as the system font's size].
 fn text_size(seq: &data::sprite_sequence::Sequence, group: usize) -> f32 {
@@ -464,20 +510,28 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
     let mut quads: Vec<Quad> = Vec::new();
     let mut text = |bytes: &[u8], at: [f32; 2], alpha: f32, group: usize, align: u8| {
         let size = text_size(seq, group);
-        let width = field_command_menu::text_width(bytes, &font, size);
+        let runs = colour_runs(bytes);
+        let width: f32 = runs
+            .iter()
+            .map(|(t, _)| field_command_menu::text_width(t, &font, size))
+            .sum();
         // +0x214: 0 left, 1 right, 2 centre [I].
-        let x = match align {
+        let mut x = match align {
             1 => at[0] - width,
             2 => at[0] - width / 2.,
             _ => at[0],
         };
-        quads.extend(field_command_menu::text_quads_sized(
-            bytes,
-            [x, at[1]],
-            [1., 1., 1., alpha],
-            &font,
-            size,
-        ));
+        for (run, colour) in runs {
+            let [r, g, b] = colour.map_or([1.; 3], |c| c.map(|v| f32::from(v) / 255.));
+            quads.extend(field_command_menu::text_quads_sized(
+                &run,
+                [x, at[1]],
+                [r, g, b, alpha],
+                &font,
+                size,
+            ));
+            x += field_command_menu::text_width(&run, &font, size);
+        }
     };
     let r = &e.report;
     // The texts fade in once the picture is up (frames 240..270) [I].
@@ -559,11 +613,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut image_path = None;
     let mut autoplay = None;
     let mut capture = None;
+    let mut journal = 0i32;
     let mut options = args[2..].iter();
     while let Some(o) = options.next() {
         match o.to_str() {
             Some("--load-image") => image_path = options.next().cloned(),
             Some("--capture") => capture = options.next().cloned(),
+            // Jiminy's Journal completion, worked out where the chain
+            // started (the room holds the Journal's tables).
+            Some("--journal") => {
+                journal = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0)
+            }
             Some("--autoplay") => {
                 autoplay = options
                     .next()
@@ -593,7 +657,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .ok_or("ending.2ld has no text sequence")?,
     );
     let diff = image.u8_at(DIFFICULTY);
-    let (start, hold) = picture_scenes(diff, false);
+    let (start, hold) = picture_scenes(diff, journal == 100);
     let mut task = data::menu_layout::LayoutTask::new(&menu.layout, start);
     task.next = Some(hold);
     let (si, so, sh) = locate(&library, "msg/us/sys.bar")?;
@@ -616,7 +680,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .and_then(|k| texts[k].clone())
             .unwrap_or_default()
     };
-    let values = report(&image, &text);
+    let values = report(&image, journal, &text);
     let font = visual::hud::load_system_font(
         &source,
         locate(&library, "msg/us/fontimage.bar")?,
@@ -671,6 +735,35 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn critical_needs_the_three_items_for_sec2() {
+        let mut image = save::data::SaveData::blank();
+        image.set_u8(DIFFICULTY, 3);
+        let mut stock = std::collections::BTreeMap::new();
+        stock.insert(0x251, 1);
+        stock.insert(0x252, 1);
+        assert!(!fm_secret_movie(&image, &stock, 0));
+        stock.insert(0x253, 1);
+        assert!(fm_secret_movie(&image, &stock, 0));
+        image.set_u8(DIFFICULTY, 0);
+        assert!(!fm_secret_movie(&image, &stock, 100));
+        image.set_u8(DIFFICULTY, 2);
+        assert!(fm_secret_movie(&image, &stock, 100));
+        assert!(!fm_secret_movie(&image, &stock, 99));
+    }
+
+    #[test]
+    fn colour_codes_split_the_text() {
+        let text = [0x2e, 0x07, 0xf0, 0xf0, 0x00, 0x80, 0x01, 0x2f];
+        assert_eq!(
+            colour_runs(&text),
+            vec![
+                (vec![0x2e], None),
+                (vec![0x01, 0x2f], Some([0xf0, 0xf0, 0x00]))
+            ]
+        );
+    }
 
     #[test]
     fn the_picture_follows_difficulty_and_journal() {

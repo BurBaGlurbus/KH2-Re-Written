@@ -101,6 +101,9 @@ const AUTOPLAY_CAPTURES: &[u64] = &[
 ];
 const AUTOPLAY_END: u64 = 1450;
 
+/// The idle demo's event: es01's program 56 plays event 994 (`lop`).
+const DEMO_EVENT: &str = "es:1:994";
+
 /// Unattended plan for the Theater (`--autoplay-theater`, the row shown
 /// with `KH2RW_THEATER=1` when no file has cleared the game): down twice
 /// to THEATER, open it, down a chapter, page down, open the first chapter,
@@ -119,7 +122,7 @@ const THEATER_PRESSES: &[(u64, u64)] = &[
     (1200, pad_bits::CANCEL),
 ];
 const THEATER_CAPTURES: &[u64] = &[830, 920, 1000, 1080, 1180, 1240];
-/// `--autoplay-theater-play`: into the first chapter and play its first
+/// `--autoplay-theater-play`: into the first chapter and play its second
 /// scene (the event part starts with `KH2RW_CHAIN=1`).
 const THEATER_PLAY_PRESSES: &[(u64, u64)] = &[
     (700, pad_bits::DOWN),
@@ -127,9 +130,14 @@ const THEATER_PLAY_PRESSES: &[(u64, u64)] = &[
     (780, pad_bits::DECIDE),
     (860, pad_bits::DECIDE),
     (900, pad_bits::DOWN),
-    (940, pad_bits::DECIDE),
+    (920, pad_bits::DOWN),
+    (960, pad_bits::DECIDE),
 ];
-const THEATER_PLAY_CAPTURES: &[u64] = &[830, 880, 920];
+const THEATER_PLAY_CAPTURES: &[u64] = &[830, 900, 940];
+/// `--autoplay-look`: no presses, captures only (a title coming back
+/// from a Theater scene).
+const LOOK_CAPTURES: &[u64] = &[120, 400];
+const LOOK_END: u64 = 480;
 const THEATER_END: u64 = 1300;
 
 /// Unattended plan for the Load menu (`--autoplay-files`): down to Load,
@@ -223,15 +231,21 @@ struct Session {
     theater_plan: bool,
     /// `--autoplay-theater-play`: the plan picks a scene.
     theater_play: bool,
+    /// `--autoplay-look`: captures only.
+    look_plan: bool,
     /// The Steam root and manifest, for the event a pick starts.
     root_manifest: (String, String),
+    /// This title's config, for the title after an event.
+    title_config: String,
     /// The source, for a pick's lookups.
     source: Option<std::sync::Arc<ProbeSource>>,
 }
 
 impl Session {
     fn presses(&self) -> &'static [(u64, u64)] {
-        if self.theater_plan && self.theater_play {
+        if self.look_plan {
+            &[]
+        } else if self.theater_plan && self.theater_play {
             THEATER_PLAY_PRESSES
         } else if self.theater_plan {
             THEATER_PRESSES
@@ -245,7 +259,9 @@ impl Session {
     }
 
     fn captures(&self) -> &'static [u64] {
-        if self.theater_plan && self.theater_play {
+        if self.look_plan {
+            LOOK_CAPTURES
+        } else if self.theater_plan && self.theater_play {
             THEATER_PLAY_CAPTURES
         } else if self.theater_plan {
             THEATER_CAPTURES
@@ -259,7 +275,9 @@ impl Session {
     }
 
     fn end(&self) -> u64 {
-        if self.theater_plan {
+        if self.look_plan {
+            LOOK_END
+        } else if self.theater_plan {
             THEATER_END
         } else if self.savepoint_plan {
             SAVEPOINT_END
@@ -654,6 +672,8 @@ fn tick(
                                         queue[0].clone(),
                                         "--theater".to_owned(),
                                         crate::theater::cursors_arg(cursors),
+                                        "--then-title".to_owned(),
+                                        s.title_config.clone(),
                                     ];
                                     if queue.len() > 1 {
                                         args.push("--theater-queue".into());
@@ -924,7 +944,21 @@ fn finish(
                         .theater_request
                         .take()
                         .is_some_and(crate::save_files::start_next);
-                if !theater && !crate::host::handoff(&format!("{a:?}")) {
+                // The idle demo (FUN_1402b4590 action 3): es01 program 56
+                // plays event 994, the `lop` movie, then the title again.
+                let demo = a == Action::Demo
+                    && !crate::sandbox::on()
+                    && crate::save_files::start_next(vec![
+                        "event".to_owned(),
+                        session.root_manifest.0.clone(),
+                        session.root_manifest.1.clone(),
+                        "--event".to_owned(),
+                        DEMO_EVENT.to_owned(),
+                        "--demo".to_owned(),
+                        "--then-title".to_owned(),
+                        session.title_config.clone(),
+                    ]);
+                if !theater && !demo && !crate::host::handoff(&format!("{a:?}")) {
                     crate::load_timer::trace(&format!("handoff title {a:?}"));
                     println!("kh2fm-handoff {a:?}");
                 }
@@ -988,6 +1022,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let mut save_clear = false;
     let mut theater_plan = false;
     let mut theater_play = false;
+    let mut look_plan = false;
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
         match option.to_str() {
@@ -1015,6 +1050,10 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     .next()
                     .and_then(|v| v.to_str())
                     .and_then(crate::theater::parse_cursors);
+            }
+            Some("--autoplay-look") if autoplay.is_none() => {
+                look_plan = true;
+                autoplay = options.next().cloned();
             }
             Some("--autoplay-theater-play") if autoplay.is_none() => {
                 theater_plan = true;
@@ -1218,10 +1257,12 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         save_clear,
         theater_plan,
         theater_play,
+        look_plan,
         root_manifest: (
             args[0].to_string_lossy().into_owned(),
             args[1].to_string_lossy().into_owned(),
         ),
+        title_config: args[2].to_string_lossy().into_owned(),
         source: Some(std::sync::Arc::new(source)),
     };
     eprintln!(

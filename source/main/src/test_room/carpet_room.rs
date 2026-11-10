@@ -248,7 +248,8 @@ const FIELD_CARPET: u32 = 0x168;
 #[derive(Component)]
 pub struct CarpetPart(u32);
 
-fn carpet_model(
+/// An object's model by objentry, posed in its set's first motion.
+pub fn object_model(
     source: &data::probe_source::ProbeSource,
     object: u32,
 ) -> Option<skateboard_room::PosedModel> {
@@ -311,7 +312,7 @@ pub fn present(
     let Some(model) = carpet
         .models
         .entry(object)
-        .or_insert_with(|| carpet_model(&gallery.source, object).map(Arc::new))
+        .or_insert_with(|| object_model(&gallery.source, object).map(Arc::new))
         .clone()
     else {
         return;

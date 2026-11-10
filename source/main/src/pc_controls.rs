@@ -60,6 +60,29 @@ fn read(path: &Path) -> Option<Bindings> {
     Bindings::from_config(&std::fs::read(path).ok()?)
 }
 
+/// The movie volume slider (`SettingMenu::CSoundMenu` slider 0): the u16
+/// at file offset 0x28 (DAT_140715364 + 0x14), 1..=10, default 10.
+const MOVIE_VOLUME: usize = 0x28;
+
+/// The movie player's gain, the slider over 10 (DAT_140623bb4 = 10.0);
+/// 1.0 without a config or for unattended runs (`defaults`).
+pub fn movie_gain(defaults: bool) -> f32 {
+    if defaults {
+        return 1.;
+    }
+    find(&documents())
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| volume_slider(&b))
+        .map_or(1., |v| f32::from(v) / 10.)
+}
+
+fn volume_slider(bytes: &[u8]) -> Option<u16> {
+    bytes
+        .get(MOVIE_VOLUME..MOVIE_VOLUME + 2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .filter(|v| (1..=10).contains(v))
+}
+
 /// The controls for an instance asking for `wanted`; `defaults` keeps the
 /// exe's defaults (unattended runs, so they do not depend on this PC).
 pub fn load(wanted: Assign, defaults: bool) -> Controls {
@@ -89,6 +112,15 @@ pub fn load(wanted: Assign, defaults: bool) -> Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_movie_volume_reads_its_slider() {
+        let mut bytes = vec![0u8; 0x1fc];
+        bytes[0x28] = 7;
+        assert_eq!(volume_slider(&bytes), Some(7));
+        bytes[0x28] = 0;
+        assert_eq!(volume_slider(&bytes), None);
+    }
 
     #[test]
     fn the_newest_config_is_found_and_others_are_left() {

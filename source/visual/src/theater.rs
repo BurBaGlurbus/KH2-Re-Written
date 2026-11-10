@@ -98,12 +98,25 @@ pub struct Theater {
     /// The panel's entry group (11 from the right, 12 from the left) and
     /// the frames since the list changed (then group 13, idle).
     panel: (usize, f32),
+    /// The panel sliding out (14 to the left, 15 to the right), its frames
+    /// and what follows.
+    leaving: Option<(usize, f32, Next)>,
+}
+
+/// What follows the panel's slide-out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    Scenes,
+    Chapters,
+    Leave,
 }
 
 /// Panel anchor groups (FUN_1402bbef0 / FUN_1402bc480).
 const PANEL_FROM_RIGHT: usize = 11;
 const PANEL_FROM_LEFT: usize = 12;
 const PANEL_IDLE: usize = 13;
+const PANEL_OUT_LEFT: usize = 14;
+const PANEL_OUT_RIGHT: usize = 15;
 const PANEL_FRAMES: f32 = 16.;
 /// Scroll tracks (chapters 22, scenes 24) and their lengths, the thumb
 /// parts: top cap 28, body 27 (100 px), bottom cap 29 (DAT_1405b8768).
@@ -220,6 +233,7 @@ impl Theater {
             picture: None,
             pending: None,
             panel: (PANEL_FROM_RIGHT, 0.),
+            leaving: None,
         };
         t.request_picture();
         t
@@ -266,6 +280,9 @@ impl Theater {
             *t += 1.;
         }
         self.panel.1 += 1.;
+        if self.leaving.is_some() {
+            return self.leave_step();
+        }
         let k = self.chapter_index();
         let (total, visible) = if self.in_scenes {
             (
@@ -302,24 +319,53 @@ impl Theater {
                     scene: self.scene.0 + self.scene.1,
                 });
             } else {
+                // Phase 2: the panel leaves to the left (14), then the
+                // scene list comes in from the right.
                 out.push(Out::Sound(SOUND_DECIDE));
-                self.in_scenes = true;
-                self.panel = (PANEL_FROM_RIGHT, 0.);
-                self.scene = (0, 0);
+                self.leaving = Some((PANEL_OUT_LEFT, 0., Next::Scenes));
             }
         } else if pressed & CANCEL != 0 {
             out.push(Out::Sound(SOUND_CANCEL));
-            if self.in_scenes {
-                self.in_scenes = false;
-                self.panel = (PANEL_FROM_LEFT, 0.);
+            let next = if self.in_scenes {
+                Next::Chapters
             } else {
-                out.push(Out::Leave);
-            }
+                Next::Leave
+            };
+            self.leaving = Some((PANEL_OUT_RIGHT, 0., next));
         } else if pressed & START != 0 {
             out.push(Out::Sound(SOUND_CANCEL));
-            out.push(Out::Leave);
+            self.leaving = Some((PANEL_OUT_RIGHT, 0., Next::Leave));
         }
         out
+    }
+
+    /// The panel's way out (FUN_1402ba0b0 phase 2): once it has slid out,
+    /// the other list comes in, or the Theater closes.
+    fn leave_step(&mut self) -> Vec<Out> {
+        let Some((group, t, next)) = self.leaving.as_mut() else {
+            return Vec::new();
+        };
+        *t += 1.;
+        if *t < PANEL_FRAMES {
+            let _ = group;
+            return Vec::new();
+        }
+        let next = *next;
+        self.leaving = None;
+        match next {
+            Next::Scenes => {
+                self.in_scenes = true;
+                self.panel = (PANEL_FROM_RIGHT, 0.);
+                self.scene = (0, 0);
+                Vec::new()
+            }
+            Next::Chapters => {
+                self.in_scenes = false;
+                self.panel = (PANEL_FROM_LEFT, 0.);
+                Vec::new()
+            }
+            Next::Leave => vec![Out::Leave],
+        }
     }
 
     /// The draws: the chapter picture (sheet of its image), the black
@@ -380,8 +426,12 @@ impl Theater {
         };
         // The panel anchor the rows hang from: its entry group slides it in
         // (pivot x +64 or -64 to 0, alpha 0 to 0x80, 16 frames), then idle.
-        let (group, t) = self.panel;
-        let mut panel = Player::new(ui, if t >= PANEL_FRAMES { PANEL_IDLE } else { group });
+        let (group, t) = match self.leaving {
+            Some((g, t, _)) => (g, t),
+            None if self.panel.1 >= PANEL_FRAMES => (PANEL_IDLE, 0.),
+            None => self.panel,
+        };
+        let mut panel = Player::new(ui, group);
         panel.update(ui, t.min(PANEL_FRAMES));
         let slide = ui.child_context(&panel, &m).unwrap_or([0.; 2]);
         let fade = ui.context_color(&panel, &m).map_or(1., |c| c[3].min(1.));
@@ -514,6 +564,10 @@ mod tests {
         assert_eq!(t.frame(DECIDE, DECIDE), vec![Out::Sound(SOUND_LOCKED)]);
         t.frame(UP, UP);
         assert_eq!(t.frame(DECIDE, DECIDE), vec![Out::Sound(SOUND_DECIDE)]);
+        // The panel slides out for 16 frames before the scene list.
+        for _ in 0..16 {
+            assert!(t.frame(0, 0).is_empty());
+        }
         t.frame(DOWN, DOWN);
         assert_eq!(
             t.frame(DECIDE, DECIDE),
@@ -526,9 +580,14 @@ mod tests {
             ]
         );
         assert_eq!(t.frame(CANCEL, CANCEL), vec![Out::Sound(SOUND_CANCEL)]);
-        assert_eq!(
-            t.frame(CANCEL, CANCEL),
-            vec![Out::Sound(SOUND_CANCEL), Out::Leave]
-        );
+        for _ in 0..16 {
+            t.frame(0, 0);
+        }
+        assert_eq!(t.frame(CANCEL, CANCEL), vec![Out::Sound(SOUND_CANCEL)]);
+        let mut left = Vec::new();
+        for _ in 0..16 {
+            left.extend(t.frame(0, 0));
+        }
+        assert_eq!(left, vec![Out::Leave]);
     }
 }

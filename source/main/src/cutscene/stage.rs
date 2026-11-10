@@ -45,6 +45,19 @@ pub struct MovieState {
     /// The title's attract demo: any button skips after frame 9
     /// (FUN_1402db0e0).
     pub demo: bool,
+    /// The movie volume (config slider / 10).
+    pub gain: f32,
+}
+
+/// The movie's sound at `gain`.
+fn gained(movie: &movie::Movie, gain: f32) -> impl FnMut(&mut [f32]) + Send + Sync + 'static {
+    let mut inner = movie.sound();
+    move |out: &mut [f32]| {
+        inner(out);
+        for v in out.iter_mut() {
+            *v *= gain;
+        }
+    }
 }
 
 impl MovieState {
@@ -56,6 +69,7 @@ impl MovieState {
             shown: false,
             drain: None,
             demo: false,
+            gain: 1.,
         }
     }
 }
@@ -74,16 +88,19 @@ fn any_button(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) -> bool {
 /// Starts the movie's sound (the mixer's stream, which also drives the
 /// clock) and its picture.
 pub fn setup_movie(
+    event: Res<Event>,
     mut state: ResMut<MovieState>,
     audio: Res<Audio>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<Ui2dFrame>,
 ) {
+    // The movie's own voice at the movie volume slider (v / 10).
+    state.gain = crate::pc_controls::movie_gain(event.autoplay.is_some());
     let Some(movie) = state.movie.as_ref() else {
         return;
     };
     let f = movie.format;
-    let sound = movie.sound();
+    let sound = gained(movie, state.gain);
     let image = Image::new(
         Extent3d {
             width: f.width,
@@ -194,7 +211,7 @@ pub fn hold_movie(state: &MovieState, audio: &Audio, held: bool) {
     mixer.set_stream(if held {
         None
     } else {
-        Some(Box::new(movie.sound()))
+        Some(Box::new(gained(movie, state.gain)))
     });
 }
 

@@ -1259,6 +1259,12 @@ impl AreaSource {
         glow_flag(&self.arif, world, area)
     }
 
+    /// FUN_1403a5ad0: arif row flag bit 1, which moves the room's player
+    /// camera to the second table row (follow_camera::area_row).
+    pub fn camera_row_flag(&self, world: u8, area: u8) -> bool {
+        arif_row(&self.arif, world, area).is_some_and(|row| row[0] >> 1 & 1 != 0)
+    }
+
     /// FUN_140153ee0's file for a room: `<world><n>command.2dd`, or the
     /// world-independent `zz0command.2dd` when the Config's command menu
     /// is the default one (FUN_1402e5380: save config bit 6).
@@ -1374,6 +1380,11 @@ impl AreaSource {
         let text = texts.into_iter().flatten().next()?;
         self.reasons.insert(word, text.clone());
         Some(text)
+    }
+
+    /// The text language directory the area's files are read from.
+    pub fn language(&self) -> &'static str {
+        self.language
     }
 
     /// The (index, ordinal, hash) of an installed file for the HUD loaders.

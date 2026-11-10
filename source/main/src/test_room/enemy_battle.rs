@@ -1512,6 +1512,10 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             .brain
             .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));
         if let Brain::Script(a) = &mut battle.brain {
+            // The crowd's lists as its effects' last draws left them.
+            if let Some(looks) = game.laser_looks.take_if(|l| l.actor == actor.id) {
+                a.apply_laser_looks(&looks);
+            }
             // Its effects on the tracked path: their state after the room's
             // last effect update, as the script's effect tests see it.
             if battle.script_fx.is_some() {
@@ -1864,6 +1868,15 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                             _ => false,
                         };
                         game.event(serde_json::json!({"event":"enemy_script_voice","tick":tick,"actor":actor.id,"id":id,"arg":arg,"bank":bank,"taken":taken}));
+                    }
+                    match reports.crowd {
+                        Some(crowd) => {
+                            game.laser_show = Some((actor.id, battle.assets.object_id, crowd))
+                        }
+                        None if game.laser_show.as_ref().is_some_and(|s| s.0 == actor.id) => {
+                            game.laser_show = None
+                        }
+                        None => {}
                     }
                     for (what, target) in reports.laser {
                         game.event(serde_json::json!({"event":"enemy_laser","tick":tick,"actor":actor.id,"contact":what,"target":target}));

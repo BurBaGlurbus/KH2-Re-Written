@@ -72,6 +72,11 @@ fn point_from_effect(p: [f32; 3]) -> [f32; 3] {
     [p[0], -p[1], -p[2]]
 }
 
+/// A matrix's translation (scene space, as `Game::sound_at` takes it).
+fn w3(m: &Mat) -> [f32; 3] {
+    [m[3][0], m[3][1], m[3][2]]
+}
+
 /// `effect_set_dir` (FUN_14041e100, FUN_1403b7710): the pair of Euler
 /// angles that turn the effect's +Z onto `dir` (effect space, y down).
 fn dir_euler(dir: [f32; 3]) -> [f32; 3] {
@@ -98,6 +103,8 @@ struct Running {
     /// The element's sound and the ticks left before it plays.
     sound: Option<u32>,
     sound_wait: f32,
+    /// The sound once it plays, following the element (FUN_1401deee0).
+    followed: Option<u32>,
 }
 
 /// Sora's frames of this tick.
@@ -462,8 +469,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         {
             r.sound_wait -= 1.;
             if r.sound_wait <= 0. {
-                sounds.push(id);
+                sounds.push((id, w3(&r.instance.world)));
                 r.sound = None;
+                r.followed = Some(id);
             }
         }
     }
@@ -513,13 +521,15 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     fixed: None,
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
+                    followed: None,
                 };
                 r.instance.world = r.world(&frames);
                 if let Some(id) = r.sound
                     && wait <= 0.
                 {
-                    sounds.push(id);
+                    sounds.push((id, w3(&r.instance.world)));
                     r.sound = None;
+                    r.followed = Some(id);
                 }
                 let w = r.instance.world;
                 let at = point_from_effect([w[3][0], w[3][1], w[3][2]]);
@@ -576,8 +586,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             "evicted":evicted}),
         );
     }
-    for s in sounds {
-        game.sound_queue.push((s, "spell_effect_se"));
+    // FUN_1402c58f0 -> FUN_1401de150: placed at the instance (FUN_1402be970).
+    for (s, at) in sounds {
+        game.sound_at.push((s, "spell_effect_se", at));
     }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
@@ -592,6 +603,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     for r in fx.running.iter_mut() {
         let world = r.world(&frames);
         r.instance.world = world;
+        if let Some(id) = r.followed {
+            game.sound_follow.push((id, w3(&world)));
+        }
         let q = r.instance.frame(&view, &mut fx.rng);
         for &k in &r.instance.unsupported {
             if !fx.reported.contains(&k) {
