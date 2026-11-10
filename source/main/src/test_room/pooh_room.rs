@@ -203,8 +203,9 @@ const RESCUE_REACH: f32 = 200.;
 const RESCUE_WISH: f32 = 8.;
 /// [I] Pooh's place beside Sora while he holds the hand.
 const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
-/// [I] Inside the view's half width at the plane (1150 away, 40 degrees).
-const RESCUE_SCREEN: f32 = 400.;
+/// [Tour setup] How near the camera's point Piglet must be before the tour
+/// goes for him.
+const RESCUE_TOUR_NEAR: f32 = 1500.;
 
 fn load_rescue(
     source: &data::probe_source::ProbeSource,
@@ -895,7 +896,15 @@ fn rescue_tick(
     }
     r.last = Some(point);
     // The stick: toward the current goal on the tour, else the pad.
-    let goal = if r.holding { r.piglet } else { Some(r.pooh) };
+    // [Tour setup] Pooh first; then the camera's point until Piglet is in
+    // view, then Piglet.
+    let goal = if !r.holding {
+        Some(r.pooh)
+    } else {
+        r.piglet
+            .filter(|p| (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR)
+            .or(Some(point))
+    };
     let wish = if tour() {
         goal.map_or([0.; 3], |g| {
             let d = [g[0] - r.sora[0], g[1] - r.sora[1], 0.];
@@ -907,15 +916,13 @@ fn rescue_tick(
         let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
         [v.x * RESCUE_WISH, -v.y * RESCUE_WISH, 0.]
     };
-    // ACTION_PO_OARASHI's walk blends the wish on the ground plane (y
-    // zeroed); [I] how Sora rises in the wind is not traced, so the
-    // stick's vertical moves him directly.
-    let (step, mode_events) = r.player.step([wish[0], 0., wish[1]], &r.tuning);
+    // MGOarashi's slot 8 (FUN_1405427e0) makes the wish (stick x, stick y,
+    // 0) in the scroll plane, and ACTION_PO_OARASHI's walk (FUN_140543480)
+    // blends all of it: Sora floats up and down on the stick. [I] The
+    // wish's scale is the engine's move speed for the body, not traced.
+    let (step, mode_events) = r.player.step(wish, &r.tuning);
     r.sora[0] += step[0];
-    r.sora[1] += wish[1];
-    // [I] Kept within the view's width around the camera point (the exe's
-    // FUN_1405435b0 only times how long an object is off screen).
-    r.sora[0] = r.sora[0].clamp(point[0] - RESCUE_SCREEN, point[0] + RESCUE_SCREEN);
+    r.sora[1] += step[1];
     for e in mode_events {
         if let ObjEvent::PhysicsMode(m) = e {
             game.event(serde_json::json!({"event":"blustery_rescue_mode","tick":tick,"mode":m}));

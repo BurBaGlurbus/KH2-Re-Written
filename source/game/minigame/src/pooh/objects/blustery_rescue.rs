@@ -74,13 +74,14 @@ pub fn pooh_grab(flag_2437: bool) -> (u16, f32) {
 
 /// FUN_140543480: the walk velocity blend. `vel` is obj +0x20, `wish` obj +0x10 times
 /// its length; speeding up blends with `accel`, slowing down with `decel`
-/// (FUN_140141ae0(a, b, t) = b (1 - t) + a t). Returns the frame's move (y zeroed).
+/// (FUN_140141ae0(a, b, t) = b (1 - t) + a t). Returns the frame's move: the whole
+/// blended vector (FUN_1401a8e60 copies all four lanes), so Sora moves up and down in
+/// the scroll plane as well. MGOarashi's slot 8 (FUN_1405427e0) makes the wish
+/// `(stick x, stick y, 0)`.
 pub fn walk(vel: &mut V3, wish: V3, accel: f32, decel: f32) -> V3 {
     let t = if len(wish) < len(*vel) { decel } else { accel };
     *vel = add(scale(wish, 1.0 - t), scale(*vel, t));
-    let mut m = scale(*vel, FRAME);
-    m[1] = 0.0;
-    m
+    scale(*vel, FRAME)
 }
 
 /// What is near Sora this frame (FUN_14054ae70).
@@ -384,7 +385,7 @@ mod tests {
         let mut v = [0.0; 3];
         let m = walk(&mut v, [10.0, 5.0, 0.0], 0.5, 0.93);
         assert_eq!(v, [5.0, 2.5, 0.0]);
-        assert_eq!(m, [5.0, 0.0, 0.0]);
+        assert_eq!(m, [5.0, 2.5, 0.0]);
         walk(&mut v, [0.0; 3], 0.5, 0.93);
         assert!((v[0] - 4.65).abs() < 1e-5);
     }
