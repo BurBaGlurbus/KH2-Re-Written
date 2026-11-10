@@ -691,6 +691,8 @@ pub struct Mission {
     pub combo_max: Option<i32>,
     /// The kind-4 record's timer: first value, maximum, warning (seconds).
     pub timer: Option<(i32, u32, i32)>,
+    /// The start overlay's banner, shown from its op 0x50 on.
+    pub banner: Option<Banner>,
     /// FUN_1403a35c0's state after the clear started: 3 the boss overlay
     /// runs, 4 the clear overlay runs, 5 done (the end's signal raised).
     pub state: u8,
@@ -726,6 +728,13 @@ pub struct GaugeWidget {
     pub sheet: Arc<visual::hud::Sheet>,
 }
 
+/// The start overlay's banner (sa::COUNTDOWN and sa::ROUND_NUMBER).
+pub struct Banner {
+    pub sheet: Arc<visual::hud::Sheet>,
+    pub mode: usize,
+    pub round: Option<u32>,
+}
+
 /// A count's or the combo counter's widget: as a gauge's, from the
 /// record's layout, side and slot.
 pub struct CountWidget {
@@ -744,6 +753,8 @@ pub struct CountWidget {
 /// base its camera is placed on.
 pub struct Overlay {
     timeline: ::event::timeline::Timeline,
+    /// Op 0x50's frame: the start banner comes up then (FUN_1402db9f0).
+    countdown: Option<f32>,
     speeds: Vec<(f32, f32)>,
     blur: Vec<(i32, u8)>,
     /// `SeqCameraCollision` (opcode 0x46, FUN_1402d34a0): the camera is
@@ -805,8 +816,13 @@ impl Overlay {
                 speeds.push((f32::from(frame), speed));
             }
         }
+        let countdown = commands.iter().find_map(|c| match *c {
+            data::event_script::Command::Countdown { frame } => Some(f32::from(frame)),
+            _ => None,
+        });
         Some(Overlay {
             timeline: ::event::timeline::Timeline::new(&commands),
+            countdown,
             speeds,
             blur: crate::cutscene::blur::Blur::switches(&commands),
             collision,
@@ -899,6 +915,7 @@ impl Mission {
         let mut boss_entry = None;
         let mut start_entry = None;
         let mut clear_entry = None;
+        let mut start_layout = None;
         let mut counts = Vec::new();
         let mut combo_max = None;
         // (record kind, number, side, slot, layout entry).
@@ -916,6 +933,9 @@ impl Mission {
             }
             if kind == 1 {
                 start_entry = rec.get(at + 4).map(|&b| b as usize);
+                // +5: the overlay's own layout (FUN_1403faf60 ->
+                // FUN_1403f9d00(.., +5 - 1)), whose groups its banner plays.
+                start_layout = rec.get(at + 5).copied().filter(|&b| b != 0);
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
@@ -1041,6 +1061,43 @@ impl Mission {
                 })
             })
             .collect();
+        // The start banner (FUN_1403a3fd0 for a mission of kind 0x1e: the
+        // last round shows banner 3, the one before it 4, any other its
+        // number on banner 2; other missions banner 1).
+        let banner = start_layout.and_then(|layout| {
+            let found = found.as_ref()?;
+            let image = table.entries.get(layout as usize - 1)?;
+            let nth = table.entries[..layout as usize - 1]
+                .iter()
+                .filter(|e| e.entry_type == image.entry_type && e.name_bytes == image.name_bytes)
+                .count();
+            let sheet = visual::hud::load_nth(
+                source,
+                found.index,
+                found.ordinal,
+                found.name_hash,
+                &image.name_bytes,
+                Some(nth),
+            )
+            .map_err(|e| eprintln!("{name} start banner: {e}"))
+            .ok()?;
+            let (mode, round) = if rec.get(8) == Some(&0x1e) {
+                let place = enemy::world::place();
+                let rounds = if place.programs[1] == 0xc4 { 50 } else { 10 };
+                match place.entrance {
+                    e if e == rounds => (3, None),
+                    e if e + 1 == rounds => (4, None),
+                    e => (2, Some(u32::from(e))),
+                }
+            } else {
+                (1, None)
+            };
+            Some(Banner {
+                sheet: Arc::new(sheet),
+                mode,
+                round,
+            })
+        });
         let boss_event = boss_entry.and_then(entry).and_then(Overlay::read);
         let start_event = start_entry
             .filter(|&e| e != 0)
@@ -1074,6 +1131,7 @@ impl Mission {
             counts,
             combo_max,
             timer,
+            banner,
             end: None,
             state: 0,
             gauges,
@@ -1081,6 +1139,22 @@ impl Mission {
             count_widgets,
             cycle_sheet: None,
         })
+    }
+
+    /// The start banner's sheet and quads while the start overlay runs past
+    /// its op 0x50 (an event frame is two display frames).
+    pub fn banner_quads(
+        &self,
+    ) -> Option<(Arc<visual::hud::Sheet>, Vec<data::sprite_sequence::Quad>)> {
+        let b = self.banner.as_ref()?;
+        let o = self.start_event.as_ref()?;
+        let (frame, at) = (o.frame?, o.countdown?);
+        if frame < at || frame >= o.end() {
+            return None;
+        }
+        let age = ((frame - at) * 2.) as u32;
+        let quads = visual::mission_banner::quads(&b.sheet.sequence, b.mode, b.round, age);
+        Some((b.sheet.clone(), quads))
     }
 
     /// The fade the running overlays draw (at their own event frames).

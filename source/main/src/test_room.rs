@@ -1928,6 +1928,8 @@ pub struct Hud {
     /// And its timer's readout (dk::TIMER): the sheet, the side and the
     /// frames since it was shown.
     pub mission_timer: Option<(Arc<visual::hud::Sheet>, visual::mission_timer::Side, u32)>,
+    /// And its start banner this frame.
+    pub mission_banner: Option<(Arc<visual::hud::Sheet>, Vec<data::sprite_sequence::Quad>)>,
     /// The Light Cycle's `tr_cy.2ld` turn arrows (light_cycle_race.rs).
     pub cycle_prompt: Option<(Arc<Sheet>, visual::cycle_prompt::CyclePrompt)>,
     /// The limit whose `comd` sheet the command menu wears while its
@@ -7381,6 +7383,7 @@ pub fn setup(
             mission_gauges: None,
             mission_counts: None,
             mission_timer: None,
+            mission_banner: None,
             cycle_prompt: None,
             menu_skin: None,
             object_skin: None,
@@ -12062,9 +12065,11 @@ fn mission_counts(game: &Game, hud: &mut Hud) {
     let Hud {
         mission_counts,
         mission_timer,
+        mission_banner,
         slots,
         ..
     } = hud;
+    *mission_banner = game.mission.as_ref().and_then(|m| m.banner_quads());
     // The timer's readout (FUN_1403f9ec0 -> FUN_14017b8a0), aged a frame a
     // step.
     match game.mission.as_ref() {
@@ -12263,6 +12268,7 @@ pub fn hud_present(
         mission_gauges,
         mission_counts,
         mission_timer,
+        mission_banner,
         cycle_prompt,
         exp_popups,
         next_exp,
@@ -12397,6 +12403,20 @@ pub fn hud_present(
                 texel_scale: c.sheet.texel_scale as f32,
             });
             draws.extend(c.counter.draw(&c.sheet.sequence, at));
+        }
+        // The mission's start banner (sa::COUNTDOWN, sa::ROUND_NUMBER).
+        if let Some((sheet, quads)) = mission_banner.as_ref() {
+            let at = textures.len();
+            textures.push(Texture {
+                rgba: &sheet.texture_rgba,
+                size: sheet.texture_size.map(|v| v as usize),
+                texel_scale: sheet.texel_scale as f32,
+            });
+            draws.push(visual::gauge::Draw::Quads {
+                quads: quads.clone(),
+                z: 0,
+                sheet: at,
+            });
         }
         // The mission's timer (dk::TIMER, FUN_14018d830).
         if let Some((sheet, side, age)) = mission_timer.as_ref() {
