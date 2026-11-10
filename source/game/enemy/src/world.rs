@@ -434,8 +434,9 @@ impl Teamwork {
 
     /// FUN_1403fa230: count `index` takes `value`, held within 0 and its
     /// maximum. Falling to 0 from above raises 0xe and reaching the maximum
-    /// from below 0x7b, for a shown count. [I] The signal's argument is the
-    /// value asked for, the register the executable leaves it in.
+    /// from below 0x7b, for a shown count, with the count's number (+0x1c)
+    /// [I: the decompiler shows one argument; the Struggle scripts tell the
+    /// player's full count (0) from the opponent's (1) by it].
     pub fn set_count(&mut self, index: i32, value: i32) {
         let Some(c) = usize::try_from(index)
             .ok()
@@ -446,7 +447,7 @@ impl Teamwork {
         let v = if value < c.max {
             if value < 1 {
                 if c.value > 0 && c.shown {
-                    self.gauge_signals.push((COUNT_EMPTY, value));
+                    self.gauge_signals.push((COUNT_EMPTY, index));
                 }
                 0
             } else {
@@ -454,7 +455,7 @@ impl Teamwork {
             }
         } else {
             if c.value < c.max && c.shown {
-                self.gauge_signals.push((COUNT_FULL, value));
+                self.gauge_signals.push((COUNT_FULL, index));
             }
             c.max
         };

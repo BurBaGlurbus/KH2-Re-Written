@@ -16,6 +16,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 69) => menuflag_set,
         (0, 70) => progress_is_second,
         (0, 73) => menuflag_reset,
+        (0, 89) => menuflag_check,
         (0, 84) => vector_angle,
         (1, 144) => obj_serial,
         (1, 154) => secure_mode_start,
@@ -94,6 +95,14 @@ fn saveflag_check(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
 /// refresh, has nothing to do here.
 fn menuflag_set(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     set_bit(&mut ctx.world.menu_flags, args[0].value, true);
+    Ok(())
+}
+
+/// 0:89 FUN_14041e870 -> FUN_1403e38f0: a bit of DAT_1409abc40.
+fn menuflag_check(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let bit = args[0].value;
+    let word = ctx.world.menu_flags.get((bit >> 5) as usize).copied();
+    int(args, (word.unwrap_or(0) >> (bit & 31) & 1) as i32);
     Ok(())
 }
 

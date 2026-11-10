@@ -1056,6 +1056,11 @@ impl ScriptBrain {
         self.record_faults();
     }
 
+    /// The menu flag words its script reads and writes (DAT_1409abc40).
+    pub fn menu_flags_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.world.menu_flags
+    }
+
     /// The global status bits its script set (DAT_142a11400).
     pub fn status(&self) -> u32 {
         self.world.status

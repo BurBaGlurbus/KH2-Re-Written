@@ -1238,7 +1238,29 @@ pub fn mission_tick(
                 .collect();
             m.struggle = std::array::from_fn(|k| base.u8_at(STRUGGLE + k));
         }
+        // The menu flags are the save's (DAT_1409abc40): the script sees the
+        // area's and its writes go back through FUN_1403e3930 / FUN_1403e3910
+        // (0:69 runs the link table, FUN_1403f0ea0).
+        let menu_before = area
+            .as_deref()
+            .map(|a| a.source.progress().world.menu_flags.to_vec());
+        if let Some(words) = &menu_before {
+            script.menu_flags_mut().clone_from(words);
+        }
         let calls = script.mission_tick(&game.world, player, &mut rng);
+        if let (Some(before), Some(a)) = (menu_before, area.as_deref_mut()) {
+            let after = script.menu_flags_mut().clone();
+            for bit in 0..(before.len() * 32) as u32 {
+                let w = (bit >> 5) as usize;
+                let was = before[w] >> (bit & 31) & 1 != 0;
+                let now = after.get(w).is_some_and(|v| v >> (bit & 31) & 1 != 0);
+                if now && !was {
+                    a.source.progress_mut().set_menu_flag(bit);
+                } else if was && !now {
+                    a.source.progress_mut().clear_menu_flag(bit);
+                }
+            }
+        }
         // `trap_worldflag_set`: the save's world events.
         let marks = std::mem::take(&mut script.mission_state().world_events);
         if let Some(a) = area.as_deref_mut() {

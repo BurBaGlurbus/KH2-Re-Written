@@ -622,10 +622,7 @@ mod count_tests {
         call(&mut world, 4, 5, &[int(200_000), int(0)]);
         assert_eq!(call(&mut world, 4, 29, &[int(0)]).as_int(), 99_999);
         let t = world.teamwork.lock().unwrap();
-        assert_eq!(
-            t.gauge_signals,
-            vec![(COUNT_EMPTY, -4), (COUNT_FULL, 200_000)]
-        );
+        assert_eq!(t.gauge_signals, vec![(COUNT_EMPTY, 0), (COUNT_FULL, 0)]);
     }
 
     #[test]

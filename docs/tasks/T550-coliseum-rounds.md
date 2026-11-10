@@ -43,7 +43,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 ## Uncertainty
 
 - [I] The unit count's writer (FUN_1403fe590) is not traced: a placed enemy of objentry type 4 or 0x15 joins its point's count. The death test's second condition (+0x9f0 record +0x30 below 100) is not modelled.
-- [I] FUN_1403f4b10(1) is taken as 00battle.bin's second type-22 entry. The signal argument of 0xe / 0x7b is the value asked for.
+- [I] FUN_1403f4b10(1) is taken as 00battle.bin's second type-22 entry. The signal argument of 0xe / 0x7b is the count's number (the Struggle scripts tell the two sides apart by it).
 - [I] FUN_1403fb330's count is taken as count 0. The Coliseum's prizes are not drawn and do not fly to Sora; only their points are kept.
 - [Not built] choice menu 0x1a (a repeat clear and missions of kinds 2, 25, 32), the round banner (event op 0x50), the HUD for counts and combo, the he13 gift list, Retry/Give up (0x8b / 0x8d).
 
