@@ -70,6 +70,10 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - **Bodies (`6114a307`):** each game dresses Sora in its b_40 player object (PO06/07/08_PLAYER, 0x35b..0x35d, through `drive_room::set_outfit`). The kit takes every motion those sets hold (`drive_room`), so Balloon Bounce's bounce motions (3/4/5, 154..156) and the slide's hit and leans (0x0e, 0x98/0x99) play.
     - The slide plays the lean for Sora's sideways speed (FUN_14054bf10, blend 8).
     - Tigger (0x6a2) and Roo (0x6a3) hop beside Sora from po08's `m_00` set (`HopperState`) and are drawn. `carpet_room::object_model` now poses a model in its first motion slot that holds one (their sets have only slots 3..5).
+  - **Later passes (`7dfbdca5`, `4bad4f45`, `01546675`, `07cd001a`):**
+    - **A Blustery Rescue, the walk:** FUN_140543480 keeps the vertical (FUN_1401a8e60 copies all four lanes; the translation had zeroed it). MGOarashi's slot 8 (FUN_1405427e0) makes the wish (stick x, stick y, 0), so Sora floats on the stick in the scroll plane. The invented view clamp is gone.
+    - **A Blustery Rescue, the drifters:** Piglet drifts on his MGIF row (FUN_14055aa30 / FUN_14055a050). The spots and the blown props drift and bob (`blustery_rescue::BlownProp`, FUN_140559b60).
+    - **Hunny Slider:** honey drops, hazards (hit, stun, Pooh knocked off), the gopher with Grab (498), and Save (461), all from the area's sets.
   - **A Blustery Rescue (po06):** the camera scrolls along po_06's path (FUN_1405422b0: the path-direction speed rule, eye +150, 40 degrees). Pooh (0x61d), Piglet (0x61e), the Wee/Giant spots (0x7ef/0x7f0) and the blown props come from the area's spawn sets and are drawn.
     - Sora's offers follow FUN_14054ae70. Grab (496) takes Pooh's hand and lets the scroll run; Rescue (497) on Piglet sends 0x1f1, and the mission clears. The tornado spots offer Wee/Giant Tornado (578/579) and run the player's tornado modes.
 - **Examples in `data`:** `ard_missions` (every area's missions) and `file_dump` (installed files to a private folder outside the checkout).
@@ -98,6 +102,8 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 | po08 Balloon Bounce (`r1`..`r3-po08`, `KH2RW_POOH_TOUR=1`) | PASS. The waves spawn and Bounce is offered and taken; the story mission completes at the 10th bounce. |
 | po07 Hunny Slider (`r1`..`r8-po07`) | PASS to the clear. `r1`..`r3` showed only sky, because the record's background group was hidden; `r4` drew the slope; in `r5` Sora was off screen past the stand-in walls.<br>`r6`: walls found at about ±150..±300 and Pooh drawn on the trail.<br>`r8`: records 1-8 in order (ticks 1999, 2210, 3921, 5662, 5843, 6024, 7015), then MissionComplete at 7136 from the last record's clear segment. Sora is not checked by eye on screen (he sits at the wall, just off the frame edge, in `r6`). |
 | po06 A Blustery Rescue (`r1`, `r2-po06`) | PASS to the clear. Pooh, Piglet, 11 spots and 113 props were loaded. Grab was taken at 155 and Rescue at 4716, giving MissionComplete; the scroll speeds up on the path's vertical stretches. Sora's vertical move is the stand-in. |
+| po06 lift, Piglet, props (`r5`..`r12-po06`) | PASS to the clear: Grab at 154, Rescue at 4601 (`r7`, `r8`, `r12`). Sora and Pooh are seen flying among the props. |
+| po07 drops, hazards, gopher, Save (`r12`, `r13-po07`) | `r12`: 10 hits, then MissionFailed at 4868, as MS201's counter runs out. `r13` (the tour dodges): 9 hits, Saves after each, Grab once (it took the next hit), then MissionComplete at 7136. |
 | eh22 ride, dragon placement (`r13`..`r20-eh22`) | FAIL. The shots fly toward target shapes 30,000–60,000 units from Sora and end after 90 frames without a hit. The rail stays on its first section.<br>`r18`..`r20` (`KH2RW_RIDE_DEBUG`): the dragon (actor 1) stays at its ARD spawn, the origin, with root translation 0. Its five target shapes (groups 2..6, radius 5000: tail, cannons, wings) are posed by the motion 9,000–76,000 units out. The homing bombs it makes (entry 180) now appear around the camera. |
 | po08 bodies, Tigger, Roo (`r4`..`r6-po08`) | PASS for the motions: after the body loads (tick 67), every bounce motion plays (only the 3 asked before it missed). Tigger is seen at the view's edge; Roo is not seen in the two captures. |
 | po07 leans (`r9`..`r11-po07`) | PASS: PO07_PLAYER worn at tick 60; Sora is drawn leaning on the sled beside Pooh on the trail (`r11` capture 1). |
@@ -120,6 +126,8 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
     - B_EX350 (no script) and the vehicle's script (no path traps).
   - The dragon's init sets `status_set_lockon_ratio(1e8)` and `obj_pattern_reset(obj, 15)`. If the exe picks acts from an object's table itself (the 100-weight `next_path` entry), our enemy crate has no such picker. That exe routine is not traced.
   - The vehicle's Laser shot (B_EX270_SIDECAR words 609..1233) aims at its position + direction × 100000, starts at speed 25, gains 3 per frame after 10 frames, and ends after 90 frames or a hit: about 12,000 of travel.
+  - No act picker exists: act table rows hold priorities and handler words, no event opcode starts an act, and only "appear" exists as a name in the exe. No script in the install names `next_path`: not the vehicle, Sora's or Riku's ride bodies, B_EX350, the mission script or the area programs.
+  - The only `+0x6c8 |= 0x80` writer (the ride's screen-clamp gate) is the player's constructor FUN_1403a7a40, and no code names objentry 0x88d.
   - The dragon's world placement relative to the rail frame, and what starts the first section, are not traced, so the parts cannot be made hittable yet.
 - **The escape's clear:** what the mission script does with 0x15, and the obstacles, are not traced.
 - **Unrecovered:** the escape's hits, the carpet object beside the riding body, CARPETBLOW, getting off the carpet, and `al_ca.2ld`.
@@ -135,12 +143,14 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - **Hunny Slider:**
     - Sora's sideways speed is a stand-in (8 per frame) for the engine's mode-3 movement [I].
     - The walls are cast in the course frame, not in the frame turned to the floor's normal [I].
-    - Not in: the hazards and hits, the honey pots, the gopher, Save (461), Grab (498), the sled's and Pooh's leans, the course-4 drop and the light sets.
+    - The reach radii (drops 120, hazards 150, Grab and Save 200), the drops' kinds by size, and Pooh's place while off the sled are stand-ins [I]. Pooh's knock body (FUN_14055d090) and the gopher's reaction (FUN_140561600) are not traced.
+    - Not in: Pooh's hits, the pods' motions, the sled's and Pooh's leans, the course-4 drop, and the light sets.
   - **A Blustery Rescue:**
-    - How Sora rises in the wind is not traced. The stick moves him vertically, and he is kept within an estimated view width [I].
+    - Sora's wish scale (8 per frame) is a stand-in for the body's move speed [I].
     - The camera is not too high. Its path (y/z flipped as the evaluator does, confirmed by `m_11`'s props at y -10,700 meeting it later) frames the floating props 9..17 m above the ground where Sora and Pooh spawn, so Sora must rise into view. ACTION_PO_OARASHI's walk zeroes the vertical, and the blown speed (MCF2 +0x10/+0x14/+0x18) is 0 in the install, so the lift is elsewhere and not traced.
     - The shape-5 reach radii are a stand-in (200) [I], and Pooh's place at Sora's hand is [I].
-    - Piglet's drift (FUN_14055a050) is translated but not run, so Piglet stays at his spawn. The blown props do not move, and the balloon is not carried.
+    - Piglet's and the props' screen test uses a 4:3 aspect [I]. Each prop starts drifting once it first comes on screen [I]: what holds them until then is not traced.
+    - The pull toward the Wee spot (FUN_14055bdb0) is not translated, and the balloon is not carried.
 - **Coverage ledger:** `docs/progress/coverage.json` is unchanged. No function here has a qualified acceptance record or a controlled comparison yet.
 
 ## Verdict
