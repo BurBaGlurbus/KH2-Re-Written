@@ -1169,7 +1169,7 @@ pub fn tick(
                 if m.alpha == 0 {
                     continue;
                 }
-                let Some((frame, next)) = sprites.point_frame(m.kind.group, m.frame, fx.rng.unit())
+                let Some((frame, next)) = sprites.point_frame(m.sprite, m.frame, fx.rng.unit())
                 else {
                     continue;
                 };
@@ -1177,7 +1177,7 @@ pub fn tick(
                 // Members are in the game's own frame, as the view is.
                 let centre = m.position;
                 let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-                list.extend(sprites.quads(&dpd, m.kind.group, frame, [v[0], v[1], v[2]], m.alpha));
+                list.extend(sprites.quads(&dpd, m.sprite, frame, [v[0], v[1], v[2]], m.alpha));
             }
             drawn += list.len();
             if !list.is_empty() {

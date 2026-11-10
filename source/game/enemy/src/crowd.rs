@@ -68,6 +68,8 @@ pub struct Member {
     pub base: [f32; 3],
     pub position: [f32; 3],
     pub kind: Kind,
+    /// +0x14: the sprite group it is drawn with (its kind's at first).
+    pub sprite: u8,
     /// +0x15: the alpha byte (0 hides it, 0x80 full).
     pub alpha: u8,
     /// +0x16: the flip-book frame byte (0xff starts a loop at random).
@@ -94,6 +96,7 @@ impl Member {
             base: at,
             position: at,
             kind,
+            sprite: kind.group,
             alpha: 0x80,
             frame: 0xff,
             phase: 0,
@@ -320,6 +323,34 @@ pub fn place_event(
         out.push(m);
     });
     out
+}
+
+/// The townspeople crowd's objentry (FUN_1403dfeb0(0x848)).
+pub const N_MU060_OBJECT: u32 = 0x848;
+/// Event tag 200 (FUN_1402dbd40 → task FUN_1402dbc80): a band 375 deep
+/// across x -18000..18000 (DAT_1405b9188, DAT_1405b6488) starts at z -6850
+/// and moves 375 (DAT_1405b9184) a frame for 64 frames (2 · 32,
+/// DAT_1405b18ec · DAT_1405b1a00).
+pub const WAVE_START_Z: f32 = -6850.;
+pub const WAVE_STEP: f32 = 375.;
+pub const WAVE_HALF: f32 = 187.5;
+pub const WAVE_HALF_WIDTH: f32 = 18000.;
+pub const WAVE_FRAMES: f32 = 64.;
+
+/// FUN_1403e5c80: each townsperson inside the band (x, z) whose sprite group
+/// is still its kind's takes the next group (+0x14 + 1; +0x17 is cleared
+/// [U: unread here]). Engine frame.
+pub fn wave(members: &mut [Member], z: f32) {
+    let (z0, z1) = (z - WAVE_HALF, z + WAVE_HALF);
+    for m in members {
+        let p = m.position;
+        if m.sprite == m.kind.group
+            && (-WAVE_HALF_WIDTH..=WAVE_HALF_WIDTH).contains(&p[0])
+            && (z0..=z1).contains(&p[2])
+        {
+            m.sprite = m.sprite.wrapping_add(1);
+        }
+    }
 }
 
 fn sub_v(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -1114,6 +1145,27 @@ mod tests {
         let o = m.velocity;
         assert!((m.position[0] - (at[0] - o[0])).abs() < 0.01);
         assert!((m.position[2] - (at[2] - o[2])).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_wave_turns_each_townsperson_once() {
+        let mut rng = Lcg(5);
+        let mut ms = place_event(
+            &mut rng,
+            SUB_N_MU060,
+            [0., 0., -7000.],
+            [1000., 0., 1000.],
+            40,
+            &Flat(0.),
+        );
+        let mut z = WAVE_START_Z;
+        let mut t = WAVE_FRAMES;
+        while t > 0. {
+            wave(&mut ms, z);
+            z -= WAVE_STEP;
+            t -= 1.;
+        }
+        assert!(ms.iter().all(|m| m.sprite == m.kind.group + 1));
     }
 
     #[test]

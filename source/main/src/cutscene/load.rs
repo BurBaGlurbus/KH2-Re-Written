@@ -62,6 +62,8 @@ pub struct EffectFiles {
 /// placed while the event loads, so the frame they appear costs nothing.
 pub struct EventCrowd {
     pub actor: i16,
+    /// The crowd's objentry.
+    pub object: u32,
     pub frame: i16,
     /// The object's place (the script's y-down space) and its yaw
     /// (radians, the record's degrees through DAT_1405b15b4).
@@ -203,6 +205,7 @@ fn event_crowds(
         *pool += members.len();
         out.push(EventCrowd {
             actor: *actor,
+            object: entry.object_id,
             frame: *frame,
             at: *position,
             yaw: yaw.to_radians(),

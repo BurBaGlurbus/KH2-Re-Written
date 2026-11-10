@@ -177,6 +177,8 @@ pub struct Fx {
     /// The crowds the event's SeqMob records make (YS::CROWD_EVENT,
     /// YS::CROWD_N_MU060), each shown from its record's frame on.
     crowds: Vec<EventCrowd>,
+    /// Tag 200's band through the townspeople (z, frames left).
+    waves: Vec<(f32, f32)>,
     pub log: Vec<serde_json::Value>,
 }
 
@@ -184,6 +186,7 @@ pub struct Fx {
 fn script_frame(c: &Command) -> i16 {
     match c {
         Command::Effect { start, .. } | Command::AttachEffect { start, .. } => *start,
+        Command::Tag { frame, .. } => *frame,
         _ => 0,
     }
 }
@@ -209,7 +212,9 @@ impl Fx {
             .filter(|c| {
                 matches!(
                     c,
-                    Command::Effect { .. } | Command::AttachEffect { kind: 0, .. }
+                    Command::Effect { .. }
+                        | Command::AttachEffect { kind: 0, .. }
+                        | Command::Tag { tag: 200, .. }
                 )
             })
             .cloned()
@@ -241,6 +246,7 @@ impl Fx {
             meshes: EffectMeshes::default(),
             reported: Vec::new(),
             crowds: files.crowds,
+            waves: Vec::new(),
             log: Vec::new(),
         }
     }
@@ -295,6 +301,12 @@ impl Fx {
                 ..
             } => {
                 self.bound.insert(actor, attach);
+                return;
+            }
+            // Tag 200 (FUN_1402dbd40): the band task through the townspeople.
+            Command::Tag { tag: 200, .. } => {
+                self.waves
+                    .push((enemy::crowd::WAVE_START_Z, enemy::crowd::WAVE_FRAMES));
                 return;
             }
             Command::Effect {
@@ -512,6 +524,20 @@ impl Fx {
         // The event crowds' pools (FUN_140412b90): each record follows its
         // object (FUN_14041f100) and is a point of the object's own program
         // 203 groups (FUN_140412450 → FUN_1404d7ed0), as the field's crowds.
+        // Tag 200's task (FUN_1402dbc80), once a frame: the band, then its
+        // step and its time.
+        for (z, left) in &mut self.waves {
+            for c in self
+                .crowds
+                .iter_mut()
+                .filter(|c| c.object == enemy::crowd::N_MU060_OBJECT && (c.frame as f32) <= frame)
+            {
+                enemy::crowd::wave(&mut c.members, *z);
+            }
+            *z -= enemy::crowd::WAVE_STEP;
+            *left -= 1.;
+        }
+        self.waves.retain(|w| w.1 >= 0.);
         for c in &mut self.crowds {
             if (c.frame as f32) > frame {
                 continue;
