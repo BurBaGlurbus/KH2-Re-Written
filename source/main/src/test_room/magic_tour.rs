@@ -207,7 +207,13 @@ pub fn guard(tick: u64, shift: u64) -> (bool, bool) {
     };
     let held = (SQUARE_GROUND.0..SQUARE_GROUND.1).contains(&m)
         || (GLIDE_HOLD.0..GLIDE_HOLD.1).contains(&m);
-    (m == SQUARE_GROUND.0 || m == SQUARE_AIR_PRESS[1], held)
+    // The ground press repeats every 6 ticks over its window, so one lands
+    // in a frame that takes commands whatever the form's air string left
+    // (Antiform's landing ate the single press).
+    let ground_press = held
+        && (SQUARE_GROUND.0..SQUARE_GROUND.1).contains(&m)
+        && (m - SQUARE_GROUND.0) % 6 == 0;
+    (ground_press || m == SQUARE_AIR_PRESS[1], held)
 }
 
 /// The combo probe running at `tick`: its spell, case and base tick.

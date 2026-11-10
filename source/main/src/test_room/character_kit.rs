@@ -1058,7 +1058,12 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
             .iter()
             .map(|c| c.0.clone())
             .collect(),
-        guard: Some(clip_list[guard_at].0.clone()),
+        // Sora's guard volumes (ATKP 161/162) live in the Keyblade's
+        // motions: a kit with no weapon motion set (Antiform) has no guard
+        // model and plays PTYA 0x0b as an attack (FUN_1403a9c70).
+        guard: weapon_motion_set
+            .is_some()
+            .then(|| clip_list[guard_at].0.clone()),
         guard_recoil: Some(clip_list[guard_at + 1].0.clone()),
         wall_recoil: Some(clip_list[guard_at + 2].0.clone()),
         item: (hurt_count > HURT_COUNT).then(|| clip_list[field + 3 + HURT_COUNT].0.clone()),

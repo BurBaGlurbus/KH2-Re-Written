@@ -346,6 +346,19 @@ pub const RETALIATING_SLASH: u8 = 0x28;
 /// (0x25, motion 167), Upper Slash (0x0c, motion 161), Horizontal Slash
 /// (0x26, motion 193).
 pub const SQUARE_ABILITIES: [u8; 3] = [0x25, 0x0c, 0x26];
+/// The guard command's PTYA record id (FUN_1403a9c70 → FUN_1403d74e0(obj,
+/// 0xb)): Guard (motion 173, ability 1) for Sora, Anti Glide (Antiform's
+/// own 173, no ability) for Antiform.
+pub const GUARD_RECORD: u8 = 0x0b;
+
+/// What the guard command starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GuardCommand {
+    /// Sora's Guard action (the room's guard model).
+    Guard,
+    /// PTYA record `i` played as an attack.
+    Record(usize),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -1833,8 +1846,11 @@ impl Player {
         if self.try_square(input, clips, step) {
             return true;
         }
-        if guard && !moving && self.can_guard(clips) {
-            self.start_guard(input, step);
+        if guard
+            && !moving
+            && let Some(i) = self.guard_record(clips)
+        {
+            self.start_guard_record(i, input, clips, step);
             return true;
         }
         if !air && actionable {
@@ -1856,8 +1872,8 @@ impl Player {
                 return true;
             }
         }
-        if guard && self.can_guard(clips) {
-            self.start_guard(input, step);
+        if guard && let Some(i) = self.guard_record(clips) {
+            self.start_guard_record(i, input, clips, step);
             return true;
         }
         false
@@ -2422,9 +2438,10 @@ impl Player {
                 let recovery = self.frame >= clip.blend_to_idle.unwrap_or(clip.end);
                 let ready = self.command_window(clips);
                 // FUN_1403d6fc0 takes Square (FUN_1403a81f0) before the
-                // attack command.
+                // attack command; its guard record needs a range 0–2
+                // (FUN_1403bfb30), as in Anti Glide's own tail (92–108).
                 if (input.guard
-                    && self.square(input, clips, height, moving, direction, false, &mut step))
+                    && self.square(input, clips, height, moving, direction, ready, &mut step))
                     || (input.attack
                         && self.try_attack(input, p, clips, ready, moving, direction, &mut step))
                 {
@@ -2588,8 +2605,10 @@ impl Player {
                     && self.try_attack(input, p, clips, actionable, moving, direction, &mut step)
                 {
                 } else if actionable {
-                    if input.guard && self.can_guard(clips) {
-                        self.start_guard(input, &mut step);
+                    if input.guard
+                        && let Some(i) = self.guard_record(clips)
+                    {
+                        self.start_guard_record(i, input, clips, &mut step);
                     } else if input.jump {
                         self.jump(p, stick, &mut step);
                     } else if moving || self.frame >= end {
@@ -3117,11 +3136,59 @@ impl Player {
         self.released.take()
     }
 
-    /// PTYA 0x0b: the guard motion, turning to the target at once.
-    /// Guard (FUN_1403a9c70) needs its PTYA record's ability, Guard (bit 1),
-    /// and the motion loaded.
-    fn can_guard(&self, clips: &Clips) -> bool {
-        self.abilities.has(abilities::bit::GUARD) && clips.guard.is_some()
+    /// FUN_1403a9c70: the guard command plays PTYA record 0x0b when
+    /// FUN_140402750 allows it (the record's own ability, here Sora's Guard
+    /// bit 1 and none for Antiform; ground or air; the combo limit) and its
+    /// motion is loaded. Returns what the command starts.
+    /// [Room model] A kit with no attack table at all (a test kit) guards by
+    /// Sora's rule: the Guard bit and the guard motion.
+    fn guard_record(&self, clips: &Clips) -> Option<GuardCommand> {
+        if clips.records.is_empty() {
+            return (self.abilities.has(abilities::bit::GUARD) && clips.guard.is_some())
+                .then_some(GuardCommand::Guard);
+        }
+        let i = ptya::find(&clips.records, GUARD_RECORD)?;
+        let command = if clips.guard.is_some() {
+            GuardCommand::Guard
+        } else if clips.attacks.len() >= clips.records.len() {
+            GuardCommand::Record(i)
+        } else {
+            return None;
+        };
+        let clip = self.clip(clips);
+        let frame = self.motion_frame(clips);
+        let state = ptya::State {
+            abilities: &self.abilities,
+            airborne: self.in_air(),
+            mp_charging: self.mp_charging,
+            combo_window: Clip::within(&clip.combo_windows, frame),
+            finisher_window: Clip::within(&clip.finisher_windows, frame),
+            actionable: self.command_window(clips),
+        };
+        ptya::allowed(&clips.records[i], &state, self.combo).then_some(command)
+    }
+
+    /// FUN_1403a9c70 → FUN_1403d78d0 with the target: record 0x0b starts
+    /// like any PTYA attack and drops the stick's request (obj+0x10 / +0x18
+    /// = 0; the room's attacks ignore the stick outside range 41). [Room model] Sora's Guard keeps its own
+    /// action (the Keyblade motion's guard volumes, the recoil); a kit with
+    /// no guard model (Antiform: no weapon motion set, so no guard volumes)
+    /// plays the record as an attack, which gives Anti Glide its root
+    /// motion, its turn to the target and its hit volumes.
+    fn start_guard_record(
+        &mut self,
+        command: GuardCommand,
+        input: &Input,
+        clips: &Clips,
+        step: &mut Step,
+    ) {
+        match command {
+            GuardCommand::Guard => self.start_guard(input, step),
+            GuardCommand::Record(i) => {
+                let combo = self.combo;
+                self.execute(i, combo, input, clips, step);
+            }
+        }
     }
 
     fn start_guard(&mut self, input: &Input, step: &mut Step) {
@@ -3636,7 +3703,7 @@ mod tests {
     }
     /// A cut of Sora's set: finisher 3, the basic swing 5 (alternate 6),
     /// the target dash 6, the air swings 9 (alternate 10) and 10,
-    /// Retaliating Slash and Upper Slash.
+    /// Retaliating Slash, Upper Slash and Guard.
     fn records() -> Vec<ptya::Record> {
         use ptya::{flag, kind};
         let r = |id, kind, alternate, flags, motion, jump| ptya::Record {
@@ -3663,6 +3730,10 @@ mod tests {
             ptya::Record {
                 ability: 18,
                 ..r(0x0c, kind::MANUAL, -1, 0, 161, 0.)
+            },
+            ptya::Record {
+                ability: abilities::bit::GUARD,
+                ..r(GUARD_RECORD, kind::MANUAL, -1, 0, 173, 0.)
             },
         ]
     }
@@ -3741,6 +3812,7 @@ mod tests {
                 attack(30, (8, 20), 20.),
                 attack(30, (8, 20), 0.),
                 attack(40, (10, 25), 0.),
+                attack(60, (60, 60), 0.),
             ],
             hurt: {
                 let flat = |end| Clip {
@@ -5702,6 +5774,87 @@ mod tests {
         player.connected = true;
         player.tick(&square, &p, &c, &w);
         assert_eq!(player.action, Action::Attack(6));
+    }
+
+    /// Antiform's kit: record 0x0b with no ability and no guard model.
+    fn anti_glide_clips() -> Clips {
+        let mut c = clips();
+        c.guard = None;
+        let i = ptya::find(&c.records, GUARD_RECORD).unwrap();
+        c.records[i].ability = 0;
+        c.attacks[i].clip.face_target = vec![(0, 360.)];
+        c
+    }
+
+    #[test]
+    fn anti_glide_plays_the_guard_record_as_an_attack() {
+        let (p, c, w) = (params(), anti_glide_clips(), room());
+        let i = ptya::find(&c.records, GUARD_RECORD).unwrap();
+        // Standing: no Guard bit needed, the record plays as an attack and
+        // turns to the target at once.
+        let mut player = Player::new([0.; 3], 0.);
+        let square = Input {
+            guard: true,
+            target: Some([100., 0.]),
+            ..Input::default()
+        };
+        assert_eq!(
+            player.tick(&square, &p, &c, &w).started,
+            Some(Action::Attack(i))
+        );
+        assert_eq!(player.motion_id(&c), 173);
+        assert!((player.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
+        // Running with no growth ability: FUN_1403a81f0's last try is the
+        // same record.
+        let mut player = Player::new([0.; 3], 0.);
+        let run = Input {
+            direction: [0., 1.],
+            ..Input::default()
+        };
+        for _ in 0..5 {
+            player.tick(&run, &p, &c, &w);
+        }
+        assert_eq!(player.action, Action::Run);
+        let square = Input { guard: true, ..run };
+        assert_eq!(
+            player.tick(&square, &p, &c, &w).started,
+            Some(Action::Attack(i))
+        );
+    }
+
+    #[test]
+    fn the_guard_record_needs_its_own_ability_and_the_ground() {
+        let (p, mut c, w) = (params(), anti_glide_clips(), room());
+        let i = ptya::find(&c.records, GUARD_RECORD).unwrap();
+        c.records[i].ability = abilities::bit::GUARD;
+        let square = Input {
+            guard: true,
+            ..Input::default()
+        };
+        let mut player = Player::new([0.; 3], 0.);
+        assert_eq!(player.tick(&square, &p, &c, &w).started, None);
+        player.abilities.set(abilities::bit::GUARD);
+        assert_eq!(
+            player.tick(&square, &p, &c, &w).started,
+            Some(Action::Attack(i))
+        );
+        // A ground record (flag 1 clear) is refused in the air.
+        let c = anti_glide_clips();
+        let mut player = Player::new([0.; 3], 0.);
+        player.tick(
+            &Input {
+                jump: true,
+                ..Input::default()
+            },
+            &p,
+            &c,
+            &w,
+        );
+        for _ in 0..12 {
+            player.tick(&Input::default(), &p, &c, &w);
+        }
+        assert!(player.in_air());
+        assert_eq!(player.tick(&square, &p, &c, &w).started, None);
     }
 
     #[test]
