@@ -74,6 +74,7 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
     - **A Blustery Rescue, the walk:** FUN_140543480 keeps the vertical (FUN_1401a8e60 copies all four lanes; the translation had zeroed it). MGOarashi's slot 8 (FUN_1405427e0) makes the wish (stick x, stick y, 0), so Sora floats on the stick in the scroll plane. The invented view clamp is gone.
     - **A Blustery Rescue, the drifters:** Piglet drifts on his MGIF row (FUN_14055aa30 / FUN_14055a050). The spots and the blown props drift and bob (`blustery_rescue::BlownProp`, FUN_140559b60).
     - **Hunny Slider:** honey drops, hazards (hit, stun, Pooh knocked off), the gopher with Grab (498), and Save (461), all from the area's sets.
+    - **Animated objects (`5586fae5`):** Tigger, Roo, the slide's Pooh and sled play their motions (each part's mesh rebuilt from `npcs::Anim` frames every tick). These objects keep their motions at their own ids. Balloon Bounce's Pooh stands at his spawn in motion 0.
   - **A Blustery Rescue (po06):** the camera scrolls along po_06's path (FUN_1405422b0: the path-direction speed rule, eye +150, 40 degrees). Pooh (0x61d), Piglet (0x61e), the Wee/Giant spots (0x7ef/0x7f0) and the blown props come from the area's spawn sets and are drawn.
     - Sora's offers follow FUN_14054ae70. Grab (496) takes Pooh's hand and lets the scroll run; Rescue (497) on Piglet sends 0x1f1, and the mission clears. The tornado spots offer Wee/Giant Tornado (578/579) and run the player's tornado modes.
 - **Examples in `data`:** `ard_missions` (every area's missions) and `file_dump` (installed files to a private folder outside the checkout).
@@ -104,6 +105,7 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
 | po06 A Blustery Rescue (`r1`, `r2-po06`) | PASS to the clear. Pooh, Piglet, 11 spots and 113 props were loaded. Grab was taken at 155 and Rescue at 4716, giving MissionComplete; the scroll speeds up on the path's vertical stretches. Sora's vertical move is the stand-in. |
 | po06 lift, Piglet, props (`r5`..`r12-po06`) | PASS to the clear: Grab at 154, Rescue at 4601 (`r7`, `r8`, `r12`). Sora and Pooh are seen flying among the props. |
 | po07 drops, hazards, gopher, Save (`r12`, `r13-po07`) | `r12`: 10 hits, then MissionFailed at 4868, as MS201's counter runs out. `r13` (the tour dodges): 9 hits, Saves after each, Grab once (it took the next hit), then MissionComplete at 7136. |
+| animated objects (`r7`, `r8-po08`, `r14-po07`) | Tigger is seen animated beside Sora and the slide's Pooh in his lean. In po08 the party's Donald stands on the map's trampoline; the room does not hide the party in the minigame [not traced]. |
 | eh22 ride, dragon placement (`r13`..`r20-eh22`) | FAIL. The shots fly toward target shapes 30,000–60,000 units from Sora and end after 90 frames without a hit. The rail stays on its first section.<br>`r18`..`r20` (`KH2RW_RIDE_DEBUG`): the dragon (actor 1) stays at its ARD spawn, the origin, with root translation 0. Its five target shapes (groups 2..6, radius 5000: tail, cannons, wings) are posed by the motion 9,000–76,000 units out. The homing bombs it makes (entry 180) now appear around the camera. |
 | po08 bodies, Tigger, Roo (`r4`..`r6-po08`) | PASS for the motions: after the body loads (tick 67), every bounce motion plays (only the 3 asked before it missed). Tigger is seen at the view's edge; Roo is not seen in the two captures. |
 | po07 leans (`r9`..`r11-po07`) | PASS: PO07_PLAYER worn at tick 60; Sora is drawn leaning on the sled beside Pooh on the trail (`r11` capture 1). |
@@ -137,9 +139,8 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
   - Trick holds (Method Grab +20 every 12 frames, Handstand +5 every 6) and Spin's jump are not run.
 - **The 100 Acre Wood games** play in the room, with these gaps:
   - **Balloon Bounce:**
-    - Tigger and Roo's own motions are not played.
-    - The trampoline's sheet (FUN_140546ab0, the `tram` texture) is not drawn by the room; the blue sheet seen is the map's.
-    - Pooh (0x663) and the prizes' flight are not in.
+    - The trampoline sheet is not drawn. FUN_140546ab0 draws MGJump +0x114, a grid mesh, through FUN_1402e1110 with the `tram` texture (TIM2, po_08 type 10), placed by DAT_140601900..950: origin (0, -300, 0), box ±1000 × ±20 × ±1000, turned π about y. Sora bounces at that height, above the map's blue sheet, so he looks to stand behind it.
+    - Pooh's own bounces (FUN_140555920's launch), the prizes' flight and Roo's sighting in captures are open.
   - **Hunny Slider:**
     - Sora's sideways speed is a stand-in (8 per frame) for the engine's mode-3 movement [I].
     - The walls are cast in the course frame, not in the frame turned to the floor's normal [I].
