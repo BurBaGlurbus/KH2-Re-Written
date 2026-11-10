@@ -1153,7 +1153,7 @@ mod tests {
         let mut ms = place_event(
             &mut rng,
             SUB_N_MU060,
-            [0., 0., -7000.],
+            [0., 0., -9000.],
             [1000., 0., 1000.],
             40,
             &Flat(0.),
