@@ -80,6 +80,7 @@ pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
 pub mod spot_sounds;
+pub mod struggle_orbs;
 pub mod tutorial_pause;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
@@ -1812,6 +1813,9 @@ pub struct Game {
     /// rounds' set `b_z0`): its singleton (DAT_142aea420) scores each kill
     /// (FUN_140414b50).
     pub colosseum_prize: bool,
+    /// The place has a `PRIZE_TT` (a Struggle match) and its orbs out.
+    pub struggle_prize: bool,
+    pub struggle_orbs: Vec<struggle_orbs::StruggleOrb>,
     /// DAT_142a11400 bit 17 (`trap_status_no_gameover`, a Coliseum round's
     /// mission sets it): Sora's fall raises 0x5a instead of the game over
     /// (FUN_140403300); and whether it was raised for this fall.
@@ -6227,6 +6231,8 @@ pub fn area_transition(
         programs: next.programs,
     });
     game.colosseum_prize = boss::has_colosseum_prize(&next.state);
+    game.struggle_prize = struggle_orbs::has_prize(&next.state);
+    game.struggle_orbs.clear();
     game.no_gameover_raised = false;
     area.current = next;
     area.loads += 1;
@@ -17848,6 +17854,8 @@ fn prepare_with(
         story_signals: Vec::new(),
         mission_cleared: false,
         colosseum_prize: false,
+        struggle_prize: false,
+        struggle_orbs: Vec::new(),
         no_gameover: false,
         no_gameover_raised: false,
         game_speed: 1.,
@@ -18188,6 +18196,9 @@ fn prepare_with(
     game.colosseum_prize = area_res
         .as_ref()
         .is_some_and(|a| boss::has_colosseum_prize(&a.current.state));
+    game.struggle_prize = area_res
+        .as_ref()
+        .is_some_and(|a| struggle_orbs::has_prize(&a.current.state));
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }

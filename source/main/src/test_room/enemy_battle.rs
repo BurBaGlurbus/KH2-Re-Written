@@ -1931,6 +1931,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
     game.enemy.as_mut().expect("combat session retained").rng = rng;
     pass_shouts(&mut game, &mut gallery.actors, tick);
     super::enemy_battle_hits::tick(&mut game, &mut gallery.actors, tick);
+    super::struggle_orbs::step(&mut game, &gallery.actors, tick);
     super::enemy_battle_hits::retire(&mut game, &mut gallery.actors, tick);
     super::boss::requests(&mut game, &mut gallery.actors);
 }

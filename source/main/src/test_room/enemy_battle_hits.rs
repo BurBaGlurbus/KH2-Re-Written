@@ -137,6 +137,8 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         enemy_battle_tour,
         battle_won,
         colosseum_prize,
+        struggle_prize,
+        struggle_orbs,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -585,6 +587,21 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     effect_queue,
                     fx_calls,
                 );
+            }
+            // FUN_1403d2fe0 -> FUN_140410100: a Struggle opponent's orbs.
+            if damage.is_some() && *struggle_prize {
+                let at = battle.brain.position();
+                let n =
+                    super::struggle_orbs::hit(struggle_orbs, 1, attack.reaction, at, &mut || {
+                        rt.rng.range(0., 1.)
+                    });
+                if n > 0 {
+                    event(
+                        log,
+                        serde_json::json!({"event":"struggle_orbs_out","tick":tick,"side":1,
+                            "actor":actor.id,"orbs":n}),
+                    );
+                }
             }
             if let Some(damage) = damage {
                 // The struck shape's pool and its HP after the hit.
@@ -1125,6 +1142,23 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             }
             if counted && sora_damages.len() < 32 {
                 sora_damages.push((damage, attack.attack_type));
+            }
+            // FUN_140410100: Sora's orbs, when the hit counted.
+            if counted && *struggle_prize {
+                let n = super::struggle_orbs::hit(
+                    struggle_orbs,
+                    0,
+                    attack.reaction,
+                    player.position,
+                    &mut || rt.rng.range(0., 1.),
+                );
+                if n > 0 {
+                    event(
+                        log,
+                        serde_json::json!({"event":"struggle_orbs_out","tick":tick,"side":0,
+                            "actor":actor.id,"orbs":n}),
+                    );
+                }
             }
             let direction = ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
             let hit = player::Hit {
