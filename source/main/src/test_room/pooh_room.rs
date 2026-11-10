@@ -90,6 +90,8 @@ struct Game8 {
     hopper_motion: Vec<(u16, u64)>,
     /// Pooh's spawn (PO08_N_PO010).
     pooh_at: Option<[f32; 3]>,
+    /// The `tram` picture (po_08 type 10 #0): width, height, RGBA.
+    tram: Option<(u32, u32, Vec<u8>)>,
     over: bool,
 }
 
@@ -107,6 +109,80 @@ pub struct Pooh {
     anim_models: HashMap<u32, Option<AnimModel>>,
     /// The game tick last seen (the animations' clock).
     clock: u64,
+    /// The trampoline sheet's mesh and material once spawned.
+    sheet: Option<(Handle<Mesh>, Entity)>,
+}
+
+/// The trampoline sheet (FUN_140546ab0 -> FUN_1402e1110).
+#[derive(Component)]
+pub struct SheetPart;
+
+/// FUN_1402e1b40's row profile: exp(-0.0169 i^2) for i = |row - 10|.
+fn sheet_profile(i: usize) -> f32 {
+    (-0.0169 * (i * i) as f32).exp()
+}
+
+/// FUN_1402e1110: the rope (41 nodes, metres, FUN_1402e0cf0's depth 6 m)
+/// drawn as a 21 x 41 grid: column c follows node c (its height times the
+/// row profile), row r at depth (r - 10) * 6 / 20; scaled by 100
+/// (DAT_1405b9520) and placed at (0, -300, 0) turned pi (FUN_140546ab0),
+/// as `world_y` puts Sora on it. Each vertex is lit by its normal against
+/// (0, -1, 0) times -128, clamped 0..128 (128 = full); u runs 0..1 to the
+/// middle column and back, times 0.66015625 plus 0.041015625; v = r / 20.
+fn sheet_mesh(nodes: &[[f32; 3]]) -> Mesh {
+    use bevy::render::mesh::{Indices, PrimitiveTopology};
+    const ROWS: usize = 21;
+    let cols = nodes.len();
+    let local = |r: usize, c: usize| {
+        let n = nodes[c];
+        let i = r.abs_diff(10);
+        Vec3::new(n[0], n[1] * sheet_profile(i), (r as f32 - 10.) * 6. / 20.)
+    };
+    let mut normals = vec![Vec3::ZERO; ROWS * cols];
+    for r in 0..ROWS - 1 {
+        for c in 0..cols - 1 {
+            let (a, b, d) = (local(r, c), local(r, c + 1), local(r + 1, c));
+            let n = (d - a).cross(b - a).normalize_or_zero();
+            for k in [r * cols + c, r * cols + c + 1, (r + 1) * cols + c] {
+                normals[k] += n;
+            }
+        }
+    }
+    let mut positions = Vec::with_capacity(ROWS * cols);
+    let mut uvs = Vec::with_capacity(ROWS * cols);
+    let mut colours = Vec::with_capacity(ROWS * cols);
+    let half = (cols - 1) / 2;
+    for r in 0..ROWS {
+        for c in 0..cols {
+            let p = local(r, c);
+            let game = [p.x * 100., p.y * -100. - bb::BASE, p.z * -100.];
+            positions.push(from_world(game).to_array());
+            let up = normals[r * cols + c].normalize_or_zero().y.abs();
+            let shade = (up * 128.).clamp(0., 128.) / 128.;
+            colours.push([shade, shade, shade, 1.]);
+            let u = if c <= half {
+                c as f32 / half as f32
+            } else {
+                1. - (c - half) as f32 / half as f32
+            };
+            uvs.push([u * 0.660_156_25 + 0.041_015_625, r as f32 / 20.]);
+        }
+    }
+    let mut indices = Vec::new();
+    for r in 0..ROWS - 1 {
+        for c in 0..cols - 1 {
+            let a = (r * cols + c) as u32;
+            let b = a + 1;
+            let d = a + cols as u32;
+            let e = d + 1;
+            indices.extend([a, b, d, b, e, d]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, Default::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 /// An object drawn with its motions: the model and each motion slot's
@@ -589,6 +665,12 @@ fn load(
         .map(|(_, b)| *b)
         .collect();
     let arg = usize::from(variant);
+    // The trampoline's texture (FUN_14055d3c0 / FUN_14055d570 bind it).
+    let tram = entries
+        .iter()
+        .find(|(t, _)| *t == 10)
+        .and_then(|(_, b)| data::tim2::read(b, 0).ok())
+        .map(|p| (p.width, p.height, p.rgba));
     let tuning = JumpTuning::from_record(t42.first()?.get(0x10..)?)?;
     let mgif = t42.get(1 + 2 * arg)?.to_vec();
     let groups = bb::read_msq2(t42.get(2 + 2 * arg)?)?;
@@ -615,6 +697,7 @@ fn load(
         hoppers: Vec::new(),
         hopper_motion: Vec::new(),
         pooh_at: None,
+        tram,
         over: false,
     })
 }
@@ -1614,9 +1697,50 @@ pub fn present(
         }
     }
 
+    // The trampoline sheet, rebuilt from the rope every tick.
+    let pooh = &mut *pooh;
+    match pooh.game.as_ref() {
+        Some(g) => {
+            let mesh = sheet_mesh(&g.world.tramp.pos);
+            match &pooh.sheet {
+                Some((handle, _)) => {
+                    let _ = meshes.insert(handle, mesh);
+                }
+                None => {
+                    let texture = g.tram.as_ref().map(|(w, h, px)| {
+                        visual::room::static_rgba_image(*w, *h, px.clone(), &mut images)
+                    });
+                    let material = materials.add_fogged(StandardMaterial {
+                        base_color: Color::WHITE,
+                        base_color_texture: texture,
+                        unlit: true,
+                        cull_mode: None,
+                        alpha_mode: AlphaMode::Opaque,
+                        ..default()
+                    });
+                    let handle = meshes.add(mesh);
+                    let entity = commands
+                        .spawn((
+                            RoomPart,
+                            SheetPart,
+                            ChildOf(root.0),
+                            Mesh3d(handle.clone()),
+                            MeshMaterial3d(material),
+                            Transform::default(),
+                        ))
+                        .id();
+                    pooh.sheet = Some((handle, entity));
+                }
+            }
+        }
+        None => {
+            if let Some((_, entity)) = pooh.sheet.take() {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
     // The animated objects: each part's mesh is rebuilt from its motion's
     // frame every tick.
-    let pooh = &mut *pooh;
     let mut alive = Vec::new();
     for &(key, object, pos, motion, t) in &animated {
         let Some(am) = pooh
