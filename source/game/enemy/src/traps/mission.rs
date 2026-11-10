@@ -42,6 +42,12 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 30) => get_max_combo,
         (4, 33) => add_combo,
         (4, 43) => set_max_combo,
+        (4, 13) => pause_timer,
+        (4, 24) => cancel_pause_timer,
+        (4, 17) => set_timer_param,
+        (4, 26) => get_timer,
+        (4, 40) => get_timer_second,
+        (4, 49) => disable_timer,
         _ => return None,
     })
 }
@@ -149,6 +155,78 @@ fn disable_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
             c.disabled = true;
         }
     });
+    Ok(())
+}
+
+/// 4:13 FUN_1404335d0: the clock's pause bit (DAT_140abb854 |= 2).
+fn pause_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    with_counts(ctx, |t| t.timer.paused = true);
+    Ok(())
+}
+
+/// 4:24 FUN_1404335e0 -> FUN_140157110(2).
+fn cancel_pause_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    with_counts(ctx, |t| t.timer.paused = false);
+    Ok(())
+}
+
+/// 4:17 FUN_1404335b0 -> vtable +0x30 (FUN_1403fa410): timer `args[3]`'s
+/// first value, maximum (when not 0) and warning level; the clock is not
+/// restarted.
+fn set_timer_param(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (first, max, warning, index) = (
+        args[0].as_int(),
+        args[1].as_int() as u32,
+        args[2].as_int(),
+        args[3].as_int(),
+    );
+    if index == 0 {
+        with_counts(ctx, |t| {
+            let m = &mut t.timer;
+            m.first = first;
+            m.warning = warning;
+            if max != 0 {
+                m.max = (max & 0xbfff_ffff) as i32;
+            }
+        });
+    }
+    Ok(())
+}
+
+/// The readout's frames (FUN_1403fb790 -> FUN_1403fa0a0: DAT_140abb860),
+/// 0 without a timer.
+fn timer_frames(t: &crate::world::Teamwork, index: i32) -> i32 {
+    if index == 0 && t.timer.defined {
+        t.timer.shown_frames
+    } else {
+        0
+    }
+}
+
+/// 4:26 FUN_1404335f0: the timer's frames.
+fn get_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    let v = with_counts(ctx, |t| timer_frames(t, index)).unwrap_or(0);
+    args[0] = Slot::int(v);
+    Ok(())
+}
+
+/// 4:40 FUN_140433610 -> FUN_1403fb7e0: its whole seconds, rounded up.
+fn get_timer_second(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let index = args[0].as_int();
+    let v = with_counts(ctx, |t| timer_frames(t, index)).unwrap_or(0);
+    args[0] = Slot::int(((v as u32).wrapping_add(59) / 60) as i32);
+    Ok(())
+}
+
+/// 4:49 FUN_140433640 -> FUN_1403fa070: the timer is taken down.
+fn disable_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    if args[0].as_int() == 0 {
+        with_counts(ctx, |t| {
+            t.timer.shown = false;
+            t.timer.disabled = true;
+        });
+    }
     Ok(())
 }
 
@@ -678,5 +756,52 @@ mod count_tests {
         // Outside the block, or between its words: not the world work.
         assert_eq!(world.static_read(w + 2), None);
         assert_eq!(world.static_read(w + 0x40), None);
+    }
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use crate::world::Timer;
+
+    #[test]
+    fn a_first_value_counts_down_and_runs_out_once() {
+        let mut t = Timer {
+            first: 2,
+            max: 200,
+            ..Default::default()
+        };
+        t.start();
+        assert_eq!(t.shown_frames, 120);
+        assert!(!t.tick());
+        assert_eq!(t.shown_frames, 119);
+        t.paused = true;
+        assert!(!t.tick());
+        assert_eq!(t.shown_frames, 119);
+        t.paused = false;
+        let ran_out = (0..200).filter(|_| t.tick()).count();
+        assert_eq!(ran_out, 1);
+        assert_eq!(t.shown_frames, 0);
+    }
+
+    #[test]
+    fn no_first_value_counts_up_to_the_maximum() {
+        let mut t = Timer {
+            first: 0,
+            max: 1,
+            ..Default::default()
+        };
+        t.start();
+        assert!(!t.down);
+        assert!((0..59).all(|_| !t.tick()));
+        assert_eq!(t.shown_frames, 59);
+        assert!(t.tick());
+        assert_eq!(t.shown_frames, 60);
+        // No maximum: it runs to the cap and stays.
+        let mut free = Timer::default();
+        free.start();
+        for _ in 0..10 {
+            assert!(!free.tick());
+        }
+        assert_eq!(free.shown_frames, 10);
     }
 }

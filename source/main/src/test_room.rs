@@ -1925,6 +1925,9 @@ pub struct Hud {
     pub mission_gauges: Option<Vec<MissionGaugeHud>>,
     /// And its counts' and combo counter's widgets (boss::CountWidget).
     pub mission_counts: Option<Vec<MissionCountHud>>,
+    /// And its timer's readout (dk::TIMER): the sheet, the side and the
+    /// frames since it was shown.
+    pub mission_timer: Option<(Arc<visual::hud::Sheet>, visual::mission_timer::Side, u32)>,
     /// The Light Cycle's `tr_cy.2ld` turn arrows (light_cycle_race.rs).
     pub cycle_prompt: Option<(Arc<Sheet>, visual::cycle_prompt::CyclePrompt)>,
     /// The limit whose `comd` sheet the command menu wears while its
@@ -7374,6 +7377,7 @@ pub fn setup(
             limit_hud: None,
             mission_gauges: None,
             mission_counts: None,
+            mission_timer: None,
             cycle_prompt: None,
             menu_skin: None,
             object_skin: None,
@@ -12054,9 +12058,29 @@ pub struct MissionCountHud {
 fn mission_counts(game: &Game, hud: &mut Hud) {
     let Hud {
         mission_counts,
+        mission_timer,
         slots,
         ..
     } = hud;
+    // The timer's readout (FUN_1403f9ec0 -> FUN_14017b8a0), aged a frame a
+    // step.
+    match game.mission.as_ref() {
+        Some(m) => {
+            if mission_timer.is_none() {
+                *mission_timer = m.count_widgets.iter().find(|w| w.timer).map(|w| {
+                    let side = match w.side {
+                        0 => visual::mission_timer::Side::Left,
+                        1 => visual::mission_timer::Side::Right,
+                        _ => visual::mission_timer::Side::Centre,
+                    };
+                    (w.sheet.clone(), side, 0)
+                });
+            } else if let Some((_, _, age)) = mission_timer.as_mut() {
+                *age = age.saturating_add(1);
+            }
+        }
+        None => *mission_timer = None,
+    }
     let Some(mission) = game.mission.as_ref() else {
         for c in mission_counts.take().into_iter().flatten() {
             c.counter.release(slots);
@@ -12071,6 +12095,7 @@ fn mission_counts(game: &Game, hud: &mut Hud) {
         mission
             .count_widgets
             .iter()
+            .filter(|w| !w.timer)
             .filter_map(|w| {
                 // The combo counter is always two rows (FUN_1403fa730): the
                 // hits and the best.
@@ -12234,6 +12259,7 @@ pub fn hud_present(
         treasure,
         mission_gauges,
         mission_counts,
+        mission_timer,
         cycle_prompt,
         exp_popups,
         next_exp,
@@ -12368,6 +12394,32 @@ pub fn hud_present(
                 texel_scale: c.sheet.texel_scale as f32,
             });
             draws.extend(c.counter.draw(&c.sheet.sequence, at));
+        }
+        // The mission's timer (dk::TIMER, FUN_14018d830).
+        if let Some((sheet, side, age)) = mission_timer.as_ref() {
+            let frames = enemy_script::fighters_teamwork()
+                .lock()
+                .map(|t| (t.timer.shown && !t.timer.disabled).then_some(t.timer.shown_frames))
+                .ok()
+                .flatten();
+            if let Some(frames) = frames {
+                let at = textures.len();
+                textures.push(Texture {
+                    rgba: &sheet.texture_rgba,
+                    size: sheet.texture_size.map(|v| v as usize),
+                    texel_scale: sheet.texel_scale as f32,
+                });
+                draws.push(visual::gauge::Draw::Quads {
+                    quads: visual::mission_timer::quads(
+                        &sheet.sequence,
+                        *side,
+                        frames.max(0) as u32,
+                        *age,
+                    ),
+                    z: 0,
+                    sheet: at,
+                });
+            }
         }
         // The Light Cycle's turn arrows (tr_cy.2ld).
         if let Some((sheet, prompt)) = cycle_prompt.as_ref() {

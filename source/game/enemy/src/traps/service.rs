@@ -65,14 +65,11 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 202) => unit_disable,
         (1, 203) => unit_enable,
         (1, 320) => unit_enemy_count,
-        (4, 13) => mission_pause_timer,
-        (4, 24) => mission_cancel_pause_timer,
         // Host state read by scripts.
         (0, 80) => pad_is_button,
         (0, 81) => pad_is_trigger,
         (1, 197) => area_cost_rest,
         (4, 21) => mission_is_activate2d,
-        (4, 26) => mission_get_timer,
         (4, 35) => score_type,
         (4, 36) => score_score,
         (1, 355) => player_can_capture_form,
@@ -140,7 +137,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (6, 71) => fadeout_se,
         (1, 277) => reraise,
         (4, 14) => mission_activate2d,
-        (4, 17) => mission_set_timer_param,
         (4, 56) => event_continue_control_off,
         (4, 38) => score_get,
         (8, 2) => set_xyzrot,
@@ -185,7 +181,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 33) => message_close,
         (4, 4) => mission_information,
         (4, 48) => mission_set_count_figure,
-        (4, 40) => mission_get_timer_second,
         // The object list and the map.
         (1, 331) => obj_each_all,
         (2, 4) => enemy_each,
@@ -377,7 +372,6 @@ forward_traps! {
     // 4:15 FUN_1403fb4d0: the running mission's 2D widgets are taken down
     // (FUN_1403fc0f0) when up, else +4 bit 1 asks for it; the host's.
     mission_deactivate2d = "mission_deactivate2d", None, None, None;
-    mission_set_timer_param = "mission_set_timer_param", None, None, None;
     event_continue_control_off = "event_continue_control_off", None, None, None;
     set_xyzrot = "obj_set_xyzrot", Some(0), None, Some(1);
     laser_start = "special_last_xemnus_laser_start", Some(0), None, None;
@@ -813,21 +807,6 @@ fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
     Ok(())
 }
 
-/// 4:13 and 4:24 FUN_1404335d0 / FUN_1404335e0: the mission timer's pause bit.
-fn mission_pause_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
-    ctx.world.mission_timer_paused = true;
-    Ok(())
-}
-
-fn mission_cancel_pause_timer(
-    ctx: &mut Ctx<'_>,
-    _: &mut Memory<'_>,
-    _: &mut Args,
-) -> Result<(), Fault> {
-    ctx.world.mission_timer_paused = false;
-    Ok(())
-}
-
 // --- Host state -----------------------------------------------------------------
 
 /// 1:320 FUN_140431010 -> FUN_1403fdfc0: how many enemies the area's units
@@ -885,12 +864,10 @@ macro_rules! host_value_traps {
 host_value_traps! {
     area_cost_rest = "area_cost_rest", None;
     mission_is_activate2d = "mission_is_activate2d", None;
-    mission_get_timer = "mission_get_timer", Some(0);
     score_type = "score_type", Some(0);
     score_score = "score_score", Some(0);
     player_can_capture_form = "player_can_capture_form", None;
 
-    mission_get_timer_second = "mission_get_timer_second", None;
 }
 
 /// A vector the camera or the effect system computes (the projection of a

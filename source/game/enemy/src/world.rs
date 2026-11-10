@@ -294,6 +294,9 @@ pub struct Teamwork {
     /// 0x50 n) and its combo counter (`YS::COMBOCOUNTER`, +0x370).
     pub counts: [Count; 3],
     pub combo: Combo,
+    /// The mission's timer (`YS::MISSION_TIMER`, mission +0x128) and the
+    /// game clock it starts (DAT_140abb850..868, FUN_1401571b0).
+    pub timer: Timer,
     /// The world work (DAT_142ae7cc8, FUN_1403f7d80) scripts reach through
     /// `trap_worldwork_get`: it outlives a mission, so a Coliseum cup carries
     /// its score (+4), best combo (+0xc), kills (+0x10) and double-score
@@ -338,6 +341,79 @@ pub struct Combo {
     pub hold: f32,
     /// +0x18 bit 3.
     pub warned: bool,
+}
+
+/// The mission timer: a record of kind 4 (FUN_1403fc290) gives its first
+/// value, maximum and warning level in seconds. Shown (FUN_1403f9ec0), it
+/// starts the game clock: with a first value of 1 or more it counts down
+/// from it (FUN_140157140), else it counts up to the maximum (FUN_140157170,
+/// none when 0). Either end raises 0x4a once (FUN_1401571b0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timer {
+    /// +0x18 bit 0: a record made it; bit 2 shown; bit 4 disabled.
+    pub defined: bool,
+    pub shown: bool,
+    pub disabled: bool,
+    pub first: i32,
+    pub max: i32,
+    pub warning: i32,
+    /// DAT_140abb868: counting down.
+    pub down: bool,
+    /// DAT_140abb85c: the limit in frames.
+    pub limit: i32,
+    /// Frames the clock has run (DAT_140abb850 − DAT_140abb858).
+    pub elapsed: i32,
+    /// DAT_140abb864 == 2: running.
+    pub running: bool,
+    /// DAT_140abb854 bit 1 (`trap_mission_pause_timer`).
+    pub paused: bool,
+    /// DAT_140abb860: what the readout shows (frames).
+    pub shown_frames: i32,
+}
+
+/// The clock's time-up signal (FUN_1401571b0).
+pub const TIME_UP: i32 = 0x4a;
+
+/// The count-up clock stops here (0x34bbf frames, an hour less a frame).
+const CLOCK_CAP: i32 = 0x34bbf;
+
+impl Timer {
+    /// FUN_1403f9ec0's start of the clock, the pause bit cleared.
+    pub fn start(&mut self) {
+        self.shown = true;
+        self.down = self.first >= 1;
+        self.limit = if self.down { self.first } else { self.max } * 60;
+        self.elapsed = 0;
+        self.running = true;
+        self.paused = false;
+        self.shown_frames = if self.down { self.limit } else { 0 };
+    }
+
+    /// FUN_1401571b0, one frame: true when the clock ran out now.
+    pub fn tick(&mut self) -> bool {
+        if !self.running || self.paused {
+            return false;
+        }
+        self.elapsed += 1;
+        if self.down {
+            let left = self.limit - self.elapsed;
+            if left < 1 {
+                self.shown_frames = 0;
+                self.running = false;
+                return true;
+            }
+            self.shown_frames = left;
+        } else if self.elapsed > CLOCK_CAP {
+            self.shown_frames = CLOCK_CAP;
+        } else if self.limit > 0 && self.limit <= self.elapsed {
+            self.shown_frames = self.limit;
+            self.running = false;
+            return true;
+        } else {
+            self.shown_frames = self.elapsed;
+        }
+        false
+    }
 }
 
 /// Signals a count raises (FUN_1403fa230): 0xe when it falls to 0 and 0x7b
@@ -883,8 +959,6 @@ pub struct World {
     pub hit_mark: [[f32; 4]; 2],
     /// DAT_142a11400 bits scripts set (see [`status`]).
     pub status: u32,
-    /// The mission timer's pause bit (DAT_140abb854 bit 1).
-    pub mission_timer_paused: bool,
     /// Enemy units (spawn groups) scripts disabled (`unit_disable`).
     pub units_disabled: std::collections::BTreeSet<u32>,
     /// Captures made so far (`obj_motion_capture` hands out the count).
@@ -999,7 +1073,6 @@ impl Default for World {
             engine_rng: Lcg::default(),
             hit_mark: [[0.; 4]; 2],
             status: 0,
-            mission_timer_paused: false,
             units_disabled: Default::default(),
             ring_counter: 0,
             crt_seed: 1,

@@ -689,6 +689,8 @@ pub struct Mission {
     /// maximum, warning level) and the kind-7 record's combo maximum.
     pub counts: Vec<(u8, i32, u32, i32)>,
     pub combo_max: Option<i32>,
+    /// The kind-4 record's timer: first value, maximum, warning (seconds).
+    pub timer: Option<(i32, u32, i32)>,
     /// FUN_1403a35c0's state after the clear started: 3 the boss overlay
     /// runs, 4 the clear overlay runs, 5 done (the end's signal raised).
     pub state: u8,
@@ -728,6 +730,8 @@ pub struct GaugeWidget {
 /// record's layout, side and slot.
 pub struct CountWidget {
     pub combo: bool,
+    /// The timer's (kind 4): dk::TIMER (FUN_14017b8a0).
+    pub timer: bool,
     pub index: u8,
     pub side: u8,
     pub slot: usize,
@@ -897,8 +901,9 @@ impl Mission {
         let mut clear_entry = None;
         let mut counts = Vec::new();
         let mut combo_max = None;
-        // (combo counter, number, side, slot, layout entry).
+        // (record kind, number, side, slot, layout entry).
         let mut count_layouts = Vec::new();
+        let mut timer = None;
         let mut gauges = Vec::new();
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
@@ -924,14 +929,18 @@ impl Mission {
             // Kinds 5 and 7 (FUN_1403fc210 / FUN_1403fc1f0 -> FUN_1403fc150):
             // vtable +0x30 with the first value, the maximum and the
             // warning level, on count +0x13 or the combo counter.
-            if let (5 | 7, Some(first), Some(max), Some(warning), Some(&index)) = (
+            if let (4 | 5 | 7, Some(first), Some(max), Some(warning), Some(&index)) = (
                 kind,
                 i32_at(at + 4),
                 u32_at(at + 8),
                 i32_at(at + 0xc),
                 rec.get(at + 0x13),
             ) {
-                if kind == 5 {
+                if kind == 4 {
+                    if index == 0 {
+                        timer = Some((first, max, warning));
+                    }
+                } else if kind == 5 {
                     counts.push((index, first, max, warning));
                 } else if index == 0 {
                     combo_max = Some((max & 0xbfff_ffff) as i32);
@@ -941,7 +950,7 @@ impl Mission {
                 if let (Some(layout), Some(&side)) = (u16_at(at + 0x10), rec.get(at + 0x12))
                     && layout != 0
                 {
-                    count_layouts.push((kind == 7, index, side, 3 + widget_records, layout));
+                    count_layouts.push((kind, index, side, 3 + widget_records, layout));
                 }
             }
             if kind == 6
@@ -1003,7 +1012,7 @@ impl Mission {
             .collect();
         let count_widgets = count_layouts
             .into_iter()
-            .filter_map(|(combo, index, side, slot, layout)| {
+            .filter_map(|(kind, index, side, slot, layout)| {
                 let found = found.as_ref()?;
                 let image = table.entries.get(layout as usize - 1)?;
                 let nth = table.entries[..layout as usize - 1]
@@ -1023,7 +1032,8 @@ impl Mission {
                 .map_err(|e| eprintln!("{name} count {index}: {e}"))
                 .ok()?;
                 Some(CountWidget {
-                    combo,
+                    combo: kind == 7,
+                    timer: kind == 4,
                     index,
                     side,
                     slot,
@@ -1063,6 +1073,7 @@ impl Mission {
             kind: *rec.get(8)?,
             counts,
             combo_max,
+            timer,
             end: None,
             state: 0,
             gauges,
@@ -1164,6 +1175,15 @@ pub fn mission_tick(
                             }
                         }
                         t.combo.max = m.combo_max.unwrap_or(0);
+                        // The timer's show starts the clock (FUN_1403f9ec0).
+                        t.timer = Default::default();
+                        if let Some((first, max, warning)) = m.timer {
+                            t.timer.defined = true;
+                            t.timer.first = first;
+                            t.timer.max = (max & 0xbfff_ffff) as i32;
+                            t.timer.warning = warning;
+                            t.timer.start();
+                        }
                     }
                     // FUN_1403a3fd0: the objective in the information bar.
                     let world = area.as_ref().map_or(0, |a| a.current.world);
@@ -1193,6 +1213,11 @@ pub fn mission_tick(
     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
         if game.mission.is_some() {
             t.combo_tick(game.game_speed);
+            // FUN_1401571b0 on the field's clock: a step of the field is a
+            // frame of it.
+            if game.field_step && t.timer.tick() {
+                t.gauge_signals.push((enemy::world::TIME_UP, 0));
+            }
         }
         let fired = std::mem::take(&mut t.gauge_signals);
         if game.tick.is_multiple_of(300) && game.mission.is_some() && !t.gauges.is_empty() {
