@@ -121,8 +121,8 @@ pub struct GameSettings {
     ask: Option<(Ask, bool)>,
     /// Quit Game was confirmed: the room leaves.
     pub quit: bool,
-    /// The field tick the last scripted press was read on.
-    last_tick: Option<u64>,
+    /// The next scripted press (`KH2RW_GAME_SETTINGS`).
+    script_next: usize,
 }
 
 impl GameSettings {
@@ -148,7 +148,7 @@ struct Press {
 /// `KH2RW_GAME_SETTINGS=<tick>:<press>,...` (presses `open`, `up`, `down`,
 /// `left`, `right`, `decide`, `back`): an unattended run's presses on the
 /// field's tick.
-fn scripted(tick: u64) -> Option<Press> {
+fn scripted(tick: u64, next: &mut usize) -> Option<Press> {
     static SCRIPT: std::sync::OnceLock<Vec<(u64, String)>> = std::sync::OnceLock::new();
     let script = SCRIPT.get_or_init(|| {
         std::env::var("KH2RW_GAME_SETTINGS")
@@ -160,7 +160,9 @@ fn scripted(tick: u64) -> Option<Press> {
             })
             .collect()
     });
-    let what = script.iter().find(|(t, _)| *t == tick)?;
+    // One entry a frame, each once, as soon as its tick has come.
+    let what = script.get(*next).filter(|(t, _)| *t <= tick)?;
+    *next += 1;
     let mut p = Press::default();
     match what.1.as_str() {
         "up" => p.up = true,
@@ -331,12 +333,14 @@ pub fn tick(
     // An unattended run reads its script once per field tick, and the
     // tick goes on while the overlay holds the field (captures count it).
     let unattended = game.autoplay.is_some();
-    let fresh = gs.last_tick != Some(game.tick);
-    gs.last_tick = Some(game.tick);
-    let script = (unattended && fresh).then(|| scripted(game.tick)).flatten();
-    if unattended && gs.open && fresh {
+    if unattended && gs.open && !game.capture_pending {
         game.tick += 1;
     }
+    let script = if unattended {
+        scripted(game.tick, &mut gs.script_next)
+    } else {
+        None
+    };
     let p = if unattended {
         script.unwrap_or_default()
     } else {

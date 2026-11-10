@@ -17113,6 +17113,7 @@ fn prepare_with(
     }
     let stay = loaded.stay;
     let arrival = loaded.arrival;
+    let first_room = loaded.area.as_ref().map(|(_, a)| (a.world, a.area));
     let step_bank = loaded
         .area
         .as_ref()
@@ -17690,6 +17691,17 @@ fn prepare_with(
         autoplay_end,
     };
     game.event(loaded.summary);
+    // The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a
+    // room change sets them in `area_transition`).
+    if let Some((world, area)) = first_room {
+        game.sound_range = audio::spatial::silence_range(room_rate(&game.step_info, world, area));
+        let row = game.step_info.as_ref().filter(|(w, _)| *w == world);
+        game.reverb_wet = audio::reverb::PRESET_WET
+            * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
+        if let RoomWorld::Map(map) = &game.world {
+            game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
+        }
+    }
     game.refresh_gear();
     {
         let Game {
@@ -18232,7 +18244,9 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                     crate::game_settings::open_keys,
                     crate::game_settings::draw,
                 )
-                    .chain(),
+                    .chain()
+                    // Over everything the room draws.
+                    .after(RoomSet::Finish),
             )
             .add_systems(Update, rumble_output)
             .add_systems(
