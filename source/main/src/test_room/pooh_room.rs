@@ -370,13 +370,17 @@ const SLIDE_DROP_M: u32 = 2055;
 const SLIDE_DROP_L: u32 = 2056;
 const SLIDE_HAZARD: u32 = 0x660;
 const SLIDE_GOPHER: u32 = 0x65f;
-/// [I] The pods', hazards', gopher's and Pooh's reach (their shape radii
-/// are collision records not decoded): a drop is taken within 120, a hazard
-/// hits within 150 (FUN_140544ec0 tests only those within 1000), Grab and
-/// Save are offered within 200.
+/// The objects' collision records (mdlx BAR type 23): a hazard hits when
+/// Sora's HIT sphere (PO07_PLAYER shape 2, radius 40) meets its attack
+/// sphere (PO07_F_PO040 shape 6, radius 45; FUN_140544ec0 tests only those
+/// within 1000); Save is offered within Pooh's reaction shape (PO07_N_PO010
+/// shape 5, 200) and Grab within the gopher's (PO07_N_PO090 shape 5, 400).
+/// [I] A drop is taken within 120: the drops have no collision record and
+/// their pickup (the prize system) is not traced.
 const SLIDE_DROP_REACH: f32 = 120.;
-const SLIDE_HAZARD_REACH: f32 = 150.;
-const SLIDE_OFFER_REACH: f32 = 200.;
+const SLIDE_HAZARD_REACH: f32 = 40. + 45.;
+const SLIDE_SAVE_REACH: f32 = 200.;
+const SLIDE_GRAB_REACH: f32 = 400.;
 /// MGHachimitsuPo, drawn beside Sora, and the sled under him.
 const SLIDE_POOH: u32 = 0x65e;
 const SLIDE_SLED: u32 = 0x661;
@@ -428,9 +432,10 @@ const RESCUE_GIANT: u32 = 0x7f0;
 const RESCUE_PROPS: [u32; 4] = [0x65a, 0x65b, 0x65c, 0x65d];
 /// DAT_1406016e0: added to the path point for the eye (FUN_1405422b0).
 const RESCUE_EYE: [f32; 3] = [0., 0., 150.];
-/// [I] The shape-5 radii of Pooh, Piglet and the spots are collision
-/// records not decoded yet; Sora's wish speed is the engine's run speed,
-/// not traced for mode 0x25.
+/// The reaction shapes (mdlx BAR type 23 shape 5) of Pooh (PO06_N_PO010),
+/// Piglet (PO06_N_PO030) and the Wee / Giant spots (PO06_F_PO010 / 020) are
+/// all radius 200. [I] Sora's wish speed is the engine's run speed, not
+/// traced for mode 0x25.
 const RESCUE_REACH: f32 = 200.;
 const RESCUE_WISH: f32 = 8.;
 /// [I] Pooh's place beside Sora while he holds the hand.
@@ -1202,11 +1207,10 @@ fn slide_tick(
     });
     // FUN_14054ca90's offers: Grab (498) on the gopher not held and in
     // reach, else Save (461) on Pooh off the sled and in reach.
-    let gopher_near =
-        !s.gopher_held && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_OFFER_REACH);
+    let gopher_near = !s.gopher_held && s.gopher.is_some_and(|g| d3(g, sora_at) < SLIDE_GRAB_REACH);
     let pooh_near = s.pooh_knock <= 0.
         && s.pooh_off
-            .is_some_and(|p| d3(p, sora_at) < SLIDE_OFFER_REACH);
+            .is_some_and(|p| d3(p, sora_at) < SLIDE_SAVE_REACH);
     let offer = if gopher_near {
         Some(Command::GrabGopher as u16)
     } else if pooh_near {
