@@ -22,7 +22,9 @@ use minigame::course::{
 use minigame::pooh::objects::balloon_bounce::{
     self as bb, Balloon, BalloonRow, BounceWorld, JumpTuning, Msq2Group, Player, PlayerInput,
 };
-use minigame::pooh::objects::blustery_rescue::{RescueNear, RescueObjTuning, RescuePlayer};
+use minigame::pooh::objects::blustery_rescue::{
+    self as br, RescueNear, RescueObjTuning, RescuePlayer,
+};
 use minigame::pooh::objects::common::{Command, ObjEvent, Who};
 use minigame::pooh::{
     self,
@@ -176,13 +178,19 @@ struct Rescue {
     pooh: [f32; 3],
     holding: bool,
     piglet: Option<[f32; 3]>,
+    /// MGOarashiPiglet's drift (FUN_14055a050), set up from his MGIF row
+    /// (FUN_14055aa30).
+    piglet_drift: Option<br::Piglet>,
+    rng: minigame::pooh::objects::common::Rand,
     rescued: bool,
     /// (giant, position) of each tornado spot.
     spots: Vec<(bool, [f32; 3])>,
     /// The blown props and the balloon: (object entry, position).
     props: Vec<(u32, [f32; 3])>,
-    /// The camera point last frame (the scroll moves Sora with it).
+    /// The camera point last frame (the scroll moves Sora with it), and its
+    /// move this frame.
     last: Option<[f32; 3]>,
+    last_move: [f32; 3],
     over: bool,
 }
 
@@ -233,8 +241,13 @@ fn load_rescue(
     let mission = mission_of(&mut library, mission, pooh::Game::BlusteryRescue, variant)?;
     let mut game = BlusteryRescue::new(mission, scroll);
     game.begin(pooh::mission::ScoreRecord::default());
+    let mgif = t42
+        .get(2 + usize::from(variant))
+        .map(|b| b.to_vec())
+        .unwrap_or_default();
     let mut pooh = None;
     let mut piglet = None;
+    let mut piglet_drift = None;
     let mut spots = Vec::new();
     let mut props = Vec::new();
     for o in objects {
@@ -242,7 +255,16 @@ fn load_rescue(
             let p = [e.position[0], e.position[1], 0.];
             match e.object {
                 RESCUE_POOH => pooh = pooh.or(Some(p)),
-                RESCUE_PIGLET => piglet = piglet.or(Some(p)),
+                RESCUE_PIGLET => {
+                    piglet = piglet.or(Some(p));
+                    let index = o.point.entities.iter().position(|x| std::ptr::eq(x, e));
+                    let row = index.and_then(|i| mgif_row(&mgif, o.set.to_le_bytes(), i));
+                    if piglet_drift.is_none()
+                        && let Some(row) = row
+                    {
+                        piglet_drift = Some(piglet_from_row(row, p, e.rotation[1], &mcf2));
+                    }
+                }
                 RESCUE_WEE | RESCUE_GIANT => spots.push((e.object == RESCUE_GIANT, p)),
                 x if RESCUE_PROPS.contains(&x) => props.push((x, p)),
                 _ => {}
@@ -259,12 +281,48 @@ fn load_rescue(
         pooh: pooh.unwrap_or(start),
         holding: false,
         piglet,
+        piglet_drift,
+        rng: minigame::pooh::objects::common::Rand::new(1),
         rescued: false,
         spots,
         props,
         last: None,
+        last_move: [0.; 3],
         over: false,
     })
+}
+
+/// FUN_14055aa30 for Piglet: the drift heading from the row's +6 (in
+/// pi/16 steps; 0x7fff takes the ARD yaw) as (cos, -sin), the speed from
+/// +8, the wobble from his offset to the spawn point (0 at the start) and
+/// its rate by the row's wind kind +0xe: MCF2 +0xf0 / +0xf4 / +0xf8 times
+/// pi/180 (kinds 1, 3, 5) or -pi/180 (kinds 2, 4, 6).
+fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Piglet {
+    let h = |o: usize| i16::from_le_bytes([row[o], row[o + 1]]);
+    let a = if h(6) == 0x7fff {
+        yaw
+    } else {
+        f32::from(h(6)) * std::f32::consts::PI * 0.0625
+    };
+    let deg = std::f32::consts::PI / 180.;
+    let rate = match h(0xe) {
+        k @ 1..=6 => {
+            let off = [0xf0, 0xf4, 0xf8][(k as usize - 1) / 2];
+            let v = mcf2.f32(0, off).unwrap_or(0.);
+            if k % 2 == 1 { v * deg } else { -v * deg }
+        }
+        _ => 0.,
+    };
+    br::Piglet {
+        seen: false,
+        dir: [a.cos(), -a.sin(), 0.],
+        speed: f32::from(h(8)),
+        wobble: [0.; 3],
+        phase: 0.,
+        radius: 0.,
+        rate,
+        pos,
+    }
 }
 
 fn load_slide(
@@ -890,6 +948,7 @@ fn rescue_tick(
     let point = [camera[3][0], camera[3][1], 0.];
     // The scroll carries Sora (and the held Pooh) with the screen [I].
     if let Some(last) = r.last {
+        r.last_move = [point[0] - last[0], point[1] - last[1], 0.];
         for i in 0..2 {
             r.sora[i] += point[i] - last[i];
         }
@@ -930,6 +989,29 @@ fn rescue_tick(
     }
     if r.holding {
         r.pooh = [r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.];
+    }
+    // Piglet drifts over the screen once he is seen (FUN_14055a050). His
+    // place on screen is FUN_140543c00's -1..1 [I: the view's 4:3
+    // aspect], the scroll is the camera's move this frame (FUN_140543370).
+    if let Some(d) = r.piglet_drift.as_mut()
+        && !r.rescued
+    {
+        let mut cam = node_local(&r.path, r.game.scroll.pos);
+        for i in 0..3 {
+            cam[3][i] += RESCUE_EYE[i];
+        }
+        let rel = [
+            d.pos[0] - cam[3][0],
+            d.pos[1] - cam[3][1],
+            d.pos[2] - cam[3][2],
+        ];
+        let along = |k: usize| rel[0] * cam[k][0] + rel[1] * cam[k][1] + rel[2] * cam[k][2];
+        let depth = along(2).max(1.);
+        let tv = (minigame_room::vertical(40.) * 0.5).tan();
+        let screen = [along(0) / (depth * tv * 4. / 3.), along(1) / (depth * tv)];
+        let scroll = r.last_move;
+        d.step(screen, scroll, &mut r.rng);
+        r.piglet = Some(d.pos);
     }
     // The offers (FUN_14054ae70).
     let near_spot = |giant: bool| {
