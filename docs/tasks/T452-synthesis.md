@@ -33,6 +33,8 @@ counts EXP in and materials out one per frame (all at once while a button is hel
 | `cargo test --locked -p visual -p player -p data -p save` (11 new synthetic tests) | PASS |
 | `cargo clippy -p main` | BLOCKED: another session's uncommitted edits (`prize_room.rs`, `player`) don't build at the time; `cargo check -p main` passed before them |
 | A workshop opened in a tour, a synthesis made, the save written | NOT RUN |
+| 2026-11-10 (T550 session): tt06 workshop 0x6b opened by `KH2RW_TOUR_SHOP` with `KH2RW_TOUR_STOCK=9` (a new tour aid: nine of every material, one of every recipe): Synthesize opens, the materials are handed over and the collection rewards' notices come one after another (Elixir, AP Boost, Megalixir, Defense Boost…). Runs `%USERPROFILE%\kh2-issues-out\synth\s1..s3` | PASS for those pages |
+| A synthesis made, the Moogle's level-up, the Journal page and the save after it | NOT RUN (the tour did not get past the reward notices) |
 | Side by side with the installed game | NOT RUN |
 
 ## Uncertainty

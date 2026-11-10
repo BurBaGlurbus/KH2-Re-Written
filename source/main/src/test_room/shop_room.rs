@@ -273,7 +273,22 @@ pub fn open(
     for (k, b) in seen.iter_mut().enumerate() {
         *b = game.save.base.u8_at(SEEN + k);
     }
-    let stock = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
+    let mut stock = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
+    // [Tour aid] `KH2RW_TOUR_STOCK=<n>`: a workshop opened by the tour hands
+    // over n of every material and one of every recipe, so a synthesis can
+    // be made without a battle first.
+    if goods.synthesize
+        && let Some(n) = std::env::var("KH2RW_TOUR_STOCK")
+            .ok()
+            .and_then(|v| v.parse::<u8>().ok())
+    {
+        for i in table.iter().filter(|i| i.kind == 0x10) {
+            stock.insert(i.id, n);
+        }
+        for r in src.mixdata.iter().flat_map(|m| &m.recipes) {
+            stock.entry(r.id).or_insert(1);
+        }
+    }
     let data = shop::Data {
         name: src.names.get(&signal).cloned().unwrap_or_default(),
         texts: src.texts.clone(),
