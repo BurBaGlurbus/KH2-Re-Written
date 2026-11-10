@@ -94,6 +94,28 @@ pub fn blade_tip(game: &Game, slot: usize) -> Option<Vec3> {
 /// this frame, as an object attached to it (FUN_1403d9fe0) sits.
 pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
     let pose = sora_pose(game);
+    // The clip's whole skeleton this frame; its HIT bones without one.
+    let clip = game.poses.get(&game.sora.player.pose_key());
+    let frame = game.sora.player.motion_frame(&game.clips) as usize;
+    let all = clip
+        .and_then(|&c| game.clip_poses.get(c))
+        .and_then(|c| c.frame_bones(frame).get(bone).copied());
+    let m = all.or_else(|| pose.bones.as_ref()?.get(&bone).copied())?;
+    Some(pose.root.transform_point3(m.w_axis.truncate()))
+}
+
+/// [`sora_bone`] only when it is a finite point (a blend can leave a bone
+/// undefined for a frame).
+pub fn sora_bone_finite(game: &Game, bone: usize) -> Result<Option<Vec3>, Vec3> {
+    match sora_bone(game, bone) {
+        Some(p) if !p.is_finite() => Err(p),
+        p => Ok(p),
+    }
+}
+
+/// Bone `bone` from Sora's HIT bones only (sora_bone's fallback).
+pub fn sora_hit_bone(game: &Game, bone: usize) -> Option<Vec3> {
+    let pose = sora_pose(game);
     let m = pose.bones.as_ref()?.get(&bone)?;
     Some(pose.root.transform_point3(m.w_axis.truncate()))
 }

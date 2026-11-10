@@ -114,6 +114,9 @@ pub struct SliderTuning {
     pub hit_stun: f32,
     /// +0x34: Pooh's hit cooldown (+0xe64, FUN_14055c5e0).
     pub pooh_hit_cooldown: f32,
+    /// +0x48 / +0x4c: Pooh's chatter waits (FUN_14055e1d0).
+    pub chatter_min: f32,
+    pub chatter_max: f32,
     /// +0x28 / +0x2c: Pooh's knock-off speed and angle (radians), +0x40 the
     /// height its arc peaks at (FUN_14055d090); +0x30 his sideways push per
     /// frame while the hit cooldown runs (FUN_14055cdc0).
@@ -136,6 +139,8 @@ impl SliderTuning {
             range_far: m.f32(record, 0x18)?,
             hit_stun: m.f32(record, 0x1c)?,
             pooh_hit_cooldown: m.f32(record, 0x34)?,
+            chatter_min: m.f32(record, 0x48)?,
+            chatter_max: m.f32(record, 0x4c)?,
             knock_speed: m.f32(record, 0x28)?,
             knock_angle: m.f32(record, 0x2c)?,
             knock_height: m.f32(record, 0x40)?,

@@ -440,11 +440,34 @@ pub struct Gopher {
     pub h: f32,
 }
 
-/// DAT_14078a478: the gopher's spawn motions (blend 1).
-pub static GOPHER_START: MotionList = MotionList {
-    blend: 1,
-    motions: &[1, 2, 3],
+/// DAT_14078a478: the gopher's lines (priority 1).
+pub static GOPHER_START: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[1, 2, 3],
 };
+/// DAT_14078a0dc: Pooh's chatter while he rides (FUN_14055c450 at his
+/// start, FUN_14055cd00 when saved; every course +0x48..+0x4c frames).
+pub static POOH_RIDE_CHATTER: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[0x0c, 0x16],
+};
+/// DAT_14078a0c8: Pooh's line as he is knocked off (FUN_14055d090).
+pub static POOH_KNOCKED_VOICE: VoiceList = VoiceList {
+    priority: 3,
+    lines: &[1, 6, 0x0b, 0x11],
+};
+/// DAT_14078a0d0: Pooh's chatter while off the sled (FUN_14055d090; every
+/// course +0x48..+0x4c frames).
+pub static POOH_OFF_CHATTER: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[2, 3, 8, 0x12, 0x13],
+};
+/// DAT_14078a0d8: Pooh's line when saved (FUN_14055cd00, when it asks for
+/// one): 0x14, or 0x15 when story flag 0x2437 is set (FUN_14055c450 writes
+/// the byte).
+pub fn pooh_saved_voice(flag_2437: bool) -> (u16, i32) {
+    (if flag_2437 { 0x15 } else { 0x14 }, 4)
+}
 
 impl Gopher {
     /// Returns true on the frame the hop ends (the class's slot 7 is called then).
@@ -476,6 +499,8 @@ mod tests {
             range_far: 0.0,
             hit_stun: 90.0,
             pooh_hit_cooldown: 3.0,
+            chatter_min: 100.0,
+            chatter_max: 200.0,
             knock_speed: 10.0,
             knock_angle: std::f32::consts::FRAC_PI_4,
             knock_height: 50.0,

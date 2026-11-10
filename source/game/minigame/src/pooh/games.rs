@@ -568,6 +568,8 @@ mod tests {
             range_far: 8100.0,
             hit_stun: 90.0,
             pooh_hit_cooldown: 10.0,
+            chatter_min: 100.0,
+            chatter_max: 200.0,
             knock_speed: 10.0,
             knock_angle: 1.0,
             knock_height: 100.0,

@@ -55,6 +55,53 @@ pub fn prizes() -> Vec<PrizeDraw> {
     PRIZES.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
+/// The voice keys the games' objects use on `Game::enemy_voice_slots`
+/// (beside the battle actors' ids).
+const VOICE_KEY: u64 = 0x7007_0000_0000;
+
+/// Ask the voice banks of these objects' archives to be read
+/// (enemy_assets.rs), by their objentry model names.
+fn want_voices(source: &data::probe_source::ProbeSource, objects: &[u32]) {
+    let Ok(mut library) = data::path_lookup::Library::open(source) else {
+        return;
+    };
+    let Some(entries) = library
+        .read("00objentry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok())
+    else {
+        return;
+    };
+    for &object in objects {
+        if let Some(o) = entries.iter().find(|o| o.object_id == object) {
+            let model = String::from_utf8_lossy(&o.model_name)
+                .trim_end_matches('\0')
+                .to_string();
+            super::enemy_assets::want(object, model);
+        }
+    }
+}
+
+/// Class vt+0xa0 -> FUN_1403dad90 -> FUN_1403ce580: line `line` of the
+/// object's voice bank asked of its YS::VOICE_EE at `priority`; the room's
+/// voice slots play it (FUN_1403ce260). `index` tells apart objects of one
+/// kind.
+fn say(game: &mut Game, object: u32, index: u64, line: u16, priority: i32) {
+    let bank = game.enemy_voice_banks.get(&object).copied();
+    let key = VOICE_KEY | u64::from(object) << 8 | index;
+    let taken = bank.is_some_and(|b| {
+        game.enemy_voice_slots
+            .entry(key)
+            .or_default()
+            .request(u32::from(b) * 1000 + u32::from(line), priority)
+    });
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"pooh_voice","tick":tick,"object":object,
+        "line":line,"priority":priority,"bank":bank,"taken":taken}),
+    );
+}
+
 /// The game drives Sora: the field's own movement leaves the pad alone.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -349,6 +396,9 @@ struct Slide {
     pooh_off: Option<minigame::pooh::objects::hunny_slider::PoohOff>,
     /// Pooh's place across the frame while he rides (FUN_14054cf60).
     pooh_lateral: f32,
+    /// Pooh's chatter (FUN_14055e1d0) and the draws it makes.
+    pooh_chatter: Option<minigame::pooh::objects::common::Chatter>,
+    rng: minigame::pooh::objects::common::Rand,
     /// Sora's stun after a hit (+0xea0 = MCF2 +0x1c).
     stun: f32,
     /// The course frame's x axis last frame (the tour steers by it).
@@ -410,6 +460,13 @@ struct Rescue {
     /// (FUN_14055aa30).
     piglet_drift: Option<br::Piglet>,
     rng: minigame::pooh::objects::common::Rand,
+    /// Pooh's and Piglet's chatter (FUN_14055e1d0) and their waits (MCF2
+    /// +0x100 / +0x104).
+    pooh_chatter: Option<minigame::pooh::objects::common::Chatter>,
+    piglet_chatter: Option<minigame::pooh::objects::common::Chatter>,
+    chatter_wait: (f32, f32),
+    /// [Tour setup] A Wee Tornado ran (`KH2RW_POOH_TOUR_WEE`).
+    wee_done: bool,
     rescued: bool,
     /// (giant, position) of each tornado spot.
     spots: Vec<(bool, [f32; 3])>,
@@ -473,6 +530,8 @@ fn request(game: &Game, share: f32) -> f32 {
 /// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0) [the turn
 /// is not drawn]).
 const RESCUE_HAND_BONE: usize = 0x43;
+/// The same attach point for the slide's Pooh (FUN_14055cd00).
+const POOH_HAND_BONE: usize = RESCUE_HAND_BONE;
 /// [I] Pooh's place beside Sora without a posed bone 0x43.
 const RESCUE_HAND: [f32; 3] = [-60., 40., 0.];
 /// [Tour setup] How near the camera's point Piglet must be before the tour
@@ -559,6 +618,13 @@ fn load_rescue(
         piglet,
         piglet_drift,
         rng: minigame::pooh::objects::common::Rand::new(1),
+        pooh_chatter: None,
+        piglet_chatter: None,
+        wee_done: false,
+        chatter_wait: (
+            mcf2.f32(0, 0x100).unwrap_or(0.),
+            mcf2.f32(0, 0x104).unwrap_or(0.),
+        ),
         rescued: false,
         spots,
         props,
@@ -771,6 +837,8 @@ fn load_slide(
         gopher_held: false,
         pooh_off: None,
         pooh_lateral: 0.,
+        pooh_chatter: None,
+        rng: minigame::pooh::objects::common::Rand::new(1),
         stun: 0.,
         frame_x: [1., 0., 0.],
         offer: None,
@@ -930,6 +998,15 @@ pub fn tick(
     // 0x35b / 0x35c / 0x35d) is Sora's body while it runs: its model and
     // its motions (the bounce, the slide, the walk in the wind).
     if pooh.built_for != Some(started) {
+        // The objects' voice banks (their archives' voice/ records).
+        want_voices(
+            &gallery.source,
+            match start.game {
+                minigame::Game::Oarashi => &[RESCUE_POOH, RESCUE_PIGLET],
+                minigame::Game::Hachimitsu => &[SLIDE_POOH, SLIDE_GOPHER],
+                _ => &[BOUNCE_POOH, BOUNCE_TIGGER, BOUNCE_ROO],
+            },
+        );
         let body = match start.game {
             minigame::Game::Oarashi => PLAYER_PO06,
             minigame::Game::Hachimitsu => PLAYER_PO07,
@@ -937,6 +1014,22 @@ pub fn tick(
         };
         drive_room::set_outfit(&mut game, Some(body));
         pooh.wearing = true;
+        // The body's own move set (objentry +0x4e): the kit plays by its
+        // PRTY record when it is set (FUN_14040a480), as the exe's MG
+        // player object does.
+        let moveset = data::path_lookup::Library::open(&gallery.source)
+            .ok()
+            .and_then(|mut l| l.read("00objentry.bin").ok())
+            .and_then(|b| data::objentry::read(&b).ok())
+            .and_then(|o| {
+                o.iter()
+                    .find(|e| e.object_id == body)
+                    .map(|e| e.neo_moveset)
+            });
+        game.event(
+            serde_json::json!({"event":"pooh_body","tick":tick,"object":body,
+            "moveset":moveset}),
+        );
         // The world's party row places the members (FUN_1403e3680): the
         // 100 Acre Wood's is Sora alone, so Donald and Goofy stay out. The
         // room's first area does not pass the area change that does this.
@@ -1039,6 +1132,14 @@ pub fn tick(
             {
                 *m = (motion, tick);
             }
+            if let ObjEvent::Voice { line, priority, .. } = e {
+                let object = if h.who == bb::Hopper::Tigger {
+                    BOUNCE_TIGGER
+                } else {
+                    BOUNCE_ROO
+                };
+                say(&mut game, object, k as u64, line, priority);
+            }
         }
     }
     // The wave schedule (MGJump's task, FUN_1405468b0).
@@ -1085,6 +1186,11 @@ pub fn tick(
                     );
                 }
             }
+            ObjEvent::Voice {
+                who: Who::Pooh,
+                line,
+                priority,
+            } => say(&mut game, BOUNCE_POOH, 0, line, priority),
             ObjEvent::Score { counter, delta } => {
                 g.score += delta;
                 if let Some(m) = g.mission.as_mut() {
@@ -1313,6 +1419,8 @@ fn slide_tick(
     // 0x0e on Sora and the sled, and Pooh, if he rides, is knocked off
     // toward the middle (FUN_14055d090 with Sora's place across, +0xe98).
     let mut sora_hit = false;
+    // Pooh's lines this frame (FUN_14055d090 / FUN_14055cd00 / the chatter).
+    let mut slide_voices: Vec<(u16, i32)> = Vec::new();
     if s.stun > 0. {
         s.stun -= 1.;
     } else {
@@ -1344,6 +1452,20 @@ fn slide_tick(
                 lateral, s.lateral, t,
             ));
             s.pooh_motion = (minigame::pooh::objects::hunny_slider::POOH_KNOCKED, tick);
+            // FUN_14055d090: his line, then the off-the-sled chatter.
+            if let Some((line, p)) = minigame::pooh::objects::common::pick_voice(
+                &mut s.rng,
+                &minigame::pooh::objects::hunny_slider::POOH_KNOCKED_VOICE,
+                1.,
+            ) {
+                slide_voices.push((line as u16, p as i32));
+            }
+            s.pooh_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+                &minigame::pooh::objects::hunny_slider::POOH_OFF_CHATTER,
+                t.chatter_min,
+                t.chatter_max,
+                &mut s.rng,
+            ));
         }
         s.sled_motion = (minigame::pooh::objects::hunny_slider::HIT, tick);
         let gm = &mut *game;
@@ -1407,8 +1529,23 @@ fn slide_tick(
             s.gopher_held = true;
             s.gopher = None;
         } else {
-            // Save: Pooh back on, motion 0x14 / 0x15 [O; not played here].
+            // Save (FUN_14055cd00): Pooh back at Sora's bone 0x43 in motion
+            // 0, his line (0x14, or 0x15 with story flag 0x2437 [the flag is
+            // not read]), and the riding chatter again. [I] The Save path
+            // asking for the line is not traced.
             s.pooh_off = None;
+            s.pooh_motion = (0, tick);
+            slide_voices.push(minigame::pooh::objects::hunny_slider::pooh_saved_voice(
+                false,
+            ));
+            if let Some(t) = tuning.as_ref() {
+                s.pooh_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+                    &minigame::pooh::objects::hunny_slider::POOH_RIDE_CHATTER,
+                    t.chatter_min,
+                    t.chatter_max,
+                    &mut s.rng,
+                ));
+            }
         }
     }
     s.offer = offer;
@@ -1473,6 +1610,7 @@ fn slide_tick(
     s.cache.evaluate(&s.tiaf, s.game.pos);
     let mut play_lean = None;
     let mut pooh_landed = None;
+    let mut hand_nan = false;
     if let Some(frame) = s.cache.world(&s.tiaf, course, 2) {
         let hit = |a: [f32; 3], b: [f32; 3]| match &game.world {
             RoomWorld::Map(w) => w
@@ -1555,8 +1693,26 @@ fn slide_tick(
         game.sora.player.position = from_world(here).to_array();
         // FUN_1403b6420 with the frame's z column, as the ride's pose.
         game.sora.player.yaw = frame[2][0].atan2(frame[2][2]);
-        s.pooh_lateral = pooh_lateral;
-        s.pooh = Some(floor(pooh_lateral));
+        // Riding, Pooh is attached to Sora at bone 0x43 (FUN_14054ca90 ->
+        // FUN_14055cd00 -> FUN_1403d9fe0); his place across is that point's
+        // along the frame's x. [I] Without a posed bone he sits 70 beside.
+        let hand = match super::drive_fx::sora_bone_finite(game, POOH_HAND_BONE) {
+            Ok(p) => p,
+            Err(_) => {
+                hand_nan = true;
+                None
+            }
+        };
+        match hand.map(|p| to_world(p.to_array())) {
+            Some(p) => {
+                s.pooh_lateral = along(p);
+                s.pooh = Some(p);
+            }
+            None => {
+                s.pooh_lateral = pooh_lateral;
+                s.pooh = Some(floor(pooh_lateral));
+            }
+        }
         // Pooh off the sled is drawn at his place, his arc's height above
         // the floor (FUN_14055cfa0: -height in game y, along the frame's y).
         if let Some(off) = s.pooh_off.as_ref() {
@@ -1569,6 +1725,28 @@ fn slide_tick(
             ]);
         }
         s.sled = Some(here);
+    }
+    // FUN_14055c450: Pooh chatters from his start; FUN_14055e040 runs it.
+    if s.pooh_chatter.is_none()
+        && let Some(t) = tuning.as_ref()
+    {
+        s.pooh_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+            &minigame::pooh::objects::hunny_slider::POOH_RIDE_CHATTER,
+            t.chatter_min,
+            t.chatter_max,
+            &mut s.rng,
+        ));
+    }
+    if let Some(c) = s.pooh_chatter.as_mut()
+        && let Some((line, p)) = c.step(&mut s.rng)
+    {
+        slide_voices.push((line as u16, p as i32));
+    }
+    for (line, p) in slide_voices {
+        say(game, SLIDE_POOH, 0, line, p);
+    }
+    if hand_nan {
+        game.event(serde_json::json!({"event":"hunny_slider_hand_nan","tick":tick}));
     }
     if let Some((lateral, sora)) = pooh_landed {
         game.event(
@@ -1587,7 +1765,8 @@ fn slide_tick(
         if tick.is_multiple_of(60) {
             game.event(serde_json::json!({"event":"hunny_slider_pose","tick":tick,
                 "record":s.game.index,"pos":s.game.pos,"sora":s.sled,"walls":s.walls,"walk":game.params.walk_speed,"run":game.params.run_speed,
-                "lateral":s.lateral,
+                "lateral":s.lateral,"pooh":s.pooh,"pooh_lateral":s.pooh_lateral,
+                "hand":super::drive_fx::sora_bone(game, POOH_HAND_BONE).map(|p| p.to_array()),
                 "eye":[camera[3][0],camera[3][1],camera[3][2]],
                 "look":[camera[2][0],camera[2][1],camera[2][2]]}));
         }
@@ -1672,6 +1851,32 @@ fn rescue_tick(
         return;
     }
     ACTIVE.store(true, Ordering::Relaxed);
+    // FUN_14055e350: Pooh chatters from his start; FUN_14055e040 runs the
+    // chatters (Piglet's once he is seen).
+    if r.pooh_chatter.is_none() {
+        let (lo, hi) = r.chatter_wait;
+        r.pooh_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+            &br::POOH_IDLE,
+            lo,
+            hi,
+            &mut r.rng,
+        ));
+    }
+    let mut lines = Vec::new();
+    if let Some(c) = r.pooh_chatter.as_mut()
+        && let Some(l) = c.step(&mut r.rng)
+    {
+        lines.push((RESCUE_POOH, l));
+    }
+    if let Some(c) = r.piglet_chatter.as_mut()
+        && !r.rescued
+        && let Some(l) = c.step(&mut r.rng)
+    {
+        lines.push((RESCUE_PIGLET, l));
+    }
+    for (object, (line, p)) in lines {
+        say(game, object, 0, line as u16, p as i32);
+    }
     // The camera point this frame (FUN_140558710 at the scroll position).
     let mut camera = node_local(&r.path, r.game.scroll.pos);
     let point = [camera[3][0], camera[3][1], 0.];
@@ -1686,8 +1891,27 @@ fn rescue_tick(
     // The stick: toward the current goal on the tour, else the pad.
     // [Tour setup] Pooh first; then the camera's point until Piglet is in
     // view, then Piglet.
+    // [Tour setup] With `KH2RW_POOH_TOUR_WEE=1`, once holding Pooh the
+    // tour first goes for a Wee spot that is made, until a tornado runs.
+    let wee_goal = (std::env::var_os("KH2RW_POOH_TOUR_WEE").is_some() && r.holding && !r.wee_done)
+        .then(|| {
+            r.spots
+                .iter()
+                .zip(&r.spot_seen)
+                .filter(|((giant, p), seen)| {
+                    !giant && **seen && (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR
+                })
+                .map(|((_, p), _)| *p)
+                .min_by(|a, b| dist2(*a, r.sora).total_cmp(&dist2(*b, r.sora)))
+        })
+        .flatten();
+    if r.player.mode == br::MODE_WEE {
+        r.wee_done = true;
+    }
     let goal = if !r.holding {
         Some(r.pooh)
+    } else if wee_goal.is_some() {
+        wee_goal
     } else {
         r.piglet
             .filter(|p| (p[0] - point[0]).hypot(p[1] - point[1]) < RESCUE_TOUR_NEAR)
@@ -1744,8 +1968,24 @@ fn rescue_tick(
         let tv = (minigame_room::vertical(40.) * 0.5).tan();
         let screen = [along(0) / (depth * tv * 4. / 3.), along(1) / (depth * tv)];
         let scroll = r.last_move;
-        d.step(screen, scroll, &mut r.rng);
+        let was = d.seen;
+        let events = d.step(screen, scroll, &mut r.rng);
         r.piglet = Some(d.pos);
+        // FUN_14055a050: seen, Piglet says a line and chatters after.
+        for e in events {
+            if let ObjEvent::Voice { line, priority, .. } = e {
+                say(game, RESCUE_PIGLET, 0, line, priority);
+            }
+        }
+        if !was && d.seen {
+            let (lo, hi) = r.chatter_wait;
+            r.piglet_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+                &br::PIGLET_SEEN,
+                lo,
+                hi,
+                &mut r.rng,
+            ));
+        }
     }
     // The spots and the blown props are made by the spawn table
     // (FUN_140552e10) when MGOarashi's slot 5 (FUN_140543450) says so: the
@@ -1829,6 +2069,7 @@ fn rescue_tick(
         })
         .flatten();
     let pull = r.wee_pull;
+    let mut pulled = 0;
     for (k, d) in r.prop_drift.iter_mut().enumerate() {
         let (object, at) = r.props[k];
         let h = half.get(&object).copied().unwrap_or_default();
@@ -1848,10 +2089,17 @@ fn rescue_tick(
                     let f = ((dist - near) * gain).clamp(-1., 1.);
                     d.pos[0] += v[0] / dist * strength * f;
                     d.pos[1] += v[1] / dist * strength * f;
+                    pulled += 1;
                 }
             }
             r.props[k].1 = d.pos;
         }
+    }
+    if pulled > 0 && tick.is_multiple_of(10) {
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_wee_pull","tick":tick,
+            "props":pulled,"pull":[pull.0,pull.1,pull.2,pull.3]}),
+        );
     }
     // The offers (FUN_14054ae70).
     let near_spot = |giant: bool| {
@@ -1878,7 +2126,11 @@ fn rescue_tick(
     let offer = offers.first().copied();
     let mut message = None;
     let taken = TAKEN.swap(false, Ordering::Relaxed)
-        || (tour() && matches!(offer, Some(Command::GrabPooh | Command::Rescue)));
+        || (tour() && matches!(offer, Some(Command::GrabPooh | Command::Rescue)))
+        // [Tour setup] `KH2RW_POOH_TOUR_WEE=1` also takes the Wee Tornado.
+        || (tour()
+            && std::env::var_os("KH2RW_POOH_TOUR_WEE").is_some()
+            && offer == Some(Command::WeeTornado));
     if let (Some(cmd), true) = (offer, taken) {
         game.event(
             serde_json::json!({"event":"blustery_rescue_command","tick":tick,
@@ -1886,6 +2138,18 @@ fn rescue_tick(
         );
         for e in r.player.on_command(cmd, &r.tuning, false) {
             match e {
+                ObjEvent::Voice {
+                    who,
+                    line,
+                    priority,
+                } => {
+                    let object = if who == Who::Piglet {
+                        RESCUE_PIGLET
+                    } else {
+                        RESCUE_POOH
+                    };
+                    say(game, object, 0, line, priority);
+                }
                 ObjEvent::Signal(_) => message = Some(0x1f1),
                 ObjEvent::Effect { id, .. } => game.event(
                     serde_json::json!({"event":"blustery_rescue_effect","tick":tick,"id":id}),
@@ -1897,6 +2161,14 @@ fn rescue_tick(
             Command::GrabPooh => {
                 r.holding = true;
                 message = Some(0x1f0);
+                // FUN_14055f800 registers his chatter anew.
+                let (lo, hi) = r.chatter_wait;
+                r.pooh_chatter = Some(minigame::pooh::objects::common::Chatter::new(
+                    &br::POOH_IDLE,
+                    lo,
+                    hi,
+                    &mut r.rng,
+                ));
             }
             Command::Rescue => r.rescued = true,
             _ => {}
@@ -1939,7 +2211,9 @@ fn rescue_tick(
         game.event(
             serde_json::json!({"event":"blustery_rescue_pose","tick":tick,
             "scroll":r.game.scroll.pos,"speed":r.game.scroll.speed,"sora":r.sora,"walk":game.params.walk_speed,"run":game.params.run_speed,
-            "pooh":r.pooh,"holding":r.holding,"eye":[camera[3][0],camera[3][1],camera[3][2]]}),
+            "pooh":r.pooh,"holding":r.holding,"eye":[camera[3][0],camera[3][1],camera[3][2]],
+            "hand":super::drive_fx::sora_bone(game, RESCUE_HAND_BONE).map(|p| p.to_array()),
+            "hit_hand":super::drive_fx::sora_hit_bone(game, RESCUE_HAND_BONE).map(|p| p.to_array())}),
         );
     }
 }

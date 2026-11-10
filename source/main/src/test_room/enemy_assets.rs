@@ -9,6 +9,18 @@ use super::*;
 /// Its sound bank, its voice bank and its effect container.
 type Read = (Option<Vec<u8>>, Option<Vec<u8>>, Option<object_effect::Pax>);
 
+/// Objects outside the gallery whose archives a room wants read (objentry
+/// id, model name): the 100 Acre Wood games' voices (pooh_room.rs).
+static WANTED: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Read object `object`'s archive (`obj/<model>.a.us`) like a gallery
+/// enemy's: its sound bank, voice bank and effects.
+pub fn want(object: u32, model: String) {
+    if let Ok(mut w) = WANTED.lock() {
+        w.push((object, model));
+    }
+}
+
 /// Archives asked for, by objentry id, and the reads still running.
 #[derive(Default)]
 pub struct Pending {
@@ -27,6 +39,25 @@ pub fn service(
     else {
         return;
     };
+    let wanted = WANTED
+        .lock()
+        .map(|mut w| std::mem::take(&mut *w))
+        .unwrap_or_default();
+    for (object, model) in wanted {
+        if fx.enemy_banks.contains_key(&object)
+            || game.enemy_voice_banks.contains_key(&object)
+            || !pending.asked.insert(object)
+        {
+            continue;
+        }
+        let source = Arc::clone(&gallery.source);
+        let name = model.clone();
+        pending.jobs.push((
+            object,
+            model,
+            std::thread::spawn(move || read(&source, &name)),
+        ));
+    }
     for actor in &gallery.actors {
         let Some(battle) = actor.battle.as_ref() else {
             continue;

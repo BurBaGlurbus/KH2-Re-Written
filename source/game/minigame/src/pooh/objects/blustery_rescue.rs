@@ -51,25 +51,28 @@ pub const MODE_GIANT: u32 = 0x38;
 /// The tornado spots' sound / effect on use (FUN_14055bcf0, class vt+0x98).
 pub const WEE_FX: u32 = 0x60c;
 pub const GIANT_FX: u32 = 0x60d;
-/// DAT_140789fe4: Piglet when rescued (blend 2).
-pub static PIGLET_RESCUED: MotionList = MotionList {
-    blend: 2,
-    motions: &[4],
+/// DAT_140789fe4: Piglet's line when rescued (priority 2).
+pub static PIGLET_RESCUED: VoiceList = VoiceList {
+    priority: 2,
+    lines: &[4],
 };
-/// DAT_140789fe0: Piglet when it first comes on screen (blend 1).
-pub static PIGLET_SEEN: MotionList = MotionList {
-    blend: 1,
-    motions: &[0, 1, 2],
+/// DAT_140789fe0: Piglet's lines when it first comes on screen, and its
+/// chatter after (FUN_14055a050, every MCF2 +0x100..+0x104 frames).
+pub static PIGLET_SEEN: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[0, 1, 2],
 };
-/// DAT_14078a37c: Pooh's idle picks (blend 1).
-pub static POOH_IDLE: MotionList = MotionList {
-    blend: 1,
-    motions: &[4, 5],
+/// DAT_14078a37c: Pooh's chatter (FUN_14055e350 at his start and
+/// FUN_14055f800 at the hand, every MCF2 +0x100..+0x104 frames).
+pub static POOH_IDLE: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[4, 5],
 };
-/// DAT_14078a378: Pooh takes the hand (blend 4; the motion byte is 0x14, or 0x15 when
-/// story flag 0x2437 is set: FUN_14055e350 writes it at init).
-pub fn pooh_grab(flag_2437: bool) -> (u16, f32) {
-    (if flag_2437 { 0x15 } else { 0x14 }, 4.0)
+/// DAT_14078a378: Pooh's line as he takes the hand (priority 4; the line
+/// byte is 0x14, or 0x15 when story flag 0x2437 is set: FUN_14055e350
+/// writes it at init).
+pub fn pooh_grab(flag_2437: bool) -> (u16, i32) {
+    (if flag_2437 { 0x15 } else { 0x14 }, 4)
 }
 
 /// FUN_140543480: the walk velocity blend. `vel` is obj +0x20, `wish` obj +0x10 times
@@ -171,20 +174,20 @@ impl RescuePlayer {
                     motion: 0,
                     blend: 0.0,
                 });
-                let (m, b) = pooh_grab(flag_2437);
-                out.push(ObjEvent::Motion {
+                let (line, priority) = pooh_grab(flag_2437);
+                out.push(ObjEvent::Voice {
                     who: Who::Pooh,
-                    motion: m,
-                    blend: b,
+                    line,
+                    priority,
                 });
             }
             Command::Rescue => {
                 out.push(ObjEvent::Signal(0x15));
-                // FUN_14055baa0: Piglet stops (+0xda0 = 0) and plays its rescued motion.
-                out.push(ObjEvent::Motion {
+                // FUN_14055baa0: Piglet stops (+0xda0 = 0) and says its line.
+                out.push(ObjEvent::Voice {
                     who: Who::Piglet,
-                    motion: PIGLET_RESCUED.motions[0] as u16,
-                    blend: PIGLET_RESCUED.blend as f32,
+                    line: PIGLET_RESCUED.lines[0] as u16,
+                    priority: PIGLET_RESCUED.priority as i32,
                 });
             }
             Command::WeeTornado | Command::GiantTornado => {
@@ -259,11 +262,11 @@ impl Piglet {
         let on = |v: f32| (-1.0..=1.0).contains(&v);
         if !self.seen && on(screen[0]) && on(screen[1]) {
             self.seen = true;
-            if let Some((m, b)) = pick_motion(rng, &PIGLET_SEEN, 1.0) {
-                out.push(ObjEvent::Motion {
+            if let Some((line, p)) = pick_voice(rng, &PIGLET_SEEN, 1.0) {
+                out.push(ObjEvent::Voice {
                     who: Who::Piglet,
-                    motion: m as u16,
-                    blend: b as f32,
+                    line: line as u16,
+                    priority: p as i32,
                 });
             }
         }

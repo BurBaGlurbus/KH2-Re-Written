@@ -60,22 +60,58 @@ impl Rand {
     }
 }
 
-/// A motion list as the exe stores it: byte 0 is the blend handed to the class's
-/// motion slot (vt+0xa0), the rest are motion numbers.
+/// A voice list as the exe stores it: byte 0 is the priority, the rest are
+/// line numbers. Every class of the three games forwards its vt+0xa0 to
+/// FUN_1403dad90, which asks the object's YS::VOICE_EE (+0xbb4) for the
+/// line (FUN_1403ce580); these are not motions.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MotionList {
-    pub blend: u8,
-    pub motions: &'static [u8],
+pub struct VoiceList {
+    pub priority: u8,
+    pub lines: &'static [u8],
 }
 
-/// FUN_14055e110(obj, n, list, chance): with probability `chance` (always when
-/// chance >= 1) one motion of the list, chosen uniformly.
-pub fn pick_motion(rng: &mut Rand, list: &MotionList, chance: f32) -> Option<(u8, u8)> {
+/// FUN_14055e110(obj, n, list, chance): with probability `chance` (always
+/// when chance >= 1) one line of the list, chosen uniformly, with the list's
+/// priority.
+pub fn pick_voice(rng: &mut Rand, list: &VoiceList, chance: f32) -> Option<(u8, u8)> {
     if chance < 1.0 && chance < rng.unit(1.0) {
         return None;
     }
-    let i = rng.index(list.motions.len() as u32);
-    Some((list.motions[i], list.blend))
+    let i = rng.index(list.lines.len() as u32);
+    Some((list.lines[i], list.priority))
+}
+
+/// An object's chatter (FUN_14055e1d0 registers it, FUN_14055e040 runs
+/// them all each frame): every `min..max` frames (drawn anew each time) a
+/// line of its list at the list's priority.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chatter {
+    pub list: &'static VoiceList,
+    min: f32,
+    max: f32,
+    left: f32,
+}
+
+impl Chatter {
+    pub fn new(list: &'static VoiceList, min: f32, max: f32, rng: &mut Rand) -> Self {
+        Chatter {
+            list,
+            min,
+            max,
+            left: rng.range(min, max),
+        }
+    }
+
+    /// One frame; the line asked for, when the wait ran out.
+    pub fn step(&mut self, rng: &mut Rand) -> Option<(u8, u8)> {
+        self.left -= FRAME;
+        if 0.0 < self.left {
+            return None;
+        }
+        let i = rng.index(self.list.lines.len() as u32);
+        self.left = rng.range(self.min, self.max);
+        Some((self.list.lines[i], self.list.priority))
+    }
 }
 
 /// Reaction commands offered through FUN_1403b2850(manager, 1, cmd, target, 1, 100).
@@ -114,8 +150,10 @@ pub enum Who {
 pub enum ObjEvent {
     /// Offer a reaction command this frame.
     Offer(Command),
-    /// Play a motion now (FUN_1403c86a0 / FUN_1403c6dc0 / class vt+0xa0).
+    /// Play a motion now (FUN_1403c86a0 / FUN_1403c6dc0).
     Motion { who: Who, motion: u16, blend: f32 },
+    /// Ask the object's voice for a line (class vt+0xa0 -> FUN_1403dad90).
+    Voice { who: Who, line: u16, priority: i32 },
     /// Queue a motion after the current one (FUN_1403c8310).
     QueueMotion { who: Who, motion: u16 },
     /// Signal to the mission script (FUN_1403aabe0).
@@ -346,17 +384,36 @@ mod tests {
     }
 
     #[test]
-    fn motion_pick_is_from_the_list() {
+    fn voice_pick_is_from_the_list() {
         static M: [u8; 3] = [4, 5, 0x0a];
-        let l = MotionList {
-            blend: 1,
-            motions: &M,
+        let l = VoiceList {
+            priority: 1,
+            lines: &M,
         };
         let mut r = Rand::new(7);
         for _ in 0..50 {
-            let (m, b) = pick_motion(&mut r, &l, 1.0).unwrap();
+            let (m, b) = pick_voice(&mut r, &l, 1.0).unwrap();
             assert!(M.contains(&m));
             assert_eq!(b, 1);
         }
+    }
+
+    #[test]
+    fn chatter_speaks_once_its_wait_runs_out() {
+        static L: VoiceList = VoiceList {
+            priority: 1,
+            lines: &[4, 5],
+        };
+        let mut r = Rand::new(3);
+        let mut c = Chatter::new(&L, 10.0, 20.0, &mut r);
+        let mut said = Vec::new();
+        for t in 0..200 {
+            if let Some((line, p)) = c.step(&mut r) {
+                assert!(L.lines.contains(&line) && p == 1);
+                said.push(t);
+            }
+        }
+        assert!(said.len() >= 9 && said.len() <= 20, "{said:?}");
+        assert!(said.windows(2).all(|w| (9..=21).contains(&(w[1] - w[0]))));
     }
 }

@@ -767,14 +767,15 @@ pub enum Hopper {
 pub const HOP_JUMP: u16 = 3;
 pub const HOP_FALL: u16 = 4;
 pub const HOP_LAND: u16 = 5;
-/// DAT_140789944 (Tigger) / DAT_14078993c (Roo): the launch flourishes.
-pub static TIGGER_FLOURISH: MotionList = MotionList {
-    blend: 1,
-    motions: &[0, 1, 2, 3, 5],
+/// DAT_140789944 (Tigger) / DAT_14078993c (Roo): the lines they may say as
+/// they launch (slot 16, chance MCF2 +0xcc).
+pub static TIGGER_FLOURISH: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[0, 1, 2, 3, 5],
 };
-pub static ROO_FLOURISH: MotionList = MotionList {
-    blend: 1,
-    motions: &[0, 1, 2, 3, 4],
+pub static ROO_FLOURISH: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[0, 1, 2, 3, 4],
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -937,18 +938,19 @@ impl HopperState {
                 a.vy = 0.0;
                 a.t = 0.0;
                 a.h = ground;
-                // slot 16 (FUN_140555f40 / FUN_140555ee0): a flourish now and then
+                // slot 16 (FUN_140555f40 / FUN_140555ee0): a line now and then,
+                // unless the voice is still speaking (FUN_1403ce550)
                 if !now.busy {
                     let list = if self.who == Hopper::Tigger {
                         &TIGGER_FLOURISH
                     } else {
                         &ROO_FLOURISH
                     };
-                    if let Some((m, b)) = pick_motion(rng, list, t.flourish) {
-                        out.push(ObjEvent::Motion {
+                    if let Some((line, p)) = pick_voice(rng, list, t.flourish) {
+                        out.push(ObjEvent::Voice {
                             who,
-                            motion: m as u16,
-                            blend: b as f32,
+                            line: line as u16,
+                            priority: p as i32,
                         });
                     }
                 }
@@ -993,14 +995,14 @@ pub fn player_motion(good: bool, which: u8) -> u16 {
     }
 }
 /// DAT_140789930: Pooh (0x663) cheers on a plain launch (chance MCF2 +0xcc).
-pub static POOH_CHEER: MotionList = MotionList {
-    blend: 1,
-    motions: &[4, 5, 0x0a, 0x0d],
+pub static POOH_CHEER: VoiceList = VoiceList {
+    priority: 1,
+    lines: &[4, 5, 0x0a, 0x0d],
 };
 /// DAT_140789938: Pooh on a special balloon landing.
-pub static POOH_SPECIAL: MotionList = MotionList {
-    blend: 2,
-    motions: &[0x0e],
+pub static POOH_SPECIAL: VoiceList = VoiceList {
+    priority: 2,
+    lines: &[0x0e],
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1120,12 +1122,12 @@ impl Player {
         mg.good_launch = good;
         self.fall_g = if good { t.fall_good } else { t.fall_plain };
         if !self.high
-            && let Some((m, b)) = pick_motion(rng, &POOH_CHEER, t.flourish)
+            && let Some((line, p)) = pick_voice(rng, &POOH_CHEER, t.flourish)
         {
-            out.push(ObjEvent::Motion {
+            out.push(ObjEvent::Voice {
                 who: Who::Pooh,
-                motion: m as u16,
-                blend: b as f32,
+                line: line as u16,
+                priority: p as i32,
             });
         }
     }
@@ -1178,12 +1180,12 @@ impl Player {
             self.arc.t = 0.0;
             self.arc.base = (BASE + top) * -CM;
             if balloons[n].row.special()
-                && let Some((m, b)) = pick_motion(rng, &POOH_SPECIAL, 1.0)
+                && let Some((line, p)) = pick_voice(rng, &POOH_SPECIAL, 1.0)
             {
-                out.push(ObjEvent::Motion {
+                out.push(ObjEvent::Voice {
                     who: Who::Pooh,
-                    motion: m as u16,
-                    blend: b as f32,
+                    line: line as u16,
+                    priority: p as i32,
                 });
             }
         }
