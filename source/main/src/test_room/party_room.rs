@@ -452,6 +452,10 @@ pub struct MemberRt {
     /// Absorbed by a Drive form (FUN_140400b20): out of the field until
     /// the revert brings it back (drive_room).
     pub stored: bool,
+    /// Not in this world's party row (FUN_1403e3680 places slot k by the
+    /// row's member types): out of the field (and `stored`) until a world
+    /// whose row holds it.
+    pub away: bool,
     /// Current and maximum HP, and MP with its charge (FUN_1403d3cf0).
     pub hp: i32,
     pub max_hp: i32,
@@ -2977,10 +2981,23 @@ pub fn room_loaded(game: &mut Game) {
 /// meshes' numbers (`renumber`). [I] It takes effect when the camp closes or
 /// an area loads; a member a Drive form holds waits for the next area.
 pub fn follow_party_table(game: &mut Game, world: u8) {
+    let row = game_save::world_party(&game.save.party_table, world);
+    // The members the row does not hold stay out of the field (the 100 Acre
+    // Wood's row is Sora alone); one the row holds again comes back.
+    for m in &mut game.party {
+        let t = game_save::character_type(m.kind.character);
+        let in_row = row[1..].iter().any(|&b| game_save::party_type(b) == t);
+        if !in_row && !m.away && !m.stored {
+            m.away = true;
+            m.stored = true;
+        } else if in_row && m.away {
+            m.away = false;
+            m.stored = false;
+        }
+    }
     if game.party.iter().any(|m| m.stored) {
         return;
     }
-    let row = game_save::world_party(&game.save.party_table, world);
     let characters: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
     let order = game_save::party_order(&row, &characters);
     if order.iter().enumerate().all(|(i, &o)| i == o) {

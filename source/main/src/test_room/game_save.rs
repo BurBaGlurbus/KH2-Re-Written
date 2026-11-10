@@ -100,9 +100,15 @@ pub const ROOM_PARTY: [u8; 4] = [0, 1, 2, PARTY_EMPTY];
 pub fn world_party(table: &[[u8; 4]; 19], world: u8) -> [u8; 4] {
     match table.get(world as usize) {
         Some(row) if *row != [0; 4] => *row,
+        // The 100 Acre Wood: no event or ARD op 0x0f gives it members, so it
+        // keeps a new world's row (FUN_1403e2e10): Sora alone.
+        _ if world == WORLD_100_ACRE_WOOD => data::member_table::NEW_RECORD,
         _ => ROOM_PARTY,
     }
 }
+
+/// `po`'s world index (`progress::WORLDS`).
+pub const WORLD_100_ACRE_WOOD: u8 = 9;
 
 /// A member's type in the row, from its character id.
 pub fn character_type(character: u8) -> u8 {
@@ -1531,6 +1537,10 @@ mod tests {
         // No table yet: the room's.
         let table = [[0; 4]; 19];
         assert_eq!(world_party(&table, 2), ROOM_PARTY);
+        assert_eq!(
+            world_party(&table, WORLD_100_ACRE_WOOD),
+            data::member_table::NEW_RECORD
+        );
     }
 
     #[test]

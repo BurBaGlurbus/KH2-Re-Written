@@ -2467,7 +2467,9 @@ pub fn party_visibility(
             || game
                 .party_limit
                 .as_ref()
-                .is_some_and(|r| r.hides(root.0, game.tick));
+                .is_some_and(|r| r.hides(root.0, game.tick))
+            // Not in the world's party row (party_room::follow_party_table).
+            || game.party.get(root.0).is_some_and(|m| m.away);
         let want = if hidden {
             Visibility::Hidden
         } else {

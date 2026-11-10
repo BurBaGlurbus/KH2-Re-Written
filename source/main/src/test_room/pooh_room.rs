@@ -823,6 +823,10 @@ pub fn tick(
         };
         drive_room::set_outfit(&mut game, Some(body));
         pooh.wearing = true;
+        // The world's party row places the members (FUN_1403e3680): the
+        // 100 Acre Wood's is Sora alone, so Donald and Goofy stay out. The
+        // room's first area does not pass the area change that does this.
+        party_room::follow_party_table(&mut game, area.current.world);
     }
     if start.game == minigame::Game::Oarashi {
         rescue_tick(

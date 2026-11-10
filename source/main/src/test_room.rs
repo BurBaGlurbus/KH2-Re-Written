@@ -17812,6 +17812,7 @@ fn prepare_with(
             .enumerate()
             .map(|(i, kind)| party_room::MemberRt {
                 replacing: None,
+                away: false,
                 hp: kind.hp,
                 max_hp: kind.hp,
                 mp: player::magic::Mp::new(kind.mp),
