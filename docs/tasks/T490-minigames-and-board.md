@@ -114,6 +114,12 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
     - The dragon's own goal position `W4240` is its spawn point.
     - The vehicle's Laser aims through a searcher of range 500..5000, so in the original the tail must be within about 10,000 of Sora at the start.
     - Here it is about 47,000 away; section 0's end (game z ≈ 57,000) would bring Sora near it.
+  - Searched and ruled out as what starts the first section:
+    - The mission script `EH22_MS111` (only clear and fail).
+    - The area's `evt` program (empty, 56 bytes), and ARD op 0x1d (a party reset).
+    - B_EX350 (no script) and the vehicle's script (no path traps).
+  - The dragon's init sets `status_set_lockon_ratio(1e8)` and `obj_pattern_reset(obj, 15)`. If the exe picks acts from an object's table itself (the 100-weight `next_path` entry), our enemy crate has no such picker. That exe routine is not traced.
+  - The vehicle's Laser shot (B_EX270_SIDECAR words 609..1233) aims at its position + direction × 100000, starts at speed 25, gains 3 per frame after 10 frames, and ends after 90 frames or a hit: about 12,000 of travel.
   - The dragon's world placement relative to the rail frame, and what starts the first section, are not traced, so the parts cannot be made hittable yet.
 - **The escape's clear:** what the mission script does with 0x15, and the obstacles, are not traced.
 - **Unrecovered:** the escape's hits, the carpet object beside the riding body, CARPETBLOW, getting off the carpet, and `al_ca.2ld`.
@@ -132,6 +138,7 @@ Private evidence (outside the checkout): `research\minigames-20261107\` — `out
     - Not in: the hazards and hits, the honey pots, the gopher, Save (461), Grab (498), the sled's and Pooh's leans, the course-4 drop and the light sets.
   - **A Blustery Rescue:**
     - How Sora rises in the wind is not traced. The stick moves him vertically, and he is kept within an estimated view width [I].
+    - The camera is not too high. Its path (y/z flipped as the evaluator does, confirmed by `m_11`'s props at y -10,700 meeting it later) frames the floating props 9..17 m above the ground where Sora and Pooh spawn, so Sora must rise into view. ACTION_PO_OARASHI's walk zeroes the vertical, and the blown speed (MCF2 +0x10/+0x14/+0x18) is 0 in the install, so the lift is elsewhere and not traced.
     - The shape-5 reach radii are a stand-in (200) [I], and Pooh's place at Sora's hand is [I].
     - Piglet's drift (FUN_14055a050) is translated but not run, so Piglet stays at his spawn. The blown props do not move, and the balloon is not carried.
 - **Coverage ledger:** `docs/progress/coverage.json` is unchanged. No function here has a qualified acceptance record or a controlled comparison yet.
