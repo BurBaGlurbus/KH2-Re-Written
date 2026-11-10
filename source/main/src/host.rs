@@ -397,6 +397,7 @@ fn app(boot: &Boot) -> App {
         .add_plugins(visual::effect_draw::EffectPlugin)
         .add_plugins(visual::glow::GlowPlugin)
         .add_plugins(visual::focus::FocusPlugin)
+        .add_plugins(visual::screen_filter::ScreenFilterPlugin)
         .add_plugins(visual::overlay::Ui2dPlugin {
             order: 0,
             overlay: false,

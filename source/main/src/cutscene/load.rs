@@ -72,6 +72,11 @@ pub struct Loaded {
     pub font: SystemFont,
     /// The balloon window art, for an event with 0x2D records.
     pub window: Option<hud::Sheet>,
+    /// The font image's `icon` plane (a window text's code 0x09).
+    pub icons: Option<SystemFont>,
+    /// 03system `ftst` colour 6 of the event's world: WINDOW_TUTORIAL's text
+    /// (FUN_1403bb790 → FUN_1403bb2d0).
+    pub tutorial_colour: u32,
     /// ReadEffect PAX files and motion triggers for the effect player.
     pub paxes: EffectFiles,
     /// The resident common effect textures (`effect/texcommon.dpd`).
@@ -316,6 +321,24 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         locator(&library, &format!("msg/{LANGUAGE}/fontinfo.bar"))?,
         b"evt\0",
     )?;
+    let icons = if window.is_some() {
+        hud::load_font(
+            source,
+            locator(&library, &format!("msg/{LANGUAGE}/fontimage.bar"))?,
+            locator(&library, &format!("msg/{LANGUAGE}/fontinfo.bar"))?,
+            b"icon",
+        )
+        .ok()
+    } else {
+        None
+    };
+    let tutorial_colour = (0u8..=18)
+        .find(|&w| crate::area::world_code(w) == Some(id.world.as_str()))
+        .and_then(|w| {
+            let system = library.read("03system.bin").ok()?;
+            hud::ftst_colour(&system, 6, w as usize).ok()
+        })
+        .unwrap_or(0x80f0_f0f0);
 
     let mut pax_files = Vec::new();
     for (id, name) in effect_files {
@@ -361,6 +384,8 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         pause,
         font,
         window,
+        icons,
+        tutorial_colour,
         paxes,
         texcommon,
         summary,

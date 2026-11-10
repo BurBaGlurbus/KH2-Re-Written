@@ -12,9 +12,14 @@
 //! and alpha (+0x3c). Positions are the engine's (+Y down) and absolute: the
 //! crowd is built round the world's origin, as the arena is.
 //!
-//! Translated from the executable (Steam build 15194255). [U] The crowd is
-//! not drawn here (its segment, spark and flash lists, FUN_14053a7b0 and the
-//! 0xe/0x45/0x46 effect objects of FUN_14053a3f0), its hum (FUN_1401de0c0
+//! What the effects draw (FUN_14053a3f0 hands them over): element 0xe the
+//! segments (a beam's look bytes, segment +0x3c..+0x3f), elements 0x46,
+//! 0x45 and 0x46 the spark lists at +0 (where beams struck), +0xa0 (where
+//! Reflect turned them back) and +0x140 (where beams went out). The host
+//! starts those elements and passes the lists ([`Crowd::marks`]).
+//!
+//! Translated from the executable (Steam build 15194255). [U] The depth
+//! sort of the lists (FUN_14053a7b0), the crowd's hum (FUN_1401de0c0
 //! 0x5b518, faded out by FUN_1401de500 0x78) is not played, and the
 //! executable's random stream DAT_140783ca0 is shared with other code: the
 //! crowd keeps one of its own from 1.
@@ -79,8 +84,48 @@ pub struct Beam {
     pub timer: f32,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Segment +0x3c, the look's first byte.
     pub alpha: u8,
+    /// Segment +0x3d..+0x3f: the look's frame, turn and size bytes. The
+    /// segment starts as an identity matrix, so the look first reads as the
+    /// float 1.0 (FUN_14053a3f0); the fade-in writes 0, 0 and 10.
+    pub marks: [u8; 3],
 }
+
+impl Beam {
+    /// Segment +0x3c..+0x3f as the effect reads them.
+    pub fn look(&self) -> [u8; 4] {
+        [self.alpha, self.marks[0], self.marks[1], self.marks[2]]
+    }
+
+    /// What the effect's draw wrote back (the frame, and the alpha a shape
+    /// that does not loop clears).
+    pub fn set_look(&mut self, look: [u8; 4]) {
+        self.alpha = look[0];
+        self.marks = [look[1], look[2], look[3]];
+    }
+}
+
+/// A 0x10-byte entry of the crowd's spark lists: a point (engine frame) and
+/// its look (alpha, frame, turn, size in tenths).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub at: Vec3,
+    pub look: [u8; 4],
+}
+
+/// +0: 10 marks where beams struck; +0xa0: 10 where Reflect turned them;
+/// +0x140: 200 where beams went out.
+pub const STRUCK_MARKS: usize = 10;
+pub const REFLECTED_MARKS: usize = 10;
+pub const GONE_MARKS: usize = 200;
+/// The look a new mark takes: alpha 0x80, size 3 (FUN_140538920) or 6
+/// (FUN_1405393e0).
+const MARK_ALPHA: u8 = 0x80;
+const MARK_SIZE: u8 = 30;
+const GONE_SIZE: u8 = 60;
+/// The exe's `rand / 0x1010102`: a byte from the shared random draw.
+const TURN_DIVISOR: u32 = 0x0101_0102;
 
 /// What a beam can reach (FUN_1403ba720 holds): its OBJ shape (kind 1, the
 /// first FUN_1403b5650 finds) in the engine frame, absolute, the point it is
@@ -121,6 +166,10 @@ pub struct Crowd {
     /// 4 fire, 5 all at once, 6 wait, 7 end.
     pub state: u8,
     pub beams: Vec<Beam>,
+    /// The spark lists (+0, +0xa0, +0x140; FUN_1405380c0 clears them).
+    pub struck: Vec<Mark>,
+    pub reflected: Vec<Mark>,
+    pub gone: Vec<Mark>,
     /// +0xe08, +0xe0c: the clocks.
     clock: f32,
     pub age: f32,
@@ -140,6 +189,9 @@ impl Crowd {
             owner,
             state: 0,
             beams: vec![Beam::default(); BEAMS],
+            struck: vec![Mark::default(); STRUCK_MARKS],
+            reflected: vec![Mark::default(); REFLECTED_MARKS],
+            gone: vec![Mark::default(); GONE_MARKS],
             clock: 0.,
             age: 0.,
             left: 0,
@@ -182,6 +234,15 @@ impl Crowd {
         for b in &mut self.beams {
             b.home = b.position;
             b.home_direction = b.velocity;
+            b.set_look(1f32.to_le_bytes());
+        }
+    }
+
+    /// Puts a mark at the first free entry of a list (alpha 0); a full list
+    /// takes none.
+    fn mark(list: &mut [Mark], at: Vec3, look: [u8; 4]) {
+        if let Some(m) = list.iter_mut().find(|m| m.look[0] == 0) {
+            *m = Mark { at, look };
         }
     }
 
@@ -297,7 +358,14 @@ impl Crowd {
             for _ in 0..self.beams.len() {
                 let i = self.pick();
                 if matches!(self.beams[i].state, 1..=3) {
-                    // [U] The spark at the beam (+0x140 list) is not drawn.
+                    // A mark where it goes, its turn from the shared draw.
+                    if let Some(m) = self.gone.iter_mut().find(|m| m.look[0] == 0) {
+                        let turn = (self.rng.step() / TURN_DIVISOR) as u8;
+                        *m = Mark {
+                            at: self.beams[i].position,
+                            look: [MARK_ALPHA, 0, turn, GONE_SIZE],
+                        };
+                    }
                     self.beams[i].state = 5;
                     self.beams[i].timer = 0.;
                     break;
@@ -327,9 +395,19 @@ impl Crowd {
     fn beams_step(&mut self, dt: f32, targets: &[Option<Target>; 2]) -> Vec<Contact> {
         let mut contacts = Vec::new();
         let firing = matches!(self.state, 4 | 5);
-        for b in &mut self.beams {
+        let Self {
+            beams,
+            struck,
+            reflected,
+            rng,
+            ..
+        } = self;
+        for b in beams.iter_mut() {
             match b.state {
-                1 if b.alpha < 0x80 => b.alpha = b.alpha.saturating_add(10).min(0x80),
+                1 if b.alpha < 0x80 => {
+                    b.alpha = b.alpha.saturating_add(10).min(0x80);
+                    b.marks = [0, 0, 10];
+                }
                 1 => b.state = 2,
                 3 => {
                     advance(b, dt);
@@ -337,6 +415,22 @@ impl Crowd {
                     match hit {
                         Some(c) => {
                             b.state = 6;
+                            // FUN_140538920: a mark where it touched; a
+                            // strike's turn takes a step of the shared draw.
+                            match c {
+                                Contact::Struck { at, .. } => {
+                                    if let Some(m) = struck.iter_mut().find(|m| m.look[0] == 0) {
+                                        let turn = (rng.step() / TURN_DIVISOR) as u8;
+                                        *m = Mark {
+                                            at,
+                                            look: [MARK_ALPHA, 0, turn, MARK_SIZE],
+                                        };
+                                    }
+                                }
+                                Contact::Reflected { at, .. } => {
+                                    Self::mark(reflected, at, [MARK_ALPHA, 0, 0, MARK_SIZE])
+                                }
+                            }
                             contacts.push(c);
                         }
                         None if b.timer < FLY_FOR => b.timer += dt,
@@ -493,6 +587,35 @@ mod tests {
         // The last ring: 48 beams.
         let last = c.beams[405 - 48];
         assert!((last.position[1] - (-700. + 14. * RING_STEP)).abs() < 1e-2);
+    }
+
+    #[test]
+    fn beams_carry_their_look_and_contacts_leave_marks() {
+        let t = [Some(sora([0., -85., 0.], None)), None];
+        let mut c = Crowd::new(1);
+        c.step(1., true, &t);
+        // Built segments are identity matrices: the look reads as 1.0.
+        assert_eq!(c.beams[0].look(), 1f32.to_le_bytes());
+        run_to_firing(&mut c, &t);
+        assert_eq!(c.beams[0].look(), [0x80, 0, 0, 10]);
+        let mut hit = None;
+        for _ in 0..600 {
+            if let Some(Contact::Struck { at, .. }) = c.step(1., true, &t).first() {
+                hit = Some(*at);
+                break;
+            }
+        }
+        let at = hit.expect("a beam struck");
+        let m = c.struck[0];
+        assert_eq!(m.at, at);
+        assert_eq!((m.look[0], m.look[1], m.look[3]), (0x80, 0, 30));
+        let t = [Some(sora([0., -85., 0.], Some((255, false)))), None];
+        for _ in 0..200 {
+            if !c.step(1., true, &t).is_empty() {
+                break;
+            }
+        }
+        assert_eq!(c.reflected[0].look, [0x80, 0, 0, 30]);
     }
 
     #[test]

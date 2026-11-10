@@ -79,6 +79,8 @@ pub mod mickey;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
+pub mod spot_sounds;
+pub mod tutorial_pause;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod deck_tour;
@@ -555,6 +557,13 @@ pub enum HitVictim {
 }
 /// The effect owner id of an enemy attack's hit spark.
 pub const ENEMY_HIT_OWNER: u8 = 0xf9;
+/// The effect owners of the crowd of lasers' four elements (this plus the
+/// list: 0 the beams, 1 struck, 2 reflected, 3 gone).
+pub const LASER_FX: u8 = 0xe0;
+/// FUN_14053a3f0: the crowd's elements of its owner's container, in list
+/// order (0xe on the beams, 0x46 on the struck marks, 0x45 on the reflected
+/// ones, 0x46 on the gone ones).
+const LASER_ELEMENTS: [u16; 4] = [0xe, 0x46, 0x45, 0x46];
 /// Sora's key in the object sound banks (the PLAYER objentry id 0x236) and
 /// in the victim hit counters.
 pub const PLAYER_OBJECT: u32 = 0x236;
@@ -1638,9 +1647,23 @@ pub struct Game {
     /// Sound requests with a place (FUN_1401de150): (id, cause, scene
     /// position).
     pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
+    /// Where each placed request that follows its effect is this tick (id,
+    /// scene position; FUN_1402c58f0 -> FUN_1401deee0).
+    pub sound_follow: Vec<(u32, [f32; 3])>,
+    /// The final Xemnas's crowd of lasers as its host left it this tick
+    /// (actor, object, crowd), for its effects to draw.
+    pub laser_show: Option<(u64, u32, enemy::traps::laser::Crowd)>,
+    /// The looks the crowd's effects wrote back, for its host's next tick.
+    pub laser_looks: Option<enemy_script::LaserLooks>,
+    /// The actor whose crowd's four effects are started.
+    pub laser_fx: Option<u64>,
     /// How far this room's sounds carry (12soundinfo's 3D rate,
     /// FUN_1401def80).
     pub sound_range: f32,
+    /// The room reverb's wet return (presetWet × the 12soundinfo level).
+    pub reverb_wet: f32,
+    /// The room's spot sounds (`spot_sounds`).
+    pub spots: Vec<spot_sounds::Spot>,
     /// Items whose name window is due (FUN_1401595d0): the boxes that arrived.
     pub treasure_items: Vec<u16>,
     /// This tick's defeated objects' keys (FUN_1403db680) and the reaction
@@ -1806,6 +1829,9 @@ pub struct Audio {
     pub alarm: bool,
     /// The ambient bed that is playing (its request id).
     pub ambient: Option<u32>,
+    /// Placed requests that are playing: their raw volume, music flag and
+    /// whether their bus is 3D, kept so a moved source is placed again.
+    pub placed: HashMap<u32, (f32, bool, bool)>,
 }
 
 pub struct MenuState {
@@ -6087,7 +6113,22 @@ pub fn area_transition(
         0,
     );
     area.rendered = next.npcs.len();
-    game.world = RoomWorld::Map(MapWorld::new(next.take_collision()));
+    let collision = next.take_collision();
+    // FUN_140172a30 at collision load: the flagged polygons' spot sounds.
+    let spot = game
+        .step_info
+        .as_ref()
+        .filter(|(w, _)| *w == next.world)
+        .and_then(|(_, i)| i.spot(next.area));
+    game.spots = spot_sounds::collect(&collision, spot);
+    game.reverb_wet = audio::reverb::PRESET_WET
+        * audio::reverb::level(
+            game.step_info
+                .as_ref()
+                .filter(|(w, _)| *w == next.world)
+                .map_or(-1, |(_, i)| i.reverb(next.area)),
+        );
+    game.world = RoomWorld::Map(MapWorld::new(collision));
     game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
     game.ambient = room_ambient(&game.step_info, next.world, next.area);
     game.sound_range =
@@ -6104,8 +6145,17 @@ pub fn area_transition(
     fresh.ceiling_stop = old.ceiling_stop;
     game.sora.player = fresh;
     rig.collision = CameraCollision::new(&room);
+    let row = follow_camera::area_row(
+        next.state.setup.camera_mode,
+        area.source.camera_row_flag(world, number),
+    )
+    .unwrap_or(rig.camera.mode);
+    game.event(
+        serde_json::json!({"event":"camera_row","world":world,"area":number,
+        "kind":next.state.setup.camera_mode,"radius":row.radius,"fov":row.fov}),
+    );
     rig.camera = FollowCamera::new(
-        follow_camera::OUTDOOR,
+        row,
         &camera_input(
             &game.sora.player,
             game.sora.player.position,
@@ -8005,11 +8055,12 @@ pub fn menu_model_present(
         visual::room::set_positions(&mut meshes, &handle.0, positions);
     }
     // The member model is base Sora's walk; in a Drive form the room's
-    // clips are the form's.
+    // clips are the form's, and while a body change is still loading they
+    // are the old body's (Mickey's, just after he hands back).
     if game
         .drive
         .as_ref()
-        .is_some_and(|d| d.shown != 0 || d.outfit.is_some())
+        .is_some_and(|d| d.shown != 0 || d.outfit.is_some() || d.outfit_pending)
     {
         return;
     }
@@ -10158,6 +10209,34 @@ pub fn effects_tick(
         rival::swap(&mut game, r);
     }
     game.rivals = rivals;
+    // The crowd of lasers' elements (FUN_14053a3f0 starts them as the crowd
+    // is built, FUN_1403b6630 on its owner); they end with the crowd [I].
+    let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
+    if crowd.map(|c| c.0) != game.laser_fx {
+        if game.laser_fx.take().is_some() {
+            game.fx_release.extend((0..4).map(|k| LASER_FX + k));
+        }
+        if let Some((actor, object)) = crowd
+            && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
+        {
+            game.laser_fx = Some(actor);
+            for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
+                game.fx_queue.push(drive_fx::Placed {
+                    req: drive_fx::FxRequest {
+                        pax: pax.clone(),
+                        id,
+                        owner: LASER_FX + k as u8,
+                    },
+                    anchor: drive_fx::Anchor::World {
+                        at: Vec3::ZERO,
+                        pitch: 0.,
+                        yaw: 0.,
+                    },
+                });
+            }
+            game.event(serde_json::json!({"event":"laser_effects","tick":tick,"actor":actor,"object":object}));
+        }
+    }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     for request in std::mem::take(&mut game.effect_queue) {
         let (pax, element, world, label, bound) = match request {
@@ -10496,10 +10575,16 @@ pub fn effects_tick(
                 (pax, element, world, "system", None)
             }
         };
-        // The element's own sound [inferred: played as a plain request id].
-        // Only a positive id plays (FUN_1402c58f0); 0 is "no sound".
+        // The element's own sound: FUN_1402c58f0 requests it through
+        // FUN_1401de150 at the instance's place (FUN_1402be970). Only a
+        // positive id plays; 0 is "no sound". These sparks start with no
+        // wait and stay where they start.
         if element.sound > 0 {
-            game.sound_queue.push((element.sound as u32, "effect_se"));
+            game.sound_at.push((
+                element.sound as u32,
+                "effect_se",
+                [world[3][0], world[3][1], world[3][2]],
+            ));
         }
         let Some(dpx) = pax.effect(element.effect_number) else {
             continue;
@@ -11106,7 +11191,11 @@ pub fn rumble_output(
     }
 }
 
+/// Sora's motion sounds, voices and footsteps play at his origin
+/// (FUN_1403b5b40: obj+0x670) through FUN_1401de150; the 500xxx weapon ids
+/// at the wielder (FUN_1403dadf0).
 pub fn sora_sounds(game: &mut Game) {
+    let origin = game.sora.player.position;
     let clip = game.poses[&game.sora.player.pose_key()];
     let frame = game.sora.player.motion_frame(&game.clips);
     let started = game.action_started;
@@ -11116,7 +11205,7 @@ pub fn sora_sounds(game: &mut Game) {
     };
     for &(at, id) in &game.clip_poses[clip].sounds {
         if from.is_none_or(|f| at > f) && at <= frame {
-            game.sound_queue.push((id, "swing"));
+            game.sound_at.push((id, "swing", origin));
         }
     }
     game.sound_frame = Some((started, frame));
@@ -11141,7 +11230,7 @@ pub fn sora_sounds(game: &mut Game) {
             // the same tick (vtbl priority 3 against 4) gives way [I].
             let dying = game.sora.player.dead() && from.is_none();
             if dying && let Some(id) = v.pick(1, 2) {
-                game.sound_queue.push((id, "voice"));
+                game.sound_at.push((id, "voice", origin));
             }
             for &(at, n) in &clip.voices {
                 if from.is_none_or(|f| at > f)
@@ -11149,7 +11238,7 @@ pub fn sora_sounds(game: &mut Game) {
                     && !(dying && at == 0)
                     && let Some(id) = v.pick(1, n)
                 {
-                    game.sound_queue.push((id, "voice"));
+                    game.sound_at.push((id, "voice", origin));
                 }
             }
         }
@@ -11165,7 +11254,7 @@ pub fn sora_sounds(game: &mut Game) {
     game.move_se_scan = Some((key.0, key.1, looped));
     for &(at, id) in &clip.sounds {
         if from.is_none_or(|f| at > f) && at <= looped {
-            game.sound_queue.push((id, "move_se"));
+            game.sound_at.push((id, "move_se", origin));
         }
     }
     // Frame trigger 2: footsteps on the floor polygon's material. Only map
@@ -11182,7 +11271,7 @@ pub fn sora_sounds(game: &mut Game) {
                 && at <= looped
                 && let Some(id) = game.steps.id(game.step_bank, p0, material)
             {
-                game.sound_queue.push((id, "footstep"));
+                game.sound_at.push((id, "footstep", origin));
             }
         }
     }
@@ -11342,7 +11431,12 @@ pub fn play_sounds(
         let placed = listener.map_or((1., audio::spatial::centred()), |l| {
             l.place(to_world(at), range)
         });
-        let Audio { output, banks, .. } = &mut *audio;
+        let Audio {
+            output,
+            banks,
+            placed: playing,
+            ..
+        } = &mut *audio;
         let resolved = match banks.request(id) {
             Ok(r) => r,
             Err(error) => {
@@ -11356,12 +11450,96 @@ pub fn play_sounds(
             "at":at,"gain":out.map(|o| o.0),"pan":out.map(|o| o.1)}),
         );
         if let (Some(output), Some(r), Some((gain, pan))) = (output.as_ref(), resolved, out)
-            && gain > 0.
             && let Ok(mut mixer) = output.mixer.lock()
         {
-            for layer in r.layers {
-                mixer.play_panned(layer, id, gain, 1., pan);
+            // A followed request starts even when silent here: it may come
+            // into range as its source moves.
+            let follows = game.sound_follow.iter().any(|f| f.0 == id);
+            if gain > 0. || follows {
+                playing.insert(id, (r.raw, r.music, r.positional()));
+                // A 3D-bus sound also feeds the room reverb [I: which voices
+                // send is not traced, FUN_1400cf070's wantReverb].
+                let send = r.bus != 0 && visual::sound::bus_3d(r.bus);
+                for layer in r.layers {
+                    if send {
+                        mixer.play_reverberant(layer, id, gain, 1., pan);
+                    } else {
+                        mixer.play_panned(layer, id, gain, 1., pan);
+                    }
+                }
             }
+        }
+    }
+    // The room reverb's level (FUN_140137c00) and the spot sounds.
+    if let Some(output) = audio.output.as_ref()
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        mixer.set_reverb(game.reverb_wet);
+    }
+    if let Some(l) = listener.as_ref()
+        && !game.spots.is_empty()
+    {
+        let (start, stop) = spot_sounds::step(&mut game.spots, l);
+        let Audio { output, banks, .. } = &mut *audio;
+        for (i, at) in start {
+            let id = game.spots[i].sound;
+            let key = spot_sounds::SPOT_KEY | i as u32;
+            let Ok(Some(r)) = banks.request(id) else {
+                continue;
+            };
+            let (gain, pan) = r.placed(l.place(at, range));
+            game.spots[i].follow = Some((r.raw, r.music));
+            let polygon = game.spots[i].polygon;
+            game.event(serde_json::json!({"event":"spot_sound","tick":tick,"id":id,
+                "polygon":polygon,"at":at,"gain":gain,"pan":pan}));
+            if let Some(output) = output.as_ref()
+                && let Ok(mut mixer) = output.mixer.lock()
+            {
+                for layer in r.layers {
+                    mixer.play_reverberant(layer, key, gain, 1., pan);
+                }
+            }
+        }
+        if let Some(output) = output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for i in stop {
+                mixer.stop(spot_sounds::SPOT_KEY | i as u32);
+                let polygon = game.spots[i].polygon;
+                game.event(serde_json::json!({"event":"spot_sound_stop","tick":tick,
+                    "polygon":polygon}));
+            }
+            // A playing spot is heard from its fixed place as the camera
+            // moves (the LayoutManager's per-VSYNC distance and pan).
+            for (i, s) in game.spots.iter().enumerate() {
+                if let (spot_sounds::State::Playing(at), Some((raw, music))) = (&s.state, s.follow)
+                {
+                    let (v, pan) = l.place(*at, range);
+                    let gain = audio::spatial::curve(raw * v, music);
+                    mixer.place(spot_sounds::SPOT_KEY | i as u32, gain, pan);
+                }
+            }
+        }
+    }
+    // A playing request follows its effect (FUN_1401deee0 every frame;
+    // FUN_1401374e0 then moves the voice).
+    let follow = std::mem::take(&mut game.sound_follow);
+    let Audio { output, placed, .. } = &mut *audio;
+    if let Some(output) = output.as_ref()
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        placed.retain(|id, _| mixer.playing(*id));
+        for (id, at) in follow {
+            let Some(&(raw, music, positional)) = placed.get(&id) else {
+                continue;
+            };
+            if !positional {
+                continue;
+            }
+            let (v, pan) = listener.map_or((1., audio::spatial::centred()), |l| {
+                l.place(to_world(at), range)
+            });
+            mixer.place(id, audio::spatial::curve(raw * v, music), pan);
         }
     }
 }
@@ -12090,7 +12268,15 @@ pub fn hud_present(
             size: art.font.size.map(|v| v as usize),
             texel_scale: art.font.texel_scale as f32,
         });
-        draws.extend(w.draw(first, first + 1));
+        let icons = art.icons.as_ref().map(|i| {
+            textures.push(Texture {
+                rgba: &i.rgba,
+                size: i.size.map(|v| v as usize),
+                texel_scale: i.texel_scale as f32,
+            });
+            first + 2
+        });
+        draws.extend(w.draw_with_icons(first, first + 1, icons));
     }
     // Message windows (task priority 25000) draw above the HUD.
     if let Some(t) = &talk {
@@ -12227,7 +12413,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         action_started,
         autoplay,
         log,
-        sound_queue,
+        sound_at,
         effect_queue,
         fx_calls,
         magic,
@@ -12536,7 +12722,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             if let Some(&id) = rt.hit_sounds.get(&atkp)
                 && id >= 0
             {
-                sound_queue.push((id as u32, "hit"));
+                sound_at.push((id as u32, "hit", rt.enemy.position));
             }
             // Spark at the contact point on the target's hit shape
             // (FUN_1403d1b40; a sphere here, so height = radius).
@@ -12858,7 +13044,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         if let Some(&id) = rt.hit_sounds.get(&atkp)
             && id >= 0
         {
-            sound_queue.push((id as u32, "sora_hit"));
+            sound_at.push((id as u32, "sora_hit", player.position));
         }
         // Sora's own victim sound (FUN_140410d60), from his object's bank.
         if counted {
@@ -13033,7 +13219,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     {
         for &(at, id) in &c.sounds {
             if from.is_none_or(|t| at > t) && at <= e.motion_tick {
-                sound_queue.push((id, "enemy"));
+                sound_at.push((id, "enemy", e.position));
             }
         }
     }
@@ -14008,6 +14194,7 @@ pub fn finish(
     music: Option<Res<MusicRes>>,
     compose: Option<Res<Compose>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
 ) {
     // Unattended runs warm up once the music decodes have finished (they
     // compete with the first pipeline compiles).
@@ -14137,11 +14324,13 @@ pub fn finish(
         game.event(serde_json::json!({"event":"party_camp_verdict","pass":pass}));
     }
     let window_closed = closed.read().count() > 0;
-    if keys.just_pressed(KeyCode::Escape)
-        || window_closed
-        || autoplay_done
-        || game.limit.is_some_and(|n| game.tick >= n)
-    {
+    // Esc opens the Game Settings overlay (`game_settings`); its Quit Game
+    // leaves, as on PC.
+    let quit = match &game_settings {
+        Some(g) => g.quit,
+        None => keys.just_pressed(KeyCode::Escape),
+    };
+    if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
         let code = if game.autoplay.is_some() && (!autoplay_done || game.autoplay_failed) {
             1
         } else {
@@ -14539,12 +14728,16 @@ pub fn field_running(
     camp: Option<Res<CampRes>>,
     debug: Res<debug_menu::DebugMenu>,
     game_over: Option<Res<game_over::GameOverRes>>,
+    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
     game.field_step
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
+                && tutorial_pause.is_none_or(|p| !p.up())
+                && game_settings.is_none_or(|g| !g.up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
 }
@@ -14567,9 +14760,15 @@ pub fn camp_tick(
     debug: Res<debug_menu::DebugMenu>,
     controls: Res<input::Controls>,
     area: Option<Res<AreaRes>>,
+    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
+    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
 ) {
     let Some(mut c) = camp else { return };
     let c = &mut *c;
+    // FUN_1401572b0: while a system tutorial has pushed its pause definition,
+    // Start opens that (`tutorial_pause`) instead of the camp.
+    let tutorial_held =
+        tutorial.is_some_and(|t| t.open()) || tutorial_pause.is_some_and(|p| p.up());
     let (data, keyboard, glyph) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
     if keyboard {
         c.keyboard_last = true;
@@ -14581,6 +14780,11 @@ pub fn camp_tick(
     } else {
         glyph.map_or(c.glyph, usize::from)
     };
+    // Button Icons (CButtonIcon): a chosen type replaces the pad's own
+    // (FUN_1403af840 with Auto off).
+    if g != 0 && (1..=3).contains(&settings.current.button_icons) {
+        g = usize::from(settings.current.button_icons);
+    }
     // A window given a controller alone shows a pad's glyphs from the start.
     if g == 0
         && let Some(f) = input::pad_family(&pads, &controls)
@@ -15158,6 +15362,7 @@ pub fn camp_tick(
             game.event(serde_json::json!({"event":"camp_open","tick":tick}));
         }
     } else if c.curtain.is_none()
+        && !tutorial_held
         // A member being replaced: the camp's order is read from the field.
         && game.party.iter().all(|m| m.replacing.is_none())
         && (c.pad.pressed & 0x2 != 0
@@ -17028,6 +17233,7 @@ fn prepare_with(
     }
     let stay = loaded.stay;
     let arrival = loaded.arrival;
+    let first_room = loaded.area.as_ref().map(|(_, a)| (a.world, a.area));
     let step_bank = loaded
         .area
         .as_ref()
@@ -17521,7 +17727,13 @@ fn prepare_with(
         sound_queue: Vec::new(),
         info_texts: Vec::new(),
         sound_at: Vec::new(),
+        sound_follow: Vec::new(),
+        laser_show: None,
+        laser_looks: None,
+        laser_fx: None,
         sound_range: audio::spatial::silence_range(-1),
+        reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
+        spots: Vec::new(),
         treasure_items: Vec::new(),
         defeated_keys: Vec::new(),
         command_presses: Vec::new(),
@@ -17605,6 +17817,17 @@ fn prepare_with(
         autoplay_end,
     };
     game.event(loaded.summary);
+    // The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a
+    // room change sets them in `area_transition`).
+    if let Some((world, area)) = first_room {
+        game.sound_range = audio::spatial::silence_range(room_rate(&game.step_info, world, area));
+        let row = game.step_info.as_ref().filter(|(w, _)| *w == world);
+        game.reverb_wet = audio::reverb::PRESET_WET
+            * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
+        if let RoomWorld::Map(map) = &game.world {
+            game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
+        }
+    }
     game.refresh_gear();
     {
         let Game {
@@ -17668,6 +17891,7 @@ fn prepare_with(
         banks: loaded.banks,
         alarm: false,
         ambient: None,
+        placed: HashMap::new(),
     };
     let (talk, npc_model) = match loaded.npc {
         Some(n) => {
@@ -17926,9 +18150,26 @@ fn prepare_with(
     if let Some(e) = extension.as_mut() {
         e.setup_game(&mut game, &args)?;
     }
+    // The room's camera row (FUN_1403aa850 as the player is made).
+    let row = area_res
+        .as_ref()
+        .and_then(|a| {
+            follow_camera::area_row(
+                a.current.state.setup.camera_mode,
+                a.source.camera_row_flag(a.current.world, a.current.area),
+            )
+        })
+        .unwrap_or(follow_camera::OUTDOOR);
+    if let Some(a) = &area_res {
+        game.event(
+            serde_json::json!({"event":"camera_row","world":a.current.world,
+            "area":a.current.area,"kind":a.current.state.setup.camera_mode,
+            "radius":row.radius,"fov":row.fov}),
+        );
+    }
     let rig = CameraRig {
         camera: FollowCamera::new(
-            follow_camera::OUTDOOR,
+            row,
             &camera_input(
                 &game.sora.player,
                 game.sora.player.position,
@@ -17964,7 +18205,11 @@ fn prepare_with(
     } else {
         input_assign
     };
-    let controls = crate::pc_controls::load(input_assign, unattended_input);
+    let mut controls = crate::pc_controls::load(input_assign, unattended_input);
+    // The Game Settings overlay's saved Key Configuration.
+    if !unattended_input && let Some(keys) = &settings.current.keys {
+        keys.apply(&mut controls.bindings);
+    }
     let part_args = args.clone();
     let part = crate::host::Part::new(window_title, move |app: &mut crate::host::PartApp| {
         if let Some(area) = area_res {
@@ -18148,6 +18393,18 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             )
             .add_systems(Update, crate::skate::toggle)
             .add_systems(Update, settings_room::apply_settings)
+            .init_resource::<crate::game_settings::GameSettings>()
+            .add_systems(
+                Update,
+                (
+                    crate::game_settings::tick,
+                    crate::game_settings::open_keys,
+                    crate::game_settings::draw,
+                )
+                    .chain()
+                    // Over everything the room draws.
+                    .after(RoomSet::Finish),
+            )
             .add_systems(Update, rumble_output)
             .add_systems(
                 FixedUpdate,
@@ -18157,6 +18414,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         shop_room::open,
                         world_menu_room::open,
                         camp_tick,
+                        tutorial_pause::tick,
                         shop_room::shop_points,
                     )
                         .chain()
@@ -18284,6 +18542,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             camp_present,
                             game_over::present,
+                            tutorial_pause::present,
                             game_over::snap,
                             perf_overlay::sample,
                             perf_overlay::present.in_set(RoomSet::PerfPresent),

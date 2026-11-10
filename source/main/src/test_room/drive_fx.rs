@@ -209,6 +209,9 @@ struct Running {
     /// starts with the element, after its start wait.
     sound: Option<u32>,
     sound_wait: f32,
+    /// The sound once it plays: its request follows the element's place
+    /// every frame (FUN_1402c58f0 -> FUN_1401deee0).
+    followed: Option<u32>,
     /// A look's tint ([1; 4] for the element as drawn).
     tint: [f32; 4],
     /// Ticks until a look's element fades.
@@ -703,8 +706,9 @@ pub fn tick(
         {
             r.sound_wait -= 1.;
             if r.sound_wait <= 0. {
-                sounds.push(id);
+                sounds.push((id, effect_point(&r.instance.world)));
                 r.sound = None;
+                r.followed = Some(id);
             }
         }
     }
@@ -860,7 +864,7 @@ pub fn tick(
         if let Some(id) = sound
             && wait <= 0.
         {
-            sounds.push(id);
+            sounds.push((id, effect_point(&world)));
         }
         log.push(serde_json::json!({"event":"drive_effect","tick":tick,"element":req.id,
             "owner":req.owner,"bone":element.bone,"flags":element.flags,"dpd":dpx.dpd,"pdata":dpx.pdata}));
@@ -905,6 +909,7 @@ pub fn tick(
                 own_sound: sound,
                 sound: sound.filter(|_| wait > 0.),
                 sound_wait: wait,
+                followed: sound.filter(|_| wait <= 0.),
                 tint: style.tint,
                 life: style.life.map(|l| l + wait),
                 styled: style.life.map(|_| tick),
@@ -918,8 +923,10 @@ pub fn tick(
             "evicted":evicted}),
         );
     }
-    for s in sounds {
-        game.sound_queue.push((s, "drive_effect_se"));
+    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
+    // at the instance's place (FUN_1402be970).
+    for (s, at) in sounds {
+        game.sound_at.push((s, "drive_effect_se", at));
     }
     for v in log {
         game.event(v);
@@ -1015,7 +1022,40 @@ pub fn tick(
                 r.instance.fade_out(LIFE_FADE);
             }
         }
+        // FUN_1402c58f0: a playing sound moves with its element
+        // (FUN_1401deee0).
+        if let Some(id) = r.followed {
+            game.sound_follow
+                .push((id, effect_point(&r.instance.world)));
+        }
+        // The crowd of lasers' lists, in the scene's frame (FUN_1402bebf0).
+        let laser = r.owner.wrapping_sub(super::LASER_FX);
+        let shown = game
+            .laser_show
+            .as_ref()
+            .filter(|_| laser < 4)
+            .map(|(actor, _, crowd)| {
+                r.instance.user = laser_lists(crowd, laser);
+                super::enemy_script::LaserLooks {
+                    actor: *actor,
+                    beams: crowd.beams.iter().map(|b| b.look()).collect(),
+                    marks: [&crowd.struck, &crowd.reflected, &crowd.gone]
+                        .map(|l| l.iter().map(|m| m.look).collect()),
+                }
+            });
+        if laser < 4 && shown.is_none() {
+            // The crowd is gone: its lists with it.
+            r.instance.user = ::effect::UserLists::default();
+        }
         let mut q = r.instance.frame(&view, &mut fx.rng);
+        if let Some(fresh) = shown {
+            let looks = game.laser_looks.get_or_insert(fresh);
+            let user = std::mem::take(&mut r.instance.user);
+            match laser {
+                0 => looks.beams = user.segments.iter().map(|s| s.look).collect(),
+                k => looks.marks[k as usize - 1] = user.points.iter().map(|p| p.look).collect(),
+            }
+        }
         let tint = faded.map_or(r.tint, |a| {
             let t = r.tint;
             [t[0], t[1], t[2], t[3] * a]
@@ -1395,6 +1435,48 @@ pub fn present(
     fx.meshes.finish(&mut commands, &mut seen);
 }
 
+/// The list a crowd of lasers' element draws (0 the beams' segments, 1..3
+/// the struck, reflected and gone marks), engine points turned to the
+/// scene's frame.
+fn laser_lists(crowd: &enemy::traps::laser::Crowd, list: u8) -> ::effect::UserLists {
+    let scene = |v: [f32; 3]| [v[0], -v[1], -v[2]];
+    let marks = match list {
+        0 => {
+            return ::effect::UserLists {
+                points: Vec::new(),
+                segments: crowd
+                    .beams
+                    .iter()
+                    .map(|b| ::effect::UserSegment {
+                        direction: scene(b.velocity),
+                        at: scene(b.position),
+                        look: b.look(),
+                    })
+                    .collect(),
+            };
+        }
+        1 => &crowd.struck,
+        2 => &crowd.reflected,
+        _ => &crowd.gone,
+    };
+    ::effect::UserLists {
+        points: marks
+            .iter()
+            .map(|m| ::effect::UserPoint {
+                at: scene(m.at),
+                look: m.look,
+            })
+            .collect(),
+        segments: Vec::new(),
+    }
+}
+
+/// An effect instance's place (FUN_1402be970 reads the instance matrix's
+/// translation), in the scene space `Game::sound_at` takes.
+pub fn effect_point(world: &::effect::math::Mat) -> [f32; 3] {
+    [world[3][0], world[3][1], world[3][2]]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1419,6 +1501,7 @@ mod tests {
             bullet: None,
             sound: None,
             sound_wait: 0.,
+            followed: None,
             tint: [1.; 4],
             life: None,
             styled: None,

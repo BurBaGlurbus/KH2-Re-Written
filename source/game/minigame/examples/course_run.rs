@@ -117,6 +117,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         ids.truncate(40);
         println!("po_07 nodes {}: {ids:?}", tiaf.nodes.len());
+        for (i, n) in tiaf.nodes.iter().enumerate().take(5) {
+            for k in [0usize, 150, 300, 600, 1000] {
+                if let Some(k) = n.keys.get(k) {
+                    println!(
+                        "po_07 raw node#{i} key t {} pos {:?} rot {:?}",
+                        k.time, k.pos, k.rot
+                    );
+                }
+            }
+        }
+        // Where each record's Sora frame (sub 2) and camera (sub 1) are at
+        // the record's start and end.
+        let mut cache = minigame::course::path::NodeCache::new(&tiaf);
+        for s in &mpop.sections {
+            for t in [s.start as f32, s.end as f32] {
+                cache.evaluate(&tiaf, t);
+                let p = |sub| cache.world(&tiaf, s.node_id, sub).map(|m| (m[3], m[2]));
+                println!(
+                    "po_07 node {} at {t}: sora {:?} camera {:?}",
+                    s.node_id,
+                    p(2),
+                    p(1)
+                );
+            }
+        }
     }
     // A Blustery Rescue's camera path (po_06 #1 TIAFPBIN): each node's
     // id, key count and first / last keys.

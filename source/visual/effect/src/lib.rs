@@ -23,6 +23,8 @@ mod shipoly;
 mod tail;
 mod tail2;
 mod thunder;
+mod user_ctrl;
+pub use user_ctrl::{PLAIN as USER_PLAIN, UserLists, UserPoint, UserSegment};
 
 use data::object_effect::{Dpd, Program, i32_at, u32_at};
 use math::{IDENTITY, Mat, Vec4};
@@ -253,6 +255,8 @@ pub(crate) struct Ctx<'a> {
     pub flags: &'a mut [u8; 3],
     /// The trail's two world points of this frame (see [`Instance::trail`]).
     pub trail: Option<[[f32; 3]; 2]>,
+    /// The lists the owner gave the instance (see [`Instance::user`]).
+    pub user: &'a mut UserLists,
 }
 
 /// A running effect.
@@ -285,6 +289,11 @@ pub struct Instance {
     /// follows this frame: the element's BonePos pair on its bone. The
     /// host sets it before [`Instance::frame`].
     pub trail: Option<[[f32; 3]; 2]>,
+    /// The point and segment lists an object hands the instance
+    /// (FUN_1402bebe0 / FUN_1402bebd0), read and stepped by the UserCtrl
+    /// programs. The host sets them before [`Instance::frame`] and reads the
+    /// stepped looks back after it.
+    pub user: UserLists,
     /// pppRyjMngFlag bytes: draw layer, pause, camera offset.
     flags: [u8; 3],
     next_serial: u64,
@@ -333,6 +342,7 @@ impl Instance {
             refractions: Vec::new(),
             screen_scale: DEFAULT_SCREEN_SCALE,
             trail: None,
+            user: UserLists::default(),
             flags: [0; 3],
             next_serial: 1,
             released: false,
@@ -450,6 +460,7 @@ impl Instance {
         let mut triangles = Vec::new();
         let mut refractions = Vec::new();
         let mut flags = self.flags;
+        let mut user = std::mem::take(&mut self.user);
         let mut ctx = Ctx {
             dpd: &dpd,
             world,
@@ -473,9 +484,11 @@ impl Instance {
             catch_up: false,
             flags: &mut flags,
             trail: self.trail,
+            user: &mut user,
         };
         self.update_pass(&mut ctx);
         self.draw_pass(&mut ctx, true);
+        self.user = user;
         self.unsupported = unsupported;
         self.model_draws = model_draws;
         self.triangles = triangles;

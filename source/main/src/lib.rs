@@ -9,6 +9,7 @@ pub mod crowds;
 pub mod cutscene;
 pub mod early_renderer;
 pub mod ending;
+pub mod game_settings;
 pub mod gummi_flight;
 pub mod host;
 pub mod image_inspector;

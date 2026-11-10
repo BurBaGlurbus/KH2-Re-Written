@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 mod cpal_device;
 pub mod memory;
+pub mod reverb;
 pub mod spatial;
 #[cfg(windows)]
 mod winmm;
@@ -69,6 +70,8 @@ struct Voice {
     /// stops (or pauses) the voice.
     fade: Option<(f32, f32, FadeEnd)>,
     paused: bool,
+    /// The voice also feeds the room reverb (`reverb`).
+    send: bool,
 }
 
 /// What happens when a fade reaches its target.
@@ -93,6 +96,9 @@ pub struct Mixer {
     /// The loudest output sample since `take_peak` (a check that sound
     /// reaches the device).
     peak: u16,
+    /// The room reverb and its mono send buffer.
+    reverb: Option<reverb::Reverb>,
+    send: Vec<f32>,
 }
 
 /// Output volumes: `music` for the voices of `music_keys`, `effects` for
@@ -127,6 +133,30 @@ impl Mixer {
 
     /// `play` with left and right gains for a mono clip.
     pub fn play_panned(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32, pan: [f32; 2]) {
+        self.start(clip, key, gain, pitch, pan, false);
+    }
+
+    /// `play_panned` for a voice that also feeds the room reverb (its pan
+    /// gains summed to mono, send 1.0: FUN_1400d18f0).
+    pub fn play_reverberant(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32, pan: [f32; 2]) {
+        self.start(clip, key, gain, pitch, pan, true);
+    }
+
+    /// The reverb's wet return (presetWet × the room's level); 0 turns it
+    /// off.
+    pub fn set_reverb(&mut self, wet: f32) {
+        match self.reverb.as_mut() {
+            Some(r) => r.wet = wet,
+            None if wet > 0. => {
+                let mut r = reverb::Reverb::new(RATE);
+                r.wet = wet;
+                self.reverb = Some(r);
+            }
+            None => {}
+        }
+    }
+
+    fn start(&mut self, clip: Clip, key: u32, gain: f32, pitch: f32, pan: [f32; 2], send: bool) {
         if clip.frames() == 0 {
             return;
         }
@@ -153,7 +183,23 @@ impl Mixer {
             pan,
             fade: None,
             paused: false,
+            send,
         });
+    }
+
+    /// Moves the voices of `key` to a new gain and stereo place (a placed
+    /// request that follows its source, FUN_1401deee0). A fading voice
+    /// keeps its fade's gain; voices of two or more channels keep their
+    /// own pan.
+    pub fn place(&mut self, key: u32, gain: f32, pan: [f32; 2]) {
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            if v.fade.is_none() {
+                v.gain = gain;
+            }
+            if v.clip.channels == 1 {
+                v.pan = pan;
+            }
+        }
     }
 
     /// Ramps the voices of `key` linearly to `target` over `seconds`.
@@ -236,6 +282,9 @@ impl Mixer {
         let mut sum = std::mem::take(&mut self.sum);
         sum.clear();
         sum.resize(out.len(), 0.);
+        let mut send = std::mem::take(&mut self.send);
+        send.clear();
+        send.resize(out.len() / 2, 0.);
         let gains = &self.gains;
         if let Some(stream) = self.stream.as_mut() {
             let rendered = &mut self.rendered;
@@ -256,7 +305,7 @@ impl Mixer {
                 gains.effects
             };
             let frames = v.clip.frames();
-            for pair in sum.as_chunks_mut::<2>().0 {
+            for (n, pair) in sum.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let mut ended = None;
                 if let Some((step, target, end)) = v.fade {
                     v.gain += step;
@@ -284,8 +333,13 @@ impl Mixer {
                 } else {
                     a
                 };
-                pair[0] += (a[0] + (b[0] - a[0]) * t) * v.gain * bus * v.pan[0];
-                pair[1] += (a[1] + (b[1] - a[1]) * t) * v.gain * bus * v.pan[1];
+                let l = (a[0] + (b[0] - a[0]) * t) * v.gain * bus * v.pan[0];
+                let r = (a[1] + (b[1] - a[1]) * t) * v.gain * bus * v.pan[1];
+                pair[0] += l;
+                pair[1] += r;
+                if v.send {
+                    send[n] += l + r;
+                }
                 v.position += v.step;
                 match ended {
                     Some(FadeEnd::Stop) => return false,
@@ -298,6 +352,14 @@ impl Mixer {
             }
             true
         });
+        if let Some(reverb) = self.reverb.as_mut().filter(|r| r.wet > 0.) {
+            for (pair, &x) in sum.as_chunks_mut::<2>().0.iter_mut().zip(&send) {
+                let y = reverb.process(x) * reverb.wet;
+                pair[0] += y;
+                pair[1] += y;
+            }
+        }
+        self.send = send;
         let mut peak = 0u16;
         for (o, s) in out.iter_mut().zip(&sum) {
             *o = s.clamp(-32768., 32767.) as i16;
@@ -386,6 +448,19 @@ mod tests {
         mixer.mix(&mut out);
         assert!(mixer.playing(77));
         assert!(!mixer.playing(5));
+    }
+
+    #[test]
+    fn a_placed_voice_moves_with_its_source() {
+        let mut m = Mixer::default();
+        let mut looped = clip(&[1000, 1000], 1, RATE);
+        looped.loop_frames = Some((0, 2));
+        m.play_panned(looped, 9, 1., 1., [1., 0.25]);
+        m.place(9, 0.5, [0.2, 1.]);
+        m.place(10, 0., [0., 0.]);
+        let mut out = [0i16; 2];
+        m.mix(&mut out);
+        assert_eq!(out, [100, 500]);
     }
 
     #[test]

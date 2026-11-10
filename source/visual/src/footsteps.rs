@@ -62,6 +62,20 @@ impl WorldInfo {
         self.word(room, RATE).unwrap_or(-1)
     }
 
+    /// The room's reverb level word (+0x00, FUN_140137c00; −1 without a
+    /// row).
+    pub fn reverb(&self, room: u8) -> i16 {
+        self.word(room, 0).unwrap_or(-1)
+    }
+
+    /// The room's spot sound (+0x0A, FUN_140189b60): its number in the
+    /// ambient bank, when the row names one.
+    pub fn spot(&self, room: u8) -> Option<u32> {
+        let bank = self.word(room, AMBIENT_BANK)?;
+        let n = self.word(room, 0x0a)?;
+        (bank > 0 && n > 0).then(|| bank as u32 * 1000 + n as u32 % 1000)
+    }
+
     /// The ambient bed's request id (`bank * 1000 + number`) in `room`;
     /// None without a row or with no bed (number -1, or no bank).
     pub fn ambient(&self, room: u8) -> Option<u32> {

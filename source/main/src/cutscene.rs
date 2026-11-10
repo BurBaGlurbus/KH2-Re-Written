@@ -361,6 +361,14 @@ fn setup(
             sheet.texel_scale as f32,
         ));
     }
+    if let Some(plane) = balloons.icon_plane.take() {
+        balloons.icons = Some(frame.add_sheet(
+            &mut images,
+            plane.rgba,
+            plane.size,
+            plane.texel_scale as f32,
+        ));
+    }
     // The pause list's art (pause.2ld image 0) and the system font.
     if let Some((t, scale)) = pause.src.layout.texture_for(0, 0) {
         let (rgba, size) = (t.rgba.clone(), t.size);
@@ -1474,6 +1482,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     }
     let balloons = stage::Balloons {
         sheet: loaded.window,
+        icon_plane: loaded.icons,
+        tutorial_colour: loaded.tutorial_colour,
         ..Default::default()
     };
     let mut motions_by_actor: HashMap<i16, HashMap<String, Arc<InterpolatedMotion>>> =
