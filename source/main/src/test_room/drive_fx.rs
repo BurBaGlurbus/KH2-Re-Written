@@ -68,6 +68,11 @@ fn bullet_at(game: &Game, key: u64) -> Option<([f32; 3], [f32; 3])> {
         .chain(game.rivals.iter().filter_map(|r| r.own.drive.as_ref()))
         .find_map(|d| d.bullets.iter().find(|b| b.key == key))
         .map(|b| (b.pos, b.dir))
+        .or_else(|| {
+            // Mickey's Pearl orbs (`mickey::pearl`).
+            let p = game.mickey.as_ref()?.pearls.iter().find(|p| p.fx == key)?;
+            Some((p.pos, p.dir))
+        })
 }
 
 /// An instance's world matrix at `at` turned to `dir` (scene coordinates),
@@ -718,6 +723,27 @@ pub fn tick(
             }
         } else {
             fx.running.retain(|r| r.bullet.is_none_or(|b| b.0 != key));
+        }
+    }
+    // Pearl's orbs: faded over 16 frames as their life runs out
+    // (`effect_fadeout(fx, 16.0, 0)`), ended with the effect.
+    let pearl_ends = game
+        .mickey
+        .as_mut()
+        .map(|m| std::mem::take(&mut m.pearl_ends))
+        .unwrap_or_default();
+    for (key, fade) in pearl_ends {
+        match fade {
+            Some(frames) => {
+                for r in fx
+                    .running
+                    .iter_mut()
+                    .filter(|r| r.bullet.is_some_and(|b| b.0 == key))
+                {
+                    r.instance.fade_out(frames);
+                }
+            }
+            None => fx.running.retain(|r| r.bullet.is_none_or(|b| b.0 != key)),
         }
     }
     // Effects displaced from the hit-effect ring fade out over four frames.

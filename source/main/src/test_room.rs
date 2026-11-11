@@ -9830,6 +9830,8 @@ pub fn simulate(
         (room_hooks.after_magic)(&mut game);
         // Wisdom's shots join the spell volumes before the hits are tested.
         drive_room::shots(&mut game);
+        // Mickey's Pearl orbs likewise.
+        mickey::pearl_tick(&mut game);
         item_room::tick(&mut game, tick);
         // The area's zone task (FUN_1403a4f90, priority 12000) runs after the
         // objects: exits are tested against Sora's new position.

@@ -46,7 +46,20 @@ pub struct MickeyTurn {
     pub sora_mp: player::magic::Mp,
     /// The friends FUN_140400a30 took off the field.
     pub left: Vec<usize>,
+    /// Pearl's cost the press stored (obj+0xd58), spent at the motion's
+    /// trigger (FUN_1403d7e90).
+    pub pearl_cost: i32,
+    /// Pearl's orbs in flight (`player::pearl`) and the serial of their
+    /// attack and effect keys.
+    pub pearls: Vec<player::pearl::Pearl>,
+    pub pearl_serial: u64,
+    /// Orb effects to fade (Some(frames)) or end (None) this tick, by effect
+    /// key; `drive_fx` acts on them.
+    pub pearl_ends: Vec<(u64, Option<f32>)>,
 }
+
+/// Pearl's attack and effect keys (beside the Wisdom bullets' 1 << 60).
+pub const PEARL_KEYS: u64 = 1 << 59;
 
 /// SSTM words (DAT_142ae5760): +0xd4 light step, +0xd8 base, +0xdc least.
 fn sstm(game: &Game, offset: usize) -> Option<f32> {
@@ -173,6 +186,10 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         sora_vitals,
         sora_mp,
         left,
+        pearl_cost: 0,
+        pearls: Vec::new(),
+        pearl_serial: 0,
+        pearl_ends: Vec::new(),
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
@@ -273,8 +290,9 @@ pub fn press(game: &mut Game, command: u16) {
         return;
     };
     let tick = game.tick;
-    // [I] Pearl takes its MP cost (the command's +0x1c, 18) as a deck row
-    // with a cost does; without the MP it is not taken.
+    // FUN_140415500 (vtable +0x138) stores Pearl's cost (the command's +0x1c,
+    // 18) in obj+0xd58; the motion's trigger spends it (`pearl`). [I] Without
+    // the MP the command is not taken.
     if command == mickey::command::PEARL {
         let cost = game
             .second_deck
@@ -289,7 +307,7 @@ pub fn press(game: &mut Game, command: u16) {
             game.mickey = Some(m);
             return;
         }
-        game.sora.player.mp.cur -= cost;
+        m.pearl_cost = cost;
     }
     let r = m.turn.press(command);
     game.event(
@@ -334,6 +352,167 @@ fn apply(game: &mut Game, r: &Requests) {
         serde_json::json!({"event":"mickey_motion","tick":tick,"slot":slot,
         "started":started}),
     );
+}
+
+/// The enemies Pearl may aim at: the room's enemy and the battle actors.
+fn pearl_candidates(game: &Game) -> Vec<(player::pearl::Candidate, f32)> {
+    let mut out = Vec::new();
+    if let Some(rt) = game.enemy.as_ref().filter(|rt| rt.enemy.targetable())
+        && let Some(t) = enemy_targets(rt).first()
+    {
+        out.push((
+            player::pearl::Candidate {
+                key: u64::MAX,
+                centre: t.centre,
+            },
+            t.radius,
+        ));
+    }
+    for g in &game.gallery_targets {
+        out.push((
+            player::pearl::Candidate {
+                key: g.key,
+                centre: g.centre.to_array(),
+            },
+            g.radius,
+        ));
+    }
+    out
+}
+
+/// Pearl in the field (Mickey's `mickey` program, `player::pearl`): motion
+/// 0xc2's frame trigger 1 with argument 1 (frame 40) spends the stored cost
+/// (trap 1:276, FUN_1403d7e90) and fires one orb from the weapon tip (where
+/// element 1 starts, bone 0x4003). Each orb is element 2 on Mickey's PAX
+/// carrying an ATKP 1151 volume; hitting its own target bounces it on.
+pub fn pearl_tick(game: &mut Game) {
+    let Some(mut m) = game.mickey.take() else {
+        return;
+    };
+    if !m.fell {
+        pearl(game, &mut m);
+    }
+    game.mickey = Some(m);
+}
+
+fn pearl(game: &mut Game, m: &mut MickeyTurn) {
+    use player::pearl::{self, Pearl};
+    let tick = game.tick;
+    let candidates = pearl_candidates(game);
+    let list: Vec<pearl::Candidate> = candidates.iter().map(|c| c.0).collect();
+    let mickey_at = game.sora.player.position;
+    // Orbs whose attack struck this tick: on their own target they bounce.
+    let hits = game
+        .magic
+        .as_ref()
+        .map(|mg| mg.last_hits.clone())
+        .unwrap_or_default();
+    for p in &mut m.pearls {
+        if !hits.contains(&p.key) {
+            continue;
+        }
+        // [I] The hit callback compares the struck object with the orb's
+        // target (obj_cmp); here the hit counts as its target's when the orb
+        // touches that target's sphere.
+        let own = p
+            .target
+            .and_then(|k| candidates.iter().find(|c| c.0.key == k));
+        let on_target = own.is_some_and(|(c, r)| {
+            let d = [0, 1, 2].map(|k| c.centre[k] - p.pos[k]);
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= pearl::RADIUS + r
+        });
+        if on_target {
+            m.pearl_serial += 1;
+            let key = PEARL_KEYS | m.pearl_serial;
+            p.bounce(key, mickey_at, &list);
+            game.event(serde_json::json!({"event":"pearl_bounce","tick":tick,
+                "key":key,"target":p.target}));
+        }
+    }
+    // The trigger: TR16 n = 1 at frame 40 of motion 0xc2.
+    let clip = game.sora.player.clip(&game.clips);
+    let fired = game.sora.player.action == Action::Scripted(mickey::motion::PEARL as u16)
+        && clip
+            .effects
+            .iter()
+            .any(|&(f, n)| n == pearl::TRIGGER && game.sora.player.passed(f));
+    if fired {
+        let cost = std::mem::take(&mut m.pearl_cost);
+        game.sora
+            .player
+            .mp
+            .change(-cost, player::magic::CHARGE_LENGTH);
+        game.sora.player.mp_charging = game.sora.player.mp.charging();
+        let p = game.sora.player.position;
+        let muzzle =
+            drive_fx::blade_tip(game, 0).map_or([p[0], p[1] + 100., p[2]], |t| t.to_array());
+        let lock = game
+            .selected_target
+            .filter(|_| game.target_locked)
+            .and_then(|at| {
+                list.iter()
+                    .min_by(|a, b| {
+                        let d = |c: &pearl::Candidate| {
+                            (0..3).map(|k| (c.centre[k] - at[k]).powi(2)).sum::<f32>()
+                        };
+                        d(a).total_cmp(&d(b))
+                    })
+                    .map(|c| c.key)
+            });
+        m.pearl_serial += 1;
+        let key = PEARL_KEYS | m.pearl_serial;
+        let orb = Pearl::launch(key, muzzle, game.sora.player.yaw, mickey_at, lock, &list);
+        game.event(
+            serde_json::json!({"event":"pearl_fired","tick":tick,"key":key,
+            "cost":cost,"mp":game.sora.player.mp.cur,"target":orb.target,"at":muzzle}),
+        );
+        if let Some(d) = game.drive.as_ref()
+            && let Some(pax) = d.paxes.get(&d.shown).cloned()
+        {
+            let owner = d.shown;
+            game.fx_queue.push(drive_fx::Placed {
+                req: drive_fx::FxRequest {
+                    pax,
+                    id: pearl::ORB_ELEMENT,
+                    owner,
+                },
+                anchor: drive_fx::Anchor::Bullet(orb.fx),
+            });
+        }
+        m.pearls.push(orb);
+    }
+    // The flight, then each orb's volume for the hit pass.
+    let ends = &mut m.pearl_ends;
+    m.pearls.retain_mut(|p| {
+        let target = p
+            .target
+            .and_then(|k| list.iter().find(|c| c.key == k))
+            .map(|c| c.centre);
+        let was_fading = p.fading();
+        let live = p.step(target);
+        if !was_fading && p.fading() {
+            ends.push((p.fx, Some(pearl::FADE)));
+        }
+        if !live {
+            ends.push((p.fx, None));
+        }
+        live
+    });
+    if let Some(mg) = game.magic.as_mut() {
+        for p in m.pearls.iter().filter(|p| p.speed > 0.) {
+            mg.volumes.push(player::magic::Volume {
+                key: p.key,
+                atkp: pearl::ATKP,
+                sub: 0,
+                centre: p.pos,
+                radius: pearl::RADIUS,
+                height: pearl::RADIUS,
+                previous: p.previous(),
+                moving: Some(p.dir),
+                role: player::magic::Role::Damage,
+            });
+        }
+    }
 }
 
 /// Record 1's offer while Mickey plays: his light, or the revive on Sora.

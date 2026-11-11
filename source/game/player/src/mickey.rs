@@ -32,7 +32,9 @@ pub const SORA_DOWN_SLOT: i32 = 0xfc;
 pub const ARRIVE_RADIUS: f32 = 200.;
 /// The commands FUN_140415500 takes before the player's own handler.
 pub mod command {
-    /// Plays motion 0xc2, then queues slot 4 (cost 18: Pearl [I]).
+    /// Plays motion 0xc2, then queues slot 4. The press stores the cost (18,
+    /// obj+0xd58); the motion's frame-40 trigger spends it and fires the orb
+    /// (`crate::pearl`).
     pub const PEARL: u16 = 0x1c4;
     /// Gathers light: motion 0xc1 for 120 frames.
     pub const LIGHT: u16 = 0x1c7;
