@@ -258,9 +258,9 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             });
         }
     }
-    // The final ride's vehicle shots (minigame_room.rs): Laser's homing
-    // shots, each an attack sphere of its own.
-    for (key, atkp, centre, radius) in super::minigame_room::vehicle_volumes() {
+    // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
+    // shots, each an attack sphere of its own, and the Megalaser's lines.
+    for (key, atkp, spheres) in super::minigame_room::vehicle_volumes() {
         if !ensure_attack_rows(rt, atkp, 0) {
             continue;
         }
@@ -268,7 +268,10 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             key: super::minigame_room::VEHICLE_KEY | key,
             atkp,
             sub: 0,
-            centres: vec![(centre, radius, radius, None)],
+            centres: spheres
+                .into_iter()
+                .map(|(centre, radius)| (centre, radius, radius, None))
+                .collect(),
             moving: None,
             magic: None,
             guard: false,

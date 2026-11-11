@@ -591,6 +591,21 @@ mod gauge_tests {
     use crate::world::{GAUGE_EMPTY, GAUGE_FULL, Gauge, Teamwork};
 
     #[test]
+    fn a_host_word_and_a_script_block_are_one_store() {
+        // The final ride's host writes B_EX270_SIDECAR's flag where
+        // EH_G_EX290's `teamwork_alloc(50, 48)` block reads it.
+        let mut t = Teamwork::default();
+        *t.block_word(50, 49, 32).unwrap() = 1;
+        let (handle, new) = t.block(50, 49);
+        assert!(!new);
+        let (other, _) = t.block(7, 8);
+        assert_ne!(handle, other);
+        assert_eq!(t.block_word(50, 49, 32).copied(), Some(1));
+        assert_eq!(t.block_word(50, 49, 36).copied(), Some(0));
+        assert_eq!(t.block_word(7, 8, 4).copied(), Some(0));
+    }
+
+    #[test]
     fn a_gauge_holds_within_its_range_and_signals_its_ends() {
         let mut t = Teamwork {
             gauges: vec![Gauge {

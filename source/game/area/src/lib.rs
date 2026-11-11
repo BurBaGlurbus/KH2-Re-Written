@@ -261,6 +261,27 @@ impl Area {
         out
     }
 
+    /// `trap_unit_enable` / `trap_unit_disable` (FUN_140431000 /
+    /// FUN_140430ff0): the first spawn object whose point id (record +2) is
+    /// `id` has bit 0 of its status word (+4: disabled) cleared or set.
+    /// Returns whether a point matched. [The exe writes past the table when
+    /// none does; nothing happens here.]
+    pub fn set_unit(&mut self, id: u32, enabled: bool) -> bool {
+        let Some(o) = self
+            .objects
+            .iter_mut()
+            .find(|o| u32::from(o.point.id) == id)
+        else {
+            return false;
+        };
+        if enabled {
+            o.flags &= !1;
+        } else {
+            o.flags |= 1;
+        }
+        true
+    }
+
     /// Entities of spawn type 2 (zone pop-in, FUN_1403fe320 case 5) of
     /// activated points, in file order. `point` is the object index.
     pub fn zone_spawns(&self, objentry_type: impl Fn(u32) -> Option<u8>) -> Vec<Spawn> {
@@ -774,6 +795,19 @@ mod tests {
             [35]
         );
         assert_eq!(a.objects[0].wave, 1);
+    }
+
+    #[test]
+    fn units_switch_the_matching_point() {
+        // FUN_140431000 / FUN_140430ff0: by point id (40 here), bit 0 only.
+        let mut a = group(vec![member(34, 0, 0)]);
+        a.objects[0].flags = 1 | 2;
+        assert!(a.set_unit(40, true));
+        assert_eq!(a.objects[0].flags, 2);
+        assert!(a.set_unit(40, false));
+        assert_eq!(a.objects[0].flags, 3);
+        assert!(!a.set_unit(41, true));
+        assert_eq!(a.objects[0].flags, 3);
     }
 
     #[test]

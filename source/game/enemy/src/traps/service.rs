@@ -798,12 +798,12 @@ fn summon_is_tink_exist(
 /// 1:202 and 1:203 FUN_140430ff0 / FUN_140431000: bit 0 of the unit's status
 /// word in the area's enemy unit table (DAT_142ae8134..).
 fn unit_disable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.units_disabled.insert(args[0].value);
+    ctx.world.unit_requests.push((args[0].value, false));
     Ok(())
 }
 
 fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.units_disabled.remove(&args[0].value);
+    ctx.world.unit_requests.push((args[0].value, true));
     Ok(())
 }
 

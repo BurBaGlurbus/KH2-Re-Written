@@ -11,6 +11,25 @@ pub const CMD_DRAIN: u16 = 618; // 0x26a, message eh 0x4952 "Drain"
 pub const CMD_MEGALASER: u16 = 655; // 0x28f, reaction "Megalaser", offered on record 1
 /// TR11 words 39 / 77: a Laser or Drain needs 30 frames since the last one.
 pub const COOLDOWN: f32 = 30.0;
+/// Words 2149 / 2163: the Megalaser's aim holds 60 frames, then sweeps.
+pub const BEAM_AIM_HOLD: f32 = 60.0;
+pub const BEAM_SWEEP: f32 = 0.003636;
+/// `teamwork_alloc(50, 48)` (B_EX270_SIDECAR word 5252, EH_G_EX290 word
+/// 4894): the block both scripts call `W0`. +32 is 1 while the Drain's
+/// effect 6 lives (words 1635..1655); +36 is set by an enemy shot the Drain
+/// took (EH_G_EX290 words 4385..4394), which the vehicle clears (word 2808).
+pub const SHARED_KEY: i32 = 50;
+pub const SHARED_BYTES: u32 = 48;
+pub const DRAIN_FLAG: u32 = 32;
+/// +16: the vehicle's own object reference (word 5263 copies it there).
+pub const VEHICLE_REF: u32 = 16;
+pub const ABSORBED_FLAG: u32 = 36;
+/// The Drain's effect 6 (`obj_effect_start_bind(vehicle, 6)`, word 1617)
+/// runs 78 frames in the room's effect VM [I: stepped once from the
+/// installed b_ex270 PAX, not timed in the original].
+pub const DRAIN_LIFE: f32 = 78.0;
+/// The Laser's searcher (word 393: `target_search` type 3, 500..5000).
+pub const SEARCH_RANGE: (f32, f32) = (500.0, 5000.0);
 
 /// ATKP rows (installed 00battle.bin, `atkp` v6): (id, power, element, reaction, interval).
 pub const ATK_LASER_SHOT: (u16, u16, u8, u8, u8) = (1342, 100, 5, 4, 0);
@@ -166,7 +185,10 @@ impl Sidecar {
         ev
     }
 
-    /// Word 2405 / 2461: the beam lines from the beam's position along its direction.
+    /// Words 2375..2461 (`trap_attack_set_line`): one beam's two lines from
+    /// its position along its direction, as (from, to, radius, attack): the
+    /// core 0..2000 (radius 300, attack 1711) and the long line
+    /// 10000..35000 (radius 1000, attack 1709).
     pub fn beam_lines(pos: [f32; 3], dir: [f32; 3]) -> [([f32; 3], [f32; 3], f32, u16); 2] {
         let at = |k: f32| {
             [
@@ -177,8 +199,21 @@ impl Sidecar {
         };
         [
             (pos, at(2000.0), 300.0, ATK_MEGALASER_CORE.0),
-            (pos, at(35000.0), 1000.0, ATK_MEGALASER_BEAM.0),
+            (at(10000.0), at(35000.0), 1000.0, ATK_MEGALASER_BEAM.0),
         ]
+    }
+
+    /// The Megalaser's two beams while their attacks exist (beam frames
+    /// 10..180): each beam's turn about Y from Sora's facing. Words
+    /// 2141..2188: the aim loop holds both at 0 for 60 frames, then turns the
+    /// first by +0.003636 and the second by -0.003636 a frame.
+    pub fn beam_turns(&self) -> Option<[f32; 2]> {
+        let t = self.beam_t?;
+        if !self.beam_attack {
+            return None;
+        }
+        let a = (t - BEAM_AIM_HOLD).max(0.0) * BEAM_SWEEP;
+        Some([a, -a])
     }
 }
 
@@ -287,7 +322,28 @@ mod tests {
         s.step(0.0, 1.0);
         assert!(s.armed);
         let l = Sidecar::beam_lines([0.; 3], [0., 0., 1.]);
-        assert_eq!(l[1].1, [0., 0., 35000.]);
+        assert_eq!((l[1].0, l[1].1), ([0., 0., 10000.], [0., 0., 35000.]));
+        assert_eq!(l[0].1, [0., 0., 2000.]);
+    }
+
+    #[test]
+    fn beams_hold_then_sweep_apart() {
+        let mut s = Sidecar::default();
+        s.command(CMD_MEGALASER);
+        assert_eq!(s.beam_turns(), None);
+        for _ in 0..11 {
+            s.step(1.0, 1.0);
+        }
+        assert_eq!(s.beam_turns(), Some([0.0, 0.0]));
+        for _ in 0..60 {
+            s.step(1.0, 1.0);
+        }
+        let [a, b] = s.beam_turns().unwrap();
+        assert!((a - 11.0 * BEAM_SWEEP).abs() < 1e-5 && (a + b).abs() < 1e-6);
+        for _ in 0..200 {
+            s.step(1.0, 1.0);
+        }
+        assert_eq!(s.beam_turns(), None);
     }
 
     #[test]

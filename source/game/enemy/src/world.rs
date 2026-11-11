@@ -437,6 +437,31 @@ pub struct Gauge {
 
 /// Signals a gauge raises (FUN_1403fa310): 0x88 when it runs out, 0x89
 /// when it fills.
+impl Teamwork {
+    /// `trap_teamwork_alloc`'s store: the block of `bytes` under `key`, made
+    /// zeroed when no one asked for it yet; whether it was new.
+    pub fn block(&mut self, key: i32, bytes: u32) -> (u32, bool) {
+        if let Some(&h) = self.keys.get(&key) {
+            return (h, false);
+        }
+        let at = self.words.len() as u32 * 4;
+        self.words
+            .extend(std::iter::repeat_n(0, bytes.div_ceil(4).max(1) as usize));
+        let handle = TEAMWORK_HANDLES + at;
+        self.keys.insert(key, handle);
+        (handle, true)
+    }
+
+    /// The word at byte `offset` of the block under `key` (made as
+    /// [`Teamwork::block`] makes it), for a host that stands in for a script
+    /// sharing it (the final ride's vehicle, B_EX270_SIDECAR's `W0`).
+    pub fn block_word(&mut self, key: i32, bytes: u32, offset: u32) -> Option<&mut u32> {
+        let (handle, _) = self.block(key, bytes);
+        let i = (handle.checked_sub(TEAMWORK_HANDLES)? + offset) / 4;
+        self.words.get_mut(i as usize)
+    }
+}
+
 pub const GAUGE_EMPTY: i32 = 0x88;
 pub const GAUGE_FULL: i32 = 0x89;
 
@@ -959,8 +984,11 @@ pub struct World {
     pub hit_mark: [[f32; 4]; 2],
     /// DAT_142a11400 bits scripts set (see [`status`]).
     pub status: u32,
-    /// Enemy units (spawn groups) scripts disabled (`unit_disable`).
-    pub units_disabled: std::collections::BTreeSet<u32>,
+    /// `unit_enable` / `unit_disable` calls in order: (spawn point id,
+    /// enabled). The host applies them to its area's point table
+    /// (FUN_140431000 / FUN_140430ff0 clear or set bit 0 of the first
+    /// spawn object whose point id matches, DAT_142ae8134 + 0x58 * i).
+    pub unit_requests: Vec<(u32, bool)>,
     /// Captures made so far (`obj_motion_capture` hands out the count).
     pub captures: i32,
     /// The C library's `rand()` state (the route start position and direction
@@ -1073,7 +1101,7 @@ impl Default for World {
             engine_rng: Lcg::default(),
             hit_mark: [[0.; 4]; 2],
             status: 0,
-            units_disabled: Default::default(),
+            unit_requests: Vec::new(),
             ring_counter: 0,
             crt_seed: 1,
             captures: 0,
@@ -1465,15 +1493,7 @@ impl World {
         let Ok(mut team) = self.teamwork.lock() else {
             return (0, false);
         };
-        if let Some(&h) = team.keys.get(&key) {
-            return (h, false);
-        }
-        let at = team.words.len() as u32 * 4;
-        team.words
-            .extend(std::iter::repeat_n(0, bytes.div_ceil(4).max(1) as usize));
-        let handle = TEAMWORK_HANDLES + at;
-        team.keys.insert(key, handle);
-        (handle, true)
+        team.block(key, bytes)
     }
 
     /// An AI object reference for the engine object `handle` (the word at

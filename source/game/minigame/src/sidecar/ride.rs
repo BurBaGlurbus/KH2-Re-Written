@@ -407,14 +407,29 @@ impl Ride {
             }
             let vel = self.player_velocity(input.stick, input.speed_scale);
             ev.push(RideEvent::PlayerVelocity(vel));
-            if input.player_clamped {
-                ev.push(RideEvent::PushDelta(self.clamp(
-                    pos,
-                    input.move_delta,
-                    input.push_delta,
-                )));
-            }
+            // The physics step (FUN_1403b9090) moves Sora by this tick's
+            // velocity and push; MG slot 4 corrects the push so he stays in
+            // view. Without it the first carry (prev = identity, as the
+            // ctor's FUN_140142280 leaves +0x80) would leave him at his
+            // world height again in rail space, about 10000 off the rail.
+            let mv = [
+                vel[0] + input.move_delta[0],
+                vel[1] + input.move_delta[1],
+                vel[2] + input.move_delta[2],
+                vel[3] + input.move_delta[3],
+            ];
+            // [I] the action's slot 7 runs before the physics step.
             let (p, yaw) = self.carry_player(pos);
+            let mut push = input.push_delta;
+            if input.player_clamped {
+                push = self.clamp(p, mv, push);
+                ev.push(RideEvent::PushDelta(push));
+            }
+            let p = [
+                p[0] + mv[0] + push[0],
+                p[1] + mv[1] + push[1],
+                p[2] + mv[2] + push[2],
+            ];
             ev.push(RideEvent::PlayerPose { pos: p, yaw });
             // 0x140557580 (ACTION_EH_SIDECAR_MACHINE slot 7)
             ev.push(RideEvent::MachinePose {
@@ -479,6 +494,45 @@ mod tests {
         // the rail moved +z by 100 per frame (file z negated); cur is taken in task A,
         // before task C advances the clock, so it lags one tick (t = 3.5)
         assert!((r.cur[3][2] - 350.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn first_tick_keeps_sora_in_view() {
+        // A rail 10000 up: the first carry runs with prev = identity, so
+        // Sora's world height comes back as a rail-local offset; the clamp
+        // brings him inside the view at depth 1000.
+        let m = mpop(&[(0, 4, 1)]);
+        let nodes = vec![
+            N {
+                id: 1,
+                sub: 0,
+                parent: 0xff,
+                flags: 1,
+                keys: (0..5)
+                    .map(|k| ([0., 10000., -(k as f32) * 100.], 0, [0.; 3], k as f32))
+                    .collect(),
+            },
+            N {
+                id: 1,
+                sub: 1,
+                parent: 0,
+                flags: 1,
+                keys: vec![([0., 0., 0.], 1, [0.; 3], 0.)],
+            },
+        ];
+        let mut r = Ride::new(&m, &tiaf(&nodes, false)).unwrap();
+        let ev = r.step(&RideInput::default());
+        let Some(RideEvent::PlayerPose { pos, .. }) = ev
+            .iter()
+            .find(|e| matches!(e, RideEvent::PlayerPose { .. }))
+            .cloned()
+        else {
+            panic!("no pose");
+        };
+        let local = math::transform4(&math::inverse(&r.cur), [pos[0], pos[1], pos[2], 1.0]);
+        let h = (22.5f32 * DEG2RAD).tan() * 1000.0;
+        assert!((local[2] - 1000.0).abs() < 1e-2);
+        assert!(local[1] <= h - 150.0 + 1e-2 && local[1] >= 180.0 - h - 1e-2);
     }
 
     #[test]

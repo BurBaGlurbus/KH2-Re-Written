@@ -898,6 +898,18 @@ fn inputs(
         })
         // Balloon Bounce's Bounce (pooh_room.rs).
         .or_else(super::pooh_room::offer)
+        // The final ride's Megalaser (minigame_room.rs).
+        .or_else(|| {
+            super::minigame_room::ride_offer().map(|c| {
+                (
+                    c,
+                    rc::Target {
+                        owner: super::minigame_room::RIDE_OWNER,
+                        ..Default::default()
+                    },
+                )
+            })
+        })
         // The board's Grind while a rail is in reach (skateboard_room.rs).
         .or_else(|| {
             super::skateboard_room::grind_offer().map(|(c, owner)| {
@@ -1083,6 +1095,9 @@ fn carry_out(
         // The 100 Acre Wood game's command (pooh_room.rs).
         rc::Source::Offered if c.target.owner == super::pooh_room::OWNER => {
             super::pooh_room::taken();
+        }
+        rc::Source::Offered if c.target.owner == super::minigame_room::RIDE_OWNER => {
+            super::minigame_room::ride_taken();
         }
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered
