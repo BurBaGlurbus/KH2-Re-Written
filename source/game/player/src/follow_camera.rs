@@ -80,18 +80,55 @@ pub const ROWS: [Mode; 4] = [
 /// FUN_1403aaa80, run as the player is made): the area program's camera
 /// kind (op 0x13, DAT_142a0f7d0) picks it. Kind 0 takes row 1 when the
 /// room's arif flag word has bit 1 (FUN_1403a5ad0) and row 0 otherwise;
-/// kind 2 takes row 2; kinds 1 and 3 take row 0 and then switch the camera
-/// to modes 5 (FUN_140175960) and 8 (FUN_140177c40), which are not built
-/// here, so the field camera keeps running on row 0. Other kinds leave the
-/// camera's row as it was (`None`).
+/// kind 2 takes row 2; kind 1 takes row 0 and then mode 5 (FUN_140175960,
+/// see `Special::Hub`); kind 3 takes row 0 and then mode 8 (FUN_140177c40),
+/// which reloads row 3 (`Special::Behind`). Other kinds leave the camera's
+/// row as it was (`None`).
 pub fn area_row(kind: u32, arif_bit1: bool) -> Option<Mode> {
     match kind {
         0 => Some(ROWS[arif_bit1 as usize]),
-        1 | 3 => Some(ROWS[0]),
+        1 => Some(ROWS[0]),
         2 => Some(ROWS[2]),
+        3 => Some(ROWS[3]),
         _ => None,
     }
 }
+
+/// The camera modes a room's camera kind starts in place of the field
+/// camera (mode 0).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Special {
+    #[default]
+    None,
+    /// Mode 5 (FUN_140175a40), camera kind 1 (the 100 Acre Wood's hub,
+    /// po00): a fixed-direction view over the camera floor under the
+    /// player, or with Select a fixed overview of the page. `fade` counts the
+    /// 24 frames of the switch's cross-fade, during which Select is ignored
+    /// (DAT_140abcc98).
+    Hub { overview: bool, fade: f32 },
+    /// Mode 8 (FUN_140177c90), camera kind 3 (missions 0x32..0x34, the
+    /// Light Cycle race): the eye straight behind the player's facing.
+    Behind,
+}
+
+/// Mode 5: the floor probe starts this far above the player
+/// (0x140623be4) and ends this far below (0x1405b22e4).
+pub const HUB_PROBE: [f32; 2] = [100., 10000.];
+/// Mode 5: the look point sits this far above the floor (0x1405b1d94).
+pub const HUB_LOOK_HEIGHT: f32 = 150.;
+/// Mode 5: the look point closes min(d, 200) / 200 of its distance a frame
+/// (0x140585efc).
+pub const HUB_LOOK_REACH: f32 = 200.;
+/// Mode 5: the eye's offset from the look point (0x14071a180) and the view's
+/// field of view (0x14071a178).
+pub const HUB_EYE: Vec3 = [600., -500., 0.];
+pub const HUB_FOV: f32 = std::f32::consts::FRAC_PI_3;
+/// Mode 5's overview: look point (0x14071a190), eye (0x14071a1a0) and field
+/// of view (1.5, an immediate).
+pub const HUB_OVERVIEW: [Vec3; 2] = [[51., -1492., 0.], [256., -1777., 0.]];
+pub const HUB_OVERVIEW_FOV: f32 = 1.5;
+/// Mode 5: the switch's cross-fade (FUN_140163040(12.0, 1) doubles 12).
+pub const HUB_FADE_FRAMES: f32 = 24.;
 
 /// Look-at point height above the player's position.
 pub const LOOK_AT_HEIGHT: f32 = 170.;
@@ -421,6 +458,8 @@ pub struct FollowCamera {
     /// Camera mode 9 runs; `aim_yaw` is its heading (+0xc4).
     pub aiming: bool,
     pub aim_yaw: f32,
+    /// Mode 5 or 8, started by the room's camera kind.
+    pub special: Special,
 }
 
 /// The executable's angle wrap into [-pi, pi].
@@ -517,9 +556,118 @@ impl FollowCamera {
             pitch: 0.,
             aiming: false,
             aim_yaw: 0.,
+            special: Special::None,
         };
         camera.place_targets(input.player_position, true);
         camera
+    }
+
+    /// The second half of FUN_1403aa850 / FUN_1403aaa80: camera kind 1
+    /// enters mode 5 (FUN_140175960, the overview off), kind 3 mode 8
+    /// (FUN_140177c40, row 3, which `area_row` already gave).
+    pub fn enter_area_kind(&mut self, kind: u32) {
+        self.special = match kind {
+            1 => Special::Hub {
+                overview: false,
+                fade: 0.,
+            },
+            3 => Special::Behind,
+            _ => Special::None,
+        };
+    }
+
+    /// Mode 5's cross-fade: the old view's opacity over the new (0..1), from
+    /// DAT_140abcc50 = 128 / 24 × the frames left, out of 128.
+    pub fn hub_fade(&self) -> f32 {
+        match self.special {
+            Special::Hub { fade, .. } if fade > 0. => {
+                ((128. / HUB_FADE_FRAMES * fade) as i32).clamp(0, 128) as f32 / 128.
+            }
+            _ => 0.,
+        }
+    }
+
+    /// Mode 5 (FUN_140175a40): Select (while the player is under control and
+    /// no fade runs) toggles the overview. The follow view probes the camera
+    /// floor straight under the player (FUN_140171210), moves the look point
+    /// toward 150 above it by min(d, 200) / 200 of the way, and puts the eye
+    /// at a fixed offset. Everything is snapped (FUN_140164d70): no spring,
+    /// no collision (FUN_140165700 has no mode-5 case), no frame scaling.
+    fn tick_hub(&mut self, input: &CameraInput, cast: Cast) {
+        let Special::Hub {
+            mut overview,
+            mut fade,
+        } = self.special
+        else {
+            return;
+        };
+        // FUN_1401635a0: the fade's frames run down.
+        fade = (fade - 1.).max(0.);
+        if input.first_person_ok && input.select && fade <= 0. {
+            overview = !overview;
+            fade = HUB_FADE_FRAMES;
+        }
+        let (look, eye, fov) = if overview {
+            (HUB_OVERVIEW[0], HUB_OVERVIEW[1], HUB_OVERVIEW_FOV)
+        } else {
+            let p = input.player_position;
+            let from = [p[0], p[1] - HUB_PROBE[0], p[2]];
+            let to = [p[0], p[1] + HUB_PROBE[1], p[2]];
+            let ground = cast(from, to).map_or(p, |h| h.point);
+            let target = [ground[0], ground[1] - HUB_LOOK_HEIGHT, ground[2]];
+            let d = sub(target, self.look_at);
+            let k = dot(d, d).sqrt().clamp(0., HUB_LOOK_REACH) / HUB_LOOK_REACH;
+            let look = [0, 1, 2].map(|i| self.look_at[i] + d[i] * k);
+            let eye = [0, 1, 2].map(|i| look[i] + HUB_EYE[i]);
+            (look, eye, HUB_FOV)
+        };
+        self.mode.fov = fov;
+        self.look_at = look;
+        self.look_at_target = look;
+        self.look_at_target_prev = look;
+        self.eye = eye;
+        self.eye_target = eye;
+        self.eye_target_prev = eye;
+        self.special = Special::Hub { overview, fade };
+    }
+
+    /// Mode 8 (FUN_140177c90): while the player is under control, R3 resets
+    /// the radius (FUN_140165090) or the zoom runs without mode 0's zoom-lock
+    /// test (FUN_1401654d0), and the yaw is set straight behind the facing.
+    /// The look target is 170 above the player; the eye target is placed and
+    /// clipped as mode 0's (FUN_140164520, FUN_140164910), then the common
+    /// spring and mode 0's collision (FUN_140165700). No manual turn, swing,
+    /// radius return or first person.
+    fn tick_behind(&mut self, input: &CameraInput, gain: f32, cast: Cast, spheres: &[Sphere]) {
+        let mode = self.mode;
+        if input.first_person_ok {
+            if input.recenter {
+                self.radius = mode.radius;
+            } else if input.zoom > 0. {
+                self.radius = (self.radius + input.zoom * MANUAL_ZOOM).min(mode.radius_max);
+            } else if input.zoom < 0. {
+                self.radius = (self.radius + input.zoom * MANUAL_ZOOM).max(mode.radius_min);
+            }
+            self.yaw = behind(input.player_forward);
+            self.yaw_target = self.yaw;
+        }
+        let p = input.player_position;
+        self.look_at_target = [p[0], p[1] - LOOK_AT_HEIGHT, p[2]];
+        self.place_eye_target(self.look_at_target);
+        if let Some(end) = clip_with(
+            self.eye_target_prev,
+            self.look_at_target,
+            self.eye_target,
+            cast,
+            spheres,
+        ) {
+            self.eye_target = end;
+        }
+        self.spring_to_targets(gain);
+        if let Some(eye) = clip_with(self.eye_target_prev, self.look_at, self.eye, cast, spheres) {
+            self.eye = eye;
+            self.eye_target = eye;
+        }
     }
 
     /// Vertical field of view for a 640x480 screen at the mode's horizontal
@@ -663,6 +811,8 @@ impl FollowCamera {
                 // view turns to the aim point (FUN_1401784a0).
                 if !self.aiming {
                     self.first_person = false;
+                    // Mode 9 replaces 5 or 8; its exit goes to mode 0.
+                    self.special = Special::None;
                     self.aiming = true;
                     self.point_at(input.player_position, aim);
                 }
@@ -678,6 +828,27 @@ impl FollowCamera {
                 self.place_targets(input.player_position, false);
             }
             None => {}
+        }
+        match self.special {
+            // Lock-on (FUN_140176910, mode 2) and a watch (FUN_140176310, mode
+            // 3) end mode 5; their exits go to mode 0 (FUN_1401656f0), and
+            // only the next player in the room brings mode 5 back.
+            Special::Hub { .. } if input.lock_target.is_some() || input.watch_target.is_some() => {
+                self.special = Special::None;
+                self.mode = ROWS[0];
+            }
+            Special::Hub { .. } => {
+                self.tick_hub(input, cast);
+                return;
+            }
+            // Lock-on keeps mode 8 (only the lock flag changes); a watch
+            // replaces it.
+            Special::Behind if input.watch_target.is_some() => self.special = Special::None,
+            Special::Behind => {
+                self.tick_behind(input, gain, cast, spheres);
+                return;
+            }
+            Special::None => {}
         }
         if self.first_person {
             if input.lock_target.is_none() && input.watch_target.is_none() {
@@ -1071,6 +1242,88 @@ mod tests {
             head_lift: 150.,
             ..input([10., 0., 20.], forward)
         }
+    }
+
+    #[test]
+    fn the_hub_camera_rides_the_floor_and_select_shows_the_overview() {
+        let step = CameraInput {
+            first_person_ok: true,
+            ..input([0., 0., 0.], [0., 0., 1.])
+        };
+        let mut camera = FollowCamera::new(ROWS[0], &step);
+        camera.enter_area_kind(1);
+        // A floor 50 below the player: the look point heads for 100 above
+        // the player, min(d, 200) / 200 of the way.
+        let floor = |a: Vec3, b: Vec3| {
+            (a[1] < 50. && b[1] > 50.).then_some(RayHit {
+                point: [a[0], 50., a[2]],
+                normal: [0., -1., 0.],
+                surface: 0,
+            })
+        };
+        camera.look_at = [0., -100., 0.];
+        camera.tick(&step, &floor);
+        assert_eq!(camera.look_at, [0., -100., 0.]);
+        assert_eq!(camera.eye, [600., -600., 0.]);
+        assert_eq!(camera.mode.fov, HUB_FOV);
+        camera.look_at = [0., 0., 0.];
+        camera.tick(&step, &floor);
+        // d = 100: half the way.
+        assert_eq!(camera.look_at, [0., -50., 0.]);
+        // Select: the overview, then 24 frames before Select works again.
+        let select = CameraInput {
+            select: true,
+            ..step
+        };
+        camera.tick(&select, &floor);
+        assert_eq!(
+            (camera.look_at, camera.eye),
+            (HUB_OVERVIEW[0], HUB_OVERVIEW[1])
+        );
+        assert_eq!(camera.mode.fov, HUB_OVERVIEW_FOV);
+        assert_eq!(camera.hub_fade(), 1.);
+        camera.tick(&select, &floor);
+        assert_eq!(camera.look_at, HUB_OVERVIEW[0]);
+        for _ in 0..22 {
+            camera.tick(&step, &floor);
+        }
+        camera.tick(&select, &floor);
+        assert_eq!(camera.mode.fov, HUB_FOV);
+        // Lock-on ends mode 5 for the room.
+        let lock = CameraInput {
+            lock_target: Some([0., 0., 300.]),
+            ..step
+        };
+        camera.tick(&lock, &floor);
+        assert_eq!(camera.special, Special::None);
+        assert_eq!(camera.mode, ROWS[0]);
+    }
+
+    #[test]
+    fn the_race_camera_stays_behind_and_keeps_its_mode_on_lock_on() {
+        assert_eq!(area_row(3, false), Some(ROWS[3]));
+        let mut step = CameraInput {
+            first_person_ok: true,
+            ..input([0., 0., 0.], [1., 0., 0.])
+        };
+        let mut camera = FollowCamera::new(ROWS[3], &step);
+        camera.enter_area_kind(3);
+        // The facing turns: the yaw follows at once, with no ease.
+        step.player_forward = [0., 0., 1.];
+        step.turn = 1.;
+        step.lock_target = Some([0., 0., 500.]);
+        step.zoom_locked = true;
+        step.zoom = 1.;
+        camera.tick(&step, &|_, _| None);
+        assert_eq!(camera.special, Special::Behind);
+        assert_eq!(camera.yaw, behind([0., 0., 1.]));
+        // The zoom ignores the lock: 600 + 8.
+        assert_eq!(camera.radius, 608.);
+        assert_eq!(camera.look_at_target, [0., -170., 0.]);
+        // R3 resets the radius.
+        step.recenter = true;
+        camera.tick(&step, &|_, _| None);
+        assert_eq!(camera.radius, 600.);
     }
 
     #[test]
@@ -1577,7 +1830,8 @@ mod tests {
         assert_eq!(area_row(2, false).map(|m| m.radius_max), Some(633.));
         assert_eq!(area_row(2, true), Some(ROWS[2]));
         assert_eq!(area_row(1, true), Some(OUTDOOR));
-        assert_eq!(area_row(3, true), Some(OUTDOOR));
+        // Mode 8's entry (FUN_140177c40) reloads row 3.
+        assert_eq!(area_row(3, true), Some(ROWS[3]));
         assert_eq!(area_row(4, false), None);
         assert_eq!(ROWS[1].fov.to_bits(), 0x3f86_0a92);
     }

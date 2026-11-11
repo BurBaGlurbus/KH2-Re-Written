@@ -458,47 +458,227 @@ pub fn prompt_icon(b: u8, kind: u8) -> u8 {
     }
 }
 
-/// FUN_1403af130 + FUN_1404e4a30 + FUN_1404e89d0 with the exe's default
-/// key bindings (.data 0x14078278c..0x14078281c: Left mouse confirm, Space
-/// cancel, right mouse, F, Left Shift / R, C / E, X / middle mouse, M / N,
-/// arrows, WASD): the icon-plane cells drawn for `09 xx` while the keyboard
-/// or mouse was the last device. None: xx is outside 0xda..=0xf9 (the raw
-/// cell is drawn).
-pub fn keyboard_prompt(xx: u8) -> Option<&'static [u8]> {
-    Some(match xx {
-        0xda | 0xdd => &[190],
-        0xdb | 0xdc => &[145],
-        0xde => &[191],
-        0xdf => &[116],
-        0xe0 => &[137],
-        0xe1 => &[128],
-        0xe2 => &[113],
-        0xe3 => &[115],
-        0xe4 => &[134],
-        0xe5 => &[192],
-        0xe6 => &[124],
-        0xe7 => &[123],
-        0xe8 => &[133, 111, 129, 114],
-        0xe9 => &[201],
-        // No keyboard branch: the table value resolves to cell 0.
-        0xea => &[0],
-        0xeb => &[174, 176, 175, 177],
-        0xec => &[174, 175],
-        0xed => &[176, 177],
-        0xee => &[174],
-        0xef => &[175],
-        0xf0 => &[176],
-        0xf1 => &[177],
-        0xf2 => &[133],
-        0xf3 => &[129],
-        0xf4 => &[111],
-        0xf5 => &[114],
-        0xf6 => &[195],
-        0xf7 => &[196],
-        0xf8 => &[197],
-        0xf9 => &[198],
+/// The key-name table the keyboard prompts read (DAT_140782820 ..
+/// 0x14078285e, 32 key-name ids), as FUN_1404e89d0 fills it from the live
+/// bindings when the keyboard becomes the last device. Entries 14..=19 are
+/// never written there and keep the image's values (only entry 16 is read,
+/// by `09 ea`, and it names no key).
+pub type KeyCaps = [u16; 32];
+
+/// FUN_1404e89d0: the table from `b`. Each entry is the Main key of a
+/// runtime slot FUN_1404e6d10 copied from the config; the cross and circle
+/// slots it keeps at 0x1407827a4 / 0x1407827ac swap with the confirm option.
+pub fn key_caps(b: &crate::input::Bindings) -> KeyCaps {
+    let m = |i: usize| key_id(b.slots[i][0]);
+    let (cross, circle) = if b.swap_confirm { (2, 1) } else { (1, 2) };
+    let mut t: KeyCaps = [0; 32];
+    t[14..20].copy_from_slice(&[0xe3fc, 0xe3fd, 0xe3fe, 0xe400, 0xe401, 0xe402]);
+    t[0] = m(1);
+    t[1] = m(2);
+    t[2] = m(circle);
+    t[3] = m(cross);
+    t[4] = m(4);
+    t[5] = m(3);
+    // L1, R1, L2, R2, L3, R3.
+    for (k, slot) in [5, 6, 7, 8, 9, 10].into_iter().enumerate() {
+        t[6 + k] = m(slot);
+    }
+    // Select, Start.
+    t[12] = m(15);
+    t[13] = m(16);
+    // The D-pad keys: up, down, left, right (0x1407827d8, e0, e8, f0).
+    for (k, slot) in [13, 12, 14, 11].into_iter().enumerate() {
+        t[20 + k] = m(slot);
+    }
+    for k in 0..4 {
+        // The stick: forward, back, left, right; then the camera's four.
+        t[24 + k] = m(17 + k);
+        t[28 + k] = key_id(b.camera[k]);
+    }
+    t
+}
+
+static KEY_CAPS: std::sync::LazyLock<std::sync::RwLock<KeyCaps>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(key_caps(&Default::default())));
+
+/// The prompts follow these bindings from now on (the exe rebuilds its table
+/// as the keyboard becomes the last device, FUN_1404e6980).
+pub fn set_key_caps(b: &crate::input::Bindings) {
+    let t = key_caps(b);
+    let same = KEY_CAPS.read().is_ok_and(|now| *now == t);
+    if !same && let Ok(mut now) = KEY_CAPS.write() {
+        *now = t;
+    }
+}
+
+/// FUN_1404ebfe0: a DirectInput key's (or 0x1000 + a mouse code's)
+/// key-name id; 0x20 for a key without one.
+fn key_id(code: u32) -> u16 {
+    match code {
+        0x01 => 0xe476,
+        0x02..=0x0a => 0xe491 + (code - 2) as u16,
+        0x0b => 0xe490,
+        0x0e => 0xe470,
+        0x10 => 0xe460,
+        0x11 => 0xe466,
+        0x12 => 0xe454,
+        0x13 => 0xe461,
+        0x14 => 0xe463,
+        0x15 => 0xe468,
+        0x16 => 0xe464,
+        0x17 => 0xe458,
+        0x18 => 0xe45e,
+        0x19 => 0xe45f,
+        0x1c | 0x9c => 0xe474,
+        0x1d => 0xe471,
+        0x1e => 0xe450,
+        0x1f => 0xe462,
+        0x20 => 0xe453,
+        0x21 => 0xe455,
+        0x22 => 0xe456,
+        0x23 => 0xe457,
+        0x24 => 0xe459,
+        0x25 => 0xe45a,
+        0x26 => 0xe45b,
+        0x2a => 0xe49a,
+        0x2c => 0xe469,
+        0x2d => 0xe467,
+        0x2e => 0xe452,
+        0x2f => 0xe465,
+        0x30 => 0xe451,
+        0x31 => 0xe45d,
+        0x32 => 0xe45c,
+        0x36 => 0xe49b,
+        0x37 => 0xe4a9,
+        0x38 => 0xe46a,
+        0x39 => 0xe49c,
+        0x3b..=0x44 => 0xe477 + (code - 0x3b) as u16,
+        0x47 => 0xe4a6,
+        0x48 => 0xe4a7,
+        0x49 => 0xe4a8,
+        0x4a => 0xe49d,
+        0x4b => 0xe4a3,
+        0x4c => 0xe4a4,
+        0x4d => 0xe4a5,
+        0x4e => 0xe49e,
+        0x4f => 0xe4a0,
+        0x50 => 0xe4a1,
+        0x51 => 0xe4a2,
+        0x52 => 0xe49f,
+        0x53 => 0xe4ab,
+        0x57 => 0xe481,
+        0x58 => 0xe482,
+        0x9d => 0xe472,
+        0xb5 => 0xe4aa,
+        0xb8 => 0xe46b,
+        0xc8 => 0xe46f,
+        0xcb => 0xe46d,
+        0xcd => 0xe46e,
+        0xd0 => 0xe46c,
+        0x1000 => 0xe485,
+        0x1001 => 0xe486,
+        0x1002 => 0xe487,
+        0x1003 => 0xe488,
+        0x1004 => 0xe489,
+        0x1005 => 0xe48d,
+        0x1006 => 0xe48a,
+        0x1007 => 0xe48b,
+        0x1008 => 0xe48c,
+        0x1009 => 0xe48f,
+        0x100a => 0xe48e,
+        _ => 0x20,
+    }
+}
+
+/// FUN_1403af130's second switch: a key-name id's icon-plane cell. None: no
+/// case (the exe keeps the cell it chose before).
+fn key_cell(id: u16) -> Option<u8> {
+    Some(match id {
+        0xe450..=0xe469 => 111 + (id - 0xe450) as u8,
+        0xe46a => 141,
+        0xe46b => 142,
+        0xe46c => 175,
+        0xe46d => 176,
+        0xe46e => 177,
+        0xe46f => 174,
+        0xe470 => 144,
+        0xe471 => 139,
+        0xe472 => 140,
+        0xe473 => 148,
+        0xe474 => 143,
+        0xe476 => 146,
+        0xe477..=0xe482 => 178 + (id - 0xe477) as u8,
+        0xe483 => 147,
+        0xe484 => 201,
+        0xe485 => 190,
+        0xe486 => 191,
+        0xe487 => 192,
+        0xe488 => 194,
+        0xe489 => 193,
+        0xe48a => 196,
+        0xe48b => 197,
+        0xe48c => 198,
+        0xe48d => 195,
+        0xe48e => 200,
+        0xe48f => 199,
+        0xe490 => 158,
+        0xe491..=0xe499 => 149 + (id - 0xe491) as u8,
+        0xe49a => 137,
+        0xe49b => 138,
+        0xe49c => 145,
+        0xe49d => 171,
+        0xe49e => 172,
+        0xe49f => 168,
+        0xe4a0..=0xe4a8 => 159 + (id - 0xe4a0) as u8,
+        0xe4a9 => 170,
+        0xe4aa => 169,
+        0xe4ab => 173,
         _ => return None,
     })
+}
+
+/// FUN_1403af130 with FUN_1404e4a30 in keyboard mode (the stick as its four
+/// keys, the mouse look as one cap): the cells `09 xx` draws from `table`.
+/// None: xx is outside 0xda..=0xf9 (the raw cell is drawn).
+pub fn prompt_cells(xx: u8, table: &KeyCaps) -> Option<Vec<u8>> {
+    let e = |i: usize| table[i];
+    let ids: Vec<u16> = match xx {
+        0xda => vec![e(0)],
+        0xdb => vec![e(1)],
+        0xdc => vec![e(2)],
+        0xdd => vec![e(3)],
+        0xde..=0xe7 => vec![e(4 + (xx - 0xde) as usize)],
+        // DAT_142b44a98 = 0: forward, left, back, right.
+        0xe8 => vec![e(24), e(26), e(25), e(27)],
+        // DAT_142b44aa0 = 0: the mouse as one cap (0xe484).
+        0xe9 => vec![0xe484],
+        0xea => vec![e(16)],
+        0xeb => vec![e(20), e(22), e(21), e(23)],
+        0xec => vec![e(20), e(21)],
+        0xed => vec![e(22), e(23)],
+        0xee..=0xf1 => vec![e(20 + (xx - 0xee) as usize)],
+        0xf2..=0xf5 => vec![e(24 + (xx - 0xf2) as usize)],
+        0xf6..=0xf9 => vec![e(28 + (xx - 0xf6) as usize)],
+        _ => return None,
+    };
+    let mut cell = 0;
+    Some(
+        ids.into_iter()
+            .map(|id| {
+                cell = key_cell(id).unwrap_or(cell);
+                cell
+            })
+            .collect(),
+    )
+}
+
+/// The cells `09 xx` draws while the keyboard or mouse was the last device,
+/// from the table the live bindings built (`set_key_caps`).
+pub fn keyboard_prompt(xx: u8) -> Option<Vec<u8>> {
+    let table = KEY_CAPS
+        .read()
+        .map_or_else(|_| key_caps(&Default::default()), |t| *t);
+    prompt_cells(xx, &table)
 }
 
 /// The widest line of `bytes` at `size` (FUN_1403aed80's measure, the
@@ -623,7 +803,7 @@ pub fn text_quads(
                     // Keyboard prompts (pad 0): each bound key's cap, one
                     // after the other (FUN_1403af9e0).
                     let cells: Vec<u8> = match keyboard_prompt(raw) {
-                        Some(cells) if font.pad == 0 => cells.to_vec(),
+                        Some(cells) if font.pad == 0 => cells,
                         _ => vec![prompt_icon(raw, font.pad.max(1))],
                     };
                     for icon in cells {
@@ -775,9 +955,31 @@ mod tests {
         assert_eq!(q.glyphs[0].colors[0][1], 0.);
         assert_eq!(q.glyphs[1].colors[0], [1.; 4]);
         // Keyboard: LT / RT are C and E, the stick four keys.
-        assert_eq!(keyboard_prompt(0xe2), Some(&[113u8][..]));
-        assert_eq!(keyboard_prompt(0xe8), Some(&[133u8, 111, 129, 114][..]));
-        assert_eq!(keyboard_prompt(0x20), None);
+        let t = key_caps(&Default::default());
+        assert_eq!(prompt_cells(0xe2, &t), Some(vec![113]));
+        assert_eq!(prompt_cells(0xe8, &t), Some(vec![133, 111, 129, 114]));
+        assert_eq!(prompt_cells(0x20, &t), None);
+        // The old fixed table is what the defaults build.
+        assert_eq!(prompt_cells(0xdb, &t), Some(vec![145]));
+        assert_eq!(prompt_cells(0xdd, &t), Some(vec![190]));
+        assert_eq!(prompt_cells(0xeb, &t), Some(vec![174, 176, 175, 177]));
+        assert_eq!(prompt_cells(0xf6, &t), Some(vec![195]));
+        assert_eq!(prompt_cells(0xea, &t), Some(vec![0]));
+        // Rebound: Square on Q, Up on I; Japanese confirm swaps the cross
+        // and circle prompts but not decide / back.
+        let mut b = crate::input::Bindings::default();
+        b.slots[4][0] = 0x10;
+        b.slots[13][0] = 0x17;
+        b.swap_confirm = true;
+        let t = key_caps(&b);
+        assert_eq!(prompt_cells(0xde, &t), Some(vec![127]));
+        assert_eq!(prompt_cells(0xee, &t), Some(vec![119]));
+        assert_eq!(prompt_cells(0xdd, &t), Some(vec![145]));
+        assert_eq!(prompt_cells(0xdc, &t), Some(vec![190]));
+        assert_eq!(prompt_cells(0xda, &t), Some(vec![190]));
+        // A key with no name keeps the cell before it.
+        b.slots[17][0] = 0x27;
+        assert_eq!(prompt_cells(0xe8, &key_caps(&b)).unwrap()[0], 0);
         // PlayStation prompts: L2 / R2.
         assert_eq!(prompt_icon(0xe2, 2), 74);
         assert_eq!(prompt_icon(0xe3, 1), 31);

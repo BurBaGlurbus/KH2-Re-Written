@@ -262,7 +262,18 @@ fn command(
         0x12 => s.heap2 = arg(0)?,
         0x13 => s.camera_mode = arg(0)?,
         0x14 => s.flags_11400 |= 4,
-        0x15 => s.missions.push((arg(0)?, string(&a[1..]))),
+        0x15 => {
+            let id = arg(0)?;
+            s.missions.push((id, string(&a[1..])));
+            // The mission's constructor (FUN_1403a2c30 -> FUN_1403fc350)
+            // sets the camera kind: 3 for the Light Cycle race (0x32..0x34),
+            // 4 for WORLDMAP (0xc).
+            match id {
+                0x32..=0x34 => s.camera_mode = 3,
+                0xc => s.camera_mode = 4,
+                _ => {}
+            }
+        }
         0x16 => s.load_files.push(string(a)),
         0x17 => s.flags_11400 |= 0x10,
         0x18 => s.fx_heap = [arg(0)?, arg(1)?],
@@ -473,6 +484,35 @@ mod tests {
         assert_eq!(e.event, Some((tag("704"), 2)));
         assert_eq!(e.jump, Some([1, 2, 8, 1, 0, 0]));
         assert_eq!(s.defeat_memory, [3, 4]);
+    }
+
+    #[test]
+    fn the_light_cycle_missions_set_camera_kind_3() {
+        let run_with = |cmds: Vec<(u16, Vec<u32>)>| {
+            let map = script(&[(0, cmds)]);
+            let loc = Location {
+                world: 0xb,
+                area: 2,
+                entrance: 0,
+                programs: [0, 0, 0],
+            };
+            run(
+                &loc,
+                [Some(&map), None, None],
+                &mut ScriptRandom::default(),
+                &mut NoGame,
+            )
+            .unwrap()
+            .camera_mode
+        };
+        assert_eq!(run_with(vec![(0x15, vec![0x33, tag("TR02")])]), 3);
+        assert_eq!(run_with(vec![(0x15, vec![0x0c, tag("WORL")])]), 4);
+        assert_eq!(run_with(vec![(0x15, vec![0x10, tag("HB08")])]), 0);
+        // A later op 0x13 still wins.
+        assert_eq!(
+            run_with(vec![(0x15, vec![0x32, tag("TR02")]), (0x13, vec![2])]),
+            2
+        );
     }
 
     #[test]

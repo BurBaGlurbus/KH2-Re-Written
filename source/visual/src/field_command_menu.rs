@@ -1252,7 +1252,7 @@ pub fn label_quads(
                 }
                 (0x09, &[raw]) => {
                     let cells: Vec<u8> = match keyboard_prompt(raw) {
-                        Some(cells) if font.pad == 0 => cells.to_vec(),
+                        Some(cells) if font.pad == 0 => cells,
                         _ => vec![prompt_icon(raw, font.pad.max(1))],
                     };
                     for icon in cells {

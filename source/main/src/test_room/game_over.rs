@@ -642,15 +642,24 @@ fn continue_reload(
     game.sora.player.revive();
     game.sora.player.position = position;
     game.sora.player.yaw = yaw;
-    // The same room, so the camera keeps its row (FUN_1403aa850).
+    // The same room, so the camera keeps its row and its mode 5 or 8
+    // (FUN_1403aa850 runs again as the player is made).
+    let (row, special) = (rig.camera.mode, rig.camera.special);
     rig.camera = FollowCamera::new(
-        rig.camera.mode,
+        row,
         &camera_input(
             &game.sora.player,
             game.sora.player.position,
             game.params.run_speed,
         ),
     );
+    rig.camera.special = match special {
+        player::follow_camera::Special::Hub { .. } => player::follow_camera::Special::Hub {
+            overview: false,
+            fade: 0.,
+        },
+        s => s,
+    };
     rig.previous_position = game.sora.player.position;
     game.action_started = game.tick;
     let tick = game.tick;

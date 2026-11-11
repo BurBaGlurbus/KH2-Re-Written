@@ -1869,10 +1869,22 @@ impl Shop {
         self.hide_help(seq);
     }
 
+    /// The page's own sprites are gone. The side panels a list keeps while
+    /// its recipe page opens and closes (`go_detail`: the level, needed and
+    /// extras panels stay) are not waited for; a full page change has
+    /// already taken and closed them (`leave_page`).
     fn page_gone(&self) -> bool {
+        let kept: Vec<usize> = [self.synth.needed, self.synth.extras, self.synth.level_panel]
+            .into_iter()
+            .flatten()
+            .map(|id| id.0)
+            .collect();
         !self.rows_alive(&self.synth.rows)
-            && self.sprites.list.iter().all(|s| {
-                s.dead || !(PRIO_FRAME..=PRIO_HINT).contains(&s.prio) || s.parent.is_some()
+            && self.sprites.list.iter().enumerate().all(|(i, s)| {
+                s.dead
+                    || !(PRIO_FRAME..=PRIO_HINT).contains(&s.prio)
+                    || s.parent.is_some()
+                    || kept.contains(&i)
             })
     }
 
@@ -2352,6 +2364,19 @@ impl Shop {
     /// lists and a recipe's page; the cursor row is the list's.
     pub(super) fn synth_substate(&self) -> u8 {
         self.synth.substate
+    }
+
+    /// For the host's log: the synthesis state (0 while the shop's own
+    /// pages show), the category (the cursor's on the categories), the
+    /// Moogle's level and EXP and the results made so far.
+    pub fn synthesis_progress(&self) -> Option<(u8, u8, u8, u32, u64)> {
+        let s = self.data.synthesis.as_ref()?;
+        let category = match self.synth.state {
+            TOP => self.category_at(self.synth.rows.cursor),
+            _ => self.synth.category,
+        };
+        let state = self.synth.state;
+        Some((state, category as u8, s.save.level, s.save.exp, s.save.made))
     }
 
     /// Everything synthesis drew is gone.

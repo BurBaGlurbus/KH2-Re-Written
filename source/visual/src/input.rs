@@ -395,6 +395,9 @@ pub fn read_devices(
     pads: &Query<(&Gamepad, Option<&Name>)>,
     controls: &Controls,
 ) -> (PadData, bool, Option<u8>) {
+    // The prompts' key caps follow the bindings (FUN_1404e6980 rebuilds them
+    // with FUN_1404e89d0 as the keyboard becomes the last device).
+    crate::sprite_player::set_key_caps(&controls.bindings);
     let mut p = PadData::default();
     let mut keyboard = false;
     if controls.devices.keyboard() {

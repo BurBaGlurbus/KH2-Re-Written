@@ -309,7 +309,13 @@ pub fn open(
         model: (row.model, [row.x, row.y], row.height),
         synthesis: if goods.synthesize {
             let flag = |f: u32| area.as_deref().is_some_and(|a| a.source.progress().test(f));
-            synthesis_setup(src, table, &game.save.base, flag)
+            synthesis_setup(src, table, &game.save.base, flag).map(|mut s| {
+                // [Tour aid] with `KH2RW_TOUR_STOCK` the story's recipe flag
+                // (mixdata's 0x814) counts as set, so the recipes are handed
+                // over and one can be made.
+                s.recipes_allowed |= std::env::var_os("KH2RW_TOUR_STOCK").is_some();
+                s
+            })
         } else {
             None
         },
@@ -376,6 +382,19 @@ pub fn tick(
     let sounds = screen.frame(&art.menu.layout, c.pad.pressed, c.pad.repeat);
     game.tick += 1;
     play(audio, game, &sounds);
+    // The log follows synthesis' states, so a tour can tell a recipe made
+    // and a level gained from the screen's own state.
+    type Progress = Option<(u8, u8, u8, u32, u64)>;
+    static LAST: std::sync::Mutex<Progress> = std::sync::Mutex::new(None);
+    if let (Some(now), Ok(mut last)) = (screen.synthesis_progress(), LAST.lock())
+        && *last != Some(now)
+    {
+        *last = Some(now);
+        let (state, category, level, exp, made) = now;
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"synthesis_state","tick":tick,
+            "state":state,"category":category,"level":level,"exp":exp,"made":made}));
+    }
     let wanted = screen.pictures.wanted.take();
     if let (Some(id), Some(source)) = (wanted, c.picture_source.clone())
         && !c.picture_sheets.contains_key(&id)
@@ -413,6 +432,14 @@ fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
     if let Some(s) = data.synthesis {
         s.save.write(|at, v| game.save.base.set_u8(at, v));
         c.shop_flags.extend(s.story_flags);
+        // `--save-dump <file>`: the save image as the workshop left it (tests).
+        if let Some(path) = &game.save.dump {
+            let mut image = game.save.base.clone();
+            image.seal();
+            if let Err(e) = std::fs::write(path, image.bytes()) {
+                eprintln!("Save dump rejected: {e}");
+            }
+        }
         game.event(
             serde_json::json!({"event":"synthesis_close","exp":s.save.exp,
             "level":s.save.level,"made":s.save.made}),

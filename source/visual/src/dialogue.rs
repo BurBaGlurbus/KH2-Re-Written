@@ -130,7 +130,7 @@ impl Style {
 /// while the keyboard was used last, else the pad's prompt (or the raw cell).
 pub fn icon_cells(b: u8, pad: u8) -> Vec<u8> {
     match crate::sprite_player::keyboard_prompt(b) {
-        Some(cells) if pad == 0 => cells.to_vec(),
+        Some(cells) if pad == 0 => cells,
         _ => vec![crate::sprite_player::prompt_icon(b, pad.max(1))],
     }
 }

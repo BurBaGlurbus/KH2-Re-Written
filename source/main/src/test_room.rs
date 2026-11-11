@@ -6257,6 +6257,7 @@ pub fn area_transition(
             game.params.run_speed,
         ),
     );
+    rig.camera.enter_area_kind(next.state.setup.camera_mode);
     rig.previous_position = game.sora.player.position;
     game.event(
         serde_json::json!({"event":"area_load","world":world,"area":number,
@@ -18508,15 +18509,19 @@ fn prepare_with(
             "radius":row.radius,"fov":row.fov}),
         );
     }
-    let rig = CameraRig {
-        camera: FollowCamera::new(
-            row,
-            &camera_input(
-                &game.sora.player,
-                game.sora.player.position,
-                game.params.run_speed,
-            ),
+    let mut camera = FollowCamera::new(
+        row,
+        &camera_input(
+            &game.sora.player,
+            game.sora.player.position,
+            game.params.run_speed,
         ),
+    );
+    if let Some(a) = &area_res {
+        camera.enter_area_kind(a.current.state.setup.camera_mode);
+    }
+    let rig = CameraRig {
+        camera,
         previous_position: game.sora.player.position,
         mouse_counts: Vec2::ZERO,
         mouse_gain: 1.,
