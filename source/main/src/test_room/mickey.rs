@@ -56,7 +56,17 @@ pub struct MickeyTurn {
     /// Orb effects to fade (Some(frames)) or end (None) this tick, by effect
     /// key; `drive_fx` acts on them.
     pub pearl_ends: Vec<(u64, Option<f32>)>,
+    /// 0x1c8 was taken: motion 0xc0 runs toward its revive trigger.
+    pub reviving: bool,
+    /// The tick the revive lands (the trigger's thread waits 30 frames).
+    pub revive_at: Option<u64>,
 }
+
+/// Motion 0xc0's frame trigger 1 argument that starts the revive thread
+/// (TR16 n = 6, frame 138), and the thread's wait before
+/// `obj_recov_holylight` (FUN_140416100).
+const REVIVE_TRIGGER: i16 = 6;
+const REVIVE_WAIT: u64 = 30;
 
 /// Pearl's attack and effect keys (beside the Wisdom bullets' 1 << 60).
 pub const PEARL_KEYS: u64 = 1 << 59;
@@ -190,6 +200,8 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         pearls: Vec::new(),
         pearl_serial: 0,
         pearl_ends: Vec::new(),
+        reviving: false,
+        revive_at: None,
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
@@ -259,6 +271,25 @@ pub fn tick(mut game: ResMut<Game>) {
     }
     // [I] FUN_1403c7e70 (a motion of his runs) is taken to hold while the
     // light motion's time runs.
+    // Motion 0xc0's trigger 6 (frame 138) starts the revive thread, which
+    // waits 30 frames and hands the controls back.
+    if m.reviving && m.revive_at.is_none() {
+        let player = &game.sora.player;
+        let clip = player.clip(&game.clips);
+        if player.action == Action::Scripted(mickey::motion::REVIVE as u16)
+            && clip
+                .effects
+                .iter()
+                .any(|&(f, n)| n == REVIVE_TRIGGER && player.passed(f))
+        {
+            m.revive_at = Some(tick + REVIVE_WAIT);
+            game.event(serde_json::json!({"event":"mickey_revive_trigger","tick":tick}));
+        }
+    }
+    if m.revive_at.is_some_and(|t| tick >= t) {
+        revive(&mut game, &m);
+        return;
+    }
     let r = m.turn.tick(m.turn.gathering > 0., m.point_frames);
     apply(&mut game, &r);
     if r.lit {
@@ -318,10 +349,19 @@ pub fn press(game: &mut Game, command: u16) {
     if let Some(r) = r {
         apply(game, &r);
     }
-    if revive {
-        // FUN_1403dd510 and the hand-back: Sora stands where he fell.
+    // 0x1c8's press frees Mickey's lock-on record (FUN_1403dd510) and plays
+    // motion 0xc0; the revive itself comes from its frame trigger (`tick`).
+    m.reviving |= revive;
+    game.mickey = Some(m);
+}
+
+/// The revive lands (Mickey's program, TR16 n = 6 + 30 frames ->
+/// FUN_140416100): the hand-back, Sora standing where he fell.
+fn revive(game: &mut Game, m: &MickeyTurn) {
+    let tick = game.tick;
+    {
         drive_room::set_outfit(game, None);
-        hand_back(game, &m);
+        hand_back(game, m);
         game.sora.player.position = m.sora_at;
         game.sora.player.yaw = m.sora_yaw;
         game.sora.vitals.hp = game.sora.vitals.target.max_hp;
@@ -330,9 +370,7 @@ pub fn press(game: &mut Game, command: u16) {
             fx: player::magic::Fx::Kill(ARRIVAL_FX),
         });
         game.event(serde_json::json!({"event":"mickey_revives_sora","tick":tick}));
-        return;
     }
-    game.mickey = Some(m);
 }
 
 fn apply(game: &mut Game, r: &Requests) {

@@ -35,6 +35,8 @@ headless, read-only project copy t4, no MCP). Runs: `%USERPROFILE%\kh2-issues-ou
   cost there, flies the orbs, gives each an ATKP 1151 volume, bounces an orb whose hit touches its own target, and
   starts / fades / ends element 2 on Mickey's PAX (`drive_fx` follows it through `Anchor::Bullet`).
 - `player::mickey`: the Pearl command's doc.
+- `test_room::mickey`: 0x1c8's press now only plays motion 0xc0; its frame trigger argument 6 (frame 138) starts
+  the 30-frame wait, then the hand-back (`revive`), as Mickey's program and FUN_140416100 do.
 
 ## Checks
 
@@ -43,6 +45,7 @@ headless, read-only project copy t4, no MCP). Runs: `%USERPROFILE%\kh2-issues-ou
 | `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` | PASS |
 | `pearl` unit tests (first frame still, straight then homing, speed/life/fade counts, bounce to the nearest unvisited, lock-on first) | PASS |
 | al03 Volcanic/Blizzard Lord tour (`pearl3`: `mickey-al03.json`, `--boss-fight`, `KH2RW_TOUR_DEFEAT=240`, `KH2RW_TOUR_MICKEY=1`, `KH2RW_ENEMY_BOSSES=1`) | PASS: Pearl presses fire orbs 45 ticks later with 18 MP spent then; ATKP 1151 hits the lords (10, then 1 on repeat hits, as rows 0/1); orbs bounce to another target (`pearl_bounce`) |
+| Revive in the same tour (`revive2`, 4200 frames) | PASS: motion 0xc0's trigger at tick 2683, Sora back at 2713 |
 | The orb's look against the game; map contact; reflect | NOT RUN / not built |
 
 ## Uncertainty and what is not built
@@ -53,7 +56,7 @@ headless, read-only project copy t4, no MCP). Runs: `%USERPROFILE%\kh2-issues-ou
 - Damage uses the body's stats: Mickey's Magic stat (his level row) is not modelled.
 - Thread start delay (0–2 frames), `effect_fadeout`'s mode 0 vs the fade used, the deck greying Pearl without MP,
   and the voice of trigger 14 are [U].
-- The revive's timing (motion 0xc0 frame 138 + 30) is traced but not moved yet.
+- The revive's element 7 on Sora and Sora's stand-up motion (Mickey's slot 0xfd) are not played.
 
 ## Verdict
 
@@ -62,4 +65,4 @@ play and no side-by-side with the game.
 
 ## Next
 
-Move the revive to motion 0xc0's trigger 6 (+30 frames, element 7 on Sora); map contact for the orb.
+Element 7 on Sora at the revive; map contact for the orb.
