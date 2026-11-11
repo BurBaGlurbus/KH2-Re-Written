@@ -5732,6 +5732,34 @@ pub fn spawn_model(
         meshes,
         materials,
         images,
+        None,
+    )
+}
+
+/// `spawn_model` with each corner's own vertex colour (0x80 = 1.0, as the
+/// map's chunks take theirs) and each part's blending from its mesh
+/// group's header word 0 (`alpha`), the parts of one texture sharing a
+/// material only when they blend alike.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_model_shaded(
+    commands: &mut Commands,
+    model: &model_inspection::InspectionModel,
+    pose: &[Vec3],
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    alpha: &dyn Fn(u32) -> AlphaMode,
+) -> Vec<(usize, Option<Entity>)> {
+    spawn_parts(
+        commands,
+        model,
+        Parts::Posed(pose),
+        parent,
+        meshes,
+        materials,
+        images,
+        Some(alpha),
     )
 }
 
@@ -5755,6 +5783,7 @@ pub fn spawn_skinned_model(
         meshes,
         materials,
         images,
+        None,
     )
 }
 
@@ -5766,6 +5795,10 @@ enum Parts<'a> {
     Skinned(&'a [(u16, [f32; 3])]),
 }
 
+/// A part material's texture and, when shaded, its blending.
+type MaterialKey = (Option<AssetId<Image>>, Option<String>);
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_parts(
     commands: &mut Commands,
     model: &model_inspection::InspectionModel,
@@ -5774,11 +5807,13 @@ fn spawn_parts(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
+    shade: Option<&dyn Fn(u32) -> AlphaMode>,
 ) -> Vec<(usize, Option<Entity>)> {
     let mut spawned = Vec::new();
-    // Parts with the same texture share a material: writes to a model's
-    // materials (fades, tints) go to all its parts alike.
-    let mut shared: HashMap<Option<AssetId<Image>>, Handle<FogMaterial>> = HashMap::new();
+    // Parts with the same texture (and, shaded, the same blending) share a
+    // material: writes to a model's materials (fades, tints) go to all its
+    // parts alike.
+    let mut shared: HashMap<MaterialKey, Handle<FogMaterial>> = HashMap::new();
     for (ordinal, part) in model.parts.iter().enumerate() {
         if part.indices.is_empty() {
             spawned.push((ordinal, None));
@@ -5807,20 +5842,31 @@ fn spawn_parts(
                 texture = Some(handle);
             }
         }
+        let alpha = shade.map(|f| f(part.attributes));
         let material = shared
-            .entry(texture.as_ref().map(Handle::id))
+            .entry((
+                texture.as_ref().map(Handle::id),
+                alpha.map(|a| format!("{a:?}")),
+            ))
             .or_insert_with(|| {
                 materials.add_fogged(StandardMaterial {
                     base_color: Color::WHITE,
                     base_color_texture: texture,
                     unlit: true,
                     cull_mode: None,
-                    alpha_mode: AlphaMode::Opaque,
+                    alpha_mode: alpha.unwrap_or(AlphaMode::Opaque),
                     ..default()
                 })
             })
             .clone();
-        let colours = vec![[1.; 4]; part.indices.len()];
+        let colours = match shade {
+            Some(_) if part.corner_colours.len() == part.indices.len() => part
+                .corner_colours
+                .iter()
+                .map(|c| c.map(|v| f32::from(v) / 128.))
+                .collect(),
+            _ => vec![[1.; 4]; part.indices.len()],
+        };
         let mesh = match &vertices {
             Parts::Posed(pose) => {
                 let positions = part
@@ -5831,6 +5877,26 @@ fn spawn_parts(
                 visual::room::part_mesh(&part.indices, positions, uvs, colours)
             }
             Parts::Skinned(rigid) => visual::skin::part_mesh(&part.indices, rigid, uvs, colours),
+        };
+        // FUN_1401bb350: a model's opaque triangles with a vertex alpha over
+        // 0x80 write the glow stencil as the map's do (`visual::glow`).
+        let mesh = if alpha == Some(AlphaMode::Opaque) {
+            let classes: Option<Vec<[f32; 2]>> = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) => Some(
+                    c.iter()
+                        .map(|v| [if v[3] > 1. { 1. } else { 0. }, 0.])
+                        .collect(),
+                ),
+                _ => None,
+            };
+            match classes {
+                Some(c) if c.iter().any(|v| v[0] > 0.) => {
+                    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, c)
+                }
+                _ => mesh,
+            }
+        } else {
+            mesh
         };
         let mut entity = commands.spawn((
             ChildOf(parent),
@@ -6322,6 +6388,24 @@ pub fn spawn_bobs(
     parent: Entity,
     mask: u64,
 ) {
+    spawn_bobs_with(
+        commands, meshes, materials, images, area, parent, mask, None,
+    );
+}
+
+/// `spawn_bobs`, with `shade` drawing the objects' parts as
+/// [`spawn_model_shaded`] does.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_bobs_with(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    area: &LoadedArea,
+    parent: Entity,
+    mask: u64,
+    shade: Option<&dyn Fn(u32) -> AlphaMode>,
+) {
     for (i, p) in area.bobs.placements.iter().enumerate() {
         let Some(Some(bob)) = area.bobs.models.get(p.model) else {
             continue;
@@ -6355,9 +6439,16 @@ pub fn spawn_bobs(
                 .iter()
                 .map(|v| Vec3::from_array(v.map(f32::from_bits)))
                 .collect();
-            for (ordinal, entity) in
-                spawn_model(commands, &bob.model, &pose, root, meshes, materials, images)
-            {
+            for (ordinal, entity) in spawn_parts(
+                commands,
+                &bob.model,
+                Parts::Posed(&pose),
+                root,
+                meshes,
+                materials,
+                images,
+                shade,
+            ) {
                 if let Some(entity) = entity {
                     commands.entity(entity).insert((
                         RoomPart,

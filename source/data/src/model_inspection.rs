@@ -50,6 +50,9 @@ pub struct InspectionPart {
     /// script's `SeqPart` list names); filled by `read_models`.
     #[serde(skip)]
     pub mesh_group: u8,
+    /// Each corner's vertex colour (in `indices` order; 0x80 = 1.0).
+    #[serde(skip)]
+    pub corner_colours: Vec<[u8; 4]>,
 }
 pub struct InspectionModel {
     pub index: String,
@@ -104,6 +107,8 @@ fn merge_by_texture(parts: &mut Vec<InspectionPart>, routes: &mut [UvRoutes]) {
             Some(into) => {
                 let indices = std::mem::take(&mut parts[i].indices);
                 parts[into].indices.extend(indices);
+                let colours = std::mem::take(&mut parts[i].corner_colours);
+                parts[into].corner_colours.extend(colours);
                 parts[into].cross_part_corners += parts[i].cross_part_corners;
                 for r in routes.iter_mut() {
                     let uvs = std::mem::take(&mut r.parts[i].expanded_uv_bits);
@@ -180,6 +185,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
         }
         let end = vertex_base + part.assignments.len();
         let mut indices = Vec::new();
+        let mut corner_colours = Vec::new();
         let mut cross_part_corners = 0;
         for triangle in &part.triangles {
             for vertex in triangle {
@@ -187,6 +193,14 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
                     return Err(invalid("global triangle position out of range"));
                 }
                 indices.push(vertex.vertex_index as u32);
+                corner_colours.push(
+                    vertex
+                        .uv_index
+                        .checked_sub(part.uv_base)
+                        .and_then(|i| part.colours.get(i))
+                        .copied()
+                        .unwrap_or([0x80; 4]),
+                );
                 cross_part_corners +=
                     usize::from(!(vertex_base..end).contains(&vertex.vertex_index));
             }
@@ -204,6 +218,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
             indices,
             cross_part_corners,
             mesh_group: 0,
+            corner_colours,
         });
         vertex_base = end;
     }
@@ -673,6 +688,7 @@ mod tests {
                     2
                 ],
                 uv_bits: Vec::new(),
+                colours: Vec::new(),
                 triangles: vec![[
                     VertexRef {
                         vertex_index: 0,
@@ -710,6 +726,16 @@ mod tests {
         assert_eq!(mesh[1].cross_part_corners, 2);
     }
     #[test]
+    fn corners_take_their_strip_entries_vertex_colours() {
+        let (mut geometry, poses) = fixture();
+        // Part 0's corners name strip entry 0 (its own uv base 0); part 1
+        // has none, so its corners stay white (0x80).
+        geometry.parts[0].colours = vec![[0x40, 0x50, 0x60, 0x7e]];
+        let mesh = parts(&geometry, &poses).unwrap();
+        assert_eq!(mesh[0].corner_colours, vec![[0x40, 0x50, 0x60, 0x7e]; 3]);
+        assert_eq!(mesh[1].corner_colours, vec![[0x80; 4]; 3]);
+    }
+    #[test]
     fn rejects_nonfinite_mismatched_positions_bad_bases_and_global_indices() {
         let (mut geometry, mut poses) = fixture();
         poses[0].position_bits[0][0] = f32::INFINITY.to_bits();
@@ -741,6 +767,7 @@ mod merge_tests {
             indices,
             cross_part_corners: 1,
             mesh_group: 0,
+            corner_colours: Vec::new(),
         }
     }
 

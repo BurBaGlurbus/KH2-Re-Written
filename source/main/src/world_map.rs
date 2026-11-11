@@ -28,7 +28,9 @@ mod scene;
 mod ui;
 
 use crate::area::{self, AreaSource, LoadedArea};
-use crate::test_room::{BgChunk, BobPart, RoomPart, spawn_bobs, spawn_model, spawn_room};
+use crate::test_room::{
+    BgChunk, BobPart, RoomPart, spawn_bobs_with, spawn_model, spawn_model_shaded, spawn_room,
+};
 use ::area::world_state;
 use bevy::{
     app::AppExit,
@@ -87,7 +89,17 @@ const AUTOPLAY_CAPTURES: [u64; 14] = [
     40, 130, 190, 270, 333, 360, 430, 560, 700, 790, 815, 860, 960, 1000,
 ];
 const AUTOPLAY_END: u64 = 1060;
+/// The map's first tick waits until the window's frames have settled: the
+/// first frames upload the meshes and textures and build the render
+/// pipelines (two stalls of 200-400 ms on the measured PC), and a tick run
+/// across them would spend the fade-in inside one frame. It goes once
+/// `SETTLED_FRAMES` frames in a row took under `SETTLED_MS`, or at the
+/// latest after `WARM_UP_FRAMES`.
 const WARM_UP_FRAMES: u32 = 90;
+const SETTLED_FRAMES: u32 = 2;
+const SETTLED_MS: f64 = 34.;
+/// The arrival's fade in (FUN_1401561b0, n = 15) and a margin.
+const FADE_IN_TICKS: u64 = 30;
 /// The map camera's near plane.
 const MAP_NEAR: f32 = 5.;
 
@@ -216,9 +228,13 @@ struct WorldMap {
     bg_mask: u64,
     hidden_bobs: Vec<bool>,
     tick: u64,
-    /// Frames drawn; the map holds its first tick until a few have shown
-    /// (the window's first frames build the render pipelines).
+    /// Frames drawn, the frames in a row that came in time, and whether
+    /// the ticks run (see [`WARM_UP_FRAMES`]).
     frames: u32,
+    settled: u32,
+    started: bool,
+    /// The frame of the last tick (one tick per frame while fading in).
+    tick_frame: u32,
     stick: [f32; 3],
     /// The right stick (x right, y down) and the raw bits of the last tick,
     /// for the lock switch's flicks (FUN_14039b760(0) +8 & 0xf0000).
@@ -752,7 +768,9 @@ fn setup(
         false,
         wm.bg_mask,
     );
-    spawn_bobs(
+    // The map objects keep their vertex colours too (the rings' soft
+    // edges).
+    spawn_bobs_with(
         &mut commands,
         &mut meshes,
         &mut materials,
@@ -760,6 +778,7 @@ fn setup(
         &area,
         root,
         wm.bg_mask,
+        Some(&blend),
     );
     for (i, a) in wm.actors.iter().enumerate() {
         let Some(model) = &a.model else { continue };
@@ -776,7 +795,9 @@ fn setup(
             .iter()
             .map(|v| Vec3::from_array(v.map(f32::from_bits)))
             .collect();
-        for (part, entity) in spawn_model(
+        // The objects' parts carry their own vertex colours: the symbols'
+        // baked shading and their glow cards' soft edges (alpha 0..126).
+        for (part, entity) in spawn_model_shaded(
             &mut commands,
             model,
             &pose,
@@ -784,6 +805,7 @@ fn setup(
             &mut meshes,
             &mut materials,
             &mut images,
+            &blend,
         ) {
             if let Some(e) = entity {
                 commands.entity(e).insert(ActorPart { actor: i, part });
@@ -1834,9 +1856,15 @@ fn event_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
 /// One 60 Hz tick: the cursor (worldmap::Player with worldmap::ActionShip),
 /// the landing, the objects' motion clocks and the camera.
 fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
-    if wm.frames < WARM_UP_FRAMES {
+    if !wm.started {
         return;
     }
+    // While the map fades in, one tick per drawn frame: a late frame (the
+    // last uploads) holds the fade rather than spending it unseen.
+    if wm.tick < FADE_IN_TICKS && wm.frames == wm.tick_frame {
+        return;
+    }
+    wm.tick_frame = wm.frames;
     wm.tick += 1;
     if wm.autoplay.is_some() {
         let (stick, buttons) = if wm.event.is_some() || !wm.event_queue.is_empty() {
@@ -2502,7 +2530,7 @@ fn camp_tick(
     let Some(camp) = host.0.as_mut() else {
         return;
     };
-    if wm.frames < WARM_UP_FRAMES {
+    if !wm.started {
         return;
     }
     let mut sounds = Vec::new();
@@ -3434,8 +3462,22 @@ fn finish(
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     keys: Res<ButtonInput<KeyCode>>,
     camp: Res<CampHost>,
+    mut last_frame: Local<Option<std::time::Instant>>,
 ) {
     wm.frames = wm.frames.saturating_add(1);
+    if !wm.started {
+        let now = std::time::Instant::now();
+        let quick = last_frame.is_some_and(|l| (now - l).as_secs_f64() * 1e3 < SETTLED_MS);
+        *last_frame = Some(now);
+        wm.settled = if quick { wm.settled + 1 } else { 0 };
+        if wm.settled >= SETTLED_FRAMES || wm.frames >= WARM_UP_FRAMES {
+            wm.started = true;
+            let frames = wm.frames;
+            wm.log
+                .push(serde_json::json!({"event":"first_tick","frame":frames}));
+            crate::load_timer::trace("wm first tick");
+        }
+    }
     if let Some(dir) = wm.autoplay.clone()
         && !wm.capture_pending
         && let Some(&at) = AUTOPLAY_CAPTURES.get(wm.captures_taken)
@@ -3876,9 +3918,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         Vec<object_collision::Entry>,
         Vec<object_collision::Entry>,
     );
-    let mut models: HashMap<String, Loaded> = HashMap::new();
-    let mut paxes: HashMap<String, Option<Arc<object_effect::Pax>>> = HashMap::new();
-    let mut untextured = Vec::new();
+    // The world map objects and their models: each model is read once, the
+    // models on several threads (each with its own index handles), then
+    // the objects are made in spawn order.
+    let mut placed = Vec::new();
+    let mut names: Vec<(String, Kind)> = Vec::new();
     for s in &loaded.spawns {
         let Some(entry) = src.object(s.entity.object) else {
             continue;
@@ -3896,13 +3940,18 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             _ => continue,
         };
         let name = String::from_utf8_lossy(&entry.model_name).into_owned();
-        if !models.contains_key(&name) {
-            let (model, failed) = read_model(&source, &mut library, &name)
+        if !names.iter().any(|(n, _)| *n == name) {
+            names.push((name.clone(), kind));
+        }
+        placed.push((s, entry.weight(), kind, name));
+    }
+    type Read = (Loaded, Option<Arc<object_effect::Pax>>, Option<String>);
+    let read: Vec<Read> =
+        visual::par::map_indexed(names.len(), |i| -> std::result::Result<Read, String> {
+            let (name, kind) = &names[i];
+            let mut library = Library::open(&source).map_err(|e| e.to_string())?;
+            let (model, failed) = read_model(&source, &mut library, name)
                 .map_err(|e| format!("obj/{name}.mdlx: {e}"))?;
-            if let Some(reason) = failed {
-                untextured.push(serde_json::json!({"model": name, "reason": reason}));
-            }
-            let model = model.map(Arc::new);
             let ids: &[u16] = match kind {
                 Kind::Cursor => &[
                     CURSOR_IDLE,
@@ -3914,23 +3963,34 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                 Kind::Symbol(_) => &[0, SYMBOL_CLOSED, SYMBOL_OPEN],
                 Kind::Gumi(_) => &[0],
             };
-            let motions = match library.find(&format!("obj/{name}.mset")) {
-                Some(f) => read_motions(&library.read_found(&f)?, ids)?,
+            let (motions, triggers, ranges) = match library.find(&format!("obj/{name}.mset")) {
+                Some(f) => {
+                    let bytes = library.read_found(&f).map_err(|e| e.to_string())?;
+                    read_motions(&bytes, ids).map_err(|e| e.to_string())?
+                }
                 None => (HashMap::new(), HashMap::new(), HashMap::new()),
             };
-            let (motions, triggers, ranges) = motions;
             let archive = library.read(&format!("obj/{name}.mdlx")).ok();
             let shapes = archive.as_deref().map(read_shapes).unwrap_or_default();
             let push = archive.as_deref().map(read_push_shapes).unwrap_or_default();
-            models.insert(
-                name.clone(),
-                (model, motions, triggers, ranges, shapes, push),
-            );
-            paxes.insert(
-                name.clone(),
-                read_object_pax(&mut library, &name).map(Arc::new),
-            );
+            let pax = read_object_pax(&mut library, name).map(Arc::new);
+            Ok((
+                (model.map(Arc::new), motions, triggers, ranges, shapes, push),
+                pax,
+                failed,
+            ))
+        })?;
+    let mut models: HashMap<String, Loaded> = HashMap::new();
+    let mut paxes: HashMap<String, Option<Arc<object_effect::Pax>>> = HashMap::new();
+    let mut untextured = Vec::new();
+    for ((name, _), (loaded_model, pax, failed)) in names.iter().zip(read) {
+        if let Some(reason) = failed {
+            untextured.push(serde_json::json!({"model": name, "reason": reason}));
         }
+        models.insert(name.clone(), loaded_model);
+        paxes.insert(name.clone(), pax);
+    }
+    for (s, weight, kind, name) in placed {
         let (model, motions, triggers, ranges, shapes, push) = &models[&name];
         if matches!(kind, Kind::Cursor) {
             cursor = Some(actors.len());
@@ -3943,7 +4003,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             triggers: triggers.clone(),
             ranges: ranges.clone(),
             push: push.clone(),
-            weight: entry.weight(),
+            weight,
             position: s.entity.position,
             yaw: s.yaw,
             motion: match kind {
@@ -4062,6 +4122,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         hidden_bobs: Vec::new(),
         tick: 0,
         frames: 0,
+        settled: 0,
+        started: false,
+        tick_frame: 0,
         stick: [0.; 3],
         right: [0.; 3],
         last_raw: 0,

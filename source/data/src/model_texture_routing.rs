@@ -409,6 +409,7 @@ mod tests {
             uv_base: base,
             assignments: Vec::new(),
             uv_bits: uv,
+            colours: Vec::new(),
             triangles,
         };
         let corner = |uv| VertexRef {

@@ -30,6 +30,9 @@ pub struct GeometryPart {
     pub uv_base: usize,
     pub assignments: Vec<Vec<PositionBinding>>,
     pub uv_bits: Vec<[u32; 2]>,
+    /// Each strip entry's vertex colour (VPU header words 8 / 9, one per
+    /// strip entry like the UVs; 0x80 = 1.0), white where a packet has none.
+    pub colours: Vec<[u8; 4]>,
     pub triangles: Vec<[VertexRef; 3]>,
 }
 #[derive(Debug, Serialize)]
@@ -169,6 +172,7 @@ fn assemble(structure: &ModelStructure, groups: &[PacketGroup]) -> io::Result<Ge
                 uv_base,
                 assignments,
                 uv_bits: Vec::new(),
+                colours: Vec::new(),
                 triangles: Vec::new(),
             };
             for (strip_ordinal, &[u, v, index, flag]) in data.strips.iter().enumerate() {
@@ -198,6 +202,11 @@ fn assemble(structure: &ModelStructure, groups: &[PacketGroup]) -> io::Result<Ge
                         part.triangles.push([a, b, c]);
                     }
                 }
+                part.colours.push(
+                    data.colors
+                        .get(strip_ordinal)
+                        .map_or([0x80; 4], |c| c.map(|v| v.clamp(0, 255) as u8)),
+                );
                 // Public expression uses integer /16 BEFORE float /256.
                 part.uv_bits.push([
                     ((u / 16) as f32 / 256.0).to_bits(),
