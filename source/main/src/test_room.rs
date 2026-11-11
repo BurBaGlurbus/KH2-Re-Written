@@ -8257,6 +8257,7 @@ pub fn afterimage(
     clock: Res<visual::smoothing::TickClock>,
     game: Res<Game>,
     game_over: Option<Res<game_over::GameOverRes>>,
+    rig: Option<Res<CameraRig>>,
     mut cameras: Query<&mut Camera>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
@@ -8286,13 +8287,26 @@ pub fn afterimage(
     // The pictures step once per tick (an overlay's once per event frame),
     // not once per drawn frame, so the trail fades at the same speed at
     // any frame rate.
-    let advance = match step {
+    let mut advance = match step {
         None => clock.ticks_this_frame() > 0,
         Some(_) => step != after.step,
     };
     after.step = step;
-    let weight = alpha.map(|a| if after.on { a } else { 0. });
-    after.on = alpha.is_some();
+    let mut weight = alpha.map(|a| if after.on { a } else { 0. });
+    // Camera mode 5's Select (FUN_140163040, the event's 0x1B cross-fade):
+    // the picture of the moment before the switch is held and drawn over the
+    // new view, its alpha falling over 24 frames. The hub keeps the history
+    // following the picture so there is one to hold.
+    if alpha.is_none()
+        && let Some(rig) = &rig
+        && matches!(rig.camera.special, follow_camera::Special::Hub { .. })
+    {
+        let fade = rig.camera.hub_fade();
+        weight = Some(fade);
+        advance &= fade == 0.;
+    }
+    // While on, the composer shows the feedback picture (`compose_2d`).
+    after.on = weight.is_some();
     after.blur.feed(weight, advance, &mut cameras, &mut meshes);
 }
 
@@ -10133,7 +10147,12 @@ pub fn simulate(
     // pitch and R3 to level it, and the idle states (FUN_1403a70a0,
     // FUN_1403a9250) turn Sora in place by 3 degrees a frame while its left /
     // right bits (20, 21) are held and a command is possible.
-    camera.select = game.pad.pressed & 0x40_0000 != 0;
+    // [Tour aid] `KH2RW_TOUR_SELECT=<tick>,...`: Select is pressed then.
+    let tour_select = std::env::var("KH2RW_TOUR_SELECT").is_ok_and(|v| {
+        v.split(',')
+            .any(|t| t.trim().parse::<u64>() == Ok(game.tick))
+    });
+    camera.select = game.pad.pressed & 0x40_0000 != 0 || tour_select;
     camera.reset_pitch = game.pad.pressed & 0x2_0000 != 0;
     camera.head_lift = game.params.head_height;
     camera.first_person_ok = first_person_allowed(&game.sora.player, &game.clips);

@@ -37,7 +37,10 @@ caps). Plain Ghidra 12.1.4 headless on read-only project copies (c5, e2, t3), no
 - `player::follow_camera`: `Special::{Hub, Behind}`, `enter_area_kind`, `tick_hub`, `tick_behind`, `hub_fade`;
   `area_row(3)` is row 3. Mode 9, lock-on and watches end them as the exe does.
 - `area::script`: op 0x15 sets the camera kind for missions 0x32–0x34 (3) and 0xc (4).
-- `test_room`: the camera enters the area's kind on room load and area change; a revive keeps it.
+- `test_room`: the camera enters the area's kind on room load and area change; a revive keeps it. Mode 5's
+  Select cross-fade is drawn by the room's feedback pass (`afterimage`, the same FUN_140163040 fade as the event's
+  0x1B): in the hub the history follows the picture, and a switch holds the picture before it and fades it out
+  over 24 frames. `KH2RW_TOUR_SELECT=<tick>,...` presses Select in a tour.
 - `effect::ribbon`: spaces 2 and above 3 draw through the identity; the unsupported flag 0x40000243 is gone.
 - `visual::sprite_player`: `key_caps` / `set_key_caps` / `prompt_cells`; `keyboard_prompt` reads the table the
   bindings built. `input::read_devices` rebuilds it from `Controls::bindings` each frame (only when changed).
@@ -58,14 +61,15 @@ caps). Plain Ghidra 12.1.4 headless on read-only project copies (c5, e2, t3), no
 | po00 (`cam-po00`), program 0 | PASS for the kind: `camera_row` kind 1; captures show the fixed high view over the book |
 | tr02 program 73 (`cam-tr02`) | PASS for the kind: mission 50 (TR02_MS102A) → kind 3, row 3; captures show the camera behind the bike |
 | The Journal's Synthesis page after a synthesis, materials won in battle | NOT RUN (unit tests only) |
-| Mode 5's Select overview and cross-fade in a run; mode 8 through a whole race | NOT RUN |
+| po00 with Select at tick 200 (`cam-po00b`, `cam-po00c`) | PASS: the overview of the whole book; at tick 212 the old close view fades over it, gone by 240; a second Select at 300 returns |
+| Mode 8 through a whole race | NOT RUN |
 | Rebound keys shown in a prompt on screen | NOT RUN (unattended runs use the default bindings) |
 | Side by side with the installed game | NOT RUN |
 
 ## Uncertainty
 
-- The cross-fade picture for mode 5's toggle is not drawn: the camera exposes `hub_fade` (the old view's opacity),
-  but nothing captures and draws the old frame yet. Its blend mode was not traced.
+- The cross-fade's held picture is the scene without the HUD (the room's feedback history); the exe's grab
+  (FUN_140153430) may include it [U], and its blend mode was not traced.
 - Mode 5's "under control" gate is taken as `first_person_ok` (the class vt+0x78 test is [U]).
 - Whether the Light Cycle code leaves mode 8 through FUN_140177c70 by a pointer is [U].
 - The 14 field ribbons with space 2 were not compared with the game; with the identity they are built as if their
@@ -79,4 +83,4 @@ keyboard prompts follow the bindings. No hand play and no side-by-side with the 
 
 ## Next
 
-Draw mode 5's cross-fade; play a race and the hub by hand; the Journal page after a synthesis.
+Play a race and the hub by hand; the Journal page after a synthesis.
