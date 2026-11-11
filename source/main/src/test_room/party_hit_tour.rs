@@ -10,6 +10,9 @@
 //! - Donald at 1 HP struck: KO, the DEAD motion, the revive timer running
 //!   at SSTM+0x5c outside battle, the get-up;
 //! - Goofy KO'd and revived by Donald's Cure;
+//! - Donald with Hyper Healing, MP Rage and Defender equipped, at 1 HP
+//!   struck: the longer or shorter KO timer, the MP the hit gives, the
+//!   whole timer heal kept;
 //! - a claw on Goofy's shield: the guard bounce and the Shadow's reflect;
 //! - a hit on Donald while his Fire ring is up (the act pauses, the ring
 //!   stays);
@@ -53,6 +56,12 @@ enum Case {
     /// The member at 1 HP, then struck: KO, and the case ends when it is
     /// up again.
     KoHit {
+        member: usize,
+    },
+    /// [Tour setup] The member with Hyper Healing, MP Rage and Defender
+    /// equipped in its record, at 1 HP and 10 MP, struck: a KO, then up by
+    /// its timer.
+    Supports {
         member: usize,
     },
     /// The member at 2 HP with Second Chance, struck: 1 HP and no KO.
@@ -128,6 +137,8 @@ const CASES: &[Case] = &[
     Case::Wait(60),
     Case::SecondChance { member: GOOFY },
     Case::Wait(60),
+    Case::Supports { member: DONALD },
+    Case::Wait(60),
     Case::Shield { member: GOOFY },
     Case::Wait(60),
     Case::Reflect { member: DONALD },
@@ -198,6 +209,28 @@ fn stage(game: &mut Game, member: usize, enemy: Option<bool>) {
 }
 
 /// Whether the member is in an air attack (record 2, 3, 6 or 7).
+/// [Tour setup] Hyper Healing (0x1a3), MP Rage (0x19c) and Defender
+/// (0x19e) put in (or taken from) the member's record as equipped
+/// abilities, and its ability block rebuilt the room's way.
+fn equip_supports(game: &mut Game, member: usize, on: bool) {
+    const SUPPORTS: [u16; 3] = [0x1a3, 0x19c, 0x19e];
+    let Some(m) = game.party.get_mut(member) else {
+        return;
+    };
+    for id in SUPPORTS {
+        let slots = &mut m.save.abilities;
+        if on {
+            if let Some(s) = slots.iter_mut().find(|s| **s == 0) {
+                *s = 0x8000 | id;
+            }
+        } else if let Some(s) = slots.iter_mut().find(|s| **s & 0x7fff == id) {
+            *s = 0;
+        }
+    }
+    let abilities = party_room::member_abilities(&game.ability_source, &game.party[member].save);
+    game.party[member].abilities = abilities;
+}
+
 fn record_seen(game: &Game, member: usize) -> bool {
     game.party
         .get(member)
@@ -257,13 +290,15 @@ pub fn drive(game: &mut Game, tick: u64) {
         );
     }
     let mut state = std::mem::take(&mut game.party_hit_state);
-    // `KH2RW_PARTY_TOUR_FROM=bash|air|items` starts a one-off run at that case.
+    // `KH2RW_PARTY_TOUR_FROM=bash|air|items|supports` starts a one-off run at
+    // that case.
     if tick == 1
         && let Ok(from) = std::env::var("KH2RW_PARTY_TOUR_FROM")
         && let Some(at) = CASES.iter().position(|c| match from.as_str() {
             "bash" => matches!(c, Case::Bash),
             "air" => matches!(c, Case::Air { .. }),
             "items" => matches!(c, Case::Items { .. }),
+            "supports" => matches!(c, Case::Supports { .. }),
             _ => false,
         })
     {
@@ -401,6 +436,55 @@ pub fn drive(game: &mut Game, tick: u64) {
                     state.stage = 2;
                     state.mark = tick;
                 } else if tick > state.mark + PATIENCE {
+                    done = true;
+                }
+            }
+            2 => done = free(game, member) && tick > state.mark + 20,
+            _ => {}
+        },
+        Case::Supports { member } => match state.stage {
+            0 if free(game, member) => {
+                stage(game, member, Some(false));
+                equip_supports(game, member, true);
+                party_room::set_hp(game, member, 1);
+                // A running MP Charge (Cure's) would refuse MP Rage.
+                if let Some(m) = game.party.get_mut(member) {
+                    m.mp = player::magic::Mp::new(m.mp.max);
+                    m.mp.cur = 10;
+                }
+                let ab = game.party.get(member).map(|m| {
+                    serde_json::json!({"hyper_healing":m.abilities.hyper_healing,
+                    "hyper_bit":m.abilities.has(player::abilities::bit::HYPER_HEALING),
+                    "mp_rage":m.abilities.mp_rage,"defender":m.abilities.defender})
+                });
+                let placed = party_room::probe_claw(game, member, CLAW, false);
+                log(
+                    game,
+                    tick,
+                    index,
+                    "supports_hit",
+                    serde_json::json!({"member":member,"placed":placed,"abilities":ab}),
+                );
+                state.stage = 1;
+                state.mark = tick;
+            }
+            1 => {
+                let down = game.party.get(member).is_some_and(|m| m.down());
+                if !down && tick > state.mark + 2 {
+                    let (hp, max_hp) = game.party.get(member).map_or((0, 0), |m| (m.hp, m.max_hp));
+                    log(
+                        game,
+                        tick,
+                        index,
+                        "supports_up",
+                        serde_json::json!({"member":member,"hp":hp,"max_hp":max_hp,
+                        "ticks":tick - state.mark}),
+                    );
+                    equip_supports(game, member, false);
+                    state.stage = 2;
+                    state.mark = tick;
+                } else if tick > state.mark + PATIENCE {
+                    equip_supports(game, member, false);
                     done = true;
                 }
             }

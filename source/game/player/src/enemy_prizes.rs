@@ -90,6 +90,36 @@ fn scaled(count: u8, jackpot: f32) -> i32 {
     (count as f32 * jackpot).ceil() as i32
 }
 
+/// The party's prize rates, summed over the three party slots
+/// (`FUN_1403d5c50` 0..3) that `FUN_1403ba720` counts: an object present and
+/// not withdrawn (`+0x120 & 0x10080000` clear). A KO'd member still counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartyRates {
+    /// FUN_1403aba40: 1.0 + every member's Jackpot (abilities +0x68).
+    pub jackpot: f32,
+    /// FUN_1403dc170: 1.0 + every member's Lucky Lucky (+0x6c).
+    pub lucky: f32,
+    /// FUN_1403dc170: the product of every member's Drive Converter (+0x74).
+    pub converter: f32,
+}
+
+impl PartyRates {
+    /// `members` are Sora's abilities then each counted member's.
+    pub fn of<'a>(members: impl IntoIterator<Item = &'a crate::abilities::Abilities>) -> Self {
+        let mut r = PartyRates {
+            jackpot: 1.,
+            lucky: 1.,
+            converter: 1.,
+        };
+        for a in members {
+            r.jackpot += a.jackpot;
+            r.lucky += a.lucky_lucky;
+            r.converter *= a.drive_converter;
+        }
+        r
+    }
+}
+
 /// The prizes one przt record drops: (kind, count) pairs. `jackpot` is
 /// 1.0 + the party's Jackpot terms; `converter` the product of the Drive
 /// Converter factors (1.0 without it).
@@ -414,6 +444,33 @@ pub fn level_for(exp: u32, mut level: u8, needed: impl Fn(u8) -> Option<u32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_party_s_prize_rates_add_jackpot_and_luck_and_multiply_converters() {
+        use crate::abilities::Abilities;
+        let sora = Abilities {
+            jackpot: 0.5,
+            ..Abilities::default()
+        };
+        let donald = Abilities {
+            jackpot: 0.5,
+            lucky_lucky: 0.25,
+            drive_converter: 0.5,
+            ..Abilities::default()
+        };
+        let goofy = Abilities {
+            lucky_lucky: 0.25,
+            drive_converter: 0.5,
+            ..Abilities::default()
+        };
+        let r = PartyRates::of([&sora, &donald, &goofy]);
+        assert_eq!(r.jackpot, 2.);
+        assert_eq!(r.lucky, 1.5);
+        assert_eq!(r.converter, 0.25);
+        // With no abilities anywhere: the base of FUN_1403abab0 (1.0).
+        let none = PartyRates::of([&Abilities::default()]);
+        assert_eq!((none.jackpot, none.lucky, none.converter), (1., 1., 1.));
+    }
 
     #[test]
     fn the_shadow_drops_one_hp_orb_and_one_munny() {

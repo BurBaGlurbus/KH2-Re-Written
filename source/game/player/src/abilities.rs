@@ -103,6 +103,11 @@ pub mod bit {
     /// Item 0x194 "No Experience" (stats +0x1dc bit 20): FUN_1403ed110
     /// refuses a kill's EXP (the Winner's Proof's ability).
     pub const NO_EXPERIENCE: u16 = 0x74;
+    /// Item 0x1a3 "Hyper Healing" (stats +0x1e0 bit 3): FUN_1403c3c30 keeps
+    /// all of a revive's heal. [I] Its bit is read off the support items'
+    /// pattern (item − 0x120: Second Chance 127, Once More 128, Auto Limit
+    /// 129, No Experience 116); the item table's row was not dumped.
+    pub const HYPER_HEALING: u16 = 131;
     /// Item 0x193 "Magic Lock-On" (FUN_1403c5170 tests ability 115):
     /// Fire, Blizzard, Thunder and Magnet lock a target when there is none.
     pub const MAGIC_LOCK_ON: u16 = 0x73;

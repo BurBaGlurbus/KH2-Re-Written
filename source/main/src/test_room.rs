@@ -11992,7 +11992,14 @@ pub fn hud_tick(
     let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
     gauge.update(&seqs, &s);
     // Donald's and Goofy's gauges follow their members (hidden while a Drive
-    // form holds them).
+    // form holds them). FUN_140182400: party slot 1 set or cleared tells the
+    // second gauge, which slides into the first one's place while it is empty.
+    let slot1 = game.party.first().is_some_and(|m| !m.stored);
+    if slot1 != friends[0].is_some()
+        && let Some(g) = friends[1].as_mut()
+    {
+        g.partner_changed(slot1);
+    }
     for (i, slot) in friends.iter_mut().enumerate() {
         let stats = game
             .party

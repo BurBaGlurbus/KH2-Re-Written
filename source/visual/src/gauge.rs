@@ -603,9 +603,14 @@ fn draw_nodes(
 /// shadow (group 0x40) and HP (0x41) masked by the left half's wipe, the MP
 /// ring (0x42) by the right half's; the face sits in the middle.
 ///
-/// The Goofy gauge's slide when Donald is absent (FUN_140182730, groups
-/// 0x49 / 0x4a) is not built: the room always has both members.
+/// The second gauge slides up into the first one's place while party slot 1
+/// is empty (a Drive form holds Donald) and back when it returns
+/// ([`FriendGauge::partner_changed`]).
 const FRIEND_INTRO: usize = 0x47;
+/// FUN_140182730 / FUN_140182610: the second gauge's slide up (party slot 1
+/// emptied) and back down (filled again).
+const FRIEND_SLIDE_UP: usize = 0x49;
+const FRIEND_SLIDE_BACK: usize = 0x4a;
 /// Loop group by state (FUN_14017ec50): low HP 0x43, else 0x48.
 const FRIEND_LOOP: [usize; 3] = [0x48, 0x43, 0x48];
 /// The flash after a hit of event 1, 2 and 3 (FUN_1401823d0, 1401823c0,
@@ -639,6 +644,15 @@ pub struct FriendGauge {
     current: i32,
     shadow: i32,
     face_sheet: Option<usize>,
+    /// The gauge's place (obj+0x38): 0 the first, 1 the second.
+    slot: usize,
+    /// One group pitch (FUN_140192e00: +0x20 of the intro group).
+    pitch: f32,
+    /// +0x1701: the second gauge stands in the first one's place.
+    slid: bool,
+    /// The first gauge's +0x1700 as this gauge sees it: party slot 1's owner
+    /// changed (FUN_140182400) and whether it is there now.
+    partner: Option<bool>,
 }
 
 impl FriendGauge {
@@ -659,6 +673,10 @@ impl FriendGauge {
             current: stats.hp,
             shadow: stats.hp,
             face_sheet: face,
+            slot,
+            pitch: 0.,
+            slid: false,
+            partner: None,
         };
         // FUN_140181d20: the root plays the intro group and queues the loop;
         // the second gauge sits one group pitch (+0x20 of the group) lower.
@@ -674,7 +692,8 @@ impl FriendGauge {
             .groups
             .get(FRIEND_INTRO)
             .map_or(0, |p| p.text_position_x);
-        g.elements[root].offset = [0., (pitch * slot as i32) as f32];
+        g.pitch = pitch as f32;
+        g.elements[root].offset = [0., g.pitch * slot as f32];
         g.mask(MaskKind::Clear, root, 0);
         g.mask(MaskKind::Ring, root, 200);
         g.sprite(seq, Id::ShadowRing, FRIEND_SHADOW, None, Some(root), 100);
@@ -788,8 +807,36 @@ impl FriendGauge {
         self.elements[i].hidden = false;
     }
 
-    /// One 60 Hz frame (FUN_140182730): the state, the HUD event, the three
-    /// wipes, then every element's player.
+    /// FUN_140182400 on the first gauge: party slot 1's owner was set or
+    /// cleared (its +0x1700). The second gauge reads it in its next frame.
+    pub fn partner_changed(&mut self, present: bool) {
+        self.partner = Some(present);
+    }
+
+    /// FUN_140182730's middle (also FUN_140182610), the second gauge only:
+    /// with party slot 1 empty, the root plays 0x49 from the first gauge's
+    /// place (offset 0); with it filled again after a slide, 0x4a from its
+    /// own place (one pitch down). Either queues the state's loop group.
+    fn slide(&mut self, seq: &Sequence) {
+        let Some(present) = self.partner.take() else {
+            return;
+        };
+        if self.slot != 1 {
+            return;
+        }
+        let (group, y) = match (present, self.slid) {
+            (false, false) => (FRIEND_SLIDE_UP, 0.),
+            (true, true) => (FRIEND_SLIDE_BACK, self.pitch),
+            _ => return,
+        };
+        self.slid = !present;
+        self.set_root(seq, group, Some(FRIEND_LOOP[self.state]));
+        let root = self.find(Id::Root);
+        self.elements[root].offset = [0., y];
+    }
+
+    /// One 60 Hz frame (FUN_140182730): the state, the HUD event, the
+    /// second gauge's slide, the three wipes, then every element's player.
     pub fn update(&mut self, sheets: &[&Sequence], stats: &FriendStats) {
         let seq = sheets[0];
         // FUN_14017ee60: the state is read before the events.
@@ -821,6 +868,7 @@ impl FriendGauge {
             }
             _ => {}
         }
+        self.slide(seq);
         let share = |v: i32, max: i32| {
             if max > 0 { v as f32 / max as f32 } else { 0. }
         };
@@ -1982,5 +2030,59 @@ mod tests {
         };
         assert_eq!(Gauge::state_of(&stats(5)), 1);
         assert_eq!(Gauge::state_of(&stats(6)), 0);
+    }
+
+    #[test]
+    fn the_second_friend_gauge_slides_up_while_party_slot_one_is_empty() {
+        let group = |pitch| data::sprite_sequence::AnimationGroup {
+            animations: 0..0,
+            play_count: 0,
+            loop_frames: [0; 2],
+            light_position_x: 0,
+            text_position_y: 0,
+            text_scale: 0,
+            ui_padding: 0,
+            text_position_x: pitch,
+        };
+        let mut groups = vec![group(0); 0x4b];
+        groups[FRIEND_INTRO] = group(40);
+        let seq = Sequence {
+            sprites: Vec::new(),
+            parts: Vec::new(),
+            sprite_groups: Vec::new(),
+            animations: Vec::new(),
+            groups,
+        };
+        let stats = FriendStats {
+            hp: 10,
+            max_hp: 10,
+            mp: 5,
+            max_mp: 5,
+            event: 0,
+        };
+        let sheets = [&seq];
+        fn root(g: &FriendGauge) -> &Element {
+            &g.elements[g.find(Id::Root)]
+        }
+        let mut first = FriendGauge::new(&sheets, None, 0, &stats);
+        let mut second = FriendGauge::new(&sheets, None, 1, &stats);
+        assert_eq!(root(&second).offset, [0., 40.]);
+        // The first gauge never slides; the second slides up once.
+        first.partner_changed(false);
+        first.update(&sheets, &stats);
+        assert_eq!(root(&first).offset, [0., 0.]);
+        second.partner_changed(false);
+        second.update(&sheets, &stats);
+        assert_eq!(root(&second).offset, [0., 0.]);
+        assert_eq!(root(&second).queued, Some(FRIEND_LOOP[0]));
+        assert!(second.slid);
+        second.partner_changed(false);
+        second.update(&sheets, &stats);
+        assert!(second.slid);
+        // Back down with 0x4a from its own place.
+        second.partner_changed(true);
+        second.update(&sheets, &stats);
+        assert_eq!(root(&second).offset, [0., 40.]);
+        assert!(!second.slid);
     }
 }

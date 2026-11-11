@@ -189,7 +189,8 @@ pub fn tick(game: &mut Game, tick: u64) {
     let dead = rt.enemy.current_act() == Some(shadow::ActKind::Dead);
     if dead && !rt.was_dead {
         let styles = items.as_ref().map(|i| &i.src.box_styles);
-        kill(player, vitals, rt, world, styles, log, tick);
+        let rates = party_room::prize_rates(&player.abilities, party);
+        kill(player, vitals, rt, world, styles, rates, log, tick);
         // FUN_1403e8780: Wisdom counts Heartless, Final Nobodies.
         if let Some(d) = drive.as_mut() {
             d.pending_exp += player::forms::kill_exp(form, d.enemy_character);
@@ -415,12 +416,14 @@ pub fn tick(game: &mut Game, tick: u64) {
 }
 
 /// The kill (FUN_140410af0): EXP, level-ups, then the prize scatter.
+#[allow(clippy::too_many_arguments)]
 fn kill(
     player: &mut Player,
     vitals: &mut Vitals,
     rt: &mut EnemyRuntime,
     world: &RoomWorld,
     styles: Option<&std::collections::HashMap<u16, u8>>,
+    rates: player::enemy_prizes::PartyRates,
     log: &mut Option<std::fs::File>,
     tick: u64,
 ) {
@@ -444,10 +447,9 @@ fn kill(
         }
     }
     // FUN_1403dc170: counts scaled by Jackpot, munny converted by Drive
-    // Converter, three item rolls with Lucky Lucky.
-    let ab = &player.abilities;
-    let jackpot = 1. + ab.jackpot;
-    let converter = ab.drive_converter;
+    // Converter, three item rolls with Lucky Lucky: the whole party's.
+    let jackpot = rates.jackpot;
+    let converter = rates.converter;
     let at = rt.enemy.position;
     let floor = world
         .floor(at[0], at[2], at[1] + 30.)
@@ -463,7 +465,7 @@ fn kill(
                 .push(Orb::spawn(kind, [at[0], floor.max(at[1]) + 20., at[2]], r));
         }
     }
-    let luck = 1. + ab.lucky_lucky;
+    let luck = rates.lucky;
     for (item, chance) in rt.prize.items {
         if item != 0 && rt.rng.range(0., 100.) < chance as f32 * luck {
             log_event(

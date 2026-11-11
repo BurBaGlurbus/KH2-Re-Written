@@ -384,11 +384,12 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         {
             scatter.push((prize, battle.brain.position()));
         }
+        // FUN_1403dc170 / FUN_1403aba40: the party's prize rates.
+        let rates = party_room::prize_rates(&player.abilities, party);
         for (prize, at) in scatter {
             // FUN_1403dc170 ends with the Coliseum prize's scoring.
             if *colosseum_prize
-                && let Some(points) =
-                    super::boss::colosseum_kill(&prize.counts, 1. + player.abilities.jackpot)
+                && let Some(points) = super::boss::colosseum_kill(&prize.counts, rates.jackpot)
             {
                 event(
                     log,
@@ -399,11 +400,9 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             let floor = world
                 .floor(at[0], at[2], at[1] + 30.)
                 .unwrap_or(at[1].max(0.));
-            for (kind, count) in player::enemy_prizes::drops(
-                &prize.counts,
-                1. + player.abilities.jackpot,
-                player.abilities.drive_converter,
-            ) {
+            for (kind, count) in
+                player::enemy_prizes::drops(&prize.counts, rates.jackpot, rates.converter)
+            {
                 for _ in 0..count {
                     let random = [
                         rt.rng.range(0., 1.),
@@ -418,10 +417,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 }
             }
             for (item, chance) in prize.items {
-                if item != 0
-                    && rt.rng.range(0., 100.)
-                        < (chance as f32 * (1. + player.abilities.lucky_lucky))
-                {
+                if item != 0 && rt.rng.range(0., 100.) < (chance as f32 * rates.lucky) {
                     event(
                         log,
                         serde_json::json!({"event":"gallery_item_drop","tick":tick,"actor":actor.id,"item":item}),

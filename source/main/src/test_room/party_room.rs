@@ -2538,6 +2538,14 @@ impl MemberRt {
         self.follower.down.is_some()
     }
 
+    /// FUN_1403c33d0 (FRIEND vt+0xb0) at HP 0: the dead bit and the revive
+    /// timer `obj+0xdc0` = PRTY word 6 times the member's Hyper Healing factor
+    /// (abilities +0x60: 1, or SSTM +0x154 per Hyper Healing).
+    pub fn knock_out(&mut self) {
+        self.follower
+            .ko(self.kind.ko_time * self.abilities.hyper_healing);
+    }
+
     /// The model's HIT spheres at the member's pose: centre, radius and
     /// whether a hit on it flinches high.
     fn bodies(&self) -> Vec<(Vec3, f32, bool)> {
@@ -2663,14 +2671,25 @@ fn take_hit<W: player::World>(
     let state = combat::TargetState {
         hp: m.hp,
         player_type: true,
-        defender: 0,
-        damage_control: 0.,
+        // FUN_1403c12f0 reads the target's own status: the member's Defender
+        // (+0x204) and Damage Control (+0x248), as Sora's.
+        defender: m.abilities.defender as i32,
+        damage_control: m.abilities.damage_control,
         damage_control_ratio: 50,
         difficulty: src.difficulty,
         antiform: false,
     };
     let damage = combat::damage_with(src.attacker, &attack, &m.target(), &state);
     let before = m.hp;
+    // FUN_1403d5e50, before the HP change: MP Rage. Damage taken outside MP
+    // Charge gives MP by its share of the maximum HP times the member's own
+    // value (status +0x22c), through FUN_1403d3cf0.
+    if damage > 0 && !m.mp.charging() && m.abilities.mp_rage > 0. {
+        let gain = (damage as f32 / m.max_hp.max(1) as f32 * m.abilities.mp_rage) as i32;
+        if gain > 0 {
+            m.mp.add(gain);
+        }
+    }
     // FUN_1401b0260 → FUN_1403d6670: the member's own Second Chance and Once
     // More, read before this hit's reaction.
     let veto = combat::kill_veto(
@@ -2685,7 +2704,7 @@ fn take_hit<W: player::World>(
     // the revive timer, PRTY word 6.
     let ko = before > 0 && m.hp == 0;
     if ko {
-        m.follower.ko(m.kind.ko_time);
+        m.knock_out();
     }
     // FUN_1403c1d30: HP at or under a quarter of the maximum.
     let quarter = |hp: i32| hp <= m.max_hp / 4;
@@ -2894,7 +2913,7 @@ pub fn receive<W: player::World>(
             log,
             serde_json::json!({"event":"party_hit_taken","tick":tick,"member":m.kind.name,
             "index":index,"atkp":blow.atkp,"step":row,"damage":taken.damage,"hp":m.hp,
-            "reaction":taken.reaction,"ko":taken.ko,"high":body.2,"interrupted_cast":was_casting}),
+            "mp":m.mp.cur,"reaction":taken.reaction,"ko":taken.ko,"high":body.2,"interrupted_cast":was_casting}),
         );
         if taken.ko {
             log_event(
@@ -2908,6 +2927,19 @@ pub fn receive<W: player::World>(
     None
 }
 
+/// The prize rates of Sora and the members on the field (FUN_1403aba40,
+/// FUN_1403dc170): each member's Jackpot, Lucky Lucky and Drive Converter
+/// count with Sora's. [I] A member stored by a Drive form is taken as
+/// withdrawn (`+0x120 & 0x10080000`, FUN_1403ba720).
+pub fn prize_rates(
+    sora: &player::abilities::Abilities,
+    party: &[MemberRt],
+) -> player::enemy_prizes::PartyRates {
+    player::enemy_prizes::PartyRates::of(
+        std::iter::once(sora).chain(party.iter().filter(|m| !m.stored).map(|m| &m.abilities)),
+    )
+}
+
 /// A heal on a member (`FUN_1403d2eb0` with a positive amount): a dead
 /// member is revived first (`FUN_1403c3c30`) and keeps SSTM+0x54 of the
 /// amount, then HP is clamped to the maximum. Returns whether it revived.
@@ -2918,8 +2950,10 @@ pub fn heal_member(m: &mut MemberRt, amount: i32) -> bool {
     let mut amount = amount;
     let was_down = m.down();
     if was_down {
-        // No member owns Hyper Healing in the room.
-        amount = m.kind.rates.revive_heal(amount, false);
+        // FUN_1403c3c30: all of it with the member's Hyper Healing bit
+        // (status +0x1e0 bit 3), else SSTM+0x54 of it.
+        let hyper = m.abilities.has(player::abilities::bit::HYPER_HEALING);
+        amount = m.kind.rates.revive_heal(amount, hyper);
         m.follower.revive(&m.kind.sstm);
     }
     m.hp = (m.hp + amount).min(m.max_hp);
@@ -3319,9 +3353,10 @@ pub fn tick(game: &mut Game, tick: u64) {
         if m.stored {
             continue;
         }
-        // FUN_1403d68b0: the MP Charge runs only while the member is up.
+        // FUN_1403d68b0: the MP Charge runs only while the member is up, at
+        // 1 + its own MP Haste terms (status +0x20c, FUN_1403c0de0), as Sora's.
         if !m.down() {
-            m.mp.tick(1., 1.);
+            m.mp.tick(1., m.abilities.mp_haste);
         }
         // FUN_1403cf4b0: the member's hit record advances once a tick, its
         // group lock held while a damage motion plays.
