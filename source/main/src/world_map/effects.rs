@@ -2,7 +2,20 @@
 //! per draw group (FUN_1402c7010 when a group switches on, FUN_1402c65a0
 //! when it switches off), and the world map objects' PAX elements
 //! (FUN_1403b6630 / FUN_1403b6670 → FUN_1402c6b30 on the object's
-//! container). The effect VM is `effect`; the drawing follows the test
+//! container).
+//!
+//! FUN_1402c6b30 gives an element its own translation, rotation and scale
+//! and nothing else: an element that is not bound (flag bit 0 clear) stays
+//! where its PAX puts it in the map, as the symbols' elements 1 and 3 do.
+//! A bound element is placed on its bone every tick (FUN_1402c58f0 →
+//! FUN_1402c49d0): flag 4 takes only the bone's position, 0x100 keeps the
+//! bone's scale, 2 binds only until its start wait has passed; with flag
+//! 0x20 the motion that started it holds it (FUN_1403c8000) and the next
+//! motion ends it (FUN_1402c7300: 0x80 releases it, 0x40 fades it over its
+//! fade frames). A bound element waits a tenth of a tick more
+//! (`DAT_1406239f8`).
+//!
+//! The effect VM is `effect`; the drawing follows the test
 //! room's object effects (`test_room/drive_fx.rs`): the PC's texture for
 //! each TEX0 ([`visual::effect_draw`]; the element's own textures shadow
 //! `effect/texcommon.dpd`), OMD model draws, and blend and layer batches.
@@ -23,15 +36,77 @@ pub enum Start {
     /// translation, rotation and scale (engine world space); it belongs to
     /// its draw group.
     Map { index: usize },
-    /// An object's element by id, placed by the object's matrix and then
-    /// its own transform. A bound element (flag bit 0) started by a
-    /// motion trigger keeps to object `follow` [I: to the object, not its
-    /// bone].
-    Object {
-        object: Mat,
-        id: u16,
-        follow: Option<usize>,
-    },
+    /// Object `actor`'s element by id.
+    Object { actor: usize, id: u16 },
+}
+
+/// FUN_1402c7300 for an element its motion held: flag 0x80 releases it
+/// (FUN_1402be8f0), 0x40 fades it over its own fade frames (PAX +5,
+/// FUN_1402be6a0); with neither it stays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MotionEnd {
+    Release,
+    Fade(f32),
+    Stay,
+}
+
+impl MotionEnd {
+    pub fn of(element: &object_effect::Element) -> Self {
+        if element.flags & 0x80 != 0 {
+            Self::Release
+        } else if element.flags & 0x40 != 0 {
+            Self::Fade(f32::from(element.fadeout_frame))
+        } else {
+            Self::Stay
+        }
+    }
+}
+
+/// A bound element: the object and bone code it keeps to, its own
+/// transform, its flags and the ticks left of its start wait.
+#[derive(Clone, Copy, Debug)]
+struct Bind {
+    actor: usize,
+    bone: i16,
+    t: [f32; 3],
+    r: [f32; 3],
+    s: [f32; 3],
+    flags: u32,
+    wait: f32,
+}
+
+/// The extra start wait of a bound element (FUN_1402c6b30,
+/// `DAT_1406239f8`).
+const BOUND_WAIT: f32 = 0.1;
+
+/// Axes without their scale.
+fn unit_axes(m: &Mat) -> Mat {
+    let mut out = *m;
+    for axis in out.iter_mut().take(3) {
+        let v = Vec3::new(axis[0], axis[1], axis[2]).normalize_or_zero();
+        *axis = [v.x, v.y, v.z, axis[3]];
+    }
+    out
+}
+
+/// FUN_1402c49d0: a bound element's matrix on its bone's (engine space).
+/// The element's translation goes through the bone; the rotation follows
+/// the bone's unless only its position binds (flag 4); the element's own
+/// scale unless it keeps the bone's (flag 0x100).
+fn bound_world(bone: &Mat, b: &Bind) -> Mat {
+    let [x, y, z] = b.t;
+    let o = ::effect::math::apply(bone, [x, y, z, 1.]);
+    if b.flags & 4 != 0 {
+        return ::effect::instance_matrix([o[0], o[1], o[2]], b.r, b.s);
+    }
+    let turn = if b.flags & 0x100 != 0 {
+        *bone
+    } else {
+        unit_axes(bone)
+    };
+    let mut world = ::effect::math::mul(&turn, &::effect::instance_matrix([0.; 3], b.r, b.s));
+    world[3] = [o[0], o[1], o[2], 1.];
+    world
 }
 
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
@@ -59,11 +134,12 @@ struct Running {
     dpd: Arc<Dpd>,
     /// The draw group of a map element.
     group: Option<u8>,
-    /// The object a bound element keeps to, and the element's transform.
-    follow: Option<(usize, Mat)>,
+    /// A bound element's object and bone.
+    bind: Option<Bind>,
     /// The object whose motion holds the element (bound, flag 0x20:
-    /// FUN_1403c8000); its next motion releases it.
+    /// FUN_1403c8000), and how the next motion ends it.
     motion: Option<usize>,
+    end: MotionEnd,
     /// The element's sound (a map element's loops until its group goes)
     /// and the ticks until it plays.
     sound: Option<u32>,
@@ -135,8 +211,17 @@ impl Effects {
     }
 
     /// FUN_1402c6b30 / FUN_1402c7010's per-element start. The element's
-    /// sound (> 0) plays at its start, after its start wait.
-    pub fn start(&mut self, handle: u64, pax: &Arc<Pax>, start: Start, out: &mut Step) {
+    /// sound (> 0) plays at its start, after its start wait. `bone` gives
+    /// the matrix of an object's bone code now (FUN_1403b50f0, engine
+    /// space).
+    pub fn start(
+        &mut self,
+        handle: u64,
+        pax: &Arc<Pax>,
+        start: Start,
+        bone: impl Fn(usize, i16) -> Option<Mat>,
+        out: &mut Step,
+    ) {
         let element = match &start {
             Start::Map { index } => pax.elements.get(*index),
             Start::Object { id, .. } => pax.by_id(*id),
@@ -150,19 +235,30 @@ impl Effects {
             return;
         };
         let local = ::effect::instance_matrix(element.translation, element.rotation, element.scale);
-        let world = match &start {
-            Start::Map { .. } => local,
-            Start::Object { object, .. } => ::effect::math::mul(object, &local),
-        };
-        let follow = match &start {
-            Start::Object {
-                follow: Some(o), ..
-            } if element.flags & 1 != 0 => Some((*o, local)),
+        let bound = matches!(start, Start::Object { .. }) && element.flags & 1 != 0;
+        let wait = element.start_wait + if bound { BOUND_WAIT } else { 0. };
+        let bind = match &start {
+            Start::Object { actor, .. } if bound => Some(Bind {
+                actor: *actor,
+                bone: element.bone,
+                t: element.translation,
+                r: element.rotation,
+                s: element.scale,
+                flags: element.flags,
+                wait,
+            }),
             _ => None,
         };
-        let motion = follow.filter(|_| element.flags & 0x20 != 0).map(|(o, _)| o);
+        // An unbound element keeps its own transform, in the map's space. A
+        // bound one whose bone is not posed yet starts on the object.
+        let world = match &bind {
+            Some(b) => bone(b.actor, b.bone)
+                .or_else(|| bone(b.actor, 0x4000))
+                .map_or(local, |m| bound_world(&m, b)),
+            None => local,
+        };
+        let motion = bind.filter(|b| b.flags & 0x20 != 0).map(|b| b.actor);
         let dpd = pax.dpds[dpx.dpd].clone();
-        let wait = element.start_wait;
         let sound = (element.sound > 0).then_some(element.sound as u32);
         if let Some(id) = sound
             && wait <= 0.
@@ -173,6 +269,7 @@ impl Effects {
         out.log.push(
             serde_json::json!({"event":"effect","pax":pax.name,"element":element.id,
             "group":group,"dpd":dpx.dpd,"pdata":dpx.pdata,"sound":sound,"wait":wait,
+            "flags":element.flags,"bone":element.bone,
             "at":[world[3][0],world[3][1],world[3][2]]}),
         );
         if let Some(instance) = Instance::new(dpd.clone(), dpx.pdata, world, wait) {
@@ -185,8 +282,9 @@ impl Effects {
                 instance,
                 dpd,
                 group,
-                follow,
+                bind,
                 motion,
+                end: MotionEnd::of(element),
                 sound,
                 sound_wait: wait,
                 sound_started: wait <= 0.,
@@ -225,21 +323,35 @@ impl Effects {
     }
 
     /// FUN_1403c7300 at a motion change: the elements the object's motion
-    /// holds are released (flag 0x2000000) and end as their programs do.
+    /// holds are marked (+0xc bit 25) and FUN_1402c7300 ends them by their
+    /// flags.
     pub fn release_motion(&mut self, object: usize) {
         for r in self.running.iter_mut().filter(|r| r.motion == Some(object)) {
-            r.instance.release();
             r.motion = None;
+            match r.end {
+                MotionEnd::Release => r.instance.release(),
+                MotionEnd::Fade(frames) => r.instance.fade_out(frames),
+                MotionEnd::Stay => {}
+            }
         }
     }
 
-    /// Bound elements follow their objects (matrix: an object's matrix).
-    pub fn follow(&mut self, matrix: impl Fn(usize) -> Option<Mat>) {
+    /// FUN_1402c58f0 each tick: bound elements follow their bones (`bone`:
+    /// an object's bone code's matrix, none while the object has no posed
+    /// skeleton yet); flag 2 stops following once the start wait has
+    /// passed.
+    pub fn follow(&mut self, bone: impl Fn(usize, i16) -> Option<Mat>) {
         for r in self.running.iter_mut() {
-            if let Some((o, local)) = &r.follow
-                && let Some(m) = matrix(*o)
-            {
-                r.instance.world = ::effect::math::mul(&m, local);
+            if let Some(b) = r.bind.as_mut() {
+                // A bone not posed yet holds the element back: its clock
+                // waits for the first placement.
+                let Some(m) = bone(b.actor, b.bone) else {
+                    continue;
+                };
+                if b.flags & 2 == 0 || b.wait > 0. {
+                    r.instance.world = bound_world(&m, b);
+                }
+                b.wait -= 1.;
             }
         }
     }
@@ -523,4 +635,71 @@ pub fn present(
     }
     fx.batches = batches;
     fx.meshes.finish(commands, seen);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bind(flags: u32, t: [f32; 3], s: [f32; 3]) -> Bind {
+        Bind {
+            actor: 0,
+            bone: 2,
+            t,
+            r: [0.; 3],
+            s,
+            flags,
+            wait: 0.,
+        }
+    }
+
+    #[test]
+    fn a_bound_element_rides_its_bone() {
+        // A bone 100 up and turned a quarter about Y, scaled by 2.
+        let bone = ::effect::instance_matrix(
+            [0., 100., 0.],
+            [0., std::f32::consts::FRAC_PI_2, 0.],
+            [2.; 3],
+        );
+        // The offset goes through the bone (turned and scaled).
+        let w = bound_world(&bone, &bind(1, [10., 0., 0.], [1.; 3]));
+        let at = [w[3][0], w[3][1], w[3][2]];
+        assert!(
+            (Vec3::from_array(at) - Vec3::new(0., 100., -20.)).length() < 1e-3
+                || (Vec3::from_array(at) - Vec3::new(0., 100., 20.)).length() < 1e-3,
+            "{at:?}"
+        );
+        // Without flag 0x100 the bone's scale is dropped from the axes.
+        let len = Vec3::new(w[0][0], w[0][1], w[0][2]).length();
+        assert!((len - 1.).abs() < 1e-4, "{len}");
+        // Flag 0x100 keeps it.
+        let w = bound_world(&bone, &bind(0x101, [0.; 3], [1.; 3]));
+        let len = Vec3::new(w[0][0], w[0][1], w[0][2]).length();
+        assert!((len - 2.).abs() < 1e-4, "{len}");
+        // Flag 4 takes only the position: the element's own axes.
+        let w = bound_world(&bone, &bind(5, [0.; 3], [3.; 3]));
+        assert!((w[0][0] - 3.).abs() < 1e-4 && w[0][2].abs() < 1e-4, "{w:?}");
+    }
+
+    #[test]
+    fn motion_ends_follow_the_flags() {
+        let element = |flags: u32, fade: u8| object_effect::Element {
+            effect_number: 0,
+            id: 0,
+            group: 0,
+            fadeout_frame: fade,
+            bone: 0,
+            category: 0,
+            flags,
+            start_wait: 0.,
+            sound: -1,
+            translation: [0.; 3],
+            rotation: [0.; 3],
+            scale: [1.; 3],
+            bone_pos: Default::default(),
+        };
+        assert_eq!(MotionEnd::of(&element(0xa1, 0)), MotionEnd::Release);
+        assert_eq!(MotionEnd::of(&element(0x61, 16)), MotionEnd::Fade(16.));
+        assert_eq!(MotionEnd::of(&element(0x21, 0)), MotionEnd::Stay);
+    }
 }

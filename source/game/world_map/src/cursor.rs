@@ -78,6 +78,48 @@ pub fn engine_effect(material: u8) -> Option<(usize, u16)> {
 /// ActionDash's element (FUN_140395950, slot +0xe60).
 pub const DASH_EFFECT: u16 = 2;
 
+/// FUN_1405639e0 → FUN_1403c7e70: ActionDash goes back to the ship once
+/// no blend is left and the motion's clock has passed its loop start (the
+/// motion's vtable +0x30, (return − start) · 60 / fps ticks:
+/// FUN_1401da670), unless the back button is held (the command manager's
+/// +0xc bit 0, set each tick from the pad's held bit 8 by FUN_1403b2340
+/// and cleared by FUN_1403d7f00). Motion 0x9a loops from frame 20 of 60
+/// at 30 fps, so a tap dashes for 40 ticks and a held button keeps the
+/// dash going.
+pub fn dash_over(time: f32, blend_left: f32, loop_ticks: f32, held: bool) -> bool {
+    blend_left <= 0. && loop_ticks <= time && !held
+}
+
+/// FUN_1403ba070 for one of the cursor's deck commands (FUN_1403b21d0 →
+/// the manager's vtable +0x20, FUN_1403b1e90 → FUN_1403b6950 with the
+/// command's +0x1f = 0), given the motion range kinds the cursor's clock
+/// is in (FUN_14040d810) and the command's flags (+0xc). A refused
+/// command does nothing.
+///
+/// Range 0x28 (+0x18c bit 30) refuses it. Otherwise it is taken with flag
+/// 0x100 in a range 0xe (bit 19), in a free window (ranges 0 to 2, bits
+/// 2..4), with flag 0x80 clear in a range 0xb (bit 10) or 0x32 (+0x194 bit
+/// 5), or with flag 4. The cursor's ship motions (0 and 0x99) lie in
+/// ranges 0 and 1 throughout; the dash (0x9a, ranges 0x29 and 0x2f) and
+/// the warp (0xa1, range 0x16) in none, so neither row can be taken again
+/// until the cursor is a ship again.
+/// [I] Not applied: the command windows (bits 17 and 21 with +0x638; no
+/// cursor motion has one), flag 2's state test, FUN_1403abb20 for a
+/// command without flag 0x10 (0x246 and 0x247 have it) and the lockout
+/// +0xb94 (nothing sets it on the world map).
+pub fn takes_command(flags: u32, ranges: &[u8]) -> bool {
+    let has = |k: u8| ranges.contains(&k);
+    if has(0x28) {
+        return false;
+    }
+    flags & 0x100 != 0 && has(0xe)
+        || has(0)
+        || has(1)
+        || has(2)
+        || flags & 0x80 == 0 && (has(0xb) || has(0x32))
+        || flags & 4 != 0
+}
+
 fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
@@ -289,6 +331,30 @@ mod tests {
             centre,
             radius,
         }
+    }
+
+    #[test]
+    fn a_dash_lasts_to_the_loop_unless_held() {
+        // Motion 0x9a: frames 0..60 at 30 fps, looping from 20: 40 ticks.
+        let loop_ticks = (20. - 0.) * 60. / 30.;
+        assert!(!dash_over(39., 0., loop_ticks, false));
+        assert!(dash_over(40., 0., loop_ticks, false));
+        assert!(!dash_over(400., 0., loop_ticks, true));
+        assert!(!dash_over(40., 1., loop_ticks, false));
+    }
+
+    #[test]
+    fn commands_wait_for_a_free_window() {
+        // 0x246 / 0x247: flags 0x111.
+        let flags = 0x111;
+        assert!(takes_command(flags, &[0, 1]));
+        assert!(!takes_command(flags, &[0x29, 0x2f]));
+        assert!(!takes_command(flags, &[0x16]));
+        assert!(!takes_command(flags, &[0, 0x28]));
+        assert!(takes_command(flags, &[0xe]));
+        assert!(takes_command(flags, &[0xb]));
+        assert!(!takes_command(flags | 0x80, &[0xb]));
+        assert!(takes_command(4, &[]));
     }
 
     #[test]

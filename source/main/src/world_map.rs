@@ -109,6 +109,13 @@ struct Actor {
     /// triggers.
     motions: MotionMap,
     triggers: TriggerMap,
+    /// The motions' range triggers (start frame, end frame or -1, kind).
+    ranges: RangeMap,
+    /// The push shapes (object-collision kind 1 in the table's default
+    /// groups, obj+0xa00: FUN_1403b6310 → FUN_14040a9e0) and the objentry
+    /// weight (+0x50, FUN_1403b5e00).
+    push: Vec<object_collision::Entry>,
+    weight: f32,
     /// Engine coordinates (Y down) and engine yaw.
     position: [f32; 3],
     yaw: f32,
@@ -332,6 +339,8 @@ struct WorldMap {
     /// knock-slide the contact gave (obj+0xd24).
     wall: (u16, f32),
     knock: Option<actor_physics::Knock>,
+    /// The cursor was pushed last tick (for the log).
+    pushed: bool,
     /// The camp or journal holds the screen (the map is not stepped), the
     /// landing grid asked for the journal, and the input devices last used
     /// (keyboard, pad glyph) for the menus' prompts.
@@ -350,13 +359,12 @@ struct CampHost(Option<crate::test_room::world_map_camp::WorldMapCamp>);
 
 /// An object effect start or stop for the effects tick.
 enum FxRequest {
-    /// `follow`: a bound element (flag bit 0) started by a motion keeps
-    /// to its object.
+    /// An object's element (FUN_1403b6670 → FUN_1402c6b30); a bound one
+    /// (flag bit 0) keeps to its bone.
     Object {
         handle: u64,
         actor: usize,
         id: u16,
-        follow: bool,
     },
     Stop(u64),
     /// FUN_1403f1f00 / FUN_1403f1ef0: the element ends as its program does.
@@ -369,26 +377,14 @@ impl WorldMap {
     /// FUN_1403f1f30 → FUN_1403b6670 on the cursor: a bound element keeps
     /// to it as it flies.
     fn start_cursor_effect(&mut self, id: u16) -> u64 {
-        self.next_fx += 1;
-        let handle = self.next_fx;
-        self.fx_requests.push(FxRequest::Object {
-            handle,
-            actor: self.cursor,
-            id,
-            follow: true,
-        });
-        handle
+        self.start_effect(self.cursor, id)
     }
 
     fn start_effect(&mut self, actor: usize, id: u16) -> u64 {
         self.next_fx += 1;
         let handle = self.next_fx;
-        self.fx_requests.push(FxRequest::Object {
-            handle,
-            actor,
-            id,
-            follow: false,
-        });
+        self.fx_requests
+            .push(FxRequest::Object { handle, actor, id });
         handle
     }
 }
@@ -452,11 +448,12 @@ fn model_options() -> ModelOptions {
 /// holds four variants per motion number; the world map's sets do not, so
 /// the number is the entry index. Each motion comes with its frame triggers
 /// (the ANB's type-16 entry): (60 Hz tick, trigger, parameters).
-fn read_motions(mset: &[u8], ids: &[u16]) -> Result<(MotionMap, TriggerMap)> {
+fn read_motions(mset: &[u8], ids: &[u16]) -> Result<(MotionMap, TriggerMap, RangeMap)> {
     let table = bar::read_bar(mset)?;
     let variants = table.header_field_12 & 1 != 0;
     let mut out = HashMap::new();
     let mut triggers = HashMap::new();
+    let mut ranges = HashMap::new();
     for &id in ids {
         let present = |slot: usize| {
             table
@@ -480,15 +477,26 @@ fn read_motions(mset: &[u8], ids: &[u16]) -> Result<(MotionMap, TriggerMap)> {
             .map(|f| (f.frame as f32, f.trigger, f.parameters.clone()))
             .collect();
         triggers.insert(id, Arc::new(list));
+        let windows: Vec<Range> = sel
+            .triggers
+            .iter()
+            .flat_map(|t| &t.records.ranges)
+            .map(|r| (r.start_frame, r.end_frame, r.trigger))
+            .collect();
+        ranges.insert(id, Arc::new(windows));
         out.insert(id, Arc::new(sel.motion));
     }
-    Ok((out, triggers))
+    Ok((out, triggers, ranges))
 }
 
 /// A frame trigger: its tick, kind and parameters.
 type Trigger = (f32, u8, Vec<i16>);
 type MotionMap = HashMap<u16, Arc<InterpolatedMotion>>;
 type TriggerMap = HashMap<u16, Arc<Vec<Trigger>>>;
+/// A range trigger: its start frame, end frame (-1 to the motion's end)
+/// and kind.
+type Range = (i16, i16, u8);
+type RangeMap = HashMap<u16, Arc<Vec<Range>>>;
 
 /// An object's model, or none when its archive holds only collision (the
 /// Gummi route objects). A texture set the reader cannot decode yet leaves
@@ -549,14 +557,29 @@ fn read_object_pax(library: &mut Library, name: &str) -> Option<object_effect::P
 
 /// An object's collision shapes (its BAR type-23 entry).
 fn read_shapes(archive: &[u8]) -> Vec<object_collision::Entry> {
-    bar::read_bar(archive)
-        .ok()
-        .and_then(|table| {
-            let e = table.entries.iter().find(|e| e.entry_type == 23)?;
-            let bytes = archive.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-            object_collision::read(bytes).ok()
-        })
-        .unwrap_or_default()
+    collision_table(archive).map_or_else(Vec::new, |(shapes, _)| shapes)
+}
+
+/// The collision table's entries and default group mask.
+fn collision_table(archive: &[u8]) -> Option<(Vec<object_collision::Entry>, u32)> {
+    let table = bar::read_bar(archive).ok()?;
+    let e = table.entries.iter().find(|e| e.entry_type == 23)?;
+    let bytes = archive.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+    Some((
+        object_collision::read(bytes).ok()?,
+        object_collision::default_groups(bytes).ok()?,
+    ))
+}
+
+/// FUN_14040a9e0(obj, table, 1): the push shapes, kind 1 in the table's
+/// default groups.
+fn read_push_shapes(archive: &[u8]) -> Vec<object_collision::Entry> {
+    collision_table(archive).map_or_else(Vec::new, |(shapes, groups)| {
+        shapes
+            .into_iter()
+            .filter(|c| c.kind == 1 && groups >> (c.group & 31) & 1 != 0)
+            .collect()
+    })
 }
 
 /// The map body of an object: its object-collision entry of kind 4 (the
@@ -1887,7 +1910,19 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     lock_tick(&mut wm, !held, flicks);
     let (command, _) = cursor::command(wm.lock.is_some());
     if !held && wm.pad.pressed & SELECTOR_BIT != 0 {
-        execute(&mut wm, command);
+        // FUN_1403b21d0 → FUN_1403ba070: the cursor takes the row only in
+        // a free window of its motion, so a dash or a warp cannot be
+        // started again until the cursor is a ship.
+        let flags = wm.command_texts.get(&command).map_or(0, |&(_, f)| f);
+        let ranges = active_ranges(&wm.actors[ci]);
+        if cursor::takes_command(flags, &ranges) {
+            execute(&mut wm, command);
+        } else {
+            let tick = wm.tick;
+            wm.log
+                .push(serde_json::json!({"event":"command_refused","tick":tick,
+                "command":command,"ranges":ranges}));
+        }
     }
     // FUN_1403a8fa0's move request (+0x10): the stick direction (up = away
     // from the camera, which looks along +Z) at the walk speed below
@@ -1917,6 +1952,17 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     }
     let start = wm.actors[ci].position;
     let mut warped = None;
+    // FUN_1403b9090 → FUN_14040ad70: the cursor's push shape against every
+    // drawn object's (the symbols and the Gummi route ships, weight 0, so
+    // the cursor gives all of it back): a displacement on top of its own
+    // this tick, before the map's collision.
+    let push = cursor_push(&wm, start);
+    if push != [0.; 3] && !wm.pushed {
+        let tick = wm.tick;
+        wm.log
+            .push(serde_json::json!({"event":"push","tick":tick,"at":start,"push":push}));
+    }
+    wm.pushed = push != [0.; 3];
     match &mut wm.action {
         Action::Ship | Action::Dash => {
             // ActionShip: FUN_140563840 → FUN_1403b7ad0 with the PRTY
@@ -1948,6 +1994,8 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     } else {
         wm.sampler.displacement()
     };
+    d[0] += push[0];
+    d[2] += push[2];
     // FUN_1403d4570: a knock-slide adds its own displacement.
     if let Some(k) = wm.knock.as_mut() {
         match k.step() {
@@ -2010,7 +2058,10 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
         Some((at, done)) => {
             wm.actors[ci].position = at;
             if done {
+                // ActionWarp's exit (FUN_140563940) clears obj+0x120 bit 1:
+                // the ship shows again and pushes from the next tick.
                 wm.action = Action::Ship;
+                wm.actors[ci].drawn = true;
                 let tick = wm.tick;
                 wm.log
                     .push(serde_json::json!({"event":"warp_end","tick":tick,"at":at}));
@@ -2031,10 +2082,15 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     // bit 0), its exit (FUN_140563a30) blending to idle and releasing its
     // effect (FUN_140395670). Riding a symbol (op 0x110) keeps the
     // scripted motion.
-    if matches!(wm.action, Action::Dash)
-        && motion_ended(&wm.actors[ci])
-        && wm.pad.held & BACK_HELD == 0
-    {
+    if matches!(wm.action, Action::Dash) && {
+        let a = &wm.actors[ci];
+        cursor::dash_over(
+            a.time,
+            (a.blend - a.time).max(0.),
+            loop_ticks(a),
+            wm.pad.held & BACK_HELD != 0,
+        )
+    } {
         wm.action = Action::Ship;
         set_motion(&mut wm.actors[ci], CURSOR_IDLE, cursor::BLEND);
         if let Some(h) = wm.cursor_fx[0] {
@@ -2180,14 +2236,82 @@ fn set_motion(a: &mut Actor, motion: u16, blend: f32) {
     a.blend = blend;
 }
 
-/// FUN_1403c7e70: no blend runs and the motion's clock reached its end.
-fn motion_ended(a: &Actor) -> bool {
+/// The motion vtable's +0x30 (FUN_1401da670): the loop start in ticks,
+/// (return − start) · 60 / fps, which FUN_1403c7e70 compares the clock
+/// with.
+fn loop_ticks(a: &Actor) -> f32 {
     let Some(m) = a.motions.get(&a.motion) else {
-        return true;
+        return 0.;
     };
-    let (start, end, fps, _) = m.frame_window().unwrap_or((0., 1., 30., 0.));
-    let length = (end - start) * 60. / fps.max(1.);
-    a.blend.max(0.) <= a.time && length <= a.time
+    let (start, _, fps, ret) = m.frame_window().unwrap_or((0., 1., 30., 0.));
+    (ret - start) * 60. / fps.max(1.)
+}
+
+/// The range kinds the actor's motion clock is in (FUN_14040e740:
+/// start ≤ frame and frame < end, an end of -1 open).
+fn active_ranges(a: &Actor) -> Vec<u8> {
+    let (Some(m), Some(list)) = (a.motions.get(&a.motion), a.ranges.get(&a.motion)) else {
+        return Vec::new();
+    };
+    let frame = motion_time(m, a.time);
+    list.iter()
+        .filter(|&&(start, end, _)| {
+            f32::from(start) <= frame && (end < 0 || frame < f32::from(end))
+        })
+        .map(|&(_, _, kind)| kind)
+        .collect()
+}
+
+/// An object's push shapes around `at` (engine space, Y down), placed as
+/// the landing shapes are (FUN_1403c9c00 on the root, bone 0x4000: every
+/// world map push shape is on it).
+fn push_body(a: &Actor, at: [f32; 3]) -> player::body_push::Body {
+    player::body_push::Body {
+        shapes: a
+            .push
+            .iter()
+            .map(|e| player::body_push::Shape {
+                kind: e.shape,
+                centre: landing::shape_centre(
+                    at,
+                    a.yaw,
+                    e.position.map(f32::from),
+                    f32::from(e.position_height),
+                ),
+                radius: f32::from(e.radius),
+                height: f32::from(e.height),
+            })
+            .collect(),
+        weight: a.weight,
+        fixed: false,
+    }
+}
+
+/// FUN_1403b9090's push loop for the cursor at `at`: FUN_14040ad70 against
+/// every other object with push shapes that is drawn (FUN_1403ba970 on
+/// both: obj +0x120 bit 1 clear, the hidden flag of the symbols, the ships
+/// and the warping cursor). What the
+/// cursor gives back comes off its displacement (the pushes it received,
+/// none on the map).
+fn cursor_push(wm: &WorldMap, at: [f32; 3]) -> [f32; 3] {
+    let ci = wm.cursor;
+    let me = &wm.actors[ci];
+    if !me.drawn || me.push.is_empty() {
+        return [0.; 3];
+    }
+    let mut mine = push_body(me, at);
+    let mut acc = [0f32; 3];
+    for (i, a) in wm.actors.iter().enumerate() {
+        if i == ci || !a.drawn || a.push.is_empty() {
+            continue;
+        }
+        let mut theirs = push_body(a, a.position);
+        let (_, back) = player::body_push::resolve(&mut mine, &mut theirs, acc);
+        for k in 0..3 {
+            acc[k] -= back[k];
+        }
+    }
+    [acc[0], 0., acc[2]]
 }
 
 /// The lock-on candidates: the TARGET shapes of the drawn symbols and route
@@ -2321,6 +2445,9 @@ fn execute(wm: &mut WorldMap, command: u16) {
         wm.velocity = [0.; 2];
         wm.sampler.reset();
         wm.action = Action::Warp(path);
+        // FUN_140563950 sets obj+0x120 bit 1: the ship is not drawn and
+        // takes no push (FUN_1403ba970) until the warp ends.
+        wm.actors[ci].drawn = false;
         set_motion(&mut wm.actors[ci], cursor::MOTION_WARP, 0.);
         wm.log
             .push(serde_json::json!({"event":"warp","tick":wm.tick,
@@ -2686,7 +2813,6 @@ fn fire_triggers(wm: &mut WorldMap) {
                         handle,
                         actor: i,
                         id: p0 as u16,
-                        follow: true,
                     });
                 }
                 8 if p.len() >= 2 => {
@@ -2748,6 +2874,7 @@ fn present(
     mut cameras: Query<(&mut Transform, &mut Projection), (With<MapCamera>, Without<ActorRoot>)>,
     mut shown: Local<Option<u64>>,
     mut blends: Local<HashMap<usize, BlendTrack>>,
+    mut posed: ResMut<PosedBones>,
 ) {
     if *shown == Some(wm.tick) {
         return;
@@ -2777,6 +2904,7 @@ fn present(
                 .iter()
                 .map(|p| p.map(f32::from_bits))
                 .collect();
+            let mut matrices = pose.matrix_bits.clone();
             // A motion change with a blend over 2 ticks crossfades from the
             // last shown joints (FUN_1403c86a0; the clock starts at 2 and
             // counts one tick before the first frame, as the field's Sora).
@@ -2804,12 +2932,22 @@ fn present(
                             .iter()
                             .map(|v| v.map(f32::from_bits))
                             .collect();
+                        matrices = p.matrix_bits;
                         joints = blended;
                     }
                 }
             }
             track.joints = joints;
             poses.insert(root.0, positions);
+            // Row-vector matrix words: Bevy's column-major layout of the
+            // same transform.
+            posed.0.insert(
+                root.0,
+                matrices
+                    .iter()
+                    .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+                    .collect(),
+            );
         }
     }
     for (part, handle, material, mut visibility) in &mut parts {
@@ -2907,10 +3045,38 @@ struct BlendTrack {
     from: Option<(Vec<data::motion_eval::World>, u64, f32)>,
 }
 
-/// An object's matrix for its effects: its position and the turn its model
-/// is drawn with (π − yaw in the scene, a game turn of yaw − π) [I].
-fn object_matrix(a: &Actor) -> ::effect::math::Mat {
-    ::effect::instance_matrix(a.position, [0., a.yaw - std::f32::consts::PI, 0.], [1.; 3])
+/// The bone matrices (model space, the drawn pose's) of each posed world
+/// map object, from the last presented frame.
+#[derive(Resource, Default)]
+struct PosedBones(HashMap<usize, Vec<Mat4>>);
+
+/// The object's scene matrix as its model is drawn: its position and the
+/// turn π − yaw about the scene's +Y.
+fn object_root(a: &Actor) -> Mat4 {
+    Mat4::from_rotation_translation(
+        Quat::from_rotation_y(std::f32::consts::PI - a.yaw),
+        to_scene(a.position),
+    )
+}
+
+/// FUN_1403b50f0 for a world map object: bone code `code`'s matrix in
+/// engine space. A skeleton bone's is its posed matrix on the object
+/// (the bone read through FUN_1401a7af0 negates its y and z columns),
+/// none until the object has been posed; the object codes (0x4000 and
+/// up) and a bone the skeleton lacks stay on the object [I: the world map
+/// objects use only 0x4000 and skeleton bones].
+fn bone_matrix(a: &Actor, bones: Option<&Vec<Mat4>>, code: i16) -> Option<::effect::math::Mat> {
+    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
+    let root = object_root(a);
+    let scene = if (0..0x4000).contains(&code) && a.model.is_some() {
+        match bones?.get(code as usize) {
+            Some(m) => root * *m * flip,
+            None => root,
+        }
+    } else {
+        root
+    };
+    Some((flip * scene * flip).to_cols_array_2d())
 }
 
 /// One tick of the effects: the map's elements follow the draw groups
@@ -2920,6 +3086,7 @@ fn object_matrix(a: &Actor) -> ::effect::math::Mat {
 fn effects_tick(
     mut wm: ResMut<WorldMap>,
     mut fx: ResMut<effects::Effects>,
+    posed: Res<PosedBones>,
     mut last: Local<Option<u64>>,
 ) {
     if *last == Some(wm.tick) {
@@ -2936,7 +3103,13 @@ fn effects_tick(
                     if element.group == bit {
                         wm.next_fx += 1;
                         let handle = wm.next_fx;
-                        fx.start(handle, &pax, effects::Start::Map { index }, &mut step);
+                        fx.start(
+                            handle,
+                            &pax,
+                            effects::Start::Map { index },
+                            |_, _| None,
+                            &mut step,
+                        );
                     }
                 }
             } else if was && !now {
@@ -2950,33 +3123,38 @@ fn effects_tick(
             FxRequest::Stop(handle) => fx.stop(handle, &mut step),
             FxRequest::Release(handle) => fx.release(handle),
             FxRequest::ReleaseMotion(actor) => fx.release_motion(actor),
-            FxRequest::Object {
-                handle,
-                actor,
-                id,
-                follow,
-            } => {
+            FxRequest::Object { handle, actor, id } => {
                 let a = &wm.actors[actor];
+                // [Tour aid] KH2RW_WM_FX_SKIP=<pax>:<element>,... (or `all`)
+                // leaves those object elements out, to tell them apart in
+                // captures.
+                if let Ok(skip) = std::env::var("KH2RW_WM_FX_SKIP")
+                    && let Some(p) = a.pax.as_ref()
+                    && (skip == "all"
+                        || skip
+                            .split(',')
+                            .any(|k| k.trim() == format!("{}:{id}", p.name)))
+                {
+                    continue;
+                }
                 let Some(pax) = a.pax.clone() else {
                     step.log.push(serde_json::json!({"event":"effect_no_pax",
                         "actor":actor,"element":id}));
                     continue;
                 };
-                let object = object_matrix(a);
+                let actors = &wm.actors;
                 fx.start(
                     handle,
                     &pax,
-                    effects::Start::Object {
-                        object,
-                        id,
-                        follow: follow.then_some(actor),
-                    },
+                    effects::Start::Object { actor, id },
+                    |i, code| bone_matrix(actors.get(i)?, posed.0.get(&i), code),
                     &mut step,
                 );
             }
         }
     }
-    fx.follow(|i| wm.actors.get(i).map(object_matrix));
+    let actors = &wm.actors;
+    fx.follow(|i, code| bone_matrix(actors.get(i)?, posed.0.get(&i), code));
     let view = effects::view(wm.pose.eye, wm.pose.target);
     fx.step(&view, &mut step);
     let tick = wm.tick;
@@ -3694,6 +3872,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         Option<Arc<InspectionModel>>,
         MotionMap,
         TriggerMap,
+        RangeMap,
+        Vec<object_collision::Entry>,
         Vec<object_collision::Entry>,
     );
     let mut models: HashMap<String, Loaded> = HashMap::new();
@@ -3736,20 +3916,22 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             };
             let motions = match library.find(&format!("obj/{name}.mset")) {
                 Some(f) => read_motions(&library.read_found(&f)?, ids)?,
-                None => (HashMap::new(), HashMap::new()),
+                None => (HashMap::new(), HashMap::new(), HashMap::new()),
             };
-            let (motions, triggers) = motions;
-            let shapes = library
-                .read(&format!("obj/{name}.mdlx"))
-                .map(|a| read_shapes(&a))
-                .unwrap_or_default();
-            models.insert(name.clone(), (model, motions, triggers, shapes));
+            let (motions, triggers, ranges) = motions;
+            let archive = library.read(&format!("obj/{name}.mdlx")).ok();
+            let shapes = archive.as_deref().map(read_shapes).unwrap_or_default();
+            let push = archive.as_deref().map(read_push_shapes).unwrap_or_default();
+            models.insert(
+                name.clone(),
+                (model, motions, triggers, ranges, shapes, push),
+            );
             paxes.insert(
                 name.clone(),
                 read_object_pax(&mut library, &name).map(Arc::new),
             );
         }
-        let (model, motions, triggers, shapes) = &models[&name];
+        let (model, motions, triggers, ranges, shapes, push) = &models[&name];
         if matches!(kind, Kind::Cursor) {
             cursor = Some(actors.len());
         }
@@ -3759,6 +3941,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             model: model.clone(),
             motions: motions.clone(),
             triggers: triggers.clone(),
+            ranges: ranges.clone(),
+            push: push.clone(),
+            weight: entry.weight(),
             position: s.entity.position,
             yaw: s.yaw,
             motion: match kind {
@@ -3957,6 +4142,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         leaving: None,
         wall: (0xffff, 0.),
         knock: None,
+        pushed: false,
         camp_up: false,
         journal_request: false,
         devices: (true, None),
@@ -4288,6 +4474,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                     glow,
                 })))
                 .insert_resource(effects::Effects::new(texcommon))
+                .init_resource::<PosedBones>()
                 .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
                 .insert_resource(ClearColor(Color::BLACK))
                 .insert_resource(visual::frame_limit::FrameLimit::new(
@@ -4325,6 +4512,41 @@ pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_symbol_holds_the_cursor_off() {
+        use player::body_push::{Body, Shape, resolve};
+        // The cursor's push sphere (kind 1, shape 3: r 45, weight 100) 1268
+        // from a symbol's push cylinder (shape 0: r 1600, half height 10000,
+        // weight 0), as at the arrival beside Twilight Town.
+        let mut cursor = Body {
+            shapes: vec![Shape {
+                kind: 3,
+                centre: [0., -400., 0.],
+                radius: 45.,
+                height: 45.,
+            }],
+            weight: 100.,
+            fixed: false,
+        };
+        let mut symbol = Body {
+            shapes: vec![Shape {
+                kind: 0,
+                centre: [0., -600., 1268.],
+                radius: 1600.,
+                height: 10000.,
+            }],
+            weight: 0.,
+            fixed: false,
+        };
+        let (moved, back) = resolve(&mut cursor, &mut symbol, [0.; 3]);
+        // The symbol does not move; the cursor gives all of it back and
+        // ends just outside the summed radii plus the margin.
+        assert_eq!(moved, [0.; 3]);
+        let after = 1268. + back[2];
+        assert!(back[2] > 0. && (1268. - after).abs() > 300., "{back:?}");
+        assert!((1268. + back[2] - 1650.).abs() < 5., "{back:?}");
+    }
 
     #[test]
     fn fov_conversion_matches_the_follow_camera() {
