@@ -29,7 +29,7 @@ const OVER_THE_FIELD: [i16; 6] = [11, 12, 13, 14, 15, 17];
 
 /// Codes FUN_1403aabe0 hands elsewhere and returns from (FUN_1401518e0, the
 /// menus' FUN_1402e4570) before looking at the entries.
-const OTHER_HANDLERS: [i32; 32] = [
+pub(crate) const OTHER_HANDLERS: [i32; 32] = [
     0x13, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0x74,
     0x75, 0x83, 0x84, 0x85, 0x8a, 0x16, 0x46, 0x4f, 0x57, 0x58, 0x59, 0x62, 0x64, 0x65, 0x76, 0x81,
 ];
@@ -217,6 +217,8 @@ fn run_entry(
     let Fired { event, flag, gifts } = a
         .source
         .fire_entry(&mut a.current.state.setup.events, index);
+    // FUN_1403f61a0: the entry's spawn points switch on or off.
+    a.current.state.apply_points(&entry.points);
     // FUN_1403a1b60 for each gift: the item into the stock (FUN_1403c3f00)
     // and the row's opened bit (save+0x23ac). [Not built] The notice ring it
     // also fills (DAT_142a0f6d8), which the event shows.

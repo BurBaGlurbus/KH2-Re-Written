@@ -1,13 +1,14 @@
 //! Field areas: progress-driven programs, the ARD spawn scripts, spawn
 //! points and their zones (area-to-area exits), translated from the PC exe.
 //! Positions are engine coordinates (Y down).
+pub mod defeat_memory;
 pub mod progress;
 pub mod script;
 pub mod world_state;
 pub mod zone;
 
 use data::ard::{Entity, SpawnPoint, SpawnSet};
-use script::AreaSetup;
+use script::{AreaSetup, EventEntry};
 use zone::Zone;
 
 /// π and 2π as the exe stores them (DAT_140623b78, DAT_140623ba4).
@@ -174,10 +175,10 @@ impl Area {
         world: u8,
         area: u8,
         entrance: u8,
-        setup: AreaSetup,
+        mut setup: AreaSetup,
         mut set: impl FnMut(u32) -> Option<SpawnSet>,
     ) -> Self {
-        let mut objects = Vec::new();
+        let mut objects: Vec<SpawnObject> = Vec::new();
         for r in &setup.spawns {
             let Some(s) = set(r.name) else { continue };
             for point in s.points {
@@ -203,6 +204,9 @@ impl Area {
                 });
             }
         }
+        for o in &objects {
+            register_signals(&mut setup.events, &o.point);
+        }
         Self {
             world,
             area,
@@ -211,6 +215,35 @@ impl Area {
             objects,
             locked: false,
         }
+    }
+
+    /// FUN_1403f61a0's point list for the entry a fired signal picked: kind
+    /// 0 clears the point's disabled bit (FUN_1403fdf60), kind 1 sets it
+    /// (FUN_1403fdf00), on the first registered object with that point id. A
+    /// disabled type-2 point then runs its zone and waves like any other.
+    pub fn apply_points(&mut self, points: &[(u16, u8)]) {
+        for &(id, kind) in points {
+            let Some(o) = self.objects.iter_mut().find(|o| o.point.id == id) else {
+                continue;
+            };
+            match kind {
+                0 => o.flags &= !1,
+                1 => o.flags |= 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// The story-free half of FUN_1403f60d0 for a raised signal: the entry it
+    /// picks switches its points and is used up (FUN_1403f61a0 sets its
+    /// signal to -1). Its flags, events and jump are the story's. Returns the
+    /// entry's index.
+    pub fn raise_points(&mut self, signal: i32, arg: i32) -> Option<usize> {
+        let index = script::find_entry(&self.setup.events, signal, arg)?;
+        let points = std::mem::take(&mut self.setup.events[index].points);
+        self.apply_points(&points);
+        self.setup.events[index].signal = -1;
+        Some(index)
     }
 
     /// FUN_1403a4e10 → FUN_1403ff550 for every non-deferred object: builds
@@ -442,6 +475,34 @@ impl Area {
             tag = NO_ZONE;
         }
         (tag, signals)
+    }
+}
+
+/// FUN_1403fdce0's signal records: each `{id, arg, kind}` of a point adds the
+/// point's id to the event entry keyed (id, arg) — any arg for signal 0x4a —
+/// made when there is none (FUN_1403f5dc0), kind 0 to enable the point when
+/// the entry fires (FUN_1403f6320), kind 1 to disable it (FUN_1403f62e0).
+fn register_signals(events: &mut Vec<EventEntry>, point: &SpawnPoint) {
+    for s in &point.signals {
+        let signal = i32::from(s.id as i16);
+        let arg = if s.id == 0x4a { -1 } else { i32::from(s.arg) };
+        let index = match events
+            .iter()
+            .position(|e| e.signal == signal && e.spawn_id == arg)
+        {
+            Some(i) => i,
+            None => {
+                events.push(EventEntry {
+                    signal,
+                    spawn_id: arg,
+                    ..Default::default()
+                });
+                events.len() - 1
+            }
+        };
+        if s.kind <= 1 {
+            events[index].points.push((point.id & 0x1fff, s.kind));
+        }
     }
 }
 
@@ -734,6 +795,46 @@ mod tests {
         let mut a = area(vec![point(2, entities, vec![box_zone(0)])], 0);
         a.objects[0].timer = 0.;
         a
+    }
+
+    #[test]
+    fn a_cleared_units_signal_enables_the_next_waves_point() {
+        // As tt08's b_40: point 58 starts disabled and carries the record
+        // {3, 57, kind 0}; point 57 clearing raises 3 with its id.
+        let mut next = point(2, vec![], vec![box_zone(0)]);
+        next.id = 58;
+        next.flags = 1;
+        next.signals.push(data::ard::Signal {
+            id: 3,
+            arg: 57,
+            kind: 0,
+            raw: [0; 8],
+        });
+        let mut first = point(2, vec![], vec![box_zone(0)]);
+        first.id = 57;
+        let mut a = area(vec![first, next], 0);
+        assert_eq!(a.objects[1].flags & 1, 1);
+        let e = script::find_entry(&a.setup.events, 3, 57).expect("registered entry");
+        assert_eq!(a.setup.events[e].points, vec![(58, 0)]);
+        // Another unit's signal leaves it.
+        assert_eq!(a.raise_points(3, 12), None);
+        assert_eq!(a.objects[1].flags & 1, 1);
+        assert_eq!(a.raise_points(3, 57), Some(e));
+        assert_eq!(a.objects[1].flags & 1, 0);
+        // The entry is used up.
+        assert_eq!(a.raise_points(3, 57), None);
+        // Kind 1 disables, and 0x4a records match any argument.
+        let mut gate = point(2, vec![], vec![]);
+        gate.id = 9;
+        gate.signals.push(data::ard::Signal {
+            id: 0x4a,
+            arg: 7,
+            kind: 1,
+            raw: [0; 8],
+        });
+        let mut a = area(vec![gate], 0);
+        assert!(a.raise_points(0x4a, 1234).is_some());
+        assert_eq!(a.objects[0].flags & 1, 1);
     }
 
     fn member(serial: u16, required_count: u8, respawn_delay: u16) -> Entity {

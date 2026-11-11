@@ -165,6 +165,13 @@ pub struct NpcKind {
     /// The type-0 (map collision) shape the meet test overlaps: centre
     /// height, radius, height (shape 0/3 ellipsoid, npc-01 section 3.5).
     pub body: [f32; 3],
+    /// The kind-1 entries: the shapes townspeople push with (obj+0xa00,
+    /// FUN_14040a9e0(.., 1)). The shop and item keepers have none, and Sora
+    /// walks through them.
+    pub push_shapes: Vec<object_collision::Entry>,
+    /// The body FUN_1403b3200 gives the map solve: the first kind-0 or
+    /// kind-4 entry, class 3 (FUN_1404165e0). None: nothing stops it.
+    pub map_body: Option<::collision::Body>,
     /// Each bone's parent, whether it is a helper (bone +0xc bit 0) and its
     /// length, for the motion blend.
     parents: Vec<i32>,
@@ -326,6 +333,17 @@ impl NpcKind {
             .map_or([115., 90., 90.], |e| {
                 [e.position_height as f32, e.radius as f32, e.height as f32]
             });
+        let push_shapes = collision.iter().filter(|e| e.kind == 1).copied().collect();
+        let map_body = collision
+            .iter()
+            .find(|e| e.kind == 0 || e.kind == 4)
+            .map(|e| ::collision::Body {
+                radius: f32::from(e.radius),
+                height: f32::from(e.height),
+                offset: f32::from(e.position_height),
+                mode: u32::from(e.kind != 0),
+                class: NPC_CLASS,
+            });
         let look = collision
             .iter()
             .find(|e| e.kind == LOOK_SHAPE && e.bone >= 0)
@@ -364,6 +382,8 @@ impl NpcKind {
             target,
             look,
             body,
+            push_shapes,
+            map_body,
         })
     }
 }
@@ -788,6 +808,10 @@ pub struct FieldNpc {
     look_weight: f32,
     look_yaw: f32,
     look_pitch: f32,
+    /// The look shown last tick (shape, eased weight, target), and the one a
+    /// running crossfade holds (`Some(None)`: it holds none) with its angles.
+    last_look: Option<(LookShape, f32, f32)>,
+    look_frozen: Option<HeldLook>,
     /// Vertex positions with the head turned or a blend running (None: the
     /// cached frame).
     pub look_positions: Option<Vec<Vec3>>,
@@ -807,7 +831,18 @@ pub struct FieldNpc {
     cooldown: f32,
     current_zone: Option<usize>,
     act: Act,
+    /// This tick's own displacement (the motion root's travel, FUN_1403c8520),
+    /// taken by the move (FUN_1403b89a0) with the push.
+    pub step: Vec3,
+    /// The push others gave it (obj+0xa48), taken at its next move.
+    pub pushed: Vec3,
+    /// The floor plane's normal from its last move (obj+0x758), engine side.
+    pub floor_normal: [f32; 3],
 }
+
+/// A crossfade's look: shape, eased weight, target, yaw and pitch; `None`
+/// when the switch had no look.
+type HeldLook = Option<(LookShape, f32, f32, f32, f32)>;
 
 /// A townsperson's pose: the joints (root removed) where they were evaluated,
 /// the vertices of a raw motion where there are no joints, else just the
@@ -828,14 +863,16 @@ const POP_FADE_TICKS: f32 = 10.;
 /// Weights (FUN_1403b5e00, objentry +0x50): Sora 100, a townsperson 500
 /// [look-02 §2.2].
 const SORA_WEIGHT: f32 = 100.;
-const NPC_WEIGHT: f32 = 500.;
+pub const NPC_WEIGHT: f32 = 500.;
+/// The map-collision class of a townsperson (FUN_1404165e0, CB+0x70).
+const NPC_CLASS: u32 = 3;
 
 /// FUN_14040ad70 / FUN_1403c90b0 for Sora (`a`, an ellipsoid of radius,
-/// height and centre height) against a townsperson (`b`): the displacement
-/// the townsperson takes and the one Sora takes (scene x, z), or None when
-/// the ellipsoids do not touch. A movable townsperson takes 1/6 and Sora
-/// 5/6 of the separation; an immovable one (talking or fixed) none, and
-/// Sora all of it.
+/// height and centre height) against a solid (`b`): the displacement the
+/// solid takes and the one Sora takes (scene x, z), or None when the
+/// ellipsoids do not touch. A movable one takes 1/6 and Sora 5/6 of the
+/// separation; an immovable one none, and Sora all of it. The townspeople
+/// move by [`crate::test_room::npc_motion`]; the chests still use this.
 pub fn push(
     sora: Vec3,
     sora_shape: [f32; 3],
@@ -976,6 +1013,8 @@ impl FieldNpc {
             look_weight: 0.,
             look_yaw: 0.,
             look_pitch: 0.,
+            last_look: None,
+            look_frozen: None,
             look_positions: None,
             shown: Shown::default(),
             blend_from: Shown::default(),
@@ -987,16 +1026,29 @@ impl FieldNpc {
             cooldown: 0.,
             current_zone: None,
             act: if fixed { Act::Fixed(0) } else { Act::Static },
+            step: Vec3::ZERO,
+            pushed: Vec3::ZERO,
+            floor_normal: crate::area::FLOOR_NONE.0,
         };
-        // The route start teleports the NPC onto the curve (nearest flag
-        // clear): FUN_14054e130 / FUN_1403b64d0.
+        // The route start teleports the NPC onto the curve, at its random
+        // point or (flag bit 1) the point nearest the spawn: FUN_14054e130 /
+        // FUN_140550d80 / FUN_1403b64d0.
         if let Some(r) = &npc.route {
-            if flags & 2 == 0 {
-                npc.position = r.start_point();
-            }
+            npc.position = r.start_point();
             npc.act = Act::Path;
         }
         npc
+    }
+
+    /// A pop-in or pop-out fade is running (sys+0xa0c is not 0).
+    pub fn fading(&self) -> bool {
+        self.fade_rate != 0.
+    }
+
+    /// FUN_1403b89a0's displacement for this tick: the own step and the
+    /// push, both taken.
+    pub fn take_move(&mut self) -> Vec3 {
+        std::mem::take(&mut self.step) + std::mem::take(&mut self.pushed)
     }
 
     /// The spawn point's behaviour zones and action records. A fixed NPC's
@@ -1186,10 +1238,13 @@ impl FieldNpc {
     }
 
     /// Talk end (FUN_140416d00 + after_talk): the idle, a fixed one's own,
-    /// with no blend; face Sora, wait 60 ticks.
+    /// with no blend; face Sora, wait 60 ticks. A fixed one (flag 0) returns
+    /// to fix_idle before `obj_set_dir`, keeping its facing.
     pub fn after_talk(&mut self, anims: &Anims, sora: Vec3) {
-        let to = sora - self.position;
-        self.yaw = to.x.atan2(to.z);
+        if !matches!(self.act, Act::Fixed(_)) {
+            let to = sora - self.position;
+            self.yaw = to.x.atan2(to.z);
+        }
         self.irq = Irq::NONE;
         self.partner = None;
         self.prev_encounter = true;
@@ -1427,7 +1482,7 @@ impl FieldNpc {
             let at = |t: f32| root.get(t.max(0.) as usize).copied();
             if let (Some(p), Some(m)) = (at(from), at(to)) {
                 let (dx, dz) = (m.x - p.x, m.z - p.z);
-                self.position += Vec3::new(dx * c + dz * s, 0., -dx * s + dz * c);
+                self.step += Vec3::new(dx * c + dz * s, 0., -dx * s + dz * c);
             }
         }
     }
@@ -1604,7 +1659,30 @@ impl FieldNpc {
             frame,
             ..Shown::default()
         };
-        let aim = self.step_look_weight(kind);
+        // look-02 §1.1: during a motion crossfade (FUN_1401c3a30) the look is
+        // not applied again; both snapshots FUN_1403c73c0 took hold the look
+        // of the switch, so the blend shows that one, unchanged. The weight
+        // ramp (FUN_1403e4d80, the AI tick) runs on beneath it.
+        let stepped = self.step_look_weight(kind);
+        if weight.is_none() {
+            self.look_frozen = None;
+        } else if self.look_frozen.is_none() {
+            self.look_frozen = Some(
+                self.last_look
+                    .map(|(s, w, t)| (s, w, t, self.look_yaw, self.look_pitch)),
+            );
+        }
+        let aim = match self.look_frozen {
+            Some(frozen) => frozen.map(|(s, w, t, ..)| (s, w, t)),
+            None => stepped,
+        };
+        if self.look_frozen.is_none() {
+            self.last_look = stepped;
+        }
+        let held = self
+            .look_frozen
+            .flatten()
+            .map(|(.., yaw, pitch)| (yaw, pitch));
         if aim.is_some() || weight.is_some() {
             let joints = anim.source.as_ref().and_then(|s| {
                 rootless_joints(
@@ -1634,7 +1712,7 @@ impl FieldNpc {
                         ),
                         _ => (to, to_chains),
                     };
-                    self.look_positions = self.pose_with_look(kind, &joints, aim, sora);
+                    self.look_positions = self.pose_with_look(kind, &joints, aim, sora, held);
                     now.joints = joints;
                     now.chains = chains;
                 }
@@ -1688,10 +1766,11 @@ impl FieldNpc {
         joints: &[motion_eval::World],
         aim: Option<(LookShape, f32, f32)>,
         sora: Vec3,
+        held: Option<(f32, f32)>,
     ) -> Option<Vec<Vec3>> {
         let inverse = Quat::from_rotation_y(-self.yaw);
         let head = sora + Vec3::Y * SORA_OBJ[2];
-        let (yaw_now, pitch_now) = (self.look_yaw, self.look_pitch);
+        let (yaw_now, pitch_now) = held.unwrap_or((self.look_yaw, self.look_pitch));
         let desired = std::cell::Cell::new(None);
         let position = self.position;
         let pose = kind.model.skinning.pose_from_worlds_look(
@@ -1713,7 +1792,8 @@ impl FieldNpc {
                 Some(((origin + dir * dist).to_array(), w))
             },
         );
-        if let (Some((yaw, pitch)), Some((shape, _, target))) = (desired.get(), aim) {
+        // A held look (a crossfade) does not step toward its target.
+        if let (Some((yaw, pitch)), Some((shape, _, target)), None) = (desired.get(), aim, held) {
             let (yaw, pitch) = if self.look_weight > 0. && target > 0. {
                 (
                     yaw.clamp(-shape.yaw, shape.yaw),
@@ -1846,45 +1926,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_movable_townsperson_takes_a_sixth_and_sora_five_sixths() {
-        // Sora's ellipsoid (r 35, h 55, centre 85) against a townsperson
-        // (r 34, h 60, centre 80) 40 units in front of him.
-        let (c, back) = super::push(
-            Vec3::ZERO,
-            [35., 55., 85.],
-            Vec3::new(0., 0., 40.),
-            [34., 60., 80.],
-            true,
-        )
-        .expect("touching");
-        assert!(c[0].abs() < 1e-3 && c[1] > 0.);
-        // Sora takes five times the townsperson's share, the other way.
-        assert!((back[1] + 5. * c[1]).abs() < 1e-3);
-        // An immovable townsperson does not move; Sora takes it all.
-        let (c, back) = super::push(
-            Vec3::ZERO,
-            [35., 55., 85.],
-            Vec3::new(0., 0., 40.),
-            [34., 60., 80.],
-            false,
-        )
-        .expect("touching");
-        assert_eq!(c, [0., 0.]);
-        assert!(back[1] < -5.);
-        // Out of reach: no push.
-        assert!(
-            super::push(
-                Vec3::ZERO,
-                [35., 55., 85.],
-                Vec3::new(0., 0., 100.),
-                [34., 60., 80.],
-                true
-            )
-            .is_none()
-        );
-    }
-
     use super::*;
 
     fn square(looped: bool) -> Route {
@@ -1975,6 +2016,8 @@ mod tests {
             look_weight: 0.,
             look_yaw: 0.,
             look_pitch: 0.,
+            last_look: None,
+            look_frozen: None,
             look_positions: None,
             shown: Shown::default(),
             blend_from: Shown::default(),
@@ -1986,6 +2029,9 @@ mod tests {
             cooldown: 0.,
             current_zone: None,
             act: Act::Path,
+            step: Vec3::ZERO,
+            pushed: Vec3::ZERO,
+            floor_normal: crate::area::FLOOR_NONE.0,
         };
         // Walking when the route doubles back: the walk's frame carries over
         // into the turn, with no blend.
@@ -2105,10 +2151,12 @@ mod tests {
         for _ in 0..9 {
             npc.advance(&anims);
         }
+        // The travel waits in the step for the move (FUN_1403b89a0).
         assert_eq!(npc.ctl.clock, 4.);
-        assert!((npc.position.z - 30.).abs() < 1e-4, "{}", npc.position.z);
+        assert!((npc.step.z - 30.).abs() < 1e-4, "{}", npc.step.z);
         npc.advance(&anims);
-        assert!((npc.position.z - 33.).abs() < 1e-4, "{}", npc.position.z);
+        assert!((npc.step.z - 33.).abs() < 1e-4, "{}", npc.step.z);
+        assert_eq!(npc.position, Vec3::ZERO);
     }
 }
 
@@ -2169,6 +2217,9 @@ mod walk_tests {
         let start = npc.position;
         for _ in 0..600 {
             npc.tick(&anims, Vec3::new(1e6, 0., 1e6), false, &mut Lcg(3));
+            // No map: the move is the step itself.
+            let d = npc.take_move();
+            npc.position += d;
         }
         let moved = npc.position.distance(start);
         assert!(moved > 500., "moved only {moved}: {:?}", npc.position);

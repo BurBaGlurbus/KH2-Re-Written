@@ -61,6 +61,39 @@ pub enum Anchor {
     RivalWeapon(u8, usize),
 }
 
+/// FUN_1402bd190's visibility inputs for the map's effects this frame: the
+/// camera's clip transform and the occluders FUN_140170270 builds from the
+/// area's `WA_t` with the live background groups. `None` outside a field
+/// area (nothing is held still then).
+fn map_visibility(
+    rig: &CameraRig,
+    view: &::effect::math::Mat,
+    area: Option<&AreaRes>,
+    projection: Option<&Projection>,
+) -> Option<(::effect::occlusion::Clip, Vec<::effect::occlusion::Frustum>)> {
+    let area = area?;
+    let Projection::Perspective(p) = projection? else {
+        return None;
+    };
+    let tan = (p.fov * 0.5).tan();
+    if !(tan > 0. && p.aspect_ratio > 0.) {
+        return None;
+    }
+    let clip = ::effect::occlusion::Clip {
+        view: *view,
+        scale: [1. / (tan * p.aspect_ratio), 1. / tan],
+        near: crate::area::near_plane(area.current.world, area.current.area),
+        far: crate::area::FAR_PLANE,
+    };
+    let frusta = area
+        .current
+        .occluders
+        .as_ref()
+        .map(|o| o.frusta(rig.camera.eye, &clip, area.bg_mask))
+        .unwrap_or_default();
+    Some((clip, frusta))
+}
+
 /// A Wisdom bullet's place and direction, on the room Sora or a rival.
 fn bullet_at(game: &Game, key: u64) -> Option<([f32; 3], [f32; 3])> {
     game.drive
@@ -644,8 +677,11 @@ pub fn tick(
     mut fx: ResMut<DriveFx>,
     mut sparks: ResMut<super::SparkRing>,
     mut area: Option<ResMut<AreaRes>>,
+    projection: Query<&Projection, CameraOnly>,
 ) {
     let view = game_view(rig.camera.eye, rig.camera.look_at);
+    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
+    let mut held = 0usize;
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
     let camera_matrix = view_inverse.to_cols_array_2d();
     let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_queue)
@@ -1122,6 +1158,16 @@ pub fn tick(
             // The crowd is gone: its lists with it.
             r.instance.user = ::effect::UserLists::default();
         }
+        // FUN_1402bd190 → FUN_1401702c0: the map's elements are held still
+        // while off screen or behind the map's occluders (viewClipStop).
+        if r.group.is_some()
+            && let Some((clip, frusta)) = &hidden
+        {
+            r.instance.occluded = ::effect::occlusion::occluded(clip, frusta, &r.instance.bounds());
+            if r.instance.occluded && r.instance.view_clip_stop() {
+                held += 1;
+            }
+        }
         let mut q = r.instance.frame(&view, &mut fx.rng);
         if let Some(fresh) = shown {
             let looks = game.laser_looks.get_or_insert(fresh);
@@ -1172,6 +1218,15 @@ pub fn tick(
         let t = std::mem::take(&mut r.instance.triangles);
         if complete && !t.is_empty() {
             triangles.push((layer, t));
+        }
+    }
+    if tick.is_multiple_of(60)
+        && let Some((_, frusta)) = &hidden
+    {
+        let map = fx.running.iter().filter(|r| r.group.is_some()).count();
+        if map > 0 {
+            game.event(serde_json::json!({"event":"map_fx_visibility","tick":tick,
+                "map_effects":map,"held":held,"occluders":frusta.len()}));
         }
     }
     let ended: Vec<(u16, u64)> = fx

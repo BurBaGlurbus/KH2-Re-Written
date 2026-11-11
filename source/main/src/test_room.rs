@@ -124,6 +124,7 @@ pub mod magic_tour;
 pub mod menu_friend;
 pub mod minigame_room;
 pub mod motion_sound;
+pub mod npc_motion;
 pub mod outfit;
 pub mod party_anim_tour;
 pub mod party_blade;
@@ -136,6 +137,7 @@ pub mod perf_overlay;
 pub mod prize_room;
 pub mod reaction_command;
 pub mod rival;
+pub mod room_planes;
 pub mod second_deck;
 pub mod sephiroth;
 pub mod settings_room;
@@ -5755,6 +5757,7 @@ pub fn spawn_model_shaded(
     images: &mut Assets<Image>,
     alpha: &dyn Fn(u32) -> AlphaMode,
 ) -> Vec<(usize, Option<Entity>)> {
+    let every = |w| Some(alpha(w));
     spawn_parts(
         commands,
         model,
@@ -5763,7 +5766,7 @@ pub fn spawn_model_shaded(
         meshes,
         materials,
         images,
-        Some(alpha),
+        Some(&every),
     )
 }
 
@@ -5811,7 +5814,7 @@ fn spawn_parts(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
-    shade: Option<&dyn Fn(u32) -> AlphaMode>,
+    shade: Option<&dyn Fn(u32) -> Option<AlphaMode>>,
 ) -> Vec<(usize, Option<Entity>)> {
     let mut spawned = Vec::new();
     // Parts with the same texture (and, shaded, the same blending) share a
@@ -5819,6 +5822,17 @@ fn spawn_parts(
     // parts alike.
     let mut shared: HashMap<MaterialKey, Handle<FogMaterial>> = HashMap::new();
     for (ordinal, part) in model.parts.iter().enumerate() {
+        // A shade that answers None leaves the part out of this pass.
+        let alpha = match shade {
+            Some(f) => match f(part.attributes) {
+                Some(a) => Some(a),
+                None => {
+                    spawned.push((ordinal, None));
+                    continue;
+                }
+            },
+            None => None,
+        };
         if part.indices.is_empty() {
             spawned.push((ordinal, None));
             continue;
@@ -5846,7 +5860,6 @@ fn spawn_parts(
                 texture = Some(handle);
             }
         }
-        let alpha = shade.map(|f| f(part.attributes));
         let material = shared
             .entry((
                 texture.as_ref().map(Handle::id),
@@ -5884,7 +5897,7 @@ fn spawn_parts(
         };
         // FUN_1401bb350: a model's opaque triangles with a vertex alpha over
         // 0x80 write the glow stencil as the map's do (`visual::glow`).
-        let mesh = if alpha == Some(AlphaMode::Opaque) {
+        let mesh = if matches!(alpha, Some(AlphaMode::Opaque | AlphaMode::Mask(_))) {
             let classes: Option<Vec<[f32; 2]>> = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
                 Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) => Some(
                     c.iter()
@@ -6393,8 +6406,29 @@ pub fn spawn_bobs(
     parent: Entity,
     mask: u64,
 ) {
-    spawn_bobs_with(
-        commands, meshes, materials, images, area, parent, mask, None,
+    // FUN_1401d0320 for a BOB (model word 1 != 0, object alpha 0x80): every
+    // chunk draws in the opaque pass (phase 7) alpha-tested at AREF 0x10
+    // (TEST 0x5010d) with no blend; a chunk with word 0 bit 0 draws again
+    // in the alpha pass (phase 0xb), additive with bit 27 (ALPHA 0x48),
+    // else standard (0x44). Bit 28 (subtractive) is unused by TT. Corners
+    // keep their vertex colours (raw / 128).
+    let opaque = |_| Some(AlphaMode::Mask(31.5 / 255.));
+    let blended = |w: u32| {
+        (w & 1 != 0).then_some(if w >> 27 & 1 != 0 {
+            AlphaMode::Add
+        } else {
+            AlphaMode::Blend
+        })
+    };
+    spawn_bobs_passes(
+        commands,
+        meshes,
+        materials,
+        images,
+        area,
+        parent,
+        mask,
+        &[Some(&opaque), Some(&blended)],
     );
 }
 
@@ -6410,6 +6444,34 @@ pub fn spawn_bobs_with(
     parent: Entity,
     mask: u64,
     shade: Option<&dyn Fn(u32) -> AlphaMode>,
+) {
+    let every = shade.map(|f| move |w| Some(f(w)));
+    let pass = every
+        .as_ref()
+        .map(|f| f as &dyn Fn(u32) -> Option<AlphaMode>);
+    spawn_bobs_passes(
+        commands,
+        meshes,
+        materials,
+        images,
+        area,
+        parent,
+        mask,
+        &[pass],
+    );
+}
+
+/// The objects' parts, once per pass (`None` draws them plain).
+#[allow(clippy::too_many_arguments)]
+fn spawn_bobs_passes(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    area: &LoadedArea,
+    parent: Entity,
+    mask: u64,
+    passes: &[Option<&dyn Fn(u32) -> Option<AlphaMode>>],
 ) {
     for (i, p) in area.bobs.placements.iter().enumerate() {
         let Some(Some(bob)) = area.bobs.models.get(p.model) else {
@@ -6444,16 +6506,22 @@ pub fn spawn_bobs_with(
                 .iter()
                 .map(|v| Vec3::from_array(v.map(f32::from_bits)))
                 .collect();
-            for (ordinal, entity) in spawn_parts(
-                commands,
-                &bob.model,
-                Parts::Posed(&pose),
-                root,
-                meshes,
-                materials,
-                images,
-                shade,
-            ) {
+            let spawned: Vec<_> = passes
+                .iter()
+                .flat_map(|&shade| {
+                    spawn_parts(
+                        commands,
+                        &bob.model,
+                        Parts::Posed(&pose),
+                        root,
+                        meshes,
+                        materials,
+                        images,
+                        shade,
+                    )
+                })
+                .collect();
+            for (ordinal, entity) in spawned {
                 if let Some(entity) = entity {
                     commands.entity(entity).insert((
                         RoomPart,
@@ -6646,6 +6714,7 @@ pub fn field_npc_tick(
     area: Option<ResMut<AreaRes>>,
     talk: Option<ResMut<Talk>>,
     mut tour_poses: Local<HashMap<u16, Vec<Vec3>>>,
+    mut sora_push: Local<Vec3>,
 ) {
     let (Some(mut area), Some(mut talk)) = (area, talk) else {
         return;
@@ -6796,14 +6865,17 @@ pub fn field_npc_tick(
                 _ => {}
             }
         } else if let Some(i) = d.npc {
+            // FUN_140416270: the count runs only while no fade runs (a0c 0)
+            // and no talk or event holds the field (FUN_1403abc80); else it
+            // starts again.
+            if current.npcs[i].fading() || talking {
+                d.away = 0;
+                continue;
+            }
             d.away += 1;
-            // FUN_140416270: the townsperson fades out over ten ticks and is
-            // released at zero (`tick_fade`).
-            if d.away > 4
-                && !(talking && *talk_npc == Some(i))
-                && current.npcs[i].alive
-                && current.npcs[i].pop_out()
-            {
+            // The townsperson fades out over ten ticks and is released at
+            // zero (`tick_fade`).
+            if d.away > 4 && current.npcs[i].alive && current.npcs[i].pop_out() {
                 events.push(
                     serde_json::json!({"event":"npc_pop_out","serial":current.npcs[i].serial}),
                 );
@@ -6852,31 +6924,15 @@ pub fn field_npc_tick(
             events.push(serde_json::json!({"event":"npc_gone","serial":n.serial}));
         }
     }
-    // FUN_1403b9090 / FUN_14040ad70: Sora and the townspeople push each
-    // other apart (look-02 §2; walls are not consulted).
-    let mut at = sora;
-    for (i, n) in current.npcs.iter_mut().enumerate() {
-        if !n.alive {
-            continue;
-        }
-        let body = source.kinds[n.kind].body;
-        let shape = [body[1], body[2], body[0]];
-        let movable = !n.immovable(talking && *talk_npc == Some(i));
-        if let Some((c, back)) = crate::npcs::push(at, SORA_OBJ, n.position, shape, movable) {
-            n.position.x += c[0];
-            n.position.z += c[1];
-            at.x += back[0];
-            at.z += back[1];
-        }
-    }
-    if at != sora {
-        events.push(
-            serde_json::json!({"event":"npc_push","sora_from":sora.to_array(),
-            "sora_to":at.to_array()}),
-        );
-    }
-    game.sora.player.position[0] = at.x;
-    game.sora.player.position[2] = at.z;
+    // FUN_1403b89a0 / FUN_1403b9090: each one's step and push through the
+    // map solve, Sora's and the townspeople's push by FUN_14040ad70.
+    events.extend(npc_motion::move_townspeople(
+        &mut game,
+        &mut current.npcs,
+        &source.kinds,
+        (*talk_npc).filter(|_| talking),
+        &mut sora_push,
+    ));
     for e in events {
         game.event(e);
     }
@@ -7334,6 +7390,9 @@ pub fn spawn_room(
             }
             if let Some(place) = m.sort {
                 entity.insert(visual::mesh_upload::SortOrder(place));
+            }
+            if part.name[..2] == *b"SK" {
+                entity.insert(room_planes::SkyChunk);
             }
         }
     }
@@ -9957,6 +10016,9 @@ pub fn simulate(
                     a.groups.push(object);
                 } else if let ::area::Request::CyclePrompt { mask, show } = request {
                     game.cycle_prompt.ask(mask, show);
+                } else if let ::area::Request::Signal { signal, id } = request {
+                    // FUN_1403fe320 type 3: FUN_1403aabe0(hdr+0x1c, id), once.
+                    game.mission_signals.push((signal as i32, i32::from(id)));
                 } else if let ::area::Request::BgGroups { on, off } = request {
                     for (bit, state) in [(on, true), (off, false)] {
                         if let Some(bit) = bit {
@@ -18915,7 +18977,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             light_cycle_race::present,
                         ),
                         dissolve_present,
-                        camera_control,
+                        (camera_control, room_planes::apply).chain(),
                         first_person_fade,
                         game_over::camera,
                         skate_camera,

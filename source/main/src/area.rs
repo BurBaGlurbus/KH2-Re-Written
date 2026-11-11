@@ -264,6 +264,9 @@ pub struct LoadedArea {
     pub player: (Vec3, f32),
     /// The map's own effects (its first BAR entry of type 18, FUN_1401613c0).
     pub pax: Option<Arc<data::object_effect::Pax>>,
+    /// The map's occluders (its first BAR entry of type 19, `WA_t`), which
+    /// hold its effects still while they are hidden (FUN_140170270).
+    pub occluders: Option<Arc<::effect::occlusion::Occluders>>,
     /// The area's save points (spawns of the `SAVE_POINT` object, objentry
     /// type 7): scene position (Y up) and the REACTION entry of its model's
     /// collision table (command 0x37 "Save").
@@ -694,6 +697,7 @@ impl AreaSource {
         let crowds = self.crowds(&spawns, &collision);
         timer.mark("area: crowds");
         let pax = map_pax(&map, &replacements).map(Arc::new);
+        let occluders = map_occluders(&map).map(Arc::new);
         timer.mark("area: collision and map effects");
         let save_points = self.save_points(&spawns);
         let save_entrances = self.save_entrances(&spawns);
@@ -778,6 +782,7 @@ impl AreaSource {
                 lines,
                 player,
                 pax,
+                occluders,
                 save_points,
                 save_entrances,
                 world_points,
@@ -1650,6 +1655,19 @@ fn map_pax(
     Some(pax)
 }
 
+/// The map BAR's first type-19 entry (`WA_t`, a COCT of occluder quads;
+/// FUN_1401722f0 builds it beside the ground COCT). Most areas have none.
+fn map_occluders(map: &[u8]) -> Option<::effect::occlusion::Occluders> {
+    let table = bar::read_bar(map).ok()?;
+    let e = table
+        .entries
+        .iter()
+        .find(|e| e.entry_type == 19 && e.size > 0)?;
+    let bytes = map.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+    let coct = room_collision::read(bytes).ok()?;
+    Some(::effect::occlusion::Occluders::from_coct(&coct))
+}
+
 pub(crate) fn map_collision(map: &[u8], mask: u64) -> Result<collision::World> {
     let table = bar::read_bar(map)?;
     let e = table
@@ -2154,6 +2172,70 @@ pub fn glow_flag(arif: &[u8], world: u8, area: u8) -> bool {
     arif_row(arif, world, area).is_some_and(|row| row[0] >> 4 & 1 != 0)
 }
 
+/// The camera's own near plane (the `param_9` FUN_14019dc50 is given).
+pub const CAMERA_NEAR: f32 = 1.;
+/// The camera's far plane (`param_10`), unless a room overrides it.
+pub const FAR_PLANE: f32 = 4_000_000.;
+
+/// FUN_140157bb0 at map load: the room's near-plane floor `DAT_14071c658`
+/// (`None` = -1, unset), keyed by `world * 1000 + area`.
+fn room_near(world: u8, area: u8) -> Option<f32> {
+    let key = u32::from(world) * 1000 + u32::from(area);
+    Some(match key {
+        // 0xbb9: only the depth rule DAT_140abb920 = 1, then return.
+        3001 => return None,
+        2004
+        | 2005
+        | 2014
+        | 3002
+        | 4027
+        | 8007
+        | 9000
+        | 12004
+        | 14001
+        | 18010..=18012
+        | 18016
+        | 18018
+        | 18023
+        | 18027
+        | 18028 => 8., // DAT_140623bac
+        4001 => 20.,                                // DAT_140623bc8
+        5000 | 7010 | 18004 | 18006 | 18017 => 16., // DAT_140623bc4
+        6003 => 32.,                                // DAT_1405b1a00
+        7014 => 23.25,                              // DAT_1405b19fc
+        18029 => 12.,                               // DAT_140623bbc
+        _ => 4.,                                    // DAT_140623b90
+    })
+}
+
+/// FUN_14019dc50: the scene's near plane, the camera's own unless the room's
+/// floor is greater (Twilight Town: 4, tt04, tt05 and tt14 8).
+pub fn near_plane(world: u8, area: u8) -> f32 {
+    room_near(world, area).map_or(CAMERA_NEAR, |n| n.max(CAMERA_NEAR))
+}
+
+/// FUN_14019dc50: the far plane, `DAT_14071c65c` when it is set and nearer
+/// (FUN_140157bb0 sets 200000 only for room 4001).
+pub fn far_plane(world: u8, area: u8) -> f32 {
+    if u32::from(world) * 1000 + u32::from(area) == 4001 {
+        200_000. // DAT_1405b1a04
+    } else {
+        FAR_PLANE
+    }
+}
+
+/// FUN_140157bb0: the sky models' scale `DAT_14071c6cc` (sky flag 0x20,
+/// FUN_1401a1610 / FUN_1401a0d10 multiply the world matrix by it), 1.0
+/// unless the room sets it. The Tower (2014) shrinks its sky a hundredfold.
+pub fn sky_scale(world: u8, area: u8) -> f32 {
+    match u32::from(world) * 1000 + u32::from(area) {
+        2014 => 0.01, // DAT_1406239d8
+        8007 => 0.9,  // DAT_1405aaa40
+        18018 => 1.2, // DAT_1405b19f8
+        _ => 1.,
+    }
+}
+
 /// `field2d/<language>/<world><n>command.2dd`, or `zz0command.2dd` for the
 /// default menu (FUN_140153ee0 / FUN_140154070).
 pub fn command_layout(world: &str, variant: u8, language: &str, default: bool) -> String {
@@ -2272,5 +2354,22 @@ mod command_layout_tests {
             command_layout("tt", 5, "fr", true),
             "field2d/fr/zz0command.2dd"
         );
+    }
+
+    #[test]
+    fn the_rooms_set_their_near_plane_far_plane_and_sky_scale() {
+        // Twilight Town: 4 everywhere but tt04, tt05 and tt14.
+        assert_eq!(near_plane(2, 8), 4.);
+        assert_eq!(near_plane(2, 4), 8.);
+        assert_eq!(near_plane(2, 14), 8.);
+        // 3001 leaves the floor unset: the camera's own near plane.
+        assert_eq!(near_plane(3, 1), CAMERA_NEAR);
+        assert_eq!(near_plane(4, 1), 20.);
+        assert_eq!(near_plane(18, 10), 8.);
+        assert_eq!(near_plane(18, 17), 16.);
+        assert_eq!(far_plane(4, 1), 200_000.);
+        assert_eq!(far_plane(2, 8), FAR_PLANE);
+        assert_eq!(sky_scale(2, 14), 0.01);
+        assert_eq!(sky_scale(2, 8), 1.);
     }
 }

@@ -22,6 +22,11 @@ pub struct EventEntry {
     pub gifts: Vec<u32>,
     pub mode: Option<i16>,
     pub opt: bool,
+    /// The spawn points this entry switches when it fires (+0x28, count
+    /// +0x36): `(point id, kind)`, kind 0 enabling the point (FUN_1403fdf60),
+    /// kind 1 disabling it (FUN_1403fdf00). Added by the points' own signal
+    /// records at registration (FUN_1403fdce0 → FUN_1403f6320 / FUN_1403f62e0).
+    pub points: Vec<(u16, u8)>,
 }
 
 /// FUN_1403f60d0: the entry a signal picks. Its signal and arg both equal wins at
@@ -391,6 +396,7 @@ mod tests {
             gifts: Vec::new(),
             mode: None,
             opt: false,
+            points: Vec::new(),
         };
         let list = [e(1, 58), e(0, -1), e(0, -1), e(1, 7), e(2, 3)];
         assert_eq!(find_entry(&list, 1, 7), Some(3));

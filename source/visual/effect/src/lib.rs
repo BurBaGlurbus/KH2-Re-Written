@@ -14,6 +14,7 @@ mod mega_birth;
 mod mega_model;
 mod model_filter;
 mod models;
+pub mod occlusion;
 pub mod prize;
 mod programs;
 mod refraction;
@@ -305,6 +306,10 @@ pub struct Instance {
     pub heap_limit: Option<usize>,
     /// SeqEffect EndType 3: remaining alpha and its per-frame step.
     fade: Option<(f32, f32)>,
+    /// FUN_1401702c0's answer for this frame, set by the host before
+    /// [`Instance::frame`]: the bounding box ([`Instance::bounds`]) is off
+    /// screen or behind an occluder ([`occlusion`]).
+    pub occluded: bool,
 }
 
 impl Instance {
@@ -348,6 +353,25 @@ impl Instance {
             released: false,
             heap_limit: None,
             fade: None,
+            occluded: false,
+        })
+    }
+
+    /// The PDATA header's viewClipStop byte (+0xf8): FUN_1402c28e0 holds an
+    /// occluded instance still.
+    pub fn view_clip_stop(&self) -> bool {
+        self.dpd.pdata[self.pdata].view_clip_stop != 0
+    }
+
+    /// FUN_1402c1fc0: the PDATA bounding box's eight corners through the
+    /// instance matrix (DAT_142b0ec20: the world matrix and the PDATA's own
+    /// transform, as [`Instance::frame`] composes them).
+    pub fn bounds(&self) -> [[f32; 3]; 8] {
+        let world = mul_world(&self.world, &self.local_matrix());
+        let corners = self.dpd.pdata[self.pdata].bounds;
+        std::array::from_fn(|i| {
+            let p = math::apply(&world, corners[i]);
+            [p[0], p[1], p[2]]
         })
     }
 
@@ -443,6 +467,11 @@ impl Instance {
             if self.wait > 0. {
                 return quads;
             }
+        }
+        // FUN_1402c28e0: once the instance has run (time +0x58 is not 0), an
+        // occluded one with viewClipStop is neither stepped nor drawn.
+        if self.time != 0 && self.occluded && self.view_clip_stop() {
+            return quads;
         }
         self.acc += 1.;
         let skip = self.acc < 2.;

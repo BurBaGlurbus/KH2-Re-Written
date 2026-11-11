@@ -250,6 +250,13 @@ pub struct ParticleData {
     /// (FUN_1402c2ae0 registers only those for its draws).
     pub use_texture: [u8; 16],
     pub use_shape: [u8; 16],
+    /// Header +0x00..0x80: the effect's bounding box, eight corners (w 1),
+    /// which FUN_1402c1fc0 puts through the instance matrix for the
+    /// visibility test (FUN_1401702c0).
+    pub bounds: [[f32; 4]; 8],
+    /// Header +0xf8 (viewClipStop): an instance off screen or occluded is
+    /// neither stepped nor drawn (FUN_1402c28e0).
+    pub view_clip_stop: u8,
     pub character_scale: u8,
     /// Instance end time (VM frames × 0x1000) and loop flag (block +0/+4).
     pub end_time: i32,
@@ -679,6 +686,17 @@ fn read_pdata(b: &[u8], p: usize) -> io::Result<ParticleData> {
         scale: v4f(p + 0xa0)?,
         use_texture,
         use_shape,
+        bounds: [
+            v4f(p)?,
+            v4f(p + 0x10)?,
+            v4f(p + 0x20)?,
+            v4f(p + 0x30)?,
+            v4f(p + 0x40)?,
+            v4f(p + 0x50)?,
+            v4f(p + 0x60)?,
+            v4f(p + 0x70)?,
+        ],
+        view_clip_stop: *b.get(p + 0xf8).ok_or_else(|| invalid("PDATA"))?,
         character_scale: *b.get(p + 0xf9).ok_or_else(|| invalid("PDATA"))?,
         end_time: i32_at(b, block)?,
         looping: u32_at(b, block + 4)? & 1 != 0,

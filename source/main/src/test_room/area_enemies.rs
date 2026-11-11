@@ -25,8 +25,12 @@ pub struct AreaEnemies {
     /// The area (world, area) whose standing enemies were placed.
     /// And the area load it was (a cup's next round reloads the same place).
     placed: Option<(u8, u8, u32)>,
-    /// DAT_142ae5e60: the serials of the objects made in this area.
-    listed: std::collections::HashSet<u16>,
+    /// DAT_142ae5e60: the serials of the objects made in this area, kept a
+    /// few loads for the rooms left (`::area::defeat_memory`).
+    listed: ::area::defeat_memory::DefeatMemory,
+    /// The serials that stay on the list when the room is left: the dead
+    /// (+0x9b8 bit 2) whose spawn record's +0x30 is below 100 (FUN_1403ffd90).
+    kept: std::collections::HashSet<u16>,
     /// Actors whose AI was already asked for.
     enabled: std::collections::HashSet<u64>,
     /// The group zone the tour put Sora in last, and when.
@@ -95,8 +99,11 @@ fn units_tick(
             continue;
         };
         *n -= 1;
+        // FUN_1403fed40: the unit's last raises 3 with its point's id
+        // (record +2), which the area's entries are keyed by.
         if *n == 0 {
-            signals.push((UNIT_CLEARED, 0));
+            let id = objects.get(unit).map_or(0, |o| i32::from(o.point.id));
+            signals.push((UNIT_CLEARED, id));
         }
         if state.units.iter().sum::<i32>() == 0 {
             signals.push((UNITS_CLEARED, 0));
@@ -231,7 +238,7 @@ pub fn enabled() -> bool {
 /// The group point's view of the room's objects.
 struct Census<'a> {
     gallery: &'a enemy_gallery::EnemyGallery,
-    listed: &'a mut std::collections::HashSet<u16>,
+    listed: &'a mut ::area::defeat_memory::DefeatMemory,
     source: &'a AreaSource,
 }
 
@@ -243,13 +250,13 @@ impl ::area::Census for Census<'_> {
             .any(|a| a.spawn_serial == serial && a.battle.as_ref().is_none_or(|b| b.brain.alive()))
     }
     fn listed(&self, serial: u16) -> bool {
-        self.listed.contains(&serial)
+        self.listed.contains(serial)
     }
     fn list(&mut self, object: u32, serial: u16) {
         list(self.listed, self.source, object, serial);
     }
     fn forget(&mut self, serial: u16) {
-        self.listed.remove(&serial);
+        self.listed.remove(serial);
     }
     fn spawn_limit(&self, object: u32) -> u8 {
         self.source.object(object).map_or(0, |o| o.spawn_limit)
@@ -259,7 +266,7 @@ impl ::area::Census for Census<'_> {
 /// FUN_1403fe590 / FUN_1403fe650: a made object of objentry type 4, 13, 21
 /// or 23 (mask 0xa02010) goes on the list (FUN_1403f5be0).
 fn list(
-    listed: &mut std::collections::HashSet<u16>,
+    listed: &mut ::area::defeat_memory::DefeatMemory,
     source: &AreaSource,
     object: u32,
     serial: u16,
@@ -268,7 +275,7 @@ fn list(
         .object(object)
         .is_some_and(|o| o.object_type < 0x18 && 0xa0_2010u32 >> o.object_type & 1 != 0)
     {
-        listed.insert(serial);
+        listed.add(serial);
     }
 }
 
@@ -381,9 +388,14 @@ pub fn tick(
             return;
         }
         state.placed = Some((here.0, here.1, load));
-        // FUN_1403a2170: the list starts empty with the area, and so do
-        // its units.
-        state.listed.clear();
+        // FUN_1403a2170 → FUN_1403f5980: the list is this room's own when
+        // it was entered within its keep (op 0x06), else a fresh one; the
+        // units start empty.
+        let keep = area.current.state.setup.defeat_memory[0];
+        // The room left: FUN_1403ffd90 for each of its objects as they go.
+        let kept = std::mem::take(&mut state.kept);
+        state.listed.keep_only(|s| kept.contains(&s));
+        state.listed.enter(here.1, keep);
         state.units = vec![0; area.current.state.objects.len()];
         state.unit_of.clear();
         state.unit_seen.clear();
@@ -397,7 +409,24 @@ pub fn tick(
                 }
             }
         }
-        let spawns = area.current.spawns.clone();
+        // FUN_1403ff550: an ordinary enemy (objentry type 4 / 0x15) whose
+        // serial the room's list holds is not made again (FUN_1403f5900).
+        let spawns: Vec<_> = area
+            .current
+            .spawns
+            .iter()
+            .filter(|s| {
+                !(counted(&area.source, s.entity.object) && state.listed.contains(s.entity.serial))
+            })
+            .cloned()
+            .collect();
+        let kept = area.current.spawns.len() - spawns.len();
+        if kept > 0 {
+            game.event(
+                serde_json::json!({"event":"area_enemies_remembered","tick":tick,
+                "world":here.0,"area":here.1,"left_out":kept}),
+            );
+        }
         for s in &spawns {
             list(
                 &mut state.listed,
@@ -557,6 +586,27 @@ pub fn tick(
             let wave = area.current.state.objects[object].wave;
             game.event(serde_json::json!({"event":"area_group_spawn","tick":tick,
                 "point":area.current.state.objects[object].point.id,"wave":wave,"enemies":placed}));
+        }
+    }
+    // The fallen the list keeps (FUN_1403ffd90's dead branch): those whose
+    // spawn record's +0x30 (the required count) is below 100.
+    for a in &gallery.actors {
+        if a.spawn_serial == 0
+            || state.kept.contains(&a.spawn_serial)
+            || !a.battle.as_ref().is_some_and(|b| !b.brain.alive())
+        {
+            continue;
+        }
+        let required = area
+            .current
+            .state
+            .objects
+            .iter()
+            .flat_map(|o| o.point.entities.iter())
+            .find(|e| e.serial == a.spawn_serial)
+            .map_or(0, |e| e.required_count);
+        if required < 100 {
+            state.kept.insert(a.spawn_serial);
         }
     }
     let mut signals = Vec::new();

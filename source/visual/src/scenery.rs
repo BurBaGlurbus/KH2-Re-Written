@@ -170,12 +170,13 @@ fn build_anim(model: &InspectionModel, m: InterpolatedMotion) -> Result<BobAnim>
     if !(1. ..=60.).contains(&fps) || frame_end <= frame_start {
         return Err("BOB motion frame window outside profile".into());
     }
-    // Motion length in ticks (header word 1).
+    // Motion length in ticks (header word 1, +0x14): FUN_140184d60 wraps
+    // there (`t -= dur`). tt08's BOB 0 runs 13750 ticks.
     let ticks = m
         .interpolated_header_words
         .get(1)
         .map_or(0, |&t| t as usize)
-        .clamp(1, 4096);
+        .clamp(1, 0xffff);
     let scale = 60. / fps;
     // The ticks are independent: evaluated on several threads, in order.
     // A motion that cannot be sampled is left out, as before.

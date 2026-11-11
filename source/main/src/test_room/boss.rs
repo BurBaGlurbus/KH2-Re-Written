@@ -1326,6 +1326,19 @@ pub fn mission_tick(
     // FUN_1403aabe0: the mission's trigger 10 first, then the area's entries.
     if story_events::enabled() {
         game.story_signals.extend(&signals);
+    } else if let Some(a) = area.as_mut() {
+        // Without the story the entries still switch their spawn points
+        // (FUN_1403f60d0 → FUN_1403f61a0): a cleared unit's 3 opens the
+        // next wave's point.
+        for &(code, arg) in &signals {
+            if story_events::OTHER_HANDLERS.contains(&code) {
+                continue;
+            }
+            if let Some(index) = a.current.state.raise_points(code, arg) {
+                game.event(serde_json::json!({"event":"area_entry_points","tick":tick,
+                    "code":code,"arg":arg,"entry":index}));
+            }
+        }
     }
     // The mission's script: the signals reach its trigger 10, then its main
     // thread and the threads it started run, with the fighters' objects in its
