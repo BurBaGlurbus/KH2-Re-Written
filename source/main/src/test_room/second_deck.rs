@@ -127,6 +127,9 @@ pub struct Room {
     pub charging: bool,
     /// A limit is running (DAT_142a24cc0).
     pub limit_running: bool,
+    /// FUN_1403a39b0: the running mission's limit cost (+0x6a4, its record
+    /// kind 10) in place of every party limit's own, when not 0.
+    pub limit_cost: Option<i32>,
     /// Full Drive bars (stat +0x1b1) and whether a form is on.
     pub drive_level: u8,
     pub in_form: bool,
@@ -308,7 +311,8 @@ impl SecondDeck {
                 continue;
             }
             seen |= bit;
-            let cost = self.commands.get(&l.command).map_or(0, |c| c.cost);
+            let own = self.commands.get(&l.command).map_or(0, |c| c.cost);
+            let cost = super::boss::limit_cost(room.limit_cost, own);
             let mut colour =
                 player::limit_form::colour(cost, room.limit_running, room.mp, room.charging);
             colour = self.with_mask(room, l.command, colour);
@@ -447,6 +451,7 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
         mp: game.sora.player.mp.cur,
         charging: game.sora.player.mp_charging,
         limit_running: game.drive.as_ref().is_some_and(|d| d.limit_running),
+        limit_cost: game.mission.as_ref().and_then(|m| m.limit_cost),
         drive_level: game.sora.player.drive.level,
         in_form: game.drive.as_ref().is_some_and(|d| d.active),
         world,

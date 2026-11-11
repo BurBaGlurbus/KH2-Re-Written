@@ -120,6 +120,15 @@ impl Brain {
             Self::Soldier(a) => a.hit(d, high, p, s, difficulty),
         }
     }
+    /// +0x6c8, the victim's class bits. The hand ports are ordinary
+    /// enemies (ENEMY | ZAKO, objentry type 4).
+    pub fn class_flags(&self) -> u32 {
+        use enemy::sysobj::class_flag;
+        match self {
+            Self::Script(a) => a.class_flags(),
+            _ => class_flag::ENEMY | class_flag::ZAKO,
+        }
+    }
     /// FUN_1403ba4c0's "active" test for the reaction search: alive and
     /// not dead-marked. The hand ports offer nothing.
     pub fn reaction_active(&self) -> bool {

@@ -905,6 +905,11 @@ pub struct DriveRt {
     pub paxes: HashMap<u8, Arc<data::object_effect::Pax>>,
     /// Each form's script motions' trigger tables (Limit Form's limits).
     pub script_events: HashMap<u8, HashMap<u16, enemy::motion::MotionEvents>>,
+    /// Each form's thrown Keyblade motion (Limit Form's Strike Raid).
+    pub thrown: HashMap<u8, Arc<character_kit::ThrownMotion>>,
+    /// FUN_1403a3990's Drive rate this frame (the party rule needs nobody
+    /// above 1, FUN_140400740).
+    pub area_rate: f32,
     pub fx_requests: Vec<drive_fx::FxRequest>,
     pub fx_owner_left: Option<u8>,
     fx_scan: Option<(u64, Action, u32)>,
@@ -988,6 +993,8 @@ impl DriveRt {
             after: None,
             paxes: HashMap::new(),
             script_events: HashMap::new(),
+            thrown: HashMap::new(),
+            area_rate: 1.,
             fx_requests: Vec::new(),
             fx_owner_left: None,
             fx_scan: None,
@@ -1080,6 +1087,7 @@ impl DriveRt {
         d.party = self.party;
         d.paxes = self.paxes.clone();
         d.script_events = self.script_events.clone();
+        d.thrown = self.thrown.clone();
         d
     }
 
@@ -1155,7 +1163,7 @@ impl DriveRt {
             level: gauge.level,
             busy: self.active || self.change.is_some(),
             player_form: self.form,
-            party: forms::party_requirement(form, &self.members(), 1.),
+            party: forms::party_requirement(form, &self.members(), self.area_rate),
             limit_barred: false,
             locked: false,
         }
@@ -1199,15 +1207,15 @@ impl DriveRt {
         self.active && self.form == forms::LIMIT && self.change.is_none()
     }
 
-    /// Submenu 12's rows and colours (FUN_1403d88e0).
-    pub fn limit_rows(&self, mp: i32, charging: bool) -> Vec<(u16, usize)> {
+    /// Submenu 12's rows and colours (FUN_1403d88e0): available while the
+    /// form has time (`form_time`, stat +0x1b4) and no limit runs.
+    pub fn limit_rows(&self, form_time: f32) -> Vec<(u16, usize)> {
         player::limit_form::LIMITS
             .iter()
             .map(|&c| {
-                let cost = self.src.commands.get(&c).map_or(0, |r| r.cost);
                 (
                     c,
-                    player::limit_form::colour(cost, self.limit_running, mp, charging),
+                    player::limit_form::form_colour(self.limit_running, form_time),
                 )
             })
             .collect()
@@ -1485,6 +1493,7 @@ pub fn start_change(game: &mut Game, form: u8) {
 fn execute(game: &mut Game, requested: u8) {
     let Some(d) = game.drive.as_mut() else { return };
     let members = d.members();
+    let rate = d.area_rate;
     let src = Arc::clone(&d.src);
     let final_cost = src.command(forms::FINAL).map_or(5, |c| c.cost);
     let ctx = forms::RollContext {
@@ -1492,8 +1501,8 @@ fn execute(game: &mut Game, requested: u8) {
         abilities: &game.sora.player.abilities,
         area_anti: 1,
         battle: d.battle.on,
-        anti_party: forms::party_requirement(forms::ANTI, &members, 1.),
-        final_party: forms::party_requirement(forms::FINAL, &members, 1.),
+        anti_party: forms::party_requirement(forms::ANTI, &members, rate),
+        final_party: forms::party_requirement(forms::FINAL, &members, rate),
         final_owned: d.forms.owned[forms::FINAL as usize],
         // The room has no story progress (flag 0x4842 clear).
         final_story: false,
@@ -1534,6 +1543,10 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 None => d.paxes.remove(&form),
             };
             d.script_events.insert(form, kit.script_events);
+            match kit.thrown {
+                Some(t) => d.thrown.insert(form, t),
+                None => d.thrown.remove(&form),
+            };
             Stash {
                 blade: kit.blades,
                 weapon_pax: kit.weapon_pax.map(Arc::new),
@@ -1934,27 +1947,27 @@ pub fn rebuild_weapons(game: &mut Game) {
 
 /// One frame of the Drive system after the player's tick: menu requests,
 /// the change task, the form gauge's drain and the automatic revert.
-pub fn tick(game: &mut Game, abilities: Option<&[u16]>) {
+/// `battle` is FUN_1403ab6f0's target this frame ([`super::battle_target`],
+/// or a forced battle style).
+pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     if game.drive.is_none() {
         return;
     }
     rebuild_weapons(game);
     world_players(game);
+    // FUN_1403a3990: the running mission's Drive rate (1.0 without one).
+    let rate = game
+        .mission
+        .as_ref()
+        .and_then(|m| m.drive_rate)
+        .unwrap_or(1.);
+    game.sora.player.drive.rate = rate;
     let Some(d) = game.drive.as_mut() else { return };
+    d.area_rate = rate;
     // FUN_1403ab6f0's battle state.
-    let p = game.sora.player.position;
     // [Duel rule] A duel is a battle throughout (Antiform can come, a form
     // in Antiform cannot revert).
-    let target = game.versus
-        || game.enemy.as_ref().is_some_and(|rt| {
-            let e = rt.enemy.position;
-            rt.enabled
-                && !matches!(
-                    rt.enemy.current_act(),
-                    Some(shadow::ActKind::Leave | shadow::ActKind::Dead)
-                )
-                && ((e[0] - p[0]).powi(2) + (e[2] - p[2]).powi(2)).sqrt() < BATTLE_DISTANCE
-        });
+    let target = game.versus || battle;
     d.battle.update(target);
     // The party slots (FUN_1403c3270): Donald and Goofy when in the room;
     // a member the form took is unavailable.
@@ -2012,6 +2025,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>) {
         && !game.magic_tour
         && !game.sephiroth_tour
         && game.outfit_tour.is_none()
+        && !(game.enemy_battle_tour && super::drive_tour::enabled())
     {
         use player::limit_form::{INFINITY, STRIKE_RAID};
         match game.tick {
@@ -2171,8 +2185,11 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>) {
     );
     game.sora.player.drive.drain_frame(battle, boost, summon);
     // FUN_140404a40: at time 0, revert once the Revert command could run.
+    // A running limit holds Sora (player +0x124 bit 16, cleared by its end
+    // FUN_1403d83e0), so a limit that empties the time plays out first.
     if game.sora.player.drive.time <= 0.
         && !game.sora.player.dead()
+        && game.party_limit.is_none()
         && game.sora.player.can_command(&game.clips)
     {
         start_change(game, 0);
@@ -2541,12 +2558,7 @@ pub fn limit_tick(game: &mut Game) {
         return;
     }
     let cost = d.src.commands.get(&cmd).map_or(0, |r| r.cost);
-    let colour = player::limit_form::colour(
-        cost,
-        false,
-        game.sora.player.mp.cur,
-        game.sora.player.mp_charging,
-    );
+    let colour = player::limit_form::form_colour(false, game.sora.player.drive.time);
     if colour >= 4 || !game.sora.player.can_command(&game.clips) {
         return;
     }

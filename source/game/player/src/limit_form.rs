@@ -28,7 +28,21 @@ pub const LIMIT_COMMAND: u16 = 0x2c3;
 /// `DAT_140623bcc`).
 pub const TINT_OUT: f32 = 30.;
 
-/// The limit-row colour (FUN_1403d88e0): 5 while a limit runs or MP
+/// FUN_1403d88e0 for a Limit Form limit (FUN_1403e8300: the limit record's
+/// +2 in 0xc8..=0xcc): greyed (5) while a limit runs or the form's time
+/// (stat +0x1b4) is used up, else 0. Limit Form's limits never read MP.
+pub fn form_colour(running: bool, form_time: f32) -> usize {
+    if running || form_time == 0. { 5 } else { 0 }
+}
+
+/// FUN_1403d8b40 for a Limit Form limit: the command's cost (+0x1c) goes
+/// to FUN_1403a9cf0 negated, so it comes off the form's time × 12 (SSTM
+/// +0x70) instead of MP.
+pub fn form_time_cost(cost: u8) -> f32 {
+    -f32::from(cost)
+}
+
+/// The party-limit row colour (FUN_1403d88e0): 5 while a limit runs or MP
 /// charges, 2 (orange: usable, empties MP into a charge) when MP is short,
 /// else 0.
 pub fn colour(cost: u8, running: bool, mp: i32, charging: bool) -> usize {
@@ -48,6 +62,18 @@ pub fn colour(cost: u8, running: bool, mp: i32, charging: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limit_form_rows_follow_the_form_time_not_mp() {
+        assert_eq!(form_colour(false, 1.), 0);
+        assert_eq!(form_colour(false, 0.), 5);
+        assert_eq!(form_colour(true, 900.), 5);
+        let mut g = crate::drive::Gauge::new(9);
+        g.enter_form(3, 1);
+        // A limit of cost 3 takes 36 form time.
+        g.gain(form_time_cost(3), false, 1., 1.);
+        assert_eq!(g.time, 2400. - 36.);
+    }
 
     #[test]
     fn limit_rows_grey_while_charging_or_running_and_orange_when_short() {

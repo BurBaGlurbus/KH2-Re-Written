@@ -53,6 +53,10 @@ pub struct Gauge {
     /// The owner's form (obj+0xde0): Antiform (6) turns every refill into a
     /// drain, form 0xc keeps its time on drive gains.
     pub form: u8,
+    /// FUN_1403a3990: the running mission's Drive rate (mission +0x6a8, its
+    /// record kind 11), 1.0 without one. Every mode-1 gain is multiplied by
+    /// it.
+    pub rate: f32,
 }
 
 impl Gauge {
@@ -66,6 +70,7 @@ impl Gauge {
             time: 0.,
             max_time: 0.,
             form: 0,
+            rate: 1.,
         }
     }
 
@@ -163,14 +168,19 @@ impl Gauge {
         if zako {
             v *= DRIVE_ENEMY;
         }
-        self.gain(v, mp_charging, drive_boost, 1.);
+        self.gain(v, mp_charging, drive_boost, self.rate);
     }
 
     /// FUN_1403a85f0: damage taken in mode 1 gives `damage / MaxHP × Damage
     /// Drive`.
     pub fn damaged(&mut self, damage: i32, max_hp: i32, damage_drive: f32) {
         if self.mode == mode::DRIVE && damage > 0 && max_hp > 0 && damage_drive > 0. {
-            self.gain(damage as f32 / max_hp as f32 * damage_drive, false, 1., 1.);
+            self.gain(
+                damage as f32 / max_hp as f32 * damage_drive,
+                false,
+                1.,
+                self.rate,
+            );
         }
     }
 
@@ -374,6 +384,21 @@ mod tests {
         // At the maximum the bar count is one less (4 bars, 2400).
         assert_eq!(g.add_time(-1.), 0);
         assert_eq!(g.add_time(-600.), 1);
+    }
+
+    #[test]
+    fn a_missions_drive_rate_scales_hits_and_truncates() {
+        let mut g = Gauge::new(3);
+        g.rate = 2.;
+        g.hit(3, true, false, 1.);
+        // 3 × 0.75 × 2 = 4.5, truncated.
+        assert_eq!(g.partial, 4);
+        g.rate = 1.;
+        g.hit(1, true, false, 1.);
+        // 0.75 truncates to nothing on an ordinary enemy.
+        assert_eq!(g.partial, 4);
+        g.hit(1, false, false, 1.);
+        assert_eq!(g.partial, 5);
     }
 
     #[test]

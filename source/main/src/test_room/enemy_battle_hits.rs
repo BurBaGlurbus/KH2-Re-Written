@@ -628,12 +628,18 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     // FUN_1403a75f0 -> FUN_1403d5e50).
                     vitals.hp =
                         (vitals.hp + i32::from(rows[row].hp_drain)).min(vitals.target.max_hp);
-                    player.drive.hit(
-                        rows[row].drive_drain,
-                        true,
-                        player.mp_charging,
-                        player.abilities.drive_boost,
-                    );
+                    // FUN_1403a8800: DriveDrain counts only on an ENEMY
+                    // (+0x6c8 bit 4); ×0.75 (or the form's ×0.2) on a ZAKO
+                    // (bit 11), in full on a boss.
+                    let class = battle.brain.class_flags();
+                    if class & enemy::sysobj::class_flag::ENEMY != 0 {
+                        player.drive.hit(
+                            rows[row].drive_drain,
+                            class & enemy::sysobj::class_flag::ZAKO != 0,
+                            player.mp_charging,
+                            player.abilities.drive_boost,
+                        );
+                    }
                     if let Some(d) = drive.as_mut()
                         && d.active
                         && d.form == player::forms::VALOR

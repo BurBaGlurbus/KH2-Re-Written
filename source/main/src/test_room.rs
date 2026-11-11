@@ -88,6 +88,7 @@ pub mod area_enemies;
 pub mod deck_tour;
 pub mod drive_fx;
 pub mod drive_room;
+pub mod drive_tour;
 pub mod enemy_assets;
 pub mod enemy_battle;
 pub mod enemy_battle_hits;
@@ -6093,6 +6094,21 @@ pub fn frame_stats(
     }
 }
 
+/// The Keyblade's pose: its own motion while a limit has thrown it
+/// (Strike Raid's motion 235), else its holder's clip's at `frame`.
+pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>> {
+    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
+        && slot == usize::from(character_kit::THROWN_MOTION)
+        && let Some(t) = game
+            .drive
+            .as_ref()
+            .and_then(|d| d.thrown.get(&player::forms::LIMIT))
+    {
+        return t.frame(tick);
+    }
+    game.clip_poses[clip].weapon_frame(0, frame)
+}
+
 /// The Keyblade's own pose at the end of this tick, which the next tick's
 /// effects anchor at its top (`spell_fx::Frames`). It was kept by `present`,
 /// so at frame rates under 60 a tick could read a pose two or more ticks
@@ -6102,7 +6118,7 @@ pub fn keep_weapon_pose(mut game: ResMut<Game>) {
         return;
     };
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
-    if let Some(pose) = game.clip_poses[clip].weapon_frame(0, frame)
+    if let Some(pose) = keyblade_pose(&game, clip, frame)
         && pose != game.weapon_display
     {
         game.weapon_display = pose;
@@ -8640,7 +8656,15 @@ pub fn simulate(
     {
         d.preload();
     }
-    let deck_buttons = if game.deck_tour {
+    // `KH2RW_TOUR_DRIVE`: the Drive tour works the deck while it opens a
+    // form, takes a limit or reverts.
+    let drive_buttons = drive_tour::press(
+        &mut game,
+        hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
+    );
+    let deck_buttons = if let Some(b) = drive_buttons {
+        b
+    } else if game.deck_tour {
         deck_tour::press(tick)
     } else if game.summon_tour {
         summon_tour::press(tick)
@@ -8667,7 +8691,8 @@ pub fn simulate(
     } else {
         field_command_menu::Buttons::default()
     };
-    let scripted_menu = game.deck_tour || game.limit_tour || game.summon_tour;
+    let scripted_menu =
+        game.deck_tour || game.limit_tour || game.summon_tour || drive_buttons.is_some();
     let (up, down) = if scripted_menu {
         (deck_buttons.up, deck_buttons.down)
     } else if game.ability_tour.is_some()
@@ -9262,10 +9287,10 @@ pub fn simulate(
         match decision {
             // Limit Form: the Magic slot is "Limit" (0x2c3, submenu 12).
             Decision::Open(1) if game.drive.as_ref().is_some_and(|d| d.limit_form()) => {
-                let (mp, charging) = (game.sora.player.mp.cur, game.sora.player.mp_charging);
+                let time = game.sora.player.drive.time;
                 if let Some(d) = game.drive.as_ref() {
                     let items = d
-                        .limit_rows(mp, charging)
+                        .limit_rows(time)
                         .into_iter()
                         .map(|(cmd, colour)| Item {
                             label: d.src.names.get(&cmd).cloned().unwrap_or_default(),
@@ -10160,7 +10185,8 @@ pub fn simulate(
                 .as_mut()
                 .map_or(0, |d| std::mem::take(&mut d.pending_exp));
             drive_room::add_form_exp(&mut game, exp, slots.as_deref_mut());
-            drive_room::tick(&mut game, slots.as_deref().map(|s| s.as_slice()));
+            let battle = game.battle_style == 2 || battle_target(&game, &gallery);
+            drive_room::tick(&mut game, slots.as_deref().map(|s| s.as_slice()), battle);
             drive_room::limit_tick(&mut game);
             drive_room::motion_effects(&mut game);
         }
@@ -14589,7 +14615,7 @@ pub fn present(
     game.display_bones = bones;
     game.display_frame = frame;
     // The Keyblade's own motion (key chain and blade) at the same frame.
-    if let Some(pose) = game.clip_poses[clip].weapon_frame(0, frame) {
+    if let Some(pose) = keyblade_pose(&game, clip, frame) {
         for (part, handle) in &weapon_parts {
             let positions = game.weapon_indices[part.0]
                 .iter()
@@ -16900,6 +16926,30 @@ pub const FIELD_RESUME: f32 = 2.;
 /// in the first 30 frames after a reset.
 pub const BATTLE_DISTANCE: f32 = 1200.;
 
+/// FUN_1403ab6f0's target for the battle state DAT_142a11404: the room's
+/// Shadow, or any battle actor (FUN_1403db9d0's enemy list) that is a
+/// boss or a team-2 enemy within [`BATTLE_DISTANCE`]. The music and the
+/// Drive gauge read the same state.
+pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool {
+    let p = game.sora.player.position;
+    let room_enemy = game.enemy.as_ref().is_some_and(|rt| {
+        let e = rt.enemy.position;
+        rt.enabled
+            && !matches!(
+                rt.enemy.current_act(),
+                Some(shadow::ActKind::Leave | shadow::ActKind::Dead)
+            )
+            && ((e[0] - p[0]).powi(2) + (e[2] - p[2]).powi(2)).sqrt() < BATTLE_DISTANCE
+    });
+    room_enemy
+        || gallery.actors.iter().any(|a| {
+            a.battle.as_ref().is_some_and(|b| {
+                let character = gallery.catalog.entries[a.entry].character;
+                b.brain.keeps_battle(character, p, BATTLE_DISTANCE)
+            })
+        })
+}
+
 pub fn music_tick(
     music: Option<ResMut<MusicRes>>,
     mut game: ResMut<Game>,
@@ -16952,22 +17002,7 @@ pub fn music_tick(
         return;
     }
     // FUN_1403ab6f0: the target state and its hysteresis.
-    let p = game.sora.player.position;
-    let room_enemy = game.enemy.as_ref().is_some_and(|rt| {
-        let e = rt.enemy.position;
-        !matches!(
-            rt.enemy.current_act(),
-            Some(shadow::ActKind::Leave | shadow::ActKind::Dead)
-        ) && ((e[0] - p[0]).powi(2) + (e[2] - p[2]).powi(2)).sqrt() < BATTLE_DISTANCE
-    });
-    // Every battle actor is an object of FUN_1403db9d0's enemy list.
-    let target = room_enemy
-        || gallery.actors.iter().any(|a| {
-            a.battle.as_ref().is_some_and(|b| {
-                let character = gallery.catalog.entries[a.entry].character;
-                b.brain.keeps_battle(character, p, BATTLE_DISTANCE)
-            })
-        });
+    let target = battle_target(&game, &gallery);
     m.since_reset = m.since_reset.saturating_add(1);
     if target != m.battle {
         m.counter += 1;

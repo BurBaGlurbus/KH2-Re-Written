@@ -392,7 +392,8 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         if e.drive > 0 {
             let (charging, boost) = (player.mp_charging, player.abilities.drive_boost);
-            player.drive.gain(e.drive as f32, charging, boost, 1.);
+            let rate = player.drive.rate;
+            player.drive.gain(e.drive as f32, charging, boost, rate);
             // FUN_1403e8760: Master Form EXP is the orb's drive value.
             if form == player::forms::MASTER
                 && let Some(d) = drive.as_mut()

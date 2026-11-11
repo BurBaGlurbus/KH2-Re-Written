@@ -700,6 +700,15 @@ pub struct Mission {
     /// a dead boss, 7 for a completed mission, 0x9c for a completed one
     /// whose entry already ran (FUN_1404334c0).
     pub end: Option<(i32, i32)>,
+    /// Kind 11 (FUN_1403a31a0 case 10): the Drive rate at mission +0x6a8
+    /// that FUN_1403a3990 hands every Drive gain and the party rule
+    /// (FUN_140400740); kind 12 (case 0xb): Drive points added at the
+    /// mission's load while the gauge is in Drive mode (FUN_1403c0ad0).
+    pub drive_rate: Option<f32>,
+    pub drive_add: Option<i32>,
+    /// Kind 10 (case 9): mission +0x6a4, the MP cost FUN_1403a39b0 gives
+    /// every party limit in place of its command's when not 0.
+    pub limit_cost: Option<i32>,
     /// The kind-6 sub-records' gauges (FUN_1403a31a0 case 5, FUN_1403fc230):
     /// +4 the first value, +8 the maximum, +0xc the warning level, +0x13
     /// the gauge's number.
@@ -886,6 +895,12 @@ impl Overlay {
     }
 }
 
+/// FUN_1403a39b0: a party limit's MP cost, the mission's (+0x6a4) when it
+/// names one, else the command's own (+0x1c).
+pub fn limit_cost(mission: Option<i32>, own: u8) -> u8 {
+    mission.map_or(own, |c| c.clamp(0, 0xff) as u8)
+}
+
 impl Mission {
     /// Reads the area's mission BAR. `None` when it is absent.
     pub fn load(source: &data::probe_source::ProbeSource, name: &str) -> Option<Mission> {
@@ -925,6 +940,7 @@ impl Mission {
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
         let mut widget_records = 0;
+        let (mut drive_rate, mut drive_add, mut limit_cost) = (None, None, None);
         let mut at = 0x1c;
         let i32_at = |o: usize| u32_at(o).map(|v| v as i32);
         while let (Some(kind), Some(count)) = (u16_at(at), u16_at(at + 2)) {
@@ -939,6 +955,15 @@ impl Mission {
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
+            }
+            if kind == 10 {
+                limit_cost = i32_at(at + 4).filter(|&c| c != 0);
+            }
+            if kind == 11 {
+                drive_rate = u32_at(at + 4).map(f32::from_bits);
+            }
+            if kind == 12 {
+                drive_add = i32_at(at + 4);
             }
             // Kind 13 (FUN_1403a31a0 case 0xc): the mission's own clear
             // overlay (+0xc8), which FUN_1403a35c0 state 3 plays in place
@@ -1138,6 +1163,9 @@ impl Mission {
             widgets,
             count_widgets,
             cycle_sheet: None,
+            drive_rate,
+            drive_add,
+            limit_cost,
         })
     }
 
@@ -1265,6 +1293,13 @@ pub fn mission_tick(
                         && let Some(text) = mission_text(&gallery.source, world, m.message)
                     {
                         game.info_texts.push(text);
+                    }
+                    // Kind 12 (FUN_1403a31a0 case 0xb): Drive points in
+                    // Drive mode, as the mission loads.
+                    if let Some(add) = m.drive_add
+                        && game.sora.player.drive.mode == player::drive::mode::DRIVE
+                    {
+                        game.sora.player.drive.add(add);
                     }
                     let mut m = m;
                     if player::light_cycle::MISSIONS.contains(&id) {

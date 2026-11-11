@@ -44,6 +44,12 @@ const ROSTER_ATTACK: u64 = 390;
 pub fn end() -> u64 {
     if roster() {
         u64::MAX / 2
+    } else if super::drive_tour::enabled() {
+        // The Drive tour ends itself once its forms are done.
+        std::env::var("KH2RW_TOUR_END")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40_000)
     } else if area_enemies::enabled() {
         // `KH2RW_TOUR_END`: a longer area run.
         std::env::var("KH2RW_TOUR_END")
@@ -57,6 +63,9 @@ pub fn end() -> u64 {
 pub fn captures() -> Vec<u64> {
     if roster() {
         Vec::new()
+    } else if super::drive_tour::enabled() {
+        // The Drive tour asks for its shots as its forms come.
+        vec![300]
     } else {
         CAPTURES.to_vec()
     }

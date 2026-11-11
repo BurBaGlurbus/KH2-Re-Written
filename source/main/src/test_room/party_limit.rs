@@ -858,6 +858,14 @@ impl Running {
             .then_some((o.sys.position, self.weapon_axes))
     }
 
+    /// The thrown Keyblade's own motion and its tick, once the program
+    /// started one on it.
+    pub fn thrown_motion(&self) -> Option<(usize, u32)> {
+        self.thrown_weapon()?;
+        let o = self.scene.object(WEAPONS)?;
+        (o.sys.motion.slot != 0).then_some((o.sys.motion.slot, o.sys.motion.tick))
+    }
+
     /// The shot pool's points to draw (Trinity Limit's shots).
     pub fn shot_points(&self) -> Vec<enemy::traps::trinity::Point> {
         self.scene.shot_points()
@@ -906,9 +914,22 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         let c = &game.clips;
         let locomotion =
             [&c.idle, &c.walk, &c.run, &c.jump, &c.fall, &c.land].map(|k| (k.end, k.loop_start));
+        // The Keyblade's own motion when `limitform` throws it (Strike
+        // Raid's `motion_start(kb, 235, 0)`).
+        let mut weapon = ClipView::default();
+        if let Some(t) = game
+            .drive
+            .as_ref()
+            .and_then(|d| d.thrown.get(&player::forms::LIMIT))
+        {
+            weapon.clips.insert(
+                usize::from(super::character_kit::THROWN_MOTION),
+                (t.end, t.loop_start, Vec::new()),
+            );
+        }
         vec![
             (1, own_view(&events, &locomotion, &sora_clip)),
-            (WEAPON_MODEL + 1, ClipView::default()),
+            (WEAPON_MODEL + 1, weapon),
         ]
     } else {
         vec![
@@ -999,6 +1020,12 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .as_ref()
         .and_then(|d| d.commands.get(&command));
     let (cost, time) = row.map_or((0xff, 180.), |c| (c.cost, f32::from(c.time)));
+    // FUN_1403a39b0: a mission may name every party limit's MP cost.
+    let cost = if l.own {
+        cost
+    } else {
+        super::boss::limit_cost(game.mission.as_ref().and_then(|m| m.limit_cost), cost)
+    };
     let chains: HashMap<u16, (u16, u8, u32)> = game
         .second_deck
         .as_ref()
@@ -1039,12 +1066,34 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     if std::env::var_os("KH2_LIMIT_TRACE").is_some() {
         scene.trace();
     }
-    // FUN_1403d8b40: all of Sora's MP (MP Charge starts), the others fade.
-    game.sora
-        .player
-        .mp
-        .change(-i32::from(cost), player::magic::CHARGE_LENGTH);
-    game.sora.player.mp_charging = game.sora.player.mp.charging();
+    // FUN_1403d8b40: a Limit Form limit (FUN_1403e8300) costs the form's
+    // time (FUN_1403a9cf0 with the cost negated, ×12); a party limit all of
+    // Sora's MP (MP Charge starts). The others fade.
+    if l.own {
+        let p = &mut game.sora.player;
+        let (charging, boost, rate) = (p.mp_charging, p.abilities.drive_boost, p.drive.rate);
+        p.drive.gain(
+            player::limit_form::form_time_cost(cost),
+            charging,
+            boost,
+            rate,
+        );
+    } else {
+        game.sora
+            .player
+            .mp
+            .change(-i32::from(cost), player::magic::CHARGE_LENGTH);
+        game.sora.player.mp_charging = game.sora.player.mp.charging();
+    }
+    // The limit's first motion takes over from a damage motion whose
+    // window let the command through, so only a hit taken during the limit
+    // ends it (the `limitform` motion test, trigger 22). [I: the start's
+    // motion replaces the current one, FUN_1403d8b40 -> the program's
+    // first motion request.]
+    if l.own && matches!(game.sora.player.action, Action::Hurt(_)) {
+        game.sora.player.action = Action::Idle;
+        game.sora.player.frame = 0;
+    }
     let mut faded = Vec::new();
     for (i, m) in game.party.iter_mut().enumerate() {
         if !m.stored && !members.iter().any(|&(j, _)| j == i) {

@@ -2321,6 +2321,10 @@ impl ScriptBrain {
     pub fn pool(&self, index: usize) -> Option<(i32, i32)> {
         self.object.sys.pool(index).map(|p| (p.hp, p.max))
     }
+    /// +0x6c8, the object's class bits (ENEMY, ZAKO, BOSS, ...).
+    pub fn class_flags(&self) -> u32 {
+        self.object.sys.class_flags
+    }
     /// A boss-class object (+0x6c8 bit 10).
     pub fn boss(&self) -> bool {
         self.object.sys.class_flags & enemy::sysobj::class_flag::BOSS != 0

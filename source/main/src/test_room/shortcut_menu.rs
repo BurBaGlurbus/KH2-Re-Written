@@ -35,8 +35,8 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
             (cmd, colour)
         }
         Some(_) if drive.is_some_and(|d| d.limit_form()) => {
-            let (mp, charging) = (game.sora.player.mp.cur, game.sora.player.mp_charging);
-            let row = drive.and_then(|d| d.limit_rows(mp, charging).get(k).copied());
+            let time = game.sora.player.drive.time;
+            let row = drive.and_then(|d| d.limit_rows(time).get(k).copied());
             row.unwrap_or((0, 5))
         }
         Some(c) if c.execute == 2 => {

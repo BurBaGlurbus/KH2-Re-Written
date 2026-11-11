@@ -176,6 +176,46 @@ pub struct Kit {
     /// The trigger tables of the motions scripts start by id (Limit
     /// Form's limits run on the object-script engine, which reads them).
     pub script_events: HashMap<u16, enemy::motion::MotionEvents>,
+    /// The Keyblade's own motion once a script throws it (Limit Form).
+    pub thrown: Option<Arc<ThrownMotion>>,
+}
+
+/// Strike Raid's Keyblade: once `limitform` lets it go (`obj_detach`) it
+/// starts motion 235 of the form's Keyblade set on it (`motion_start(kb,
+/// 235, 0)`, FUN_1403c86a0), 15 frames of its own spin and shape.
+pub const THROWN_MOTION: u16 = 235;
+
+/// A weapon motion played on the weapon object itself, not with its
+/// holder's motion.
+pub struct ThrownMotion {
+    pub weapon: WeaponMotion,
+    pub end: u32,
+    pub loop_start: u32,
+    pub key_start: u32,
+}
+
+impl ThrownMotion {
+    /// The weapon's vertices in its own space at motion tick `tick`
+    /// (looping from the motion's return frame).
+    pub fn frame(&self, tick: u32) -> Option<Vec<Vec3>> {
+        let f = if self.end == 0 || tick < self.end {
+            tick
+        } else {
+            let span = (self.end - self.loop_start).max(1);
+            self.loop_start + (tick - self.end) % span
+        };
+        let (pose, _) = self
+            .weapon
+            .skinning
+            .sample_evaluated(&self.weapon.motion, (self.key_start + f) as f32)
+            .ok()?;
+        Some(
+            pose.position_bits
+                .iter()
+                .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                .collect(),
+        )
+    }
 }
 
 /// How many motion ids a lenient kit tries for its stand-in motion.
@@ -685,6 +725,27 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         Arc::new(weapon.skinning.clone()),
         Arc::new(weapon2.as_ref().unwrap_or(&weapon).skinning.clone()),
     ];
+    // A kit whose scripts play motions of their own (Limit Form) also
+    // keeps the Keyblade's thrown motion.
+    let thrown = match (&weapon_motion_set, script_events.is_empty()) {
+        (Some(set), false) => motion::read_motion_ids_optional(source, set, &[THROWN_MOTION])?
+            .into_iter()
+            .next()
+            .flatten()
+            .and_then(|m| {
+                let (clip, key_start) = clip_for(&m).ok()?;
+                Some(Arc::new(ThrownMotion {
+                    weapon: WeaponMotion {
+                        motion: Arc::new(m.motion),
+                        skinning: weapon_skins[0].clone(),
+                    },
+                    end: clip.end,
+                    loop_start: clip.loop_start,
+                    key_start,
+                }))
+            }),
+        _ => None,
+    };
     // One clip's frames: what is evaluated when shown, the matrices the
     // simulation reads, and the evaluation statistics.
     let build = |selected: &motion::SelectedMotion, end: u32, key_start: u32| -> BuiltClip {
@@ -1195,6 +1256,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         summary,
         set,
         script_events,
+        thrown,
         pax,
         weapon_motions: weapon_motion_set.is_some() as u8
             + second_weapon_motion_set.is_some() as u8,
