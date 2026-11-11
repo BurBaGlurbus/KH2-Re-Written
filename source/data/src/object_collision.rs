@@ -37,6 +37,21 @@ pub fn default_groups(bytes: &[u8]) -> io::Result<u32> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "object collision header"))
 }
 
+/// The look bone's shape (FUN_1403e4f90, read as the object is built): its
+/// +6 is the bone an event look (and the point look) turns.
+pub const LOOK: u8 = 12;
+
+/// FUN_1403e4f90: the first kind-12 entry whose group is on by default
+/// (FUN_1403ba550's mask test) gives the look bone; none when the model has
+/// no such entry (its object ignores event look-ats).
+pub fn look_bone(bytes: &[u8]) -> io::Result<Option<usize>> {
+    let groups = default_groups(bytes)?;
+    Ok(read(bytes)?
+        .into_iter()
+        .find(|e| e.kind == LOOK && e.group < 32 && groups >> e.group & 1 != 0)
+        .and_then(|e| usize::try_from(e.bone).ok()))
+}
+
 pub fn read(bytes: &[u8]) -> io::Result<Vec<Entry>> {
     let invalid = |m| io::Error::new(io::ErrorKind::InvalidData, m);
     let count = bytes
@@ -87,5 +102,28 @@ mod tests {
         assert_eq!(t[0].position, [-40, 0, 0]);
         assert_eq!((t[0].bone, t[0].radius, t[0].kind), (2, 40, ATTACK));
         assert!(read(&b[..0x40 + 10]).is_err());
+    }
+
+    #[test]
+    fn the_look_bone_is_the_first_kind_12_entry_on_by_default() {
+        let entry = |group: u8, kind: u8, bone: u8| {
+            let mut e = [0u8; 20];
+            e[0] = group;
+            e[4] = kind;
+            e[6] = bone;
+            e
+        };
+        let mut b = vec![0u8; 0x40];
+        b[0] = 3;
+        // Groups 0 and 2 on.
+        b[4] = 0b101;
+        b.extend(entry(1, LOOK, 0x30));
+        b.extend(entry(2, 20, 0x31));
+        b.extend(entry(2, LOOK, 0x89));
+        assert_eq!(look_bone(&b).unwrap(), Some(0x89));
+        b[4] = 0b011;
+        assert_eq!(look_bone(&b).unwrap(), Some(0x30));
+        b[4] = 0;
+        assert_eq!(look_bone(&b).unwrap(), None);
     }
 }

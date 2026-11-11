@@ -501,7 +501,24 @@ impl Skinning {
         motion: &crate::motion::InterpolatedMotion,
         frame: f32,
     ) -> io::Result<(ModelPose, crate::motion_eval::Evaluated)> {
-        let (matrices, evaluated) = self.evaluated_matrices(motion, frame)?;
+        self.sample_evaluated_with(motion, frame, |_, _| {})
+    }
+
+    /// `sample_evaluated` with `edit` given the evaluated model-space
+    /// matrices and the bones' parents before skinning (the look branch).
+    /// A MotionRAW sample is not edited: kn::MotionRAW (FUN_1401db040)
+    /// ignores the look.
+    pub fn sample_evaluated_with(
+        &self,
+        motion: &crate::motion::InterpolatedMotion,
+        frame: f32,
+        edit: impl FnOnce(&mut Vec<Matrix>, &[i32]),
+    ) -> io::Result<(ModelPose, crate::motion_eval::Evaluated)> {
+        let (mut matrices, evaluated) = self.evaluated_matrices(motion, frame)?;
+        if motion.raw.is_none() {
+            let parents: Vec<i32> = self.bones.iter().map(|b| b.header_i32[1]).collect();
+            edit(&mut matrices, &parents);
+        }
         // Raw matrices are already supplied in ModelPose. Local quaternion
         // joints/IK stats are absent, rather than approximate decompositions.
         let pose = if motion.raw.is_some() {
@@ -580,6 +597,86 @@ pub fn apply_look(matrices: &mut [Matrix], parents: &[i32], bone: usize, point: 
     } else {
         IDENTITY
     };
+    let Some(inv_wp) = inverse(&wp) else {
+        return;
+    };
+    let l = multiply(&matrices[bone], &inv_wp);
+    let t = [l[3][0], l[3][1], l[3][2]];
+    let pp = transform3(point, &inv_wp);
+    let aim = norm3(sub3(pp, t));
+    turn_bone(matrices, parents, bone, aim, w);
+}
+
+/// FUN_1401d26a0: the parent frame levelled for an event look. When the
+/// frame's X row is within about 49° of vertical (|X.y| >= 0.65), X becomes
+/// exactly model up (or down), Z the side axis from X and the Y row, and Y
+/// the heading flattened to horizontal; row lengths and the origin stay.
+pub fn fix_frame(m: &Matrix) -> Matrix {
+    let row = |i: usize| [m[i][0], m[i][1], m[i][2]];
+    let (r0, r1, r2) = (row(0), row(1), row(2));
+    let (l0, l1, l2) = (len3(r0), len3(r1), len3(r2));
+    let n0 = norm3(r0);
+    if n0[1] < 0.65 && n0[1] > -0.65 {
+        return *m;
+    }
+    let x = if n0[1] < 0. {
+        [0., -1., 0.]
+    } else {
+        [0., 1., 0.]
+    };
+    let z = norm3(cross3(x, norm3(r1)));
+    let y = norm3(cross3(z, x));
+    let [x, y, z] = [scale3(x, l0), scale3(y, l1), scale3(z, l2)];
+    [
+        [x[0], x[1], x[2], 0.],
+        [y[0], y[1], y[2], 0.],
+        [z[0], z[1], z[2], 0.],
+        m[3],
+    ]
+}
+
+/// The look branch's event path (mode 3, FUN_1401d3b80 / FUN_1401d60f0):
+/// the look bone's local Y turns toward `dir` given in its parent's levelled
+/// frame (`fix_frame`), `dir · F · inverse(parent)` (w = 0, not
+/// normalised); for a root bone `dir` is taken in model space as it is.
+/// `matrices` are model-space rows, as the evaluator gives them.
+pub fn apply_look_direction(
+    matrices: &mut [Matrix],
+    parents: &[i32],
+    bone: usize,
+    dir: [f32; 3],
+    w: f32,
+) {
+    if bone >= matrices.len() {
+        return;
+    }
+    let parent = parents.get(bone).copied().unwrap_or(-1);
+    let aim = if parent >= 0 && (parent as usize) < matrices.len() {
+        let wp = matrices[parent as usize];
+        let Some(inv_wp) = inverse(&wp) else {
+            return;
+        };
+        let f = fix_frame(&wp);
+        let v = transform4([dir[0], dir[1], dir[2], 0.], &f);
+        let v = transform4(v, &inv_wp);
+        [v[0], v[1], v[2]]
+    } else {
+        dir
+    };
+    turn_bone(matrices, parents, bone, aim, w);
+}
+
+/// The look branch's shared tail: the bone's local Y (row 1) lerps toward
+/// `aim` (in the parent's frame) by `w`, the basis is rebuilt with three
+/// cross products keeping the local X as the reference and the bone's
+/// origin, and the change carries to the bone's subtree.
+fn turn_bone(matrices: &mut [Matrix], parents: &[i32], bone: usize, aim: [f32; 3], w: f32) {
+    let parent = parents.get(bone).copied().unwrap_or(-1);
+    let wp = if parent >= 0 {
+        matrices[parent as usize]
+    } else {
+        IDENTITY
+    };
     let (Some(inv_wp), Some(inv_wb)) = (inverse(&wp), inverse(&matrices[bone])) else {
         return;
     };
@@ -592,8 +689,6 @@ pub fn apply_look(matrices: &mut [Matrix], parents: &[i32], bone: usize, point: 
     if sx < 1e-6 || sy < 1e-6 || sz < 1e-6 {
         return;
     }
-    let pp = transform3(point, &inv_wp);
-    let aim = norm3(sub3(pp, t));
     let y = norm3([
         ly[0] / sy * (1. - w) + aim[0] * w,
         ly[1] / sy * (1. - w) + aim[1] * w,
@@ -653,6 +748,54 @@ mod look_tests {
         assert!(m[1][3][1] - 10. < 1e-4);
         // The child's origin was carried by the same rotation.
         assert!(m[2][3][0].abs() > 1e-3 || m[2][3][2].abs() > 1e-3);
+    }
+
+    /// A neck whose local X is model up and Y model forward, as the main
+    /// cast's head bones' parents are.
+    fn neck() -> Matrix {
+        [
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [1., 0., 0., 0.],
+            [0., 150., 0., 1.],
+        ]
+    }
+
+    #[test]
+    fn an_event_look_aims_in_the_levelled_neck_frame() {
+        let parents = [-1, 0];
+        let head = multiply(&at(0., 0., 0.), &neck());
+        let base = vec![neck(), multiply(&at(0., 10., 0.), &head)];
+        // yaw = pitch = 0: dir (0, 1, 0) is the neck's forward, model +z.
+        let mut m = base.clone();
+        apply_look_direction(&mut m, &parents, 1, [0., 1., 0.], 1.);
+        assert!((m[1][1][2] - 1.).abs() < 1e-4, "{:?}", m[1][1]);
+        // Pitch -60° looks up: (-sin -60°, cos -60°, 0) = 0.866 of the
+        // neck's up (model +y) and 0.5 of its forward (model +z).
+        let p = -60f32.to_radians();
+        let mut m = base.clone();
+        apply_look_direction(&mut m, &parents, 1, [-p.sin(), p.cos(), 0.], 1.);
+        assert!((m[1][1][1] - 0.866_025).abs() < 1e-4, "{:?}", m[1][1]);
+        assert!((m[1][1][2] - 0.5).abs() < 1e-4, "{:?}", m[1][1]);
+        // The bone's origin stays.
+        assert_eq!(m[1][3], base[1][3]);
+    }
+
+    #[test]
+    fn fix_levels_a_tilted_neck_and_keeps_row_lengths() {
+        let t = 0.3f32;
+        let mut n = neck();
+        // Tilt the neck forward by t about the side axis.
+        n[0] = [0., t.cos(), t.sin(), 0.];
+        n[1] = [0., -t.sin(), t.cos(), 0.];
+        n[0] = n[0].map(|v| v * 2.);
+        let f = fix_frame(&n);
+        assert!((f[0][1] - 2.).abs() < 1e-5);
+        assert!((f[1][2] - 1.).abs() < 1e-5 && f[1][1].abs() < 1e-5);
+        assert_eq!(f[3], n[3]);
+        // A neck lying flat is left as it is.
+        let flat = IDENTITY;
+        assert_eq!(fix_frame(&flat), flat);
     }
 }
 

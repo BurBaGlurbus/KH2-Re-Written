@@ -33,6 +33,20 @@ pub struct Actor {
     /// The object entry's model (e.g. W_EX010_10).
     pub model_name: String,
     pub model: InspectionModel,
+    /// The look bone (the object collision's first kind-12 entry,
+    /// FUN_1403e4f90); None: the actor ignores look-ats (0x36).
+    pub look_bone: Option<usize>,
+}
+
+/// An mdlx's look bone, from its object collision (BAR type 23).
+fn look_bone(archive: &[u8]) -> Option<usize> {
+    let table = data::bar::read_bar(archive).ok()?;
+    let e = table
+        .entries
+        .iter()
+        .find(|e| e.entry_type == 23 && e.size > 0)?;
+    let bytes = archive.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+    data::object_collision::look_bone(bytes).ok().flatten()
 }
 
 /// One motion frame trigger (the type-16 entry of an ANB): fires when the
@@ -327,6 +341,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 name,
                 model_name,
                 model: InspectionModel::empty(),
+                look_bone: None,
             });
             continue;
         }
@@ -340,11 +355,16 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             }],
             &options,
         )?;
+        let look = library
+            .read(&format!("obj/{model_name}.mdlx"))
+            .ok()
+            .and_then(|a| look_bone(&a));
         actors.push(Actor {
             id,
             name,
             model_name,
             model: models.remove(0),
+            look_bone: look,
         });
     }
 

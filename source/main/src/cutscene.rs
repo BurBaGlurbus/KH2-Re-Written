@@ -57,6 +57,8 @@ struct ActorRuntime {
     name: String,
     model: InspectionModel,
     motions: HashMap<String, Arc<InterpolatedMotion>>,
+    /// The object collision's look bone (event look-at, 0x36).
+    look_bone: Option<usize>,
 }
 
 #[derive(Resource)]
@@ -820,7 +822,24 @@ fn present(
             motion_frame.min(end)
         };
         let sample = motion_frame * 60. / fps;
-        let Ok((pose, _)) = actor.model.skinning.sample_evaluated(motion, sample) else {
+        // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
+        // pass, before skinning (FUN_1401d3b80; `event::look_at`).
+        let look = actor.look_bone.and_then(|bone| {
+            Some((
+                bone,
+                event::look_at::look(&event.timeline.other, actor.id, frame)?,
+            ))
+        });
+        let Ok((pose, _)) =
+            actor
+                .model
+                .skinning
+                .sample_evaluated_with(motion, sample, |matrices, parents| {
+                    if let Some((bone, (dir, w))) = look {
+                        data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
+                    }
+                })
+        else {
             continue;
         };
         bones.insert(
@@ -1502,8 +1521,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             id: a.id,
             name: a.name,
             model: a.model,
+            look_bone: a.look_bone,
         })
         .collect::<Vec<_>>();
+    // The look-at records and the actors' look bones (event 0x36).
+    let look_setup = serde_json::json!({"event":"look_at_setup",
+        "records":timeline.other.iter().filter(|c| matches!(c, data::event_script::Command::LookAt { .. })).count(),
+        "bones":actors.iter().map(|a| (a.id, a.look_bone)).collect::<Vec<_>>()});
     let mut voices = HashMap::new();
     for (name, bytes) in &loaded.voices {
         voices.insert(name.clone(), decode_voice(bytes)?);
@@ -1573,7 +1597,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 captures_taken: 0,
                 capture_pending: false,
                 rendered_frames: 0,
-                log: Vec::new(),
+                log: vec![look_setup],
             })
             .insert_resource(Audio {
                 output,
