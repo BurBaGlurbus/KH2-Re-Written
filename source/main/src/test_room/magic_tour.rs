@@ -212,7 +212,7 @@ pub fn guard(tick: u64, shift: u64) -> (bool, bool) {
     // (Antiform's landing ate the single press).
     let ground_press = held
         && (SQUARE_GROUND.0..SQUARE_GROUND.1).contains(&m)
-        && (m - SQUARE_GROUND.0) % 6 == 0;
+        && (m - SQUARE_GROUND.0).is_multiple_of(6);
     (ground_press || m == SQUARE_AIR_PRESS[1], held)
 }
 
