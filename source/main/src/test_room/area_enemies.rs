@@ -674,6 +674,20 @@ pub fn tick(
             );
         }
     }
+    // The scripts' `unit_enable` / `unit_disable` (the eh22 dragon opens and
+    // closes its gauge enemies' points 98.. this way) switch the points.
+    for a in gallery.actors.iter_mut() {
+        let Some(enemy_battle::Brain::Script(s)) = a.battle.as_mut().map(|b| &mut b.brain) else {
+            continue;
+        };
+        for (id, enabled) in s.take_unit_requests() {
+            let found = area.current.state.set_unit(id, enabled);
+            game.event(
+                serde_json::json!({"event":"area_unit","tick":tick,"unit":id,
+                "enabled":enabled,"found":found}),
+            );
+        }
+    }
     let groups = std::mem::take(&mut area.groups);
     let area = &mut *area;
     for object in groups {

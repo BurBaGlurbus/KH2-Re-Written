@@ -294,6 +294,27 @@ impl Area {
         out
     }
 
+    /// `trap_unit_enable` / `trap_unit_disable` (FUN_140431000 /
+    /// FUN_140430ff0): the first spawn object whose point id (record +2) is
+    /// `id` has bit 0 of its status word (+4: disabled) cleared or set.
+    /// Returns whether a point matched. [The exe writes past the table when
+    /// none does; nothing happens here.]
+    pub fn set_unit(&mut self, id: u32, enabled: bool) -> bool {
+        let Some(o) = self
+            .objects
+            .iter_mut()
+            .find(|o| u32::from(o.point.id) == id)
+        else {
+            return false;
+        };
+        if enabled {
+            o.flags &= !1;
+        } else {
+            o.flags |= 1;
+        }
+        true
+    }
+
     /// Entities of spawn type 2 (zone pop-in, FUN_1403fe320 case 5) of
     /// activated points, in file order. `point` is the object index.
     pub fn zone_spawns(&self, objentry_type: impl Fn(u32) -> Option<u8>) -> Vec<Spawn> {

@@ -317,9 +317,9 @@ fn push_other_volumes(
             container: None,
         });
     }
-    // The final ride's vehicle shots (minigame_room.rs): Laser's homing
-    // shots, each an attack sphere of its own.
-    for &(key, atkp, centre, radius) in vehicle {
+    // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
+    // shots, each an attack sphere of its own, and the Megalaser's lines.
+    for (key, atkp, spheres) in vehicle.iter().cloned() {
         if !ensure_attack_rows(rt, atkp, 0) {
             continue;
         }
@@ -327,7 +327,10 @@ fn push_other_volumes(
             key: super::minigame_room::VEHICLE_KEY | key,
             atkp,
             sub: 0,
-            centres: vec![(centre, radius, radius, None)],
+            centres: spheres
+                .into_iter()
+                .map(|(centre, radius)| (centre, radius, radius, None))
+                .collect(),
             moving: None,
             magic: None,
             guard: false,

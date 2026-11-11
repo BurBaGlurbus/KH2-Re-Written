@@ -414,6 +414,7 @@ pub fn tick(
     area: Option<Res<AreaRes>>,
     mut boards: ResMut<super::skateboard_room::Boards>,
     mut pooh: ResMut<super::pooh_room::PoohLink>,
+    mut minigames: ResMut<super::minigame_room::MinigameLink>,
 ) {
     let tick = game.tick;
     let mut gallery = gallery;
@@ -493,6 +494,7 @@ pub fn tick(
         menu_kind,
         &boards,
         &pooh,
+        &minigames,
     );
     // The area's save points (REACTION entries of SAVE_POINT, command 0x37).
     for (k, &(at, e)) in save_points.iter().enumerate() {
@@ -705,7 +707,7 @@ pub fn tick(
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh);
+            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh, &mut minigames);
         }
         Some(rc::Press::Refused) => game.sound_requests.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
@@ -751,7 +753,7 @@ pub fn tick(
                 source: rc::Source::Offered,
                 ..Default::default()
             };
-            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh);
+            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh, &mut minigames);
         }
     }
     game.reaction = state;
@@ -759,6 +761,7 @@ pub fn tick(
 }
 
 /// The search's inputs from the room.
+#[allow(clippy::too_many_arguments)]
 fn inputs(
     game: &Game,
     actors: &[GalleryActor],
@@ -767,6 +770,7 @@ fn inputs(
     menu_kind: Option<u8>,
     boards: &super::skateboard_room::Boards,
     pooh: &super::pooh_room::PoohLink,
+    minigames: &super::minigame_room::MinigameLink,
 ) -> rc::Inputs {
     let mut shapes = Vec::new();
     for actor in actors {
@@ -966,6 +970,18 @@ fn inputs(
         })
         // Balloon Bounce's Bounce (pooh_room.rs).
         .or_else(|| pooh.offer())
+        // The final ride's Megalaser (minigame_room.rs).
+        .or_else(|| {
+            minigames.ride_offer().map(|c| {
+                (
+                    c,
+                    rc::Target {
+                        owner: super::minigame_room::RIDE_OWNER,
+                        ..Default::default()
+                    },
+                )
+            })
+        })
         // The board's Grind while a rail is in reach (skateboard_room.rs).
         .or_else(|| {
             boards.grind_offer().map(|(c, owner)| {
@@ -1155,6 +1171,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
 /// The request's execution (FUN_1403d6fc0's default branch for a reaction
 /// row). Talk and the record-1 follow-ups are carried out by their modules
 /// from [`State::press`].
+#[allow(clippy::too_many_arguments)]
 fn carry_out(
     game: &mut Game,
     actors: &mut [GalleryActor],
@@ -1163,6 +1180,7 @@ fn carry_out(
     tick: u64,
     boards: &mut super::skateboard_room::Boards,
     pooh: &mut super::pooh_room::PoohLink,
+    minigames: &mut super::minigame_room::MinigameLink,
 ) {
     // FUN_140415500: Mickey's own commands.
     if c.target.owner == super::mickey::OWNER {
@@ -1173,6 +1191,9 @@ fn carry_out(
         // The 100 Acre Wood game's command (pooh_room.rs).
         rc::Source::Offered if c.target.owner == super::pooh_room::OWNER => {
             pooh.taken();
+        }
+        rc::Source::Offered if c.target.owner == super::minigame_room::RIDE_OWNER => {
+            minigames.ride_taken();
         }
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered

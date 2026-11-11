@@ -51,6 +51,10 @@ pub struct BrainFx {
     pub key_base: u64,
     /// Handle -> (effect key, tick asked for).
     handles: std::collections::HashMap<u32, (u64, u64)>,
+    /// Handle -> where the effect started (scene frame): its position
+    /// until the room's effect update tracks it (the exe places an effect
+    /// as it starts it, so `effect_pos` a frame later is already there).
+    starts: std::collections::HashMap<u32, Vec3>,
     /// This brain's running effects after the room's last effect update.
     pub live: std::collections::HashMap<u64, player::magic::FxLive>,
     pub tick: u64,
@@ -80,7 +84,10 @@ impl BrainFx {
     }
     fn position(&self, handle: u32) -> Option<Vec3> {
         let &(key, _) = self.handles.get(&handle)?;
-        self.live.get(&key).filter(|l| l.tracked).map(|l| l.pos)
+        match self.live.get(&key) {
+            Some(l) if l.tracked => Some(l.pos),
+            _ => self.starts.get(&handle).copied(),
+        }
     }
 }
 
@@ -247,8 +254,10 @@ impl Env for BrainEnv<'_> {
     fn effect_active(&self, handle: u32) -> bool {
         self.fx.active(handle)
     }
+    /// The room keeps effects in its scene frame; scripts read the
+    /// engine's, (x, -y, -z), as `effect_set_pos` writes it the other way.
     fn effect_position(&self, handle: u32) -> Option<Vec3> {
-        self.fx.position(handle)
+        self.fx.position(handle).map(|p| [p[0], -p[1], -p[2]])
     }
     fn drive_time(&self) -> f32 {
         self.facts.drive_time
@@ -2009,6 +2018,9 @@ impl ScriptBrain {
                             } else {
                                 (None, position.or_else(|| self.object_position(by)))
                             };
+                            if let Some(p) = at.or_else(|| self.object_position(by)) {
+                                self.fx.starts.insert(handle, p);
+                            }
                             self.fx
                                 .calls
                                 .push((object, player::magic::Fx::Start { key, id, bound, at }));
@@ -2465,6 +2477,11 @@ impl ScriptBrain {
             })
             .collect()
     }
+    /// The `unit_enable` / `unit_disable` calls since the last take, in
+    /// order: (spawn point id, enabled).
+    pub fn take_unit_requests(&mut self) -> Vec<(u32, bool)> {
+        std::mem::take(&mut self.world.unit_requests)
+    }
     /// Objects the script made of an entry `enemy_summon_entry` drew: each
     /// leaves this script's world (their entry, place and heading) to fight
     /// as an actor of its own.
@@ -2662,6 +2679,23 @@ impl ScriptBrain {
     /// The ENMP row `btlobj_set_sheet` bound (0 before any).
     pub fn sheet(&self) -> i32 {
         self.object.sys.sheet
+    }
+    /// The sheet's pools above pool 0 as (hp, max): the parts a boss's
+    /// `sheet_hp(n)` reads (the final ride's dragon breaks a part at 0).
+    pub fn part_pools(&self) -> Vec<(i32, i32)> {
+        self.object
+            .sys
+            .extra_pools
+            .iter()
+            .map(|p| (p.hp, p.max))
+            .collect()
+    }
+    /// [Tour setup] Empty the first part pool that still has HP.
+    pub fn break_next_part(&mut self) -> Option<usize> {
+        let pools = &mut self.object.sys.extra_pools;
+        let p = pools.iter().position(|p| p.hp > 0)?;
+        pools[p].hp = 0;
+        Some(p)
     }
     pub fn alive(&self) -> bool {
         !self.object.sys.gone && !self.object.acts.locked()
