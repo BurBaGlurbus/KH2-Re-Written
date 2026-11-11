@@ -1,9 +1,8 @@
 //! Contact bridge for admitted gallery brains and the existing player battle
 //! context. The legacy battle step advances the shared player hit record first.
 use super::{
-    EffectRequest, Fighter, Game, HitContainer, PLAYER_OBJECT, PLAYER_VICTIM, abilities,
-    enemy_combat::WorldShape, enemy_gallery::GalleryActor, ensure_attack_rows, magic_room,
-    params_of, party_room,
+    EffectRequest, Fighter, Game, HitContainer, abilities, enemy_combat::WorldShape,
+    enemy_gallery::GalleryActor, ensure_attack_rows, magic_room, params_of, party_room,
 };
 use bevy::prelude::*;
 use data::battle_tables;
@@ -1045,17 +1044,9 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         .ok()
                         .and_then(|v| v.first().copied())
                 };
-                if let Some(r) = party_room::receive(
-                    &src,
-                    &row,
-                    m,
-                    i,
-                    &*world,
-                    tick,
-                    sound_queue,
-                    effect_queue,
-                    log,
-                ) && !battle.brain.reflect(r.motion as usize, r.hit_back as f32)
+                if let Some(r) =
+                    party_room::receive(&src, &row, m, i, &*world, tick, effect_queue, log)
+                    && !battle.brain.reflect(r.motion as usize, r.hit_back as f32)
                 {
                     let error = "this source brain's reflect reaction is unqualified".to_string();
                     battle.error = Some(error.clone());
@@ -1181,15 +1172,8 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     player.mp.add(gain);
                 }
             }
-            // Sora's own victim sound (FUN_140410d60), from his object's
-            // bank.
-            if counted {
-                effect_queue.push(EffectRequest::VictimSound {
-                    object: PLAYER_OBJECT,
-                    reaction: rows[row].reaction,
-                    key: PLAYER_VICTIM,
-                });
-            }
+            // No victim sound for Sora: FUN_140410d60 is reached only from
+            // enemy-type classes.
             // The ATKP sound, the victim element and the attacker's spark
             // on Sora's hit shape, counted or not (context 4 when not).
             sora_hit_feedback(

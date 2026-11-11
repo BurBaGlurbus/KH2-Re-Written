@@ -1846,9 +1846,11 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                             a.collider = map.collider_id(actor.id);
                         }
                     }
-                    for &(id, _) in &reports.sounds {
+                    // `obj_play_se` (1:318, FUN_1403dadf0) plays at the
+                    // object's origin, given in the engine's frame (y down).
+                    for &(id, [x, y, z]) in &reports.sounds {
                         if let Ok(id) = u32::try_from(id) {
-                            game.sound_queue.push((id, "enemy_script_se"));
+                            game.sound_at.push((id, "enemy_script_se", [x, -y, -z]));
                         }
                     }
                     // `obj_voice` (FUN_1403dad90 -> FUN_1403ce580): line `id`

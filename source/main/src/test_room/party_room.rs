@@ -483,6 +483,10 @@ pub struct MemberRt {
     /// last scanned at.
     pub voices: Option<drive_room::Voices>,
     pub voice_at: (u16, u32),
+    /// Sounds this member raised this tick that play at it (its voices,
+    /// FUN_1403d69b0's voice player, and blows it takes): the room places
+    /// them at its origin (`place_sounds`).
+    pub sounds_out: Vec<(u32, &'static str)>,
     /// The item-use trigger of the running item motion has fired.
     pub item_fired: bool,
     /// The member's character record (abilities, item slots, frequencies).
@@ -2450,10 +2454,10 @@ impl MemberRt {
 
     /// FUN_1403d69b0: a battle voice, picked from the vtbl rows of the
     /// character.
-    pub fn say(&mut self, n: i16, sound_queue: &mut Vec<(u32, &'static str)>) {
+    pub fn say(&mut self, n: i16) {
         let character = self.kind.character;
         if let Some(id) = self.voices.as_mut().and_then(|v| v.pick(character, n)) {
-            sound_queue.push((id, "party_voice"));
+            self.sounds_out.push((id, "party_voice"));
         }
     }
 
@@ -2509,7 +2513,7 @@ impl MemberRt {
 
     /// Frame trigger 14 of the motion playing: the voices whose tick the
     /// motion has reached since the last scan.
-    fn motion_voices(&mut self, sound_queue: &mut Vec<(u32, &'static str)>) {
+    fn motion_voices(&mut self) {
         let Some((data, frame)) = self.shown() else {
             return;
         };
@@ -2526,7 +2530,7 @@ impl MemberRt {
             .collect();
         self.voice_at = (slot, tick);
         for n in due {
-            self.say(n, sound_queue);
+            self.say(n);
         }
     }
 
@@ -2730,7 +2734,6 @@ pub fn receive<W: player::World>(
     index: usize,
     world: &W,
     tick: u64,
-    sound_queue: &mut Vec<(u32, &'static str)>,
     effect_queue: &mut Vec<EffectRequest>,
     log: &mut Option<File>,
 ) -> Option<Reflect> {
@@ -2861,11 +2864,13 @@ pub fn receive<W: player::World>(
             return None;
         }
         for n in &taken.voices {
-            m.say(*n, sound_queue);
+            m.say(*n);
         }
         let rows = &claw.rows;
         if rows[row].hit_sound >= 0 {
-            sound_queue.push((rows[row].hit_sound as u32, "party_hit_taken"));
+            // The hit sound plays at the struck target (FUN_1403dadf0).
+            m.sounds_out
+                .push((rows[row].hit_sound as u32, "party_hit_taken"));
         }
         // The attacker's spark on the member's hit shape (FUN_1403d1b40; a
         // sphere, so height = radius).
@@ -3200,6 +3205,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         enemy,
         log,
         sound_queue,
+        sound_at,
         effect_queue,
         fx_calls,
         fx_live,
@@ -3562,7 +3568,7 @@ pub fn tick(game: &mut Game, tick: u64) {
             let moved = world.collide(m.follower.position, [pull[0], 0., pull[2]], false, &body);
             m.follower.position = moved.position;
         }
-        m.motion_voices(sound_queue);
+        m.motion_voices();
         // Frame trigger 1 of the motion playing (FUN_14040dd70 case 1): an
         // element of the member's own container, bound to it. The Bash's
         // act runs on the engine, which starts its own.
@@ -3717,13 +3723,12 @@ pub fn tick(game: &mut Game, tick: u64) {
             // The act first call, trap (1,262): 6 for Donald attack spells,
             // 21 when Cure heals himself and 3 for another member.
             match spell {
-                party_members::Spell::Cure => m.say(
-                    if a.heal as usize == index + 1 { 21 } else { 3 },
-                    sound_queue,
-                ),
+                party_members::Spell::Cure => {
+                    m.say(if a.heal as usize == index + 1 { 21 } else { 3 })
+                }
                 party_members::Spell::Fire
                 | party_members::Spell::Blizzard
-                | party_members::Spell::Thunder => m.say(6, sound_queue),
+                | party_members::Spell::Thunder => m.say(6),
                 _ => {}
             }
             log_event(
@@ -3971,17 +3976,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                     key: SHADOW_KEY,
                 };
                 let row = |id: u16| rt.steps.get(&(id, 0)).map(|v| v[0]);
-                receive(
-                    &src,
-                    &row,
-                    m,
-                    index,
-                    &*world,
-                    tick,
-                    sound_queue,
-                    effect_queue,
-                    log,
-                )
+                receive(&src, &row, m, index, &*world, tick, effect_queue, log)
             };
             if let Some(r) = reflect {
                 rt.enemy.reflect(r.motion as usize, r.hit_back as f32);
@@ -4073,10 +4068,18 @@ pub fn tick(game: &mut Game, tick: u64) {
             {
                 rt.last_attacker = Attacker::Member(index);
                 rt.hits_landed += 1;
+                // FUN_1403dadf0: at the struck target; a 500xxx id from a
+                // party-class attacker plays at its weapon, here [I] the
+                // member's origin.
                 if let Some(&id) = rt.hit_sounds.get(&atkp)
                     && id >= 0
                 {
-                    sound_queue.push((id as u32, "party_hit"));
+                    let from = if (500_000..501_000).contains(&id) {
+                        m.follower.position
+                    } else {
+                        rt.enemy.position
+                    };
+                    sound_at.push((id as u32, "party_hit", from));
                 }
                 // The victim's own hit sound (FUN_140410d60).
                 effect_queue.push(EffectRequest::VictimSound {

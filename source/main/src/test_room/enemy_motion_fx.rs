@@ -30,9 +30,14 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                 continue;
             }
             match (f.trigger, f.parameters.as_slice()) {
+                // Trigger 8 plays at the object's origin (FUN_1403c8280),
+                // unless the same id is still live in its slots.
                 (8, &[p0, p1, ..]) if p0 >= 0 && p1 >= 0 => {
-                    game.sound_queue
-                        .push((p0 as u32 * 1000 + p1 as u32, "enemy_motion"));
+                    let id = p0 as u32 * 1000 + p1 as u32;
+                    if game.motion_sounds.entry(actor.id).or_default().admit(id) {
+                        game.sound_at
+                            .push((id, "enemy_motion", actor.position.to_array()));
+                    }
                 }
                 (1, &[id, ..]) if id >= 0 => {
                     game.effect_queue.push(EffectRequest::ActorElement {

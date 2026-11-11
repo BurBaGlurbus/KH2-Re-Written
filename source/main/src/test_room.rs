@@ -123,6 +123,7 @@ pub mod magic_room;
 pub mod magic_tour;
 pub mod menu_friend;
 pub mod minigame_room;
+pub mod motion_sound;
 pub mod outfit;
 pub mod party_anim_tour;
 pub mod party_blade;
@@ -1588,6 +1589,9 @@ pub struct Game {
     pub dust_scan: Option<(u64, Action, u32)>,
     /// The scan of the actor's own frame-8 sounds.
     pub move_se_scan: Option<(u64, Action, u32)>,
+    /// Each object's motion-sound slots (motion_sound), by owner: an
+    /// actor's id, or PLAYER_VICTIM for Sora.
+    pub motion_sounds: HashMap<u64, motion_sound::MotionSoundSlots>,
     /// Vibration: the waves, the running one, this tick's motor bytes (set
     /// once per simulation tick, sent to the pad by `rumble_output`) and the
     /// frame trigger 31 scan.
@@ -10495,10 +10499,22 @@ pub fn effects_tick(
                 reaction,
                 key,
             } => {
-                if let Some(&bank) = fx.enemy_banks.get(&object)
+                // FUN_140410d60 is reached only from enemy-type classes'
+                // vt+0xc0: Sora, party members and Mickey have no victim
+                // sound. It plays at the victim's origin.
+                if object != PLAYER_OBJECT
+                    && let Some(&bank) = fx.enemy_banks.get(&object)
                     && let Some(id) = victim_hit::sound(bank, reaction, &mut game.victim_hits, key)
                 {
-                    game.sound_queue.push((id, "victim_hit"));
+                    let at = game
+                        .actor_poses
+                        .get(&key)
+                        .map(|p| p.0.to_array())
+                        .or(game.enemy.as_ref().map(|rt| rt.enemy.position));
+                    match at {
+                        Some(at) => game.sound_at.push((id, "victim_hit", at)),
+                        None => game.sound_queue.push((id, "victim_hit")),
+                    }
                 }
                 continue;
             }
@@ -11422,7 +11438,15 @@ pub fn sora_sounds(game: &mut Game) {
     };
     game.move_se_scan = Some((key.0, key.1, looped));
     for &(at, id) in &clip.sounds {
-        if from.is_none_or(|f| at > f) && at <= looped {
+        // FUN_1403c8280: an id still live in Sora's slots is not restarted.
+        if from.is_none_or(|f| at > f)
+            && at <= looped
+            && game
+                .motion_sounds
+                .entry(PLAYER_VICTIM)
+                .or_default()
+                .admit(id)
+        {
             game.sound_at.push((id, "move_se", origin));
         }
     }
@@ -11507,6 +11531,17 @@ pub fn play_sounds(
     rig: Option<Res<CameraRig>>,
 ) {
     let tick = game.tick;
+    // A party member's voices and the blows it takes play at its origin
+    // (FUN_1403ce260; FUN_1403dadf0 at the struck target).
+    {
+        let g = &mut *game;
+        for m in &mut g.party {
+            let at = m.follower.position;
+            for (id, cause) in m.sounds_out.drain(..) {
+                g.sound_at.push((id, cause, at));
+            }
+        }
+    }
     let mut requests = std::mem::take(&mut game.sound_queue);
     // A map effect that ended fades its sound over half a second
     // (FUN_1401de500 with 0x78 units).
@@ -11698,6 +11733,12 @@ pub fn play_sounds(
         && let Ok(mut mixer) = output.mixer.lock()
     {
         placed.retain(|id, _| mixer.playing(*id));
+        // FUN_1403c73c0 at the end of each object's update: motion-sound
+        // slots whose request has ended are freed (this tick's starts count
+        // as live).
+        for slots in game.motion_sounds.values_mut() {
+            slots.refresh(|id| mixer.playing(id));
+        }
         for (id, at) in follow {
             let Some(&(raw, music, positional)) = placed.get(&id) else {
                 continue;
@@ -11709,6 +11750,11 @@ pub fn play_sounds(
                 l.place(to_world(at), range)
             });
             mixer.place(id, audio::spatial::curve(raw * v, music), pan);
+        }
+    } else {
+        // No output: nothing plays on, so every slot frees.
+        for slots in game.motion_sounds.values_mut() {
+            slots.refresh(|_| false);
         }
     }
 }
@@ -13378,14 +13424,8 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         {
             sound_at.push((id as u32, "sora_hit", player.position));
         }
-        // Sora's own victim sound (FUN_140410d60), from his object's bank.
-        if counted {
-            effect_queue.push(EffectRequest::VictimSound {
-                object: PLAYER_OBJECT,
-                reaction: rows[row].reaction,
-                key: PLAYER_VICTIM,
-            });
-        }
+        // No victim sound for Sora: FUN_140410d60 is reached only from
+        // enemy-type classes.
         // The claw's spark on Sora's hit shape, from the Shadow's own
         // effects (FUN_1403d1b40; a sphere here, so height = radius).
         if counted && rows[row].hit_effect != 0 {
@@ -17910,6 +17950,7 @@ fn prepare_with(
         map_pax: None,
         dust_scan: None,
         move_se_scan: None,
+        motion_sounds: HashMap::new(),
         vibration: loaded.vibration.take(),
         rumble: player::vibration::Playback::default(),
         motors: [0; 2],
@@ -17949,6 +17990,7 @@ fn prepare_with(
                 forced: None,
                 voices: kind.voices.clone(),
                 voice_at: (u16::MAX, 0),
+                sounds_out: Vec::new(),
                 item_fired: false,
                 save: player::party_members::Save {
                     style: party_styles.get(i).copied().unwrap_or(kind.new_game.style),
