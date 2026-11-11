@@ -660,10 +660,9 @@ pub fn at_world_point(game: &Game, area: Option<&AreaRes>) -> bool {
     .unwrap_or(false)
 }
 
-/// FUN_140154e20(-1, 0x80000000): the save holds the map and the entrance
-/// beside the world left; the world map starts on it as a program of its own
-/// (FUN_140152990 loads it in place).
-pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
+/// The image the world map starts from: the running game with the map and
+/// the entrance beside the world left (FUN_140154e20), and that entrance.
+fn world_map_image(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> (SaveData, u8, u8) {
     let mut image = capture(game, c, area);
     let from = image.u8_at(field::WORLD);
     let target = ::area::world_state::world_map_entry(from);
@@ -671,10 +670,58 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
     image.set_u8(field::AREA, target.area);
     image.set_u8(field::ENTRANCE, target.entrance);
     image.seal();
+    (image, from, target.entrance)
+}
+
+/// The world map part's arguments (the hand-over file holds the image).
+fn world_map_request(game: &Game) -> Option<Vec<String>> {
+    let args = &game.save.args;
+    let (root, manifest, config) = (args.first()?, args.get(1)?, args.get(2)?);
+    Some(vec![
+        "wm".into(),
+        root.to_string_lossy().into_owned(),
+        manifest.to_string_lossy().into_owned(),
+        "--field".into(),
+        config.to_string_lossy().into_owned(),
+        "--load-image".into(),
+        crate::save_files::handoff_path()
+            .to_string_lossy()
+            .into_owned(),
+    ])
+}
+
+/// A world point's menu offers the World Map: the world map starts decoding
+/// now from the game as it stands (the menu changes nothing in it but the
+/// clock, which the world map reads again from the hand-over file as it
+/// enters), so choosing it does not wait for the load.
+pub fn world_map_ahead(game: &Game, c: &CampRes, area: Option<&AreaRes>) {
+    if !crate::host::active()
+        || (game.autoplay.is_some() && !crate::save_files::chain_test())
+        || std::env::var_os("KH2RW_WM_NO_AHEAD").is_some()
+    {
+        return;
+    }
+    let (image, _, _) = world_map_image(game, c, area);
+    let Some(args) = world_map_request(game) else {
+        return;
+    };
+    if crate::save_files::write_handoff(&image).is_ok()
+        && let Some(next) = crate::host::Request::from_strings(args)
+    {
+        crate::host::decode_ahead(next);
+    }
+}
+
+/// FUN_140154e20(-1, 0x80000000): the save holds the map and the entrance
+/// beside the world left; the world map starts on it as a program of its own
+/// (FUN_140152990 loads it in place).
+pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
+    let (image, from, entrance) = world_map_image(game, c, area);
     let tick = game.tick;
+    crate::load_timer::trace("world map chosen");
     game.event(
         serde_json::json!({"event":"world_map_jump","tick":tick,"from":from,
-        "entrance":target.entrance}),
+        "entrance":entrance}),
     );
     if let Some(path) = &game.save.dump
         && let Err(e) = std::fs::write(path, image.bytes())
@@ -689,19 +736,8 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
         eprintln!("The world map could not start: {e}");
         return;
     }
-    let args = &game.save.args;
-    if let (Some(root), Some(manifest), Some(config)) = (args.first(), args.get(1), args.get(2)) {
-        crate::save_files::start_next(vec![
-            "wm".into(),
-            root.to_string_lossy().into_owned(),
-            manifest.to_string_lossy().into_owned(),
-            "--field".into(),
-            config.to_string_lossy().into_owned(),
-            "--load-image".into(),
-            crate::save_files::handoff_path()
-                .to_string_lossy()
-                .into_owned(),
-        ]);
+    if let Some(args) = world_map_request(game) {
+        crate::save_files::start_next(args);
     }
 }
 

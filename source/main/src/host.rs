@@ -181,6 +181,19 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// A part the running one expects to hand over to soon (`decode_ahead`).
+static AHEAD: Mutex<Option<Request>> = Mutex::new(None);
+
+/// Starts decoding `next` while the current part runs, as the title's
+/// Continue does for the world map (`likely_next`): the hand-over takes it
+/// when it asks for the same part with the same arguments, and drops it
+/// otherwise. A field's save point menu asks this for the world map.
+pub fn decode_ahead(next: Request) {
+    if let Ok(mut a) = AHEAD.lock() {
+        *a = Some(with_chain(next));
+    }
+}
+
 /// The next part, started when the current one exits (`AppExit::Success`).
 pub fn request(next: Request) {
     ask(next, false);
@@ -462,6 +475,19 @@ fn swap_parts(world: &mut World) {
     if loading {
         finish_loading(world);
         return;
+    }
+    // A part asked for ahead starts decoding (unless it already is).
+    if let Some(next) = AHEAD.lock().ok().and_then(|mut a| a.take()) {
+        let decoding = world
+            .resource::<Host>()
+            .prefetch
+            .as_ref()
+            .is_some_and(|(r, _)| *r == next);
+        if !decoding {
+            crate::load_timer::trace(&format!("ahead {}", next.program));
+            let job = start_job(world.resource::<Host>().prepare, next.clone());
+            world.resource_mut::<Host>().prefetch = Some((next, job));
+        }
     }
     if let Some(next) = world.resource_mut::<Host>().handing_over.take() {
         leave(world);
@@ -760,6 +786,21 @@ pub fn exit_code(exit: AppExit) -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_asked_for_ahead_waits_for_the_host() {
+        let r = Request::from_strings(vec![
+            "wm".into(),
+            "a".into(),
+            "--load-image".into(),
+            "h".into(),
+        ])
+        .unwrap();
+        decode_ahead(r.clone());
+        let queued = AHEAD.lock().unwrap().take();
+        assert_eq!(queued.map(|q| q.program), Some("wm".to_owned()));
+        assert!(AHEAD.lock().unwrap().is_none());
+    }
 
     #[derive(Resource, Default)]
     struct Shared(u32);

@@ -16364,6 +16364,9 @@ pub fn save_menu_tick(
         }
         let snapshot = game_save::capture(game, c, area);
         let world_map = game_save::at_world_point(game, area);
+        if world_map {
+            game_save::world_map_ahead(game, c, area);
+        }
         if let Some(f) = c.files.as_mut() {
             f.backend.set_snapshot(snapshot);
             let menu = save::menu::Menu::new(

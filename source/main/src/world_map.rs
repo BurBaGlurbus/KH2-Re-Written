@@ -247,6 +247,10 @@ struct WorldMap {
     field: Option<FieldHandoff>,
     /// The loaded save the Gummi result writes its record into.
     gummi_save: Option<save::data::SaveData>,
+    /// The hand-over file the save came from (`--load-image`): read again as
+    /// the part enters, for the clock (a part decoded ahead from a save
+    /// point's menu took the file as it stood when the menu opened).
+    load_image_path: Option<PathBuf>,
     /// `07localset.bin`: per world, program id → area (FUN_14039fbc0).
     program_areas: Vec<Vec<(u16, u16)>>,
     captures_taken: usize,
@@ -569,6 +573,63 @@ fn blend(attributes: u32) -> AlphaMode {
 /// An object's own effects: the PAX (BAR type 18) of its `obj/<name>.a.us`.
 fn read_object_pax(library: &mut Library, name: &str) -> Option<object_effect::Pax> {
     object_effect::read_file_pax(library, &format!("obj/{name}.a.us"))
+}
+
+/// A world map object's model, motions with their triggers and ranges,
+/// collision and push shapes (`Loaded`), its PAX and why its textures could
+/// not be read.
+type Loaded = (
+    Option<Arc<InspectionModel>>,
+    MotionMap,
+    TriggerMap,
+    RangeMap,
+    Vec<object_collision::Entry>,
+    Vec<object_collision::Entry>,
+);
+type ObjectRead = (Loaded, Option<Arc<object_effect::Pax>>, Option<String>);
+
+/// The motions each kind of world map object plays (FUN_140393f50's
+/// classes).
+fn object_motions(kind: Kind) -> &'static [u16] {
+    match kind {
+        Kind::Cursor => &[
+            CURSOR_IDLE,
+            CURSOR_FAST,
+            CURSOR_RIDE,
+            cursor::MOTION_DASH,
+            cursor::MOTION_WARP,
+        ],
+        Kind::Symbol(_) => &[0, SYMBOL_CLOSED, SYMBOL_OPEN],
+        Kind::Gumi(_) => &[0],
+    }
+}
+
+/// Reads object `name` (its own index handles, so several can run at
+/// once).
+fn read_object(
+    source: &ProbeSource,
+    name: &str,
+    kind: Kind,
+) -> std::result::Result<ObjectRead, String> {
+    let mut library = Library::open(source).map_err(|e| e.to_string())?;
+    let (model, failed) =
+        read_model(source, &mut library, name).map_err(|e| format!("obj/{name}.mdlx: {e}"))?;
+    let (motions, triggers, ranges) = match library.find(&format!("obj/{name}.mset")) {
+        Some(f) => {
+            let bytes = library.read_found(&f).map_err(|e| e.to_string())?;
+            read_motions(&bytes, object_motions(kind)).map_err(|e| e.to_string())?
+        }
+        None => (HashMap::new(), HashMap::new(), HashMap::new()),
+    };
+    let archive = library.read(&format!("obj/{name}.mdlx")).ok();
+    let shapes = archive.as_deref().map(read_shapes).unwrap_or_default();
+    let push = archive.as_deref().map(read_push_shapes).unwrap_or_default();
+    let pax = read_object_pax(&mut library, name).map(Arc::new);
+    Ok((
+        (model.map(Arc::new), motions, triggers, ranges, shapes, push),
+        pax,
+        failed,
+    ))
 }
 
 /// An object's collision shapes (its BAR type-23 entry).
@@ -1921,7 +1982,11 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     if wm.camp_up {
         return;
     }
+    let fading = wm.fade.state != visual::fade::State::Idle;
     wm.fade.update(1.);
+    if fading && wm.fade.state == visual::fade::State::Idle && wm.tick < FADE_IN_TICKS {
+        crate::load_timer::trace("wm faded in");
+    }
     // FUN_1401563f0: the jump goes once the fade is opaque.
     if wm.leaving.is_some() && wm.fade.state == visual::fade::State::Held {
         wm.jump = wm.leaving.take();
@@ -3073,6 +3138,20 @@ struct BlendTrack {
     from: Option<(Vec<data::motion_eval::World>, u64, f32)>,
 }
 
+/// The hand-over file's clock as the part enters: the total and per-world
+/// play time (a part decoded ahead from a save point's menu read the file
+/// when the menu opened; the menu changes nothing else in it).
+fn refresh_clock(mut wm: ResMut<WorldMap>) {
+    let Some(path) = wm.load_image_path.clone() else {
+        return;
+    };
+    if let Ok(image) = crate::test_room::game_save::read_image(&path) {
+        let p = save::state::Persistent::read(&image);
+        wm.play_time = p.play_frames;
+        wm.world_times = p.world_frames;
+    }
+}
+
 /// The bone matrices (model space, the drawn pose's) of each posed world
 /// map object, from the last presented frame.
 #[derive(Resource, Default)]
@@ -3722,6 +3801,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     let mut world_times = [0u32; 19];
     // A save to start from, and a file a landing's save also goes to (tests).
     let mut load_image: Option<save::data::SaveData> = None;
+    let mut load_image_path: Option<PathBuf> = None;
     let mut save_dump: Option<PathBuf> = None;
     let mut gummi_return: Option<[u32; 7]> = None;
     // The arguments a flight hands back: all but the save and the result.
@@ -3782,6 +3862,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             Some("--load-image") => {
                 let path = PathBuf::from(value()?);
                 load_image = Some(crate::test_room::game_save::read_image(&path)?);
+                load_image_path = Some(path);
             }
             Some("--save-dump") => save_dump = Some(PathBuf::from(value()?)),
             Some("--gummi-result") => {
@@ -3910,14 +3991,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     let mut library = Library::open(&source)?;
     let mut actors = Vec::new();
     let mut cursor = None;
-    type Loaded = (
-        Option<Arc<InspectionModel>>,
-        MotionMap,
-        TriggerMap,
-        RangeMap,
-        Vec<object_collision::Entry>,
-        Vec<object_collision::Entry>,
-    );
     // The world map objects and their models: each model is read once, the
     // models on several threads (each with its own index handles), then
     // the objects are made in spawn order.
@@ -3945,41 +4018,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         }
         placed.push((s, entry.weight(), kind, name));
     }
-    type Read = (Loaded, Option<Arc<object_effect::Pax>>, Option<String>);
-    let read: Vec<Read> =
-        visual::par::map_indexed(names.len(), |i| -> std::result::Result<Read, String> {
-            let (name, kind) = &names[i];
-            let mut library = Library::open(&source).map_err(|e| e.to_string())?;
-            let (model, failed) = read_model(&source, &mut library, name)
-                .map_err(|e| format!("obj/{name}.mdlx: {e}"))?;
-            let ids: &[u16] = match kind {
-                Kind::Cursor => &[
-                    CURSOR_IDLE,
-                    CURSOR_FAST,
-                    CURSOR_RIDE,
-                    cursor::MOTION_DASH,
-                    cursor::MOTION_WARP,
-                ],
-                Kind::Symbol(_) => &[0, SYMBOL_CLOSED, SYMBOL_OPEN],
-                Kind::Gumi(_) => &[0],
-            };
-            let (motions, triggers, ranges) = match library.find(&format!("obj/{name}.mset")) {
-                Some(f) => {
-                    let bytes = library.read_found(&f).map_err(|e| e.to_string())?;
-                    read_motions(&bytes, ids).map_err(|e| e.to_string())?
-                }
-                None => (HashMap::new(), HashMap::new(), HashMap::new()),
-            };
-            let archive = library.read(&format!("obj/{name}.mdlx")).ok();
-            let shapes = archive.as_deref().map(read_shapes).unwrap_or_default();
-            let push = archive.as_deref().map(read_push_shapes).unwrap_or_default();
-            let pax = read_object_pax(&mut library, name).map(Arc::new);
-            Ok((
-                (model.map(Arc::new), motions, triggers, ranges, shapes, push),
-                pax,
-                failed,
-            ))
-        })?;
+    let read: Vec<ObjectRead> = visual::par::map_indexed(names.len(), |i| {
+        let (name, kind) = &names[i];
+        read_object(&source, name, *kind)
+    })?;
     let mut models: HashMap<String, Loaded> = HashMap::new();
     let mut paxes: HashMap<String, Option<Arc<object_effect::Pax>>> = HashMap::new();
     let mut untextured = Vec::new();
@@ -4136,6 +4178,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             .and_then(|b| data::world_map::read_program_areas(&b).ok())
             .unwrap_or_default(),
         gummi_save: load_image.clone(),
+        load_image_path,
         field: field.map(|arena| FieldHandoff {
             arena,
             root: args[0].clone(),
@@ -4543,7 +4586,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                 .insert_resource(visual::frame_limit::FrameLimit::new(
                     visual::frame_limit::ORIGINAL_FPS,
                 ))
-                .add_systems(Startup, (setup, setup_ui))
+                .add_systems(Startup, (refresh_clock, setup, setup_ui))
                 .add_systems(
                     FixedUpdate,
                     (read_stick, tick, camp_tick, effects_tick, play_audio).chain(),
