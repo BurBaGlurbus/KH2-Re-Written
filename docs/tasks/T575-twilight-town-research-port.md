@@ -74,11 +74,16 @@ SkyOff, SeqBlur, SeqFade, BgGrupe), the map tint blender, area enemies with grou
 
 | Check | Result |
 | --- | --- |
-| `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` | see end of record |
+| `cargo fmt --all --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` (shared working tree) | FAIL, not this task's: `prize_room.rs:419` too many arguments, another thread's uncommitted edit; nothing from this task |
+| `cargo test --locked` (shared working tree, 36 suites) | PASS: 1633 tests |
 | `effect::occlusion` tests (on-screen codes, wall occludes, behind/group off, cap 16) | PASS |
-| `area` tests (point records enable the next wave; 0x4a; used up), `defeat_memory` tests | PASS |
+| `area` tests (point records enable the next wave; 0x4a; used up), `defeat_memory` tests (keep, expiry, reuse, only the fallen) | PASS |
 | `main` lib tests (near/far/sky table; root step; walker) | PASS |
 | tt08 `b_40` (`a-tt08-b40`: battle program 108, `KH2RW_AREA_ENEMIES=1`, `KH2RW_TOUR_SIGNAL=600:3:57`) | PASS: signal 3/57 picked the entry registered from point 58's record (`area_entry_points`), point 58 opened and its five M_EX880 came one every 10 ticks from tick 601 |
+| tt08 townspeople (`b3-tt08-npc`: `test-room-tt.json`, `--npc-tour`) | PASS: first contact moved Sora back 41.5 and the townsperson 8.3 (5:1), later contacts follow; walkers stand on the floor (y 0); `map_fx_visibility`: 2 map effects, 1 occluder (the ground plane), the dust behind the camera held, the sun drawn (capture) |
+| tt01 and tt14 with the owner's settings file (`KH2RW_SETTINGS_FILE`, render scale 200%, AA) | PASS for loading and drawing: tt01 builds its 3 wall occluders, 4 map effects shown; tt14 draws its sky at 1/100 with the 8.0 near plane |
+| Comparison against the game (captures side by side), a hand play, a defeated room re-entered, a cleared unit by real kills | NOT RUN |
 
 ## Not done (traced, still open)
 
