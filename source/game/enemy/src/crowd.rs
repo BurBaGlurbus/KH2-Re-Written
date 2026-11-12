@@ -72,7 +72,12 @@ pub struct Member {
     pub sprite: u8,
     /// +0x15: the alpha byte (0 hides it, 0x80 full).
     pub alpha: u8,
-    /// +0x16: the flip-book frame byte (0xff starts a loop at random).
+    /// +0x17: the flip-book frame byte (0xff starts a loop at random,
+    /// FUN_1404118e0). A mode 0 pool (FUN_140411840's type; FUN_14041f660
+    /// passes 0) hands it to the point draw as the point's +0xf, which
+    /// FUN_1404d7ed0 steps, and FUN_140411ea0 copies the stepped byte back
+    /// each frame. (+0x16, 0xff from FUN_14041e940, goes to the point's
+    /// +0xe, which the program 203 draw does not read.)
     pub frame: u8,
     /// +0x49: the M_EX660 sway phase (0..8).
     pub phase: u8,
@@ -338,8 +343,9 @@ pub const WAVE_HALF_WIDTH: f32 = 18000.;
 pub const WAVE_FRAMES: f32 = 64.;
 
 /// FUN_1403e5c80: each townsperson inside the band (x, z) whose sprite group
-/// is still its kind's takes the next group (+0x14 + 1; +0x17 is cleared
-/// [U: unread here]). Engine frame.
+/// is still its kind's takes the next group (+0x14 + 1) and starts that
+/// group's flip-book at frame 0 (+0x17 = 0, [`Member::frame`]). Engine
+/// frame.
 pub fn wave(members: &mut [Member], z: f32) {
     let (z0, z1) = (z - WAVE_HALF, z + WAVE_HALF);
     for m in members {
@@ -349,6 +355,7 @@ pub fn wave(members: &mut [Member], z: f32) {
             && (z0..=z1).contains(&p[2])
         {
             m.sprite = m.sprite.wrapping_add(1);
+            m.frame = 0;
         }
     }
 }
@@ -1166,6 +1173,8 @@ mod tests {
             t -= 1.;
         }
         assert!(ms.iter().all(|m| m.sprite == m.kind.group + 1));
+        // Each starts its new group's flip-book at frame 0.
+        assert!(ms.iter().all(|m| m.frame == 0));
     }
 
     #[test]

@@ -18547,7 +18547,7 @@ fn prepare_with(
     } else if chest_tour {
         chest::END
     } else if crowd_tour {
-        crowd::END
+        crowd::end()
     } else if piece_tour {
         piece::END
     } else if prize_tour {

@@ -14,7 +14,16 @@ const TOUR_PLACE: u64 = 20;
 const TOUR_IN: u64 = 150;
 const TOUR_DEFEAT: u64 = 200;
 pub const CAPTURES: [u64; 4] = [60, 120, 180, 240];
-pub const END: u64 = 300;
+const END: u64 = 300;
+
+/// The tour's last tick: 300, or `KH2RW_TOUR_CROWD_END` [tour aid] for a
+/// longer stand in the group (so a made M_EX770 has time to strike).
+pub fn end() -> u64 {
+    std::env::var("KH2RW_TOUR_CROWD_END")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(END)
+}
 /// FUN_14041eb30's box round a member (DAT_1407536c0 / DAT_1407536d0).
 const BOX_LOW: [f32; 3] = [-256., -512., -256.];
 const BOX_HIGH: [f32; 3] = [256., 0., 256.];
@@ -242,8 +251,16 @@ pub fn tick(
     }
     // [Tour aid] One of the crowd's enemies is struck down at tick 200, so
     // the count of the fallen shows in the run.
+    // `KH2RW_TOUR_CROWD_DEFEAT_EVERY=<n>` [tour aid]: one more each n ticks
+    // after that, so a charge can run to its last member.
+    let every = std::env::var("KH2RW_TOUR_CROWD_DEFEAT_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0);
+    let defeat_now = tick == TOUR_DEFEAT
+        || every.is_some_and(|n| tick > TOUR_DEFEAT && (tick - TOUR_DEFEAT).is_multiple_of(n));
     if game.crowd_tour
-        && tick == TOUR_DEFEAT
+        && defeat_now
         && let Some(g) = gallery.as_deref_mut()
     {
         let kinds: Vec<u32> = area
@@ -298,13 +315,51 @@ pub fn tick(
         asked: Vec::new(),
         culled: Vec::new(),
     };
+    let sweeping = field.sweeping();
+    let mut swept = Vec::new();
     for c in &mut area.current.crowds {
         let kinds = c.enemies();
         for _ in fallen.iter().filter(|k| kinds.contains(k)) {
             c.fallen(&mut field, sora.at);
         }
+        let thrown = |c: &crate::crowds::Crowd| {
+            c.members
+                .iter()
+                .filter(|m| m.state == enemy::crowd::State::Thrown)
+                .count()
+        };
+        let before = (thrown(c), c.counts.killed);
         c.tick(&mut field, &view, &sora);
         members += c.members.len();
+        if sweeping {
+            swept.push(serde_json::json!({"object":c.object,
+                "thrown_before":before.0,"thrown":thrown(c),
+                "struck":c.counts.killed - before.1,
+                "groups_in_way":c.groups.iter().filter(|g| g.flags & 2 != 0).count()}));
+        }
+    }
+    // A live ATKP 68 attack (M_EX770's sweep) and what it did this tick.
+    if sweeping {
+        let near: Vec<_> = field
+            .fighting()
+            .filter(|a| {
+                a.battle.as_ref().is_some_and(|b| {
+                    b.brain
+                        .script_attacks()
+                        .iter()
+                        .any(|k| k.id == enemy::crowd::SWEEP_ATTACK)
+                })
+            })
+            .map(|a| {
+                let p = to_world(a.position.to_array());
+                let d = [p[0] - sora.at[0], p[2] - sora.at[2]];
+                (a.id, (d[0] * d[0] + d[1] * d[1]).sqrt())
+            })
+            .collect();
+        field
+            .game
+            .event(serde_json::json!({"event":"crowd_sweep","tick":tick,
+            "attackers":near,"crowds":swept}));
     }
     let (asked, culled) = (field.asked.len(), field.culled.len());
     for id in std::mem::take(&mut field.culled) {
@@ -317,8 +372,12 @@ pub fn tick(
             .crowds
             .iter()
             .map(|c| {
+                let state =
+                    |s: enemy::crowd::State| c.members.iter().filter(|m| m.state == s).count();
                 serde_json::json!({"object":c.object,"members":c.counts.members,
-                "killed":c.counts.killed,"live":c.counts.live,"charge":c.counts.charge})
+                "killed":c.counts.killed,"live":c.counts.live,"charge":c.counts.charge,
+                "diving":state(enemy::crowd::State::Dive),
+                "thrown":state(enemy::crowd::State::Thrown),"records":c.members.len()})
             })
             .collect();
         game.event(serde_json::json!({"event":"crowd_tick","tick":tick,
@@ -351,6 +410,12 @@ fn tour(game: &mut Game, rig: &mut CameraRig, area: &AreaRes, tick: u64) {
         .map(|g| g.at)
         .or(c.members.first().map(|m| m.base));
     let Some(at) = at else { return };
+    // [Tour aid] Sora is kept above a third of his HP, so a long stand in
+    // the crowd does not end in a game over.
+    let v = &mut game.sora.vitals;
+    if v.hp * 3 < v.target.max_hp {
+        v.hp = v.target.max_hp;
+    }
     if tick >= TOUR_PLACE {
         let p = to_world(at);
         if tick < TOUR_IN {

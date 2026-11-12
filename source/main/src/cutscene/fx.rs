@@ -307,6 +307,8 @@ impl Fx {
             Command::Tag { tag: 200, .. } => {
                 self.waves
                     .push((enemy::crowd::WAVE_START_Z, enemy::crowd::WAVE_FRAMES));
+                self.log
+                    .push(serde_json::json!({"event":"event_crowd_wave","frame":frame}));
                 return;
             }
             Command::Effect {
@@ -537,6 +539,21 @@ impl Fx {
             *z -= enemy::crowd::WAVE_STEP;
             *left -= 1.;
         }
+        if self.waves.iter().any(|w| w.1 < 0.) {
+            let turned: usize = self
+                .crowds
+                .iter()
+                .map(|c| {
+                    c.members
+                        .iter()
+                        .filter(|m| m.sprite != m.kind.group)
+                        .count()
+                })
+                .sum();
+            self.log.push(
+                serde_json::json!({"event":"event_crowd_wave_end","frame":frame,"turned":turned}),
+            );
+        }
         self.waves.retain(|w| w.1 >= 0.);
         for c in &mut self.crowds {
             if (c.frame as f32) > frame {
@@ -548,9 +565,9 @@ impl Fx {
                 if m.alpha == 0 {
                     continue;
                 }
-                let Some((at, next)) =
-                    c.sprites
-                        .point_frame(m.kind.group, m.frame, self.rng.unit())
+                // The point's group is the record's own (+0x14), which tag
+                // 200 moves on, not its kind's.
+                let Some((at, next)) = c.sprites.point_frame(m.sprite, m.frame, self.rng.unit())
                 else {
                     continue;
                 };
@@ -559,7 +576,7 @@ impl Fx {
                 let v = ::effect::math::apply(&view, [p[0], p[1], p[2], 1.]);
                 list.extend(
                     c.sprites
-                        .quads(&c.dpd, m.kind.group, at, [v[0], v[1], v[2]], m.alpha),
+                        .quads(&c.dpd, m.sprite, at, [v[0], v[1], v[2]], m.alpha),
                 );
             }
             if !c.shown {

@@ -745,27 +745,47 @@ pub fn read_dpd_file(library: &mut crate::path_lookup::Library, name: &str) -> i
     Ok(dpd)
 }
 
-/// "TEX@" PSMT8 texture: 0x20-byte header, w·h indices, then a 256-colour
-/// CSM1 palette with PS2 alpha (0x80 = opaque).
+/// The GS pixel formats a DPD texture's header word +6 names.
+pub const PSMCT32: i16 = 0x00;
+pub const PSMT8: i16 = 0x13;
+
+/// "TEX@" texture: 0x20-byte header, then the texels. PSMT8: w·h indices and
+/// a 256-colour CSM1 palette; PSMCT32 (eh_event_140.pax): w·h RGBA words,
+/// no palette. Alpha is the PS2's (0x80 = opaque). The PC never decodes
+/// these texels: FUN_1404aecd0 binds the remaster page keyed by the texels'
+/// offset (FUN_14012aa20, with the header's width and height), whatever the
+/// format word says; the texels here are the fallback without a page.
 fn read_texture(b: &[u8], t: usize) -> io::Result<DpdTexture> {
     let psm = i16_at(b, t + 6)?;
     let w = i16_at(b, t + 12)? as usize;
     let h = i16_at(b, t + 14)? as usize;
-    if psm != 0x13 || w == 0 || h == 0 || w > 1024 || h > 1024 {
-        return Err(invalid("DPD texture outside the PSMT8 profile"));
+    if !matches!(psm, PSMT8 | PSMCT32) || w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return Err(invalid("DPD texture outside the PSMT8/PSMCT32 profile"));
     }
-    let pixels = b
-        .get(t + 0x20..t + 0x20 + w * h)
-        .ok_or_else(|| invalid("DPD texture truncated"))?;
-    let palette = b
-        .get(t + 0x20 + w * h..t + 0x20 + w * h + 1024)
-        .ok_or_else(|| invalid("DPD palette truncated"))?;
+    let (rgba, indices, palette) = if psm == PSMCT32 {
+        let texels = b
+            .get(t + 0x20..t + 0x20 + w * h * 4)
+            .ok_or_else(|| invalid("DPD texture truncated"))?;
+        (decode_psmct32(texels), Vec::new(), Vec::new())
+    } else {
+        let pixels = b
+            .get(t + 0x20..t + 0x20 + w * h)
+            .ok_or_else(|| invalid("DPD texture truncated"))?;
+        let palette = b
+            .get(t + 0x20 + w * h..t + 0x20 + w * h + 1024)
+            .ok_or_else(|| invalid("DPD palette truncated"))?;
+        (
+            decode_psmt8(pixels, palette),
+            pixels.to_vec(),
+            palette.to_vec(),
+        )
+    };
     Ok(DpdTexture {
         width: w as u32,
         height: h as u32,
-        rgba: decode_psmt8(pixels, palette),
-        indices: pixels.to_vec(),
-        palette: palette.to_vec(),
+        rgba,
+        indices,
+        palette,
         dbp: i16_at(b, t)? as u16,
         cbp: i16_at(b, t + 2)? as u16,
         dbw: i16_at(b, t + 4)? as u16,
@@ -775,6 +795,17 @@ fn read_texture(b: &[u8], t: usize) -> io::Result<DpdTexture> {
         data_offset: t + 0x20,
         hd: None,
     })
+}
+
+/// PSMCT32 texels (R, G, B, A bytes), alpha scaled from 0..0x80 to 0..255
+/// as a palette entry's is.
+pub fn decode_psmct32(texels: &[u8]) -> Vec<u8> {
+    texels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|c| [c[0], c[1], c[2], (c[3] as u32 * 255 / 128).min(255) as u8])
+        .collect()
 }
 
 /// Indexed pixels through a CSM1 palette (index bits 3 and 4 swapped),
@@ -1081,6 +1112,42 @@ mod tests {
         let rgba = decode_psmt8(&[8, 16], &palette);
         assert_eq!(&rgba[..4], &[1, 2, 3, 255]);
         assert_eq!(&rgba[4..], &[9, 9, 9, 127]);
+    }
+
+    /// A "TEX@" header: buffer 0x2a0, width 2, height 1, format `psm`.
+    fn texture_header(psm: i16) -> Vec<u8> {
+        let mut b = vec![0u8; 0x20];
+        let h =
+            |b: &mut Vec<u8>, at: usize, v: i16| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        h(&mut b, 0, 0x2a0);
+        h(&mut b, 4, 1);
+        h(&mut b, 6, psm);
+        h(&mut b, 12, 2);
+        h(&mut b, 14, 1);
+        b
+    }
+
+    #[test]
+    fn a_32_bit_texture_reads_its_texels_without_a_palette() {
+        let mut b = texture_header(PSMCT32);
+        b.extend([1, 2, 3, 0x80, 4, 5, 6, 0x40]);
+        let t = read_texture(&b, 0).unwrap();
+        assert_eq!((t.width, t.height, t.dbp), (2, 1, 0x2a0));
+        assert_eq!(t.rgba, [1, 2, 3, 255, 4, 5, 6, 127]);
+        assert!(t.indices.is_empty() && t.palette.is_empty());
+        assert_eq!(t.data_offset, 0x20);
+        // One texel short is truncated.
+        assert!(read_texture(&b[..b.len() - 1], 0).is_err());
+        // An indexed texture still reads its palette; other formats do not
+        // read.
+        let mut b = texture_header(PSMT8);
+        b.extend([0, 1]);
+        b.extend([0u8; 1024]);
+        b[0x22 + 4..0x22 + 8].copy_from_slice(&[7, 8, 9, 0x80]);
+        let t = read_texture(&b, 0).unwrap();
+        assert_eq!(&t.rgba[4..], &[7, 8, 9, 255]);
+        assert_eq!(t.indices, [0, 1]);
+        assert!(read_texture(&texture_header(0x14), 0).is_err());
     }
 
     fn synthetic_dpd() -> Vec<u8> {
