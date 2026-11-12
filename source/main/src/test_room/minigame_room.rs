@@ -409,20 +409,27 @@ pub fn tick(
                         run.camera_world = Some(c.world);
                     }
                     RideEvent::SectionDone { section } => {
-                        // The host ends the walker's move once it arrived.
-                        for a in gallery.actors.iter_mut() {
-                            if let Some(b) = a.battle.as_mut()
-                                && let enemy_battle::Brain::Script(script) = &mut b.brain
-                            {
-                                let walker = script.eh22_mut();
-                                walker.moving = 0;
-                                walker.value = ride.time;
-                            }
-                        }
                         game.event(serde_json::json!({"event":"minigame_section_done",
                             "tick":tick,"section":section}));
                     }
                     _ => {}
+                }
+            }
+            // The traps read the ride object itself (DAT_142b59840):
+            // `eh22_path_is_moving` its state +0x120 (FUN_140553ef0),
+            // `eh22_path_get_point` +0x118 (FUN_140553ec0). A play the
+            // script asks for (`eh22_path_play`, FUN_1405540d0) is only
+            // recorded until task A starts it, so the walker mirrors the
+            // ride after each tick instead of keeping its own copy.
+            for a in gallery.actors.iter_mut() {
+                if let Some(b) = a.battle.as_mut()
+                    && let enemy_battle::Brain::Script(script) = &mut b.brain
+                {
+                    let walker = script.eh22_mut();
+                    walker.moving = ride.state as i32;
+                    walker.current = ride.next_index;
+                    walker.next = ride.section;
+                    walker.value = ride.time;
                 }
             }
             game.sora.player.position = from_world(*position).to_array();
@@ -435,8 +442,11 @@ pub fn tick(
             // wave; an offered Megalaser is taken. [Tour setup.]
             let tour = std::env::var_os("KH2RW_RIDE_TOUR").is_some();
             // `KH2RW_RIDE_TOUR_BREAK=<ticks>`: every so many ticks the
-            // dragon's next part pool is emptied, to run the phases after
-            // it without the gauge. [Tour setup.]
+            // dragon's next part is left at 1 HP and struck once on its own
+            // target shape, so the break runs through the script's
+            // OBJ_DAMAGE (`sheet_hp(n) == 0` while W4256 is that part's
+            // phase) without the gauge. [Tour setup.]
+            let mut tour_hit = None;
             if let Some(every) = std::env::var("KH2RW_RIDE_TOUR_BREAK")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
@@ -445,14 +455,27 @@ pub fn tick(
                 && tick.is_multiple_of(every)
             {
                 for a in gallery.actors.iter_mut() {
-                    if let Some(enemy_battle::Brain::Script(s)) =
-                        a.battle.as_mut().map(|b| &mut b.brain)
-                        && s.boss()
-                        && let Some(part) = s.break_next_part()
-                    {
-                        game.event(serde_json::json!({"event":"ride_tour_break",
-                            "tick":tick,"actor":a.id,"pool":part}));
+                    let Some(b) = a.battle.as_mut() else { continue };
+                    let enemy_battle::Brain::Script(s) = &mut b.brain else {
+                        continue;
+                    };
+                    // The dragon: the boss whose sheet has the five parts.
+                    if !s.boss() || !s.part_pools().get(4).is_some_and(|p| p.1 > 0) {
+                        continue;
                     }
+                    let Some(part) = s.wear_next_part() else {
+                        continue;
+                    };
+                    // Pool p is `sheet_hp(p + 1)`; its shape carries parts p + 1.
+                    let shape = b
+                        .pose
+                        .targets
+                        .iter()
+                        .find(|t| t.parts as usize == part + 1)
+                        .map(|t| (t.centre, t.radius));
+                    tour_hit = tour_hit.or(shape);
+                    game.event(serde_json::json!({"event":"ride_tour_break",
+                        "tick":tick,"actor":a.id,"pool":part,"shape":shape.is_some()}));
                 }
             }
             if tour && tick >= 100 {
@@ -591,6 +614,19 @@ pub fn tick(
                 game.event(serde_json::json!({"event":"vehicle_shot_at","tick":tick,
                     "pos":s.pos,"age":s.age,"speed":s.speed,"to_dragon":d,"dragon":dragon,"sora":*position}));
             }
+            // `KH2RW_RIDE_LOOK=1` (debug): the view turns from the rail's eye
+            // to the dragon's tail shape, to see whether it draws.
+            if std::env::var_os("KH2RW_RIDE_LOOK").is_some()
+                && let Some(t) = gallery
+                    .actors
+                    .iter()
+                    .filter_map(|a| a.battle.as_ref())
+                    .flat_map(|b| b.pose.targets.iter())
+                    .find(|t| t.parts == 1)
+                && let Some(v) = run.camera.as_mut()
+            {
+                v.target = t.centre;
+            }
             if std::env::var_os("KH2RW_RIDE_DEBUG").is_some() && tick.is_multiple_of(10) {
                 let eye = from_world([ride.cur[3][0], ride.cur[3][1], ride.cur[3][2]]);
                 let actors: Vec<_> = gallery
@@ -617,6 +653,7 @@ pub fn tick(
                     .collect();
                 game.event(
                     serde_json::json!({"event":"ride_debug","tick":tick,"here":here.to_array(),
+                    "rail_x":ride.cur[0],"rail_y":ride.cur[1],"rail_z":ride.cur[2],
                     "eye":eye.to_array(),"section":ride.section,"time":ride.time,"actors":actors}),
                 );
             }
@@ -639,11 +676,15 @@ pub fn tick(
                 }
             }
             if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
-                *v = shots
-                    .iter()
-                    .map(|(k, s)| (*k, SHOT_ATTACK, vec![(from_world(s.pos), SHOT_RADIUS)]))
-                    .chain(beams)
-                    .collect();
+                *v =
+                    shots
+                        .iter()
+                        .map(|(k, s)| (*k, SHOT_ATTACK, vec![(from_world(s.pos), SHOT_RADIUS)]))
+                        .chain(beams)
+                        .chain(tour_hit.map(|(c, r)| {
+                            (MEGA_KEY + 16, vehicle::ATK_MEGALASER_BEAM.0, vec![(c, r)])
+                        }))
+                        .collect();
             }
         }
         Play::BaseOnly => {}

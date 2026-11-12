@@ -569,9 +569,28 @@ fn target_is_exist(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     Ok(())
 }
 
-/// 1:209 FUN_14042dcf0 -> FUN_1403d3f10: the object is finished and removed.
+/// 1:209 FUN_14042dcf0 -> FUN_1403d3f10: unless +0x9b8 bit 2 is set, the
+/// class's virtual +0xb0 runs. For the boss class that is FUN_1403f8c60:
+/// the BTLOBJ death (FUN_1403dbaf0 -> FUN_1404117a0: the script's `dead`
+/// act, then FUN_1403d2e80 sets the bit), effect 0 on it and event signal 4
+/// with its entry id, the mission's clear ([`Object::die`]); the final
+/// ride's dragon dies this way after its last part breaks (B_EX330 word
+/// 8560). Its `dead` act then fades it out and leaves. [I] Other classes,
+/// a boss already dead by HP (whose `dead` act calls this) and a boss
+/// finishing another object: the object is finished and removed, as before
+/// (their +0xb0 routines are not traced here).
 fn obj_dead(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    use crate::sysobj::{class_flag, state_flag};
     let id = ctx.sys_of_ai(m, args[0].value)?;
+    let mine = id == ctx.me.id;
+    let sys = &ctx.object(id)?.sys;
+    if mine
+        && sys.class_flags & class_flag::BOSS != 0
+        && sys.state_flags & state_flag::DEAD_MARKED == 0
+    {
+        ctx.me.die(ctx.world, None);
+        return Ok(());
+    }
     ctx.object(id)?.sys.gone = true;
     ctx.world.events.push(Event::ObjectDead { object: id });
     Ok(())

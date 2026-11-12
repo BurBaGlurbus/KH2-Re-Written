@@ -2360,11 +2360,12 @@ impl ScriptBrain {
             .map(|p| (p.hp, p.max))
             .collect()
     }
-    /// [Tour setup] Empty the first part pool that still has HP.
-    pub fn break_next_part(&mut self) -> Option<usize> {
+    /// [Tour setup] Leave the first part pool that still has HP at 1, for
+    /// one hit to break.
+    pub fn wear_next_part(&mut self) -> Option<usize> {
         let pools = &mut self.object.sys.extra_pools;
         let p = pools.iter().position(|p| p.hp > 0)?;
-        pools[p].hp = 0;
+        pools[p].hp = 1;
         Some(p)
     }
     pub fn alive(&self) -> bool {

@@ -440,3 +440,73 @@ fn a_script_moving_sora_is_kept_for_the_host_outside_a_limit() {
     w.place_player(crate::world::PLAYER_OBJECT, [0.; 3]);
     assert_eq!(w.player_placed, None);
 }
+
+#[test]
+fn a_living_boss_finishing_itself_posts_the_clear_signal_once() {
+    use crate::sysobj::{class_flag, state_flag};
+    use crate::traps::test_support::{ai_object, frame};
+    let mut world = World::default();
+    let mut me = Object::bare(5);
+    me.sys.class_flags |= class_flag::BOSS;
+    me.sys.entry_id = 0x88d;
+    let mut f = frame();
+    let ai = ai_object(&mut f, 0, 5);
+    let mut run = |world: &mut World, me: &mut Object| {
+        let mut slots = [Slot::default(); 16];
+        slots[0] = Slot::address(ai);
+        let mut memory = Memory::new(&mut f.inst, &mut f.th);
+        let mut ctx = Ctx {
+            world,
+            me,
+            env: &NullEnv,
+        };
+        obj_dead(&mut ctx, &mut memory, &mut slots).unwrap();
+    };
+    run(&mut world, &mut me);
+    let clears = |w: &World| {
+        w.events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Signal {
+                        code: 4,
+                        argument: 0x88d
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(clears(&world), 1);
+    assert!(me.sys.state_flags & state_flag::DEAD_MARKED != 0);
+    assert!(!me.sys.gone, "its dead act still runs");
+    // Called again from its dead act: finished, no second clear.
+    run(&mut world, &mut me);
+    assert_eq!(clears(&world), 1);
+    assert!(me.sys.gone);
+}
+
+#[test]
+fn an_ordinary_object_is_finished_at_once() {
+    use crate::traps::test_support::{ai_object, frame};
+    let mut world = World::default();
+    let mut me = Object::bare(5);
+    let mut f = frame();
+    let ai = ai_object(&mut f, 0, 5);
+    let mut slots = [Slot::default(); 16];
+    slots[0] = Slot::address(ai);
+    let mut memory = Memory::new(&mut f.inst, &mut f.th);
+    let mut ctx = Ctx {
+        world: &mut world,
+        me: &mut me,
+        env: &NullEnv,
+    };
+    obj_dead(&mut ctx, &mut memory, &mut slots).unwrap();
+    assert!(me.sys.gone);
+    assert!(
+        !world
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Signal { .. }))
+    );
+}
