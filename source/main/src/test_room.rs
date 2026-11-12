@@ -13961,6 +13961,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                         points: points.clone(),
                         rows: rows.clone(),
                         only: None,
+                        strike: None,
                     });
                 }
                 if sora_has {

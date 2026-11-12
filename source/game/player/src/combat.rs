@@ -499,6 +499,87 @@ pub fn allocate_group(counter: &mut i32) -> i32 {
     *counter
 }
 
+/// Whether FUN_1403cf830 takes an attack's direction object (ATTACK+0x10)
+/// from Sora (DAT_142a105d0) instead of its owner: an ATKP row whose team
+/// (+0x8) is 1. Rows of team 0 take the owner's team and keep the owner.
+pub fn strike_from_player(team: u8) -> bool {
+    team == 1
+}
+
+/// What an attack's hit direction is measured from: its class's vt+0x10.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StrikeFrom {
+    /// `YS::ATTACK` and `YS::ATTACK_OBJ` (FUN_1403d1430). `source` is the
+    /// world position (+0x888, the copy of +0x70 its matrix build keeps) of
+    /// the object in ATTACK+0x10, `None` when there is none; `owner` the
+    /// position (FUN_1403b5b40) of the owner in ATTACK+0xc, which vt+0x8
+    /// (FUN_1403d1660) gives.
+    Object { source: Option<Vec3>, owner: Vec3 },
+    /// `YS::ATTACK_MAGIC` (FUN_1404373e0): a line (+0x8 bit 5), the
+    /// movement (position − previous position) when it moved (bit 2), and
+    /// its position (+0xe4), which vt+0x8 (FUN_140437520) gives.
+    Magic {
+        line: bool,
+        motion: Option<Vec3>,
+        centre: Vec3,
+    },
+}
+
+/// FUN_1403ce740's hit direction (the damage record's +0x00) for an attack
+/// of ATKP reaction `reaction` on an object at `target` (FUN_1403b5b40)
+/// facing `heading` (+0x680, FUN_1403b56e0).
+///
+/// - Reaction 5: from the attack's vt+0x8 point to the target, flat.
+/// - `Object`: from the source to the target, flat and unit; without a
+///   source, the target's heading reversed as it is (not flattened).
+/// - `Magic`: the target's heading reversed for a line, the movement when
+///   it moved, else from the centre to the target; reversed heading again
+///   when that has no x and z; then flat and unit.
+///
+/// A zero length stays zero (FUN_140142080 leaves it).
+pub fn strike_direction(from: StrikeFrom, reaction: u8, target: Vec3, heading: Vec3) -> Vec3 {
+    fn flat_unit(v: Vec3) -> Vec3 {
+        let v = [v[0], 0., v[2]];
+        let len = dot(v, v).sqrt();
+        if len == 0. {
+            v
+        } else {
+            let k = 1. / len;
+            [v[0] * k, 0., v[2] * k]
+        }
+    }
+    let back = [-heading[0], -heading[1], -heading[2]];
+    if reaction == 5 {
+        let anchor = match from {
+            StrikeFrom::Object { owner, .. } => owner,
+            StrikeFrom::Magic { centre, .. } => centre,
+        };
+        return flat_unit(sub(target, anchor));
+    }
+    match from {
+        StrikeFrom::Object {
+            source: Some(source),
+            ..
+        } => flat_unit(sub(target, source)),
+        StrikeFrom::Object { source: None, .. } => back,
+        StrikeFrom::Magic {
+            line,
+            motion,
+            centre,
+        } => {
+            let mut d = if line {
+                back
+            } else {
+                motion.unwrap_or_else(|| sub(target, centre))
+            };
+            if d[0] == 0. && d[2] == 0. {
+                d = back;
+            }
+            flat_unit(d)
+        }
+    }
+}
+
 /// Reaction class (FUN_1403ce980): 3 flinch, 4 blow.
 pub fn reaction_class(reaction: u8) -> u8 {
     match reaction {
@@ -512,6 +593,114 @@ pub fn reaction_class(reaction: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    #[test]
+    fn an_object_attack_strikes_from_its_source_and_flattens() {
+        let from = StrikeFrom::Object {
+            source: Some([0., 50., 0.]),
+            owner: [10., 0., 0.],
+        };
+        // Target 30 along x and 40 along z, higher up: flat and unit.
+        let d = strike_direction(from, 0, [30., 200., 40.], [0., 0., 1.]);
+        assert!(close(d, [0.6, 0., 0.8]), "{d:?}");
+        // On top of the source: zero stays zero.
+        let d = strike_direction(from, 0, [0., 0., 0.], [0., 0., 1.]);
+        assert_eq!(d, [0., 0., 0.]);
+        // No source: the target's own heading reversed, untouched.
+        let none = StrikeFrom::Object {
+            source: None,
+            owner: [0.; 3],
+        };
+        let d = strike_direction(none, 0, [5., 0., 5.], [0.6, 0., 0.8]);
+        assert!(close(d, [-0.6, 0., -0.8]), "{d:?}");
+    }
+
+    #[test]
+    fn reaction_five_pulls_from_the_attacks_own_point() {
+        // An object attack measures from its owner (vt+0x8), not the source.
+        let from = StrikeFrom::Object {
+            source: Some([100., 0., 0.]),
+            owner: [0., 0., -10.],
+        };
+        let d = strike_direction(from, 5, [0., 30., 10.], [1., 0., 0.]);
+        assert!(close(d, [0., 0., 1.]), "{d:?}");
+        // A magic attack from its centre, even while it moves.
+        let magic = StrikeFrom::Magic {
+            line: true,
+            motion: Some([1., 0., 0.]),
+            centre: [0., 0., 0.],
+        };
+        let d = strike_direction(magic, 5, [-3., 9., 0.], [0., 0., 1.]);
+        assert!(close(d, [-1., 0., 0.]), "{d:?}");
+    }
+
+    #[test]
+    fn a_magic_attack_takes_its_line_motion_or_centre() {
+        let heading = [0., 0., 1.];
+        let target = [10., 0., 0.];
+        // A line: the target's heading reversed.
+        let line = StrikeFrom::Magic {
+            line: true,
+            motion: Some([1., 0., 0.]),
+            centre: [0.; 3],
+        };
+        assert!(close(
+            strike_direction(line, 0, target, heading),
+            [0., 0., -1.]
+        ));
+        // Moving: its movement, flattened.
+        let moving = StrikeFrom::Magic {
+            line: false,
+            motion: Some([0., -4., 3.]),
+            centre: [0.; 3],
+        };
+        assert!(close(
+            strike_direction(moving, 0, target, heading),
+            [0., 0., 1.]
+        ));
+        // Static: from its centre to the target.
+        let still = StrikeFrom::Magic {
+            line: false,
+            motion: None,
+            centre: [10., 0., -5.],
+        };
+        assert!(close(
+            strike_direction(still, 0, target, heading),
+            [0., 0., 1.]
+        ));
+        // Straight above or below: the heading reversed instead.
+        let above = StrikeFrom::Magic {
+            line: false,
+            motion: None,
+            centre: [10., 80., 0.],
+        };
+        assert!(close(
+            strike_direction(above, 0, target, heading),
+            [0., 0., -1.]
+        ));
+        let vertical = StrikeFrom::Magic {
+            line: false,
+            motion: Some([0., 1., 0.]),
+            centre: [0.; 3],
+        };
+        assert!(close(
+            strike_direction(vertical, 0, target, heading),
+            [0., 0., -1.]
+        ));
+    }
+
+    #[test]
+    fn only_team_one_rows_strike_from_sora() {
+        assert!(strike_from_player(1));
+        for team in [0, 2, 3, 4] {
+            assert!(!strike_from_player(team));
+        }
+    }
+
     #[test]
     fn owned_attack_ids_skip_live_entries_exhaust_and_reuse_only_released_ids() {
         let mut ids = AttackIds::default();

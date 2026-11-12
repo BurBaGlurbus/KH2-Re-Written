@@ -2,7 +2,9 @@
 //! plays a sound (id = p0 · 1000 + p1) and type 1 starts an element of the
 //! enemy's own effect container by id, bound to the enemy. Each trigger
 //! fires once when the motion's frame passes it; a new motion or a loop
-//! rescans from the start.
+//! rescans from the start. A script brain whose effects are drawn has its
+//! engine start the type-1 effects instead (on the tracked path, where its
+//! script's handles and the bone codes reach them).
 use super::*;
 
 /// Fires the triggers of `actor`'s current motion reached since the last
@@ -37,6 +39,10 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
     };
     game.actor_scan.insert(actor.id, (serial, frame));
     let object = battle.assets.object_id;
+    // A script brain whose effects are drawn starts its own type-1 effects
+    // on the tracked path (`Event::MotionEffect`), under the handle its
+    // script's trigger 0x10 got.
+    let engine_effects = battle.draws_script_effects();
     for records in battle.motion.triggers.iter().map(|t| &t.records.frames) {
         for f in records {
             let at = f.frame.max(0) as f32;
@@ -51,7 +57,7 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                     let id = p0 as u32 * 1000 + p1 as u32;
                     game.play_slot_sound(id, "enemy_motion", owner, actor.position.to_array());
                 }
-                (1, &[id, ..]) if id >= 0 => {
+                (1, &[id, ..]) if id >= 0 && !engine_effects => {
                     game.effect_queue.push(EffectRequest::ActorElement {
                         object,
                         actor: actor.id,

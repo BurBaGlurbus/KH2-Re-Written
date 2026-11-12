@@ -859,6 +859,10 @@ pub struct World {
     /// Entries `enemy_summon_entry` drew: objects of these the script makes
     /// are fighters of their own, which the host takes over.
     pub summoned: Vec<u32>,
+    /// `DAT_142ae7d38`: the effect handle of the last dead boss's death
+    /// effect (FUN_1403f8c60), which the clear overlay's base follows while
+    /// it lives (FUN_140406a90 state 8).
+    pub dead_boss_effect: Option<u32>,
     /// Sora's attackers (DAT_140ad6a30, at most 8, newest last), pushed by
     /// FUN_1401b56e0 mode 0 when he is hit and taken by the friend traps.
     pub player_attackers: Vec<ObjId>,
@@ -1030,6 +1034,7 @@ impl Default for World {
             static_words: Vec::new(),
             missing: Vec::new(),
             summoned: Vec::new(),
+            dead_boss_effect: None,
             player_attackers: Vec::new(),
             player_notify: crate::friend::PlayerNotify::default(),
             trace: None,

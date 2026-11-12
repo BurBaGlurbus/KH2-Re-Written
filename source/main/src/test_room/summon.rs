@@ -1336,6 +1336,12 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
                 previous: None,
                 radius: 1.,
                 hits_sora: false,
+                // FUN_1401b8250's strike is a plain `YS::ATTACK`
+                // (FUN_1403d1430): from where it came from.
+                strike: combat::StrikeFrom::Object {
+                    source: from,
+                    owner: from.unwrap_or(enemy_at),
+                },
                 rc: None,
             }
         })

@@ -208,6 +208,14 @@ const LIFE_FADE: f32 = 4.;
 /// An object's effects fade with it (FUN_1402c4480's caller, event frames).
 const OWNER_LEFT_FADE: f32 = 15.;
 
+/// FUN_1401626f0's colour of a map element: the scene tint (0x80 = 1.0)
+/// times DAT_1405a9c98 (1/128) in red, green and blue; alpha kept.
+fn map_tint_colour(colour: &mut [f32; 4], tint: [u8; 3]) {
+    for (c, &t) in colour.iter_mut().zip(&tint) {
+        *c = f32::from(t) * (1. / 128.);
+    }
+}
+
 /// A draw's colour times a look's tint.
 fn tinted(c: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|i| c[i] * tint[i])
@@ -1158,6 +1166,12 @@ pub fn tick(
             // The crowd is gone: its lists with it.
             r.instance.user = ::effect::UserLists::default();
         }
+        // FUN_1403f7040 → FUN_1401626f0, every frame: each live element of
+        // the map's container (DAT_140abcc08) takes the scene tint as its
+        // instance colour (+0x30; x DAT_1405a9c98 = 1/128), alpha untouched.
+        if r.group.is_some() {
+            map_tint_colour(&mut r.instance.colour, game.scene_tint);
+        }
         // FUN_1402bd190 → FUN_1401702c0: the map's elements are held still
         // while off screen or behind the map's occluders (viewClipStop).
         if r.group.is_some()
@@ -1703,6 +1717,15 @@ mod tests {
             }
             fx.running.retain(|r| !r.instance.finished());
         }
+    }
+
+    #[test]
+    fn a_map_element_takes_the_scene_tint_and_keeps_its_alpha() {
+        let mut c = [1., 1., 1., 0.25];
+        map_tint_colour(&mut c, [0x80, 0x40, 0]);
+        assert_eq!(c, [1., 0.5, 0., 0.25]);
+        map_tint_colour(&mut c, [0xff, 0x80, 0x80]);
+        assert_eq!(c, [255. / 128., 1., 1., 0.25]);
     }
 
     #[test]

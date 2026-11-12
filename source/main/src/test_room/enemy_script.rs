@@ -493,6 +493,9 @@ pub struct ScriptAttack {
     pub radius: f32,
     /// Sora's team (1) is in the attack's team mask.
     pub hits_sora: bool,
+    /// What its hits measure their direction from: a script's attack is a
+    /// `YS::ATTACK_MAGIC` (FUN_1404373e0).
+    pub strike: combat::StrikeFrom,
     /// A reaction command the attack carries (`attack_set_rc`,
     /// FUN_140437b70: +0x11c the command, +0x120 / +0x124 the sphere's
     /// radius and height, +0x128 the offset from its position).
@@ -554,6 +557,25 @@ pub struct LaserLooks {
     pub marks: [Vec<[u8; 4]>; 3],
 }
 
+/// FUN_1404373e0's view of a script's attack: a line (+0x8 bit 5), its
+/// movement when it moved (bit 2: position − previous position), and its
+/// position.
+pub fn attack_strike_from(a: &enemy::attack::Attack) -> combat::StrikeFrom {
+    use enemy::attack::flag;
+    let v = |p: [f32; 4]| [p[0], p[1], p[2]];
+    combat::StrikeFrom::Magic {
+        line: a.flags & flag::LINE != 0,
+        motion: (a.flags & flag::MOVED_FAR != 0).then(|| {
+            [
+                a.position[0] - a.previous[0],
+                a.position[1] - a.previous[1],
+                a.position[2] - a.previous[2],
+            ]
+        }),
+        centre: v(a.position),
+    }
+}
+
 /// The attack objects a world's scripts have placed.
 pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
     use enemy::attack::flag;
@@ -576,6 +598,7 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
                 previous: Some(v(a.previous)),
                 radius: a.current_radius(),
                 hits_sora: a.can_hit_team(SORA_TEAM),
+                strike: attack_strike_from(a),
                 rc: (a.rc.0 > 0).then(|| ScriptRc {
                     command: a.rc.0 as u16,
                     radius: a.rc.1,
@@ -903,6 +926,9 @@ pub fn hit_spheres(source: &ProbeSource, model: &str) -> Vec<([f32; 3], f32)> {
 #[derive(Clone, Debug)]
 pub struct MadeTarget {
     pub id: u32,
+    /// Its place and heading, for a hit's direction (FUN_1403ce740).
+    pub position: bevy::math::Vec3,
+    pub yaw: f32,
     pub spheres: Vec<(bevy::math::Vec3, f32)>,
 }
 
@@ -1585,12 +1611,12 @@ impl ScriptBrain {
 
     /// The attacks the script applied to Sora directly, with their parameter
     /// ids (an attack freed since is dropped).
-    pub fn take_strikes(&mut self) -> Vec<(usize, i32, i32)> {
+    pub fn take_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
         std::mem::take(&mut self.strikes)
             .into_iter()
             .filter_map(|slot| {
                 let a = self.world.attacks.get(slot)?.as_ref()?;
-                Some((slot, a.param_id, a.param_extra))
+                Some((slot, a.param_id, a.param_extra, attack_strike_from(a)))
             })
             .collect()
     }
@@ -1828,6 +1854,23 @@ impl ScriptBrain {
                                 .push((object, player::magic::Fx::Start { key, id, bound, at }));
                         }
                     }
+                }
+                // Frame trigger 1 (FUN_14040dd70 case 1): FUN_1402c6b30(its own
+                // container, id, 1, 1), bound to the object whose motion
+                // reached it, under the handle trigger 0x10 gave its script.
+                // [I] Another object's starts where that object stands, as
+                // its script effects do.
+                Event::MotionEffect { object, id, handle } if self.fx.drawn => {
+                    let key = self.fx.key_base | u64::from(handle);
+                    self.fx.handles.insert(handle, (key, self.fx.tick));
+                    let (bound, at) = if object == self.object.id {
+                        (self.fx.anchor, None)
+                    } else {
+                        (None, self.object_position(object))
+                    };
+                    self.fx
+                        .calls
+                        .push((object, player::magic::Fx::Start { key, id, bound, at }));
                 }
                 Event::EffectCommand {
                     trap,
@@ -2490,6 +2533,13 @@ impl ScriptBrain {
         damage
     }
 
+    /// The room's effect key of the boss's death effect (DAT_142ae7d38,
+    /// FUN_1403f8c60) once its start reached the tracked path.
+    pub fn dead_boss_effect_key(&self) -> Option<u64> {
+        let handle = self.world.dead_boss_effect?;
+        self.fx.handles.get(&handle).map(|&(key, _)| key)
+    }
+
     /// The objects the script made that have HIT spheres, placed in the
     /// scene by their position and heading.
     pub fn made_targets(&self) -> Vec<MadeTarget> {
@@ -2503,6 +2553,8 @@ impl ScriptBrain {
                 let turn = bevy::math::Quat::from_rotation_y(o.sys.yaw);
                 MadeTarget {
                     id: o.id,
+                    position: at,
+                    yaw: o.sys.yaw,
                     spheres: o
                         .sys
                         .hit_shapes

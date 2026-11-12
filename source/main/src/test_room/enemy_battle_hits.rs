@@ -42,6 +42,24 @@ struct Candidate {
     /// Applied by `attack_strike`: no hit callback runs for it.
     direct: bool,
     shapes: Vec<(u8, usize, Vec3, f32, f32, Option<Vec3>)>,
+    /// A script attack's direction rule (`YS::ATTACK_MAGIC`); `None` for a
+    /// motion window, an `YS::ATTACK_OBJ` of the actor itself.
+    strike: Option<combat::StrikeFrom>,
+}
+
+/// The direction rule of an actor's motion window: the actor is its owner
+/// and direction object, unless an ATKP row of team 1 names Sora
+/// (FUN_1403cf830).
+fn window_strike(at: Vec3, team: u8, sora_at: Vec3) -> combat::StrikeFrom {
+    let source = if combat::strike_from_player(team) {
+        sora_at
+    } else {
+        at
+    };
+    combat::StrikeFrom::Object {
+        source: Some(source.to_array()),
+        owner: at.to_array(),
+    }
 }
 
 /// Script attack objects use window numbers from here up so they never collide
@@ -59,6 +77,9 @@ struct Volume {
     guard: bool,
     /// A party member's volume (party_room::OutVolume): the member, its
     /// attacker stats and origin, and whether it sweeps like a spell's.
+    /// `origin` is also a Keyblade window's: the Keyblade object plays the
+    /// window, so it is the attack's owner and direction object
+    /// (FUN_1403cf830); `None` is Sora's place.
     member: Option<usize>,
     stats: Option<combat::AttackerStats>,
     origin: Option<Vec3>,
@@ -196,6 +217,10 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         }
         let f = frame.min(blade.len() - 1);
         let to_model = weapon[f.min(weapon.len() - 1)] * blade[f];
+        // The Keyblade object's place (+0x888: its world matrix's
+        // translation, keyblade_origin): the windows' direction object.
+        let blade_at =
+            sora_at + sora_turn * weapon[f.min(weapon.len() - 1)].transform_point3(Vec3::ZERO);
         for (window, &(start, end, atkp, group)) in hits.iter().enumerate() {
             if frame < start as usize || frame >= end as usize || !ensure_attack_rows(rt, atkp, 0) {
                 continue;
@@ -223,7 +248,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 guard: matches!(rt.rows[&atkp].kind, 2 | 3),
                 member: None,
                 stats: None,
-                origin: None,
+                origin: Some(blade_at),
                 swept: false,
                 pax: None,
                 container: None,
@@ -536,7 +561,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         battle.brain.group_on(s.group, groups)
                             && overlap(Vec3::from_array(c), *radius, *height, *radius == *height, s)
                     }) {
-                        outgoing = Some((v.clone(), shape.clone(), Vec3::from_array(c)));
+                        outgoing = Some((v.clone(), shape.clone(), Vec3::from_array(c), *centre));
                         break;
                     }
                 }
@@ -547,7 +572,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             .contacts
             .outgoing_previous
             .retain(|(key, _), _| live_keys.contains(key));
-        if let Some((v, target, centre)) = outgoing {
+        if let Some((v, target, centre, volume_centre)) = outgoing {
             // The volume hit an actor: it no longer tests the map (wall_hit.rs).
             wall.struck(v.key);
             let rows = &rt.steps[&(v.atkp, v.sub)];
@@ -561,12 +586,13 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         (index, rows[index].interval)
                     });
             let attack = params_of(&rows[row]);
-            let direction = (v.moving.unwrap_or(if v.magic.is_some() || v.swept {
-                at - centre
-            } else {
-                at - v.origin.unwrap_or(sora_at)
-            }) * Vec3::new(1., 0., 1.))
-            .normalize_or(sora_facing);
+            let heading = Vec3::new(battle.brain.yaw().sin(), 0., battle.brain.yaw().cos());
+            let direction = Vec3::from_array(combat::strike_direction(
+                volume_strike(&v, volume_centre, rows[row].team, sora_at),
+                rows[row].reaction,
+                at.to_array(),
+                heading.to_array(),
+            ));
             // FUN_1403d1730 reads the victim before the hit lands: its
             // "cannot be damaged" test and the record pick the spark's
             // context; FUN_1403ce740 its resists.
@@ -737,8 +763,13 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         let index = battle_tables::step_index(rows, count);
                         (index, rows[index].interval)
                     });
-                let direction =
-                    ((t.spheres[0].0 - contact) * Vec3::new(1., 0., 1.)).normalize_or(sora_facing);
+                // FUN_1403ce740 on the made object: its place and heading.
+                let direction = Vec3::from_array(combat::strike_direction(
+                    volume_strike(v, contact, rows[row].team, sora_at),
+                    rows[row].reaction,
+                    t.position.to_array(),
+                    [t.yaw.sin(), 0., t.yaw.cos()],
+                ));
                 // The same spark and sound as on the actor (FUN_1403cff40
                 // walks every battle object), on the struck HIT sphere.
                 // [U] The made object's entry is not tracked, so its own
@@ -824,6 +855,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     .flatten()
                     .map(|s| (s.shape, s.ordinal, s.centre, s.radius, s.height, None))
                     .collect(),
+                strike: None,
             })
             .collect();
         for a in battle.brain.script_attacks() {
@@ -848,11 +880,12 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     a.radius,
                     a.previous.map(Vec3::from_array),
                 )],
+                strike: Some(a.strike),
             });
         }
         // An attack a script applied to Sora directly (`attack_strike`) lands
         // on her first body sphere without a sweep.
-        for (slot, id, extra) in battle.brain.take_script_strikes() {
+        for (slot, id, extra, strike) in battle.brain.take_script_strikes() {
             let (Ok(id), Ok(sub), Some(&(body, ..))) = (
                 u16::try_from(id),
                 u8::try_from(extra.max(0)),
@@ -867,6 +900,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 script_slot: Some(slot),
                 direct: true,
                 shapes: vec![(3, 0, body, 0., 0., None)],
+                strike: Some(strike),
             });
         }
         // The spheres of this actor's attacks, for the party members.
@@ -924,6 +958,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     points: combat::swept(centre.to_array(), prior.map(|p| p.to_array()), radius),
                     rows: rows.clone(),
                     only: None,
+                    strike: cand.strike,
                 });
             }
             if vitals.record.has(ids.0) {
@@ -1061,6 +1096,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                             (centre, body, body_radius),
                             cand.script_slot.filter(|_| !cand.direct),
                             cand.direct,
+                            cand.strike,
                         ));
                     }
                 }
@@ -1102,9 +1138,19 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             (claw_at, body_at, body_radius),
             script_slot,
             direct,
+            strike,
         )) = incoming
         {
             *hero_hit_tick = Some(tick);
+            // FUN_1403ce740 on Sora: his place and heading.
+            let strike_to_sora = |row: &battle_tables::Attack| {
+                Vec3::from_array(combat::strike_direction(
+                    strike.unwrap_or_else(|| window_strike(at, row.team, sora_at)),
+                    row.reaction,
+                    sora_at.to_array(),
+                    sora_facing.to_array(),
+                ))
+            };
             if let Some(slot) = script_slot {
                 battle.brain.mark_script_attack(slot);
             }
@@ -1123,7 +1169,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     &rows[0],
                     battle.assets.object_id,
                     (claw_at, body_at, body_radius),
-                    ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
+                    strike_to_sora(&rows[0]),
                     (4, vitals.target.weakness),
                     (sound_at, player.position),
                     effect_queue,
@@ -1191,7 +1237,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     );
                 }
             }
-            let direction = ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
+            let direction = strike_to_sora(&rows[row]);
             let hit = player::Hit {
                 reaction: attack.reaction,
                 original: attack.reaction,
@@ -1237,6 +1283,32 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 battle.brain.attack_reached_player(script_slot, atkp);
             }
         }
+    }
+}
+
+/// What a volume of Sora's side measures its hit direction from
+/// (combat::strike_direction). A spell's and a member's spell are
+/// `YS::ATTACK_MAGIC`: its movement or its centre (`centre`, +0xe4). The
+/// others are motion windows (`YS::ATTACK_OBJ`) of the object that plays
+/// them: the Keyblade, the member, else Sora; an ATKP row of team 1 measures
+/// from Sora instead (FUN_1403cf830).
+fn volume_strike(v: &Volume, centre: Vec3, team: u8, sora_at: Vec3) -> combat::StrikeFrom {
+    if v.magic.is_some() || v.swept {
+        return combat::StrikeFrom::Magic {
+            line: false,
+            motion: v.moving.map(|m| m.to_array()),
+            centre: centre.to_array(),
+        };
+    }
+    let owner = v.origin.unwrap_or(sora_at);
+    let source = if combat::strike_from_player(team) {
+        sora_at
+    } else {
+        owner
+    };
+    combat::StrikeFrom::Object {
+        source: Some(source.to_array()),
+        owner: owner.to_array(),
     }
 }
 

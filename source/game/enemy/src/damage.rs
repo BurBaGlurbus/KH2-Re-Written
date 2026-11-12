@@ -426,6 +426,7 @@ impl Object {
         self.sys.state_flags |= state_flag::DEAD_MARKED;
         if self.sys.class_flags & class_flag::BOSS != 0 {
             let handle = world.next_effect_handle();
+            world.dead_boss_effect = Some(handle);
             world.events.push(Event::EffectStart {
                 object: self.id,
                 effect: 0,
@@ -730,6 +731,19 @@ mod tests {
             code: 4,
             argument: 2230
         }));
+        // FUN_1403f8c60: element 0 bound to him, its handle kept as the
+        // dead boss's effect (DAT_142ae7d38).
+        let started = world.events.iter().find_map(|e| match e {
+            Event::EffectStart {
+                effect: 0,
+                bound: true,
+                handle,
+                ..
+            } => Some(*handle),
+            _ => None,
+        });
+        assert!(started.is_some());
+        assert_eq!(world.dead_boss_effect, started);
         // Dead: further hits only feed the gauge.
         assert_eq!(
             o.take_hit(&mut world, &NullEnv, &hit(&finisher, &SORA, true)),

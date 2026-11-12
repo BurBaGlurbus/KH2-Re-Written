@@ -31,6 +31,9 @@ pub struct Attack {
     pub power: u16,
     pub element: u8,
     pub reaction: u8,
+    /// Team (+0x8): 0 takes the owner's; 1 also makes Sora the object the
+    /// hit's direction is measured from (FUN_1403cf830); 3 counts as 4.
+    pub team: u8,
     pub knockback: [i16; 2],
     pub flags: u8,
     /// Sound id played on a hit when non-negative (executable: +0x1C read
@@ -84,6 +87,7 @@ fn parse_row(rec: &[u8]) -> io::Result<Attack> {
         power: u16_at(rec, 6)?,
         element: rec[9],
         reaction: rec[10],
+        team: rec[8],
         knockback: [i16_at(rec, 12)?, i16_at(rec, 14)?],
         flags: rec[18],
         hit_sound: u32_at(rec, 0x1c)? as i32,

@@ -2335,6 +2335,10 @@ pub struct ClawSample {
     pub rows: Vec<data::battle_tables::Attack>,
     /// The tour's synthetic claws name the one member they are for.
     pub only: Option<usize>,
+    /// A script attack's direction rule (`YS::ATTACK_MAGIC`,
+    /// FUN_1404373e0); `None` for a motion window, measured from the
+    /// attacker's place (`Source::from`).
+    pub strike: Option<combat::StrikeFrom>,
 }
 
 /// The Shadow's candidate key; a gallery enemy's is its actor id + 1, the
@@ -2673,6 +2677,28 @@ struct Blow<'a> {
     claw: Vec3,
     /// The attacker's origin (the hit travels away from it).
     from: Vec3,
+    /// A script attack's own direction rule; `None` for the attacker's
+    /// motion window (ClawSample::strike).
+    strike: Option<combat::StrikeFrom>,
+}
+
+impl Blow<'_> {
+    /// FUN_1403ce740 on the member at `at` facing `yaw`: the claw's rule,
+    /// or a motion window's (`YS::ATTACK_OBJ` from the attacker's place).
+    /// [I] An enemy row of team 1 (Sora's side) would measure from Sora;
+    /// such a row cannot reach a member, so it is not looked for.
+    fn direction(&self, row: &data::battle_tables::Attack, at: [f32; 3], yaw: f32) -> Vec3 {
+        let from = self.strike.unwrap_or(combat::StrikeFrom::Object {
+            source: Some(self.from.to_array()),
+            owner: self.from.to_array(),
+        });
+        Vec3::from_array(combat::strike_direction(
+            from,
+            row.reaction,
+            at,
+            [yaw.sin(), 0., yaw.cos()],
+        ))
+    }
 }
 
 /// `FUN_1401b0290` → `FUN_1403d60c0` for a member: the record, the HP
@@ -2754,7 +2780,7 @@ fn take_hit<W: player::World>(
         voices.push(2);
     }
     m.event = gauge_event(m.hp == 0, attack.reaction, damage);
-    let away = ((blow.body.0 - blow.from) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
+    let away = blow.direction(&rows[row], m.follower.position, m.follower.yaw);
     let hit = player::Hit {
         reaction: attack.reaction,
         original: attack.reaction,
@@ -2914,6 +2940,7 @@ pub fn receive<W: player::World>(
             body,
             claw: claw.centre,
             from: src.from,
+            strike: claw.strike,
         };
         let was_casting = m.cast.is_some();
         let (taken, row) = take_hit(src, m, &blow, world);
@@ -2942,7 +2969,8 @@ pub fn receive<W: player::World>(
                 effect: rows[row].hit_effect,
                 random: rows[row].hit_effect_random,
                 contact: body.0 + across + Vec3::Y * y,
-                direction: ((body.0 - src.from) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
+                // The damage record's direction (FUN_1403ce740).
+                direction: blow.direction(&rows[row], m.follower.position, m.follower.yaw),
                 victim: HitVictim::Member(index),
                 context: 1,
             });
@@ -3038,6 +3066,7 @@ pub fn probe_claw(game: &mut Game, member: usize, atkp: u16, shield: bool) -> bo
         points: vec![centre.to_array()],
         rows,
         only: Some(member),
+        strike: None,
     });
     true
 }

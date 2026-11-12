@@ -561,9 +561,11 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
 /// FUN_1401626f0: the map chunks' and the actors' colour is the scene tint
 /// (0x80 = 1.0; its light table and FUN_14016f2b0's list) and the fog colour
 /// is the area record's times the tint (bytes, `>> 7`). It reaches only the
-/// map's effects, never an object's. [U] The map effects' colour (its loop
-/// over the effect groups), FUN_1401714d0, and a tinted neutral fog turning
-/// fog on are not carried out.
+/// map's effects, never an object's: their instance colour is set in
+/// `drive_fx` (its loop over the effect groups). [U] FUN_1401714d0, a tinted
+/// neutral fog turning fog on, and FUN_1403f7040's stop (FUN_1401625f0) and
+/// restart (FUN_140162460) of the map effects at a black tint are not
+/// carried out.
 pub fn map_tint(
     game: Res<Game>,
     mut materials: ResMut<Assets<FogMaterial>>,
@@ -1566,10 +1568,19 @@ pub fn mission_tick(
         })
         .and_then(|a| {
             let b = a.battle.as_ref()?;
-            // [I] The death effect rides bone 161, the bone of his TARGET
-            // shape; its centre stands in for the effect's position.
-            let at = b.pose.targets.first().map(|s| s.centre)?;
-            Some((a.yaw, at))
+            // FUN_140406a90 states 4 and 8: the dead boss's matrix
+            // (DAT_142ae7d30), then the position of his death effect
+            // (DAT_142ae7d38, FUN_1402be970) while it lives
+            // (FUN_1402be780); once it has ended the base stays.
+            let follow = match &b.brain {
+                enemy_battle::Brain::Script(s) => s
+                    .dead_boss_effect_key()
+                    .and_then(|k| game.fx_live.get(&k))
+                    .filter(|l| l.tracked && l.alive)
+                    .map(|l| Vec3::from_array(l.pos)),
+                _ => None,
+            };
+            Some((a.yaw, a.position, follow))
         });
     let mut done = false;
     let mut camera = None;
@@ -1589,15 +1600,16 @@ pub fn mission_tick(
                 && *f < end
             {
                 *f += step;
-                let (yaw, at) = match anchor {
-                    Anchor::Sora => Some(sora),
+                // (yaw, the matrix's place, what the place follows).
+                let (yaw, root, at) = match anchor {
+                    Anchor::Sora => Some((sora.0, sora.1, Some(sora.1))),
                     Anchor::DeadBoss => boss,
                 }
-                .map_or((None, None), |(y, p)| (Some(y), Some(p)));
+                .map_or((None, None, None), |(y, r, p)| (Some(y), Some(r), p));
                 // The matrix is taken once; the position follows.
-                o.anchor = match (o.anchor, yaw, at) {
-                    (Some((y, _)), _, Some(p)) => Some((y, p)),
-                    (None, Some(y), Some(p)) => Some((y, p)),
+                o.anchor = match (o.anchor, yaw, root, at) {
+                    (Some((y, _)), _, _, Some(p)) => Some((y, p)),
+                    (None, Some(y), Some(r), p) => Some((y, p.unwrap_or(r))),
                     (old, ..) => old,
                 };
             }

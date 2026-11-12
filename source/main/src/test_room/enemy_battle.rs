@@ -373,8 +373,9 @@ impl Brain {
         }
     }
     /// The attacks a script applied to Sora directly this frame
-    /// (`attack_strike`): slot, parameter id and extra.
-    pub fn take_script_strikes(&mut self) -> Vec<(usize, i32, i32)> {
+    /// (`attack_strike`): slot, parameter id, extra and what its direction
+    /// is measured from.
+    pub fn take_script_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
         match self {
             Self::Script(a) => a.take_strikes(),
             _ => Vec::new(),
@@ -1270,6 +1271,12 @@ pub struct Spawned {
 }
 
 impl BattleActor {
+    /// A script brain whose effects play on the tracked path (it has object
+    /// PAXes to start them from).
+    pub fn draws_script_effects(&self) -> bool {
+        matches!(self.brain, Brain::Script(_)) && self.script_fx.is_some()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn load(
         source: &Arc<ProbeSource>,
