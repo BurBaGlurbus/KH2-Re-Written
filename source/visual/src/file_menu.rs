@@ -394,7 +394,7 @@ impl FileMenu {
     fn build_top(&mut self, seq0: &Sequence, cursor: usize) {
         let label = match self.menu.kind() {
             save::menu::Kind::Title => message::LOAD,
-            save::menu::Kind::SavePoint { .. } => message::SAVE,
+            save::menu::Kind::SavePoint { .. } | save::menu::Kind::Ending => message::SAVE,
         };
         let tab = self.s0.create(
             seq0,

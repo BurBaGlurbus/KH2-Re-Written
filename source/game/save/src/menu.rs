@@ -65,6 +65,12 @@ pub enum Kind {
     SavePoint { world_map: bool },
     /// The title's Load list.
     Title,
+    /// The ending's save menu (menu mode 4, FUN_1402eaea0 sets
+    /// DAT_140bee0c1): FUN_1402eb150 starts it in phase 1, which goes
+    /// straight to the Save list; back from the list leaves the menu
+    /// (FUN_1402e91d0), and a finished save ends it too (FUN_1402e8930
+    /// answers 0x18, the title, in place of 0xc, the list).
+    Ending,
 }
 
 /// What the player pressed this frame.
@@ -232,6 +238,9 @@ impl Menu {
             Kind::SavePoint { .. } => Screen::Top { cursor: 0 },
             Kind::Title => Screen::List {
                 purpose: Purpose::Load,
+            },
+            Kind::Ending => Screen::List {
+                purpose: Purpose::Save,
             },
         };
         let mut menu = Self {
@@ -501,7 +510,7 @@ impl Menu {
                             self.close_dialog();
                         }
                     }
-                    Kind::Title => self.events.push(Event::Closed),
+                    Kind::Title | Kind::Ending => self.events.push(Event::Closed),
                 }
             }
             Input::Left | Input::Right => {}
@@ -797,6 +806,17 @@ mod tests {
         );
         let wp = Menu::new(Kind::SavePoint { world_map: true }, &b, None);
         assert_eq!(wp.top_rows().len(), 3);
+    }
+
+    #[test]
+    fn the_ending_menu_opens_on_the_save_list_and_back_leaves() {
+        let mut b = fake();
+        let mut m = Menu::new(Kind::Ending, &b, None);
+        assert!(m.view().top.is_none());
+        assert_eq!(m.view().list, Some(Purpose::Save));
+        let _ = events(&mut m);
+        m.input(Input::Back, &mut b);
+        assert_eq!(events(&mut m), [Event::Closed]);
     }
 
     #[test]

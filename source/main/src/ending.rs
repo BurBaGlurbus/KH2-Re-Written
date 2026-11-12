@@ -6,22 +6,27 @@
 //! BATTLE REPORT over it and `vagstream/End_Piano.win32.scd` playing.
 //! Decide asks to save, back to end the game without saving.
 //!
-//! Save opens the save menu (FUN_14031ad20(4, 10): menu mode 4, the save
-//! menu FUN_1402eaea0, then mode 10, this screen again; FUN_14031aac0 moves
-//! the queue). Leaving it comes back to this screen as it was, the picture
-//! and the report held and End_Piano still playing (FUN_14031b960 "wiped":
-//! no second clear, no second stream); its Title Screen goes to the title
-//! and clears the queue (FUN_1402e9060). End Game's Yes goes to the title
-//! (game request 3).
+//! Save plays the wipe (0x7554, `pause.2ld`) and opens the save menu
+//! (FUN_14031ad20(4, 10): mode 4, the save menu FUN_1402eaea0, then mode
+//! 10, this screen again; FUN_14031aac0 moves the queue). That menu starts
+//! on the Save list. A finished save goes to the title (FUN_1402e8930 answer
+//! 0x18, game request 3, the queue cleared). Back from the list comes back
+//! to this screen as it was under the opening wipe, the picture and the
+//! report held and End_Piano still playing (FUN_14031b960 "wiped": no
+//! second clear, no second stream), input held until the wipe is gone.
+//! End Game's Yes goes to the title (game request 3).
 //!
 //! The report's texts are `ending.2ld` sequence 1 SpriteMessages playing
 //! their entry groups (FUN_14031c410); the Save (OK) and End Game (No /
 //! Yes) questions are sequence 0's box, rows, glove and LightCur
-//! (FUN_14031b020 / FUN_14031b220 / FUN_14031be80). Not ported: the wipe
-//! (0x7554) between this screen and the save menu, and the pause-menu-hosted
-//! variant.
+//! (FUN_14031b020 / FUN_14031b220 / FUN_14031be80). Not ported: the
+//! pause-menu-hosted variant.
 use bevy::{app::AppExit, prelude::*};
-use data::{path_lookup::Library, probe_source::ProbeSource, sprite_sequence::Sequence};
+use data::{
+    path_lookup::Library,
+    probe_source::ProbeSource,
+    sprite_sequence::{Quad, Sequence},
+};
 use std::path::PathBuf;
 use visual::{
     field_command_menu::Font,
@@ -290,6 +295,12 @@ struct Ending {
     left: Option<bool>,
     /// The save menu (`save.2ld`), open after Save; None when it is missing.
     files: Option<crate::save_files::Files>,
+    /// Save's steps, the wipe, and whether the menu saved.
+    flow: Flow,
+    wipe: Option<Wipe>,
+    saved: bool,
+    /// The logical pad (FUN_14039b780): presses and the menu's repeat.
+    pad: visual::controller::Pad,
     /// Steam root and manifest, for the title.
     source_args: [String; 2],
     /// `--then-title <config>`: the title's config when no hand-over flow
@@ -380,6 +391,15 @@ fn setup(
             }
         }
     }
+    if let Some(w) = e.wipe.as_mut() {
+        for k in 0..w.menu.image_sizes.len() {
+            let sheet = match w.menu.replacements[k].take() {
+                Some(t) => frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale),
+                None => frame.add_sheet(&mut images, vec![0; 4], [1, 1], 1.),
+            };
+            w.sheets.push(sheet);
+        }
+    }
 }
 
 /// The title after this screen: the game's hand-over flow, else the title
@@ -403,32 +423,118 @@ fn to_title(e: &Ending) {
     println!("kh2fm-handoff Title");
 }
 
-/// The save menu while it is open: true while it holds the screen. Leaving
-/// it brings this screen back as it was; Title Screen ends the part.
-fn file_menu_tick(e: &mut Ending, trig: u64, exit: &mut MessageWriter<AppExit>) -> bool {
+/// Where Save stands (FUN_14031b220 phase 1 → the wipe → mode 4 → mode 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    /// The report and its questions.
+    Report,
+    /// The wipe covers the screen (FUN_14031adc0: group 5, then 1).
+    WipeIn,
+    /// The save menu over the held wipe.
+    Menu,
+    /// Back from the menu: the wipe opens (FUN_14031a690: group 4) and
+    /// input waits until it is gone (DAT_140bef414, LAB_14031c2f0).
+    WipeOut,
+}
+
+/// `pause.2ld` sequence 0 (menu file slot 0, FUN_1402e3d80(0)): the wipe's
+/// groups, priority 0x7554 (FUN_14031adc0 / FUN_14031a690 /
+/// FUN_14031aec0).
+const WIPE_IN: usize = 5;
+const WIPE_HOLD: usize = 1;
+const WIPE_OUT: usize = 4;
+const PRIO_WIPE: u32 = 0x7554;
+
+/// The wipe's art (`pause.2ld`) and sprite.
+struct Wipe {
+    menu: Menu2ld,
+    sheets: Vec<usize>,
+    sprites: Sprites,
+    id: Option<Id>,
+}
+
+/// Save's steps after the OK: true while they hold the screen's input.
+fn save_flow(e: &mut Ending, exit: &mut MessageWriter<AppExit>) -> bool {
+    if let Some(w) = e.wipe.as_mut()
+        && let Some(seq) = w.menu.layout.sequences.first()
+    {
+        w.sprites.update(seq);
+    }
+    match e.flow {
+        Flow::Report => false,
+        Flow::WipeIn => {
+            let covered = e.wipe.as_ref().is_none_or(|w| {
+                w.id.is_none_or(|id| w.sprites.get(id).player.group == WIPE_HOLD)
+            });
+            if covered {
+                open_save_menu(e);
+            }
+            true
+        }
+        Flow::Menu => {
+            menu_tick(e, exit);
+            true
+        }
+        Flow::WipeOut => {
+            let gone = e
+                .wipe
+                .as_ref()
+                .is_none_or(|w| w.id.is_none_or(|id| w.sprites.done(id)));
+            if gone {
+                eprintln!("Ending: the wipe has opened at tick {}.", e.ticks);
+                if let Some(w) = e.wipe.as_mut() {
+                    w.id = None;
+                }
+                e.flow = Flow::Report;
+                e.left = None;
+            }
+            true
+        }
+    }
+}
+
+/// Mode 4 (FUN_1402eaea0 → FUN_1402eb150 phase 1): the Save list at once.
+fn open_save_menu(e: &mut Ending) {
     let Some(f) = e.files.as_mut() else {
-        return false;
+        e.flow = Flow::Report;
+        e.left = None;
+        return;
+    };
+    f.backend.set_snapshot(e.image.clone());
+    let menu = save::menu::Menu::new(save::menu::Kind::Ending, &f.backend, f.last_slot);
+    f.ui = Some(visual::file_menu::FileMenu::new(
+        menu,
+        f.texts.clone(),
+        &f.menu.layout,
+        e.font.widths.clone(),
+    ));
+    e.flow = Flow::Menu;
+    eprintln!("Ending: the save menu opens at tick {}.", e.ticks);
+}
+
+/// The save menu while it is open. A finished save goes to the title
+/// (FUN_1402e8930 answers 0x18: the screen fades, the stream fades over
+/// 0x3c, game request 3); back leaves it for this screen again.
+fn menu_tick(e: &mut Ending, exit: &mut MessageWriter<AppExit>) {
+    let Some(f) = e.files.as_mut() else {
+        return;
     };
     let Some(ui) = f.ui.as_mut() else {
-        return false;
+        return;
     };
-    let pressed = crate::save_files::inputs(trig, trig);
+    let pressed = crate::save_files::inputs(e.pad.pressed, e.pad.repeat);
     let layout = &f.menu.layout;
     let mut sounds = Vec::new();
-    let mut title = false;
     for ev in ui.frame(layout, &mut f.backend, &pressed) {
         match ev {
             save::menu::Event::Sound(n) => sounds.push(n as u32),
             save::menu::Event::Saved { slot } => {
                 f.last_slot = Some(slot);
+                e.saved = true;
                 eprintln!(
                     "Ending: the clear saved in slot {slot} at tick {}.",
                     e.ticks
                 );
-            }
-            // FUN_1402e9060: game request 3, the queued return cleared.
-            save::menu::Event::ReturnToTitle => {
-                title = true;
                 ui.close(layout);
             }
             _ => ui.close(layout),
@@ -441,27 +547,28 @@ fn file_menu_tick(e: &mut Ending, trig: u64, exit: &mut MessageWriter<AppExit>) 
     for s in sounds {
         play(e, s);
     }
-    if title {
-        eprintln!(
-            "Ending: Title Screen from the save menu at tick {}.",
-            e.ticks
-        );
+    if !finished {
+        return;
+    }
+    if e.saved {
+        eprintln!("Ending: saved, to the title at tick {}.", e.ticks);
         if let Some(out) = e.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
         {
             mixer.fade(MUSIC_KEY, 0., 1., audio::FadeEnd::Stop);
         }
-        e.left = Some(true);
         to_title(e);
         exit.write(AppExit::Success);
-        return true;
+        return;
     }
-    if finished {
-        // Mode 10 again, wiped: the screen as it was, input back.
-        eprintln!("Ending: back from the save menu at tick {}.", e.ticks);
-        e.left = None;
+    // Mode 10 again, wiped: the screen as it was under the opening wipe.
+    eprintln!("Ending: back from the save menu at tick {}.", e.ticks);
+    if let Some(w) = e.wipe.as_mut()
+        && let (Some(id), Some(seq)) = (w.id, w.menu.layout.sequences.first())
+    {
+        w.sprites.close(seq, id, WIPE_OUT);
     }
-    true
+    e.flow = Flow::WipeOut;
 }
 
 fn play(e: &mut Ending, id: u32) {
@@ -811,10 +918,11 @@ fn tick(
             mixer.play(m.clip, MUSIC_KEY, m.volume, 1.);
         }
     }
-    let pressed = |k: &[KeyCode], b: GamepadButton| {
-        keys.any_just_pressed(k.iter().copied()) || pads.iter().any(|p| p.just_pressed(b))
+    let held = |k: &[KeyCode], b: GamepadButton| {
+        keys.any_pressed(k.iter().copied()) || pads.iter().any(|p| p.pressed(b))
     };
-    let mut trig = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks));
+    // An autoplay key is held for its one tick.
+    let mut bits = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks));
     for (bit, k, b) in [
         (
             UP,
@@ -847,13 +955,16 @@ fn tick(
             GamepadButton::DPadRight,
         ),
     ] {
-        if pressed(k, b) {
-            trig |= bit;
+        if held(k, b) {
+            bits |= bit;
         }
     }
-    // The save menu holds the screen; the report and picture wait as they
-    // were (FUN_14031b960 wiped: back in their hold groups).
-    if file_menu_tick(e, trig, &mut exit) {
+    e.pad.update(bits, 1.);
+    let trig = e.pad.pressed;
+    // Save's wipe and menu hold the input; the report and picture wait as
+    // they were (FUN_14031b960 wiped: back in their hold groups).
+    let holding = save_flow(e, &mut exit);
+    if e.flow == Flow::Menu {
         return;
     }
     let layout = &e.menu.layout;
@@ -869,7 +980,7 @@ fn tick(
     if let Some(q) = e.dialog.as_mut() {
         q.place_light(&mut e.dialog_sprites, dialog_seq);
     }
-    if e.left.is_some() {
+    if holding || e.left.is_some() {
         return;
     }
     let mut sounds = Vec::new();
@@ -932,29 +1043,21 @@ fn tick(
     if let Some(save) = leave {
         e.left = Some(save);
         if save {
-            // Save: the save menu, End_Piano still playing (DAT_140bef410
-            // = 1 keeps the stream); the screen comes back after it.
+            // Save: the wipe covers the screen, then the save menu, with
+            // End_Piano still playing (DAT_140bef410 = 1 keeps the stream).
             if let Err(err) = crate::save_files::write_handoff(&e.image) {
                 eprintln!("Clear data could not be kept: {err}");
             }
-            match e.files.as_mut() {
-                Some(f) => {
-                    f.backend.set_snapshot(e.image.clone());
-                    let menu = save::menu::Menu::new(
-                        save::menu::Kind::SavePoint { world_map: false },
-                        &f.backend,
-                        f.last_slot,
-                    );
-                    f.ui = Some(visual::file_menu::FileMenu::new(
-                        menu,
-                        f.texts.clone(),
-                        &f.menu.layout,
-                        e.font.widths.clone(),
-                    ));
-                    eprintln!("Ending: the save menu opens at tick {}.", e.ticks);
-                }
-                None => e.left = None,
+            e.flow = Flow::WipeIn;
+            if let Some(w) = e.wipe.as_mut()
+                && let Some(seq) = w.menu.layout.sequences.first()
+            {
+                w.id = Some(
+                    w.sprites
+                        .create(seq, PRIO_WIPE, 0, WIPE_IN, Some(WIPE_HOLD), None),
+                );
             }
+            eprintln!("Ending: the wipe starts at tick {}.", e.ticks);
         } else {
             // End Game, Yes: game request 3, the title with nothing saved;
             // the stream fades over 0x3c.
@@ -972,61 +1075,58 @@ fn tick(
 
 fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
     let e = &*ending;
-    // The save menu over black: the wipe's callback takes the screen's
-    // sprites out (FUN_14031bc50) and the mode's exit frees them.
+    let font = Font {
+        widths: &e.font.widths,
+        pad: 1,
+    };
+    let push = |frame: &mut Ui2dFrame, sheets: &[usize], d: Vec<(Sheet, Vec<Quad>)>| {
+        for (sheet, quads) in d {
+            let slot = match sheet {
+                Sheet::Art(image) => sheets.get(image).copied(),
+                Sheet::Font => Some(e.font_sheet),
+                Sheet::Icon => Some(e.icon_sheet),
+            };
+            if let Some(slot) = slot {
+                frame.draws.push((slot, quads));
+            }
+        }
+    };
+    // Under the held wipe the menu mode has changed: the wipe's callback
+    // takes this screen's sprites out (FUN_14031bc50) and its exit frees
+    // them, so only the wipe and the save menu draw.
+    if e.flow != Flow::Menu {
+        for b in menu_screen::draw(&e.menu, &e.task, [0, 0]) {
+            if let Some(&sheet) = e.sheets.get(b.image) {
+                frame.draws.push((sheet, b.quads));
+            }
+        }
+        let seqs = &e.menu.layout.sequences;
+        // The report (0x753b / 0x753c) under the question (0x753d / 0x754a).
+        for (sprites, seq) in [(&e.report, REPORT_SEQ), (&e.dialog_sprites, DIALOG_SEQ)] {
+            if let Some(seq) = seqs.get(seq) {
+                push(&mut frame, &e.sheets, sprites.draw(seq, &font));
+            }
+        }
+    }
+    // The wipe (0x7554) over this screen, under the save menu (0x7557..).
+    if let Some(w) = &e.wipe
+        && w.id.is_some()
+        && let Some(seq) = w.menu.layout.sequences.first()
+    {
+        push(&mut frame, &w.sheets, w.sprites.draw(seq, &font));
+    }
     if let Some(f) = &e.files
         && let Some(ui) = &f.ui
     {
-        let font = Font {
-            widths: &e.font.widths,
-            pad: 1,
-        };
         let d = ui.draw(&f.menu, &font);
         for (image, quads) in d.art {
             if let Some(&sheet) = f.sheets.get(image) {
                 frame.draws.push((sheet, quads));
             }
         }
-        for (sheet, quads) in d.sheets {
-            let slot = match sheet {
-                Sheet::Art(image) => f.sheets.get(image).copied(),
-                Sheet::Font => Some(e.font_sheet),
-                Sheet::Icon => Some(e.icon_sheet),
-            };
-            if let Some(slot) = slot {
-                frame.draws.push((slot, quads));
-            }
-        }
-        return;
-    }
-    for b in menu_screen::draw(&e.menu, &e.task, [0, 0]) {
-        if let Some(&sheet) = e.sheets.get(b.image) {
-            frame.draws.push((sheet, b.quads));
-        }
-    }
-    let font = Font {
-        widths: &e.font.widths,
-        pad: 1,
-    };
-    let seqs = &e.menu.layout.sequences;
-    // The report (0x753b / 0x753c) under the question (0x753d / 0x754a).
-    for (sprites, seq) in [(&e.report, REPORT_SEQ), (&e.dialog_sprites, DIALOG_SEQ)] {
-        let Some(seq) = seqs.get(seq) else {
-            continue;
-        };
-        for (sheet, quads) in sprites.draw(seq, &font) {
-            let slot = match sheet {
-                Sheet::Art(image) => e.sheets.get(image).copied(),
-                Sheet::Font => Some(e.font_sheet),
-                Sheet::Icon => Some(e.icon_sheet),
-            };
-            if let Some(slot) = slot {
-                frame.draws.push((slot, quads));
-            }
-        }
+        push(&mut frame, &f.sheets, d.sheets);
     }
 }
-
 fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16]), String> {
     let f = library
         .find(name)
@@ -1194,6 +1294,23 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 None
             }
         };
+    // The wipe's file: menu file slot 0, `pause.2ld` (FUN_1402e3dc0's
+    // table at 0x140742c80).
+    let wipe = ["menu/us/pause.2ld", "menu/pause.2ld"]
+        .into_iter()
+        .find_map(|n| locate(&library, n).ok())
+        .ok_or_else(|| "pause.2ld is not installed".to_string())
+        .and_then(|(i, o, h)| {
+            menu_screen::load_with_originals(&source, i, o, h).map_err(|e| e.to_string())
+        })
+        .map(|menu| Wipe {
+            menu,
+            sheets: Vec::new(),
+            sprites: Sprites::default(),
+            id: None,
+        })
+        .map_err(|e| eprintln!("Ending wipe unavailable: {e}"))
+        .ok();
     let output = audio::Output::open().ok();
     let ending = Ending {
         menu,
@@ -1216,6 +1333,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         answers: [text(ANSWER_OK), text(ANSWER_NO), text(ANSWER_YES)],
         left: None,
         files,
+        flow: Flow::Report,
+        wipe,
+        saved: false,
+        pad: visual::controller::Pad::default(),
         source_args: [
             args[0].to_string_lossy().into_owned(),
             args[1].to_string_lossy().into_owned(),
