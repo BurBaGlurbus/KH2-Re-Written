@@ -1,5 +1,15 @@
 //! The PC version's Game Settings overlay (SettingMenu::CSettingMenu,
-//! update FUN_1404f94b0), opened with Esc over the field as on PC.
+//! update FUN_1404f94b0).
+//!
+//! What opens it (FUN_14014eb70, the app's frame): Esc (an edge) or the
+//! pad's Square (mask DAT_140782758 = 0x8000, with the keys bound to it),
+//! only while the game allows it (DAT_14079cee0, FUN_140101f60): the title
+//! menu and the camp's top page set it, any other camp page and the camp's
+//! close clear it. Then FUN_140103440 runs the overlay in a loop of its own
+//! in place of the game's frame: nothing under it moves on PC. Here the
+//! camp under it keeps drawing but takes no press [rewrite]. The rewrite's
+//! title is not wired. The first run's automatic open (the widget's
+//! first-run flag) is not built.
 //!
 //! The exe's KH2 list has six rows (table 0x140782a38): Display, Sound,
 //! Gamepad, Keyboard, Before You Stream..., Quit Game. Decide opens a page
@@ -25,13 +35,15 @@
 //! (sequence 101). The exe gives each option its own layout (550, 1020,
 //! 250, 300); here every page is the row list with the value beside the row
 //! [rewrite layout]. Button Calibration and Before You Stream... are listed
-//! but not built (refused). Values live in the rewrite's settings file, not
-//! in the collection's config1525.dat.
+//! but not built (refused). Values live in the rewrite's settings file; a
+//! measuring run's config copy (`KH2RW_CONFIG_FILE`) also gets the keys in
+//! config1525.dat's layout. The player's own config1525.dat is never
+//! written.
 use crate::launcher::collection_menu::{self, CollectionMenu, Cue, Sheet};
 use crate::launcher::paint::Paint;
 use crate::test_room::settings_room::SettingsRes;
 use bevy::prelude::*;
-use visual::input::{Controls, dik_key};
+use visual::input::{self, Controls, dik_key};
 use visual::key_config::{self, KeyConfig, Leave};
 use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
@@ -102,6 +114,20 @@ impl Ask {
     }
 }
 
+/// Key Configuration's capture (FUN_140522410 states 2, 3 and 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// State 2: four frames, then until the decide input is let go.
+    Arm(u8),
+    /// State 3: waiting for one new key.
+    Listen,
+    /// State 4: four frames before the table takes input again.
+    Settle(u8),
+}
+
+/// The 4.0 frames of states 2 and 4.
+const CAPTURE_WAIT: u8 = 4;
+
 /// The overlay's state.
 #[derive(Resource, Default)]
 pub struct GameSettings {
@@ -117,7 +143,7 @@ pub struct GameSettings {
     keys: Option<KeyConfig>,
     /// Key Configuration: the column, and a cell waiting for a key.
     column: usize,
-    capturing: bool,
+    capture: Option<Stage>,
     ask: Option<(Ask, bool)>,
     /// Quit Game was confirmed: the room leaves.
     pub quit: bool,
@@ -133,50 +159,83 @@ impl GameSettings {
 }
 
 /// One frame's menu presses.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 struct Press {
     up: bool,
     down: bool,
     left: bool,
     right: bool,
     decide: bool,
+    /// The decide input is still held (the capture waits for its release).
+    decide_held: bool,
     back: bool,
     delete: bool,
     insert: bool,
+    /// What opens the overlay: Esc, the pad's Square.
+    esc: bool,
+    square: bool,
+    /// A scripted key for the capture (DirectInput code, 0x1000 + mouse n).
+    code: Option<u32>,
 }
 
-/// `KH2RW_GAME_SETTINGS=<tick>:<press>,...` (presses `open`, `up`, `down`,
-/// `left`, `right`, `decide`, `back`): an unattended run's presses on the
-/// field's tick.
+/// `KH2RW_GAME_SETTINGS=<tick>:<press>,...` (presses `open` or `esc`,
+/// `square`, `up`, `down`, `left`, `right`, `decide`, `back`, `delete`,
+/// `insert`, and `key=<code>` for a key the capture sees as newly pressed,
+/// e.g. `key=0x10` for Q): an unattended run's presses on the field's
+/// tick.
 fn scripted(tick: u64, next: &mut usize) -> Option<Press> {
     static SCRIPT: std::sync::OnceLock<Vec<(u64, String)>> = std::sync::OnceLock::new();
-    let script = SCRIPT.get_or_init(|| {
-        std::env::var("KH2RW_GAME_SETTINGS")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|p| {
-                let (t, what) = p.split_once(':')?;
-                Some((t.trim().parse().ok()?, what.trim().to_owned()))
-            })
-            .collect()
-    });
+    let script = SCRIPT
+        .get_or_init(|| parse_script(&std::env::var("KH2RW_GAME_SETTINGS").unwrap_or_default()));
     // One entry a frame, each once, as soon as its tick has come.
     let what = script.get(*next).filter(|(t, _)| *t <= tick)?;
     *next += 1;
+    press_named(&what.1)
+}
+
+fn parse_script(text: &str) -> Vec<(u64, String)> {
+    text.split(',')
+        .filter_map(|p| {
+            let (t, what) = p.split_once(':')?;
+            Some((t.trim().parse().ok()?, what.trim().to_owned()))
+        })
+        .collect()
+}
+
+fn press_named(what: &str) -> Option<Press> {
     let mut p = Press::default();
-    match what.1.as_str() {
+    match what {
         "up" => p.up = true,
         "down" => p.down = true,
         "left" => p.left = true,
         "right" => p.right = true,
         "decide" => p.decide = true,
-        "back" | "open" => p.back = true,
-        _ => return None,
+        "back" => p.back = true,
+        "delete" => p.delete = true,
+        "insert" => p.insert = true,
+        "open" | "esc" => {
+            p.esc = true;
+            p.back = true;
+        }
+        "square" => p.square = true,
+        _ => {
+            let code = what.strip_prefix("key=")?;
+            let code = match code.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => code.parse().ok()?,
+            };
+            p.code = Some(code);
+        }
     }
     Some(p)
 }
 
-fn presses(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) -> Press {
+fn presses(
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    pads: &Query<&Gamepad>,
+    controls: &Controls,
+) -> Press {
     let k = |c: &[KeyCode]| keys.any_just_pressed(c.iter().copied());
     let mut p = Press {
         up: k(&[KeyCode::ArrowUp, KeyCode::KeyW]),
@@ -184,9 +243,16 @@ fn presses(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) -> Press {
         left: k(&[KeyCode::ArrowLeft, KeyCode::KeyA]),
         right: k(&[KeyCode::ArrowRight, KeyCode::KeyD]),
         decide: k(&[KeyCode::Enter, KeyCode::NumpadEnter]),
+        decide_held: keys.any_pressed([KeyCode::Enter, KeyCode::NumpadEnter]),
         back: k(&[KeyCode::Escape, KeyCode::Backspace]),
         delete: k(&[KeyCode::Delete]),
         insert: k(&[KeyCode::Insert]),
+        esc: k(&[KeyCode::Escape]),
+        // The keys bound to Square reach the exe's pad word too.
+        square: controls.bindings.slots[4]
+            .iter()
+            .any(|&c| input::just_pressed(c, keys, mouse)),
+        code: None,
     };
     for pad in pads {
         let j = |b| pad.just_pressed(b);
@@ -195,13 +261,14 @@ fn presses(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) -> Press {
         p.left |= j(GamepadButton::DPadLeft);
         p.right |= j(GamepadButton::DPadRight);
         p.decide |= j(GamepadButton::South);
+        p.decide_held |= pad.pressed(GamepadButton::South);
         p.back |= j(GamepadButton::East);
         p.delete |= j(GamepadButton::Select);
         p.insert |= j(GamepadButton::Start);
+        p.square |= j(GamepadButton::West);
     }
     p
 }
-
 /// A page's rows: label, value (None: a row that opens or acts).
 fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Option<String>)> {
     let v = |label: &str, value: String| (label.to_owned(), Some(value));
@@ -256,8 +323,8 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
                     label.to_string(),
                     Some(format!(
                         "{} / {}",
-                        key_config::key_name(main),
-                        key_config::key_name(sub)
+                        key_config::key_name_in(main, s.keyboard_layout),
+                        key_config::key_name_in(sub, s.keyboard_layout)
                     )),
                 )
             })
@@ -313,8 +380,8 @@ fn new_codes(keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> V
     out
 }
 
-/// Opens on Esc, runs the pages, and keeps the settings, the filter and
-/// the controls in step.
+/// Opens where the game allows it, runs the pages, and keeps the settings,
+/// the filter and the controls in step.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     mut gs: ResMut<GameSettings>,
@@ -330,30 +397,24 @@ pub fn tick(
     let Some(mut settings) = settings else { return };
     let gs = &mut *gs;
     sync(&settings, &mut filter);
-    // An unattended run reads its script once per field tick, and the
-    // tick goes on while the overlay holds the field (captures count it).
+    // An unattended run reads its script once a frame on the camp's tick
+    // (the camp under the overlay keeps counting).
     let unattended = game.autoplay.is_some();
-    if unattended && gs.open && !game.capture_pending {
-        game.tick += 1;
-    }
-    let script = if unattended {
-        scripted(game.tick, &mut gs.script_next)
-    } else {
-        None
-    };
     let p = if unattended {
-        script.unwrap_or_default()
+        scripted(game.tick, &mut gs.script_next).unwrap_or_default()
     } else {
-        presses(&keys, &pads)
+        presses(&keys, &mouse, &pads, &controls)
     };
     if !gs.open {
-        // Esc over the field, as the PC version's; not over the camp.
-        let menu_up = camp.as_ref().is_some_and(|c| c.menu_up());
-        let esc = match script {
-            Some(s) => s.back,
-            None => keys.just_pressed(KeyCode::Escape) && game.autoplay.is_none(),
-        };
-        if esc && !menu_up {
+        // FUN_14014eb70: Esc or Square, where DAT_14079cee0 allows it.
+        let allowed = camp.as_ref().is_some_and(|c| {
+            c.open.as_ref().is_some_and(|m| m.top_page_up())
+                && c.shop.is_none()
+                && c.world_menu.is_none()
+                && c.journal.is_none()
+                && c.curtain.is_none()
+        });
+        if (p.esc || p.square) && allowed {
             if let Some(root) = game.save.args.first() {
                 gs.menu.load(root, Some(&settings.current.language));
             }
@@ -363,6 +424,8 @@ pub fn tick(
             gs.scroll = 0;
             gs.menu.new_screen();
             gs.menu.play(Cue::Open);
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"game_settings_open","tick":tick}));
         }
         return;
     }
@@ -379,7 +442,7 @@ pub fn tick(
             gs.ask = None;
             gs.menu.play(Cue::Decide);
             if yes {
-                answer(gs, ask, &mut settings, &mut controls);
+                answer(gs, ask, &mut settings, &mut controls, &mut game);
             } else if ask == Ask::SaveKeys {
                 // No: leave without saving.
                 to_page(gs, Page::Keyboard, 1);
@@ -388,18 +451,18 @@ pub fn tick(
         sync(&settings, &mut filter);
         return;
     }
-    // Key Configuration's capture: one newly pressed key.
-    if page == Page::Keys && gs.capturing {
-        let new = new_codes(&keys, &mouse);
-        if new.contains(&0x01) {
-            gs.capturing = false;
-            gs.menu.play(Cue::Back);
-        } else if let Some(code) = key_config::captured(&new)
-            && let Some(k) = gs.keys.as_mut()
-        {
-            k.assign(gs.cursor, gs.column, code);
-            gs.capturing = false;
-            gs.menu.play(Cue::Decide);
+    // Key Configuration's capture.
+    if page == Page::Keys
+        && let Some(stage) = gs.capture
+    {
+        let new = match p.code {
+            Some(code) => vec![code],
+            None if unattended => Vec::new(),
+            None => new_codes(&keys, &mouse),
+        };
+        let tick = game.tick;
+        if let Some(e) = capture_frame(gs, stage, &p, &new, tick) {
+            game.event(e);
         }
         return;
     }
@@ -429,16 +492,22 @@ pub fn tick(
             gs.menu.play(Cue::Cursor);
         }
     } else if p.delete && page == Page::Keys {
-        if let Some(k) = gs.keys.as_mut()
-            && k.clear(gs.cursor, gs.column)
+        // Delete (DIK 0xd3 / the pad's Select): se7777 #1, silent on a
+        // locked cell.
+        if gs
+            .keys
+            .as_mut()
+            .is_some_and(|k| k.clear(gs.cursor, gs.column))
         {
             gs.menu.play(Cue::Cursor);
-        } else {
-            gs.menu.play(Cue::Refused);
+            if let Some(e) = key_event("key_config_delete", gs, None, game.tick) {
+                game.event(e);
+            }
         }
     } else if p.insert && page == Page::Keys {
+        // Insert (DIK 0xd2 / the pad's Start) asks only off the defaults.
         let layout = settings.current.keyboard_layout;
-        if gs.keys.as_ref().is_some_and(|k| !k.is_default(layout)) {
+        if gs.keys.as_ref().is_some_and(|k| k.restore_asks(layout)) {
             gs.ask = Some((Ask::RestoreKeys, true));
         }
     } else if p.decide {
@@ -449,6 +518,56 @@ pub fn tick(
     sync(&settings, &mut filter);
 }
 
+/// One frame of the capture: the waits around it, then one new key into
+/// the waiting cell (FUN_140521ab0), or the cancel input. A log line when a
+/// key went in.
+fn capture_frame(
+    gs: &mut GameSettings,
+    stage: Stage,
+    p: &Press,
+    new: &[u32],
+    tick: u64,
+) -> Option<serde_json::Value> {
+    let mut event = None;
+    gs.capture = match stage {
+        Stage::Arm(n) if n > 1 => Some(Stage::Arm(n - 1)),
+        Stage::Arm(_) if p.decide_held => Some(Stage::Arm(0)),
+        Stage::Arm(_) => Some(Stage::Listen),
+        Stage::Settle(n) if n > 1 => Some(Stage::Settle(n - 1)),
+        Stage::Settle(_) => None,
+        Stage::Listen => match key_config::capture(new, p.back) {
+            key_config::Capture::Wait => Some(Stage::Listen),
+            key_config::Capture::Cancel => {
+                gs.menu.play(Cue::Back);
+                Some(Stage::Settle(CAPTURE_WAIT))
+            }
+            key_config::Capture::Take(code) => {
+                let (row, col) = (gs.cursor, gs.column);
+                if gs.keys.as_mut().is_some_and(|k| k.assign(row, col, code)) {
+                    gs.menu.play(Cue::Decide);
+                    event = key_event("key_config_assign", gs, Some(code), tick);
+                    Some(Stage::Settle(CAPTURE_WAIT))
+                } else {
+                    Some(Stage::Listen)
+                }
+            }
+        },
+    };
+    event
+}
+
+/// A log line with the page's table (unattended checks read it).
+fn key_event(
+    what: &str,
+    gs: &GameSettings,
+    code: Option<u32>,
+    tick: u64,
+) -> Option<serde_json::Value> {
+    let k = gs.keys.as_ref()?;
+    Some(serde_json::json!({"event":what,"tick":tick,"row":gs.cursor,
+        "column":gs.column,"code":code,"cells":k.cells,"leave":format!("{:?}",k.leave()),
+        "warning":k.warning()}))
+}
 fn sync(settings: &SettingsRes, filter: &mut ScreenFilterSettings) {
     let f = settings.current.screen_filter();
     if filter.0 != f {
@@ -502,7 +621,7 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
                 gs.menu.play(Cue::Refused);
             } else {
                 gs.menu.play(Cue::Decide);
-                gs.capturing = true;
+                gs.capture = Some(Stage::Arm(CAPTURE_WAIT));
             }
         }
         // Decide commits the page and saves (CSaveTask).
@@ -541,14 +660,19 @@ fn back(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
     }
 }
 
-fn answer(gs: &mut GameSettings, ask: Ask, settings: &mut SettingsRes, controls: &mut Controls) {
+fn answer(
+    gs: &mut GameSettings,
+    ask: Ask,
+    settings: &mut SettingsRes,
+    controls: &mut Controls,
+    game: &mut crate::test_room::Game,
+) {
     match ask {
         Ask::Quit => gs.quit = true,
         Ask::SaveKeys => {
             if let Some(k) = gs.keys.take() {
                 k.apply(&mut controls.bindings);
-                settings.current.keys = Some(SavedKeys::of(&controls.bindings));
-                settings.save_if_changed();
+                save_keys(settings, controls, game);
             }
             to_page(gs, Page::Keyboard, 1);
         }
@@ -556,14 +680,35 @@ fn answer(gs: &mut GameSettings, ask: Ask, settings: &mut SettingsRes, controls:
             gs.keys = None;
             to_page(gs, Page::Keyboard, 1);
         }
+        // Restore (state 9, choice 3): the defaults, saved at once; the page
+        // stays.
         Ask::RestoreKeys => {
             let layout = settings.current.keyboard_layout;
             gs.keys = Some(KeyConfig::defaults(layout));
+            let defaults = key_config::defaults_for(layout);
+            controls.bindings.slots = defaults.slots;
+            controls.bindings.camera = defaults.camera;
+            save_keys(settings, controls, game);
         }
         Ask::Layout(layout) => set_layout(layout, settings, controls),
     }
 }
 
+/// The save (FUN_140506d90 rebuilds the bindings, CSaveTask writes the
+/// file): the rewrite's settings, and a measuring run's config copy.
+fn save_keys(settings: &mut SettingsRes, controls: &Controls, game: &mut crate::test_room::Game) {
+    settings.current.keys = Some(SavedKeys::of(&controls.bindings));
+    settings.save_if_changed();
+    let layout = settings.current.keyboard_layout;
+    let copy = crate::pc_controls::save_keys(&controls.bindings, layout);
+    if let Err(e) = &copy {
+        eprintln!("Key Configuration: {e}");
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"key_config_saved","tick":tick,
+        "config_copy":matches!(copy, Ok(Some(_))),"slots":controls.bindings.slots,
+        "camera":controls.bindings.camera}));
+}
 /// CKeyboardType: a new layout over custom keys asks first; otherwise it
 /// takes effect at once (FUN_14051f0c0).
 fn change_layout(
@@ -675,9 +820,9 @@ pub fn draw(
             let shown = if page == Page::Keys && on {
                 let [main, sub] = gs.keys.as_ref().map_or([0, 0], |c| c.cells[k]);
                 let pick = |n: u32, col: usize| {
-                    let name = key_config::key_name(n);
+                    let name = key_config::key_name_in(n, settings.current.keyboard_layout);
                     if col == gs.column {
-                        if gs.capturing {
+                        if gs.capture.is_some() {
                             "[ ... ]".to_owned()
                         } else {
                             format!("[{name}]")
@@ -717,6 +862,8 @@ pub fn draw(
     art.text(f, title, [ROW_X, -175.], 15., 0, white, 1);
     let hints = match page {
         Page::Main => "Enter  Decide      Esc  Close",
+        // 0x348306 while a cell waits for its key.
+        Page::Keys if gs.capture.is_some() => "Select a key to assign an action.",
         Page::Keys => "Enter  Assign      Delete  Unassign      Insert  Defaults      Esc  Back",
         _ => "Left/Right  Change      Enter  Confirm      Esc  Cancel",
     };
@@ -757,9 +904,16 @@ pub fn draw(
 
 /// Key Configuration's table comes from the live bindings when its page
 /// opens.
-pub fn open_keys(mut gs: ResMut<GameSettings>, controls: Res<Controls>) {
+pub fn open_keys(
+    mut gs: ResMut<GameSettings>,
+    controls: Res<Controls>,
+    mut game: ResMut<crate::test_room::Game>,
+) {
     if gs.page == Some(Page::Keys) && gs.keys.is_none() {
         gs.keys = Some(KeyConfig::from_bindings(&controls.bindings));
+        if let Some(e) = key_event("key_config_open", &gs, None, game.tick) {
+            game.event(e);
+        }
     }
 }
 
@@ -781,6 +935,50 @@ mod tests {
         assert_eq!(on.vision_type, 1);
         assert_eq!(step(Page::Display, 4, &on, 1).unwrap().vision_severity, 2);
         assert_eq!(step(Page::Gamepad, 0, &s, 1).unwrap().button_icons, 1);
+    }
+
+    #[test]
+    fn a_script_names_presses_and_keys() {
+        let s = parse_script("10:open, 20:key=0x10,30:key=57,40:square,50:nope");
+        assert_eq!(s.len(), 5);
+        assert_eq!(press_named(&s[1].1).unwrap().code, Some(0x10));
+        assert_eq!(press_named(&s[2].1).unwrap().code, Some(57));
+        assert!(press_named(&s[0].1).unwrap().esc);
+        assert!(press_named(&s[3].1).unwrap().square);
+        assert_eq!(press_named(&s[4].1), None);
+    }
+
+    #[test]
+    fn the_capture_waits_then_takes_one_key() {
+        let mut gs = GameSettings {
+            keys: Some(KeyConfig::from_bindings(&visual::input::Bindings::default())),
+            page: Some(Page::Keys),
+            capture: Some(Stage::Arm(CAPTURE_WAIT)),
+            ..Default::default()
+        };
+        let none = Press::default();
+        for _ in 0..CAPTURE_WAIT - 1 {
+            let at = gs.capture.unwrap();
+            capture_frame(&mut gs, at, &none, &[0x10], 0);
+        }
+        assert_eq!(gs.capture, Some(Stage::Arm(1)));
+        // Decide still held: the capture waits for its release.
+        let held = Press {
+            decide_held: true,
+            ..none
+        };
+        let at = gs.capture.unwrap();
+        capture_frame(&mut gs, at, &held, &[], 0);
+        assert_eq!(gs.capture, Some(Stage::Arm(0)));
+        let at = gs.capture.unwrap();
+        capture_frame(&mut gs, at, &none, &[], 0);
+        assert_eq!(gs.capture, Some(Stage::Listen));
+        // Esc is refused; Q goes into Confirm's Main.
+        assert!(capture_frame(&mut gs, Stage::Listen, &none, &[0x01], 0).is_none());
+        assert_eq!(gs.capture, Some(Stage::Listen));
+        assert!(capture_frame(&mut gs, Stage::Listen, &none, &[0x10], 0).is_some());
+        assert_eq!(gs.keys.as_ref().unwrap().cells[0][0], 0x10);
+        assert_eq!(gs.capture, Some(Stage::Settle(CAPTURE_WAIT)));
     }
 
     #[test]

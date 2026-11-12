@@ -750,6 +750,18 @@ pub struct Camp {
 }
 
 impl Camp {
+    /// The top page is up and taking input: the PC version lets its Game
+    /// Settings overlay open here (FUN_140306790 sets the permission,
+    /// FUN_140303260 clears it on any other page, FUN_140304750 at close).
+    pub fn top_page_up(&self) -> bool {
+        self.state == State::Top
+            && self.substate == 1
+            && self.pending.is_none()
+            && !self.exit
+            && !self.closed
+            && self.journal.is_none()
+    }
+
     /// FUN_140306040 (and the open sound the task plays right after).
     pub fn open(layout: &Layout, data: Data, memory: Memory) -> (Self, Vec<u32>) {
         let seq = &layout.sequences[SEQUENCE];

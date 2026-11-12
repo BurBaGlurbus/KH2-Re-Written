@@ -15867,6 +15867,7 @@ pub fn camp_tick(
     area: Option<Res<AreaRes>>,
     tutorial: Option<Res<field_tutorial::FieldTutorial>>,
     tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
 ) {
     let Some(mut c) = camp else { return };
     let c = &mut *c;
@@ -15968,6 +15969,14 @@ pub fn camp_tick(
         c.pad.update(logical, 1.);
     } else {
         c.pad.update_raw(controller::raw(&data), mode, 1.);
+    }
+    // The Game Settings overlay runs in a loop of its own on PC
+    // (FUN_140103440): the camp under it takes no press, and a button held
+    // when it closes is no new press.
+    if game_settings.is_some_and(|g| g.up()) {
+        c.pad.pressed = 0;
+        c.pad.repeat = 0;
+        c.pad.released = 0;
     }
     // The debug menu holds the pad while it is open.
     if debug.open {

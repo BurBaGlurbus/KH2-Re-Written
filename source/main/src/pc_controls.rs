@@ -83,13 +83,36 @@ fn volume_slider(bytes: &[u8]) -> Option<u16> {
         .filter(|v| (1..=10).contains(v))
 }
 
+/// `KH2RW_CONFIG_FILE`: a copy of a `config1525.dat` that a measuring run
+/// reads its keys from and the Game Settings overlay's Key Configuration
+/// saves into (never the player's own file, which the rewrite only reads).
+pub fn config_copy() -> Option<PathBuf> {
+    std::env::var_os("KH2RW_CONFIG_FILE").map(PathBuf::from)
+}
+
+/// Writes `bindings` into the config copy (`config_copy`) as the exe's save
+/// does (`Bindings::write_config`). Nothing without a copy; Err when the
+/// copy is no config file.
+pub fn save_keys(bindings: &Bindings, layout: u8) -> Result<Option<PathBuf>, String> {
+    let Some(path) = config_copy() else {
+        return Ok(None);
+    };
+    let mut bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !bindings.write_config(&mut bytes, layout) {
+        return Err(format!("{} is no config1525.dat", path.display()));
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(path))
+}
+
 /// The controls for an instance asking for `wanted`; `defaults` keeps the
-/// exe's defaults (unattended runs, so they do not depend on this PC).
+/// exe's defaults (unattended runs, so they do not depend on this PC)
+/// unless a config copy is named (`config_copy`).
 pub fn load(wanted: Assign, defaults: bool) -> Controls {
-    let bindings = if defaults {
-        None
-    } else {
-        find(&documents()).and_then(|p| read(&p))
+    let bindings = match config_copy() {
+        Some(copy) => read(&copy),
+        None if defaults => None,
+        None => find(&documents()).and_then(|p| read(&p)),
     }
     .unwrap_or_default();
     let devices = match wanted {

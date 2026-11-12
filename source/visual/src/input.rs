@@ -143,6 +143,10 @@ const CAMERA_AT: usize = SLOT_AT + 8 * SLOTS;
 /// The file's first bytes and least size.
 const MAGIC: &[u8; 4] = b"SET-";
 const FILE_LEAST: usize = CAMERA_AT + 16;
+/// The keyboard layout (record +0x20) and the custom-keys flag (record
+/// +0x22), u16 each; file = record + 0x14.
+const LAYOUT_AT: usize = 0x34;
+const CUSTOM_AT: usize = 0x36;
 
 /// Mouse codes (0x1000 + button); 0x1005..=0x1008 in the camera slots are
 /// the mouse's own motion (left, right, up, down).
@@ -207,12 +211,28 @@ impl Bindings {
     /// A `config1525.dat`'s bindings (FUN_1404e6d10): each code the exe
     /// would take (a key, a mouse button) replaces the default; others
     /// leave it. None when the bytes are no such file.
+    ///
+    /// Before that, the settings menu's load (FUN_1404f94b0 state 3) keeps
+    /// the file's keys only when its custom-keys flag is 1 and no Main of
+    /// the 21 slots nor a camera code is 0; otherwise the keys are the
+    /// defaults with the layout's movement keys (FUN_1405064b0).
     pub fn from_config(bytes: &[u8]) -> Option<Bindings> {
         if bytes.len() < FILE_LEAST || &bytes[..4] != MAGIC {
             return None;
         }
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
         let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let custom = half(CUSTOM_AT) == 1
+            && (0..SLOTS).all(|i| word(SLOT_AT + 8 * i) != 0)
+            && (0..4).all(|i| word(CAMERA_AT + 4 * i) != 0);
+        if !custom {
+            let layout = half(LAYOUT_AT);
+            let mut b = crate::key_config::defaults_for(if layout < 3 { layout as u8 } else { 0 });
+            b.swap_confirm = half(0x32) != 0;
+            b.sensitivity = half(0x38);
+            b.source = "config";
+            return Some(b);
+        }
         let mut b = Bindings::default();
         for (i, slot) in b.slots.iter_mut().enumerate() {
             for (k, code) in slot.iter_mut().enumerate() {
@@ -235,6 +255,32 @@ impl Bindings {
         b.sensitivity = half(0x38);
         b.source = "config";
         Some(b)
+    }
+
+    /// Writes the key table into a config image as CKeyConfig's save does
+    /// (FUN_140522410 state 9, choice 4, then CSaveTask): every slot's Main
+    /// and Sub at 0x3c, the camera's four codes after them, the layout and
+    /// the custom-keys flag (1 when the table is not the layout's
+    /// defaults). Every other byte is kept. False when the bytes are no
+    /// such file.
+    pub fn write_config(&self, bytes: &mut [u8], layout: u8) -> bool {
+        if bytes.len() < FILE_LEAST || &bytes[..4] != MAGIC {
+            return false;
+        }
+        let mut put = |at: usize, v: &[u8]| bytes[at..at + v.len()].copy_from_slice(v);
+        for (i, slot) in self.slots.iter().enumerate() {
+            for (k, code) in slot.iter().enumerate() {
+                put(SLOT_AT + 8 * i + 4 * k, &code.to_le_bytes());
+            }
+        }
+        for (i, code) in self.camera.iter().enumerate() {
+            put(CAMERA_AT + 4 * i, &code.to_le_bytes());
+        }
+        let defaults = crate::key_config::defaults_for(layout);
+        let custom = self.slots != defaults.slots || self.camera != defaults.camera;
+        put(LAYOUT_AT, &u16::from(layout).to_le_bytes());
+        put(CUSTOM_AT, &u16::from(custom).to_le_bytes());
+        true
     }
 
     /// The decide and back keys as the confirm option has them.
@@ -363,6 +409,18 @@ fn mouse_button(n: u32) -> MouseButton {
         3 => MouseButton::Back,
         4 => MouseButton::Forward,
         n => MouseButton::Other(n as u16),
+    }
+}
+
+/// Whether a code's key or mouse button went down this frame.
+pub fn just_pressed(
+    code: u32,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+) -> bool {
+    match code {
+        MOUSE..=0x1004 => mouse.just_pressed(mouse_button(code - MOUSE)),
+        _ => dik_key(code).is_some_and(|k| keys.just_pressed(k)),
     }
 }
 
@@ -594,6 +652,7 @@ mod tests {
             b[at..at + 4].copy_from_slice(&c.to_le_bytes());
         }
         b[0x38] = 20;
+        b[CUSTOM_AT] = 1;
         edit(&mut b);
         b
     }
@@ -624,6 +683,51 @@ mod tests {
         assert!(b.swap_confirm);
         assert_eq!(b.slot(1), [0x24, 0x0e]);
         assert_eq!(b.mouse_gain(), 1.);
+    }
+
+    #[test]
+    fn keys_are_kept_only_with_the_custom_flag_and_every_main_set() {
+        let rebound =
+            |f: &mut Vec<u8>| f[SLOT_AT + 16..SLOT_AT + 20].copy_from_slice(&0x24u32.to_le_bytes());
+        assert_eq!(
+            Bindings::from_config(&file(rebound)).unwrap().slots[2][0],
+            0x24
+        );
+        // Flag 0: the defaults with the layout's movement keys (AZERTY).
+        let b = Bindings::from_config(&file(|f| {
+            rebound(f);
+            f[CUSTOM_AT] = 0;
+            f[LAYOUT_AT] = 1;
+        }))
+        .unwrap();
+        assert_eq!(b.slots, crate::key_config::defaults_for(1).slots);
+        // A Main left 0 drops the flag.
+        let b = Bindings::from_config(&file(|f| {
+            rebound(f);
+            f[SLOT_AT + 40..SLOT_AT + 44].copy_from_slice(&0u32.to_le_bytes());
+        }))
+        .unwrap();
+        assert_eq!(b.slots, Bindings::default().slots);
+    }
+
+    #[test]
+    fn a_written_table_reads_back() {
+        let mut b = Bindings::default();
+        b.slots[2] = [0x24, 0];
+        b.slots[3] = [0x1004, 0x10];
+        let mut bytes = file(|f| {
+            f[CUSTOM_AT] = 0;
+            f[0x20] = 7;
+            f[0x1fb] = 0x5a;
+        });
+        assert!(b.write_config(&mut bytes, 0));
+        assert_eq!((bytes[CUSTOM_AT], bytes[0x20], bytes[0x1fb]), (1, 7, 0x5a));
+        let back = Bindings::from_config(&bytes).unwrap();
+        assert_eq!((back.slots, back.camera), (b.slots, b.camera));
+        // The layout's defaults clear the flag; no file, nothing written.
+        assert!(Bindings::default().write_config(&mut bytes, 0));
+        assert_eq!(bytes[CUSTOM_AT], 0);
+        assert!(!b.write_config(&mut [0u8; 8], 0));
     }
 
     #[test]
