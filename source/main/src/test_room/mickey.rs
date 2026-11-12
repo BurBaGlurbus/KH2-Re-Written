@@ -11,10 +11,19 @@
 //! FUN_1403a5650(10)). Mickey's own fall goes on to the game over
 //! (FUN_1404150e0 -> command 0x22a).
 //!
-//! [Not built] Sora's body lying in Mickey's slot 0xfc while Mickey plays
-//! (the room has one player body, worn as Mickey's), Mickey's own
-//! abilities, the light's messages, and the revive's event "10" of
-//! Mickey's P_EX200.a.us that FUN_1403db2f0 starts with Sora (kind 0xb).
+//! Sora's object is never unloaded under Mickey: he lies in Mickey's slot
+//! 0xfc from the arrival (FUN_1404158c0 -> FUN_1403c6cc0), drawn here as a
+//! second body (`Lying`, `present`), and his own kit is built ahead
+//! (`DriveRt::prefetch`) so the hand-back swaps it in on its frame. Mickey's
+//! object is loaded while the prompt is up (FUN_140415880), so his kit is
+//! built ahead from the roll too. His init (YS::MICKEY slot 1,
+//! FUN_140414e30) plays his motion 0xbf and his archive's event "00" on
+//! himself; the revive starts its event "10" on Sora (FUN_1403db2f0, event
+//! kind 0xb: a camera only, the player keeps control, 03system `evtp`).
+//!
+//! [Not built] His list-deck art (the init's FUN_1403db140(obj, 1)), the
+//! light's messages, the friends' 15-frame fade-in, and scripts seeing
+//! Mickey's events through `event_is_exec`.
 use super::*;
 use player::mickey::{self, Requests, Turn};
 
@@ -65,7 +74,67 @@ pub struct MickeyTurn {
     pub reviving: bool,
     /// The tick the revive lands (the trigger's thread waits 30 frames).
     pub revive_at: Option<u64>,
+    /// His init (FUN_140414e30) has run: it waits for his kit.
+    pub started: bool,
+    /// Sora's abilities while Mickey's own stand in their place.
+    pub sora_abilities: player::abilities::Abilities,
+    /// The events of his archive (P_EX200.a.us, BAR type 22) by name.
+    pub events: Vec<([u8; 4], Vec<u8>)>,
 }
+
+/// What the base of an event of Mickey's follows (FUN_1403db2f0's third
+/// argument, FUN_1403ad270).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventBase {
+    Mickey,
+    Sora,
+}
+
+/// Sora's body lying in Mickey's motion slot 0xfc while Mickey plays
+/// (FUN_1404158c0: FUN_1403c6cc0(mickey+0x158, sora, 0xfc, 0)): base Sora's
+/// model and the capture clip's poses from his kit, where he fell.
+pub struct Lying {
+    pub actor: Arc<model_inspection::InspectionModel>,
+    pub poses: Arc<Vec<ClipPoses>>,
+    /// The clip's entry in `poses`, and the clip (its loop).
+    pub index: usize,
+    pub clip: player::Clip,
+    pub at: [f32; 3],
+    pub yaw: f32,
+    /// The tick the capture started (blend 0).
+    pub start: u64,
+}
+
+impl Lying {
+    /// The motion frame at `tick`: a capture with nothing queued behind it
+    /// keeps looping from its return frame, as the player's own does.
+    pub fn frame(&self, tick: u64) -> usize {
+        let t = u32::try_from(tick.saturating_sub(self.start)).unwrap_or(u32::MAX);
+        self.clip.looped_frame(t) as usize
+    }
+
+    /// Where the body stands at `tick`: the fall's place moved by the clip's
+    /// root curve (turned by his yaw).
+    pub fn root(&self, tick: u64) -> Vec3 {
+        let p = &self.poses[self.index];
+        let f = self.frame(tick).min(p.root.len().saturating_sub(1));
+        let r = match (p.root.get(f), p.root.first()) {
+            (Some(a), Some(b)) => *a - *b,
+            _ => Vec3::ZERO,
+        };
+        Vec3::from_array(self.at) + Quat::from_rotation_y(self.yaw) * r
+    }
+}
+
+/// Mickey's archive's events FUN_1403db2f0 starts: "00" on himself in his
+/// init (FUN_140414e30, DAT_1405c9f1c) and "10" on Sora at the revive
+/// (FUN_140416100, DAT_1405d1748).
+const ARRIVAL_EVENT: [u8; 4] = *b"00\0\0";
+const REVIVE_EVENT: [u8; 4] = *b"10\0\0";
+/// FUN_140414e30: Mickey's first motion, then 0.
+const ARRIVAL_MOTION: u16 = 0xbf;
+/// FUN_140414e30: FUN_1403db140(obj, 1), his own command-menu art.
+const DECK_MODE: u8 = 1;
 
 /// Motion 0xc0's frame trigger 1 argument that starts the revive thread
 /// (TR16 n = 6, frame 138), and the thread's wait before
@@ -108,6 +177,11 @@ pub fn roll(game: &mut Game, area: Option<&AreaRes>) -> bool {
     // FUN_140415880 loads) there is nothing to make, so no prompt.
     let comes = mickey::comes(mission, friend_standing, appearances, base, least, roll)
         && mickey_object(area).is_some();
+    // FUN_1403fc7a0 step 4 loads Mickey's object (FUN_140415880) before the
+    // prompt opens: his kit is built while it is up.
+    if comes && let (Some(o), Some(d)) = (mickey_object(area), game.drive.as_mut()) {
+        d.prefetch(Some(u32::from(o)));
+    }
     game.event(
         serde_json::json!({"event":"mickey_roll","tick":tick,"mission":mission,
         "friend_standing":friend_standing,"appearances":appearances,"base":base,
@@ -172,6 +246,140 @@ fn mickey_stats(game: &Game) -> Option<(i32, i32, i32, [i32; 7], u8)> {
     ))
 }
 
+/// Mickey's abilities (FUN_1403c1d90 on his record: his gear's stat rows,
+/// then his equipped slots, FUN_1404014a0), and the equipped slot ids.
+fn mickey_abilities(game: &Game) -> Option<(player::abilities::Abilities, Vec<u16>)> {
+    let r = mickey_record(game)?;
+    let equipped = r
+        .abilities
+        .iter()
+        .filter(|&&a| a & 0x8000 != 0)
+        .map(|&a| a & 0x7fff)
+        .collect();
+    let built = game
+        .ability_source
+        .build(&r.abilities, &game_save::equipment_of(&r));
+    Some((built, equipped))
+}
+
+/// The type-22 entries (events) of Mickey's archive (his object's
+/// `obj/<model>.a.us`, +0x928), by name.
+fn archive_events(game: &Game, object: u16) -> Vec<([u8; 4], Vec<u8>)> {
+    let Some(source) = game.drive.as_ref().map(|d| d.source()) else {
+        return Vec::new();
+    };
+    let Some(model) = enemy_prepare::objects(&source).ok().and_then(|objects| {
+        let o = objects.iter().find(|o| o.object_id == u32::from(object))?;
+        let name: Vec<u8> = o
+            .model_name
+            .iter()
+            .copied()
+            .take_while(|&b| b != 0)
+            .collect();
+        Some(String::from_utf8_lossy(&name).into_owned())
+    }) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = enemy_prepare::read(&source, &format!("obj/{model}.a.us")) else {
+        return Vec::new();
+    };
+    let Ok(table) = bar::read_bar(&bytes) else {
+        return Vec::new();
+    };
+    table
+        .entries
+        .iter()
+        .filter(|e| e.entry_type == 22 && e.offset >= 0 && e.size > 0)
+        .filter_map(|e| {
+            let at = usize::try_from(e.offset).ok()?;
+            Some((e.name_bytes, bytes.get(at..at + e.size as usize)?.to_vec()))
+        })
+        .collect()
+}
+
+/// FUN_1403db2f0: the event `name` of Mickey's archive becomes the current
+/// one, based on `base` (FUN_1403ad270 -> FUN_140406bc0 state 3 for camera
+/// type 2: the object's yaw taken now, its place followed). A new event
+/// ends the one running (FUN_1403ad2d0).
+fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], base: EventBase) {
+    let tick = game.tick;
+    let yaw = game.sora.player.yaw;
+    let at = Vec3::from_array(game.sora.player.position);
+    let overlay = events
+        .iter()
+        .find(|(n, _)| *n == name)
+        .and_then(|(_, b)| boss::Overlay::at(b, yaw, at));
+    let started = overlay.is_some();
+    game.mickey_event = overlay.map(|o| (o, base));
+    game.mickey_camera = None;
+    game.event(serde_json::json!({"event":"mickey_event","tick":tick,
+        "name":String::from_utf8_lossy(&name).trim_end_matches('\0'),
+        "base":format!("{base:?}"),"started":started,"yaw":yaw,"at":at.to_array()}));
+}
+
+/// One frame of Mickey's event: its frame advances at the event rate (30 a
+/// second) times the game speed, its base follows the object (the one body
+/// here is Mickey's while he plays, Sora's after), and its camera takes the
+/// view (`camera_control`). It ends at its EndFrame (op 0x31's frame 0
+/// gives the field camera back).
+fn event_tick(game: &mut Game) {
+    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let at = Vec3::from_array(game.sora.player.position);
+    let tick = game.tick;
+    let Some((o, base)) = game.mickey_event.as_mut() else {
+        game.mickey_camera = None;
+        return;
+    };
+    let view = o.follow(step, at);
+    let base = *base;
+    let running = o.is_running();
+    game.mickey_camera = view;
+    if !running {
+        game.mickey_event = None;
+        game.event(serde_json::json!({"event":"mickey_event_end","tick":tick,
+            "base":format!("{base:?}")}));
+    } else if tick.is_multiple_of(30)
+        && let Some(v) = view
+    {
+        game.event(
+            serde_json::json!({"event":"mickey_event_camera","tick":tick,
+            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov}),
+        );
+    }
+}
+
+/// FUN_1403ac220 for Mickey's update: an event is current.
+fn event_running(game: &Game) -> bool {
+    game.mickey_event
+        .as_ref()
+        .is_some_and(|(o, _)| o.is_running())
+}
+
+/// Sora's body for slot 0xfc: base Sora's model and the capture's clip in
+/// his kit on screen. [I] None while another body or a form is worn (the
+/// room's kits hold the capture for base Sora only).
+fn lying_body(game: &Game, object: u16, at: [f32; 3], yaw: f32) -> Option<Lying> {
+    let d = game.drive.as_ref()?;
+    if d.shown != 0 || d.outfit.is_some() {
+        return None;
+    }
+    let clip = boss::capture_clip(u32::from(object), mickey::SORA_DOWN_SLOT)?;
+    let index = [false, true]
+        .iter()
+        .find_map(|&armed| game.poses.get(&(Action::Scripted(clip), armed)))
+        .copied()?;
+    let c = game.clips.scripted_clip(clip)?.1.clone();
+    Some(Lying {
+        actor: Arc::clone(&d.models.get(&0)?.0),
+        poses: Arc::clone(&game.clip_poses),
+        index,
+        clip: c,
+        at,
+        yaw,
+        start: game.tick,
+    })
+}
+
 /// FUN_1404158c0 (step 7 of the game over, after result 9): Mickey is made
 /// beside Sora and takes the controls; the appearances count up.
 pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
@@ -200,6 +408,11 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     }
     let sora_at = game.sora.player.position;
     let sora_yaw = game.sora.player.yaw;
+    // FUN_1404158c0: Sora stays where he fell, captured into Mickey's slot
+    // 0xfc with blend 0 (FUN_1403c6cc0), drawn by `present`.
+    let lying = lying_body(game, object, sora_at, sora_yaw);
+    let events = archive_events(game, object);
+    let sora_abilities = game.sora.player.abilities.clone();
     // FUN_1404158c0: Mickey round Sora (FUN_1403f3fa0, 200 out), facing him.
     let front = Vec3::new(sora_yaw.sin(), 0., sora_yaw.cos());
     let at = Vec3::from_array(sora_at) + front * mickey::ARRIVE_RADIUS;
@@ -232,10 +445,23 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         v.target.defense = defense;
         v.target.weakness = resist;
     }
+    // His abilities stand in Sora's (FUN_1403c1d90 builds them for his own
+    // object from his record).
+    let abilities = mickey_abilities(game);
+    if let Some((a, _)) = &abilities {
+        game.sora.player.abilities = a.clone();
+    }
     drive_room::set_outfit(game, Some(u32::from(object)));
-    // FUN_1404158c0: system element 0x11 plays on Sora where he lies. [I]
-    // The one body here is Mickey's, so it stands at Sora's place, and it
-    // ends when Sora gets up.
+    // His kit, built while the prompt was up, swaps in now.
+    drive_room::rebuild_weapons(game);
+    let kit_on = game
+        .drive
+        .as_ref()
+        .is_some_and(|d| d.outfit == Some(u32::from(object)) && !d.outfit_pending);
+    let lying_drawn = lying.is_some();
+    game.mickey_lying = lying;
+    // FUN_1404158c0: system element 0x11 plays on Sora where he lies (and
+    // ends when he gets up).
     let system_pax = game.drive.as_ref().and_then(|d| d.src.system_pax.clone());
     game.fx_calls.push(spell_fx::Call {
         pax: system_pax,
@@ -262,22 +488,67 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         pearl_ends: Vec::new(),
         reviving: false,
         revive_at: None,
+        started: false,
+        sora_abilities,
+        events,
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
         "appearances":n,"at":at.to_array(),"hp":hp,"max_hp":max,
         "stats":stats.map(|(s, m, d, _, l)| serde_json::json!({"level":l,
-            "strength":s,"magic":m,"defense":d})),"sora_stats":sora_stats}),
+            "strength":s,"magic":m,"defense":d})),"sora_stats":sora_stats,
+        "abilities":abilities.as_ref().map(|(_, ids)| ids.clone()),
+        "kit_on":kit_on,"sora_lying":lying_drawn}),
     );
+    if let Some(mut m) = game.mickey.take() {
+        start(game, &mut m);
+        game.mickey = Some(m);
+    }
     true
 }
 
+/// YS::MICKEY's init (slot 1, FUN_140414e30), on his first update once his
+/// kit is on: motion 0xbf plays (FUN_1403c86a0, blend 0) with 0 behind it
+/// (FUN_1403c8310), and FUN_1403db2f0 starts his event "00" on himself.
+/// [Not built] Its FUN_1403db140(obj, 1): his archive's `comd` art (23
+/// sequences) for the list deck of mode 1 (FUN_1403b2a90); the room's
+/// whole-menu skin cannot draw it.
+fn start(game: &mut Game, m: &mut MickeyTurn) {
+    if m.started
+        || !game
+            .drive
+            .as_ref()
+            .is_some_and(|d| d.outfit == Some(u32::from(m.object)) && !d.outfit_pending)
+    {
+        return;
+    }
+    m.started = true;
+    let tick = game.tick;
+    let played = game
+        .sora
+        .player
+        .capture_motion(ARRIVAL_MOTION, 0., &game.clips);
+    if played {
+        game.sora.player.queue_motion(0, 0.);
+        game.action_started = tick;
+    }
+    game.event(serde_json::json!({"event":"mickey_init","tick":tick,
+        "deck_mode":DECK_MODE,"motion":ARRIVAL_MOTION,"played":played}));
+    let events = std::mem::take(&mut m.events);
+    start_event(game, &events, ARRIVAL_EVENT, EventBase::Mickey);
+    m.events = events;
+}
+
 /// Sora's own numbers back, and the friends Mickey's arrival took away.
+/// Sora's own numbers and abilities back (Mickey's go with his object), and
+/// the friends Mickey's arrival took away.
 fn hand_back(game: &mut Game, m: &MickeyTurn) {
     let hp = game.sora.vitals.hp;
     game.sora.vitals = m.sora_vitals.clone();
     game.sora.vitals.hp = hp;
     game.sora.player.mp = m.sora_mp;
+    game.sora.player.abilities = m.sora_abilities.clone();
+    game.mickey_lying = None;
     for &i in &m.left {
         if let Some(member) = game.party.get_mut(i) {
             member.stored = false;
@@ -285,12 +556,18 @@ fn hand_back(game: &mut Game, m: &MickeyTurn) {
     }
 }
 
+/// [Tour aid] `KH2RW_TOUR_MICKEY=1`: the unattended Mickey tour (see
+/// `tick`); an `--autoplay` run of it opens no camp.
+pub fn tour() -> bool {
+    std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1")
+}
+
 /// One frame of Mickey's turn (FUN_140414eb0) and his fall.
 pub fn tick(mut game: ResMut<Game>) {
     let tick = game.tick;
     // [Tour aid] With `KH2RW_TOUR_MICKEY=1`, the party is knocked out five
     // ticks before `KH2RW_TOUR_DEFEAT`'s fall, so Mickey's roll can pass.
-    let tour = std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1");
+    let tour = tour();
     if tour
         && std::env::var("KH2RW_TOUR_DEFEAT")
             .ok()
@@ -302,9 +579,21 @@ pub fn tick(mut game: ResMut<Game>) {
         }
     }
     stand_up(&mut game);
+    event_tick(&mut game);
     let Some(mut m) = game.mickey.take() else {
         return;
     };
+    if !m.fell {
+        // His init waits for his kit (built ahead from the roll).
+        start(&mut game, &mut m);
+        // Sora's own object stays loaded under him: his kit is built ahead
+        // for the hand-back (again after a capture change drops it).
+        if m.started
+            && let Some(d) = game.drive.as_mut()
+        {
+            d.prefetch(None);
+        }
+    }
     if m.fell {
         // The game over's reload stands Sora up: the next fall rolls again.
         if game.sora.vitals.hp > 0 && !game.sora.player.dead() {
@@ -448,7 +737,11 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
             anchor: drive_fx::Anchor::Sora,
         });
     }
+    // Sora's own kit, built ahead, swaps back in now (his object was never
+    // unloaded in the game).
+    let ahead = game.drive.as_ref().is_some_and(|d| d.prefetched(None));
     drive_room::set_outfit(game, None);
+    drive_room::rebuild_weapons(game);
     hand_back(game, m);
     game.sora.player.position = m.sora_at;
     game.sora.player.yaw = m.sora_yaw;
@@ -460,16 +753,53 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
         member.hp = member.max_hp;
         member.mp = player::magic::Mp::new(member.mp.max);
     }
+    friends_back(game, &m.left);
     game.fx_calls.push(spell_fx::Call {
         pax: None,
         fx: player::magic::Fx::Kill(ARRIVAL_FX),
     });
-    // The stand-up waits for Sora's own kit (the worn body is swapped back
-    // in the background, then he stands; `stand_up`).
-    game.mickey_stand_up = Some(m.object);
     game.event(
         serde_json::json!({"event":"mickey_revives_sora","tick":tick,
-        "element":element,"mp":max_mp}),
+        "element":element,"mp":max_mp,"kit_ahead":ahead}),
+    );
+    // FUN_140416100: Mickey's slot 0xfd on Sora, then his event "10" based
+    // on Sora. The stand-up waits for Sora's own kit when it was not built
+    // ahead (`stand_up`).
+    game.mickey_stand_up = Some(m.object);
+    stand_up(game);
+    start_event(game, &m.events, REVIVE_EVENT, EventBase::Sora);
+}
+
+/// FUN_140400440, when Mickey's object is freed after the hand-back (his
+/// slot 0, FUN_140414dd0; FUN_1403b4700 marks him gone in FUN_1404151e0):
+/// each friend FUN_140400a30 took away is made anew from its record
+/// (FUN_1403c2fc0 -> FUN_1401b06e0): standing, not knocked out, with the HP
+/// and MP FUN_1403a5650(10) filled, round Sora (200 to 300 out, 100 above
+/// his feet) and facing him. [I] On the hand-back's frame; the list frees
+/// the object on its next pass. [Not drawn] Their 15-frame fade-in
+/// (FUN_1403b7810(+0xa08, 0, 1, 15)).
+fn friends_back(game: &mut Game, left: &[usize]) {
+    let sora = Vec3::from_array(game.sora.player.position);
+    let yaw = game.sora.player.yaw;
+    for &i in left {
+        if let Some(member) = game.party.get_mut(i) {
+            let old = member.follower;
+            let mut f = player::party_members::Follower::spawn(sora.to_array(), yaw, old.slot);
+            f.personality = old.personality;
+            member.follower = f;
+            member.stored = false;
+        }
+    }
+    drive_room::place_returning(game, left);
+    let tick = game.tick;
+    let placed: Vec<_> = left
+        .iter()
+        .filter_map(|&i| game.party.get(i))
+        .map(|m| serde_json::json!({"at":m.follower.position,"hp":m.hp,"max_hp":m.max_hp}))
+        .collect();
+    game.event(
+        serde_json::json!({"event":"mickey_friends_back","tick":tick,
+        "members":placed}),
     );
 }
 
@@ -713,17 +1043,137 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
 }
 
 /// Record 1's offer while Mickey plays: his light, or the revive on Sora.
+/// FUN_140414eb0 offers nothing for the light (0x1c7) while an event is
+/// current (FUN_1403ac220); the revive's offer has no such test.
 pub fn offer(game: &Game) -> Option<u16> {
     game.mickey
         .as_ref()
         .filter(|m| !m.fell)
         .map(|m| m.turn.command())
+        .filter(|&c| c != mickey::command::LIGHT || !event_running(game))
 }
 
-/// The motions Mickey's kit loads for his own commands.
+/// The root of Sora's lying body, and its mesh parts.
+#[derive(Component)]
+pub struct LyingRoot;
+#[derive(Component)]
+pub struct LyingPart(usize);
+
+/// Draws Sora's body lying in Mickey's slot 0xfc while Mickey plays: spawned
+/// from base Sora's model when the turn starts (skinned on the GPU as his
+/// own body is, when it can be), posed by the capture clip each tick, and
+/// freed when he gets up or Mickey falls.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut commands: Commands,
+    game: Res<Game>,
+    world: Option<Res<SceneRoot>>,
+    mut roots: Query<
+        (Entity, &mut Transform, Option<&mut visual::skin::SkinPose>),
+        With<LyingRoot>,
+    >,
+    parts: Query<(&LyingPart, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut shown: Local<Option<(u64, u64)>>,
+    mut indices: Local<Vec<Vec<u32>>>,
+) {
+    let Some(l) = game.mickey_lying.as_ref() else {
+        for (e, ..) in &roots {
+            commands.entity(e).despawn();
+        }
+        *shown = None;
+        return;
+    };
+    let tick = game.tick;
+    let frame = l.frame(tick);
+    let clip = &l.poses[l.index];
+    if roots.is_empty() {
+        let Some(world) = world else { return };
+        let root = commands
+            .spawn((
+                LyingRoot,
+                ChildOf(world.0),
+                Transform::from_translation(l.root(tick))
+                    .with_rotation(Quat::from_rotation_y(l.yaw)),
+                Visibility::default(),
+            ))
+            .id();
+        let rigid = l.actor.skinning.rigid().filter(|_| visual::skin::enabled());
+        let bones = clip.frame_bones(frame);
+        let spawned = match rigid {
+            Some(rigid) if bones.len() == l.actor.skinning.bones.len() => {
+                commands
+                    .entity(root)
+                    .insert(visual::skin::SkinPose::new(bones));
+                spawn_skinned_model(
+                    &mut commands,
+                    &l.actor,
+                    &rigid,
+                    root,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                )
+            }
+            _ => spawn_model(
+                &mut commands,
+                &l.actor,
+                &clip.frame(frame),
+                root,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+            ),
+        };
+        indices.clear();
+        for (ordinal, entity) in spawned {
+            indices.push(l.actor.parts[ordinal].indices.clone());
+            if let Some(e) = entity {
+                commands.entity(e).insert(LyingPart(indices.len() - 1));
+            }
+        }
+        *shown = Some((l.start, tick));
+        return;
+    }
+    // The pose changes once a tick.
+    if *shown == Some((l.start, tick)) {
+        return;
+    }
+    *shown = Some((l.start, tick));
+    for (_, mut t, skin) in &mut roots {
+        t.translation = l.root(tick);
+        t.rotation = Quat::from_rotation_y(l.yaw);
+        match skin {
+            Some(mut s) => {
+                let bones = clip.frame_bones(frame);
+                if s.matrices.len() == bones.len() && s.matrices != bones {
+                    s.matrices.copy_from_slice(&bones);
+                }
+            }
+            None => {
+                let v = clip.frame(frame);
+                for (part, handle) in &parts {
+                    let Some(list) = indices.get(part.0) else {
+                        continue;
+                    };
+                    let positions = list
+                        .iter()
+                        .filter_map(|&i| v.get(i as usize))
+                        .map(|p| p.to_array());
+                    visual::room::set_positions(&mut meshes, &handle.0, positions);
+                }
+            }
+        }
+    }
+}
+
+/// The motions Mickey's kit loads for his own commands, and his init's.
 pub fn scripted() -> Vec<u16> {
     use player::mickey::motion;
     [
+        ARRIVAL_MOTION as i32,
         motion::PEARL,
         motion::PEARL_NEXT,
         motion::LIGHT,

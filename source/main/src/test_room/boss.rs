@@ -834,6 +834,42 @@ impl Overlay {
         self.camera()
     }
 
+    /// One frame of an object's event (FUN_1403db2f0 with an object:
+    /// FUN_1403ad270 -> FUN_140406bc0 state 3 for camera type 2, then 7):
+    /// `step` event frames on, the base's yaw kept from the start and its
+    /// place following the object at `at`. The view, None once it has
+    /// ended.
+    pub fn follow(&mut self, step: f32, at: Vec3) -> Option<OverlayView> {
+        if let Some(f) = self.frame.as_mut() {
+            *f += step;
+        }
+        if let Some((yaw, _)) = self.anchor {
+            self.anchor = Some((yaw, at));
+        }
+        self.camera()
+    }
+
+    /// Whether it still runs (its frame short of its EndFrame).
+    pub fn is_running(&self) -> bool {
+        self.running()
+    }
+
+    /// The screen fade its `SeqFade`s draw at its frame (the last layer
+    /// with one wins), as [r, g, b, alpha].
+    pub fn fade(&self) -> Option<[f32; 4]> {
+        let f = self.frame?;
+        let mut out = None;
+        for layer in 0..3 {
+            if let Some(c) =
+                crate::cutscene::screen::layer_colour(&self.timeline.fades, layer, 0, f)
+            {
+                let v = if c.white { 1. } else { 0. };
+                out = Some([v, v, v, c.alpha]);
+            }
+        }
+        out
+    }
+
     fn read(bytes: &[u8]) -> Option<Self> {
         let commands = data::event_script::read(bytes).ok()?;
         let mut speeds = Vec::new();
@@ -1213,16 +1249,8 @@ impl Mission {
             .into_iter()
             .flatten()
         {
-            let Some(f) = o.frame else {
-                continue;
-            };
-            for layer in 0..3 {
-                if let Some(c) =
-                    crate::cutscene::screen::layer_colour(&o.timeline.fades, layer, 0, f)
-                {
-                    let v = if c.white { 1. } else { 0. };
-                    out = Some([v, v, v, c.alpha]);
-                }
+            if let Some(c) = o.fade() {
+                out = Some(c);
             }
         }
         out

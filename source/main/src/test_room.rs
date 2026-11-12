@@ -1819,6 +1819,12 @@ pub struct Game {
     /// Sora's stand-up after Mickey's revive (Mickey's motion slot 0xfd,
     /// FUN_140416100), by Mickey's object, waiting for Sora's own kit.
     pub mickey_stand_up: Option<u16>,
+    /// The event of Mickey's archive FUN_1403db2f0 runs (his arrival's "00",
+    /// the revive's "10"), the object its base follows, and its camera.
+    pub mickey_event: Option<(boss::Overlay, mickey::EventBase)>,
+    pub mickey_camera: Option<boss::OverlayView>,
+    /// Sora's body lying in Mickey's motion slot 0xfc while Mickey plays.
+    pub mickey_lying: Option<mickey::Lying>,
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
@@ -8358,7 +8364,7 @@ pub fn setup(
     game.display = pose;
     // Base Sora's model and Keyblade, respawned on a revert.
     if let Some(d) = game.drive.as_mut() {
-        d.models.insert(0, (actor, weapon, None));
+        d.models.insert(0, (Arc::new(actor), weapon, None));
     }
     // Effect quads: one mesh per blend (GS ALPHA 0x44 blend, 0x48 add).
     if let Some(atlas) = startup.effect_atlas.take() {
@@ -8867,10 +8873,14 @@ pub fn compose_2d(
         let ([r, g, b, a], _) = game.screen_fade.colour();
         frame.fill(white, [r.min(1.), g.min(1.), b.min(1.), a]);
     }
-    // A mission clear's overlay fades.
-    if let (Some(colour), Some(white)) =
-        (game.mission.as_ref().and_then(|m| m.fade()), c.white_sheet)
-    {
+    // A mission clear's overlay fades, or King Mickey's event's.
+    let overlay_fade = game.mission.as_ref().and_then(|m| m.fade()).or_else(|| {
+        game.mickey_event
+            .as_ref()
+            .filter(|(o, _)| o.is_running())
+            .and_then(|(o, _)| o.fade())
+    });
+    if let (Some(colour), Some(white)) = (overlay_fade, c.white_sheet) {
         frame.fill(white, colour);
     }
 }
@@ -14553,7 +14563,12 @@ pub fn camera_control(
     // An extension's cameras, under a mission's.
     let extra_view = (hooks().camera_view)(&game, fov).or(rig.extra_view);
 
-    let (pose, fov) = match game.overlay_camera.or(game.chest_camera).or(extra_view) {
+    let (pose, fov) = match game
+        .overlay_camera
+        .or(game.mickey_camera)
+        .or(game.chest_camera)
+        .or(extra_view)
+    {
         Some(v) => {
             let mut eye = v.eye;
             if v.collision {
@@ -15948,10 +15963,12 @@ pub fn camp_tick(
             || game.enemy_battle_tour
             || game.outfit_tour.is_some()
             || minigame_room::holds_sora()
+            || mickey::tour()
         {
             // The magic, Sephiroth, enemy combat and outfit tours never open the
             // camp (the enemy roster runs past the camp check's ticks), nor does
-            // a run a course minigame drives.
+            // a run a course minigame drives, nor King Mickey's tour (its
+            // light runs past them).
             0
         } else if game.versus {
             // A screen's script's keys.
@@ -18941,6 +18958,9 @@ fn prepare_with(
         mickey: None,
         mickey_rng: enemy::world::Lcg::default(),
         mickey_stand_up: None,
+        mickey_event: None,
+        mickey_camera: None,
+        mickey_lying: None,
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
@@ -19663,6 +19683,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (
                             field_npc_present,
                             chest::present,
+                            mickey::present,
                             piece::present,
                             skateboard_room::present,
                             carpet_room::present,

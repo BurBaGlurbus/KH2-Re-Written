@@ -247,20 +247,26 @@ impl FormSources {
                     .ok()
                     .flatten(),
             )
-            .map(|((hp, mp), row)| save::state::Record {
-                hp: hp.clamp(0, 255) as u8,
-                max_hp: hp.clamp(0, 255) as u8,
-                mp: mp.clamp(0, 255) as u8,
-                max_mp: mp.clamp(0, 255) as u8,
-                ap: row.bonus[0],
-                strength: row.bonus[1],
-                magic: row.bonus[2],
-                defense: row.bonus[3],
-                level: 1,
-                armor_slots: row.armor_slots,
-                accessory_slots: row.accessory_slots,
-                item_slots: row.item_slots,
-                ..save::state::Record::default()
+            .map(|((hp, mp), row)| {
+                let mut r = save::state::Record {
+                    hp: hp.clamp(0, 255) as u8,
+                    max_hp: hp.clamp(0, 255) as u8,
+                    mp: mp.clamp(0, 255) as u8,
+                    max_mp: mp.clamp(0, 255) as u8,
+                    ap: row.bonus[0],
+                    strength: row.bonus[1],
+                    magic: row.bonus[2],
+                    defense: row.bonus[3],
+                    level: 1,
+                    armor_slots: row.armor_slots,
+                    accessory_slots: row.accessory_slots,
+                    item_slots: row.item_slots,
+                    ..save::state::Record::default()
+                };
+                fill_new_game(&mut r, &row.ids, |id| {
+                    item_rows.iter().any(|i| i.id == id && i.kind == 0)
+                });
+                r
             });
         let starting =
             data::battle_tables::form_starting_abilities(bar_entry(battle, b"plrp")?, 0)?;
@@ -894,7 +900,7 @@ pub struct DriveRt {
     pub models: HashMap<
         u8,
         (
-            model_inspection::InspectionModel,
+            Arc<model_inspection::InspectionModel>,
             model_inspection::InspectionModel,
             Option<model_inspection::InspectionModel>,
         ),
@@ -976,6 +982,40 @@ pub struct DriveRt {
     pub bullets: Vec<player::wisdom_form::Bullet>,
     pub bullet_ends: Vec<(u64, bool)>,
     bullet_serial: u64,
+    /// Base Sora's kit built ahead with a body worn or not (King Mickey's
+    /// turn, mickey.rs), and the count of capture changes it was built
+    /// after (`base_kit_changed`).
+    prefetch: Option<Prefetch>,
+    kit_generation: u32,
+}
+
+/// FUN_1403e4530(0) -> FUN_1403c3f00 for each id of a plrp new-game row on
+/// a party record: a consumable (03system `item` type 0, asked of the id
+/// without its bit 15) takes the first empty item slot, anything else the
+/// first empty ability slot, keeping its equip bit (bit 15).
+fn fill_new_game(r: &mut save::state::Record, ids: &[u16], consumable: impl Fn(u16) -> bool) {
+    for &id in ids.iter().filter(|&&id| id != 0) {
+        let n = usize::from(r.item_slots).min(r.items.len());
+        let (slots, value): (&mut [u16], u16) = if consumable(id & 0x7fff) {
+            (&mut r.items[..n], id & 0x7fff)
+        } else {
+            (&mut r.abilities[..], id)
+        };
+        if let Some(s) = slots.iter_mut().find(|s| **s == 0) {
+            *s = value;
+        }
+    }
+}
+
+/// Form 0's kit built ahead for `outfit` (None: Sora's own body), so a body
+/// change planned ahead swaps in on its frame. FUN_140415880 loads King
+/// Mickey's object while the prompt is up, and Sora's own object stays
+/// loaded under him the whole turn (FUN_1404158c0, FUN_140416100).
+struct Prefetch {
+    outfit: Option<u32>,
+    weapons: (u16, u16),
+    generation: u32,
+    slot: KitSlot,
 }
 
 impl DriveRt {
@@ -1046,6 +1086,66 @@ impl DriveRt {
             fx_scan: None,
             previous_shown: 0,
             bullet_serial: 0,
+            prefetch: None,
+            kit_generation: 0,
+        }
+    }
+
+    /// Starts building base Sora's kit with `outfit` worn (None: his own
+    /// body) off the main thread, unless one for the same body, Keyblades
+    /// and captures is built or on its way. `set_outfit` takes it.
+    pub fn prefetch(&mut self, outfit: Option<u32>) {
+        let w = self.weapons_for(0);
+        let weapons = (w.main, w.sub);
+        if self.prefetch.as_ref().is_some_and(|p| {
+            p.outfit == outfit && p.weapons == weapons && p.generation == self.kit_generation
+        }) {
+            return;
+        }
+        let slot: KitSlot = Arc::new(Mutex::new(None));
+        let (src, source, out) = (
+            Arc::clone(&self.src),
+            Arc::clone(&self.source),
+            Arc::clone(&slot),
+        );
+        std::thread::spawn(move || {
+            let built = src.build(&source, 0, w, outfit).map_err(|e| e.to_string());
+            if let Ok(mut o) = out.lock() {
+                *o = Some(built);
+            }
+        });
+        self.prefetch = Some(Prefetch {
+            outfit,
+            weapons,
+            generation: self.kit_generation,
+            slot,
+        });
+    }
+
+    /// Whether the kit built ahead for `outfit` is done and still fits.
+    pub fn prefetched(&self, outfit: Option<u32>) -> bool {
+        let w = self.weapons_for(0);
+        self.prefetch.as_ref().is_some_and(|p| {
+            p.outfit == outfit
+                && p.weapons == (w.main, w.sub)
+                && p.generation == self.kit_generation
+                && p.slot.lock().is_ok_and(|s| matches!(*s, Some(Ok(_))))
+        })
+    }
+
+    /// The load built ahead for `outfit` on base Sora's kit, when it fits.
+    fn take_prefetch(&mut self, outfit: Option<u32>) -> Option<KitSlot> {
+        let w = self.weapons_for(0);
+        let fits = self.shown == 0
+            && self.prefetch.as_ref().is_some_and(|p| {
+                p.outfit == outfit
+                    && p.weapons == (w.main, w.sub)
+                    && p.generation == self.kit_generation
+            });
+        if fits {
+            self.prefetch.take().map(|p| p.slot)
+        } else {
+            None
         }
     }
 
@@ -1335,10 +1435,16 @@ impl DriveRt {
     /// background and swapped in when ready (the weapon-change list,
     /// FUN_14036afa0 / FUN_14036b210, replaces the weapon objects).
     pub fn keyblades_changed(&mut self, main: u16) {
+        self.rebuild_shown(main, None);
+    }
+
+    /// `keyblades_changed`, with the kit on screen loading from `ahead` (a
+    /// prefetched load of the same kit) when given.
+    fn rebuild_shown(&mut self, main: u16, ahead: Option<KitSlot>) {
         self.main_weapon = main;
         self.ready.clear();
         self.stash.clear();
-        self.loading = None;
+        self.loading = ahead.map(|slot| (self.shown, slot));
         self.reweapon = Some(self.shown);
         self.start_load(self.shown);
     }
@@ -1353,6 +1459,9 @@ impl DriveRt {
         self.stash.clear();
         self.loading = None;
         self.reweapon = Some(self.shown);
+        // A kit built ahead holds the old captures too.
+        self.kit_generation = self.kit_generation.wrapping_add(1);
+        self.prefetch = None;
     }
 
     /// The class of the player object on screen (FUN_1403b5c10: its entry
@@ -1491,7 +1600,9 @@ pub fn set_outfit(game: &mut Game, outfit: Option<u32>) {
     d.outfit_pending = true;
     d.outfit_quiet = false;
     d.outfit_result = None;
-    d.keyblades_changed(d.main_weapon);
+    // A kit built ahead for this body (`DriveRt::prefetch`) is the load.
+    let ahead = d.take_prefetch(outfit);
+    d.rebuild_shown(d.main_weapon, ahead);
 }
 
 /// FUN_14040ce60: start a change to `form` (0 = revert). A form plays the
@@ -1583,7 +1694,8 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 1
             };
             d.weapons.insert(form, n);
-            d.models.insert(form, (kit.actor, kit.weapon, kit.weapon2));
+            d.models
+                .insert(form, (Arc::new(kit.actor), kit.weapon, kit.weapon2));
             match kit.pax {
                 Some(p) => d.paxes.insert(form, Arc::new(p)),
                 None => d.paxes.remove(&form),
@@ -1735,9 +1847,20 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
 /// FUN_140400440: the absorbed members come back around Sora.
 fn members_return(game: &mut Game) {
     let Some(d) = game.drive.as_mut() else { return };
-    let stored = std::mem::take(&mut d.stored);
+    let stored: Vec<usize> = std::mem::take(&mut d.stored)
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
+    place_returning(game, &stored);
+}
+
+/// FUN_140400440's part for each of `members` (party indices): back on the
+/// field at FUN_1403c2fc0's spot round Sora (`forms::return_spot`), facing
+/// him.
+pub fn place_returning(game: &mut Game, members: &[usize]) {
+    let Some(d) = game.drive.as_mut() else { return };
     let (mut seed, mut sector) = (d.seed, d.sector);
-    for (i, _) in stored {
+    for &i in members {
         let spot = forms::return_spot(
             &game.world,
             game.sora.player.position,
@@ -2841,5 +2964,25 @@ fn world_players(game: &mut Game) {
     // Slot 22's motion 0x1e, then the game over (FUN_1403fcd20).
     if game.sora.player.cycle_tuning.is_some() && game.sora.player.cycle.crashed {
         game.sora.vitals.hp = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_game_row_puts_consumables_in_items_and_the_rest_in_abilities() {
+        let mut r = save::state::Record {
+            item_slots: 1,
+            ..save::state::Record::default()
+        };
+        // Synthetic ids: two equipped abilities, a consumable (with bit 15,
+        // looked up without it), a second consumable with no slot left, and
+        // an empty entry.
+        fill_new_game(&mut r, &[0x8123, 0x8045, 0x8001, 0x0001, 0], |id| id == 1);
+        assert_eq!(r.items[0], 1);
+        assert_eq!(r.items[1], 0);
+        assert_eq!(&r.abilities[..3], &[0x8123, 0x8045, 0]);
     }
 }
