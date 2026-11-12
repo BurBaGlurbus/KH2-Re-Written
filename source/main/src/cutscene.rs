@@ -42,6 +42,14 @@ pub(crate) const EVENT_FPS: f32 = 30.;
 /// Simulation ticks per second.
 pub(crate) const TICK_HZ: f64 = 60.;
 
+/// Test aid: `KH2RW_NO_LOOK_AT=1` leaves out the look-at (0x36), so a capture
+/// with and without it can be compared.
+static NO_LOOK_AT: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var_os("KH2RW_NO_LOOK_AT").is_some_and(|v| v == "1"));
+/// While a look holds a head, its turn goes to stderr every this many event
+/// frames (the `look_at` lines).
+const LOOK_LOG_EVERY: i32 = 5;
+
 #[derive(Component)]
 struct ActorPart {
     actor: usize,
@@ -773,7 +781,7 @@ fn tick(
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn present(
     event: Res<Event>,
     fixed: Res<Time<Fixed>>,
@@ -790,6 +798,7 @@ fn present(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<EventCamera>, Without<ActorRoot>)>,
+    mut look_logged: Local<std::collections::HashSet<(i16, i32)>>,
 ) {
     let frame = event.frame + fixed.overstep_fraction() * (EVENT_FPS / TICK_HZ as f32);
     let frame = frame.min(event.timeline.end_frame.max(1) as f32);
@@ -824,24 +833,57 @@ fn present(
         let sample = motion_frame * 60. / fps;
         // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
         // pass, before skinning (FUN_1401d3b80; `event::look_at`).
-        let look = actor.look_bone.and_then(|bone| {
+        let look = actor.look_bone.filter(|_| !*NO_LOOK_AT).and_then(|bone| {
             Some((
                 bone,
                 event::look_at::look(&event.timeline.other, actor.id, frame)?,
             ))
         });
+        // The look bone's Y axis before and after the look (test log).
+        let mut turned = None;
         let Ok((pose, _)) =
             actor
                 .model
                 .skinning
                 .sample_evaluated_with(motion, sample, |matrices, parents| {
                     if let Some((bone, (dir, w))) = look {
+                        let before = matrices.get(bone).map(|m| m[1]);
                         data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
+                        turned = before.zip(matrices.get(bone).map(|m| m[1]));
                     }
                 })
         else {
             continue;
         };
+        // The body's horizontal centre (the turn below is made about it),
+        // taken without the look so a head turn does not slide the body.
+        let centre = match look {
+            Some(_) => actor
+                .model
+                .skinning
+                .sample_evaluated(motion, sample)
+                .map_or_else(
+                    |_| body_centre(&pose.position_bits),
+                    |(p, _)| body_centre(&p.position_bits),
+                ),
+            None => body_centre(&pose.position_bits),
+        };
+        if let (Some((bone, (_, w))), Some((before, after))) = (look, turned) {
+            let whole = frame.floor() as i32;
+            if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id, whole)) {
+                let unit = |v: [f32; 4]| Vec3::new(v[0], v[1], v[2]).normalize_or_zero();
+                let degrees = unit(before)
+                    .dot(unit(after))
+                    .clamp(-1., 1.)
+                    .acos()
+                    .to_degrees();
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"look_at","actor":actor.id,"frame":whole,
+                        "bone":bone,"weight":w,"turn_degrees":degrees})
+                );
+            }
+        }
         bones.insert(
             root.0,
             pose.matrix_bits
@@ -913,14 +955,7 @@ fn present(
                 p.rotation[0].to_radians(),
                 p.rotation[2].to_radians(),
             );
-            // The body's horizontal centre in model space.
-            let n = pose.position_bits.len().max(1) as f32;
-            let (mut cx, mut cz) = (0f32, 0f32);
-            for q in &pose.position_bits {
-                cx += f32::from_bits(q[0]);
-                cz += f32::from_bits(q[2]);
-            }
-            let c = Vec3::new(cx / n, 0., cz / n);
+            let c = centre;
             transform.translation = Vec3::from_array(p.position) + base * c - turned * c;
             transform.rotation = turned;
             transform.scale = Vec3::from_array(moved.scale);
@@ -1020,6 +1055,18 @@ fn present(
             p.fov = fov;
         }
     }
+}
+
+/// The body's horizontal centre in model space: the mean of its skinned
+/// vertices' x and z.
+fn body_centre(positions: &[[u32; 3]]) -> Vec3 {
+    let n = positions.len().max(1) as f32;
+    let (mut cx, mut cz) = (0f32, 0f32);
+    for q in positions {
+        cx += f32::from_bits(q[0]);
+        cz += f32::from_bits(q[2]);
+    }
+    Vec3::new(cx / n, 0., cz / n)
 }
 
 fn compose(

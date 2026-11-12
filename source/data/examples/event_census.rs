@@ -2,10 +2,12 @@
 //! installed game and counts each opcode: how many records, how many events
 //! use it, and how many records this crate still keeps raw. With `--raw <hex>`
 //! it also prints every raw record of that opcode (event, size, payload) so
-//! its layout can be checked against the executable's handler. Prints to
+//! its layout can be checked against the executable's handler. `--look`
+//! lists every look-at record (0x36) with its actor's name; `--dump <area>:<name>`
+//! prints one event's decoded records. Prints to
 //! stdout only; nothing is written.
 //!
-//! cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest> [--raw 1f] [--worlds tt,hb]
+//! cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest> [--raw 1f] [--look] [--dump 02:204] [--worlds tt,hb]
 use data::{
     bar,
     event_script::{self, Command, Load},
@@ -36,6 +38,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .position(|a| a == "--raw")
         .and_then(|i| args.get(i + 1))
         .and_then(|h| u16::from_str_radix(h.trim_start_matches("0x"), 16).ok());
+    let look = args.iter().any(|a| a == "--look");
+    // `--dump <area>:<name>`: every decoded record of that event.
+    let dump: Option<String> = args
+        .iter()
+        .position(|a| a == "--dump")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
     let worlds: Vec<String> = args
         .iter()
         .position(|a| a == "--worlds")
@@ -77,6 +86,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                 };
+                if dump.as_deref() == Some(format!("{area:02}:{label}").as_str()) {
+                    for command in &decoded {
+                        println!("{name} {label}: {command:?}");
+                    }
+                }
+                // `--look`: every 0x36 record with its actor's name.
+                if look {
+                    for command in &decoded {
+                        if let Command::LookAt {
+                            frame,
+                            actor,
+                            yaw,
+                            pitch,
+                            frames,
+                            release,
+                        } = *command
+                        {
+                            let who = decoded.iter().find_map(|c| match c {
+                                Command::Actor { actor: a, name, .. } if *a == actor => {
+                                    Some(name.as_str())
+                                }
+                                _ => None,
+                            });
+                            println!(
+                                "look {name} {label} frame {frame} actor {actor} {} yaw {yaw} pitch {pitch} frames {frames} release {release}",
+                                who.unwrap_or("?")
+                            );
+                        }
+                    }
+                }
                 // Walk the raw records alongside the decoded ones.
                 let mut at = 0;
                 let mut seen = std::collections::BTreeSet::new();

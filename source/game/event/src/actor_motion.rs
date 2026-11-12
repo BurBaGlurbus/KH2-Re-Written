@@ -68,16 +68,13 @@ struct ActorSteps {
     steps: Vec<Step>,
     /// 0x0E: (frame, from, to, frames).
     alphas: Vec<(i32, u8, u8, i32)>,
-    /// 0x02 scale (uniform), 0x28 one axis, 0x3A mirror, in frame order.
+    /// 0x28 one axis, 0x3A mirror, in frame order. The 0x02 record's scale
+    /// word is never read (FUN_1402d0bd0), so placements leave the scale.
     scales: Vec<ScaleStep>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ScaleStep {
-    All {
-        frame: i32,
-        scale: f32,
-    },
     Axis {
         frame: i32,
         axis: usize,
@@ -94,9 +91,7 @@ enum ScaleStep {
 impl ScaleStep {
     fn frame(&self) -> i32 {
         match *self {
-            ScaleStep::All { frame, .. }
-            | ScaleStep::Axis { frame, .. }
-            | ScaleStep::Mirror { frame, .. } => frame,
+            ScaleStep::Axis { frame, .. } | ScaleStep::Mirror { frame, .. } => frame,
         }
     }
 }
@@ -285,20 +280,14 @@ impl ActorMotion {
                 Command::ActorPosition {
                     position,
                     rotation,
-                    scale,
                     actor: id,
                     frame,
                     ..
                 } => {
-                    let a = actor(&mut m.actors, *id);
-                    a.steps.push(Step::Place {
+                    actor(&mut m.actors, *id).steps.push(Step::Place {
                         frame: i32::from(*frame),
                         position: *position,
                         ry: rotation[1],
-                    });
-                    a.scales.push(ScaleStep::All {
-                        frame: i32::from(*frame),
-                        scale: *scale,
                     });
                 }
                 Command::Move {
@@ -529,7 +518,6 @@ impl ActorMotion {
         let mut scale = [1f32; 3];
         for s in a.scales.iter().take_while(|s| s.frame() as f32 <= frame) {
             match *s {
-                ScaleStep::All { scale: k, .. } => scale = [k; 3],
                 ScaleStep::Axis {
                     frame: at,
                     axis,
@@ -652,6 +640,17 @@ mod tests {
         ]);
         assert_eq!(m.pose(1, 5.).scale, [1., 1., 1.]);
         assert_eq!(m.pose(1, 25.).scale, [-1., 2., 1.]);
+    }
+
+    #[test]
+    fn a_placement_leaves_the_scale() {
+        // FUN_1402d0bd0 never reads the 0x02 scale word; most records hold 0.
+        let mut record = place(0, 5., 90.);
+        if let Command::ActorPosition { scale, .. } = &mut record {
+            *scale = 0.;
+        }
+        let m = ActorMotion::new(&[record]);
+        assert_eq!(m.pose(1, 3.).scale, [1., 1., 1.]);
     }
 
     #[test]

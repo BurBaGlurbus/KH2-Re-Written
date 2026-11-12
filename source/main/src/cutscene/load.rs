@@ -122,6 +122,9 @@ pub struct Loaded {
 }
 
 const LANGUAGE: &str = "us";
+/// The sys.bar message a window shows when its id is in no loaded message
+/// file (FUN_1403ad9a0's second search).
+const BALLOON_FALLBACK: u32 = 0xadc;
 
 /// The event's pause menu: `FUN_1403ac5a0` pushes pause definition 4
 /// ("Continue" / "Skip Scene", 14mission.bar `slct`) for an event whose
@@ -425,21 +428,33 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         &message_ids.iter().map(|&m| m as u32).collect::<Vec<_>>(),
     )?;
     let mut messages: HashMap<u16, Vec<u8>> = message_ids.iter().copied().zip(texts).collect();
-    // A balloon's text: the world's messages, else sys.bar [I: which file
-    // FUN_1403bb270's message id indexes was not traced].
+    // A balloon's text (YS::WINDOW ctor FUN_1403bb0e0 -> FUN_1403ad9a0): the
+    // id without bit 15 is searched in three message slots in turn: slot 0
+    // (jm.bar, loaded only for the journal), slot 1 sys.bar, slot 2 the
+    // world's file (FUN_14039ca10). An id found in none gets sys.bar's
+    // message 0xadc, the placeholder text.
     dialog_ids.sort_unstable();
     dialog_ids.dedup();
     if !dialog_ids.is_empty() {
-        let ids: Vec<u32> = dialog_ids.iter().map(|&m| u32::from(m & 0x7fff)).collect();
-        let world = hud::load_messages_optional(source, mi, mo, mh, &ids)?;
+        let mut ids: Vec<u32> = dialog_ids.iter().map(|&m| u32::from(m & 0x7fff)).collect();
+        ids.push(BALLOON_FALLBACK);
         let (si, so, sh) = locator(&library, &format!("msg/{LANGUAGE}/sys.bar"))?;
         let sys = hud::load_messages_optional(source, si, so, sh, &ids)?;
-        for ((id, w), s) in dialog_ids.iter().zip(world).zip(sys) {
-            match w.or(s) {
+        let world = hud::load_messages_optional(source, mi, mo, mh, &ids)?;
+        let fallback = sys.last().cloned().flatten();
+        for ((id, s), w) in dialog_ids.iter().zip(sys).zip(world) {
+            match s.or(w) {
                 Some(text) => {
                     messages.insert(*id, text);
                 }
-                None => eprintln!("balloon message {id:#x} not found"),
+                None => {
+                    eprintln!(
+                        "balloon message {id:#x} not found; sys {BALLOON_FALLBACK:#x} instead"
+                    );
+                    if let Some(text) = &fallback {
+                        messages.insert(*id, text.clone());
+                    }
+                }
             }
         }
     }

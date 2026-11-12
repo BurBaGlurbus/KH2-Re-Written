@@ -1,7 +1,9 @@
 //! Research tool: searches every installed English message archive for a
 //! text (letters and spaces only) and prints the matching ids with their text.
+//! `--id <n>` instead lists every entry whose id's low 16 bits are n (the
+//! executable's message search compares only those, FUN_1403ad9a0).
 //!
-//! cargo run -p data --release --example message_find --locked -- <Steam-root> <manifest> <text>
+//! cargo run -p data --release --example message_find --locked -- <Steam-root> <manifest> <text | --id n>
 use data::{bar, path_lookup::Library, probe_source::ProbeSource};
 use std::path::PathBuf;
 
@@ -36,16 +38,19 @@ fn decode(bytes: &[u8]) -> String {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() != 3 {
-        return Err("usage: message_find <Steam-root> <manifest> <text>".into());
+    if args.len() != 3 && !(args.len() == 4 && args[2] == "--id") {
+        return Err("usage: message_find <Steam-root> <manifest> <text | --id n>".into());
     }
     let needle = encode(&args[2]);
+    let by_id = (args[2] == "--id")
+        .then(|| args.get(3).and_then(|v| v.parse::<u16>().ok()))
+        .flatten();
     let source = ProbeSource::bind_session(&PathBuf::from(&args[0]), &PathBuf::from(&args[1]))?;
     source.verify_full_source()?;
     let mut library = Library::open(&source)?;
     let mut names: Vec<String> = [
         "sys", "jm", "tt", "hb", "al", "bb", "ca", "dc", "eh", "es", "ex", "he", "lk", "lm", "mu",
-        "nm", "po", "tr", "wi", "zz", "gm", "mi", "hb2", "pause",
+        "nm", "po", "tr", "wi", "zz", "gm", "mi", "hb2", "pause", "gumi", "title",
     ]
     .iter()
     .map(|w| format!("msg/us/{w}.bar"))
@@ -76,7 +81,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let Some(bytes) = d.get(off..) else { continue };
                 let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
                 let record = &bytes[..end];
-                if record.windows(needle.len()).any(|w| w == needle.as_slice()) {
+                let hit = match by_id {
+                    Some(low) => id as u16 == low,
+                    None => record.windows(needle.len()).any(|w| w == needle.as_slice()),
+                };
+                if hit {
                     println!("{name} {id}: {}", decode(record));
                 }
             }
