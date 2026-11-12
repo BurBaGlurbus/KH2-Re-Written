@@ -24,6 +24,30 @@ pub fn end() -> u64 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(END)
 }
+/// `KH2RW_TOUR_CROWD_SWEEP=1` [tour aid]: the tour takes the reaction
+/// commands the crowd's enemies offer (Triangle every 2 ticks), leaves Sora
+/// free from the first one on (so a script's jump and capture move him), and
+/// sends the partner's command (M_EX770's Sparkle Ray, 28, in mode 7) to the
+/// partner as a taken command would be. The executable's press
+/// (FUN_1403b2340) takes only modes below 4; what takes mode 7 there was
+/// not found [U], so this last step is the tour's, not the game's.
+pub fn sweep_aid() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KH2RW_TOUR_CROWD_SWEEP").is_some())
+}
+/// M_EX770's Snag, the command that starts its capture (trigger 11 case 27).
+pub const SNAG: u16 = 27;
+/// Set by the first command the sweep aid takes: the tour stops placing Sora.
+static SORA_FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn free_sora() {
+    SORA_FREE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+/// The sweep aid's place for Sora: beside the enemy whose command shows
+/// dimmed (out of its reach), set by the reaction search.
+static STAND_BY: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+pub fn stand_by(at: [f32; 3]) {
+    *STAND_BY.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+}
 /// FUN_14041eb30's box round a member (DAT_1407536c0 / DAT_1407536d0).
 const BOX_LOW: [f32; 3] = [-256., -512., -256.];
 const BOX_HIGH: [f32; 3] = [256., 0., 256.];
@@ -416,10 +440,21 @@ fn tour(game: &mut Game, rig: &mut CameraRig, area: &AreaRes, tick: u64) {
     if v.hp * 3 < v.target.max_hp {
         v.hp = v.target.max_hp;
     }
-    if tick >= TOUR_PLACE {
+    if tick >= TOUR_PLACE && !SORA_FREE.load(std::sync::atomic::Ordering::Relaxed) {
         let p = to_world(at);
+        let near = *STAND_BY.lock().unwrap_or_else(|e| e.into_inner());
         if tick < TOUR_IN {
             game.sora.player.position = [p[0] + 1000., p[1] + 50., p[2]];
+            game.sora.player.yaw = -std::f32::consts::FRAC_PI_2;
+        } else if let Some(e) = near.filter(|_| sweep_aid()) {
+            // Beside the enemy, facing it; left to land (a falling Sora has
+            // no control, which dims Snag), and placed again only when the
+            // enemy has moved away.
+            let s = game.sora.player.position;
+            let (dx, dz) = (s[0] - (e[0] + 60.), s[2] - e[2]);
+            if dx * dx + dz * dz > 150. * 150. {
+                game.sora.player.position = [e[0] + 60., p[1] + 50., e[2]];
+            }
             game.sora.player.yaw = -std::f32::consts::FRAC_PI_2;
         } else {
             let turn = (tick - TOUR_IN) as f32 / 150. * std::f32::consts::TAU;

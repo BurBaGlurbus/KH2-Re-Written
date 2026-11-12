@@ -551,6 +551,20 @@ pub fn tick(
         stock: game.items.as_ref().map(|i| &i.stock),
     };
     let offer = rc::search(&world, &inputs, &mut state.seed);
+    // [Tour aid] The crowd sweep aid stands Sora by an M_EX770 whose Snag
+    // (27) shows dimmed (out of its reach).
+    if game.crowd_tour
+        && super::crowd::sweep_aid()
+        && let Some(o) = offer
+        && o.command() == super::crowd::SNAG
+        && o.candidate.source == rc::Source::Shape
+        && o.candidate.mode == rc::MODE_DIM
+        && let Some(a) = actors
+            .iter()
+            .find(|a| a.id as u32 == o.candidate.target.owner)
+    {
+        super::crowd::stand_by(a.position.to_array());
+    }
     // FUN_140408bd0: a source other than the hold clears it.
     if offer.is_some_and(|o| o.candidate.source != rc::Source::Hold) {
         state.hold = None;
@@ -587,7 +601,8 @@ pub fn tick(
         game.event(serde_json::json!({"event":"reaction_offer","tick":tick,
             "command":offer.map(|o| o.command()),"owner":offer.map(|o| o.candidate.target.owner),
             "source":offer.map(|o| format!("{:?}", o.candidate.source)),
-            "priority":offer.map(|o| o.priority),"mode":offer.map(|o| o.candidate.mode)}));
+            "priority":offer.map(|o| o.priority),"mode":offer.map(|o| o.candidate.mode),
+            "score":offer.map(|o| o.score)}));
     }
 
     state.offer = offer;
@@ -600,7 +615,7 @@ pub fn tick(
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
     let sora = sora_actor(&game);
     let battle = inputs.sora.battle;
-    let press = rc::press(
+    let mut press = rc::press(
         &mut state.slot,
         rc::Manager::default(),
         triangle,
@@ -615,8 +630,30 @@ pub fn tick(
             rc::usable(row, &sora, Some(&target), battle)
         },
     );
+    // [Tour aid] The crowd sweep aid sends the partner's mode 7 command on,
+    // which FUN_1403b2340 itself does not take (`crowd::sweep_aid`).
+    if press == Some(rc::Press::Ignored)
+        && game.crowd_tour
+        && super::crowd::sweep_aid()
+        && let (Some(c), Some(r)) = (shown, row)
+        && c.source == rc::Source::Partner
+        && c.target.owner < SORA
+    {
+        game.event(
+            serde_json::json!({"event":"reaction_partner_forced","tick":tick,
+            "command":c.command,"owner":c.target.owner,"mode":c.mode}),
+        );
+        press = Some(rc::Press::Taken {
+            command: r.id,
+            argument: r.argument,
+            cost: r.cost,
+        });
+    }
     match press {
         Some(rc::Press::Taken { command, .. }) => {
+            if game.crowd_tour && super::crowd::sweep_aid() {
+                super::crowd::free_sora();
+            }
             let c = state.slot.shown;
             state.press = Some(c);
             // FUN_14015d660: the HUD's burst.
@@ -1017,6 +1054,17 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
 /// The tours' Triangle presses, each on its own source's offer as before.
 fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
     let Some(c) = shown else { return false };
+    // The crowd tour's sweep aid takes the crowd's enemies' commands.
+    if game.crowd_tour
+        && super::crowd::sweep_aid()
+        && c.target.owner < SORA
+        && matches!(
+            c.source,
+            rc::Source::Shape | rc::Source::Partner | rc::Source::Offered
+        )
+    {
+        return tick.is_multiple_of(2);
+    }
     match c.source {
         rc::Source::Offered if game.party_limit.is_some() => {
             // The autoplay taps a Limit Form limit's follow-up every 10
