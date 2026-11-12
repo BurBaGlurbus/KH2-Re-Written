@@ -64,6 +64,10 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
 /// The six checked indexes of one bound source, opened once.
 pub struct Library {
     indexes: Vec<(&'static str, CheckedIndex)>,
+    /// Per index, each name digest's first ordinal: built on the first
+    /// lookup (an area's open looks up about 1,200 names) and kept, as an
+    /// index's records do not change once it is open.
+    first_ordinal: Vec<std::sync::OnceLock<std::collections::HashMap<[u8; 16], usize>>>,
 }
 
 /// Where a name was found.
@@ -79,8 +83,12 @@ impl Library {
         let indexes = INDEXES
             .iter()
             .map(|&name| Ok((name, source.open_index(name)?)))
-            .collect::<Result<_>>()?;
-        Ok(Self { indexes })
+            .collect::<Result<Vec<_>>>()?;
+        let first_ordinal = indexes.iter().map(|_| std::sync::OnceLock::new()).collect();
+        Ok(Self {
+            indexes,
+            first_ordinal,
+        })
     }
 
     /// Every index holding `name`, in package order.
@@ -88,12 +96,16 @@ impl Library {
         let hash = md5(name.as_bytes());
         self.indexes
             .iter()
-            .filter_map(|(index, checked)| {
-                let ordinal = checked
-                    .inventory
-                    .entries
-                    .iter()
-                    .position(|e| e.name_hash == hash)?;
+            .zip(&self.first_ordinal)
+            .filter_map(|((index, checked), first)| {
+                let first = first.get_or_init(|| {
+                    let mut map = std::collections::HashMap::new();
+                    for (ordinal, e) in checked.inventory.entries.iter().enumerate() {
+                        map.entry(e.name_hash).or_insert(ordinal);
+                    }
+                    map
+                });
+                let ordinal = *first.get(&hash)?;
                 Some(Found {
                     index,
                     ordinal,

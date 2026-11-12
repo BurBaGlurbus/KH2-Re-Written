@@ -121,35 +121,22 @@ impl AreaSource {
                     .collect()
             })
             .collect();
-        let arif = library
-            .read("03system.bin")
-            .ok()
-            .and_then(|sys| {
-                let table = bar::read_bar(&sys).ok()?;
-                let e = table.entries.iter().find(|e| e.name_bytes == *b"arif")?;
-                sys.get(e.offset as usize..e.offset as usize + e.size as usize)
-                    .map(<[u8]>::to_vec)
-            })
+        // 03system.bin, read and its BAR table parsed once for its four tables.
+        let system = library.read("03system.bin").ok();
+        let system_table = system.as_deref().and_then(|sys| bar::read_bar(sys).ok());
+        let system_entry = |name: &[u8; 4]| -> Option<&[u8]> {
+            let (sys, table) = (system.as_deref()?, system_table.as_ref()?);
+            let e = table.entries.iter().find(|e| e.name_bytes == *name)?;
+            sys.get(e.offset as usize..e.offset as usize + e.size as usize)
+        };
+        let arif = system_entry(b"arif")
+            .map(<[u8]>::to_vec)
             .unwrap_or_default();
-        let members = library
-            .read("03system.bin")
-            .ok()
-            .and_then(|sys| {
-                let table = bar::read_bar(&sys).ok()?;
-                let e = table.entries.iter().find(|e| e.name_bytes == *b"memt")?;
-                let bytes = sys.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-                MemberTable::read(bytes).ok()
-            })
+        let members = system_entry(b"memt")
+            .and_then(|bytes| MemberTable::read(bytes).ok())
             .unwrap_or_default();
-        let commands = library
-            .read("03system.bin")
-            .ok()
-            .and_then(|sys| {
-                let table = bar::read_bar(&sys).ok()?;
-                let e = table.entries.iter().find(|e| e.name_bytes == *b"cmd\0")?;
-                let bytes = sys.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-                data::command_table::read(bytes).ok()
-            })
+        let commands = system_entry(b"cmd\0")
+            .and_then(|bytes| data::command_table::read(bytes).ok())
             .into_iter()
             .flatten()
             .map(|c| (c.id, (c.execute, c.argument)))
@@ -159,15 +146,8 @@ impl AreaSource {
             .ok()
             .and_then(|b| data::world_map::read_program_areas(&b).ok())
             .unwrap_or_default();
-        let treasures = library
-            .read("03system.bin")
-            .ok()
-            .and_then(|b| {
-                let table = data::bar::read_bar(&b).ok()?;
-                let e = table.entries.iter().find(|e| e.name_bytes == *b"trsr")?;
-                let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-                data::journal_table::read_treasures(bytes).ok()
-            })
+        let treasures = system_entry(b"trsr")
+            .and_then(|bytes| data::journal_table::read_treasures(bytes).ok())
             .unwrap_or_default();
         let pieces = library
             .read("15jigsaw.bin")

@@ -246,35 +246,65 @@ pub fn load_font(
     info: (&str, usize, [u8; 16]),
     plane: &[u8; 4],
 ) -> Result<SystemFont, Box<dyn std::error::Error>> {
-    let (images, hd) = read_entry(source, image.0, image.1, image.2, true)?;
-    let planes: Vec<_> = bar::read_bar(&images)?
-        .entries
-        .into_iter()
-        .filter(|e| e.entry_type == 36)
-        .collect();
-    let slot = planes
+    load_fonts(source, image, info, &[plane])
+        .pop()
+        .expect("one plane asked for")
+}
+
+/// `load_font` for several planes of the same archives: fontimage.bar (with
+/// its HD planes) and fontinfo.bar are read once, each plane decoded on its
+/// own; each answer is what `load_font` would give for that plane.
+pub fn load_fonts(
+    source: &ProbeSource,
+    image: (&str, usize, [u8; 16]),
+    info: (&str, usize, [u8; 16]),
+    planes: &[&[u8; 4]],
+) -> Vec<Result<SystemFont, Box<dyn std::error::Error>>> {
+    type Read = Result<(Vec<u8>, Vec<data::replacement_payload::ReplacementSample>), String>;
+    let images: Read =
+        read_entry(source, image.0, image.1, image.2, true).map_err(|e| e.to_string());
+    let mut infos: Option<Result<Vec<u8>, String>> = None;
+    planes
         .iter()
-        .position(|e| &e.name_bytes == plane)
-        .ok_or("font plane absent")?;
-    if hd.len() != planes.len() {
-        return Err("font HD replacements do not match the planes".into());
-    }
-    let decoded = hd_image::decode_hd_image(
-        &hd[slot].bytes,
-        hd[slot].metadata.declared_decompressed_length as usize,
-    )?;
-    let scale = decoded.width / 512;
-    if scale == 0 || decoded.width != 512 * scale {
-        return Err("system font HD plane is not an integer upscale".into());
-    }
-    let (infos, _) = read_entry(source, info.0, info.1, info.2, false)?;
-    let widths = named(&infos, 2, plane)?.to_vec();
-    Ok(SystemFont {
-        size: [decoded.width, decoded.height],
-        rgba: decoded.pixels_rgba,
-        texel_scale: scale,
-        widths,
-    })
+        .map(|plane| -> Result<SystemFont, Box<dyn std::error::Error>> {
+            let (images, hd) = images.as_ref().map_err(|e| e.clone())?;
+            let planes: Vec<_> = bar::read_bar(images)?
+                .entries
+                .into_iter()
+                .filter(|e| e.entry_type == 36)
+                .collect();
+            let slot = planes
+                .iter()
+                .position(|e| &e.name_bytes == *plane)
+                .ok_or("font plane absent")?;
+            if hd.len() != planes.len() {
+                return Err("font HD replacements do not match the planes".into());
+            }
+            let decoded = hd_image::decode_hd_image(
+                &hd[slot].bytes,
+                hd[slot].metadata.declared_decompressed_length as usize,
+            )?;
+            let scale = decoded.width / 512;
+            if scale == 0 || decoded.width != 512 * scale {
+                return Err("system font HD plane is not an integer upscale".into());
+            }
+            let infos = infos
+                .get_or_insert_with(|| {
+                    read_entry(source, info.0, info.1, info.2, false)
+                        .map(|(bytes, _)| bytes)
+                        .map_err(|e| e.to_string())
+                })
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            let widths = named(infos, 2, plane)?.to_vec();
+            Ok(SystemFont {
+                size: [decoded.width, decoded.height],
+                rgba: decoded.pixels_rgba,
+                texel_scale: scale,
+                widths,
+            })
+        })
+        .collect()
 }
 
 /// The message window art: the first SEQD of msg/<lang>/fontinfo.bar

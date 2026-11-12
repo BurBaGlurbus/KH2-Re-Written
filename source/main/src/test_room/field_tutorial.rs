@@ -70,9 +70,14 @@ impl Art {
             messages.or(sys_table).ok_or("no message archive")?,
         )
         .map_err(|e| e.to_string())?;
-        let font =
-            visual::hud::load_font(source, image, info, b"evt\0").map_err(|e| e.to_string())?;
-        let icons = visual::hud::load_font(source, image, info, b"icon").ok();
+        // Both planes from one read of the font archives.
+        let mut fonts =
+            visual::hud::load_fonts(source, image, info, &[b"evt\0", b"icon"]).into_iter();
+        let font = fonts
+            .next()
+            .expect("two planes asked for")
+            .map_err(|e| e.to_string())?;
+        let icons = fonts.next().and_then(Result::ok);
         let mut library = library;
         let system = library.read("03system.bin").map_err(|e| e.to_string())?;
         let colour =

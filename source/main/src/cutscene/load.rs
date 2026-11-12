@@ -629,23 +629,22 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     } else {
         None
     };
-    let font = hud::load_font(
+    // The event plane, and the icons with a message window, from one read
+    // of the font archives.
+    let planes: &[&[u8; 4]] = if window.is_some() {
+        &[b"evt\0", b"icon"]
+    } else {
+        &[b"evt\0"]
+    };
+    let mut fonts = hud::load_fonts(
         source,
         locator(&library, &format!("msg/{LANGUAGE}/fontimage.bar"))?,
         locator(&library, &format!("msg/{LANGUAGE}/fontinfo.bar"))?,
-        b"evt\0",
-    )?;
-    let icons = if window.is_some() {
-        hud::load_font(
-            source,
-            locator(&library, &format!("msg/{LANGUAGE}/fontimage.bar"))?,
-            locator(&library, &format!("msg/{LANGUAGE}/fontinfo.bar"))?,
-            b"icon",
-        )
-        .ok()
-    } else {
-        None
-    };
+        planes,
+    )
+    .into_iter();
+    let font = fonts.next().expect("the event plane asked for")?;
+    let icons = fonts.next().and_then(Result::ok);
     let tutorial_colour = (0u8..=18)
         .find(|&w| crate::area::world_code(w) == Some(id.world.as_str()))
         .and_then(|w| {

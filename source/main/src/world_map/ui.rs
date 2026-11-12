@@ -218,18 +218,17 @@ impl Ui {
     ) -> Result<Self> {
         let (i, o, h) = locate(library, "file/us/wm_ws.2ld")?;
         let layout = menu_screen::load(source, i, o, h)?;
-        let font = hud::load_font(
+        // The three planes from one read of the font archives.
+        let mut fonts = hud::load_fonts(
             source,
             locate(library, "msg/us/fontimage.bar")?,
             locate(library, "msg/us/fontinfo.bar")?,
-            b"sys\0",
-        )?;
-        let icons = hud::load_font(
-            source,
-            locate(library, "msg/us/fontimage.bar")?,
-            locate(library, "msg/us/fontinfo.bar")?,
-            b"icon",
-        )?;
+            &[b"sys\0", b"icon", b"evt\0"],
+        )
+        .into_iter();
+        let font = fonts.next().expect("three planes asked for")?;
+        let icons = fonts.next().expect("three planes asked for")?;
+        let event_font = fonts.next().expect("three planes asked for");
         let sys = message_table(&library.read("msg/us/sys.bar")?)?;
         let area = message_table(&library.read("msg/us/wm.bar")?)?;
         let journal = library
@@ -281,14 +280,9 @@ impl Ui {
             )
             .map_err(|e| eprintln!("Message window art unavailable: {e}"))
             .ok(),
-            event_font: hud::load_font(
-                source,
-                locate(library, "msg/us/fontimage.bar")?,
-                locate(library, "msg/us/fontinfo.bar")?,
-                b"evt\0",
-            )
-            .map_err(|e| eprintln!("Event font unavailable: {e}"))
-            .ok(),
+            event_font: event_font
+                .map_err(|e| eprintln!("Event font unavailable: {e}"))
+                .ok(),
             colours: {
                 let system = library.read("03system.bin")?;
                 [

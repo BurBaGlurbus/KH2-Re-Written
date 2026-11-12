@@ -1218,18 +1218,16 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         }
     };
     let (fi, fo) = (&config.font_image, &config.font_info);
-    let font = hud::load_font(
+    // Both planes from one read of the font archives.
+    let mut fonts = hud::load_fonts(
         &source,
         (&fi.index, fi.ordinal, fi.name_hash),
         (&fo.index, fo.ordinal, fo.name_hash),
-        b"sys\0",
-    )?;
-    let icons = hud::load_font(
-        &source,
-        (&fi.index, fi.ordinal, fi.name_hash),
-        (&fo.index, fo.ordinal, fo.name_hash),
-        b"icon",
-    )?;
+        &[b"sys\0", b"icon"],
+    )
+    .into_iter();
+    let font = fonts.next().expect("two planes asked for")?;
+    let icons = fonts.next().expect("two planes asked for")?;
     let music_rx = match &config.music {
         Some(l) => {
             let bytes = sound::load_bank(&source, &l.index, l.ordinal, l.name_hash, None)?;
