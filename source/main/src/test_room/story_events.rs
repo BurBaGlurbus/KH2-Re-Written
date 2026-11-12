@@ -36,8 +36,7 @@ pub(crate) const OTHER_HANDLERS: [i32; 32] = [
 
 /// Never in the sandbox, which has no story (crate::sandbox).
 pub fn enabled() -> bool {
-    !crate::sandbox::on()
-        && (std::env::var_os("KH2RW_STORY_EVENTS").is_some() || crate::story::on())
+    !crate::sandbox::on() && (visual::env::is_set("KH2RW_STORY_EVENTS") || crate::story::on())
 }
 
 /// The event name's bytes (a type-22 entry's name).

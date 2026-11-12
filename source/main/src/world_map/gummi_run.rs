@@ -101,7 +101,7 @@ pub(super) fn open_gummi_result(
 /// and the editor end the run as the route did before.
 pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: pressed then.
-    let extra = std::env::var("KH2RW_GUMMI_KEYS").ok().map_or(0, |v| {
+    let extra = visual::env::var("KH2RW_GUMMI_KEYS").map_or(0, |v| {
         v.split(',')
             .filter_map(|p| {
                 let (t, b) = p.split_once(':')?;

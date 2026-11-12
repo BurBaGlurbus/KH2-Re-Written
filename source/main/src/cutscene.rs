@@ -708,8 +708,7 @@ fn tick(
     // [tour aid] `KH2RW_EVENT_SKIP_AT=<frame>`: Skip Scene at that event
     // frame, as the pause list's pick does, so an unattended chain test
     // passes each event of the ending chain quickly.
-    if std::env::var("KH2RW_EVENT_SKIP_AT")
-        .ok()
+    if visual::env::var("KH2RW_EVENT_SKIP_AT")
         .and_then(|v| v.parse::<f32>().ok())
         .is_some_and(|at| event.frame >= at)
     {

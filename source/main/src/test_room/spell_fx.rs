@@ -659,7 +659,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
     let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
     let mut unsupported = Vec::new();
-    let trace = std::env::var_os("KH2_FX_TRACE").is_some();
+    let trace = visual::env::is_set("KH2_FX_TRACE");
     for r in fx.running.iter_mut() {
         let bound = step_bound(r, &frames);
         if let Some(t) = bound {

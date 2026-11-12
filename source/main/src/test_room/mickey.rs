@@ -590,7 +590,7 @@ fn hand_back(game: &mut Game, m: &MickeyTurn) {
 /// [Tour aid] `KH2RW_TOUR_MICKEY=1`: the unattended Mickey tour (see
 /// `tick`); an `--autoplay` run of it opens no camp.
 pub fn tour() -> bool {
-    std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1")
+    visual::env::var("KH2RW_TOUR_MICKEY").is_some_and(|v| v == "1")
 }
 
 /// One frame of Mickey's turn (FUN_140414eb0) and his fall.
@@ -600,8 +600,7 @@ pub fn tick(mut game: ResMut<Game>) {
     // ticks before `KH2RW_TOUR_DEFEAT`'s fall, so Mickey's roll can pass.
     let tour = tour();
     if tour
-        && std::env::var("KH2RW_TOUR_DEFEAT")
-            .ok()
+        && visual::env::var("KH2RW_TOUR_DEFEAT")
             .and_then(|t| t.parse::<u64>().ok())
             .is_some_and(|t| tick + 5 == t)
     {

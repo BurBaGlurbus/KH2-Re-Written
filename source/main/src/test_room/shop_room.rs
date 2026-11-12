@@ -139,7 +139,7 @@ impl ShopSource {
 
 /// `KH2RW_TOUR_SHOP=<tick>:<signal>[:<munny>]`: a shop opens then, in a tour.
 fn tour_request(tick: u64) -> Option<(i16, Option<u32>)> {
-    let v = std::env::var("KH2RW_TOUR_SHOP").ok()?;
+    let v = visual::env::var("KH2RW_TOUR_SHOP")?;
     let mut parts = v.split(':');
     if parts.next()?.parse::<u64>().ok()? != tick {
         return None;
@@ -279,9 +279,7 @@ pub fn open(
     // synthesis can be made without a battle first; materials already in the
     // stock (won in battle) keep their own counts.
     if goods.synthesize
-        && let Some(n) = std::env::var("KH2RW_TOUR_STOCK")
-            .ok()
-            .and_then(|v| v.parse::<u8>().ok())
+        && let Some(n) = visual::env::var("KH2RW_TOUR_STOCK").and_then(|v| v.parse::<u8>().ok())
     {
         for i in table.iter().filter(|i| i.kind == 0x10) {
             stock.entry(i.id).or_insert(n);
@@ -314,7 +312,7 @@ pub fn open(
                 // [Tour aid] with `KH2RW_TOUR_STOCK` the story's recipe flag
                 // (mixdata's 0x814) counts as set, so the recipes are handed
                 // over and one can be made.
-                s.recipes_allowed |= std::env::var_os("KH2RW_TOUR_STOCK").is_some();
+                s.recipes_allowed |= visual::env::is_set("KH2RW_TOUR_STOCK");
                 s
             })
         } else {

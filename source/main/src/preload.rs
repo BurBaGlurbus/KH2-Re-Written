@@ -38,7 +38,7 @@ pub fn set_wanted(on: bool) {
 /// Whether the parts read ahead what they would load on first use (the
 /// room builds every Drive form's kit while it plays).
 pub fn wanted() -> bool {
-    WANTED.load(Ordering::Relaxed) || std::env::var_os(ENV).is_some()
+    WANTED.load(Ordering::Relaxed) || visual::env::is_set(ENV)
 }
 
 /// One preload pass, on its own thread.

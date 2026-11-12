@@ -29,7 +29,7 @@ type Loaded = (
 
 /// `KH2RW_TOUR_WORLD_MENU=<tick>:<signal hex>`: a world screen opens then.
 fn tour_request(tick: u64) -> Option<i32> {
-    let v = std::env::var("KH2RW_TOUR_WORLD_MENU").ok()?;
+    let v = visual::env::var("KH2RW_TOUR_WORLD_MENU")?;
     let (at, signal) = v.split_once(':')?;
     (at.parse::<u64>().ok()? == tick)
         .then(|| i32::from_str_radix(signal.trim_start_matches("0x"), 16).ok())

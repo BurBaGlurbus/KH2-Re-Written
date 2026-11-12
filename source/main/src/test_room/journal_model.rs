@@ -426,7 +426,7 @@ pub fn update(
     parts: &mut Parts,
 ) {
     if !slot.census
-        && std::env::var_os("KH2RW_JOURNAL_MODEL_CENSUS").is_some()
+        && visual::env::is_set("KH2RW_JOURNAL_MODEL_CENSUS")
         && let (Some(source), Some(j)) = (&camp.picture_source, &camp.journal_source)
     {
         slot.census = true;

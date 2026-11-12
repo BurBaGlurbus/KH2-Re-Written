@@ -16,7 +16,7 @@ impl LoadTimer {
         FIRST.get_or_init(Instant::now);
         Self {
             last: Instant::now(),
-            on: std::env::var_os("KH2_LOAD_TIMES").is_some(),
+            on: visual::env::is_set("KH2_LOAD_TIMES"),
         }
     }
 
@@ -38,7 +38,7 @@ impl LoadTimer {
 /// hand-over between parts can be timed across processes and inside one.
 pub fn trace(label: &str) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("KH2RW_TRACE") else {
+    let Some(path) = visual::env::var_os("KH2RW_TRACE") else {
         return;
     };
     let ms = std::time::SystemTime::now()

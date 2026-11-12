@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// from 90, Heelflip at 120, Jump at 240, Method Grab at 270, Triangle
 /// (Get Off) at 420. [Tour setup.]
 fn tour() -> bool {
-    std::env::var_os("KH2RW_BOARD_TOUR").is_some()
+    visual::env::is_set("KH2RW_BOARD_TOUR")
 }
 
 /// Reaction owner keys: board `k` of the area is `BOARD + k`.

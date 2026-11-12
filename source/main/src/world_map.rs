@@ -685,7 +685,7 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
                 autoplay_input(wm.tick - wm.event_ticks, wm.autoplay_decide, route);
             // [Tour aid] KH2RW_WM_FLY=<x>,<y>: after the menu, fly this way
             // instead of the scripted flight.
-            if let Some((x, y)) = std::env::var("KH2RW_WM_FLY").ok().and_then(|v| {
+            if let Some((x, y)) = visual::env::var("KH2RW_WM_FLY").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
             }) && wm.tick - wm.event_ticks >= 440
@@ -1427,7 +1427,7 @@ fn effects_tick(
                 // [Tour aid] KH2RW_WM_FX_SKIP=<pax>:<element>,... (or `all`)
                 // leaves those object elements out, to tell them apart in
                 // captures.
-                if let Ok(skip) = std::env::var("KH2RW_WM_FX_SKIP")
+                if let Some(skip) = visual::env::var("KH2RW_WM_FX_SKIP")
                     && let Some(p) = a.pax.as_ref()
                     && (skip == "all"
                         || skip

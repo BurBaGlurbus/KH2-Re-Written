@@ -456,7 +456,7 @@ pub fn tick(
     }
     let res_real = res.real;
     // `KH2RW_TOUR_DEFEAT=<tick>`: Sora falls then, in a tour of another kind.
-    if std::env::var("KH2RW_TOUR_DEFEAT").is_ok_and(|t| t.parse() == Ok(game.tick)) {
+    if visual::env::var("KH2RW_TOUR_DEFEAT").is_some_and(|t| t.parse() == Ok(game.tick)) {
         let Game { sora, clips, .. } = &mut *game;
         sora.vitals.hp = 0;
         sora.player.die(clips);
@@ -515,7 +515,7 @@ pub fn tick(
     let Some(r) = rt.as_mut() else { return };
     let phase_before = r.phase;
     // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Mickey's prompt takes its first row.
-    let mickey_tour = r.mickey && std::env::var("KH2RW_TOUR_MICKEY").is_ok_and(|v| v == "1");
+    let mickey_tour = r.mickey && visual::env::var("KH2RW_TOUR_MICKEY").is_some_and(|v| v == "1");
     let pad = if *tour || mickey_tour {
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)

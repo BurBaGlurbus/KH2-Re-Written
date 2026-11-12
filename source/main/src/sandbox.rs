@@ -15,7 +15,7 @@ static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(fa
 
 /// Whether this process belongs to the sandbox.
 pub fn on() -> bool {
-    ON.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os(ENV).is_some()
+    ON.load(std::sync::atomic::Ordering::Relaxed) || visual::env::is_set(ENV)
 }
 
 /// Turns the sandbox on for this process; the programs it starts get `ENV`

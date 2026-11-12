@@ -171,7 +171,7 @@ fn place_joints(
 /// Whether models are skinned on the GPU: on unless `KH2RW_CPU_SKIN` is set
 /// (the CPU path, for comparison runs).
 pub fn enabled() -> bool {
-    std::env::var_os("KH2RW_CPU_SKIN").is_none()
+    !crate::env::is_set("KH2RW_CPU_SKIN")
 }
 
 pub struct SkinPlugin;

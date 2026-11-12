@@ -28,7 +28,7 @@ const RUN_SHARE: f32 = 0.8;
 /// `KH2RW_CARPET_TOUR=1` (unattended): Sora wears the carpet body at tick 5,
 /// the stick pushes forward from 120 and Jump goes at 300. [Tour setup.]
 fn tour() -> bool {
-    std::env::var_os("KH2RW_CARPET_TOUR").is_some()
+    visual::env::is_set("KH2RW_CARPET_TOUR")
 }
 
 #[derive(Resource, Default)]

@@ -1560,7 +1560,7 @@ pub fn mission_tick(
     }
     let tick = game.tick;
     // `KH2RW_TOUR_SIGNAL=<tick>:<code>[:<arg>]`: FUN_1403aabe0 is called then.
-    if let Ok(v) = std::env::var("KH2RW_TOUR_SIGNAL") {
+    if let Some(v) = visual::env::var("KH2RW_TOUR_SIGNAL") {
         let n: Vec<i32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
         if n.first() == Some(&(tick as i32)) && n.len() >= 2 {
             game.mission_signals

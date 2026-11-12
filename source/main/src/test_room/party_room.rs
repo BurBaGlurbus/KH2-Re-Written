@@ -1102,7 +1102,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         mp
     };
     // The tour orders its casts; the AI casts on its own elsewhere.
-    let spells = (*party_spells || std::env::var_os("KH2RW_PARTY_COMBAT").is_some())
+    let spells = (*party_spells || visual::env::is_set("KH2RW_PARTY_COMBAT"))
         && (!*magic_tour
             || *party_hit_tour
             || *party_anim_tour

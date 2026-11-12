@@ -241,9 +241,7 @@ fn free_point(
 }
 
 pub fn enabled() -> bool {
-    enemy_battle::boss_fight()
-        || crate::sandbox::on()
-        || std::env::var_os("KH2RW_AREA_ENEMIES").is_some()
+    enemy_battle::boss_fight() || crate::sandbox::on() || visual::env::is_set("KH2RW_AREA_ENEMIES")
 }
 
 /// T638: the field's enter (FUN_140152cd0 / FUN_140152f40) makes the area's

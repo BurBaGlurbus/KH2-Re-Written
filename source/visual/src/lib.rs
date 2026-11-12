@@ -8,6 +8,7 @@ pub mod effect_draw;
 pub mod effect_mesh;
 pub mod effects;
 pub mod enemy_gauge;
+pub mod env;
 pub mod exp_popup;
 pub mod fade;
 pub mod field_command_menu;
