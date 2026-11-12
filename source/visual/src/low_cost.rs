@@ -46,7 +46,11 @@ fn trim_when_due(mut trim: ResMut<WorkingSetTrim>) {
     }
 }
 
-fn single_threaded(schedules: &mut Schedules) {
+/// Every schedule on one thread. Also run by the host after a part puts its
+/// systems in: the schedules a part adds (`FixedUpdate`, its startup) are
+/// made after this plugin's `finish` and would get Bevy's multi-threaded
+/// executor.
+pub fn single_threaded(schedules: &mut Schedules) {
     for (_, schedule) in schedules.iter_mut() {
         schedule.set_executor(SingleThreadedExecutor::new());
     }

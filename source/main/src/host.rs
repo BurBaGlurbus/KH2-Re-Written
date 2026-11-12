@@ -303,19 +303,24 @@ struct Host {
 }
 
 /// Runs the parts from `first` until one exits without a next part.
-pub fn run(first: Request, boot: Boot) -> AppExit {
+#[cfg_attr(not(feature = "perf-diag"), allow(unused_mut))]
+pub fn run(mut first: Request, boot: Boot) -> AppExit {
+    // `--perf <new-dir>`: the per-frame record of the whole run (perf.rs),
+    // taken out of the part's own arguments (only the host reads it).
+    #[cfg(feature = "perf-diag")]
+    let perf_dir = first
+        .args
+        .iter()
+        .position(|a| a == "--perf")
+        .filter(|&i| i + 1 < first.args.len())
+        .map(|i| {
+            first.args.remove(i);
+            first.args.remove(i)
+        });
     let job = start_job(boot.prepare, first.clone());
     let mut app = app(&boot);
-    // `--perf <new-dir>`: the per-frame record of the whole run (perf.rs).
     #[cfg(feature = "perf-diag")]
-    app.add_plugins(crate::perf::PerfPlugin {
-        dir: first
-            .args
-            .iter()
-            .position(|a| a == "--perf")
-            .and_then(|i| first.args.get(i + 1))
-            .cloned(),
-    });
+    app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
     app.insert_resource(Host {
         stage: Stage::Loading {
             program: first.program,
@@ -652,6 +657,8 @@ fn enter(world: &mut World, part: Part, program: String, started: Instant) {
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     install(&mut PartApp { world });
+    // The part's new schedules run on one thread too (low_cost.rs).
+    visual::low_cost::single_threaded(&mut world.resource_mut::<Schedules>());
     crate::load_timer::trace(&format!("installed {program}"));
     let _ = world.try_run_schedule(PartStartup);
     world.resource_mut::<Schedules>().remove(PartStartup);
