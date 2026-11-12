@@ -164,11 +164,12 @@ pub fn capture_motions(
             );
             break;
         }
-        // Objentry types 0 and 1: the party, whose sets hold no captures.
-        let Some(entry) = objects
-            .iter()
-            .find(|o| o.object_id == object && o.object_type > 1)
-        else {
+        // Objentry types 0 and 1: the party, whose sets hold no captures,
+        // but for King Mickey's (character 4): his slot 0xfd is Sora's
+        // stand-up at the revive (FUN_140416100).
+        let Some(entry) = objects.iter().find(|o| {
+            o.object_id == object && (o.object_type > 1 || o.character == super::mickey::CHARACTER)
+        }) else {
             continue;
         };
         let name: Vec<u8> = entry
@@ -191,9 +192,24 @@ pub fn capture_motions(
         };
         let mut slots = Vec::new();
         let is_chest = chests.iter().any(|&(_, id)| id == object);
-        for slot in CAPTURE_SLOT..table.entries.len().min(CAPTURE_SLOT + CAPTURE_SPAN) {
+        // FUN_1403c7c50: a set with variants (header +0xc bit 0) keeps four
+        // entries a motion id (Mickey's P_EX200 does); others one.
+        let variants = bytes.get(0xc).is_some_and(|b| b & 1 != 0);
+        let present = |k: usize| {
+            table
+                .entries
+                .get(k)
+                .is_some_and(|e| e.offset > 0 && e.size > 0)
+        };
+        for slot in CAPTURE_SLOT..CAPTURE_SLOT + CAPTURE_SPAN {
             let clip = clip_id(captures.len(), slot);
-            let Some((anb, rig)) = Some(&table.entries[slot])
+            let index = if variants {
+                data::motion::motion_set_index(present, slot as u16, true, true)
+            } else {
+                Some(slot)
+            };
+            let Some((anb, rig)) = index
+                .and_then(|k| table.entries.get(k))
                 .filter(|e| e.offset > 0 && e.size > 0)
                 .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
                 .and_then(|anb| {
@@ -266,6 +282,9 @@ pub fn area_captures(
                         .flat_map(|o| o.point.entities.iter().map(|e| e.object)),
                 )
                 .chain(summoned)
+                // King Mickey's object for the place (memt slot 10): his
+                // set holds Sora's stand-up.
+                .chain(super::mickey::mickey_object(Some(&**area)).map(u32::from))
                 .collect()
         }
         None => summoned.collect(),

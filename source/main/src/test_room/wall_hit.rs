@@ -29,13 +29,13 @@ const CLANK_SOUND: u32 = 500_010;
 
 /// What the environment test reads from an ATKP row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Row {
+pub struct Row {
     /// +0x12 bit 0: the volume is stopped by the map.
-    env: bool,
+    pub env: bool,
     /// +0x28: the downward reach of the second segment.
-    reach: u8,
+    pub reach: u8,
     /// +0x0b: the hit effect number (0 = none).
-    effect: u8,
+    pub effect: u8,
 }
 
 /// The test's state: the Keyblades' blade spheres, the ATKP table and what
@@ -82,7 +82,8 @@ impl WallHit {
         self.done.insert(instance);
     }
 
-    fn row(&mut self, id: u16) -> Option<Row> {
+    /// The environment test's terms of ATKP `id` (its first row).
+    pub fn row(&mut self, id: u16) -> Option<Row> {
         let atkp = &self.atkp;
         *self.rows.entry(id).or_insert_with(|| {
             let a = data::battle_tables::attack(atkp, id).ok()?;
@@ -105,25 +106,38 @@ impl WallHit {
         current: Vec3,
     ) -> Option<Contact> {
         let previous = previous?;
-        if !row.env || self.done.contains(&instance) {
+        if self.done.contains(&instance) {
             return None;
         }
-        let hit = world.attack_hit(previous, current).or_else(|| {
-            // The second segment: straight down by the row's reach.
-            (row.reach != 0)
-                .then(|| world.attack_hit(current, current - Vec3::Y * row.reach as f32))
-                .flatten()
-        })?;
+        let contact = map_contact(world, row, previous, current)?;
         self.done.insert(instance);
-        // FUN_1403b7710: the pitch and yaw of the polygon's normal.
-        let n = hit.normal;
-        Some(Contact {
-            point: Vec3::from_array(hit.point),
-            pitch: (-n[1]).atan2(n[0].hypot(n[2])),
-            yaw: n[0].atan2(n[2]),
-            material: hit.material,
-        })
+        Some(contact)
     }
+}
+
+/// FUN_1403d0bb0's map test of one attack: the segment from its previous
+/// position to this frame's against the map's attack polygons
+/// (FUN_140171090 class 4), then, for a row with a reach, a second segment
+/// that long straight down. Only for a row with flags bit 0; the caller
+/// keeps the volume's own flags (already on the map, struck, penetrating).
+pub fn map_contact(world: &RoomWorld, row: Row, previous: Vec3, current: Vec3) -> Option<Contact> {
+    if !row.env {
+        return None;
+    }
+    let hit = world.attack_hit(previous, current).or_else(|| {
+        // The second segment: straight down by the row's reach.
+        (row.reach != 0)
+            .then(|| world.attack_hit(current, current - Vec3::Y * row.reach as f32))
+            .flatten()
+    })?;
+    // FUN_1403b7710: the pitch and yaw of the polygon's normal.
+    let n = hit.normal;
+    Some(Contact {
+        point: Vec3::from_array(hit.point),
+        pitch: (-n[1]).atan2(n[0].hypot(n[2])),
+        yaw: n[0].atan2(n[2]),
+        material: hit.material,
+    })
 }
 
 /// The effect category of a map hit: the hit effect's bit above bit 32 and
@@ -194,6 +208,7 @@ pub fn tick(game: &mut Game, tick: u64) {
     if row.effect != 0 {
         game.effect_queue.push(EffectRequest::Wall {
             second: hand == 1,
+            container: None,
             effect: row.effect,
             material: contact.material,
             contact: contact.point,

@@ -396,6 +396,30 @@ pub fn player_level(lvup: &[u8], character: usize, level: usize) -> io::Result<P
     })
 }
 
+/// FUN_1403ed2e0 in full: the LVUP row a party record of `character` stands
+/// on at `level`. The character goes through FUN_1403e60c0 (14 Roxas reads
+/// Sora's block, 15 Ping Mulan's, anything outside 1..=15 Sora's); a block
+/// past the table's count or with a zero pointer is Sora's too, and the
+/// level is held to the block's own row count (its first word).
+pub fn character_level(lvup: &[u8], character: u32, level: u8) -> io::Result<PlayerLevel> {
+    let c = match character {
+        14 => 1,
+        15 => 6,
+        1..=13 => character as usize,
+        _ => 1,
+    };
+    let count = u32_at(lvup, 4)? as usize;
+    let c = if c >= count || u32_at(lvup, 8 + c * 4)? == 0 {
+        1
+    } else {
+        c
+    };
+    let block = u32_at(lvup, 8 + c * 4)? as usize * 4;
+    let rows = u32_at(lvup, block)? as usize;
+    let level = usize::from(level.max(1)).min(rows.max(1));
+    player_level(lvup, c, level)
+}
+
 /// One fmlv row (8 bytes): id = form << 4 | level, the growth step,
 /// the ability granted on reaching the level and the EXP this level needs
 /// to reach the next (FUN_1403e8380; bsearch on the id byte,
@@ -524,6 +548,37 @@ pub fn member_ability_lists(plrp: &[u8], character: u8) -> io::Result<Vec<Vec<u1
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_character_level_falls_back_to_sora_and_holds_the_level_to_its_block() {
+        // Version, count 5, pointers (in words) for characters 0..4: Sora's
+        // block at word 7 with 3 rows, character 4's at word 20 with 2 rows,
+        // character 2 none.
+        let mut lvup = vec![0u8; 4 * (20 + 1 + 2 * 4)];
+        let word = |b: &mut Vec<u8>, at: usize, v: u32| {
+            b[at * 4..at * 4 + 4].copy_from_slice(&v.to_le_bytes())
+        };
+        word(&mut lvup, 1, 5);
+        word(&mut lvup, 3, 7);
+        word(&mut lvup, 6, 20);
+        word(&mut lvup, 7, 3);
+        word(&mut lvup, 20, 2);
+        for (block, rows, base) in [(7usize, 3usize, 10u8), (20, 2, 40)] {
+            for r in 0..rows {
+                let at = (block + 1) * 4 + r * 16;
+                lvup[at + 4] = base + r as u8;
+                lvup[at + 5] = base + 1 + r as u8;
+            }
+        }
+        let row = character_level(&lvup, 4, 1).unwrap();
+        assert_eq!((row.strength, row.magic), (40, 41));
+        // Level 9 is held to the block's second row.
+        assert_eq!(character_level(&lvup, 4, 9).unwrap().strength, 41);
+        // No block for 2, none past the count for 7, Roxas reads Sora's.
+        for c in [2, 7, 14, 0] {
+            assert_eq!(character_level(&lvup, c, 3).unwrap().strength, 12);
+        }
+    }
 
     #[test]
     fn the_new_game_row_is_the_key_0_one() {

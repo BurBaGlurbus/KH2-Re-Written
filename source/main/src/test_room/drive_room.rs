@@ -82,6 +82,11 @@ pub struct FormSources {
     basic_fk: bool,
     /// 00battle `fmlv`.
     pub fmlv: Vec<forms::FormLevel>,
+    /// 00battle `lvup`'s rows of King Mickey (character 4) by level.
+    pub mickey_levels: Vec<data::battle_tables::PlayerLevel>,
+    /// His record for a save that has none (a room started without a
+    /// story save): the new-game row, as for Donald and Goofy.
+    pub mickey_new_game: Option<save::state::Record>,
     /// plrp key-0 form records: starting abilities by form.
     pub starting: Vec<(u8, Vec<u16>)>,
     /// The command table, and each form's Drive command (its item's
@@ -225,6 +230,38 @@ impl FormSources {
                 exp: r.exp,
             })
             .collect();
+        // King Mickey's (character 4) rows by level (FUN_1403ed2e0).
+        let lvup = bar_entry(battle, b"lvup")?;
+        let mickey_levels = (1..=99)
+            .map(|l| {
+                data::battle_tables::character_level(lvup, u32::from(super::mickey::CHARACTER), l)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // His new-game record: plrp's key-0 row of character 4 (HP, MP, the
+        // bonus bytes and slot counts) at level 1, as the members' rows.
+        let plrp = bar_entry(battle, b"plrp")?;
+        let mickey_new_game = visual::hud::starting_stats_of(plrp, 4)
+            .ok()
+            .zip(
+                data::battle_tables::new_game_row(plrp, super::mickey::CHARACTER as u8)
+                    .ok()
+                    .flatten(),
+            )
+            .map(|((hp, mp), row)| save::state::Record {
+                hp: hp.clamp(0, 255) as u8,
+                max_hp: hp.clamp(0, 255) as u8,
+                mp: mp.clamp(0, 255) as u8,
+                max_mp: mp.clamp(0, 255) as u8,
+                ap: row.bonus[0],
+                strength: row.bonus[1],
+                magic: row.bonus[2],
+                defense: row.bonus[3],
+                level: 1,
+                armor_slots: row.armor_slots,
+                accessory_slots: row.accessory_slots,
+                item_slots: row.item_slots,
+                ..save::state::Record::default()
+            });
         let starting =
             data::battle_tables::form_starting_abilities(bar_entry(battle, b"plrp")?, 0)?;
         let mut lion_start = Vec::new();
@@ -282,6 +319,8 @@ impl FormSources {
             hurt,
             basic_fk,
             fmlv,
+            mickey_levels,
+            mickey_new_game,
             starting,
             commands,
             form_command,

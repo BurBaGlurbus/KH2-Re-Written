@@ -647,6 +647,8 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     && let Some(m) = magic.as_mut()
                 {
                     m.feedback.hit.push(key);
+                    // The struck object for the hit callback (gallery key).
+                    m.struck.push((key, actor.id + 1));
                     if combat::reaction_class(attack.reaction) == 5 {
                         let radius = rt
                             .rng

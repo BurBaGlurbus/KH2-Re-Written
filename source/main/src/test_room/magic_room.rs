@@ -144,6 +144,9 @@ pub fn motion_ids(records: &[magic::Record]) -> Vec<u16> {
     out
 }
 
+/// The target key of the room's own enemy (gallery actors are their id + 1).
+pub const ROOM_ENEMY: u64 = u64::MAX;
+
 /// Live magic state for the session.
 pub struct MagicRt {
     pub src: MagicSource,
@@ -161,6 +164,12 @@ pub struct MagicRt {
     pub volumes: Vec<magic::Volume>,
     /// The volume keys that hit last tick (Wisdom's shots read them).
     pub last_hits: Vec<u64>,
+    /// This tick's hits by struck object (volume key, the victim's target
+    /// key: [`ROOM_ENEMY`] or a gallery actor's id + 1), and last tick's: a
+    /// script attack's hit callback is given the struck object (Pearl's
+    /// L894 compares it with its target, obj_cmp).
+    pub struck: Vec<(u64, u64)>,
+    pub last_struck: Vec<(u64, u64)>,
     /// The open Magic submenu's rows, by magic type.
     pub menu_types: Vec<u8>,
     /// The cast in progress (script trigger 20's thread) and Reflect's
@@ -196,6 +205,8 @@ impl MagicRt {
         self.reflected.clear();
         self.volumes.clear();
         self.last_hits.clear();
+        self.struck.clear();
+        self.last_struck.clear();
     }
 
     pub fn new(src: MagicSource, levels: [u8; 6]) -> Self {
@@ -209,6 +220,8 @@ impl MagicRt {
             reflected: HashMap::new(),
             volumes: Vec::new(),
             last_hits: Vec::new(),
+            struck: Vec::new(),
+            last_struck: Vec::new(),
             menu_types: Vec::new(),
             cast: None,
             barrier: None,
@@ -577,6 +590,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         let mut invulnerable: Option<f32> = None;
         let fb = std::mem::take(&mut m.feedback);
         m.last_hits = fb.hit.clone();
+        m.last_struck = std::mem::take(&mut m.struck);
         let airborne = matches!(action, Action::AirCast(_) | Action::AirAttack(_));
         let casting = matches!(action, Action::Cast(_) | Action::AirCast(_));
         let (mut barrier, mut barrier_count) = (m.barrier, m.barrier_count);

@@ -1262,7 +1262,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
 }
 
 /// A record's gear as the camp shows it.
-fn equipment_of(r: &Record) -> pause_menu::items::Equipment {
+pub fn equipment_of(r: &Record) -> pause_menu::items::Equipment {
     let take = |values: &[u16; 8], n: u8| values[..(n as usize).min(8)].to_vec();
     pause_menu::items::Equipment {
         weapon: r.weapon,

@@ -4,14 +4,17 @@
 //! controls (FUN_1404158c0, here Sora's body worn as Mickey's object), the
 //! friends leaving the field (FUN_140400a30), his own HP (his party record,
 //! FUN_1403c0620 -> FUN_1403c1d90), his deck's record 1 (FUN_140414eb0), the
-//! commands his own handler takes (FUN_140415500), and the hand-back when
-//! the revive lands. Mickey's own fall goes on to the game over
+//! commands his own handler takes (FUN_140415500), his own Strength, Magic
+//! and Defence (FUN_1403c1d90 on his record), and the hand-back when the
+//! revive lands (FUN_140416100: element 7 on Sora, Sora's stand-up from
+//! Mickey's slot 0xfd, every party record's HP and MP filled by
+//! FUN_1403a5650(10)). Mickey's own fall goes on to the game over
 //! (FUN_1404150e0 -> command 0x22a).
 //!
 //! [Not built] Sora's body lying in Mickey's slot 0xfc while Mickey plays
-//! (the room has one player body, worn as Mickey's), Mickey's own strength
-//! and defence (his level row), the light's effects and messages, and the HP
-//! Sora gets back (full here).
+//! (the room has one player body, worn as Mickey's), Mickey's own
+//! abilities, the light's messages, and the revive's event "10" of
+//! Mickey's P_EX200.a.us that FUN_1403db2f0 starts with Sora (kind 0xb).
 use super::*;
 use player::mickey::{self, Requests, Turn};
 
@@ -33,6 +36,8 @@ const LIGHT_ELEMENTS: std::ops::Range<u16> = 10..0x16;
 /// The turn under way.
 pub struct MickeyTurn {
     pub turn: Turn,
+    /// Mickey's objentry (memt slot 10): his set holds Sora's stand-up.
+    pub object: u16,
     /// Where Sora fell and his yaw: the revive's target and where he stands up.
     pub sora_at: [f32; 3],
     pub sora_yaw: f32,
@@ -67,6 +72,11 @@ pub struct MickeyTurn {
 /// `obj_recov_holylight` (FUN_140416100).
 const REVIVE_TRIGGER: i16 = 6;
 const REVIVE_WAIT: u64 = 30;
+/// The element of Mickey's container the revive thread binds to Sora
+/// (`obj_effect_start_bind_other(obj, 7, target, 1, 0)`).
+const REVIVE_ELEMENT: u16 = 7;
+/// Mickey's motion slot FUN_140416100 plays on Sora (his stand-up).
+const STAND_UP_SLOT: i32 = 0xfd;
 
 /// Pearl's attack and effect keys (beside the Wisdom bullets' 1 << 60).
 pub const PEARL_KEYS: u64 = 1 << 59;
@@ -107,25 +117,59 @@ pub fn roll(game: &mut Game, area: Option<&AreaRes>) -> bool {
 }
 
 /// memt's member slot 10 for the place (FUN_1403e2e40 + 0x24).
-fn mickey_object(area: Option<&AreaRes>) -> Option<u16> {
+pub fn mickey_object(area: Option<&AreaRes>) -> Option<u16> {
     area.and_then(|a| a.current.members.objects.get(mickey::MEMBER_SLOT).copied())
         .filter(|&o| o != 0)
 }
 
-/// Mickey's HP from his party record (FUN_1403c0620 -> FUN_1403c04e0 ->
-/// FUN_1403a14e0: record `character - 1`; FUN_1403c1d90: HP is the lesser of
-/// +4 and +5, the maximum +5). [I] A save with no numbers in that record (a
-/// room started without a story save) leaves him Sora's maximum.
-fn mickey_hp(game: &Game) -> Option<(i32, i32)> {
+/// Mickey's party record (FUN_1403c0620 -> FUN_1403c04e0 -> FUN_1403a14e0:
+/// record `character - 1`). [Test-room choice] A save with no numbers in it
+/// (a room started without a story save) gives his new-game row instead, as
+/// the members get theirs.
+fn mickey_record(game: &Game) -> Option<save::state::Record> {
     let r = save::state::Record::read(&game.save.base, usize::from(CHARACTER) - 1);
+    if r.max_hp != 0 {
+        return Some(r);
+    }
+    game.drive.as_ref()?.src.mickey_new_game
+}
+
+/// Mickey's HP (FUN_1403c1d90: HP is the lesser of +4 and +5, the maximum
+/// +5). [I] With no record at all he keeps Sora's maximum.
+fn mickey_hp(game: &Game) -> Option<(i32, i32)> {
+    let r = mickey_record(game)?;
     (r.max_hp != 0).then(|| (i32::from(r.hp.min(r.max_hp)), i32::from(r.max_hp)))
 }
 
 /// Mickey's MP: his record's maximum (+7), filled at once by FUN_1403c2040.
-/// [I] An empty record leaves him Sora's MP.
+/// [I] With no record he keeps Sora's MP.
 fn mickey_mp(game: &Game) -> Option<i32> {
-    let r = save::state::Record::read(&game.save.base, usize::from(CHARACTER) - 1);
+    let r = mickey_record(game)?;
     (r.max_mp != 0).then_some(i32::from(r.max_mp))
+}
+
+/// Mickey's Strength, Magic and Defence and the resists his gear leaves, as
+/// FUN_1403c1d90 builds them from his party record: the LVUP row of
+/// character 4 at the record's level (FUN_1403ed2e0) plus the record's
+/// bonus bytes (+9, +0xa, +0xb), then each weapon, armour and accessory's
+/// stat row (FUN_1403c1190). None without a record.
+fn mickey_stats(game: &Game) -> Option<(i32, i32, i32, [i32; 7], u8)> {
+    let r = mickey_record(game)?;
+    let row = game
+        .drive
+        .as_ref()?
+        .src
+        .mickey_levels
+        .get(usize::from(r.level.max(1)) - 1)
+        .copied()?;
+    let gear = game.ability_source.gear(&game_save::equipment_of(&r), None);
+    Some((
+        i32::from(row.strength) + i32::from(r.strength) + i32::from(gear.strength),
+        i32::from(row.magic) + i32::from(r.magic) + i32::from(gear.magic),
+        i32::from(row.defense) + i32::from(r.defense) + i32::from(gear.defense),
+        gear.resist.map(i32::from),
+        r.level.max(1),
+    ))
 }
 
 /// FUN_1404158c0 (step 7 of the game over, after result 9): Mickey is made
@@ -173,6 +217,21 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     game.sora.vitals.target.max_hp = max;
     game.sora.vitals.hp = hp;
     game.sora.vitals.ko_ticks = 0;
+    // His own numbers stand in Sora's while he plays: Pearl's Magic and the
+    // Defence hits on him meet. [I] A record with no numbers keeps Sora's.
+    let stats = mickey_stats(game);
+    let sora_stats = (
+        game.sora.vitals.attacker.strength,
+        game.sora.vitals.attacker.magic,
+        game.sora.vitals.target.defense,
+    );
+    if let Some((strength, magic, defense, resist, _)) = stats {
+        let v = &mut game.sora.vitals;
+        v.attacker.strength = strength;
+        v.attacker.magic = magic;
+        v.target.defense = defense;
+        v.target.weakness = resist;
+    }
     drive_room::set_outfit(game, Some(u32::from(object)));
     // FUN_1404158c0: system element 0x11 plays on Sora where he lies. [I]
     // The one body here is Mickey's, so it stands at Sora's place, and it
@@ -189,6 +248,7 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     });
     game.mickey = Some(MickeyTurn {
         turn: Turn::default(),
+        object,
         sora_at,
         sora_yaw,
         point_frames: step,
@@ -205,7 +265,9 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
-        "appearances":n,"at":at.to_array(),"hp":hp,"max_hp":max}),
+        "appearances":n,"at":at.to_array(),"hp":hp,"max_hp":max,
+        "stats":stats.map(|(s, m, d, _, l)| serde_json::json!({"level":l,
+            "strength":s,"magic":m,"defense":d})),"sora_stats":sora_stats}),
     );
     true
 }
@@ -239,6 +301,7 @@ pub fn tick(mut game: ResMut<Game>) {
             member.follower.ko(3600.);
         }
     }
+    stand_up(&mut game);
     let Some(mut m) = game.mickey.take() else {
         return;
     };
@@ -355,22 +418,85 @@ pub fn press(game: &mut Game, command: u16) {
     game.mickey = Some(m);
 }
 
-/// The revive lands (Mickey's program, TR16 n = 6 + 30 frames ->
-/// FUN_140416100): the hand-back, Sora standing where he fell.
+/// The revive lands (Mickey's program, TR16 n = 6 + 30 frames): element 7
+/// of Mickey's container starts bound to Sora (`obj_effect_start_bind_other`
+/// 1:149 -> FUN_1403b6670), then FUN_140416100 hands the controls back
+/// (FUN_1403bd2e0), plays Mickey's slot 0xfd on Sora with blend 0
+/// (FUN_1403c6cc0) and queues his motion 0 (FUN_1403c8310), and
+/// FUN_1403a5650(10) fills every party record's HP and MP (FUN_1403c0860
+/// adds the maximum, FUN_1403c2040). Sora stands where he fell.
 fn revive(game: &mut Game, m: &MickeyTurn) {
     let tick = game.tick;
-    {
-        drive_room::set_outfit(game, None);
-        hand_back(game, m);
-        game.sora.player.position = m.sora_at;
-        game.sora.player.yaw = m.sora_yaw;
-        game.sora.vitals.hp = game.sora.vitals.target.max_hp;
-        game.fx_calls.push(spell_fx::Call {
-            pax: None,
-            fx: player::magic::Fx::Kill(ARRIVAL_FX),
+    // Mickey's container is still the worn kit's until the swap. [D]
+    // Element 7 has flag 0x200, which keeps it across an object swap, so it
+    // takes the owner that a swap does not fade.
+    let mickey_pax = game
+        .drive
+        .as_ref()
+        .and_then(|d| d.paxes.get(&d.shown).cloned());
+    let element = mickey_pax
+        .as_ref()
+        .and_then(|p| p.by_id(REVIVE_ELEMENT))
+        .is_some();
+    if let Some(pax) = mickey_pax.filter(|_| element) {
+        game.fx_queue.push(drive_fx::Placed {
+            req: drive_fx::FxRequest {
+                pax,
+                id: REVIVE_ELEMENT,
+                owner: 0xff,
+            },
+            anchor: drive_fx::Anchor::Sora,
         });
-        game.event(serde_json::json!({"event":"mickey_revives_sora","tick":tick}));
     }
+    drive_room::set_outfit(game, None);
+    hand_back(game, m);
+    game.sora.player.position = m.sora_at;
+    game.sora.player.yaw = m.sora_yaw;
+    game.sora.vitals.hp = game.sora.vitals.target.max_hp;
+    let max_mp = game.sora.player.mp.max;
+    game.sora.player.mp = player::magic::Mp::new(max_mp);
+    game.sora.player.mp_charging = false;
+    for member in &mut game.party {
+        member.hp = member.max_hp;
+        member.mp = player::magic::Mp::new(member.mp.max);
+    }
+    game.fx_calls.push(spell_fx::Call {
+        pax: None,
+        fx: player::magic::Fx::Kill(ARRIVAL_FX),
+    });
+    // The stand-up waits for Sora's own kit (the worn body is swapped back
+    // in the background, then he stands; `stand_up`).
+    game.mickey_stand_up = Some(m.object);
+    game.event(
+        serde_json::json!({"event":"mickey_revives_sora","tick":tick,
+        "element":element,"mp":max_mp}),
+    );
+}
+
+/// FUN_140416100's motion for Sora: Mickey's slot 0xfd (a capture slot
+/// holding Sora's rig "0010"), then motion 0. [I] It plays once Sora's own
+/// kit is back, a few frames after the hand-back here, not on the frame.
+fn stand_up(game: &mut Game) {
+    let Some(object) = game.mickey_stand_up else {
+        return;
+    };
+    if !game
+        .drive
+        .as_ref()
+        .is_some_and(|d| d.outfit.is_none() && !d.outfit_pending)
+    {
+        return;
+    }
+    game.mickey_stand_up = None;
+    let tick = game.tick;
+    let clip = boss::capture_clip(u32::from(object), STAND_UP_SLOT);
+    let played = clip.is_some_and(|c| game.sora.player.capture_motion(c, 0., &game.clips));
+    if played {
+        game.sora.player.queue_motion(0, 0.);
+        game.action_started = tick;
+    }
+    game.event(serde_json::json!({"event":"mickey_stand_up","tick":tick,
+        "object":object,"clip":clip,"played":played}));
 }
 
 fn apply(game: &mut Game, r: &Requests) {
@@ -393,27 +519,22 @@ fn apply(game: &mut Game, r: &Requests) {
 }
 
 /// The enemies Pearl may aim at: the room's enemy and the battle actors.
-fn pearl_candidates(game: &Game) -> Vec<(player::pearl::Candidate, f32)> {
+/// Keys are the struck objects' (`magic_room::MagicRt::struck`).
+fn pearl_candidates(game: &Game) -> Vec<player::pearl::Candidate> {
     let mut out = Vec::new();
     if let Some(rt) = game.enemy.as_ref().filter(|rt| rt.enemy.targetable())
         && let Some(t) = enemy_targets(rt).first()
     {
-        out.push((
-            player::pearl::Candidate {
-                key: u64::MAX,
-                centre: t.centre,
-            },
-            t.radius,
-        ));
+        out.push(player::pearl::Candidate {
+            key: magic_room::ROOM_ENEMY,
+            centre: t.centre,
+        });
     }
     for g in &game.gallery_targets {
-        out.push((
-            player::pearl::Candidate {
-                key: g.key,
-                centre: g.centre.to_array(),
-            },
-            g.radius,
-        ));
+        out.push(player::pearl::Candidate {
+            key: g.key,
+            centre: g.centre.to_array(),
+        });
     }
     out
 }
@@ -436,29 +557,19 @@ pub fn pearl_tick(game: &mut Game) {
 fn pearl(game: &mut Game, m: &mut MickeyTurn) {
     use player::pearl::{self, Pearl};
     let tick = game.tick;
-    let candidates = pearl_candidates(game);
-    let list: Vec<pearl::Candidate> = candidates.iter().map(|c| c.0).collect();
+    let list = pearl_candidates(game);
     let mickey_at = game.sora.player.position;
-    // Orbs whose attack struck this tick: on their own target they bounce.
-    let hits = game
+    // Orbs whose attack struck last tick: the hit callback (L894) clears
+    // the flight when the struck object is its target (obj_cmp, 1:130).
+    let struck = game
         .magic
         .as_ref()
-        .map(|mg| mg.last_hits.clone())
+        .map(|mg| mg.last_struck.clone())
         .unwrap_or_default();
     for p in &mut m.pearls {
-        if !hits.contains(&p.key) {
-            continue;
-        }
-        // [I] The hit callback compares the struck object with the orb's
-        // target (obj_cmp); here the hit counts as its target's when the orb
-        // touches that target's sphere.
-        let own = p
+        let on_target = p
             .target
-            .and_then(|k| candidates.iter().find(|c| c.0.key == k));
-        let on_target = own.is_some_and(|(c, r)| {
-            let d = [0, 1, 2].map(|k| c.centre[k] - p.pos[k]);
-            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= pearl::RADIUS + r
-        });
+            .is_some_and(|t| struck.iter().any(|&(k, v)| k == p.key && v == t));
         if on_target {
             m.pearl_serial += 1;
             let key = PEARL_KEYS | m.pearl_serial;
@@ -519,9 +630,20 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         }
         m.pearls.push(orb);
     }
-    // The flight, then each orb's volume for the hit pass.
+    // The flight, its map test, then each orb's volume for the hit pass.
+    let row = game.wall.row(pearl::ATKP);
+    let world = &game.world;
     let ends = &mut m.pearl_ends;
+    let mut on_map = Vec::new();
+    let mut map_ends = Vec::new();
     m.pearls.retain_mut(|p| {
+        // `attack_is_hit_bg` at the top of the flight: the effect is killed
+        // at once and the thread ends.
+        if p.on_map() {
+            ends.push((p.fx, None));
+            map_ends.push(p.key);
+            return false;
+        }
         let target = p
             .target
             .and_then(|k| list.iter().find(|c| c.key == k))
@@ -533,9 +655,46 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         }
         if !live {
             ends.push((p.fx, None));
+            return false;
         }
-        live
+        // FUN_1404376b0 -> FUN_1403d0bb0 on the attack's move this frame.
+        if let (Some(row), Some((from, to))) = (row, p.map_segment())
+            && let Some(c) =
+                wall_hit::map_contact(world, row, Vec3::from_array(from), Vec3::from_array(to))
+        {
+            p.met_map();
+            on_map.push((p.key, row.effect, c));
+        }
+        true
     });
+    for key in map_ends {
+        game.event(serde_json::json!({"event":"pearl_map_end","tick":tick,"key":key}));
+    }
+    // FUN_1403d1960: the wall bit (or the floor bit on surface class 1) and
+    // the hit element of the attack's container, the owner's (Mickey's),
+    // for this surface. [I] No clank: the owner is no weapon object
+    // (obj+0x6c8 bit 6).
+    let mickey_pax = game
+        .drive
+        .as_ref()
+        .and_then(|d| d.paxes.get(&d.shown).cloned());
+    for (key, effect, c) in on_map {
+        if effect != 0 && mickey_pax.is_some() {
+            game.effect_queue.push(EffectRequest::Wall {
+                second: false,
+                container: mickey_pax.clone(),
+                effect,
+                material: c.material,
+                contact: c.point,
+                pitch: c.pitch,
+                yaw: c.yaw,
+            });
+        }
+        game.event(
+            serde_json::json!({"event":"pearl_map_hit","tick":tick,"key":key,
+            "at":c.point.to_array(),"floor":c.material == 1,"effect":effect}),
+        );
+    }
     if let Some(mg) = game.magic.as_mut() {
         for p in m.pearls.iter().filter(|p| p.speed > 0.) {
             mg.volumes.push(player::magic::Volume {

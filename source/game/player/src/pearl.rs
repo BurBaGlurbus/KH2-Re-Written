@@ -12,6 +12,17 @@
 //! remembered). Its life is one budget of 150 frames across every bounce,
 //! then a 16-frame fade during which it still hits.
 //!
+//! The map ends it: its YS::ATTACK_MAGIC (FUN_1404371b0, flags bit 8, so a
+//! hit on an actor does not stop the test) runs FUN_1403d0bb0 in its update
+//! (FUN_1404376b0) whenever it moved more than two units since the last
+//! frame (bit 2, FUN_140437a80); ATKP 1151 has flags bit 0 and no reach.
+//! A contact (FUN_1403d1960) sets the wall or floor bit and starts the hit
+//! element of the owner's container on that surface; the next frame the
+//! flight sees `attack_is_hit_bg`, kills the orb's effect at once (no fade)
+//! and the thread ends. A reflect never ends it: FUN_1403d2140 sets an
+//! attack's reflected bit (9) only when its row's RefactSelf (+0x13) is not
+//! 2, and both rows of ATKP 1151 have 2.
+//!
 //! Positions and directions are in the room's scene space (y up). The
 //! engine's y-down "up" components (-tan 10°, -tan 5°) are +y here.
 
@@ -46,6 +57,9 @@ pub const MUZZLE_ELEMENT: u16 = 1;
 pub const ORB_ELEMENT: u16 = 2;
 /// Motion 0xc2's frame trigger 1 argument that fires the orb (TR16 n = 1).
 pub const TRIGGER: i16 = 1;
+/// FUN_140437a80: a move longer than twice the frame time sets the attack's
+/// bit 2, which lets FUN_1404376b0 test the map.
+pub const MOVE_STEP: f32 = 2.;
 
 /// One enemy the orb may aim at: its key and target point.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,6 +86,8 @@ pub struct Pearl {
     pub target: Option<u64>,
     visited: Vec<u64>,
     previous: Option<Vec3>,
+    /// The attack met the map (flags bits 3/4): the flight ends next frame.
+    on_map: bool,
 }
 
 fn len(v: Vec3) -> f32 {
@@ -142,6 +158,7 @@ impl Pearl {
             // searcher_add_target: the first target counts as visited.
             visited: target.into_iter().collect(),
             previous: None,
+            on_map: false,
         }
     }
 
@@ -212,6 +229,25 @@ impl Pearl {
     pub fn previous(&self) -> Option<Vec3> {
         self.previous
     }
+
+    /// The segment FUN_1403d0bb0 tests this frame: from last frame's place
+    /// to this one, when the move was longer than [`MOVE_STEP`] and the
+    /// attack has not met the map yet.
+    pub fn map_segment(&self) -> Option<(Vec3, Vec3)> {
+        let from = self.previous.filter(|_| !self.on_map)?;
+        let d = [0, 1, 2].map(|k| self.pos[k] - from[k]);
+        (len(d) > MOVE_STEP).then_some((from, self.pos))
+    }
+
+    /// FUN_1403d1960: the attack met the map.
+    pub fn met_map(&mut self) {
+        self.on_map = true;
+    }
+
+    /// `attack_is_hit_bg` seen by the flight: it ends with its effect killed.
+    pub fn on_map(&self) -> bool {
+        self.on_map
+    }
 }
 
 #[cfg(test)]
@@ -261,6 +297,24 @@ mod tests {
         }
         assert_eq!(frames, 150 + 15);
         assert_eq!(p.speed, MAX_SPEED);
+    }
+
+    #[test]
+    fn the_map_is_tested_only_on_moves_longer_than_two_and_once() {
+        let mut p = Pearl::launch(1, [0.; 3], 0., [0.; 3], None, &[]);
+        assert_eq!(p.map_segment(), None);
+        // Moves of 0, 1 and 2 leave bit 2 clear; the fourth frame moves 3.
+        for _ in 0..3 {
+            p.step(None);
+            assert_eq!(p.map_segment(), None);
+        }
+        p.step(None);
+        let (from, to) = p.map_segment().unwrap();
+        assert!((len([0, 1, 2].map(|k| to[k] - from[k])) - 3.).abs() < 1e-4);
+        p.met_map();
+        assert!(p.on_map());
+        p.step(None);
+        assert_eq!(p.map_segment(), None);
     }
 
     #[test]

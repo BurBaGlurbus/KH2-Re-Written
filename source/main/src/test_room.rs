@@ -450,9 +450,11 @@ pub enum EffectRequest {
     /// element of the ATKP effect on this surface class at the contact,
     /// turned by the polygon normal's pitch and yaw (engine space). The
     /// container is the swinging Keyblade's (ATTACK+0x28): `second` for the
-    /// form's second Keyblade.
+    /// form's second Keyblade. `container` names another one: a script
+    /// attack's is its owner object's (FUN_1403cf830; Mickey's for Pearl).
     Wall {
         second: bool,
+        container: Option<Arc<object_effect::Pax>>,
         effect: u8,
         material: u32,
         contact: Vec3,
@@ -1801,6 +1803,9 @@ pub struct Game {
     pub mickey: Option<mickey::MickeyTurn>,
     /// The engine generator (DAT_140783ca0) for Mickey's roll.
     pub mickey_rng: enemy::world::Lcg,
+    /// Sora's stand-up after Mickey's revive (Mickey's motion slot 0xfd,
+    /// FUN_140416100), by Mickey's object, waiting for Sora's own kit.
+    pub mickey_stand_up: Option<u16>,
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
@@ -10610,13 +10615,16 @@ pub fn effects_tick(
             }
             EffectRequest::Wall {
                 second,
+                container,
                 effect,
                 material,
                 contact,
                 pitch,
                 yaw,
             } => {
-                let pax = if second {
+                let pax = if container.is_some() {
+                    container
+                } else if second {
                     game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
                 } else {
                     fx.weapon.clone()
@@ -13245,6 +13253,8 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             }
             if let (Some(k), Some(m)) = (key, magic.as_mut()) {
                 m.feedback.hit.push(k);
+                // The struck object for the hit callback: the room's enemy.
+                m.struck.push((k, magic_room::ROOM_ENEMY));
                 // Reaction 5 (Magnet): held at a radius drawn between KB1
                 // and KB2 (DAT_140783ca0 LCG), spinning by ATKP +0x10.
                 if combat::reaction_class(attack.reaction) == 5
@@ -18291,6 +18301,7 @@ fn prepare_with(
         mission: None,
         mickey: None,
         mickey_rng: enemy::world::Lcg::default(),
+        mickey_stand_up: None,
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
