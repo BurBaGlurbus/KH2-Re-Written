@@ -1,0 +1,635 @@
+//! What an area holds, read from its tables: save points, chests, pieces,
+//! crowds, gates, shops, party members, talk signals, entries and jumps,
+//! music and place names, blocked destinations.
+
+use super::*;
+
+impl AreaSource {
+    /// The spawns of the `SAVE_POINT` object with the REACTION entry of its
+    /// model archive (`obj/SAVE_POINT.mdlx` holds only a collision table:
+    /// one kind-5 sphere, argument 0x37, centre 50 up, radius and height 50).
+    pub(super) fn is_save_point(&self, id: u32) -> bool {
+        self.object_index.get(&id).is_some_and(|&i| {
+            let o = &self.objects[i];
+            o.object_type == 7
+                && (o.model_name.starts_with(b"SAVE_POINT")
+                    || o.model_name.starts_with(b"WORLD_POINT"))
+        })
+    }
+
+    pub(super) fn world_points(&self, spawns: &[Spawn]) -> Vec<bool> {
+        spawns
+            .iter()
+            .filter(|s| self.is_save_point(s.entity.object))
+            .map(|s| {
+                self.object_index
+                    .get(&s.entity.object)
+                    .is_some_and(|&i| self.objects[i].model_name.starts_with(b"WORLD_POINT"))
+            })
+            .collect()
+    }
+
+    /// The spawns of type-10 objects, each on its `trsr` row (world, area,
+    /// entity arg1; FUN_140402200). A kind is read once per area.
+    pub(super) fn chests(
+        &mut self,
+        world: u8,
+        area: u8,
+        spawns: &[Spawn],
+    ) -> Vec<crate::chests::Chest> {
+        use crate::chests::{Chest, ChestKind, ChestState};
+        let mut kinds: HashMap<u32, Arc<ChestKind>> = HashMap::new();
+        let mut out = Vec::new();
+        for s in spawns {
+            let id = s.entity.object;
+            let Some(&oi) = self.object_index.get(&id) else {
+                continue;
+            };
+            if self.objects[oi].object_type != 10 {
+                continue;
+            }
+            let kind = match kinds.get(&id) {
+                Some(k) => k.clone(),
+                None => {
+                    let object = self.objects[oi].clone();
+                    match ChestKind::load(&self.source, &mut self.library, &object) {
+                        Ok(k) => {
+                            let k = Arc::new(k);
+                            kinds.insert(id, k.clone());
+                            k
+                        }
+                        Err(e) => {
+                            eprintln!("Chest {id} not loaded: {e}");
+                            continue;
+                        }
+                    }
+                }
+            };
+            let row = crate::chests::row(&self.treasures, world, area, s.entity.arg1 as u8);
+            let [x, y, z] = s.entity.position;
+            out.push(Chest {
+                kind,
+                object: id,
+                position: Vec3::new(x, -y, -z),
+                yaw: s.yaw,
+                item: row.map(|r| r.item),
+                bit: row.map_or(0, |r| r.opened),
+                state: ChestState::Unread,
+            });
+        }
+        out
+    }
+
+    /// The spawns of type-0x18 objects (FUN_1403df930 → FUN_14041b010), each
+    /// on its `15jigsaw.bin` row (world, area, entity arg1; FUN_14041b1a0).
+    pub(super) fn pieces(
+        &mut self,
+        world: u8,
+        area: u8,
+        spawns: &[Spawn],
+    ) -> Vec<crate::pieces::FieldPiece> {
+        use crate::pieces::{FieldPiece, OBJECT_TYPE, PieceKind, PieceState};
+        let mut kinds: HashMap<u32, Arc<PieceKind>> = HashMap::new();
+        let mut out = Vec::new();
+        for s in spawns {
+            let id = s.entity.object;
+            let Some(&oi) = self.object_index.get(&id) else {
+                continue;
+            };
+            if self.objects[oi].object_type != OBJECT_TYPE {
+                continue;
+            }
+            let kind = match kinds.get(&id) {
+                Some(k) => k.clone(),
+                None => {
+                    let object = self.objects[oi].clone();
+                    match PieceKind::load(&self.source, &mut self.library, &object) {
+                        Ok(k) => {
+                            let k = Arc::new(k);
+                            kinds.insert(id, k.clone());
+                            k
+                        }
+                        Err(e) => {
+                            eprintln!("Puzzle piece {id} not loaded: {e}");
+                            continue;
+                        }
+                    }
+                }
+            };
+            let record =
+                crate::pieces::record(&self.pieces, world, area, s.entity.arg1 as u8).copied();
+            let [x, y, z] = s.entity.position;
+            out.push(FieldPiece {
+                kind,
+                object: id,
+                position: Vec3::new(x, -y, -z),
+                yaw: s.yaw,
+                record,
+                state: PieceState::Unread,
+            });
+        }
+        out
+    }
+
+    /// The spawns of crowd objects (FUN_1403df930 case 0x16 → FUN_1404129d0,
+    /// sub types 2 and 3), each adding its members to its objentry's one
+    /// pool (FUN_14041f7c0). [I] The members' generator starts from the
+    /// engine's default seed here; the game's is wherever play left it.
+    pub(super) fn crowds(
+        &mut self,
+        spawns: &[Spawn],
+        map: &collision::World,
+    ) -> Vec<crate::crowds::Crowd> {
+        use enemy::crowd;
+        crate::crowds::forget();
+        let floor = crate::crowds::MapFloor(map);
+        let mut rng = enemy::world::Lcg::default();
+        let mut out: Vec<crate::crowds::Crowd> = Vec::new();
+        for s in spawns {
+            let id = s.entity.object;
+            let Some(&oi) = self.object_index.get(&id) else {
+                continue;
+            };
+            let o = &self.objects[oi];
+            if o.object_type != crowd::OBJECT_TYPE
+                || !matches!(o.sub_type, crowd::SUB_M_EX660 | crowd::SUB_M_EX760)
+            {
+                continue;
+            }
+            let k = match out.iter().position(|c| c.object == id) {
+                Some(k) => k,
+                None => {
+                    let object = o.clone();
+                    let dpd = crate::crowds::crowd_dpd(&mut self.library, &object);
+                    out.push(crate::crowds::Crowd::new(id, object.sub_type, dpd));
+                    out.len() - 1
+                }
+            };
+            out[k].add_spawn(
+                &mut rng,
+                s.entity.position,
+                [s.entity.arg1 as i32, s.entity.arg2 as i32],
+                &floor,
+            );
+        }
+        out
+    }
+
+    pub(super) fn save_entrances(&self, spawns: &[Spawn]) -> Vec<u8> {
+        spawns
+            .iter()
+            .filter(|s| self.is_save_point(s.entity.object))
+            .map(|s| s.entity.arg1 as u8)
+            .collect()
+    }
+
+    pub(super) fn save_points(
+        &mut self,
+        spawns: &[Spawn],
+    ) -> Vec<(Vec3, data::object_collision::Entry)> {
+        let points: Vec<Vec3> = spawns
+            .iter()
+            .filter(|s| self.is_save_point(s.entity.object))
+            .map(|s| {
+                let [x, y, z] = s.entity.position;
+                Vec3::new(x, -y, -z)
+            })
+            .collect();
+        if points.is_empty() {
+            return Vec::new();
+        }
+        let shape = self
+            .library
+            .read("obj/SAVE_POINT.mdlx")
+            .ok()
+            .and_then(|b| {
+                let table = data::bar::read_bar(&b).ok()?;
+                let e = table.entries.iter().find(|e| e.entry_type == 23)?;
+                let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+                data::object_collision::read(bytes).ok()
+            })
+            .and_then(|c| {
+                c.into_iter()
+                    .find(|e| e.kind == data::object_collision::REACTION)
+            });
+        match shape {
+            Some(e) => points.into_iter().map(|p| (p, e)).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The type-8 objects whose reaction raises a signal the area answers
+    /// with a jump: FUN_140407de0 offers the shape's command (0x83 names the
+    /// placement's own, entity +0x2c); FUN_1403a8b10's execute 0x1e runs the
+    /// placement's talk script (FUN_140400cd0, whose libretto op 3 raises the
+    /// signal) and execute 0x7f raises the command's argument.
+    pub(super) fn gates(
+        &mut self,
+        code: &str,
+        spawns: &[Spawn],
+        events: &[EventEntry],
+    ) -> Vec<Gate> {
+        let mut out = Vec::new();
+        for s in spawns {
+            let Some(&i) = self.object_index.get(&s.entity.object) else {
+                continue;
+            };
+            let o = &self.objects[i];
+            if o.object_type != 8 {
+                continue;
+            }
+            let name = String::from_utf8_lossy(&o.model_name)
+                .trim_end_matches('\0')
+                .to_owned();
+            let shapes = self
+                .library
+                .read(&format!("obj/{name}.mdlx"))
+                .ok()
+                .and_then(|b| {
+                    let table = bar::read_bar(&b).ok()?;
+                    let e = table.entries.iter().find(|e| e.entry_type == 23)?;
+                    let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+                    data::object_collision::read(bytes).ok()
+                })
+                .unwrap_or_default();
+            for shape in shapes
+                .into_iter()
+                .filter(|e| e.kind == data::object_collision::REACTION)
+            {
+                let command = match shape.argument as u16 {
+                    0x83 => s.entity.reaction,
+                    c => c,
+                };
+                let signal = match self.commands.get(&command).copied() {
+                    Some((0x1e | 0x1f, _)) => self.talk_signal(code, s.entity.talk),
+                    Some((0x7f, argument)) => Some(i32::from(argument)),
+                    _ => None,
+                };
+                let Some(signal) = signal else { continue };
+                // Reaction commands on F_TR010 and F_EX000 raise a world
+                // screen's signal (FUN_1403aabe0 → FUN_1402e4570, table
+                // 0x1405ba140): the screen answers, not an event entry.
+                let menu = visual::world_menu::for_signal(signal).is_some();
+                if menu || self.signal_jump(events, signal).is_some() {
+                    let [x, y, z] = s.entity.position;
+                    out.push(Gate {
+                        position: Vec3::new(x, -y, -z),
+                        shape,
+                        command,
+                        signal,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The shopkeepers (type 15) and SHOP_POINTs (0x14): their REACTION shape's
+    /// command raises one of FUN_1403aabe0's shop signals. These don't go to
+    /// `signal_jump`: the signal goes no further than the shop.
+    pub(super) fn shops(&mut self, placed: &[ard::Entity]) -> Vec<Gate> {
+        let mut out = Vec::new();
+        for entity in placed {
+            let Some(&i) = self.object_index.get(&entity.object) else {
+                continue;
+            };
+            let o = &self.objects[i];
+            if !matches!(o.object_type, 15 | 0x14) {
+                continue;
+            }
+            let name = String::from_utf8_lossy(&o.model_name)
+                .trim_end_matches('\0')
+                .to_owned();
+            let shapes = self
+                .library
+                .read(&format!("obj/{name}.mdlx"))
+                .ok()
+                .and_then(|b| {
+                    let table = bar::read_bar(&b).ok()?;
+                    let e = table.entries.iter().find(|e| e.entry_type == 23)?;
+                    let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+                    data::object_collision::read(bytes).ok()
+                })
+                .unwrap_or_default();
+            for shape in shapes
+                .into_iter()
+                .filter(|e| e.kind == data::object_collision::REACTION)
+            {
+                let command = match shape.argument as u16 {
+                    0x83 => entity.reaction,
+                    c => c,
+                };
+                let Some((0x7f, argument)) = self.commands.get(&command).copied() else {
+                    continue;
+                };
+                let signal = i32::from(argument);
+                if matches!(signal, 0x13 | 0x66..=0x75 | 0x83..=0x85 | 0x8a) {
+                    let [x, y, z] = entity.position;
+                    out.push(Gate {
+                        position: Vec3::new(x, -y, -z),
+                        shape,
+                        command,
+                        signal,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Who the party is here: FUN_1403e2eb0's objects for the place, indexed
+    /// by the world's member bytes after the area's ARD op 0x0f
+    /// (FUN_1403e31f0). The bytes live in the save, world by world; with no
+    /// op in this area's programs and no save at hand they take preset 1
+    /// (Donald and Goofy) [I].
+    pub fn members(&self, world: u8, area: u8, party_set: &[u32]) -> Members {
+        let variant = self.command_variant(world, area);
+        let objects = self
+            .members
+            .objects(world, variant, |flag| self.progress.test(flag));
+        let mut record = member_table::NEW_RECORD;
+        let presets: Vec<u32> = if party_set.is_empty() {
+            self.members.presets.get(1).copied().into_iter().collect()
+        } else {
+            party_set
+                .iter()
+                .filter_map(|&p| self.members.presets.get(p as usize).copied())
+                .collect()
+        };
+        for &preset in &presets {
+            record = member_table::apply_preset(record, preset);
+        }
+        let object = |byte: u8| objects.get((byte & 0x1f) as usize).copied().unwrap_or(0);
+        Members {
+            objects: objects.to_vec(),
+            record: (!party_set.is_empty()).then_some(record),
+            presets,
+            player: object(record[0]),
+            friends: record[1..]
+                .iter()
+                .filter(|b| *b & 0x1f != member_table::NO_MEMBER)
+                .map(|&b| object(b))
+                .filter(|&o| o != 0)
+                .collect(),
+        }
+    }
+
+    /// A member preset of `memt`'s tail (sub-op 4's value).
+    pub fn member_preset(&self, index: usize) -> Option<u32> {
+        self.members.presets.get(index).copied()
+    }
+
+    /// An object's model name.
+    pub fn model_name(&self, object: u32) -> Option<String> {
+        let &i = self.object_index.get(&object)?;
+        Some(
+            String::from_utf8_lossy(&self.objects[i].model_name)
+                .trim_end_matches('\0')
+                .to_owned(),
+        )
+    }
+
+    /// The signal a talk script raises (libretto op 3), if any.
+    pub(super) fn talk_signal(&mut self, code: &str, talk: u16) -> Option<i32> {
+        if talk == 0 {
+            return None;
+        }
+        let bytes = self.library.read(&format!("libretto-{code}.bar")).ok()?;
+        let table = bar::read_bar(&bytes).ok()?;
+        let e = table.entries.iter().find(|e| e.entry_type == 2)?;
+        let entry = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        let count = i32::from_le_bytes(entry.get(4..8)?.try_into().ok()?).max(0) as usize;
+        (0..count).find_map(|r| {
+            let rec = entry.get(8 + r * 8..16 + r * 8)?;
+            if u16::from_le_bytes([rec[0], rec[1]]) != talk {
+                return None;
+            }
+            let at = u32::from_le_bytes(rec[4..8].try_into().ok()?) as usize;
+            dialogue::read_script(entry.get(at..)?)
+                .into_iter()
+                .find_map(|op| match op {
+                    Op::Signal(n) => Some(n as i32),
+                    _ => None,
+                })
+        })
+    }
+
+    pub fn signal_jump(&self, events: &[EventEntry], signal: i32) -> Option<SignalJump> {
+        self.redirect(self.world_map_place(signal_jump(events, &self.program_areas, signal)))
+    }
+
+    /// FUN_14039fbc0(program, world): the place a battle program belongs
+    /// to, entered at `entrance` (a Coliseum cup's Yes, FUN_14030a3b0).
+    pub fn program_jump(&self, world: u8, program: u16, entrance: u8) -> Option<SignalJump> {
+        let t = world_state::resolve_program(&self.program_areas, world, program)?;
+        Some(SignalJump::Field {
+            world: t.world,
+            area: t.area,
+            entrance,
+            programs: [program as i16; 3],
+        })
+    }
+
+    /// FUN_1403a46e0's kind 4: with 0x8cd clear and 0x3834 or 0x1c1c set,
+    /// program 0x40 of world 0x12 in place of the world map, unless 0x1071
+    /// is set, 0x1072 clear and one of 0x140f, 0x1822, 0x200b set, which
+    /// picks world 4 with area and entrance 0xff. [U] That target's meaning
+    /// isn't traced, so the world map stays for it.
+    pub(super) fn world_map_place(&self, jump: Option<SignalJump>) -> Option<SignalJump> {
+        let Some(SignalJump::WorldMap(_)) = jump else {
+            return jump;
+        };
+        let p = &self.progress;
+        let hollow = p.test(0x1071)
+            && !p.test(0x1072)
+            && (p.test(0x140f) || p.test(0x1822) || p.test(0x200b));
+        if hollow || p.test(0x8cd) || !(p.test(0x3834) || p.test(0x1c1c)) {
+            return jump;
+        }
+        let t = world_state::resolve_program(&self.program_areas, 0x12, 0x40)?;
+        Some(SignalJump::Field {
+            world: t.world,
+            area: t.area,
+            entrance: t.entrance,
+            programs: [0x40; 3],
+        })
+    }
+
+    pub fn entry_jump(&self, entry: &EventEntry) -> Option<SignalJump> {
+        self.redirect(self.world_map_place(entry_jump(entry, &self.program_areas)))
+    }
+
+    /// FUN_1403a46e0: once flags 0x86e to 0x871 are all set and 0x872 isn't,
+    /// a jump to a place (kinds 1 to 3) lands on program 0x7a of world 2
+    /// instead.
+    pub fn redirect(&self, jump: Option<SignalJump>) -> Option<SignalJump> {
+        let p = &self.progress;
+        match jump {
+            Some(SignalJump::Field { .. })
+                if !p.test(0x872) && (0x86e..=0x871).all(|f| p.test(f)) =>
+            {
+                redirect_target(&self.program_areas).or(jump)
+            }
+            _ => jump,
+        }
+    }
+
+    /// FUN_1403f61a0: the entry's flag, if unset, with its script; the menu
+    /// flag; the entry is used up.
+    pub fn fire_entry(&mut self, events: &mut [EventEntry], index: usize) -> Fired {
+        let entry = &mut events[index];
+        entry.signal = -1;
+        let flag = entry.flag.filter(|&f| f >= 0);
+        if let Some(f) = flag
+            && !self.progress.test(f as u32)
+        {
+            self.progress.set(f as u32);
+        }
+        if let Some(f) = entry.e0c.filter(|&f| f >= 0) {
+            self.progress.set_menu_flag(f as u32);
+        }
+        // FUN_1403a1a60: each gift is the event-gift row (kind 1) of its id.
+        let gifts = entry
+            .gifts
+            .iter()
+            .filter_map(|&id| {
+                self.treasures
+                    .iter()
+                    .find(|t| t.kind == 1 && u32::from(t.id) == id)
+                    .copied()
+            })
+            .collect();
+        Fired {
+            event: entry.event,
+            flag,
+            gifts,
+        }
+    }
+
+    /// FUN_1403a5920: the room's command-layout digit, arif row byte +0x34
+    /// (0 outside the table).
+    pub fn command_variant(&self, world: u8, area: u8) -> u8 {
+        command_variant(&self.arif, world, area)
+    }
+
+    /// FUN_1403a5a80: the room's glow, arif row flag bit 4.
+    pub fn glow(&self, world: u8, area: u8) -> bool {
+        glow_flag(&self.arif, world, area)
+    }
+
+    /// FUN_1403a5ad0: arif row flag bit 1, which moves the room's player
+    /// camera to the second table row (follow_camera::area_row).
+    pub fn camera_row_flag(&self, world: u8, area: u8) -> bool {
+        arif_row(&self.arif, world, area).is_some_and(|row| row[0] >> 1 & 1 != 0)
+    }
+
+    /// FUN_140153ee0's file for a room: `<world><n>command.2dd`, or the
+    /// world-independent `zz0command.2dd` when the Config's command menu
+    /// is the default one (FUN_1402e5380: save config bit 6).
+    pub fn command_layout(&self, world: u8, area: u8, language: &str, default: bool) -> String {
+        command_layout(
+            progress::WORLDS
+                .get(world as usize)
+                .copied()
+                .unwrap_or("zz"),
+            self.command_variant(world, area),
+            language,
+            default,
+        )
+    }
+
+    /// The installed copy of `name`, and the source to read it from.
+    pub fn find(&self, name: &str) -> Option<(data::path_lookup::Found, &ProbeSource)> {
+        Some((self.library.find(name)?, &self.source))
+    }
+
+    /// The BGM pair of a room: the ARD override, else the arif row's pair
+    /// for the world's set index (FUN_1403a5960; bgm-input §A4).
+    pub(super) fn bgm_pair(&self, world: u8, area: u8, ard: Option<[u16; 2]>) -> [u16; 2] {
+        if let Some(p) = ard {
+            return p;
+        }
+        let word = |o: usize| {
+            self.arif
+                .get(o..o + 2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        };
+        let (count, off) = (word(8 + world as usize * 4), word(10 + world as usize * 4));
+        let (Some(count), Some(off)) = (count, off) else {
+            return [0, 0];
+        };
+        if area as u16 >= count {
+            return [0, 0];
+        }
+        let set = self.progress.arif_set[world as usize].max(0) as usize;
+        let at = off as usize + area as usize * 0x40 + 0x10 + set.min(7) * 4;
+        match (word(at), word(at + 2)) {
+            (Some(f), Some(b)) => [f, b],
+            _ => [0, 0],
+        }
+    }
+
+    pub(super) fn music_change(
+        &mut self,
+        world: u8,
+        area: u8,
+        ard: Option<[u16; 2]>,
+    ) -> MusicChange {
+        let pair = self.bgm_pair(world, area, ard);
+        let mut change = MusicChange::default();
+        for k in 0..2 {
+            let before = self.last_pair.map(|p| p[k]);
+            if before == Some(pair[k]) {
+                continue;
+            }
+            change.slots[k] = Some(if pair[k] == 0 {
+                None
+            } else {
+                self.library
+                    .read(&format!("bgm/music{:03}.win32.scd", pair[k]))
+                    .ok()
+            });
+        }
+        self.last_pair = Some(pair);
+        change.pair = pair;
+        change
+    }
+
+    /// The place name of an area (place.bin of its world).
+    pub fn place_name(&self, world: u8, area: u8) -> Option<&Vec<u8>> {
+        self.place_names.get(&(world, area))
+    }
+
+    /// FUN_1403f0560: destinations currently story-blocked ('dsa').
+    pub fn blocked_destinations(&self) -> Vec<(u8, u8)> {
+        self.progress.blocked_destinations()
+    }
+
+    /// FUN_1403f0470 → FUN_1403ad9a0: the disable-reason message of a
+    /// blocked destination; a word with no message falls back to sys 0xadc.
+    pub fn blocked_text(&mut self, world: u8, area: u8) -> Option<Vec<u8>> {
+        let word = self.progress.blocked(world, area)?;
+        if let Some(t) = self.reasons.get(&word) {
+            return Some(t.clone());
+        }
+        let sys = self.library.find("msg/us/sys.bar")?;
+        let texts = hud::load_messages_optional(
+            &self.source,
+            sys.index,
+            sys.ordinal,
+            sys.name_hash,
+            &[word as u32, 0xadc],
+        )
+        .ok()?;
+        let text = texts.into_iter().flatten().next()?;
+        self.reasons.insert(word, text.clone());
+        Some(text)
+    }
+
+    /// The (index, ordinal, hash) of an installed file for the HUD loaders.
+    pub fn locate(&self, name: &str) -> Option<(String, usize, [u8; 16])> {
+        self.library
+            .find(name)
+            .map(|f| (f.index.to_owned(), f.ordinal, f.name_hash))
+    }
+}
