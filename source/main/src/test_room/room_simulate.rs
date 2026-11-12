@@ -1706,7 +1706,7 @@ pub fn simulate(
     // FUN_1403a9250) turn Sora in place by 3 degrees a frame while its left /
     // right bits (20, 21) are held and a command is possible.
     // [Tour aid] `KH2RW_TOUR_SELECT=<tick>,...`: Select is pressed then.
-    let tour_select = std::env::var("KH2RW_TOUR_SELECT").is_ok_and(|v| {
+    let tour_select = visual::env::var("KH2RW_TOUR_SELECT").is_some_and(|v| {
         v.split(',')
             .any(|t| t.trim().parse::<u64>() == Ok(game.tick))
     });
@@ -1850,16 +1850,18 @@ pub fn simulate(
         ) {
             game.reaction.request_made = true;
         }
-        let motion = game.sora.player.motion_id(&game.clips);
-        let ptya_id = match action {
-            Action::Attack(i) | Action::AirAttack(i) => Some(game.clips.records[i].id),
-            _ => None,
-        };
-        let combo = [game.sora.player.combo.step, game.sora.player.combo.finish];
-        game.event(
+        if game.logging() {
+            let motion = game.sora.player.motion_id(&game.clips);
+            let ptya_id = match action {
+                Action::Attack(i) | Action::AirAttack(i) => Some(game.clips.records[i].id),
+                _ => None,
+            };
+            let combo = [game.sora.player.combo.step, game.sora.player.combo.finish];
+            game.event(
             serde_json::json!({"event":"action","tick":tick,"action":format!("{action:?}"),"armed":armed,
             "position":position,"landed":step.landed,"motion":motion,"ptya":ptya_id,"combo":combo}),
         );
+        }
     }
     // The joiner's Sora sounds and raises dust on the host, which sends both.
     if !game.replica {
@@ -1867,7 +1869,7 @@ pub fn simulate(
         sora_dust(&mut game);
     }
     sora_vibration(&mut game);
-    if tick.is_multiple_of(60) {
+    if tick.is_multiple_of(60) && game.logging() {
         let (position, yaw, action) = (
             game.sora.player.position,
             game.sora.player.yaw,

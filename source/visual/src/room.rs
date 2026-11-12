@@ -928,7 +928,7 @@ where
         }
         if let Some(VertexAttributeValues::Float32x3(held)) =
             mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-            && held.len() == positions.clone().count()
+            && held.len() == exact_len(&positions)
         {
             held.splice(.., positions);
             crate::mesh_upload::changed(id);
@@ -937,6 +937,15 @@ where
     }
     if let Some(mut mesh) = meshes.get_mut(id) {
         update_positions(&mut mesh, positions);
+    }
+}
+
+/// How many items `positions` yields: its exact size hint when it has one
+/// (the callers' `map`s over slices do), else a count of a clone of it.
+fn exact_len(positions: &(impl Iterator<Item = [f32; 3]> + Clone)) -> usize {
+    match positions.size_hint() {
+        (lower, Some(upper)) if lower == upper => lower,
+        _ => positions.clone().count(),
     }
 }
 
@@ -952,7 +961,7 @@ fn write_corners(
     else {
         return false;
     };
-    if corners.len() != positions.clone().count() {
+    if corners.len() != exact_len(&positions) {
         return false;
     }
     for (&vertex, position) in corners.iter().zip(positions) {

@@ -856,6 +856,12 @@ impl Game {
         self.actor_held.remove(&id);
     }
 
+    /// A run log is open (`--log`): `event` writes only then, so records
+    /// built only for the log can be skipped without one.
+    pub fn logging(&self) -> bool {
+        self.log.is_some()
+    }
+
     pub fn event(&mut self, value: serde_json::Value) {
         if let Some(log) = &mut self.log {
             // The line goes to the file in one write (the file is not

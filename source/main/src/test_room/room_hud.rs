@@ -719,7 +719,7 @@ pub fn hud_present(
     let mut menu_font = None;
     if let Some(m) = menu {
         let first = textures.len();
-        menu_font = Some((first + 1, m.font.widths.clone()));
+        menu_font = Some((first + 1, &m.font.widths));
         let sheet = menu_sheet(&m.sheet, menu_skin, object_skin);
         textures.push(Texture {
             rgba: &sheet.texture_rgba,

@@ -103,7 +103,8 @@ pub fn present(
     if game.shown_action != Some((action, started)) {
         if game.shown_action.is_some() {
             game.blend_from = Some((game.display.clone(), game.display_hand, game.action_started));
-            game.blend_from_bones = game.display_bones.clone();
+            // (`display_bones` is written again below before anything reads it.)
+            game.blend_from_bones = std::mem::take(&mut game.display_bones);
             game.blend_from_joints = std::mem::take(&mut game.display_joints);
             game.blend_from_chains = std::mem::take(&mut game.display_chains);
         }
@@ -116,7 +117,7 @@ pub fn present(
     // made only for the unattended logs.
     let gpu = game.sora_skinned;
     // `KH2RW_NO_POSE_LOG` leaves them out, for cost comparisons.
-    let logging = game.autoplay.is_some() && std::env::var_os("KH2RW_NO_POSE_LOG").is_none();
+    let logging = game.autoplay.is_some() && !visual::env::is_set("KH2RW_NO_POSE_LOG");
     let vertices_of = |bones: &[Mat4]| -> Vec<Vec3> {
         let rows: Vec<[[f32; 4]; 4]> = bones.iter().map(Mat4::to_cols_array_2d).collect();
         skin.as_ref()
@@ -139,10 +140,15 @@ pub fn present(
     }
     let (_, target, target_joints, target_chains) =
         shown_target.as_ref().expect("target pose kept");
-    let (target, mut bones) = match target {
-        ShownShape::Vertices(v) => (v.clone(), Vec::new()),
-        ShownShape::Bones(b) if logging => (vertices_of(b), b.clone()),
-        ShownShape::Bones(b) => (Vec::new(), b.clone()),
+    // The bones go into last frame's buffer (it is written back below).
+    let mut bones = std::mem::take(&mut game.display_bones);
+    bones.clear();
+    let target = match target {
+        ShownShape::Vertices(v) => v.clone(),
+        ShownShape::Bones(b) => {
+            bones.extend_from_slice(b);
+            if logging { vertices_of(b) } else { Vec::new() }
+        }
     };
     // Unattended runs log how far each switch of action moves the shown
     // pose when it is not blended (the first frame of the new motion
@@ -169,8 +175,14 @@ pub fn present(
     // blend's clock at 2 and counts one tick before the first shown frame
     // (FUN_1403c8a40, FUN_1403c6740), and takes durations of 2 or less as no
     // blend; the weight is that clock over the duration.
-    let mut shown_joints = target_joints.clone().unwrap_or_default();
-    let mut shown_chains = target_chains.clone();
+    // Into last frame's buffers (written back below).
+    let mut shown_joints = std::mem::take(&mut game.display_joints);
+    shown_joints.clear();
+    if let Some(joints) = target_joints {
+        shown_joints.extend_from_slice(joints);
+    }
+    let mut shown_chains = std::mem::take(&mut game.display_chains);
+    shown_chains.clone_from(target_chains);
     if let Some((from, from_hand, start)) = &game.blend_from {
         // A held clock (an unattended capture) shows the tick itself.
         let overstep = if virt.is_paused() {

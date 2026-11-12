@@ -40,7 +40,11 @@ impl Comb {
         let y = self.buffer[self.at];
         self.store = y * (1. - DAMPING) + self.store * DAMPING;
         self.buffer[self.at] = x + self.store * self.feedback;
-        self.at = (self.at + 1) % self.buffer.len();
+        // (The same index as `(at + 1) % len`, without a division per sample.)
+        self.at += 1;
+        if self.at == self.buffer.len() {
+            self.at = 0;
+        }
         y
     }
 }
@@ -55,7 +59,11 @@ impl Allpass {
         let b = self.buffer[self.at];
         let y = b - x;
         self.buffer[self.at] = x + b * 0.5;
-        self.at = (self.at + 1) % self.buffer.len();
+        // (The same index as `(at + 1) % len`, without a division per sample.)
+        self.at += 1;
+        if self.at == self.buffer.len() {
+            self.at = 0;
+        }
         y
     }
 }

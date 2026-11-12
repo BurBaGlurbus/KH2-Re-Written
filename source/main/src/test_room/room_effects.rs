@@ -853,7 +853,7 @@ pub fn effects_tick(
     );
     running.retain(|r| !r.instance.finished());
     *view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    if tick.is_multiple_of(10) && !running.is_empty() {
+    if tick.is_multiple_of(10) && !running.is_empty() && game.logging() {
         game.event(serde_json::json!({"event":"effects_state","tick":tick,"running":running.len(),
             "parts":running.iter().map(|r| r.instance.live_parts()).sum::<usize>(),"quads":quads.len(),
             "spread":spread}));
