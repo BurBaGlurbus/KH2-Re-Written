@@ -267,3 +267,15 @@ Measured 2026-11-07, release builds of `53fb83e` (before) and of T437 (after), o
 | Pick lists and popups | 9 frames | 9 frames |
 
 The panel's close group carries a loop end past its 7-frame fade, which the layout player had taken as the group's length; the executable only lets a loop end shorten a group. See [T437](../tasks/T437-menu-screens-without-a-wait.md).
+
+## Readability refactor (T650)
+
+Measured 2026-11-12, release `perf-diag` builds with Skate 3: base is `f13e3443` with only the perf-record fix applied, head is `7fbe8938` (the scripted file splits). The test room's unattended autoplay (arena config 07, 9,400 ticks at the 60 FPS cap), one quiet run each; the two base runs without a frame record are `f13e3443` itself.
+
+| Run | Process CPU (s) | First frame (ms) | Allocations per frame | Allocated per frame | Meshes modified per frame |
+|---|---|---|---|---|---|
+| base, no record (two runs) | 55.5, 56.2 | 2,276, 2,240 | | | |
+| base | 61.0 | 2,411 | 2,741 | 1.26 MiB | 10.5 |
+| head | 57.8 | 2,321 | 2,740 | 1.26 MiB | 10.3 |
+
+Moved code costs the same. A `perf-trace` run puts the rewrite's own systems under 1 ms of a frame (mesh uploads 0.18 ms, the party's `present` 0.17 ms, Sora's `present` 0.13 ms); the main thread is busy about 3.1 ms and the render app about 3.8 ms, almost all of it Bevy's pipeline. See [the task record](../tasks/T650-readability-refactor.md).

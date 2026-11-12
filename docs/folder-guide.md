@@ -9,7 +9,7 @@ established.
 
 | I want to change... | Start here |
 |---|---|
-| Movement, jumping or attacks | [source/game/player/src/lib.rs](../source/game/player/src/lib.rs), [combat.rs](../source/game/player/src/combat.rs) |
+| Movement, jumping or attacks | [source/game/player/src/lib.rs](../source/game/player/src/lib.rs) (the `Player` state), [controller/](../source/game/player/src/controller/) (`tick`, `locomotion`, `commands`, `reactions`, `hang`), [combat.rs](../source/game/player/src/combat.rs) |
 | Abilities, growth, magic or forms | `source/game/player/src/abilities.rs`, `growth.rs`, `magic.rs`, `drive.rs`, `forms.rs` |
 | Shadow, Dusk or Soldier behavior | `source/game/player/src/shadow.rs`, `dusk.rs`, `soldier.rs` |
 | Room setup, exits or progress | [source/game/area/src/](../source/game/area/src/) |
@@ -18,7 +18,7 @@ established.
 | Gummi Ship records and result rules | [source/game/gummi/src/](../source/game/gummi/src/) |
 | The launcher window | [source/main/src/launcher.rs](../source/main/src/launcher.rs), [launcher/](../source/main/src/launcher/) |
 | One window for every part, hand-overs and the loading screen | [source/main/src/host.rs](../source/main/src/host.rs), [loading_screen.rs](../source/main/src/loading_screen.rs) |
-| The test room or debug menu | [source/main/src/test_room.rs](../source/main/src/test_room.rs), [debug_menu.rs](../source/main/src/test_room/debug_menu.rs) |
+| The test room or debug menu | [source/main/src/test_room.rs](../source/main/src/test_room.rs) (module list), then `test_room/room_*.rs` by subject: `room_launch` (arguments, schedule), `room_load`, `room_spawn`, `room_state` (`Game`), `room_simulate`, `room_present`, `room_sound`, `room_hud`, `camp_menu`; [debug_menu.rs](../source/main/src/test_room/debug_menu.rs) |
 | Pause menu, equipment or journal | [source/visual/src/pause_menu/](../source/visual/src/pause_menu/), [pause_menu.rs](../source/visual/src/pause_menu.rs) |
 | HUD, gauges or level-up panels | `source/visual/src/hud.rs`, `gauge.rs`, `level_up.rs` |
 | Rooms, scenery or 2D drawing | `source/visual/src/room.rs`, `scenery.rs`, `overlay.rs` |
