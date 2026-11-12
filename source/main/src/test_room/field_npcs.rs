@@ -1,0 +1,779 @@
+//! Townspeople: field NPC spawning, their tick and presentation, NPC
+//! loading, talks with their camera and the dissolve.
+
+use super::*;
+
+/// Component marking a townsperson's root and its mesh parts.
+#[derive(Component)]
+pub struct FieldNpcRoot(pub usize);
+
+#[derive(Component)]
+pub struct FieldNpcPart {
+    pub npc: usize,
+    pub ordinal: usize,
+}
+
+/// Creates the meshes of an area's townspeople under `parent` (tagged
+/// `RoomPart` so an area change removes them).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_field_npcs(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    source: &AreaSource,
+    area: &LoadedArea,
+    parent: Entity,
+    from: usize,
+) {
+    for (i, npc) in area.npcs.iter().enumerate().skip(from) {
+        let kind = &source.kinds[npc.kind];
+        let root = commands
+            .spawn((
+                RoomPart,
+                FieldNpcRoot(i),
+                ChildOf(parent),
+                Transform::from_translation(npc.position)
+                    .with_rotation(Quat::from_rotation_y(npc.yaw)),
+                Visibility::default(),
+            ))
+            .id();
+        for (ordinal, entity) in spawn_model(
+            commands,
+            &kind.model,
+            npc.frame_positions(&kind.anims),
+            root,
+            meshes,
+            materials,
+            images,
+        ) {
+            if let Some(entity) = entity {
+                commands
+                    .entity(entity)
+                    .insert((RoomPart, FieldNpcPart { npc: i, ordinal }));
+            }
+        }
+    }
+}
+
+/// The `--npc-tour`'s capture ticks and end.
+pub const NPC_TOUR_CAPTURES: [u64; 3] = [25, 45, 90];
+
+pub const NPC_TOUR_END: u64 = 420;
+
+/// One tick of every townsperson, and the choice of whom Talk addresses:
+/// the nearest with a script whose reaction sphere holds Sora
+/// (FUN_140407de0). Talking NPCs stand still; after a talk they face Sora
+/// and wait 60 ticks (rtn after_talk, npc-01 §2.4).
+pub fn field_npc_tick(
+    mut game: ResMut<Game>,
+    area: Option<ResMut<AreaRes>>,
+    talk: Option<ResMut<Talk>>,
+    mut tour_poses: Local<HashMap<u16, Vec<Vec3>>>,
+    mut sora_push: Local<Vec3>,
+) {
+    let (Some(mut area), Some(mut talk)) = (area, talk) else {
+        return;
+    };
+    let AreaRes {
+        source,
+        current,
+        talk_npc,
+        was_talking,
+        ..
+    } = &mut *area;
+    // The `--npc-tour`: at tick 30 Sora is put 30 units from the first
+    // townsperson with a talk (else the first), so the push shows and the
+    // autoplay's Talk finds someone.
+    if game.npc_tour
+        && game.tick == 30
+        && let Some(n) = current
+            .npcs
+            .iter()
+            .find(|n| n.alive && n.talk != 0 && n.reaction == 0x1f)
+            .or_else(|| current.npcs.iter().find(|n| n.alive))
+    {
+        game.sora.player.position = [n.position.x + 30., n.position.y, n.position.z];
+    }
+    let sora = Vec3::from_array(game.sora.player.position);
+    let talking = talk.active.is_some();
+    if *was_talking
+        && !talking
+        && let Some(i) = *talk_npc
+    {
+        let anims = &source.kinds[current.npcs[i].kind].anims;
+        current.npcs[i].after_talk(anims, sora);
+    }
+    *was_talking = talking;
+    if !talking {
+        let mut best: Option<(f32, usize)> = None;
+        for (i, n) in current.npcs.iter().enumerate() {
+            if !n.alive
+                || n.talk == 0
+                || n.reaction != 0x1f
+                || !current.scripts.contains_key(&n.talk)
+            {
+                continue;
+            }
+            if source.kinds[n.kind].target.is_none() {
+                continue;
+            }
+            let d = (n.position + Vec3::Y * REACTION_SPHERE[2]) - (sora + Vec3::Y * SORA_OBJ[2]);
+            let (r, h) = (
+                REACTION_SPHERE[0] + SORA_OBJ[0],
+                REACTION_SPHERE[1] + SORA_OBJ[1],
+            );
+            if (d.x * d.x + d.z * d.z) / (r * r) + d.y * d.y / (h * h) < 1. {
+                let dist = d.x.hypot(d.z);
+                if best.is_none_or(|(b, _)| dist < b) {
+                    best = Some((dist, i));
+                }
+            }
+        }
+        match best {
+            Some((_, i)) => {
+                let n = &current.npcs[i];
+                let kind = &source.kinds[n.kind];
+                let t = kind.target.as_ref().expect("candidate has a target shape");
+                talk.position = n.position;
+                talk.yaw = n.yaw;
+                talk.home_yaw = n.yaw;
+                if talk.reaction_shape != kind.reaction || talk.spawn_command != n.reaction {
+                    let e = kind.reaction;
+                    let tick = game.tick;
+                    game.event(
+                        serde_json::json!({"event":"talk_reaction_shape","tick":tick,
+                        "argument":e.map(|e| e.argument),"group":e.map(|e| e.group),
+                        "bone":e.map(|e| e.bone),"position":e.map(|e| e.position),
+                        "pos_h":e.map(|e| e.position_height),"radius":e.map(|e| e.radius),
+                        "height":e.map(|e| e.height),"spawn_command":n.reaction}),
+                    );
+                }
+                talk.reaction_shape = kind.reaction;
+                talk.spawn_command = n.reaction;
+                talk.target = Shape {
+                    bone: t.bone,
+                    offset: t.offset,
+                    pos_h: t.pos_h,
+                    radius: t.radius,
+                    height: t.height,
+                };
+                talk.bones = vec![
+                    n.bone(&kind.anims)
+                        .map(|m| (t.bone, m))
+                        .into_iter()
+                        .collect(),
+                ];
+                if *talk_npc != Some(i) {
+                    talk.script = current.scripts[&n.talk].clone();
+                    talk.lines = current.lines.clone();
+                    *talk_npc = Some(i);
+                }
+            }
+            None => {
+                talk.position = Vec3::splat(1.0e9);
+                *talk_npc = None;
+            }
+        }
+    }
+    // Zone pop-in / pop-out (FUN_1403ff000 / FUN_1403fe320 case 5 and
+    // FUN_140416270): an spawn-type-2 NPC appears when Sora is inside a
+    // kind-1 zone of its spawn point and leaves 5 ticks after he is not.
+    let engine_sora = [sora.x, -sora.y, -sora.z];
+    let mut random = crate::npcs::Lcg(0x9e37 ^ game.tick as u32);
+    let mut events = Vec::new();
+    for d in &mut current.deferred {
+        let inside = current.state.objects[d.spawn.point].zones.iter().any(|z| {
+            let raw = &current.state.objects[d.spawn.point].point.activators[z.activator].raw;
+            u16::from_le_bytes([raw[0x2c], raw[0x2d]]) == 1 && z.contains(engine_sora)
+        });
+        if inside {
+            d.away = 0;
+            match d.npc {
+                None => {
+                    let mut n = crate::area::build_npc(
+                        &current.state,
+                        d.kind,
+                        &d.spawn,
+                        d.spawn.point,
+                        source.kinds[d.kind].program,
+                        &mut random,
+                    );
+                    n.pop_in();
+                    events.push(serde_json::json!({"event":"npc_pop_in","serial":n.serial}));
+                    current.npcs.push(n);
+                    d.npc = Some(current.npcs.len() - 1);
+                }
+                Some(i) if !current.npcs[i].alive => {
+                    current.npcs[i] = crate::area::build_npc(
+                        &current.state,
+                        d.kind,
+                        &d.spawn,
+                        d.spawn.point,
+                        source.kinds[d.kind].program,
+                        &mut random,
+                    );
+                    current.npcs[i].pop_in();
+                    events.push(
+                        serde_json::json!({"event":"npc_pop_in","serial":current.npcs[i].serial}),
+                    );
+                }
+                _ => {}
+            }
+        } else if let Some(i) = d.npc {
+            // FUN_140416270: the count runs only while no fade runs (a0c 0)
+            // and no talk or event holds the field (FUN_1403abc80); else it
+            // starts again.
+            if current.npcs[i].fading() || talking {
+                d.away = 0;
+                continue;
+            }
+            d.away += 1;
+            // The townsperson fades out over ten ticks and is released at
+            // zero (`tick_fade`).
+            if d.away > 4 && current.npcs[i].alive && current.npcs[i].pop_out() {
+                events.push(
+                    serde_json::json!({"event":"npc_pop_out","serial":current.npcs[i].serial}),
+                );
+            }
+        }
+    }
+    if !talking {
+        crate::npcs::update_meets(
+            &mut current.npcs,
+            |k| source.kinds[k].body,
+            sora,
+            &mut random,
+        );
+    }
+    for (i, n) in current.npcs.iter_mut().enumerate() {
+        if !n.alive {
+            continue;
+        }
+        let is_target = talking && *talk_npc == Some(i);
+        if is_target && !n.keeps_facing {
+            n.yaw = talk.yaw;
+        }
+        let kind = &source.kinds[n.kind];
+        n.tick(&kind.anims, sora, is_target, &mut random);
+        n.update_look(kind, sora);
+        // The tour's motion log: the clock wrapping shows the loop, and the
+        // furthest a vertex moved since the last tick shows any pop.
+        if game.npc_tour {
+            let pose = n
+                .look_positions
+                .as_deref()
+                .unwrap_or_else(|| n.frame_positions(&kind.anims));
+            let jump = tour_poses.get(&n.serial).map_or(0., |last| {
+                last.iter()
+                    .zip(pose)
+                    .map(|(a, b)| a.distance(*b))
+                    .fold(0., f32::max)
+            });
+            events.push(serde_json::json!({"event":"npc_motion","tick":game.tick,
+                "serial":n.serial,"motion":n.ctl.motion,"clock":n.ctl.clock,
+                "blend":n.ctl.blend,"jump":jump,"act":n.act_name(),"look":n.look_weight(),
+                "position":n.position.to_array()}));
+            tour_poses.insert(n.serial, pose.to_vec());
+        }
+        if n.tick_fade() {
+            events.push(serde_json::json!({"event":"npc_gone","serial":n.serial}));
+        }
+    }
+    // FUN_1403b89a0 / FUN_1403b9090: each one's step and push through the
+    // map solve, Sora's and the townspeople's push by FUN_14040ad70.
+    events.extend(npc_motion::move_townspeople(
+        &mut game,
+        &mut current.npcs,
+        &source.kinds,
+        (*talk_npc).filter(|_| talking),
+        &mut sora_push,
+    ));
+    for e in events {
+        game.event(e);
+    }
+}
+
+/// Creates meshes for townspeople that appeared since the last frame.
+pub fn field_npc_spawn_new(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    area: Option<ResMut<AreaRes>>,
+    root: Option<Res<SceneRoot>>,
+) {
+    let (Some(mut area), Some(root)) = (area, root) else {
+        return;
+    };
+    if area.transition.is_some() || area.rendered >= area.current.npcs.len() {
+        return;
+    }
+    spawn_field_npcs(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &area.source,
+        &area.current,
+        root.0,
+        area.rendered,
+    );
+    area.rendered = area.current.npcs.len();
+}
+
+/// Places and poses the townspeople.
+#[allow(clippy::too_many_arguments)]
+pub fn field_npc_present(
+    game: Res<Game>,
+    area: Option<Res<AreaRes>>,
+    mut roots: Query<(&FieldNpcRoot, &mut Transform, &mut Visibility)>,
+    parts: Query<(&FieldNpcPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
+    added: Query<(), Added<FieldNpcPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut shown: Local<Option<u64>>,
+) {
+    let Some(area) = area else { return };
+    // Townspeople move and pose once per tick.
+    if *shown == Some(game.tick) && added.is_empty() {
+        return;
+    }
+    *shown = Some(game.tick);
+    let (kinds, npcs) = (&area.source.kinds, &area.current.npcs);
+    for (root, mut t, mut v) in &mut roots {
+        if let Some(n) = npcs.get(root.0) {
+            t.translation = n.position;
+            t.rotation = Quat::from_rotation_y(n.yaw);
+            *v = if n.alive {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+    }
+    for (part, handle, material) in &parts {
+        let Some(n) = npcs.get(part.npc).filter(|n| n.alive) else {
+            continue;
+        };
+        // The pop-in / pop-out alpha factor (sys+0xa08 → the colour alpha).
+        if let Some(mut m) = materials.get_mut(&material.0)
+            && (m.base.base_color.alpha() - n.fade).abs() > 1e-4
+        {
+            m.base.base_color = m.base.base_color.with_alpha(n.fade);
+            m.base.alpha_mode = if n.fade < 1. {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            };
+        }
+        let kind = &kinds[n.kind];
+        let frame = n
+            .look_positions
+            .as_deref()
+            .unwrap_or_else(|| n.frame_positions(&kind.anims));
+        let positions = kind.model.parts[part.ordinal]
+            .indices
+            .iter()
+            .map(|&i| frame[i as usize].to_array());
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}
+
+/// A collision shape for the talk camera: bone, offset, height offset,
+/// radius and height (model space, Y up).
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub bone: usize,
+    pub offset: Vec3,
+    pub pos_h: f32,
+    pub radius: f32,
+    pub height: f32,
+}
+
+pub struct NpcSource {
+    pub model: model_inspection::InspectionModel,
+    pub frames: Vec<Vec<Vec3>>,
+    pub bones: Vec<HashMap<usize, Mat4>>,
+    pub loop_start: u32,
+    pub target: Shape,
+    pub sheet: Sheet,
+    pub font: SystemFont,
+    pub lines: HashMap<u32, Vec<u8>>,
+    pub colour: u32,
+    pub palette: visual::dialogue::Palette,
+    pub label: Vec<u8>,
+    pub offset: Vec3,
+    pub yaw: f32,
+    pub script: Vec<visual::dialogue::Op>,
+}
+
+/// Sora's OBJ ellipsoid (P_EX100 type 23 entry 1): radius, height and its
+/// centre above the root; the towns-person reaction sphere (composed for
+/// Axel): centre 200 up, radius 200, height 200 (dialogue-01 §2.2).
+pub const SORA_OBJ: [f32; 3] = [35., 55., 85.];
+
+pub const REACTION_SPHERE: [f32; 3] = [200., 200., 200.];
+
+/// cmd 31 "Talk": message 0x81ea.
+pub const TALK_LABEL: u32 = 0x81ea;
+
+/// Screen cross-dissolve length (FUN_140163040(8.0, 1): 2 × 8 frames) and
+/// the talk camera's field of view (0x14071a290, 60°).
+pub const DISSOLVE_FRAMES: u32 = 16;
+
+pub const TALK_FOV: f32 = std::f32::consts::FRAC_PI_3;
+
+/// The field-talk state: the NPC, the window art and font, the running
+/// script and the talk camera (FUN_140401410 / FUN_140400f90).
+#[derive(Resource)]
+pub struct Talk {
+    /// The NPC's REACTION entry and its spawn record's command (+0x2c).
+    pub reaction_shape: Option<data::object_collision::Entry>,
+    pub spawn_command: u16,
+    pub position: Vec3,
+    pub yaw: f32,
+    pub home_yaw: f32,
+    pub tick: u32,
+    pub frames: Vec<Vec<Vec3>>,
+    pub bones: Vec<HashMap<usize, Mat4>>,
+    pub loop_start: u32,
+    pub target: Shape,
+    pub indices: Vec<Vec<u32>>,
+    pub sheet: Sheet,
+    pub font: SystemFont,
+    pub lines: HashMap<u32, Vec<u8>>,
+    pub colour: u32,
+    pub palette: visual::dialogue::Palette,
+    /// The Talk label (message 0x81ea), for the slot when the command
+    /// table's names lack it.
+    pub label: Vec<u8>,
+    pub script: Vec<visual::dialogue::Op>,
+    /// Script position while talking.
+    pub active: Option<usize>,
+    pub current: Option<visual::dialogue::TalkWindow>,
+    pub closing: Vec<visual::dialogue::TalkWindow>,
+    pub wait: f32,
+    /// Talk camera eye and target (scene coordinates).
+    pub camera: Option<(Vec3, Vec3)>,
+    /// Remaining cross-dissolve frames, and a snapshot to take this frame.
+    pub dissolve: u32,
+    pub snapshot: bool,
+}
+
+#[derive(Component)]
+pub struct NpcRoot;
+
+#[derive(Component)]
+pub struct NpcPart(pub usize);
+
+#[derive(Component)]
+pub struct SnapshotCamera;
+
+pub fn load_npc(
+    source: &ProbeSource,
+    base: &Path,
+    config: &Config,
+    npc: &NpcConfig,
+) -> Result<NpcSource, Box<dyn std::error::Error>> {
+    let menu = config
+        .menu
+        .as_ref()
+        .ok_or("an NPC needs the menu sources")?;
+    let mut models =
+        model_inspection::read_selected_models(source, &base.join(&npc.model_selection))?;
+    if models.len() != 1 {
+        return Err("NPC selection requires exactly one model".into());
+    }
+    let mut model = models.remove(0);
+    model.merge_parts_by_texture();
+    let collision = object_collision::read(bar_entry_typed(
+        &read_archive(source, &npc.target_model)?,
+        23,
+    )?)?;
+    let t = collision
+        .iter()
+        .find(|e| e.kind == object_collision::TARGET && e.bone >= 0)
+        .ok_or("no TARGET shape for the talk camera")?;
+    let target = match &npc.camera_shape {
+        Some(c) => Shape {
+            bone: c.bone,
+            offset: Vec3::from_array(c.offset),
+            pos_h: c.pos_h,
+            radius: c.radius,
+            height: c.height,
+        },
+        None => Shape {
+            bone: t.bone as usize,
+            offset: Vec3::new(
+                t.position[0] as f32,
+                t.position[1] as f32,
+                t.position[2] as f32,
+            ),
+            pos_h: t.position_height as f32,
+            radius: t.radius as f32,
+            height: t.height as f32,
+        },
+    };
+    let selected = motion::read_slots(
+        source,
+        &npc.motion_set.index,
+        npc.motion_set.ordinal,
+        npc.motion_set.name_hash,
+        &[0],
+    )?;
+    let sel = selected.first().ok_or("NPC idle motion absent")?;
+    let (clip, key_start) = clip_for(sel)?;
+    let (mut frames, mut bones) = (Vec::new(), Vec::new());
+    for offset in 0..=clip.end {
+        let (pose, evaluated) = model
+            .skinning
+            .sample_evaluated(&sel.motion, (key_start + offset) as f32)?;
+        let r = Vec3::from_array(evaluated.root_translation);
+        frames.push(
+            pose.position_bits
+                .iter()
+                .map(|p| Vec3::from_array(p.map(f32::from_bits)) - r)
+                .collect(),
+        );
+        let mut b = HashMap::new();
+        if let Some(m) = pose.matrix_bits.get(target.bone) {
+            let mut m = Mat4::from_cols_array(&m.map(f32::from_bits));
+            m.w_axis -= r.extend(0.);
+            b.insert(target.bone, m);
+        }
+        bones.push(b);
+    }
+    fn loc(l: &Locator) -> (&str, usize, [u8; 16]) {
+        (l.index.as_str(), l.ordinal, l.name_hash)
+    }
+    let sheet = hud::load_window_sheet(source, loc(&npc.font_info), loc(&npc.world_messages))?;
+    let font = hud::load_font(source, loc(&npc.font_image), loc(&npc.font_info), b"evt\0")?;
+    let texts = hud::load_messages(
+        source,
+        &npc.messages.index,
+        npc.messages.ordinal,
+        npc.messages.name_hash,
+        &npc.script,
+    )?;
+    let lines = npc.script.iter().copied().zip(texts).collect();
+    let system = read_archive(source, &config.system)?;
+    let colour = hud::ftst_colour(&system, visual::dialogue::WINDOW_COLOUR_ID, npc.world)?;
+    let palette = hud::ftst_palette(&system, npc.world)?;
+    let label = hud::load_messages(
+        source,
+        &menu.messages.index,
+        menu.messages.ordinal,
+        menu.messages.name_hash,
+        &[TALK_LABEL],
+    )?
+    .remove(0);
+    Ok(NpcSource {
+        model,
+        frames,
+        bones,
+        loop_start: clip.loop_start,
+        target,
+        sheet,
+        font,
+        lines,
+        colour,
+        palette,
+        label,
+        offset: Vec3::from_array(npc.offset),
+        yaw: npc.yaw,
+        // Composed libretto script: op 1 per message id.
+        script: npc
+            .script
+            .iter()
+            .map(|&id| visual::dialogue::Op::Message(id))
+            .collect(),
+    })
+}
+
+/// FUN_140175e50 (flag 1): the target is the shape centre; the eye sits
+/// `radius` from it toward the player, raised by `height`.
+pub fn talk_camera(talk: &Talk, player: Vec3) -> (Vec3, Vec3) {
+    let s = talk.target;
+    let m = talk.bones[(talk.tick as usize).min(talk.bones.len() - 1)]
+        .get(&s.bone)
+        .copied()
+        .unwrap_or(Mat4::IDENTITY);
+    let turn = Quat::from_rotation_y(talk.yaw);
+    let centre = talk.position + turn * (m.transform_point3(s.offset) + Vec3::Y * s.pos_h);
+    let toward = ((player - centre) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
+    (centre + toward * s.radius + Vec3::Y * s.height, centre)
+}
+
+/// One frame of field talk: the NPC's idle, the reaction-command test
+/// (FUN_140407de0 / FUN_1404088f0), and while talking the script
+/// (FUN_1403ecb60), its windows and Sora turning toward the NPC.
+pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
+    use visual::dialogue::{Op, TalkWindow};
+    let Some(mut talk) = talk else { return };
+    let tick = game.tick;
+    let autoplay = game.autoplay.is_some();
+    // Talk taken from the reaction slot this tick (reaction_command.rs: the
+    // NPC's sphere, cmd 31, through the command manager's search).
+    let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
+    // The townspeople's tour pages on through longer talks.
+    let advance = std::mem::take(&mut game.advance_queued)
+        || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
+        || (game.npc_tour && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
+    // The talk motion (0x32) is absent from Axel's set, so he keeps idling.
+    talk.tick += 1;
+    // FUN_1403c6740: the clock wraps on reaching the motion's length.
+    if talk.tick as usize + 1 >= talk.frames.len() {
+        talk.tick = talk.loop_start;
+    }
+    talk.dissolve = talk.dissolve.saturating_sub(1);
+    let sora = Vec3::from_array(game.sora.player.position);
+    if talk.active.is_none() && rc && !game.versus {
+        // FUN_140401410 → FUN_140400f90: lock Sora, snap the NPC to face
+        // him, cross-dissolve to the talk camera.
+        talk.active = Some(0);
+        game.talking = true;
+        let to_sora = sora - talk.position;
+        talk.yaw = to_sora.x.atan2(to_sora.z);
+        talk.snapshot = true;
+        talk.dissolve = DISSOLVE_FRAMES;
+        let cam = talk_camera(&talk, sora);
+        talk.camera = Some(cam);
+        game.event(serde_json::json!({"event":"talk_start","tick":tick,
+            "camera_eye":cam.0.to_array(),"camera_target":cam.1.to_array()}));
+    }
+    if let Some(mut i) = talk.active {
+        // Sora turns toward the NPC at his turn rate (FUN_1403b65c0).
+        let v = talk.position - sora;
+        let want = v.x.atan2(v.z);
+        let step = game.params.turn_speed;
+        let delta = (want - game.sora.player.yaw + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        game.sora.player.yaw += delta.clamp(-step, step);
+        loop {
+            let Some(op) = talk.script.get(i).cloned() else {
+                // End: restore facing, camera (with a dissolve) and control.
+                talk.active = None;
+                talk.yaw = talk.home_yaw;
+                talk.camera = None;
+                talk.snapshot = true;
+                talk.dissolve = DISSOLVE_FRAMES;
+                game.talking = false;
+                game.event(serde_json::json!({"event":"talk_end","tick":tick}));
+                break;
+            };
+            match op {
+                Op::Message(id) => match talk.current.as_ref().map(|w| w.state) {
+                    None => {
+                        let text = talk.lines.get(&id).cloned().unwrap_or_default();
+                        let window = TalkWindow::new(
+                            &talk.sheet.sequence,
+                            text,
+                            talk.colour,
+                            &talk.font.widths,
+                        )
+                        .with_palette(talk.palette.clone());
+                        game.event(serde_json::json!({"event":"talk_window","tick":tick,
+                            "message":id,"size":window.size()}));
+                        talk.current = Some(window);
+                        break;
+                    }
+                    Some(3) => {
+                        let mut w = talk.current.take().unwrap();
+                        w.close();
+                        talk.closing.push(w);
+                        i += 1;
+                    }
+                    Some(_) => break,
+                },
+                Op::Wait(frames) => {
+                    if talk.wait <= 0. {
+                        talk.wait = frames;
+                    }
+                    talk.wait -= 1.;
+                    if talk.wait > 0. {
+                        break;
+                    }
+                    i += 1;
+                }
+                Op::Stop => i = usize::MAX,
+                // FUN_140400cd0's op 3 → FUN_1403aabe0: a world screen's
+                // signal opens it (the Land of Dragons soldier, Port Royal's
+                // helmsman).
+                Op::Signal(n) => {
+                    if visual::world_menu::for_signal(n as i32).is_some() {
+                        game.world_menu_wanted = Some(n as i32);
+                    }
+                    i += 1;
+                }
+                Op::Other(..) => i += 1,
+            }
+            if talk.active.is_some() {
+                talk.active = Some(i);
+            }
+        }
+    }
+    let mut sounds = Vec::new();
+    if let Some(w) = talk.current.as_mut() {
+        sounds.extend(w.step(advance));
+    }
+    for w in &mut talk.closing {
+        sounds.extend(w.step(false));
+    }
+    talk.closing.retain(|w| !w.deleted());
+    for s in sounds {
+        game.sound_queue.push((s, "talk"));
+    }
+}
+
+pub fn present_npc(
+    talk: Option<Res<Talk>>,
+    mut roots: Query<&mut Transform, With<NpcRoot>>,
+    parts: Query<(&NpcPart, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let Some(talk) = talk else { return };
+    if let Ok(mut t) = roots.single_mut() {
+        t.translation = talk.position;
+        t.rotation = Quat::from_rotation_y(talk.yaw);
+    }
+    let frame = &talk.frames[(talk.tick as usize).min(talk.frames.len() - 1)];
+    for (part, handle) in &parts {
+        let positions = talk.indices[part.0]
+            .iter()
+            .map(|&i| frame[i as usize].to_array());
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}
+
+/// FUN_140163040 / FUN_1401635a0: on a camera cut the old frame is
+/// snapshotted and drawn over the new view at alpha falling 1 → 0 over 16
+/// frames. The snapshot renders the old view with a second camera before
+/// `camera_control` moves the main one.
+#[allow(clippy::type_complexity)]
+pub fn dissolve_present(
+    talk: Option<ResMut<Talk>>,
+    main: Query<(&Transform, &Projection), CameraOnly>,
+    mut snapshot: Query<
+        (&mut Camera, &mut Transform, &mut Projection),
+        (With<SnapshotCamera>, Without<SoraRoot>, Without<WeaponRoot>),
+    >,
+) {
+    let Some(mut talk) = talk else { return };
+    let Ok((mut camera, mut transform, mut projection)) = snapshot.single_mut() else {
+        return;
+    };
+    let mut active = false;
+    if std::mem::take(&mut talk.snapshot)
+        && let Ok((t, p)) = main.single()
+    {
+        *transform = *t;
+        *projection = p.clone();
+        active = true;
+    }
+    // (Written only when it changes: a written camera is recomputed.)
+    if camera.is_active != active {
+        camera.is_active = active;
+    }
+}

@@ -1,0 +1,519 @@
+//! Presenting the simulated state each frame (`present`), the frame's end
+//! (`finish`: captures, autoplay exit) and frame statistics.
+
+use super::*;
+
+/// Frame pacing for the run log: one record per 600 frames (mean, worst
+/// and frames over 20 ms) and one per frame slower than 50 ms.
+#[derive(Resource)]
+pub struct FrameStats {
+    pub started: Instant,
+    pub first_frame: bool,
+    pub frames: u32,
+    pub sum: f64,
+    pub worst: f64,
+    pub slow: u32,
+    /// This window's frame times (ms), for its 1% low and 99th percentile.
+    pub times: Vec<f64>,
+}
+
+pub fn frame_stats(
+    time: Res<Time<Real>>,
+    mut stats: ResMut<FrameStats>,
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+) {
+    if !stats.first_frame {
+        stats.first_frame = true;
+        let ms = stats.started.elapsed().as_secs_f64() * 1e3;
+        eprintln!("First frame {ms:.0} ms after start.");
+        game.event(serde_json::json!({"event":"first_frame","ms":ms}));
+        return;
+    }
+    let ms = time.delta_secs_f64() * 1e3;
+    let tick = game.tick;
+    if ms > 50. {
+        let stage = area
+            .as_ref()
+            .and_then(|a| a.transition.as_ref())
+            .map(|t| format!("{:?}", t.stage));
+        game.event(serde_json::json!({"event":"hitch","tick":tick,"ms":ms,"transition":stage}));
+    }
+    stats.frames += 1;
+    stats.sum += ms;
+    stats.worst = stats.worst.max(ms);
+    stats.slow += u32::from(ms > 20.);
+    stats.times.push(ms);
+    if stats.frames == 600 {
+        let mean = stats.sum / 600.;
+        // The 1% low (the slowest 1% of frames' mean, as FPS) and the 99th
+        // percentile frame time.
+        let mut sorted = std::mem::take(&mut stats.times);
+        sorted.sort_by(f64::total_cmp);
+        let slowest = &sorted[sorted.len() - sorted.len().div_ceil(100)..];
+        let low = 1e3 / (slowest.iter().sum::<f64>() / slowest.len() as f64);
+        let p99 = sorted[(sorted.len() - 1) * 99 / 100];
+        game.event(
+            serde_json::json!({"event":"frame_stats","tick":tick,"mean_ms":mean,
+            "worst_ms":stats.worst,"over_20ms":stats.slow,"fps":1e3 / mean,
+            "low_1pct_fps":low,"p99_ms":p99}),
+        );
+        stats.frames = 0;
+        stats.sum = 0.;
+        stats.worst = 0.;
+        stats.slow = 0;
+    }
+}
+
+/// Sora's skinned target pose, its joints and its (kit, clip, frame).
+pub type ShownTarget = Option<(
+    (usize, usize, usize, bool),
+    ShownShape,
+    Option<Vec<data::motion_eval::World>>,
+    Vec<data::motion_eval::ChainTop>,
+)>;
+
+/// A kept target pose: its vertices, or its bones' matrices for a body
+/// skinned on the GPU.
+pub enum ShownShape {
+    Vertices(Vec<Vec3>),
+    Bones(Vec<Mat4>),
+}
+
+// Bevy systems take each resource as a parameter.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    fixed: Res<Time<Fixed>>,
+    virt: Res<Time<Virtual>>,
+    mut game: ResMut<Game>,
+    mut roots: Query<&mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
+    mut hands: Query<(&mut Transform, &mut Visibility), WeaponOnly>,
+    parts: Query<(&SoraPart, &Mesh3d)>,
+    weapon_parts: Query<(&WeaponPart, &Mesh3d)>,
+    mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shown_target: Local<ShownTarget>,
+) {
+    if (hooks().draws_soras)(&game) {
+        return;
+    }
+    let action = game.sora.player.action;
+    let started = game.action_started;
+    let previous = game.shown_action;
+    if game.shown_action != Some((action, started)) {
+        if game.shown_action.is_some() {
+            game.blend_from = Some((game.display.clone(), game.display_hand, game.action_started));
+            game.blend_from_bones = game.display_bones.clone();
+            game.blend_from_joints = std::mem::take(&mut game.display_joints);
+            game.blend_from_chains = std::mem::take(&mut game.display_chains);
+        }
+        game.shown_action = Some((action, started));
+    }
+    let frame = game.sora.player.motion_frame(&game.clips) as usize;
+    let clip = game.poses[&game.sora.player.pose_key()];
+    let skin = game.clip_poses[clip].skin.clone();
+    // Skinned on the GPU, the pose is its bones' matrices; the vertices are
+    // made only for the unattended logs.
+    let gpu = game.sora_skinned;
+    // `KH2RW_NO_POSE_LOG` leaves them out, for cost comparisons.
+    let logging = game.autoplay.is_some() && std::env::var_os("KH2RW_NO_POSE_LOG").is_none();
+    let vertices_of = |bones: &[Mat4]| -> Vec<Vec3> {
+        let rows: Vec<[[f32; 4]; 4]> = bones.iter().map(Mat4::to_cols_array_2d).collect();
+        skin.as_ref()
+            .and_then(|s| s.skinning.positions_with(&rows).ok())
+            .map(|p| p.into_iter().map(Vec3::from_array).collect())
+            .unwrap_or_default()
+    };
+    // The skinned target is kept while the kit, clip and frame stay (the
+    // pose changes once per tick; frames between ticks reuse it).
+    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu);
+    if shown_target.as_ref().is_none_or(|(k, ..)| *k != key) {
+        let (shape, joints, chains) = if gpu {
+            let (bones, joints, chains) = game.clip_poses[clip].bones_with_chains(frame);
+            (ShownShape::Bones(bones), joints, chains)
+        } else {
+            let (vertices, joints, chains) = game.clip_poses[clip].posed_with_chains(frame);
+            (ShownShape::Vertices(vertices), joints, chains)
+        };
+        *shown_target = Some((key, shape, joints, chains));
+    }
+    let (_, target, target_joints, target_chains) =
+        shown_target.as_ref().expect("target pose kept");
+    let (target, mut bones) = match target {
+        ShownShape::Vertices(v) => (v.clone(), Vec::new()),
+        ShownShape::Bones(b) if logging => (vertices_of(b), b.clone()),
+        ShownShape::Bones(b) => (Vec::new(), b.clone()),
+    };
+    // Unattended runs log how far each switch of action moves the shown
+    // pose when it is not blended (the first frame of the new motion
+    // against the pose left behind).
+    let switched = if game.autoplay.is_some()
+        && let Some((from, _)) = previous
+        && previous != Some((action, started))
+        && game.display.len() == target.len()
+    {
+        let jump = target
+            .iter()
+            .zip(&game.display)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0f32, f32::max);
+        Some((format!("{from:?}"), jump, game.display_frame))
+    } else {
+        None
+    };
+    let mut display = target;
+    let weapons = &game.clip_poses[clip].weapon;
+    let mut hand = Transform::from_matrix(weapons[frame.min(weapons.len() - 1)]);
+    // Crossfade measured in simulation ticks (plus the fixed-step overstep),
+    // applied to the body and the Keyblade alike. The reference starts a
+    // blend's clock at 2 and counts one tick before the first shown frame
+    // (FUN_1403c8a40, FUN_1403c6740), and takes durations of 2 or less as no
+    // blend; the weight is that clock over the duration.
+    let mut shown_joints = target_joints.clone().unwrap_or_default();
+    let mut shown_chains = target_chains.clone();
+    if let Some((from, from_hand, start)) = &game.blend_from {
+        // A held clock (an unattended capture) shows the tick itself.
+        let overstep = if virt.is_paused() {
+            0.
+        } else {
+            fixed.overstep_fraction()
+        };
+        let elapsed = (game.tick - start) as f32 + overstep;
+        let blend = game.sora.player.blend;
+        let weight = if blend > 2. {
+            ((elapsed + 3.) / blend).clamp(0., 1.)
+        } else {
+            1.
+        };
+        if weight >= 1. {
+            game.blend_from = None;
+            game.blend_from_joints.clear();
+            game.blend_from_chains.clear();
+            game.blend_from_bones.clear();
+        } else if let (Some(skin), Some(to)) = (&skin, target_joints)
+            && game.blend_from_joints.len() == to.len()
+            && let Ok(pose) = {
+                shown_joints = data::motion_eval::blend_poses_with_chains(
+                    &skin.parents,
+                    &skin.helpers,
+                    &data::motion_eval::ChainBlend {
+                        lengths: &skin.lengths,
+                        from: &game.blend_from_chains,
+                        to: target_chains,
+                    },
+                    &game.blend_from_joints,
+                    to,
+                    weight,
+                );
+                shown_chains.clear();
+                if gpu {
+                    Ok(None)
+                } else {
+                    skin.skinning.pose_from_worlds(&shown_joints).map(Some)
+                }
+            }
+        {
+            // Joint by joint, as the reference blends (FUN_1401c3a30 with
+            // FUN_1401c3970, FUN_1401c6150 for helper joints and
+            // FUN_1401c57b0 re-solving the IK chains): the body's joints
+            // turn between the two poses instead of the skinned points
+            // sliding past each other.
+            match pose {
+                Some(pose) => {
+                    display = pose
+                        .position_bits
+                        .iter()
+                        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                        .collect();
+                    if let Some(m) = pose.matrix_bits.get(skin.weapon_joint) {
+                        hand =
+                            Transform::from_matrix(Mat4::from_cols_array(&m.map(f32::from_bits)));
+                    }
+                }
+                None => {
+                    bones = world_matrices(&shown_joints, skin.skinning.bones.len());
+                    if let Some(m) = bones.get(skin.weapon_joint) {
+                        hand = Transform::from_matrix(*m);
+                    }
+                    if logging {
+                        display = vertices_of(&bones);
+                    }
+                }
+            }
+        } else {
+            if gpu {
+                // Each vertex follows one bone, so its point between the
+                // two poses is its bone's matrix between them.
+                if game.blend_from_bones.len() == bones.len() {
+                    for (b, f) in bones.iter_mut().zip(&game.blend_from_bones) {
+                        *b = *f + (*b - *f) * weight;
+                    }
+                }
+                if logging {
+                    display = vertices_of(&bones);
+                }
+            } else {
+                for (d, f) in display.iter_mut().zip(from) {
+                    *d = f.lerp(*d, weight);
+                }
+            }
+            hand = Transform {
+                translation: from_hand.translation.lerp(hand.translation, weight),
+                rotation: from_hand.rotation.slerp(hand.rotation, weight),
+                scale: from_hand.scale.lerp(hand.scale, weight),
+            };
+            shown_joints.clear();
+            shown_chains.clear();
+        }
+    }
+    // Stitch's limit re-attaches the Keyblades at bone code 0x4000 (Sora's
+    // own frame, FUN_1401c9d60 -> FUN_1403b50f0, no hand bone and no flip):
+    // the captured weapon pose is drawn in his root's space.
+    if summon::sora_camera_pose(&game).is_some() {
+        hand = Transform::IDENTITY;
+    }
+    game.display_joints = shown_joints;
+    game.display_chains = shown_chains;
+    game.display_hand = hand;
+    if let Ok((mut transform, mut visibility)) = hands.single_mut() {
+        *transform = hand;
+        // FUN_1403efa60's state, kept by `keyblade_tick`.
+        *visibility = if game.sora.player.weapon.shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if gpu {
+        if let Ok(mut pose) = skins.single_mut()
+            && pose.matrices.len() == bones.len()
+            && pose.matrices != bones
+        {
+            pose.matrices.copy_from_slice(&bones);
+        }
+    } else {
+        for (part, handle) in &parts {
+            let positions = game.part_indices[part.0]
+                .iter()
+                .map(|&i| display[i as usize].to_array());
+            visual::room::set_positions(&mut meshes, &handle.0, positions);
+        }
+    }
+    if let Some((from, jump, from_frame)) = switched {
+        let (tick, blend) = (game.tick, game.sora.player.blend);
+        game.event(serde_json::json!({"event":"pose_switch","tick":tick,"from":from,
+            "to":format!("{action:?}"),"jump":jump,"blend":blend,"from_frame":from_frame,"frame":frame}));
+    }
+    // Unattended runs log every sudden change of the shown pose, with the
+    // action, its frame and the blend, to find abrupt motion ends.
+    if game.autoplay.is_some() && game.display.len() == display.len() {
+        let jump = display
+            .iter()
+            .zip(&game.display)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0f32, f32::max);
+        if jump > POSE_JUMP_LOG {
+            let (tick, frame, blend) = (game.tick, frame, game.sora.player.blend);
+            game.event(
+                serde_json::json!({"event":"pose_jump","tick":tick,"action":format!("{action:?}"),
+                "frame":frame,"jump":jump,"blend":blend}),
+            );
+        }
+    }
+    game.display = display;
+    game.display_bones = bones;
+    game.display_frame = frame;
+    // The Keyblade's own motion (key chain and blade) at the same frame.
+    if let Some(pose) = keyblade_pose(&game, clip, frame) {
+        for (part, handle) in &weapon_parts {
+            let positions = game.weapon_indices[part.0]
+                .iter()
+                .map(|&i| pose[i as usize].to_array());
+            visual::room::set_positions(&mut meshes, &handle.0, positions);
+        }
+    }
+    if let Ok(mut root) = roots.single_mut() {
+        root.translation = Vec3::from_array(game.sora.player.position);
+        root.rotation = (hooks().sora_turn)(&game.sora);
+        // Stitch's limit draws Sora in camera space (FUN_1403cbfc0 with
+        // Stitch's second matrix).
+        if let Some((at, turn)) = summon::sora_camera_pose(&game) {
+            root.translation = at;
+            root.rotation = turn;
+        }
+    }
+}
+
+// Bevy systems take each resource as a parameter.
+#[allow(clippy::too_many_arguments)]
+pub fn finish(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut overlay: Query<&mut Visibility, With<CollisionOverlay>>,
+    mut game: ResMut<Game>,
+    mut time: ResMut<Time<Virtual>>,
+    mut closed: MessageReader<bevy::window::WindowCloseRequested>,
+    mut exit: MessageWriter<AppExit>,
+    music: Option<Res<MusicRes>>,
+    compose: Option<Res<Compose>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    game_settings: Option<Res<crate::game_settings::GameSettings>>,
+) {
+    // Unattended runs warm up once the music decodes have finished (they
+    // compete with the first pipeline compiles).
+    let music_ready = music.is_none_or(|m| {
+        m.pending
+            .iter()
+            .flatten()
+            .all(|slot| slot.lock().map_or(true, |r| r.is_some()))
+    });
+    let settled = compose.is_none_or(|c| c.stable_frames >= AUTOPLAY_WARMUP_FRAMES);
+    if music_ready && settled {
+        game.rendered_frames += 1;
+    }
+    if game.autoplay.is_some()
+        && time.is_paused()
+        && !game.capture_pending
+        && game.rendered_frames >= AUTOPLAY_WARMUP_FRAMES
+    {
+        time.unpause();
+    }
+    if let Some(dir) = game.autoplay.clone()
+        && !game.capture_pending
+        && let Some(&at) = game.captures.get(game.captures_taken)
+        && game.tick >= at
+    {
+        game.capture_pending = true;
+        // Hold simulation time so the capture shows exactly this tick.
+        time.pause();
+        let index = game.captures_taken;
+        let path = dir.join(format!("test-room-{index:02}.png"));
+        let action = format!("{:?}", game.sora.player.action);
+        let tick = game.tick;
+        commands.spawn(Screenshot::primary_window()).observe(
+            move |event: On<ScreenshotCaptured>,
+                  mut game: ResMut<Game>,
+                  mut time: ResMut<Time<Virtual>>| {
+                let image = event
+                    .image
+                    .clone()
+                    .try_into_dynamic()
+                    .expect("test room capture");
+                let luma = image.to_luma8();
+                let (low, high) = luma.pixels().fold((u8::MAX, u8::MIN), |(l, h), p| {
+                    (l.min(p.0[0]), h.max(p.0[0]))
+                });
+                let uniform = high.saturating_sub(low) < 8;
+                if uniform {
+                    game.autoplay_failed = true;
+                }
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .expect("new private capture");
+                image
+                    .write_to(&mut file, image::ImageFormat::Png)
+                    .expect("capture encode");
+                file.sync_all().expect("capture flush");
+                game.capture_pending = false;
+                game.captures_taken += 1;
+                time.unpause();
+                game.event(
+                    serde_json::json!({"event":"capture","index":index,"tick":tick,"action":action,
+                    "luma_range":[low,high],"uniform":uniform}),
+                );
+            },
+        );
+    }
+    if keys.just_pressed(KeyCode::F1) {
+        game.show_collision = !game.show_collision;
+    }
+    // F1 and the debug menu's View tab both switch the overlay.
+    if let Ok(mut visibility) = overlay.single_mut() {
+        visibility.set_if_neq(if game.show_collision {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+    let autoplay_done = game.autoplay.is_some()
+        && game.tick >= game.autoplay_end
+        && game.captures_taken == game.captures.len();
+    if autoplay_done && game.exit_code.is_none() && game.enemy_tour {
+        let pass = gallery.actors.len() == enemy_tour::MODELS.len()
+            && gallery
+                .actors
+                .iter()
+                .zip(enemy_tour::MODELS)
+                .all(|(a, model)| {
+                    gallery.catalog.entries[a.entry].model_name == *model
+                        && a.error.is_none()
+                        && a.motion_choice.is_some()
+                });
+        game.autoplay_failed |= !pass;
+        game.event(serde_json::json!({"event":"enemy_tour_verdict","pass":pass,
+            "actors":gallery.actors.iter().map(|a| serde_json::json!({"id":a.id,
+                "model":gallery.catalog.entries[a.entry].model_name,
+                "object_id":gallery.catalog.entries[a.entry].object_id,
+                "motion_choice":a.motion_choice,"frame":a.frame,"error":a.error})).collect::<Vec<_>>(),
+            "installed_comparison":"NOT RUN"}));
+    }
+    // The badge and journal tours (their Sora has the unattended run's extra
+    // ability) have no ability verdict.
+    if autoplay_done
+        && game.exit_code.is_none()
+        && !game.badge_tour
+        && !game.journal_tour
+        && let Some(tour) = &game.ability_tour
+    {
+        let expected = game
+            .ability_source
+            .build(&tour.expected_slots, &game.equipment);
+        let pass = game.sora.player.abilities == expected;
+        game.autoplay_failed |= !pass;
+        let verdict = serde_json::json!({"event":"ability_tour_verdict","pass":pass,
+            "growth":game.sora.player.abilities.growth,"ground_combo":game.sora.player.abilities.ground_combo,
+            "air_combo":game.sora.player.abilities.air_combo,"finishers":game.sora.player.abilities.finishers});
+        game.event(verdict);
+    }
+    if autoplay_done && game.exit_code.is_none() && game.party_camp_tour {
+        let pass = game
+            .party
+            .iter()
+            .find(|m| m.kind.character == 2)
+            .is_some_and(|m| party_camp_tour::donald_passes(&m.save));
+        game.autoplay_failed |= !pass;
+        game.event(serde_json::json!({"event":"party_camp_verdict","pass":pass}));
+    }
+    let window_closed = closed.read().count() > 0;
+    // Esc opens the Game Settings overlay (`game_settings`); its Quit Game
+    // leaves, as on PC.
+    let quit = match &game_settings {
+        Some(g) => g.quit,
+        None => keys.just_pressed(KeyCode::Escape),
+    };
+    if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
+        // A chain test's hand-over (`KH2RW_CHAIN`, e.g. the last fight into
+        // the ending) ends the tour as a success so the next part starts.
+        let handed_over = crate::save_files::chain_test() && crate::host::next_pending();
+        let code = if game.autoplay.is_some()
+            && (!autoplay_done || game.autoplay_failed)
+            && !handed_over
+        {
+            1
+        } else {
+            0
+        };
+        if game.exit_code.is_none() {
+            game.exit_code = Some(code);
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"exit","tick":tick,"code":code,"window_closed":window_closed}));
+            exit.write(if code == 0 {
+                AppExit::Success
+            } else {
+                AppExit::Error(std::num::NonZeroU8::new(code).unwrap())
+            });
+        }
+    }
+}

@@ -1,0 +1,181 @@
+//! Input: reading the pad, the party list, and the unattended autoplay
+//! script's inputs and capture ticks.
+
+use super::*;
+
+/// The exe's pad pipeline for the room (bgm-input-01 Part B): PADDATA,
+/// raw word, logical bits through pad mode 1 (field) or 7 (a menu). New
+/// presses queue the field actions: jump 0x100 (back button), decide 0x4,
+/// guard 0x200 (Square), reaction 0x400 (Triangle), talk advance 0x40c and
+/// the command menu's up/down 0x4000/0x8000.
+#[allow(clippy::too_many_arguments)]
+pub fn read_pad(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
+    camp: Option<Res<CampRes>>,
+    debug: Res<debug_menu::DebugMenu>,
+    game_over: Option<Res<game_over::GameOverRes>>,
+    controls: Res<input::Controls>,
+    mut game: ResMut<Game>,
+    mut targeting: ResMut<enemy_target::Targeting>,
+) {
+    if game.autoplay.is_some() {
+        return;
+    }
+    let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
+    let menu = camp.is_some_and(|c| c.menu_up())
+        || game_over.is_some_and(|g| g.menu_up())
+        || game.menu_held;
+    let mode = if menu {
+        controller::MODE_TITLE
+    } else {
+        controller::MODE_FIELD
+    };
+    game.pad_data = data;
+    game.pad.update_raw(controller::raw(&data), mode, 1.);
+    if menu || debug.open {
+        return;
+    }
+    let p = game.pad.pressed;
+    // L1 held (logical bit 23) shows the shortcut menu: the face buttons
+    // (logical bits 24-27) then pick its four slots instead of acting
+    // (FUN_1403b11e0). The first slot asked for decides, and an empty one
+    // leaves the press to jump (bit 8) and guard (bit 9).
+    if game.pad.held & 0x80_0000 != 0 {
+        match (0..4).find(|k| p & (1 << (24 + k)) != 0) {
+            Some(k) if game.shortcuts[k] != 0 => game.shortcut_queued |= 1 << k,
+            _ => {
+                game.jump_queued |= p & 0x100 != 0;
+                game.guard_queued |= p & 0x200 != 0;
+            }
+        }
+        return;
+    }
+    game.back_queued |= p & 0x8 != 0;
+    game.jump_queued |= p & 0x100 != 0;
+    game.attack_queued |= p & 0x4 != 0;
+    game.guard_queued |= p & 0x200 != 0;
+    game.face_queued |= (p >> 24 & 0xf) as u8;
+    game.rc_queued |= p & 0x400 != 0;
+    game.flow_queued |= p & 0x400 != 0;
+    game.advance_queued |= p & 0x40c != 0;
+    game.menu_up_queued |= p & 0x4000 != 0;
+    game.menu_down_queued |= p & 0x8000 != 0;
+    // Left swaps the command decks, right opens the row's submenu
+    // (FUN_1403f2470, FUN_1403b11e0; MODE_FIELD: the D-pad, or the right
+    // stick in its menu role).
+    game.deck_queued |= p & 0x1_0000 != 0;
+    game.open_queued |= p & 0x1000_0000 != 0;
+    game.lock_queued |= p & 0x800 != 0;
+    game.cycle_queued |= p & 0x30_0000_0000 != 0;
+    targeting.queue_cycle(p);
+}
+
+/// The party's members by model name: `KH2RW_PARTY` (a comma list of
+/// objentry models, e.g. `P_HE000,P_EX020`), Donald and Goofy by default.
+pub fn party_names() -> Vec<&'static str> {
+    // A field room's party is the place's (`AreaSource::members`).
+    if std::env::var_os("KH2RW_PARTY").is_none()
+        && let Some(names) = FIELD_PARTY.get()
+    {
+        return names.clone();
+    }
+    match std::env::var("KH2RW_PARTY") {
+        Ok(list) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .take(2)
+            .map(|n| &*Box::leak(n.to_string().into_boxed_str()))
+            .collect(),
+        Err(_) => vec!["P_EX020", "P_EX030"],
+    }
+}
+
+pub(super) static FIELD_PARTY: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+
+/// Scripted input for unattended verification runs.
+pub fn autoplay_input(tick: u64) -> (Vec2, bool, bool) {
+    let stick = match tick {
+        60..150 => Vec2::new(0., 1.),
+        150..240 => Vec2::new(0., 0.35),
+        240..270 => Vec2::new(1., 0.),
+        _ => Vec2::ZERO,
+    };
+    // (1520: Aerial Recovery out of the blow struck at 1500.)
+    let jump = matches!(tick, 300 | 560 | 1520);
+    // (spell slots are scripted in `simulate`)
+    let attack = matches!(tick, 400 | 410 | 440 | 470 | 500 | 575 | 590 | 610 | 630);
+    (stick, jump, attack)
+}
+
+pub const AUTOPLAY_CAPTURES: &[u64] = &[
+    90, 110, 200, 255, 312, 330, 352, 405, 450, 495, 585, 615, 760, 1010, 1100, 1198, 1300, 1500,
+    1512, 1530, 1700, 1712, 1730, 1830, 1900, 1930, 1990, 2030, 2050, 2070, 2110, 2230, 2310, 2330,
+    2390, 2420, 2450, 2520, 2690, 2715, 2760, 2780, 2840, 2880, 2915, 2920, 2950, 2970, 3000, 3080,
+    3110, 3200, 3220, 3230, 3250, 3270, 3300, 3330, 3560, 3590, 3660, 3690, 3720, 3730, 3760, 3800,
+    3830, 3860, 3900, 3930, 4060, 4090, 4150, 4180, 4420, 4450, 4480, 4800, 4830, 4880, 4910, 5000,
+    5030, 5100, 5130, 5500, 5560, 5590, 5650, 5690, 5740, 5780, 5800, 5840, 5890, 5930, 5940, 6000,
+    6030, 6090, 6210, 6270, 6300, 6330, 6390, 6430, 6460, 6475, 6530, 6560, 6600, 6670, 6705, 6725,
+    6760, 6790, 6900, 7000, 7160, 7200, 7240, 7330, 7600, 7680, 7710, 7740, 7770, 7800, 7840, 7905,
+    7930, 7960, 8000, 8040, 8105, 8150, 8180, 8200, 8230, 8265, 8300, 8330, 8360, 8390, 8650, 8900,
+    9100, 9170,
+];
+
+/// The talk room: Talk at tick 60, one advance once the text is up, and
+/// captures through the prompt, dissolve, window, close and return.
+pub const AUTOPLAY_TALK: [u64; 1] = [60];
+
+pub const AUTOPLAY_ADVANCE: [u64; 1] = [150];
+
+pub const AUTOPLAY_TALK_CAPTURES: [u64; 10] = [40, 61, 68, 84, 100, 140, 156, 164, 172, 200];
+
+pub const AUTOPLAY_TALK_END: u64 = 260;
+
+/// Debug blow hits of the unattended run (see `Game::debug_blow`).
+pub const AUTOPLAY_BLOWS: [u64; 2] = [1500, 1700];
+
+/// Guard presses ahead of the Shadow's claws seen at ticks 1194 and 1361
+/// in earlier unattended runs, and Square for Retaliating Slash out of the
+/// blow struck at 1700.
+pub const AUTOPLAY_GUARDS: [u64; 3] = [1170, 1340, 1720];
+
+/// The last stretch leaves Sora standing so an enemy can attack him.
+/// The index that holds the item pictures.
+pub const PICTURE_INDEX: &str = "Image/dt/kh2_fifth.hed";
+
+pub const AUTOPLAY_END: u64 = 9400;
+
+/// A shown-pose change above this many units in one frame is logged.
+pub const POSE_JUMP_LOG: f32 = 6.;
+
+pub const AUTOPLAY_WARMUP_FRAMES: u64 = 30;
+
+/// The devices this instance reads in its window's title, when they are
+/// not all of them (two windows on one PC).
+pub fn show_devices(
+    controls: Res<input::Controls>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+    mut base: Local<Option<String>>,
+) {
+    if !controls.is_changed() {
+        return;
+    }
+    let Ok(mut w) = windows.single_mut() else {
+        return;
+    };
+    let base = base.get_or_insert_with(|| w.title.clone());
+    w.title = match controls.devices {
+        input::Devices::Both => base.clone(),
+        d => format!("[{}] {base}", d.label()),
+    };
+}
+
+/// Unattended runs start with simulation time paused until rendering has
+/// warmed up, so the first capture is not a blank frame.
+pub fn pause_for_autoplay(game: Res<Game>, mut time: ResMut<Time<Virtual>>) {
+    if game.autoplay.is_some() {
+        time.pause();
+    }
+}

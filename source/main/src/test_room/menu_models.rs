@@ -1,0 +1,234 @@
+//! The 3D models shown in camp menus (party members and their slots) and
+//! their camera.
+
+use super::*;
+
+/// The camp menu's member model (Tz::MenuObj) and its off-screen target.
+pub const MENU_LAYER: usize = 3;
+
+pub const MENU_TARGET: [u32; 2] = [1280, 720];
+
+#[derive(Component)]
+pub struct MenuModelRoot;
+
+#[derive(Component)]
+pub struct MenuModelPart {
+    /// The camp member (0 = Sora).
+    pub member: usize,
+    pub ordinal: usize,
+}
+
+/// The camp member a menu camera renders.
+#[derive(Component)]
+pub struct MenuCamera(pub usize);
+
+#[derive(Resource)]
+pub struct MenuModel {
+    pub sheet: usize,
+    pub clip: usize,
+    pub indices: Vec<Vec<u32>>,
+    /// Members 1.. (`None`: not rendered).
+    pub friends: Vec<Option<MenuFriendView>>,
+    /// Sora's walk time when last presented, and the camp updates since
+    /// the members were added (their walks have their own lengths).
+    pub last_time: Option<f32>,
+    pub steps: u32,
+}
+
+pub struct MenuFriendView {
+    /// Whose model it shows.
+    pub character: u8,
+    pub sheet: usize,
+    pub indices: Vec<Vec<u32>>,
+    pub frames: Vec<Vec<Vec3>>,
+    pub length: f32,
+}
+
+/// A member's model under its own root and layer.
+pub fn spawn_menu_parts(
+    commands: &mut Commands,
+    member: usize,
+    model: &model_inspection::InspectionModel,
+    pose: &[Vec3],
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) {
+    let layer = RenderLayers::layer(MENU_LAYER + member);
+    let menu_root = commands
+        .spawn((
+            MenuModelRoot,
+            MenuSlot(member),
+            Transform::from_xyz(0., 0., 100.),
+            Visibility::Hidden,
+            layer.clone(),
+        ))
+        .id();
+    for (ordinal, entity) in
+        spawn_model(commands, model, pose, menu_root, meshes, materials, images)
+    {
+        if let Some(entity) = entity {
+            commands
+                .entity(entity)
+                .insert((MenuModelPart { member, ordinal }, layer.clone()));
+        }
+    }
+}
+
+/// Each slot renders alone into its own target (camp-03 §5.1: RT1 is cleared
+/// and drawn per member): Sora on MENU_LAYER, the members on the layers after
+/// it.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_menu_slot(
+    commands: &mut Commands,
+    member: usize,
+    model: &model_inspection::InspectionModel,
+    pose: &[Vec3],
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    frame: &mut Ui2dFrame,
+) -> usize {
+    spawn_menu_parts(commands, member, model, pose, meshes, materials, images);
+    let layer = RenderLayers::layer(MENU_LAYER + member);
+    let menu_target = images.add(visual::room::render_target(
+        MENU_TARGET[0],
+        MENU_TARGET[1],
+        TextureFormat::Rgba8UnormSrgb,
+    ));
+    commands.spawn((
+        Camera3d::default(),
+        // (Unlit, like the main camera: no lights to cluster.)
+        bevy::light::cluster::ClusterConfig::None,
+        Camera {
+            order: -3,
+            is_active: false,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+        bevy::camera::RenderTarget::Image(menu_target.clone().into()),
+        // A 640x480-style camera with horizontal FOV 40° (focal 879.19):
+        // vertical 2·atan(240 / 879.19); squeezed to the layout, the
+        // target's 16:9 square pixels match it (camp-03 §1).
+        Projection::Perspective(PerspectiveProjection {
+            fov: 2. * (240f32 / 879.1928).atan(),
+            near: 1.,
+            far: 100_000.,
+            ..default()
+        }),
+        Transform::from_xyz(0., 50., 800.).looking_at(Vec3::new(0., 0., -55.), Vec3::Y),
+        Msaa::Off,
+        Tonemapping::None,
+        DebandDither::Disabled,
+        NoIndirectDrawing,
+        layer,
+        MenuCamera(member),
+    ));
+    frame.add_image(menu_target, MENU_TARGET, true)
+}
+
+/// The ticks before an event's notice: the first area's row goes in and the
+/// field starts following it.
+pub(super) const NOTICE_AFTER: u64 = 2;
+
+/// Which member a menu root belongs to.
+#[derive(Component)]
+pub struct MenuSlot(pub usize);
+
+/// While the camp shows its members, render Sora's walk at the menu time
+/// (root motion kept, camp-03 §3).
+#[allow(clippy::too_many_arguments)]
+pub fn menu_model_present(
+    camp: Option<Res<CampRes>>,
+    model: Option<ResMut<MenuModel>>,
+    game_over: Option<Res<game_over::GameOverRes>>,
+    sora_rig: Option<Res<SoraRig>>,
+    game: Res<Game>,
+    mut cameras: Query<(&mut Camera, &MenuCamera)>,
+    mut roots: Query<&mut Visibility, With<MenuModelRoot>>,
+    parts: Query<(&MenuModelPart, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let Some(mut model) = model else { return };
+    // The game-over list shows Sora on the GAMEOVER set's motion.
+    let over = game_over.as_ref().and_then(|g| g.model_time());
+    let camp_time = camp.and_then(|c| c.open.as_ref().and_then(|m| m.model_time));
+    let time = camp_time.or(over);
+    // The game-over list shows Sora alone.
+    for (mut camera, slot) in &mut cameras {
+        let active = if slot.0 == 0 {
+            time.is_some()
+        } else {
+            camp_time.is_some()
+        };
+        // (Written only when it changes: a written camera is recomputed.)
+        if camera.is_active != active {
+            camera.is_active = active;
+        }
+    }
+    // The members walk while the camp shows them (FUN_1403001b0 per slot).
+    match camp_time {
+        Some(t) => {
+            let last = model.last_time;
+            model.steps += menu_friend::steps_between(last, t);
+            model.last_time = Some(t);
+        }
+        None => {
+            model.last_time = None;
+            model.steps = 0;
+        }
+    }
+    for mut v in &mut roots {
+        let want = if time.is_some() {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *v != want {
+            *v = want;
+        }
+    }
+    let Some(t) = time else { return };
+    if let (Some(t), Some(g), Some(rig)) = (over, game_over.as_ref(), sora_rig.as_ref()) {
+        if let Some(positions) = game_over::pose(g, rig, t) {
+            for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
+                let positions = model.indices[part.ordinal]
+                    .iter()
+                    .map(|&i| positions[i as usize]);
+                visual::room::set_positions(&mut meshes, &handle.0, positions);
+            }
+        }
+        return;
+    }
+    for (part, handle) in parts.iter().filter(|(p, _)| p.member > 0) {
+        let Some(Some(f)) = model.friends.get(part.member - 1) else {
+            continue;
+        };
+        let k = menu_friend::time(model.steps, f.length).min(f.frames.len() - 1);
+        let pose = &f.frames[k];
+        let positions = f.indices[part.ordinal]
+            .iter()
+            .map(|&i| pose[i as usize].to_array());
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+    // The member model is base Sora's walk; in a Drive form the room's
+    // clips are the form's, and while a body change is still loading they
+    // are the old body's (Mickey's, just after he hands back).
+    if game
+        .drive
+        .as_ref()
+        .is_some_and(|d| d.shown != 0 || d.outfit.is_some() || d.outfit_pending)
+    {
+        return;
+    }
+    let c = &game.clip_poses[model.clip];
+    let f = (t as usize).min(c.len() - 1);
+    let root = c.root[f.min(c.root.len() - 1)];
+    let pose = c.frame(f);
+    for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
+        let positions = model.indices[part.ordinal]
+            .iter()
+            .map(|&i| (pose[i as usize] + root).to_array());
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}

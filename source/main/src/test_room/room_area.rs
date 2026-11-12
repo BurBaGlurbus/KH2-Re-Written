@@ -1,0 +1,1012 @@
+//! The loaded area: its world and floor queries, area jobs and transitions,
+//! texture animation (TEXA) and UV scrolling, background models (BOB), the
+//! glow and visibility of map parts.
+
+use super::*;
+
+/// The room collision the controller and the enemy read: the generated
+/// arena's triangles, or a game map's COCT through the exe's routines.
+// Only the Android build's layout crosses clippy's size line; one room
+// world exists at a time, so boxing would buy nothing.
+#[cfg_attr(target_os = "android", allow(clippy::large_enum_variant))]
+pub enum RoomWorld {
+    Triangles(TriangleWorld),
+    Map(MapWorld),
+}
+
+impl RoomWorld {
+    /// An attack volume's segment against the map's attack polygons (scene
+    /// coordinates in and out); the room's own triangles have none.
+    pub fn attack_hit(&self, from: Vec3, to: Vec3) -> Option<::collision::AttackHit> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.attack_hit(from.to_array(), to.to_array()),
+        }
+    }
+
+    /// The first point where the map crosses the segment (scene
+    /// coordinates; `bghit_check_line` for the scripts).
+    pub fn line_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        match self {
+            RoomWorld::Triangles(w) => w.segment_hit(from, to),
+            RoomWorld::Map(w) => w.line_hit(from, to),
+        }
+    }
+
+    /// The collision triangles in scene coordinates (for the skateboard).
+    pub fn skate_triangles(&self) -> Vec<[Vec3; 3]> {
+        match self {
+            RoomWorld::Triangles(w) => w.triangles().map(|t| t.map(Vec3::from_array)).collect(),
+            RoomWorld::Map(w) => w.triangles(),
+        }
+    }
+}
+
+impl World for RoomWorld {
+    fn floor(&self, x: f32, z: f32, top: f32) -> Option<f32> {
+        match self {
+            RoomWorld::Triangles(w) => w.floor(x, z, top),
+            RoomWorld::Map(w) => w.floor(x, z, top),
+        }
+    }
+    fn resolve_walls(&self, position: [f32; 2], radius: f32, low: f32, high: f32) -> [f32; 2] {
+        match self {
+            RoomWorld::Triangles(w) => w.resolve_walls(position, radius, low, high),
+            RoomWorld::Map(w) => w.resolve_walls(position, radius, low, high),
+        }
+    }
+    fn ledges(&self) -> Option<&dyn player::ledge_hang::Ledges> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.ledges(),
+        }
+    }
+    fn collide(
+        &self,
+        start: player::Vec3,
+        displacement: player::Vec3,
+        airborne: bool,
+        body: &player::Body,
+    ) -> player::Collided {
+        match self {
+            RoomWorld::Triangles(w) => w.collide(start, displacement, airborne, body),
+            RoomWorld::Map(w) => w.collide(start, displacement, airborne, body),
+        }
+    }
+}
+
+/// Window art, font, text colour and the Talk label for field talks.
+pub struct AreaTalk {
+    pub sheet: Sheet,
+    pub font: SystemFont,
+    pub colour: u32,
+    pub palette: visual::dialogue::Palette,
+    pub label: Vec<u8>,
+}
+
+/// The current area and the files to load the next one.
+#[derive(Resource)]
+pub struct AreaRes {
+    pub source: AreaSource,
+    pub current: LoadedArea,
+    /// The area before this one (unattended runs avoid going back).
+    pub previous: Option<u8>,
+    /// A jump requested by an exit: world, area, entrance.
+    pub pending: Option<(u8, u8, u8)>,
+    /// The area-change presentation in progress.
+    pub transition: Option<Transition>,
+    /// Unattended runs walk toward an exit (false = stand still).
+    pub explore: bool,
+    /// NPC slots that already have meshes.
+    pub rendered: usize,
+    /// Areas made current so far, a reload in place included.
+    pub loads: u32,
+    /// The live background group mask (ARD scripts plus zone switches).
+    pub bg_mask: u64,
+    /// Music to switch at the next tick (taken by `area_music`).
+    pub music: Option<area::MusicChange>,
+    /// The place name banner (text, frames left) shown on entering an
+    /// area (BILLBOARD_PLACE_M: 120 frames).
+    pub banner: Option<(Vec<u8>, u32)>,
+    /// The exit's destination name while facing a guide zone.
+    pub guide: Option<Vec<u8>>,
+    /// Ticks left of a story-block disable reason.
+    pub guide_hold: u32,
+    /// Areas (world, area) Sora has stood in (their names show instead
+    /// of "???").
+    pub visited: std::collections::HashSet<(u8, u8)>,
+    /// The townsperson the talk resource currently points at.
+    pub talk_npc: Option<usize>,
+    pub was_talking: bool,
+    /// Group points (object indexes) whose zone Sora stood in this tick,
+    /// for `area_enemies` to spawn (FUN_1403fe6f0).
+    pub groups: Vec<usize>,
+}
+
+/// Same-world area change (FUN_140156520 mode 0 / FUN_1401561b0): the
+/// 'mapj' iris closes (group 1, 71 frames), a 2-frame fade to black
+/// (FUN_140156ce0(fade, 1)), the next area loads, then a fade in
+/// (128, 128, 64, 0) while the iris opens (group 0) [exit-01 §4].
+pub struct Transition {
+    pub stage: Stage,
+    pub iris: Option<sprite_sequence::Player>,
+    pub fade: Fade,
+    pub target: (u8, u8, u8),
+    /// The next area, decoded on a worker thread while the iris closes
+    /// (the screen holds black until it is done).
+    pub job: Option<std::thread::JoinHandle<AreaJob>>,
+    /// A jump's arrival mode (FUN_140152990 stores it in DAT_140abad88 and
+    /// FUN_1401561b0 plays it): 1 fades in from black and 2 from white over
+    /// 15; None (mode 0, a door's) opens the iris (FUN_14015f560).
+    pub arrival: Option<u8>,
+}
+
+/// The decoded area, the fork that decoded it and the decode time (ms).
+pub type AreaJob = Result<(LoadedRoom, LoadedArea, AreaSource, f64), String>;
+
+/// Starts decoding an area on a worker thread with a fork of the source.
+pub fn start_area_job(
+    source: &AreaSource,
+    place: (u8, u8, u8),
+) -> Option<std::thread::JoinHandle<AreaJob>> {
+    start_area_job_with(source, place, [-1; 3])
+}
+
+/// `start_area_job` with a jump by program id's overrides (FUN_14039fbc0).
+pub fn start_area_job_with(
+    source: &AreaSource,
+    (world, area, entrance): (u8, u8, u8),
+    programs: [i16; 3],
+) -> Option<std::thread::JoinHandle<AreaJob>> {
+    let mut fork = match source.fork() {
+        Ok(fork) => fork,
+        Err(e) => {
+            eprintln!("Area {world}/{area}: background load unavailable ({e}); loading in place.");
+            return None;
+        }
+    };
+    std::thread::Builder::new()
+        .name("area load".into())
+        .spawn(move || {
+            let started = Instant::now();
+            let (room, loaded) = fork
+                .load(world, area, entrance, programs)
+                .map_err(|e| e.to_string())?;
+            // Its enemies are read with it (`enemy_prepare`).
+            enemy_prepare::area_loaded((loaded.world, loaded.area), &loaded.state);
+            Ok((room, loaded, fork, started.elapsed().as_secs_f64() * 1e3))
+        })
+        .ok()
+}
+
+/// The scene root every room part hangs under.
+#[derive(Resource)]
+pub struct SceneRoot(pub Entity);
+
+#[derive(Component)]
+pub struct RoomPart;
+
+/// The generated test arena's floor and walls (hidden while an arena is in
+/// the Mirage Arena).
+#[derive(Component)]
+pub struct ArenaFloor;
+
+/// A scrolling chunk's UV animation (UVSC record, draw-01 §7).
+#[derive(Component)]
+pub struct UvScroll {
+    pub(super) material: Handle<FogMaterial>,
+    pub(super) speed: [f32; 2],
+    pub(super) ratio: [f32; 2],
+    pub(super) scale: [f32; 2],
+}
+
+/// TEXA workers of the current area (draw-02 section 1): frame scripts
+/// that swap sprites into an environment's texture.
+#[derive(Resource)]
+pub struct TexaWorkers {
+    pub(super) list: Vec<TexaWorker>,
+    pub(super) last_tick: u64,
+}
+
+pub struct TexaWorker {
+    pub image: Handle<Image>,
+    pub texa: visual::room::Texa,
+    /// Crop origin of the environment's cropped copy.
+    pub origin: [u32; 2],
+    pub player: visual::room::TexaPlayer,
+    pub shown: Option<usize>,
+}
+
+pub fn texa_tick(
+    game: Res<Game>,
+    workers: Option<ResMut<TexaWorkers>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut workers) = workers else { return };
+    texa_advance(&mut workers, game.tick, &mut images);
+}
+
+/// Runs every TEXA worker up to `tick` (at most four 60 Hz ticks per call)
+/// and uploads the sprites that changed.
+pub fn texa_advance(workers: &mut TexaWorkers, tick: u64, images: &mut Assets<Image>) {
+    let ticks = if workers.last_tick == u64::MAX {
+        1
+    } else {
+        tick.saturating_sub(workers.last_tick).min(4)
+    };
+    workers.last_tick = tick;
+    for w in &mut workers.list {
+        let mut sprite = None;
+        for _ in 0..ticks {
+            sprite = w.player.tick(&w.texa);
+        }
+        if ticks == 0 || sprite.is_none() || sprite == w.shown {
+            continue;
+        }
+        if let Some(mut image) = images.get_mut(&w.image) {
+            let (width, height) = (image.width(), image.height());
+            if let Some(data) = image.data.as_mut() {
+                visual::room::texa_upload(
+                    &w.texa,
+                    sprite.unwrap_or(0),
+                    w.origin,
+                    width,
+                    height,
+                    data,
+                );
+            }
+            w.shown = sprite;
+        }
+    }
+}
+
+/// UV scroll of the map's chunks: counts accumulate per tick as
+/// `(int)speed`, the offset is `((ratio * acc) >> 16 & 0xfff) / 4096`.
+pub fn uv_scroll_tick(
+    game: Res<Game>,
+    scrolls: Query<&UvScroll>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+) {
+    uv_scroll_apply(game.tick as i64, scrolls.iter(), &mut materials);
+}
+
+/// Sets every scrolling chunk's UV offset for `tick`.
+pub fn uv_scroll_apply<'a>(
+    tick: i64,
+    scrolls: impl Iterator<Item = &'a UvScroll>,
+    materials: &mut Assets<FogMaterial>,
+) {
+    for s in scrolls {
+        let off = |speed: f32, ratio: f32| -> f32 {
+            let acc = tick * (speed as i32 as i64);
+            ((((ratio * acc as f32) as i64) >> 16) & 0xfff) as f32 / 4096.
+        };
+        let (u, v) = (off(s.speed[0], s.ratio[0]), off(s.speed[1], s.ratio[1]));
+        let transform =
+            bevy::math::Affine2::from_translation(Vec2::new(u * s.scale[0], v * s.scale[1]));
+        // Only a changed offset touches the material (a write re-prepares it).
+        if materials
+            .get(&s.material)
+            .is_some_and(|m| m.base.uv_transform != transform)
+            && let Some(mut m) = materials.get_mut(&s.material)
+        {
+            m.base.uv_transform = transform;
+        }
+    }
+}
+
+/// A map chunk's background group bit (`NO_GROUP` = always drawn).
+#[derive(Component)]
+pub struct BgChunk(pub u8);
+
+/// Scene (Y up) to game world (Y down) and back; the map is converted with
+/// (x, -y, -z).
+pub fn to_world(p: [f32; 3]) -> [f32; 3] {
+    [p[0], -p[1], -p[2]]
+}
+
+pub fn from_world(p: [f32; 3]) -> Vec3 {
+    Vec3::new(p[0], -p[1], -p[2])
+}
+
+pub struct RoomFloor<'a>(pub(super) &'a RoomWorld);
+
+impl shadow::Env for RoomFloor<'_> {
+    fn floor(&self, x: f32, z: f32, top: f32) -> Option<f32> {
+        self.0.floor(x, z, top)
+    }
+}
+
+/// Walkable collision levels (8-unit height bins) by XZ area, largest first,
+/// each with the centroid of its largest triangle.
+pub fn floor_levels(triangles: &[CollisionTriangle]) -> Vec<(f32, [f32; 3])> {
+    let mut bins: HashMap<i32, (f32, f32, [f32; 3])> = HashMap::new();
+    for [a, b, c] in triangles
+        .iter()
+        .filter(|t| t.surface_flags & PARTY_STAND != 0)
+        .map(|t| &t.corners)
+    {
+        let normal = (*b - *a).cross(*c - *a);
+        if normal.length() <= 1e-6 || normal.normalize().y.abs() < FLOOR_MIN_NORMAL_Y {
+            continue;
+        }
+        let area = 0.5 * normal.y.abs();
+        let centroid = (*a + *b + *c) / 3.;
+        let bin = bins
+            .entry((centroid.y / 8.).round() as i32)
+            .or_insert((0., 0., [0.; 3]));
+        bin.0 += area;
+        if area > bin.1 {
+            bin.1 = area;
+            bin.2 = (centroid + Vec3::Y).to_array();
+        }
+    }
+    let mut levels: Vec<_> = bins.into_values().map(|(a, _, p)| (a, p)).collect();
+    levels.sort_by(|x, y| y.0.total_cmp(&x.0));
+    levels
+}
+
+// Bevy systems take each resource as a parameter.
+#[allow(clippy::too_many_arguments)]
+/// The room's glow, read at each map load in the exe (FUN_140157bb0 →
+/// FUN_140169180 → FUN_1403a5a80).
+pub fn area_glow(area: Option<Res<AreaRes>>, mut cameras: Query<&mut visual::glow::Glow>) {
+    let Some(area) = area else {
+        return;
+    };
+    let on = area.source.glow(area.current.world, area.current.area);
+    for mut glow in &mut cameras {
+        if glow.on != on {
+            glow.on = on;
+        }
+    }
+}
+
+/// Advances the area-change presentation one tick (FUN_14015f690 /
+/// FUN_14015f5f0 with the fade task FUN_140156f10).
+pub fn area_tick(area: Option<ResMut<AreaRes>>, hud: Option<ResMut<Hud>>) {
+    let Some(mut area) = area else { return };
+    // The place name banner lives 120 frames (BILLBOARD_PLACE_M).
+    if area.transition.is_none()
+        && let Some(b) = area.banner.as_mut()
+    {
+        b.1 = b.1.saturating_sub(1);
+        if b.1 == 0 {
+            area.banner = None;
+        }
+    }
+    let AreaRes {
+        transition,
+        pending,
+        ..
+    } = &mut *area;
+    let Some(t) = transition.as_mut() else { return };
+    let seq = hud
+        .as_ref()
+        .and_then(|h| h.iris.as_ref())
+        .map(|s| &s.sequence);
+    match t.stage {
+        Stage::Closing => match seq {
+            Some(seq) => {
+                let p = t
+                    .iris
+                    .get_or_insert_with(|| sprite_sequence::Player::new(seq, 1));
+                p.update(seq, 1.0);
+                if p.finished() {
+                    t.fade.fade_out(1, false);
+                    t.stage = Stage::Black;
+                }
+            }
+            None => {
+                t.fade.fade_out(1, false);
+                t.stage = Stage::Black;
+            }
+        },
+        Stage::Black => {
+            t.fade.update(1.0);
+            if t.fade.state == fade::State::Held {
+                t.stage = Stage::Loading;
+                *pending = Some(t.target);
+            }
+        }
+        Stage::Loading => {}
+        Stage::Opening => {
+            t.fade.update(1.0);
+            let iris_done = match (seq, t.iris.as_mut()) {
+                (Some(seq), Some(p)) => {
+                    p.update(seq, 1.0);
+                    p.finished()
+                }
+                _ => true,
+            };
+            if iris_done && t.fade.state == fade::State::Idle {
+                *transition = None;
+            }
+        }
+    }
+    if let Some(mut h) = hud {
+        h.updated = true;
+    }
+}
+
+/// While an area change loads and fades in, a slow frame advances the
+/// simulation by at most two ticks instead of catching up in one jump
+/// (the iris and fade would skip frames otherwise).
+pub fn transition_time(area: Option<Res<AreaRes>>, mut time: ResMut<Time<Virtual>>) {
+    let loading = area.is_some_and(|a| {
+        a.transition
+            .as_ref()
+            .is_some_and(|t| matches!(t.stage, Stage::Loading | Stage::Opening))
+    });
+    let max = if loading {
+        std::time::Duration::from_secs_f64(2. / 60.)
+    } else {
+        std::time::Duration::from_millis(250)
+    };
+    if time.max_delta() != max {
+        time.set_max_delta(max);
+    }
+}
+
+/// Loads the area an exit asked for and swaps the room, the collision, the
+/// camera collision and Sora's placement (FUN_140152a90 → FUN_140152be0 →
+/// FUN_140152680; the iris presentation is not drawn yet).
+#[allow(clippy::too_many_arguments)]
+pub fn area_transition(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut game: ResMut<Game>,
+    mut rig: ResMut<CameraRig>,
+    area: Option<ResMut<AreaRes>>,
+    root: Option<Res<SceneRoot>>,
+    parts: Query<Entity, With<RoomPart>>,
+    hud: Option<Res<Hud>>,
+    mut trim: ResMut<visual::low_cost::WorkingSetTrim>,
+) {
+    let (Some(mut area), Some(root)) = (area, root) else {
+        return;
+    };
+    let Some((world, number, entrance)) = area.pending else {
+        return;
+    };
+    // A door to another world starts a new program instead.
+    if game.door_out.is_some() {
+        return;
+    }
+    // The screen stays black until the worker has decoded the area.
+    let job = match area.transition.as_mut().map(|t| t.job.take()) {
+        Some(Some(job)) if !job.is_finished() => {
+            area.transition.as_mut().expect("transition").job = Some(job);
+            // Held black: the loading heart's timer runs (loading_screen.rs).
+            crate::loading_screen::hold(true);
+            return;
+        }
+        Some(job) => job,
+        None => None,
+    };
+    crate::loading_screen::hold(false);
+    area.pending = None;
+    let started = Instant::now();
+    let mut worker_ms = None;
+    let loaded = match job.map(|j| j.join()) {
+        Some(Ok(Ok((room, next, fork, ms)))) => {
+            area.source.adopt(fork);
+            worker_ms = Some(ms);
+            Ok((room, next))
+        }
+        Some(Ok(Err(e))) => Err(e.into()),
+        Some(Err(_)) => Err("area load thread panicked".into()),
+        None => area.source.load(world, number, entrance, [-1; 3]),
+    };
+    let (room, mut next) = match loaded {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            area.transition = None;
+            eprintln!("Area {world}/{number} entrance {entrance} failed to load: {e}");
+            game.event(
+                serde_json::json!({"event":"area_error","world":world,"area":number,
+                "entrance":entrance,"error":e.to_string()}),
+            );
+            return;
+        }
+    };
+    let decoded = started.elapsed();
+    for part in &parts {
+        // (A part's parent may be going in the same pass.)
+        commands.entity(part).try_despawn();
+    }
+    let show = game.show_collision;
+    spawn_room(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &room,
+        root.0,
+        show,
+        next.state.setup.bg_mask,
+    );
+    spawn_bobs(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &next,
+        root.0,
+        next.state.setup.bg_mask,
+    );
+    chest::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &next,
+        root.0,
+    );
+    piece::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &next,
+        root.0,
+    );
+    spawn_field_npcs(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &area.source,
+        &next,
+        root.0,
+        0,
+    );
+    area.rendered = next.npcs.len();
+    let collision = next.take_collision();
+    // FUN_140172a30 at collision load: the flagged polygons' spot sounds.
+    let spot = game
+        .step_info
+        .as_ref()
+        .filter(|(w, _)| *w == next.world)
+        .and_then(|(_, i)| i.spot(next.area));
+    game.spots = spot_sounds::collect(&collision, spot);
+    game.reverb_wet = audio::reverb::PRESET_WET
+        * audio::reverb::level(
+            game.step_info
+                .as_ref()
+                .filter(|(w, _)| *w == next.world)
+                .map_or(-1, |(_, i)| i.reverb(next.area)),
+        );
+    game.world = RoomWorld::Map(MapWorld::new(collision));
+    game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
+    game.ambient = room_ambient(&game.step_info, next.world, next.area);
+    game.sound_range =
+        audio::spatial::silence_range(room_rate(&game.step_info, next.world, next.area));
+    let (position, yaw) = next.player;
+    // A new object in the new room; what belongs to Sora stays his.
+    let mut fresh = Player::new(position.to_array(), yaw);
+    let old = &mut game.sora.player;
+    fresh.abilities = std::mem::take(&mut old.abilities);
+    fresh.fmab = std::mem::take(&mut old.fmab);
+    fresh.mp = old.mp;
+    fresh.drive = old.drive;
+    fresh.shoot = old.shoot;
+    fresh.ceiling_stop = old.ceiling_stop;
+    game.sora.player = fresh;
+    rig.collision = CameraCollision::new(&room);
+    let row = follow_camera::area_row(
+        next.state.setup.camera_mode,
+        area.source.camera_row_flag(world, number),
+    )
+    .unwrap_or(rig.camera.mode);
+    game.event(
+        serde_json::json!({"event":"camera_row","world":world,"area":number,
+        "kind":next.state.setup.camera_mode,"radius":row.radius,"fov":row.fov}),
+    );
+    rig.camera = FollowCamera::new(
+        row,
+        &camera_input(
+            &game.sora.player,
+            game.sora.player.position,
+            game.params.run_speed,
+        ),
+    );
+    rig.camera.enter_area_kind(next.state.setup.camera_mode);
+    rig.previous_position = game.sora.player.position;
+    game.event(
+        serde_json::json!({"event":"area_load","world":world,"area":number,
+        "worker_ms":worker_ms,"main_decode_ms":decoded.as_secs_f64() * 1e3,
+        "main_total_ms":started.elapsed().as_secs_f64() * 1e3}),
+    );
+    game.event(serde_json::json!({"event":"area_enter","world":world,"area":number,
+        "entrance":entrance,"programs":next.programs,"bg_mask":format!("{:#x}", next.state.setup.bg_mask),
+        "spawn":position.to_array(),"yaw":yaw,
+        "save_points":next.save_points.iter().map(|(p, _)| p.to_array()).collect::<Vec<_>>(),
+        "bob_models":next.bobs.models.len(),
+        "bobs_unread":next.bobs.models.iter().filter(|m| m.is_none()).count(),
+        "bob_levels":next.bobs.models.iter().flatten().map(|b| b.far.len() + 1).collect::<Vec<_>>()}));
+    area.previous = Some(area.current.area);
+    area.visited.insert((next.world, next.area));
+    area.music = Some(std::mem::take(&mut next.music));
+    area.banner = area
+        .source
+        .place_name(next.world, next.area)
+        .map(|t| (t.clone(), 120));
+    area.bg_mask = next.state.setup.bg_mask;
+    // FUN_1403ee1d0 at the end of the area loader.
+    if let Some(rt) = game.enemy.as_mut() {
+        rt.battle_level =
+            area.source
+                .progress()
+                .battle_level(next.state.setup.battle_level, next.world) as u16;
+    }
+    if next.world_points.contains(&true) {
+        let (world, number) = (next.world, next.area);
+        area.source.progress_mut().enter_world_point(world, number);
+    }
+    let tick = game.tick;
+    game.save.note_world(next.world, tick);
+    // ARD op 0x0f (FUN_1403a24c0 → FUN_1403e31f0) works on the world's row, so
+    // a Party swap survives it.
+    if next.members.record.is_some()
+        && let Some(to) = game.save.party_table.get_mut(next.world as usize)
+    {
+        *to = game_save::row_with_presets(*to, &next.members.presets);
+    }
+    party_room::follow_party_table(&mut game, next.world);
+    // The Light Cycle's missions spawn its rider as the player (T463).
+    let mut members = next.members.clone();
+    members.player = player::light_cycle::place_player(
+        members.player,
+        next.state.setup.missions.iter().map(|m| m.0),
+    );
+    outfit::enter_place(&mut game, &members);
+    enemy::world::set_place(enemy::world::Place {
+        world: next.world,
+        area: next.area,
+        entrance: next.state.entrance,
+        programs: next.programs,
+    });
+    game.colosseum_prize = boss::has_colosseum_prize(&next.state);
+    game.struggle_prize = struggle_orbs::has_prize(&next.state);
+    game.struggle_orbs.clear();
+    game.no_gameover_raised = false;
+    area.current = next;
+    area.loads += 1;
+    // The old place's mission goes with it (FUN_1403a3460); the new place
+    // loads its own (FUN_1403a3fa0), as a cup's next round does.
+    game.mission = None;
+    game.mission_tried = false;
+    game.mission_cleared = false;
+    game.mission_failed = false;
+    // The old area's effects end with it; the new area's start next tick.
+    game.fx_clear_map.push(None);
+    game.map_fx_pending = true;
+    game.cleanups.push(cleanup::Scope::RoomChange);
+    party_room::room_loaded(&mut game);
+    // FUN_140405630 with spawn reason 0: an object an area load builds while
+    // Sora is in a form plays the arrival motion 0x35 and its elements.
+    if let Some(form) = game.drive.as_ref().filter(|d| d.active).map(|d| d.form)
+        && (1..=6).contains(&form)
+    {
+        let g = &mut *game;
+        g.sora.player.arrive(form, false, &g.clips);
+        g.event(serde_json::json!({"event":"form_arrival","tick":tick,"form":form}));
+    }
+    trim.after_load();
+    if let Some(t) = area.transition.as_mut() {
+        t.stage = Stage::Opening;
+        match t.arrival {
+            // FUN_1401561b0: a jump's mode 1 or 2 fades in over 15 with no
+            // iris, mode 0 opens at once.
+            Some(mode) => {
+                t.iris = None;
+                // [I] Mode 3 (a task's fade) is played as mode 1.
+                t.fade.fade_in(15, mode == 2);
+            }
+            None => {
+                t.iris = hud
+                    .as_ref()
+                    .and_then(|h| h.iris.as_ref())
+                    .map(|s| sprite_sequence::Player::new(&s.sequence, 0));
+                t.fade.fade_in(1, false);
+            }
+        }
+    }
+}
+
+/// A placed map object and its mesh parts.
+#[derive(Component)]
+pub struct BobRoot;
+
+#[derive(Component)]
+pub struct BobPart {
+    pub placement: usize,
+    pub ordinal: usize,
+    /// The level of a container this part draws at (0 otherwise).
+    pub level: u8,
+}
+
+/// On a level container's object: the level byte (+0x139).
+#[derive(Component)]
+pub struct BobLevel {
+    pub placement: usize,
+    pub level: u8,
+}
+
+/// Creates the meshes of an area's map objects (those whose group bit is
+/// set draw; the others are hidden and switch with the mask).
+pub fn spawn_bobs(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    area: &LoadedArea,
+    parent: Entity,
+    mask: u64,
+) {
+    // FUN_1401d0320 for a BOB (model word 1 != 0, object alpha 0x80): every
+    // chunk draws in the opaque pass (phase 7) alpha-tested at AREF 0x10
+    // (TEST 0x5010d) with no blend; a chunk with word 0 bit 0 draws again
+    // in the alpha pass (phase 0xb), additive with bit 27 (ALPHA 0x48),
+    // else standard (0x44). Bit 28 (subtractive) is unused by TT. Corners
+    // keep their vertex colours (raw / 128).
+    let opaque = |_| Some(AlphaMode::Mask(31.5 / 255.));
+    let blended = |w: u32| {
+        (w & 1 != 0).then_some(if w >> 27 & 1 != 0 {
+            AlphaMode::Add
+        } else {
+            AlphaMode::Blend
+        })
+    };
+    spawn_bobs_passes(
+        commands,
+        meshes,
+        materials,
+        images,
+        area,
+        parent,
+        mask,
+        &[Some(&opaque), Some(&blended)],
+    );
+}
+
+/// `spawn_bobs`, with `shade` drawing the objects' parts as
+/// [`spawn_model_shaded`] does.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_bobs_with(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    area: &LoadedArea,
+    parent: Entity,
+    mask: u64,
+    shade: Option<&dyn Fn(u32) -> AlphaMode>,
+) {
+    let every = shade.map(|f| move |w| Some(f(w)));
+    let pass = every
+        .as_ref()
+        .map(|f| f as &dyn Fn(u32) -> Option<AlphaMode>);
+    spawn_bobs_passes(
+        commands,
+        meshes,
+        materials,
+        images,
+        area,
+        parent,
+        mask,
+        &[pass],
+    );
+}
+
+/// The objects' parts, once per pass (`None` draws them plain).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_bobs_passes(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    area: &LoadedArea,
+    parent: Entity,
+    mask: u64,
+    passes: &[Option<&dyn Fn(u32) -> Option<AlphaMode>>],
+) {
+    for (i, p) in area.bobs.placements.iter().enumerate() {
+        let Some(Some(bob)) = area.bobs.models.get(p.model) else {
+            continue;
+        };
+        let bit = p.group;
+        let visible = visual::room::chunk_visible(bit, mask);
+        let root = commands
+            .spawn((
+                RoomPart,
+                BobRoot,
+                BgChunk(bit),
+                ChildOf(parent),
+                p.transform(),
+                if visible {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+            ))
+            .id();
+        if !bob.far.is_empty() {
+            commands.entity(root).insert(BobLevel {
+                placement: i,
+                level: 0,
+            });
+        }
+        for level in 0..=bob.far.len() as u8 {
+            let bob = bob.level(level);
+            let pose: Vec<Vec3> = bob.model.poses[0]
+                .position_bits
+                .iter()
+                .map(|v| Vec3::from_array(v.map(f32::from_bits)))
+                .collect();
+            let spawned: Vec<_> = passes
+                .iter()
+                .flat_map(|&shade| {
+                    spawn_parts(
+                        commands,
+                        &bob.model,
+                        Parts::Posed(&pose),
+                        root,
+                        meshes,
+                        materials,
+                        images,
+                        shade,
+                    )
+                })
+                .collect();
+            for (ordinal, entity) in spawned {
+                if let Some(entity) = entity {
+                    commands.entity(entity).insert((
+                        RoomPart,
+                        BobPart {
+                            placement: i,
+                            ordinal,
+                            level,
+                        },
+                    ));
+                    if level != 0 {
+                        commands.entity(entity).insert(Visibility::Hidden);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// FUN_1401879a0: each level container's object measures the eye's distance
+/// from its point every draw, paused too, and shows that level's parts. An
+/// object with a motion measures from the motion's root (FUN_14016e790).
+pub fn bob_levels(
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    cameras: Query<&GlobalTransform, CameraOnly>,
+    mut roots: Query<(&mut BobLevel, &GlobalTransform)>,
+    mut parts: Query<(&BobPart, &mut Visibility)>,
+) {
+    let Some(area) = area else { return };
+    // (Before the first tick the camera stands at the origin.)
+    let Some(eye) = cameras
+        .iter()
+        .next()
+        .map(GlobalTransform::translation)
+        .filter(|_| game.tick != 0)
+    else {
+        return;
+    };
+    for (mut root, at) in &mut roots {
+        let p = &area.current.bobs.placements[root.placement];
+        let Some(Some(bob)) = area.current.bobs.models.get(p.model) else {
+            continue;
+        };
+        let point = (p.motion >= 0)
+            .then(|| {
+                let anim = bob.anims.get(p.motion as usize)?;
+                let tick = (game.tick as f32 + p.start) as usize;
+                anim.root(&bob.model, tick)
+            })
+            .flatten()
+            .map_or(at.translation(), |r| at.transform_point(r));
+        let d = eye.distance(point);
+        let level = visual::scenery::next_level(d, p.levels, root.level);
+        if level == root.level {
+            continue;
+        }
+        root.level = level;
+        // A level past the end draws the last.
+        let shown = level.min(bob.far.len() as u8);
+        for (part, mut v) in &mut parts {
+            if part.placement == root.placement {
+                let want = if part.level == shown {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                if *v != want {
+                    *v = want;
+                }
+            }
+        }
+        let (placement, tick) = (root.placement, game.tick);
+        game.event(
+            serde_json::json!({"event":"bob_level","tick":tick,"placement":placement,
+            "level":level,"d":d,"eye":eye.to_array(),"point":point.to_array()}),
+        );
+    }
+}
+
+/// Plays the map objects' looping motions (one tick per tick, start offset
+/// from the record).
+pub fn bob_present(
+    game: Res<Game>,
+    area: Option<Res<AreaRes>>,
+    parts: Query<(&BobPart, &Mesh3d, &InheritedVisibility)>,
+    added: Query<(), Added<BobPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shown: Local<Option<u64>>,
+) {
+    let Some(area) = area else { return };
+    // The pose changes once per tick; extra frames would re-upload it.
+    if *shown == Some(game.tick) && added.is_empty() {
+        return;
+    }
+    *shown = Some(game.tick);
+    let mut poses = visual::scenery::PoseCache::default();
+    for (part, handle, seen) in &parts {
+        let p = &area.current.bobs.placements[part.placement];
+        // (Its background group hidden: nothing to upload; the pose reads
+        // the motion by time when the group comes back. Off screen still
+        // uploads: a moving object's bounds come from its pose.)
+        if p.motion < 0 || !seen.get() {
+            continue;
+        }
+        let Some(Some(bob)) = area.current.bobs.models.get(p.model) else {
+            continue;
+        };
+        let level = bob.level(part.level);
+        let Some(anim) = level.anims.get(p.motion as usize) else {
+            continue;
+        };
+        if anim.is_empty() {
+            continue;
+        }
+        let tick = (game.tick as f32 + p.start) as usize % anim.len();
+        let frame = poses.positions(bob, p, tick, part.level);
+        if frame.is_empty() {
+            continue;
+        }
+        let positions = level.model.parts[part.ordinal]
+            .indices
+            .iter()
+            .map(|&i| frame[i as usize].to_array());
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}
+
+/// Shows and hides map chunks when the background group mask changes.
+pub fn bg_visibility(
+    area: Option<Res<AreaRes>>,
+    mut last: Local<Option<u64>>,
+    mut chunks: Query<(&BgChunk, &mut Visibility)>,
+    added: Query<(), Added<BgChunk>>,
+) {
+    let Some(area) = area else { return };
+    if *last == Some(area.bg_mask) && added.is_empty() {
+        return;
+    }
+    *last = Some(area.bg_mask);
+    for (chunk, mut v) in &mut chunks {
+        *v = if visual::room::chunk_visible(chunk.0, area.bg_mask) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}

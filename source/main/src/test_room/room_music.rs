@@ -1,0 +1,178 @@
+//! Field and battle music: the area's tracks, the battle switch by enemy
+//! distance and the fades between them.
+
+use super::*;
+
+/// Applies an area's music change: slots whose track changed fade out over
+/// one second and the new track decodes in the background.
+pub fn area_music(
+    area: Option<ResMut<AreaRes>>,
+    music: Option<ResMut<MusicRes>>,
+    audio: Res<Audio>,
+) {
+    let (Some(mut area), Some(mut m)) = (area, music) else {
+        return;
+    };
+    let Some(change) = area.music.take() else {
+        return;
+    };
+    m.one_track = change.pair[0] != 0 && change.pair[0] == change.pair[1];
+    for (k, slot) in change.slots.into_iter().enumerate() {
+        let Some(slot) = slot else { continue };
+        if let Some(output) = &audio.output
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            mixer.fade(MUSIC_KEYS[k], 0., 1., audio::FadeEnd::Stop);
+        }
+        m.clips[k] = None;
+        m.pending[k] = slot.map(sound::decode_music_in_background);
+        if k == 0 {
+            m.started = false;
+        }
+    }
+}
+
+/// Field (slot 0) and battle (slot 1) music (FUN_140155840 / FUN_140155c30)
+/// and the battle state (FUN_1403ab6f0, DAT_142a11404) driving the switch.
+#[derive(Resource)]
+pub struct MusicRes {
+    pub pending: [Option<sound::MusicSlot>; 2],
+    pub clips: [Option<sound::Music>; 2],
+    pub started: bool,
+    pub battle: bool,
+    pub counter: u32,
+    pub since_reset: u32,
+    /// The area's field and battle tracks are one (hb01 under program 75:
+    /// 188/188): the manager plays slot 0 and never switches (bgm-input
+    /// A4.3 `switchOn` = 0).
+    pub one_track: bool,
+}
+
+pub const MUSIC_KEYS: [u32; 2] = [9_000_000, 9_000_001];
+
+/// BGM slot level 0x3000 / 16383.
+pub const BGM_LEVEL: f32 = 0x3000 as f32 / 16383.;
+
+/// Fade units are 1/240 s: 0xf0 = 1 s, 0x1e0 = 2 s, 0x2d0 = 3 s.
+pub const BATTLE_IN: f32 = 1.;
+
+pub const FIELD_PAUSE: f32 = 2.;
+
+pub const BATTLE_OUT: f32 = 3.;
+
+pub const FIELD_RESUME: f32 = 2.;
+
+/// Battle when an enemy is within this horizontal distance; switch after
+/// the target differs 45 frames (to battle) or 120 (to field), at once
+/// in the first 30 frames after a reset.
+pub const BATTLE_DISTANCE: f32 = 1200.;
+
+/// FUN_1403ab6f0's target for the battle state DAT_142a11404: the room's
+/// Shadow, or any battle actor (FUN_1403db9d0's enemy list) that is a
+/// boss or a team-2 enemy within [`BATTLE_DISTANCE`]. The music and the
+/// Drive gauge read the same state.
+pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool {
+    let p = game.sora.player.position;
+    let room_enemy = game.enemy.as_ref().is_some_and(|rt| {
+        let e = rt.enemy.position;
+        rt.enabled
+            && !matches!(
+                rt.enemy.current_act(),
+                Some(shadow::ActKind::Leave | shadow::ActKind::Dead)
+            )
+            && ((e[0] - p[0]).powi(2) + (e[2] - p[2]).powi(2)).sqrt() < BATTLE_DISTANCE
+    });
+    room_enemy
+        || gallery.actors.iter().any(|a| {
+            a.battle.as_ref().is_some_and(|b| {
+                let character = gallery.catalog.entries[a.entry].character;
+                b.brain.keeps_battle(character, p, BATTLE_DISTANCE)
+            })
+        })
+}
+
+pub fn music_tick(
+    music: Option<ResMut<MusicRes>>,
+    mut game: ResMut<Game>,
+    audio: Res<Audio>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+) {
+    let Some(mut m) = music else { return };
+    let m = &mut *m;
+    let tick = game.tick;
+    for k in 0..2 {
+        if let Some(slot) = &m.pending[k]
+            && let Some(result) = slot.lock().ok().and_then(|mut r| r.take())
+        {
+            m.pending[k] = None;
+            match result {
+                Ok(music) => {
+                    game.event(serde_json::json!({"event":"music_decoded","slot":k,"tick":tick,"stats":music.stats}));
+                    m.clips[k] = Some(music);
+                }
+                Err(e) => game.event(
+                    serde_json::json!({"event":"music_failed","slot":k,"tick":tick,"error":e}),
+                ),
+            }
+        }
+    }
+    let Some(output) = &audio.output else { return };
+    // Something else has the voices.
+    if game.music_held {
+        return;
+    }
+    // Room entry: the field track at full level, no fade.
+    if !m.started
+        && let Some(field) = &m.clips[0]
+    {
+        if let Ok(mut mixer) = output.mixer.lock() {
+            mixer.play(
+                field.clip.clone(),
+                MUSIC_KEYS[0],
+                BGM_LEVEL * field.volume,
+                1.,
+            );
+        }
+        m.started = true;
+        game.event(serde_json::json!({"event":"bgm_start","slot":0,"tick":tick}));
+    }
+    // One track for field and battle: nothing switches. A forced battle
+    // style (a mission's record flag bit 0, DAT_142a11404 = 2) also keeps
+    // FUN_1403ab6f0 from changing the state.
+    if m.one_track || game.battle_style == 2 {
+        return;
+    }
+    // FUN_1403ab6f0: the target state and its hysteresis.
+    let target = battle_target(&game, &gallery);
+    m.since_reset = m.since_reset.saturating_add(1);
+    if target != m.battle {
+        m.counter += 1;
+        let need = if target { 45 } else { 120 };
+        if m.since_reset <= 30 || m.counter >= need {
+            m.battle = target;
+            m.counter = 0;
+            let (Some(field), Some(battle)) = (&m.clips[0], &m.clips[1]) else {
+                return;
+            };
+            if let Ok(mut mixer) = output.mixer.lock() {
+                if target {
+                    mixer.fade(MUSIC_KEYS[0], 0., FIELD_PAUSE, audio::FadeEnd::Pause);
+                    mixer.stop(MUSIC_KEYS[1]);
+                    mixer.play(battle.clip.clone(), MUSIC_KEYS[1], 0., 1.);
+                    mixer.fade(
+                        MUSIC_KEYS[1],
+                        BGM_LEVEL * battle.volume,
+                        BATTLE_IN,
+                        audio::FadeEnd::Hold,
+                    );
+                } else {
+                    mixer.fade(MUSIC_KEYS[1], 0., BATTLE_OUT, audio::FadeEnd::Stop);
+                    mixer.resume(MUSIC_KEYS[0], BGM_LEVEL * field.volume, FIELD_RESUME);
+                }
+            }
+            game.event(serde_json::json!({"event":"battle_music","tick":tick,"battle":target}));
+        }
+    } else {
+        m.counter = 0;
+    }
+}

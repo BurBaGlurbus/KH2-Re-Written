@@ -1,0 +1,256 @@
+//! The field camera: first-person and zoom rules, the ledge-hang camera,
+//! camera input and control, and the first-person fade.
+
+use super::*;
+
+/// FUN_1403ba300: first person is possible in a physics mode with flag bit 7
+/// (ground, air; not Quick Run's mode 0x10 or the glides' 0x11 / 0x12), with
+/// `obj+0x194` bit 1 (range trigger 46) clear and `obj+0x18c` bit 14 clear.
+/// Bit 14 is the riding state (`obj+0x2b0`, the ridden object, replaces the
+/// actor in `FUN_14040d810` / `FUN_14040e4e0` when it is set); no rideable
+/// object exists in the room, so it is always clear here.
+pub fn first_person_allowed(player: &Player, clips: &Clips) -> bool {
+    use player::growth::motion::{GLIDE, GLIDE_STAND, QUICK_RUN, QUICK_RUN_END};
+    !player.dead()
+        && !player.first_person_blocked(clips)
+        && !matches!(player.action, Action::Growth(m)
+            if (QUICK_RUN..=QUICK_RUN_END).contains(&m) || (GLIDE..=GLIDE_STAND).contains(&m))
+}
+
+/// Sora's current action where it matters to the camera's zoom lock
+/// (FUN_1403babf0 reads obj+0xc): the carpet ride's, or merman Sora's
+/// ACTION_LM (0x1d), ACTION_LM_SWIM (0x27) in its dash. `None` for the
+/// room's other actions, none of which has the flag.
+pub(super) fn zoom_action(game: &Game) -> Option<u8> {
+    use player::player_class::action;
+    if let Some(a) = carpet_room::action() {
+        return Some(a);
+    }
+    let p = &game.sora.player;
+    p.merman_tuning.is_some().then_some(if p.swim.dash {
+        action::MERMAN_SWIM
+    } else {
+        action::MERMAN
+    })
+}
+
+/// `KH2RW_TOUR_ZOOM=<from>-<to>` [tour aid]: the ticks the right stick
+/// zooms out.
+pub(super) fn tour_zoom(tick: u64) -> bool {
+    static RANGE: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+    RANGE
+        .get_or_init(|| {
+            let v = std::env::var("KH2RW_TOUR_ZOOM").ok()?;
+            let (a, b) = v.split_once('-')?;
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        })
+        .is_some_and(|(a, b)| (a..=b).contains(&tick))
+}
+
+/// `KH2RW_TOUR_HANG` [tour aid]: where and when the ledge-hang tour drops
+/// Sora, and when it pushes the stick up.
+#[derive(Clone, Copy)]
+pub(super) struct TourHang {
+    pub(super) at: [f32; 3],
+    pub(super) yaw: f32,
+    pub(super) drop: u64,
+    pub(super) climb: u64,
+}
+
+pub(super) fn tour_hang() -> Option<TourHang> {
+    static HANG: std::sync::OnceLock<Option<TourHang>> = std::sync::OnceLock::new();
+    *HANG.get_or_init(|| {
+        let v = std::env::var("KH2RW_TOUR_HANG").ok()?;
+        let n: Vec<f32> = v
+            .split(',')
+            .map(|s| s.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        let [x, y, z, yaw, drop, climb] = n[..] else {
+            return None;
+        };
+        Some(TourHang {
+            at: [x, y, z],
+            yaw,
+            drop: drop as u64,
+            climb: climb as u64,
+        })
+    })
+}
+
+/// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
+/// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
+/// each change.
+pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
+    let hanging = game.sora.player.hang_camera();
+    let was = matches!(camera.special, follow_camera::Special::Hang { .. });
+    if hanging == was {
+        if was && game.tick.is_multiple_of(30) {
+            let record = serde_json::json!({"event":"camera_mode","tick":game.tick,
+                "mode":camera.mode_number(),"eye":camera.eye,"look_at":camera.look_at,
+                "radius":camera.radius,"yaw":camera.yaw});
+            game.event(record);
+        }
+        return;
+    }
+    if hanging {
+        camera.enter_hang();
+    } else {
+        camera.leave_hang();
+    }
+    let p = &game.sora.player;
+    let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
+        "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
+        "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number()});
+    game.event(record);
+}
+
+/// A `camera_zoom_lock` log event when the lock or the action changes, and
+/// one every 30 ticks of a zoom tour, with the camera radius as the last
+/// tick left it.
+pub(super) fn log_zoom_lock(game: &mut Game, action: Option<u8>, locked: bool, radius: f32) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
+    let key = u32::from(action.unwrap_or(0xff)) | u32::from(locked) << 8;
+    let tick = game.tick;
+    let changed = LAST.swap(key, Ordering::Relaxed) != key;
+    if changed || tour_zoom(tick) && tick.is_multiple_of(30) {
+        game.event(serde_json::json!({"event":"camera_zoom_lock","tick":tick,
+            "action":action,"locked":locked,"radius":radius}));
+    }
+}
+
+pub fn camera_input(player: &Player, previous: [f32; 3], speed: f32) -> CameraInput {
+    let [s, c] = [player.yaw.sin(), player.yaw.cos()];
+    CameraInput {
+        player_position: to_world(player.position),
+        player_forward: to_world([s, 0., c]),
+        moved: player.position[0] != previous[0] || player.position[2] != previous[2],
+        speed,
+        ..Default::default()
+    }
+}
+
+/// First person hides Sora (the ramp at `actor+0xa10`): his body and the
+/// Keyblade he carries fade with it [I: the weapon follows the owner's flag,
+/// FUN_1403d9fe0, not a measured capture]. The Keyblade's own fade multiplies
+/// it (`+0xa9c`).
+pub fn first_person_fade(
+    game: Res<Game>,
+    rig: Res<CameraRig>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    parts: Query<(&MeshMaterial3d<FogMaterial>, Has<WeaponPart>), SoraOrWeapon>,
+) {
+    let body = rig.fade.value.clamp(0., 1.);
+    let keyblade = body * game.sora.player.weapon.alpha;
+    for (material, is_keyblade) in &parts {
+        let alpha = if is_keyblade { keyblade } else { body };
+        let Some(current) = materials.get(&material.0) else {
+            continue;
+        };
+        if (current.base.base_color.alpha() - alpha).abs() < 1e-4 {
+            continue;
+        }
+        if let Some(mut m) = materials.get_mut(&material.0) {
+            m.base.base_color = m.base.base_color.with_alpha(alpha);
+            m.base.alpha_mode = if alpha < 1. {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            };
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn camera_control(
+    motion: Res<AccumulatedMouseMotion>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    controls: Res<input::Controls>,
+    mut rig: ResMut<CameraRig>,
+    mut camera: Query<(&mut Transform, &mut Projection), CameraOnly>,
+    talk: Option<Res<Talk>>,
+    settings: Res<settings_room::SettingsRes>,
+    game: Res<Game>,
+) {
+    // Mouse-look (input::mouse_look): the PC version reads the mouse while
+    // its window is active with the cursor inside (FUN_140105810), and not
+    // in an instance given a controller alone. The room's Camera Speed
+    // scales it, 5 as the PC version.
+    let inside = windows
+        .single()
+        .is_ok_and(|w| w.focused && w.cursor_position().is_some());
+    if inside && controls.devices.keyboard() {
+        rig.mouse_counts += motion.delta;
+    }
+    rig.mouse_gain = controls.bindings.mouse_gain() * settings.current.camera_factor();
+    // The party-animation tour frames Donald and Goofy from the follow
+    // camera's side, close enough to see their motions.
+    let party_view = (game.party_anim_tour && game.party.len() >= 2).then(|| {
+        let a = Vec3::from_array(game.party[0].follower.position);
+        let b = Vec3::from_array(game.party[1].follower.position);
+        let centre = (a + b) * 0.5 + Vec3::Y * 60.;
+        // Member positions are scene coordinates; the follow camera's are
+        // the game's.
+        let from = from_world(rig.camera.eye) - centre;
+        let side = Vec3::new(from.x, 0., from.z).normalize_or(Vec3::Z);
+        let eye = centre + side * (260. + a.distance(b) * 0.7) + Vec3::Y * 110.;
+        (eye, centre)
+    });
+    let (eye, look_at, fov) = match talk.as_ref().and_then(|t| t.camera).or(party_view) {
+        // The talk camera (FUN_140175e50): 60° in the game's horizontal
+        // 4:3 sense, converted like the follow camera's.
+        Some((eye, target)) => (
+            eye,
+            target,
+            2. * (240. / (320. / (TALK_FOV / 2.).tan())).atan(),
+        ),
+        None => (
+            from_world(rig.camera.eye),
+            from_world(rig.camera.look_at),
+            rig.camera.vertical_fov(),
+        ),
+    };
+    // A mission overlay's event camera takes the view while it runs; with
+    // its camera collision on (opcode 0x46) the eye is kept out of the map
+    // as the follow camera's is (FUN_140164940 from the target). [I] The
+    // camera system's own test for event cameras (FUN_1401780d0) is taken
+    // to be that one.
+    // An extension's cameras, under a mission's.
+    let extra_view = (hooks().camera_view)(&game, fov).or(rig.extra_view);
+
+    let (pose, fov) = match game
+        .overlay_camera
+        .or(game.mickey_camera)
+        .or(game.chest_camera)
+        .or(extra_view)
+    {
+        Some(v) => {
+            let mut eye = v.eye;
+            if v.collision {
+                let target = to_world(v.target.to_array());
+                let cast = |a: [f32; 3], b: [f32; 3]| rig.collision.cast(a, b);
+                if let Some(p) =
+                    follow_camera::clip(target, target, to_world(eye.to_array()), &cast)
+                {
+                    eye = from_world(p);
+                }
+            }
+            let mut pose = Transform::from_translation(eye).looking_at(v.target, Vec3::Y);
+            pose.rotate_local_z(v.roll);
+            (pose, v.fov)
+        }
+        None => (
+            Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
+            fov,
+        ),
+    };
+    if let Ok((mut transform, mut projection)) = camera.single_mut() {
+        *transform = pose;
+        if let Projection::Perspective(p) = projection.as_mut()
+            && p.fov != fov
+        {
+            p.fov = fov;
+        }
+    }
+}

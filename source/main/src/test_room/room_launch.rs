@@ -1,0 +1,2083 @@
+//! Starting the room: command-line and launch-file arguments, preparing the
+//! app (`prepare_with`), the schedule of the room's systems and `main`.
+
+use super::*;
+
+/// Double-click launch: with no arguments, read the three required paths
+/// (and optional extra options) from a private launch file outside Git.
+pub fn launch_file_args(name: &str) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct Launch {
+        steam_root: PathBuf,
+        manifest: PathBuf,
+        config: PathBuf,
+        #[serde(default)]
+        options: Vec<String>,
+    }
+    // Search next to the checkout first (`.local/test-room/launch.json`, found
+    // from the executable in `target/<profile>/`), then the local data folder.
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        for up in exe.ancestors().skip(1).take(4) {
+            candidates.push(up.join(format!(".local/test-room/{name}.json")));
+        }
+    }
+    if let Some(local) = validation::host::local_data_root() {
+        candidates.push(local.join(format!("KH2FinalRewrite/test-room-{name}.json")));
+    }
+    let path = candidates.iter().find(|p| p.is_file()).ok_or_else(|| {
+        format!(
+            "no arguments and no launch file; looked in: {}",
+            candidates
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    })?;
+    let launch: Launch = serde_json::from_slice(&read_limited(path)?)?;
+    let mut args = vec![launch.steam_root, launch.manifest, launch.config];
+    args.extend(launch.options.into_iter().map(PathBuf::from));
+    Ok(args)
+}
+
+/// Runs the room as the first part, with an extension's hooks and systems
+/// (`RoomExtension`). The room decodes before the window opens; a hand-over
+/// from it loads the next part in the same window (`crate::host`).
+pub fn run(
+    args: Vec<PathBuf>,
+    mut extension: Option<Box<dyn RoomExtension>>,
+) -> Result<AppExit, Box<dyn std::error::Error>> {
+    let Some(e) = extension.as_mut() else {
+        return Ok(crate::host::run(
+            crate::host::Request::new("room", args.clone()),
+            crate::host::Boot {
+                visible: true,
+                unattended: crate::host::unattended(&args),
+                prepare: crate::host::prepare,
+            },
+        ));
+    };
+    let unattended = crate::host::unattended(&args);
+    let (part, args) = prepare_with(args, Some(&mut *e))?;
+    let boot = crate::host::Boot {
+        visible: true,
+        unattended,
+        prepare: crate::host::prepare,
+    };
+    Ok(crate::host::run_prepared(part, "room", boot, |app| {
+        e.build_app(app, &args)
+    }))
+}
+
+/// Decodes the room a program name and its arguments start (`room`,
+/// `talk`, `play`, `tt`, `eh`; no arguments: their launch files).
+pub fn prepare(
+    program: &str,
+    args: Vec<PathBuf>,
+) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let args = match program {
+        "talk" if args.is_empty() => vec!["talk".into()],
+        "play" if args.is_empty() => crate::launcher::play_args()?,
+        "tt" | "eh" if args.is_empty() => crate::launcher::field_args(program)?,
+        _ => args,
+    };
+    prepare_with(args, None).map(|(part, _)| part)
+}
+
+/// The room's decode; the arguments it returns are those an extension's
+/// `build_app` sees (after its own options are taken).
+pub(super) fn prepare_with(
+    mut args: Vec<PathBuf>,
+    mut extension: Option<&mut Box<dyn RoomExtension>>,
+) -> Result<(crate::host::Part, Vec<PathBuf>), Box<dyn std::error::Error>> {
+    if let Some(e) = &extension {
+        extension::install(e.hooks());
+    }
+    // No arguments: the private launch file; `talk`: the talk-room one.
+    if args.is_empty() {
+        args = launch_file_args("launch")?;
+    } else if args.len() == 1 && args[0].as_os_str() == "talk" {
+        args = launch_file_args("launch-talk")?;
+    }
+    let started = Instant::now();
+    if args.len() < 3 {
+        return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
+    }
+    let mut log_path = None;
+    let mut limit = None;
+    let mut autoplay = None;
+    let mut show_collision = false;
+    let mut perf_overlay = false;
+    let mut basic_fk = false;
+    let mut input_assign = input::Assign::Auto;
+    let mut ability_tour = false;
+    let mut gear_tour = false;
+    let mut gear_tour_quick = false;
+    let mut enemy_tour = false;
+    let mut enemy_battle_tour = false;
+    let mut boss_fight = false;
+    let mut sephiroth = false;
+    let mut sephiroth_result: Option<PathBuf> = None;
+    let mut sephiroth_tour = false;
+    let mut magic_tour = false;
+    let mut soak = false;
+    let mut soak_ticks = soak_tour::DEFAULT_TICKS;
+    let mut soak_rooms: Vec<(u8, u8)> = Vec::new();
+    let mut soak_rooms_every = soak_tour::DEFAULT_ROOMS_EVERY;
+    let mut room_survey = false;
+    let mut survey_rooms: Vec<(u8, u8)> = Vec::new();
+    let mut survey_ms = soak_tour::DEFAULT_SURVEY_MS;
+    let mut survey_settle = soak_tour::DEFAULT_SURVEY_SETTLE;
+    let mut party_hit_tour = false;
+    let mut party_anim_tour = false;
+    let mut magic_form = 0u8;
+    let mut growth_tour = false;
+    let mut prize_tour = false;
+    let mut chest_tour = false;
+    let mut crowd_tour = false;
+    let mut piece_tour = false;
+    let mut npc_tour = false;
+    let mut save_point_tour = false;
+    let mut badge_tour = false;
+    let mut journal_tour = false;
+    let mut deck_tour = false;
+    let mut summon_tour = false;
+    let mut limit_tour = false;
+    let mut limit_form_tour = false;
+    let mut outfit_tour = None;
+    let mut place_tour = false;
+    let mut party_items_tour = false;
+    let mut party_camp_tour = false;
+    let mut game_over_tour = false;
+    let mut enemy_audit = None;
+    // `--load-image <file>`: start from a save image (the title's Load, tests);
+    // `--save-dump <file>`: each written save also goes to a file (tests).
+    let mut load_image: Option<save::data::SaveData> = None;
+    let mut party_notice = None;
+    let mut event_skipped = false;
+    let mut story_resume = None;
+    let mut save_dump: Option<PathBuf> = None;
+    // Capture ticks replacing the unattended run's own list (research).
+    let mut capture_at: Option<Vec<u64>> = None;
+    // `--party-styles D:G` (or D,G): the members' battle styles [tour setup].
+    let mut party_styles: Vec<u8> = Vec::new();
+    // `--perf <new-dir>`: the per-frame record (perf-diag builds).
+    #[cfg(feature = "perf-diag")]
+    let mut perf_dir: Option<PathBuf> = None;
+    // `--uncapped` / `--frame-cap N`: no V-Sync and no limit, or a cap of N
+    // frames per second, whatever the settings say (frame-rate checks).
+    let mut frame_rate: Option<Option<u16>> = None;
+    if let Some(e) = extension.as_mut() {
+        let kept = e.take_options(&args[3..])?;
+        args.truncate(3);
+        args.extend(kept);
+    }
+    let schedule = extension.as_ref().and_then(|e| e.schedule());
+    let mut options = args[3..].iter();
+    while let Some(option) = options.next() {
+        match option.to_str() {
+            #[cfg(feature = "perf-diag")]
+            Some("--perf") if perf_dir.is_none() => {
+                perf_dir = Some(options.next().cloned().ok_or("perf directory absent")?);
+            }
+            Some("--uncapped") => frame_rate = Some(None),
+            Some("--frame-cap") => {
+                let cap = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("frame cap absent")?
+                    .parse::<u16>()?;
+                frame_rate = Some(Some(cap.max(1)));
+            }
+            // Pads are always read now; the flag is accepted for old launch files.
+            Some("--gamepad") => {}
+            Some("--show-collision") => show_collision = true,
+            Some("--perf-overlay") => perf_overlay = true,
+            Some("--basic-fk") => basic_fk = true,
+            Some("--input") => {
+                let v = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("input devices absent")?;
+                input_assign =
+                    input::Assign::parse(v).ok_or("--input takes auto, kbm, pad, pad:N or both")?;
+            }
+            Some("--load-image") => {
+                let path = options.next().ok_or("save image absent")?;
+                load_image = Some(game_save::read_image(path)?);
+            }
+            Some("--party-notice") => {
+                let v = options.next().ok_or("party notice absent")?;
+                party_notice = party_room::parse_notice(&v.to_string_lossy());
+            }
+            Some("--event-skipped") => event_skipped = true,
+            Some("--story-resume") => {
+                let v = options.next().ok_or("story resume place absent")?;
+                story_resume = story_events::parse_resume(&v.to_string_lossy());
+            }
+            Some("--save-dump") => {
+                save_dump = Some(options.next().cloned().ok_or("save dump file absent")?);
+            }
+            Some("--enemy-audit") if enemy_audit.is_none() => {
+                enemy_audit = Some(options.next().cloned().ok_or("enemy audit output absent")?);
+            }
+            Some("--log") if log_path.is_none() => log_path = options.next().cloned(),
+            Some("--party-styles") => {
+                party_styles = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("party styles absent")?
+                    .split([',', ':'])
+                    .map(|s| s.trim().parse::<u8>().map(|v| v.min(5)))
+                    .collect::<Result<_, _>>()?;
+            }
+            Some("--frames") if limit.is_none() => {
+                limit = Some(
+                    options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or("frame limit absent")?
+                        .parse::<u64>()?,
+                )
+            }
+            Some("--autoplay") if autoplay.is_none() => autoplay = options.next().cloned(),
+            Some("--outfit-tour") => outfit_tour = Some(0),
+            Some("--place-tour") => {
+                outfit_tour = Some(0);
+                place_tour = true;
+            }
+            Some("--capture-at") if capture_at.is_none() => {
+                capture_at = Some(
+                    options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or("capture ticks absent")?
+                        .split(',')
+                        .map(str::parse)
+                        .collect::<Result<_, _>>()?,
+                )
+            }
+            Some("--enemy-tour") if autoplay.is_none() => {
+                enemy_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("enemy tour capture directory absent")?,
+                );
+            }
+            Some("--boss-fight") => {
+                boss_fight = true;
+                enemy_battle::set_boss_fight();
+            }
+            Some("--sephiroth") => sephiroth = true,
+            Some("--sephiroth-result") => {
+                sephiroth_result = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("sephiroth result file absent")?,
+                )
+            }
+            Some("--sephiroth-tour") if autoplay.is_none() => {
+                sephiroth = true;
+                sephiroth_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("Sephiroth tour capture directory absent")?,
+                );
+            }
+            Some("--enemy-combat-tour") if autoplay.is_none() => {
+                enemy_battle_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("enemy combat tour capture directory absent")?,
+                );
+            }
+            Some("--magic-form") => {
+                magic_form = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("magic form absent")?
+                    .parse::<u8>()?;
+            }
+            Some("--form-moves") => magic_tour::set_moves_only(),
+            Some("--form-moves-chain") => magic_tour::set_chain(),
+            Some("--magic-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("magic tour capture directory absent")?,
+                );
+            }
+            Some("--soak") if autoplay.is_none() => {
+                magic_tour = true;
+                soak = true;
+                magic_tour::set_looped();
+                autoplay = Some(options.next().cloned().ok_or("soak directory absent")?);
+            }
+            Some("--soak-ticks") => {
+                soak_ticks = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("soak ticks absent")?
+                    .parse()?;
+            }
+            Some("--soak-rooms") => {
+                soak_rooms = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(soak_tour::parse_rooms)
+                    .ok_or("soak rooms: world:area,...")?;
+            }
+            Some("--soak-rooms-every") => {
+                soak_rooms_every = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("soak room time absent")?
+                    .parse()?;
+            }
+            Some("--room-survey") if autoplay.is_none() => {
+                magic_tour = true;
+                room_survey = true;
+                magic_tour::set_idle();
+                autoplay = Some(options.next().cloned().ok_or("survey directory absent")?);
+            }
+            Some("--survey-rooms") => {
+                survey_rooms = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(soak_tour::parse_rooms)
+                    .ok_or("survey rooms: world:area,...")?;
+            }
+            Some("--survey-ms") => {
+                survey_ms = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("survey time absent")?
+                    .parse()?;
+            }
+            Some("--survey-settle") => {
+                survey_settle = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("survey settle absent")?
+                    .parse()?;
+            }
+            // The party-hit tour runs inside the magic tour's setup (an
+            // invincible Sora, a frozen Shadow, no menus) with its own
+            // schedule in place of the magic tour's.
+            // The party-animation tour: the same setup, Sora walking on a
+            // schedule (party_anim_tour.rs).
+            Some("--party-anim-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                party_anim_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("party animation tour capture directory absent")?,
+                );
+            }
+            Some("--party-hit-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                party_hit_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("party hit tour capture directory absent")?,
+                );
+            }
+            Some(flag @ ("--gear-tour" | "--gear-tour-quick")) if autoplay.is_none() => {
+                ability_tour = true;
+                gear_tour = true;
+                gear_tour_quick = flag == "--gear-tour-quick";
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("gear tour capture directory absent")?,
+                );
+            }
+            Some("--game-over-tour") if autoplay.is_none() => {
+                game_over_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("game over tour capture directory absent")?,
+                );
+            }
+            Some("--save-point-tour") if autoplay.is_none() => {
+                save_point_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("save point tour capture directory absent")?,
+                );
+            }
+            Some("--npc-tour") if autoplay.is_none() => {
+                npc_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("npc tour capture directory absent")?,
+                );
+            }
+            // The deck tour runs in the magic tour's setup (Sora still, the
+            // Shadow frozen nearby) with the magic schedule pushed away.
+            Some("--command-deck-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                deck_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("command deck tour capture directory absent")?,
+                );
+            }
+            // So does the summon tour.
+            Some("--summon-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                summon_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("summon tour capture directory absent")?,
+                );
+            }
+            // The limit tour too runs in the magic tour's setup.
+            Some("--party-limit-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                limit_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("party limit tour capture directory absent")?,
+                );
+            }
+            // So does the Limit Form tour, in the form.
+            Some("--limit-form-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                limit_form_tour = true;
+                magic_form = player::forms::LIMIT;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("limit form tour capture directory absent")?,
+                );
+            }
+            // And the party items tour.
+            Some("--party-items-tour") if autoplay.is_none() => {
+                magic_tour = true;
+                party_items_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("party items tour capture directory absent")?,
+                );
+            }
+            // The party's camp pages.
+            Some("--party-camp-tour") if autoplay.is_none() => {
+                ability_tour = true;
+                party_camp_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("party camp tour capture directory absent")?,
+                );
+            }
+            Some("--journal-tour") if autoplay.is_none() => {
+                ability_tour = true;
+                journal_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("journal tour capture directory absent")?,
+                );
+            }
+            Some("--badge-tour") if autoplay.is_none() => {
+                ability_tour = true;
+                badge_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("badge tour capture directory absent")?,
+                );
+            }
+            Some("--chest-tour") if autoplay.is_none() => {
+                chest_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("chest tour capture directory absent")?,
+                );
+            }
+            Some("--piece-tour") if autoplay.is_none() => {
+                piece_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("piece tour capture directory absent")?,
+                );
+            }
+            Some("--crowd-tour") if autoplay.is_none() => {
+                crowd_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("crowd tour capture directory absent")?,
+                );
+            }
+            Some("--prize-tour") if autoplay.is_none() => {
+                prize_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("prize tour capture directory absent")?,
+                );
+            }
+            Some("--growth-tour") if autoplay.is_none() => {
+                growth_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("growth tour capture directory absent")?,
+                );
+            }
+            Some("--ability-tour") if autoplay.is_none() => {
+                ability_tour = true;
+                autoplay = Some(
+                    options
+                        .next()
+                        .cloned()
+                        .ok_or("ability tour capture directory absent")?,
+                );
+            }
+            _ => return Err("unknown/duplicate test room option".into()),
+        }
+    }
+    let mut timer = LoadTimer::new();
+    let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
+    timer.mark("source binding");
+    if let Some(path) = enemy_audit {
+        ProbeSource::bind(&args[0], &args[1])?.verify_full_source()?;
+        source.verify_session()?;
+        let catalog = enemy_catalog::Catalog::load(&source)?;
+        let path = source.output_path(&path)?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let report = catalog.audit(&source, basic_fk);
+        serde_json::to_writer_pretty(&mut file, &report)?;
+        file.write_all(b"\n")?;
+        ProbeSource::bind(&args[0], &args[1])?.verify_full_source()?;
+        eprintln!("Enemy corpus inspection complete; see retained per-entry verdicts.");
+        return Ok((crate::host::Part::finished(), args));
+    }
+    let board_source = source.clone();
+    // Validate the log path now; the file is created only after admission.
+    let log_path = match log_path {
+        Some(path) => {
+            let path = source.output_path(&path)?;
+            if path.exists() {
+                return Err("test room log must be new".into());
+            }
+            Some(path)
+        }
+        None => None,
+    };
+    let autoplay = match autoplay {
+        Some(dir) => {
+            // Guard a file inside the directory: the directory itself exists.
+            source.output_path(&dir.join("test-room-00.png"))?;
+            if !dir.is_dir() || std::fs::read_dir(&dir)?.next().is_some() {
+                return Err("autoplay capture directory must exist and be empty".into());
+            }
+            Some(dir)
+        }
+        None => None,
+    };
+    timer.mark("captures and options");
+    eprintln!("Validating the selected KH2FM source, then decoding the test room...");
+    let mut loaded = load(&source, &args[2], basic_fk, load_image.as_ref())?;
+    // The motion sets the load read many times are not needed in play.
+    data::motion::release_motion_sets();
+    let mut timer = LoadTimer::new();
+    let catalog = enemy_catalog::Catalog::load(&source)?;
+    timer.mark("enemy catalog");
+    eprintln!(
+        "Enemy catalog: {} entries, {} unclassified candidates, {} classification issues",
+        catalog.entries.len(),
+        catalog
+            .entries
+            .iter()
+            .filter(|e| e.category == enemy_catalog::Category::Unresolved)
+            .count(),
+        catalog.issues.len()
+    );
+    let mut gallery = enemy_gallery::EnemyGallery::new(source.clone(), catalog, basic_fk);
+    gallery.target_params = Some(enemy_battle::target_params(&source)?);
+    gallery.lock_range = Some(enemy_battle::lock_range(&source)?);
+    timer.mark("enemy gallery");
+    eprintln!(
+        "Decoded in {:.0} ms.",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    // Beside the room's configuration; unattended runs keep the defaults
+    // unless `KH2RW_SETTINGS_FILE` names a file (measuring runs).
+    let mut settings = settings_room::SettingsRes::new(
+        source.clone(),
+        autoplay
+            .is_none()
+            .then(|| {
+                args[2]
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join("kh2fm-settings.json")
+            })
+            .or_else(|| std::env::var_os("KH2RW_SETTINGS_FILE").map(PathBuf::from)),
+        loaded.language.take(),
+    )?;
+    if let Some(cap) = frame_rate {
+        settings.current.vsync = false;
+        settings.current.custom_frame_cap = cap.is_some();
+        settings.current.frame_cap = 0;
+        if let Some(cap) = cap {
+            settings.current.custom_cap = cap;
+        }
+    }
+    let log = match log_path {
+        Some(path) => Some(OpenOptions::new().write(true).create_new(true).open(path)?),
+        None => None,
+    };
+    let mut poses = HashMap::new();
+    for (action, clip) in &loaded.kit.actions {
+        poses.insert(*action, *clip);
+    }
+    let stay = loaded.stay;
+    let arrival = loaded.arrival;
+    let first_room = loaded.area.as_ref().map(|(_, a)| (a.world, a.area));
+    let step_bank = loaded
+        .area
+        .as_ref()
+        .and_then(|(_, a)| step_room_bank(&loaded.step_info, a.world, a.area));
+    let ambient = loaded
+        .area
+        .as_ref()
+        .and_then(|(_, a)| room_ambient(&loaded.step_info, a.world, a.area));
+    let area_res = loaded.area.map(|(mut source, mut current)| {
+        let here = (current.world, current.area, current.state.entrance);
+        enemy::world::set_place(enemy::world::Place {
+            world: current.world,
+            area: current.area,
+            entrance: current.state.entrance,
+            programs: current.programs,
+        });
+        if current.world_points.contains(&true) {
+            source
+                .progress_mut()
+                .enter_world_point(current.world, current.area);
+        }
+        AreaRes {
+            music: Some(std::mem::take(&mut current.music)),
+            rendered: current.npcs.len(),
+            loads: 0,
+            bg_mask: current.state.setup.bg_mask,
+            banner: source
+                .place_name(current.world, current.area)
+                .map(|t| (t.clone(), 120)),
+            guide: None,
+            guide_hold: 0,
+            visited: std::iter::once((current.world, current.area)).collect(),
+            groups: Vec::new(),
+            source,
+            current,
+            previous: None,
+            pending: None,
+            // FUN_1401561b0 mode 1: a world change fades in from black over
+            // n = 15 with no iris.
+            transition: (arrival == 1).then(|| {
+                let mut fade = Fade::default();
+                fade.fade_in(15, false);
+                Transition {
+                    stage: Stage::Opening,
+                    iris: None,
+                    fade,
+                    target: here,
+                    arrival: None,
+                    job: None,
+                }
+            }),
+            explore: !stay && !soak && !room_survey,
+            talk_npc: None,
+            was_talking: false,
+        }
+    });
+    let talk_room = loaded.npc.is_some();
+    let mut player = Player::new(loaded.spawn.to_array(), loaded.yaw);
+    player.ceiling_stop = loaded.sstm.ceiling_stop;
+    let equipment = room_equipment();
+    let ability_slots = loaded.abilities.inventory.slots.clone();
+    let tour = if ability_tour {
+        let camp = loaded
+            .camp
+            .as_ref()
+            .ok_or("ability tour requires camp assets")?;
+        Some(if journal_tour {
+            journal_tour::tour(&loaded.abilities.inventory)
+        } else if party_camp_tour {
+            party_camp_tour::tour(loaded.abilities.inventory.slots.clone())
+        } else if badge_tour {
+            prize_room::badge_tour(&loaded.abilities.inventory)
+        } else if gear_tour {
+            gear_tour::tour(
+                &camp.items.table,
+                &loaded.abilities.owned,
+                loaded.abilities.inventory.slots.clone(),
+                gear_tour_quick,
+            )
+        } else {
+            ability_inventory::Tour::new(&camp.items.table, &loaded.abilities.inventory)
+        })
+    } else {
+        None
+    };
+    // A form's change takes about 260 ticks before the first cast.
+    let magic_shift = if party_hit_tour
+        || deck_tour
+        || limit_tour
+        || summon_tour
+        || limit_form_tour
+        || party_items_tour
+        || party_anim_tour
+    {
+        // The magic tour's schedule never comes up.
+        1 << 40
+    } else if magic_form != 0 {
+        260
+    } else {
+        0
+    };
+    let captures = if party_hit_tour {
+        // The tour asks for its captures as its cases happen.
+        Vec::new()
+    } else if deck_tour {
+        deck_tour::captures()
+    } else if summon_tour {
+        summon_tour::captures()
+    } else if limit_form_tour {
+        limit_form_tour::captures()
+    } else if party_items_tour {
+        party_items_tour::captures()
+    } else if limit_tour {
+        limit_tour::captures()
+    } else if party_anim_tour {
+        party_anim_tour::captures()
+    } else if journal_tour {
+        journal_tour::captures()
+    } else if npc_tour {
+        capture_at
+            .clone()
+            .unwrap_or_else(|| NPC_TOUR_CAPTURES.to_vec())
+    } else if save_point_tour {
+        reaction_command::SAVE_TOUR_CAPTURES.to_vec()
+    } else if soak || room_survey {
+        capture_at.clone().unwrap_or_default()
+    } else if magic_tour {
+        // `--capture-at` replaces the tour's own shots (frame-by-frame checks).
+        capture_at
+            .clone()
+            .unwrap_or_else(|| magic_tour::captures(magic_shift))
+    } else if chest_tour {
+        chest::CAPTURES.to_vec()
+    } else if crowd_tour {
+        crowd::CAPTURES.to_vec()
+    } else if piece_tour {
+        piece::CAPTURES.to_vec()
+    } else if prize_tour {
+        prize_room::CAPTURES.to_vec()
+    } else if growth_tour {
+        level_growth::CAPTURES.to_vec()
+    } else if game_over_tour {
+        game_over::CAPTURES.to_vec()
+    } else if sephiroth_tour {
+        sephiroth::tour_captures()
+    } else if enemy_battle_tour {
+        enemy_battle_tour::captures()
+    } else if enemy_tour {
+        enemy_tour::CAPTURES.to_vec()
+    } else if let Some((captures, _)) = &schedule {
+        captures.clone()
+    } else {
+        tour.as_ref()
+            .map(|t| t.captures.clone())
+            .unwrap_or_else(|| {
+                if talk_room {
+                    capture_at
+                        .clone()
+                        .unwrap_or_else(|| AUTOPLAY_TALK_CAPTURES.to_vec())
+                } else {
+                    capture_at
+                        .clone()
+                        .unwrap_or_else(|| AUTOPLAY_CAPTURES.to_vec())
+                }
+            })
+    };
+    let autoplay_end = if party_hit_tour {
+        party_hit_tour::END
+    } else if deck_tour {
+        deck_tour::end()
+    } else if summon_tour {
+        summon_tour::end()
+    } else if limit_form_tour {
+        limit_form_tour::end()
+    } else if party_items_tour {
+        party_items_tour::end()
+    } else if limit_tour {
+        limit_tour::end()
+    } else if party_anim_tour {
+        party_anim_tour::END
+    } else if journal_tour {
+        journal_tour::end()
+    } else if npc_tour {
+        NPC_TOUR_END
+    } else if save_point_tour {
+        reaction_command::SAVE_TOUR_END
+    } else if soak {
+        soak_ticks
+    } else if room_survey {
+        // The survey sets its end when the last room is done.
+        u64::MAX
+    } else if magic_tour {
+        magic_tour::end() + magic_shift
+    } else if chest_tour {
+        chest::END
+    } else if crowd_tour {
+        crowd::end()
+    } else if piece_tour {
+        piece::END
+    } else if prize_tour {
+        prize_room::END
+    } else if growth_tour {
+        level_growth::END
+    } else if game_over_tour {
+        game_over::END
+    } else if sephiroth_tour {
+        sephiroth::tour_end()
+    } else if enemy_battle_tour {
+        enemy_battle_tour::end()
+    } else if enemy_tour {
+        enemy_tour::END
+    } else if let Some((_, end)) = &schedule {
+        *end
+    } else {
+        tour.as_ref().map_or(
+            if talk_room {
+                AUTOPLAY_TALK_END
+            } else if let Some(last) = capture_at.as_ref().and_then(|c| c.last()) {
+                last + 2
+            } else {
+                AUTOPLAY_END
+            },
+            |t| t.end,
+        )
+    };
+    player.abilities = loaded.abilities.build(&ability_slots, &equipment);
+    player.fmab = std::mem::take(&mut loaded.fmab);
+    if autoplay.is_some() {
+        // The unattended run strikes Sora with blows and recovers with
+        // Retaliating Slash (ability bit 101), which is unequipped by
+        // default.
+        player.abilities.set(101);
+    }
+    if let Some(h) = &loaded.hud {
+        player.mp = magic::Mp::new(h.stats.1);
+    }
+    // The rivals' kit: the room's starting one, shared with the room Sora.
+    let base_clip_poses = Arc::new(std::mem::take(&mut loaded.kit.clip_poses));
+    let rival_kit = Arc::new(rival::RivalKit {
+        params: loaded.params,
+        clips: loaded.kit.clips.clone(),
+        poses: poses.clone(),
+        clip_poses: base_clip_poses.clone(),
+        target_shape: loaded.kit.target_shape,
+        body: loaded.kit.body.clone(),
+        target_radius: loaded.kit.target_radius,
+    });
+    let spell_fx_resource =
+        spell_fx::SpellFx::new(loaded.magic.as_ref().and_then(|m| m.texcommon.clone()));
+    // The room's stock with every Keyblade, armor and accessory it owns.
+    let owned_stock = gear::with_owned_equipment(room_stock(), &loaded.abilities.owned);
+    let mut game = Game {
+        ability_source: loaded.abilities,
+        equipment,
+        gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
+        ability_slots,
+        ability_tour: tour,
+        enemy_tour,
+        enemy_battle_tour,
+        boss_fight,
+        sephiroth,
+        sephiroth_result,
+        sephiroth_tour,
+        magic_tour,
+        soak,
+        room_survey,
+        magic_form,
+        magic_shift,
+        growth_tour,
+        prize_tour,
+        npc_tour,
+        save_point_tour,
+        badge_tour,
+        journal_tour,
+        hero_hit_tick: None,
+        enemy_incoming_hits: 0,
+        sora_damages: Vec::new(),
+        mission_damage_seen: HashMap::new(),
+        enemy_outgoing_hits: 0,
+        lock_queued: false,
+        cycle_queued: false,
+        selected_target: None,
+        target_locked: false,
+        player_target_shape: loaded.kit.target_shape,
+        player_push_shapes: loaded.kit.push_shapes.clone(),
+        sora_obj_shapes: loaded.kit.obj_shapes.clone(),
+        params: loaded.params,
+        clips: loaded.kit.clips,
+        world: loaded.world,
+        sora: fighter::Fighter::new(player),
+        rivals: Vec::new(),
+        rival_kit: Some(rival_kit),
+        ext: extension::no_extension(),
+        room_start: (loaded.spawn.to_array(), loaded.yaw),
+        versus: false,
+        local_slot: 0,
+        replica: false,
+        camp_open_request: false,
+        camp_request: None,
+        start_pressed: false,
+        menu_held: false,
+        music_held: false,
+        camp_press: 0,
+        poses,
+        clip_poses: base_clip_poses,
+        part_indices: Vec::new(),
+        display_frame: 0,
+        tick: 0,
+        log,
+        limit,
+        autoplay,
+        captures_taken: 0,
+        capture_pending: false,
+        pad: Pad::default(),
+        pad_data: controller::PadData::default(),
+        jump_queued: false,
+        attack_queued: false,
+        guard_queued: false,
+        face_queued: 0,
+        shortcut_queued: 0,
+        back_queued: false,
+        debug_blow: false,
+        cheats: debug_menu::Cheats {
+            invincible: magic_tour || outfit_tour.is_some(),
+            // The survey's rooms keep their enemies moving.
+            enemy_frozen: magic_tour && !room_survey || outfit_tour.is_some(),
+            ..Default::default()
+        },
+        shortcuts: ROOM_SHORTCUTS,
+        drive: None,
+        voices: loaded.voices.take(),
+        step_bank,
+        ambient,
+        step_info: loaded.step_info.take(),
+        steps: visual::footsteps::Steps::default(),
+        step_scan: None,
+        map_pax: None,
+        dust_scan: None,
+        move_se_scan: None,
+        motion_sounds: HashMap::new(),
+        sound_owned: Vec::new(),
+        sound_keys: 0,
+        sound_fades: Vec::new(),
+        sound_key_stops: Vec::new(),
+        actor_stopped: std::collections::HashSet::new(),
+        actor_held: HashMap::new(),
+        sound_mute: Vec::new(),
+        vibration: loaded.vibration.take(),
+        rumble: player::vibration::Playback::default(),
+        motors: [0; 2],
+        motors_fresh: false,
+        vibration_scan: None,
+        sora_attack: std::mem::take(&mut loaded.kit.attack),
+        reserve: None,
+        party_notice,
+        event_skipped,
+        story_resume,
+        party: loaded
+            .party
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| party_room::MemberRt {
+                replacing: None,
+                away: false,
+                hp: kind.hp,
+                max_hp: kind.hp,
+                mp: player::magic::Mp::new(kind.mp),
+                kind: kind.clone(),
+                follower: player::party_members::Follower::spawn(
+                    loaded.spawn.to_array(),
+                    loaded.yaw,
+                    i as u8,
+                )
+                .with_personality(player::party_members::Personality {
+                    jump_max: kind.jump_max,
+                    ..kind.member.personality
+                }),
+                started: 0,
+                stored: false,
+                weapon_draw: Default::default(),
+                cast: None,
+                casts: 0,
+                armed: false,
+                forced: None,
+                voices: kind.voices.clone(),
+                voice_at: (u16::MAX, 0),
+                sounds_out: Vec::new(),
+                voice_lines: Vec::new(),
+                motion_sounds: Default::default(),
+                item_fired: false,
+                save: player::party_members::Save {
+                    style: party_styles.get(i).copied().unwrap_or(kind.new_game.style),
+                    ..kind.new_game
+                },
+                event: 0,
+                blade: None,
+                shield: None,
+                bash_keys: Vec::new(),
+                limit: None,
+                fx_at: None,
+                record: combat::HitRecord::new(true),
+                gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
+                abilities: Default::default(),
+                weapon_item: 0,
+                reload: None,
+                rebody: false,
+                ko_fx: false,
+                heal_ticks: 0.,
+                cast_motion: 0,
+                reflected: false,
+                targeting: player::party_style::Targeting::default(),
+                attacker: None,
+                riding: None,
+            })
+            .collect(),
+        items: loaded.items.map(|src| {
+            item_room::ItemRt::new(
+                src,
+                ROOM_ITEM_SLOTS.to_vec(),
+                ROOM_ITEM_SLOTS.to_vec(),
+                owned_stock,
+            )
+        }),
+        magic: loaded.magic.map(|src| {
+            let mut levels = [0u8; 6];
+            for (t, item) in ELEMENT_ITEMS.iter().enumerate() {
+                levels[t] = ROOM_STOCK
+                    .iter()
+                    .find(|(i, _)| i == item)
+                    .map_or(0, |&(_, n)| n);
+            }
+            magic_room::MagicRt::new(src, levels)
+        }),
+        victim_hits: HashMap::new(),
+        wall: wall_hit::WallHit::new(
+            loaded.sstm,
+            std::mem::take(&mut loaded.atkp),
+            std::mem::take(&mut loaded.wall_blade),
+        ),
+        menu_up_queued: false,
+        menu_down_queued: false,
+        enemy: None,
+        display: Vec::new(),
+        sora_skinned: false,
+        display_bones: Vec::new(),
+        blend_from_bones: Vec::new(),
+        blend_from: None,
+        display_joints: Vec::new(),
+        display_chains: Vec::new(),
+        blend_from_chains: Vec::new(),
+        blend_from_joints: Vec::new(),
+        display_hand: Transform::IDENTITY,
+        weapon_indices: Vec::new(),
+        weapon2_indices: Vec::new(),
+        weapon_pax: None,
+        weapon_pax_changed: false,
+        weapon_display: Vec::new(),
+        fx_calls: Vec::new(),
+        party_spells: !party_hit_tour && !party_anim_tour,
+        party_battle: party_room::BattleMode::default(),
+        second_deck: loaded.second_deck.take(),
+        summons: loaded.summons.take(),
+        summon: None,
+        summon_request: None,
+        summon_dismiss: false,
+        summon_serial: 0,
+        summon_octant: 0,
+        // The camp's new-game config (FUN_1402e4fc0).
+        config_flags: 0x40b,
+        summons_seen: 0,
+        summon_form: 0,
+        genie_command: None,
+        summon_stick: [0.; 3],
+        limit_tour,
+        limit_form_tour,
+        outfit_tour,
+        place_tour,
+        party_items_tour,
+        party_camp_tour,
+        party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
+        party_reload: loaded.party_reload.take().map(Arc::new),
+        party_limit: None,
+        limit_request: None,
+        limit_decide: None,
+        deck_saved: None,
+        deck_tour,
+        summon_tour,
+        deck_queued: false,
+        open_queued: false,
+        party_hit_tour,
+        party_hit_state: party_hit_tour::State::default(),
+        party_anim_tour,
+        party_anim_state: party_anim_tour::State::default(),
+        enemy_guards: Vec::new(),
+        party_volumes: Vec::new(),
+        gallery_targets: Vec::new(),
+        party_fixed_target: None,
+        party_items: Vec::new(),
+        party_struck: Vec::new(),
+        fx_live: HashMap::new(),
+        cure_target: 0,
+        cure_pick: None,
+        shown_action: None,
+        action_started: 0,
+        exit_code: None,
+        show_collision,
+        perf_overlay,
+        rendered_frames: 0,
+        autoplay_failed: false,
+        sound_queue: Vec::new(),
+        info_texts: Vec::new(),
+        sound_at: Vec::new(),
+        sound_follow: Vec::new(),
+        laser_show: None,
+        laser_looks: None,
+        laser_fx: None,
+        sound_range: audio::spatial::silence_range(-1),
+        reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
+        spots: Vec::new(),
+        treasure_items: Vec::new(),
+        defeated_keys: Vec::new(),
+        command_presses: Vec::new(),
+        treasure_boxes: Vec::new(),
+        treasure_events: Vec::new(),
+        decide_now: false,
+        chest_wanted: None,
+        chest_tour,
+        crowd_tour,
+        piece_tour,
+        jigsaw_got: Vec::new(),
+        treasure_texts: Vec::new(),
+        sound_frame: None,
+        effect_queue: Vec::new(),
+        fx_queue: Vec::new(),
+        fx_styled: Vec::new(),
+        cleanups: Vec::new(),
+        actor_poses: HashMap::new(),
+        actor_bones: HashMap::new(),
+        actor_centres: HashMap::new(),
+        actor_scan: HashMap::new(),
+        trail_live: [false; 2],
+        trail_length: [None; 2],
+        weapon2_pax: None,
+        fx_release: Vec::new(),
+        fx_fade: Vec::new(),
+        fx_clear_map: Vec::new(),
+        map_fx_pending: true,
+        sound_stops: Vec::new(),
+        enemy_voice_slots: HashMap::new(),
+        party_voices: HashMap::new(),
+        keyblade_banks: [None; 2],
+        pending_banks: Vec::new(),
+        party_push: Vec::new(),
+        talking: false,
+        rc_queued: false,
+        flow_queued: false,
+        save_menu_wanted: false,
+        gate_wanted: None,
+        shop_wanted: None,
+        world_menu_wanted: None,
+        answer_signal: None,
+        answer_jump: None,
+        door_out: None,
+        files_saved: 0,
+        save_place: None,
+        save: game_save::SaveState {
+            items: std::mem::take(&mut loaded.item_rows),
+            dump: save_dump,
+            args: args[..3].to_vec(),
+            ..Default::default()
+        },
+        reaction_commands: None,
+        reaction: Default::default(),
+        offers_seen: 0,
+        battle_won: false,
+        camera_watch: None,
+        menu_object_skin: None,
+        overlay_camera: None,
+        chest_camera: None,
+        overlay_blur: None,
+        screen_fade: Fade::default(),
+        enemy_voice_banks: HashMap::new(),
+        sora_weight: 100.,
+        scene_tint: [0x80; 3],
+        mission: None,
+        mickey: None,
+        mickey_rng: enemy::world::Lcg::default(),
+        mickey_stand_up: None,
+        mickey_event: None,
+        mickey_camera: None,
+        current_event: Default::default(),
+        mickey_lying: None,
+        mickey_friends_fade: Vec::new(),
+        mission_tried: false,
+        mission_failed: false,
+        mission_signals: Vec::new(),
+        cycle_prompt: Default::default(),
+        cycle_prompt_plays: Vec::new(),
+        sora_zone: None,
+        actor_zones: Vec::new(),
+        story_signals: Vec::new(),
+        mission_cleared: false,
+        colosseum_prize: false,
+        struggle_prize: false,
+        struggle_orbs: Vec::new(),
+        no_gameover: false,
+        choice_wanted: None,
+        no_gameover_raised: false,
+        game_speed: 1.,
+        speed_carry: 0.,
+        field_step: true,
+        battle_style: 0,
+        advance_queued: false,
+        captures,
+        autoplay_end,
+    };
+    game.event(loaded.summary);
+    // The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a
+    // room change sets them in `area_transition`).
+    if let Some((world, area)) = first_room {
+        game.sound_range = audio::spatial::silence_range(room_rate(&game.step_info, world, area));
+        let row = game.step_info.as_ref().filter(|(w, _)| *w == world);
+        game.reverb_wet = audio::reverb::PRESET_WET
+            * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
+        if let RoomWorld::Map(map) = &game.world {
+            game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
+        }
+    }
+    game.refresh_gear();
+    {
+        let Game {
+            party,
+            ability_source,
+            ..
+        } = &mut game;
+        for m in party.iter_mut() {
+            m.abilities = party_room::member_abilities(ability_source, &m.save);
+        }
+    }
+    game.event(serde_json::json!({"event":"ability_inventory","slots":game.ability_slots,
+        "ap_budget":game.ability_source.inventory.ap,"growth_tiers":game.ability_source.inventory.growth}));
+    let drop_view = item_drop_view::load(&source);
+    let mut drive_fx = drive_fx::DriveFx::default();
+    game.reaction_commands = loaded.reaction_commands.take();
+    game.sora_weight = loaded.sora_weight;
+    if let Some(mut src) = loaded.forms.take() {
+        drive_fx = drive_fx::DriveFx::new(
+            src.texcommon.take(),
+            src.prize_pax.take(),
+            src.prize_tt_pax.take(),
+            src.prize_po_pax.take(),
+        );
+        let mut d = drive_room::DriveRt::new(src, Arc::clone(&source), loaded.enemy_character);
+        if let Some(p) = loaded.kit.pax.take() {
+            d.paxes.insert(0, Arc::new(p));
+        }
+        game.sora.player.drive.max = drive_room::ROOM_DRIVE_MAX;
+        // Test-room choice: the gauge starts full (FUN_1403c2020), so every
+        // owned form can be tried at once; unattended runs keep it empty.
+        if game.autoplay.is_none() {
+            game.sora.player.drive.refill();
+        }
+        game.event(serde_json::json!({"event":"drive_forms","form_objects":d.src.form_objects,
+            "commands":d.src.form_command,"owned":d.forms.owned,
+            "records":d.forms.records.iter().map(|r| serde_json::json!({"level":r.level,"keyblade":r.keyblade,
+                "abilities":r.abilities})).collect::<Vec<_>>(),"enemy_character":loaded.enemy_character}));
+        game.drive = Some(d);
+        // The room's body is the place's (`memt`), from its first frame.
+        if let Some(area) = area_res.as_ref() {
+            let player = player::light_cycle::place_player(
+                area.current.members.player,
+                area.current.state.setup.missions.iter().map(|m| m.0),
+            );
+            drive_room::start_on_place(&mut game, player);
+        }
+    }
+    let output = if loaded.banks.numbers().is_empty() {
+        None
+    } else {
+        match audio::Output::open() {
+            Ok(output) => Some(output),
+            Err(error) => {
+                eprintln!("Sound output unavailable: {error}");
+                None
+            }
+        }
+    };
+    game.event(
+        serde_json::json!({"event":"audio","banks":loaded.banks.numbers(),
+        "output":output.is_some(),"rate":audio::RATE}),
+    );
+    let audio = Audio {
+        output,
+        banks: loaded.banks,
+        alarm: false,
+        ambient: None,
+        placed: HashMap::new(),
+        owned: HashMap::new(),
+    };
+    let (talk, npc_model) = match loaded.npc {
+        Some(n) => {
+            let position = loaded.spawn + n.offset;
+            game.event(serde_json::json!({"event":"npc","position":position.to_array(),"yaw":n.yaw,
+                "frames":n.frames.len(),"target_shape":format!("{:?}", n.target),
+                "lines":n.lines.iter().map(|(k, v)| (format!("{k:#x}"), v.len())).collect::<HashMap<_, _>>(),
+                "text_colour":format!("{:#010x}", n.colour),"window_texel_scale":n.sheet.texel_scale,
+                "font_texel_scale":n.font.texel_scale}));
+            (
+                Some(Talk {
+                    reaction_shape: None,
+                    spawn_command: 0,
+                    position,
+                    yaw: n.yaw,
+                    home_yaw: n.yaw,
+                    tick: 0,
+                    frames: n.frames,
+                    bones: n.bones,
+                    loop_start: n.loop_start,
+                    target: n.target,
+                    indices: Vec::new(),
+                    sheet: n.sheet,
+                    font: n.font,
+                    lines: n.lines,
+                    colour: n.colour,
+                    palette: n.palette,
+                    label: n.label,
+                    script: n.script,
+                    active: None,
+                    current: None,
+                    closing: Vec::new(),
+                    wait: 0.,
+                    camera: None,
+                    dissolve: 0,
+                    snapshot: false,
+                }),
+                Some(n.model),
+            )
+        }
+        None => (
+            loaded.area_talk.map(|t| Talk {
+                reaction_shape: None,
+                spawn_command: 0,
+                // Pointed at the nearest townsperson by field_npc_tick; far
+                // away until then so no reaction shows.
+                position: Vec3::splat(1.0e9),
+                yaw: 0.,
+                home_yaw: 0.,
+                tick: 0,
+                frames: vec![Vec::new()],
+                bones: vec![HashMap::new()],
+                loop_start: 0,
+                target: Shape {
+                    bone: 0,
+                    offset: Vec3::ZERO,
+                    pos_h: 0.,
+                    radius: 0.,
+                    height: 0.,
+                },
+                indices: Vec::new(),
+                sheet: t.sheet,
+                font: t.font,
+                lines: HashMap::new(),
+                colour: t.colour,
+                palette: t.palette,
+                label: t.label,
+                script: Vec::new(),
+                active: None,
+                current: None,
+                closing: Vec::new(),
+                wait: 0.,
+                camera: None,
+                dissolve: 0,
+                snapshot: false,
+            }),
+            None,
+        ),
+    };
+    let (effects, effect_atlas) = match loaded.effects {
+        Some(e) => {
+            game.event(serde_json::json!({"event":"effects","weapon_pax":e.weapon.name,
+                "weapon_elements":e.weapon.elements.len(),"enemy_pax":e.enemy.as_ref().map(|p| p.name.clone()),
+                "atlas_size":e.atlas.size,"atlas_texels":e.atlas.texel_size,"atlas_hd":e.atlas.hd,
+                "atlas_alignment":e.atlas.alignment}));
+            let weapon = Arc::new(e.weapon);
+            let size = if e.atlas.hd {
+                e.atlas.size
+            } else {
+                e.atlas.texel_size
+            };
+            game.enemy_voice_banks = e.enemy_voices.clone();
+            (
+                Effects {
+                    weapon: Some(Arc::clone(&weapon)),
+                    room_weapon: Some(weapon),
+                    enemy: e.enemy.map(Arc::new),
+                    enemy_paxes: e
+                        .enemy_paxes
+                        .into_iter()
+                        .map(|(id, p)| (id, Arc::new(p)))
+                        .collect(),
+                    enemy_banks: e.enemy_banks,
+                    system: e.system.map(Arc::new),
+                    running: Vec::new(),
+                    rng: ::effect::Rng::default(),
+                    quads: Vec::new(),
+                    view_inverse: Mat4::IDENTITY,
+                    uv_scale: [1. / size[0] as f32, 1. / size[1] as f32],
+                    reported: Vec::new(),
+                    hit_lcg: 1,
+                },
+                Some(e.atlas),
+            )
+        }
+        None => (
+            Effects {
+                weapon: None,
+                room_weapon: None,
+                enemy: None,
+                enemy_paxes: HashMap::new(),
+                enemy_banks: HashMap::new(),
+                system: None,
+                running: Vec::new(),
+                rng: ::effect::Rng::default(),
+                quads: Vec::new(),
+                view_inverse: Mat4::IDENTITY,
+                uv_scale: [1.; 2],
+                reported: Vec::new(),
+                hit_lcg: 1,
+            },
+            None,
+        ),
+    };
+    if let Some(a) = &area_res {
+        let setup = &a.current.state.setup;
+        game.event(serde_json::json!({"event":"area_start","world":a.current.world,
+            "area":a.current.area,"programs":a.current.programs,
+            "shops":a.current.shops.iter().map(|s| s.signal).collect::<Vec<_>>(),
+            "enemy_level":a.source.progress().battle_level(setup.battle_level, a.current.world),
+            "bob_models":a.current.bobs.models.len(),
+            "bobs_unread":a.current.bobs.models.iter().filter(|m| m.is_none()).count(),
+            "bob_levels":a.current.bobs.models.iter().flatten().map(|b| b.far.len() + 1).collect::<Vec<_>>(),
+            "members":format!("{:x?}", a.current.members),
+            "bg_mask":format!("{:#x}", setup.bg_mask),"battle_level":setup.battle_level,
+            "bgm":setup.bgm,"camera_mode":setup.camera_mode,
+            "events":setup.events.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>(),
+            "spawns":setup.spawns.iter().map(|r| format!("{:x}{}", r.name, if r.deferred {" (deferred)"} else {""})).collect::<Vec<_>>(),
+            "save_points":a.current.save_points.iter().map(|(p, _)| p.to_array()).collect::<Vec<_>>()}));
+    }
+    let mut enemy_model = None;
+    if let Some(e) = loaded.enemy {
+        let spawn = loaded.spawn + e.offset;
+        let to_sora = loaded.spawn - spawn;
+        let enemy = Shadow::new(
+            spawn.to_array(),
+            to_sora.x.atan2(to_sora.z),
+            e.stats,
+            loaded.sstm,
+        );
+        game.event(serde_json::json!({"event":"enemy","hp":e.stats.max_hp,"defense":e.stats.defense,
+            "damage_cap":e.stats.cap,"damage_min":e.stats.min,"sora_strength":e.sora.strength,
+            "hit_spheres":e.body.len(),"blade_groups":e.blade.keys().collect::<Vec<_>>(),"position":spawn,
+            "claw_groups":e.claws.iter().map(|(g, v)| (g.to_string(), v.len())).collect::<HashMap<_, _>>(),
+            "claw_windows":e.clips.0.iter().filter(|(_, c)| !c.windows.is_empty()).map(|(s, c)| (s.to_string(), c.windows.clone())).collect::<HashMap<_, _>>(),
+            "sora_hit_spheres":e.sora_body.len(),"target_reach":e.target_reach,"sora_target":format!("{:?}", e.sora_target),"shadow_attacker":format!("{:?}", e.shadow_attacker),
+            "obj_shapes":format!("{:?}", e.obj_shapes),"weight":loaded.enemy_weight,
+            "sora_obj_shapes":format!("{:?}", loaded.kit.obj_shapes),"sora_weight":loaded.sora_weight}));
+        enemy_model = Some(e.model);
+        game.sora.vitals = fighter::Vitals {
+            attacker: e.sora,
+            target: e.sora_target,
+            hp: e.sora_target.max_hp,
+            ..fighter::Vitals::default()
+        };
+        game.enemy = Some(EnemyRuntime {
+            sora_target_radius: e.sora_target_radius,
+            // The test room's own Shadow stays out of the Light Cycle's
+            // missions (it is not in their spawn groups).
+            enabled: !game.enemy_battle_tour
+                && !game.sephiroth
+                && !game.boss_fight
+                && !area_res.as_ref().is_some_and(|a| {
+                    a.current
+                        .state
+                        .setup
+                        .missions
+                        .iter()
+                        .any(|(id, _)| player::light_cycle::MISSIONS.contains(id))
+                }),
+            // FUN_1403ee1d0 at the end of the area loader: the area's op
+            // 0x1e level when it gives one (hb01 btl 75: 80), else the story's
+            // `btlv` sum. With no area the config's level stands in.
+            battle_level: area_res.as_ref().map_or(e.battle_level, |a| {
+                a.source
+                    .progress()
+                    .battle_level(a.current.state.setup.battle_level, a.current.world)
+                    as u16
+            }),
+            clips: e.clips,
+            body: e.body,
+            targets: e.targets,
+            blade: [e.blade.clone(), e.blade],
+            steps: e.steps,
+            atkp: e.atkp,
+            difficulty: e.difficulty,
+            enemy,
+            rng: ScriptRandom::default(),
+            claws: e.claws,
+            shadow_attacker: e.shadow_attacker,
+            sora_body: e.sora_body,
+            target_reach: e.target_reach,
+            claws_now: Vec::new(),
+            last_attacker: party_room::Attacker::Sora,
+            hits_landed: 0,
+            obj_shapes: e.obj_shapes,
+            weight: loaded.enemy_weight,
+            ids: combat::AttackIds::default(),
+            instance_ids: HashMap::new(),
+            instance_seen: HashMap::new(),
+            next_group: 0x100,
+            claw_previous: HashMap::new(),
+            exp_rule: e.exp,
+            prize: e.prize,
+            sora_levels: e.sora_levels,
+            exp_total: 0,
+            munny: 0,
+            orbs: Vec::new(),
+            drops: Vec::new(),
+            next_drop: 0,
+            was_dead: false,
+            learned: Vec::new(),
+            numbers_dirty: false,
+            panels: Vec::new(),
+            level_effect: false,
+            heal_ticks: 0.,
+            bonus_taken: Vec::new(),
+            exp_popups: Vec::new(),
+            munny_pickups: Vec::new(),
+            previous: HashMap::new(),
+            indices: Vec::new(),
+            hit_sounds: e.hit_sounds,
+            hit_effects: e.hit_effects,
+            rows: e.rows,
+            sound_tick: None,
+        });
+        // The combat numbers start without the equipment's share: add it.
+        game.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
+        game.refresh_gear();
+    }
+    game.save.world = area_res.as_ref().map(|a| a.current.world);
+    game.colosseum_prize = area_res
+        .as_ref()
+        .is_some_and(|a| boss::has_colosseum_prize(&a.current.state));
+    game.struggle_prize = area_res
+        .as_ref()
+        .is_some_and(|a| struggle_orbs::has_prize(&a.current.state));
+    if let Some(image) = &load_image {
+        game_save::apply_game(&mut game, image);
+    }
+    let unattended_input = game.autoplay.is_some();
+    if let Some(e) = extension.as_mut() {
+        e.setup_game(&mut game, &args)?;
+    }
+    // The room's camera row (FUN_1403aa850 as the player is made).
+    let row = area_res
+        .as_ref()
+        .and_then(|a| {
+            follow_camera::area_row(
+                a.current.state.setup.camera_mode,
+                a.source.camera_row_flag(a.current.world, a.current.area),
+            )
+        })
+        .unwrap_or(follow_camera::OUTDOOR);
+    if let Some(a) = &area_res {
+        game.event(
+            serde_json::json!({"event":"camera_row","world":a.current.world,
+            "area":a.current.area,"kind":a.current.state.setup.camera_mode,
+            "radius":row.radius,"fov":row.fov}),
+        );
+    }
+    let mut camera = FollowCamera::new(
+        row,
+        &camera_input(
+            &game.sora.player,
+            game.sora.player.position,
+            game.params.run_speed,
+        ),
+    );
+    if let Some(a) = &area_res {
+        camera.enter_area_kind(a.current.state.setup.camera_mode);
+    }
+    let rig = CameraRig {
+        camera,
+        previous_position: game.sora.player.position,
+        mouse_counts: Vec2::ZERO,
+        mouse_gain: 1.,
+        recenter_queued: false,
+        was_first_person: false,
+        was_aiming: false,
+        fade: FadeRamp::SHOWN,
+        collision_hits: 0,
+        collision: CameraCollision::new(&loaded.room),
+        extra_view: None,
+    };
+    eprintln!(
+        "Test room ready (the original PC bindings). WASD moves (Left Alt walks), Space/Backspace jump, Enter/left-click decides (Attack), Up/Down choose a command, right-click/Right Shift guards, F/Right Ctrl reacts (Talk), M opens the menu, the mouse turns the camera, middle-click/Right Alt recentres, F3 opens the debug menu (F2 its help), Esc exits."
+    );
+    // The host adds the per-frame record (`--perf`) to the app.
+    #[cfg(feature = "perf-diag")]
+    let _ = perf_dir;
+    let window_title = extension
+        .as_ref()
+        .and_then(|e| e.window_title())
+        .unwrap_or_else(|| "Kingdom Hearts II Re:Written (test room; quarantined source) | WASD move, Space jump, Enter/LMB attack, RMB guard, F talk, M menu, F3 debug, Esc".into());
+    // The PC version's key bindings; unattended runs keep the exe's
+    // defaults so they read the same on any PC, and read no device at all
+    // (a controller reaches every window, focused or not).
+    let input_assign = if unattended_input {
+        input::Assign::Fixed(input::Devices::None)
+    } else {
+        input_assign
+    };
+    let mut controls = crate::pc_controls::load(input_assign, unattended_input);
+    // The Game Settings overlay's saved Key Configuration.
+    if !unattended_input && let Some(keys) = &settings.current.keys {
+        keys.apply(&mut controls.bindings);
+    }
+    let part_args = args.clone();
+    let part = crate::host::Part::new(window_title, move |app: &mut crate::host::PartApp| {
+        if let Some(area) = area_res {
+            app.insert_resource(area);
+        }
+        if let Some(talk) = talk {
+            app.insert_resource(talk);
+        }
+        if let Some(music) = loaded.music {
+            let pending = music.map(|bytes| Some(sound::decode_music_in_background(bytes)));
+            app.insert_resource(MusicRes {
+                pending,
+                clips: [None, None],
+                started: false,
+                battle: false,
+                counter: 0,
+                since_reset: 0,
+                one_track: false,
+            });
+        }
+        if let Some(mut c) = loaded.camp {
+            // Development grant: keep native AP costs/toggles, with enough AP
+            // to try every catalog entry. This is not campaign progression.
+            c.numbers.ap = c.numbers.ap.max(game.ability_source.inventory.ap);
+            game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
+            "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
+            "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
+            "entries":c.entries.len(),"stats":c.stats.len(),"config_rows":c.config.len(),
+            "picture_groups":c.picture_sequence.as_ref().map(|s| s.groups.len())}));
+            let mut camp = CampRes {
+                source: c,
+                open: None,
+                shop: None,
+                world_menu: None,
+                shop_art: None,
+                shop_faces: Vec::new(),
+                shop_flags: Vec::new(),
+                memory: pause_menu::Memory::default(),
+                memory_key: None,
+                memory_row: None,
+                // A new game's config (FUN_1402e4fc0) and Standard mode
+                // (FUN_1401523a0) [test-room save].
+                config_flags: 0x40b,
+                game_mode: 1,
+                pad: Pad::default(),
+                art: [None; 4],
+                font_sheet: 0,
+                icon_sheet: 0,
+                glyph: 0,
+                keyboard_last: true,
+                stock: gear::with_owned_equipment(room_stock(), &game.ability_source.owned),
+                starting: gear::with_owned_equipment(room_stock(), &game.ability_source.owned)
+                    .into_keys()
+                    .collect(),
+                seen: Vec::new(),
+                shortcuts: ROOM_SHORTCUTS,
+                no_charge: 0,
+                equipment: room_equipment(),
+                logged_equipment: None,
+                ability_slots: game.ability_slots.clone(),
+                journal_source: loaded.journal,
+                journal: None,
+                curtain: None,
+                journal_sheets: JournalSheets::default(),
+                picture_source: Some(source),
+                seen_chars: Vec::new(),
+                seen_albums: Vec::new(),
+                seen_limits: Vec::new(),
+                seen_quests: Vec::new(),
+                seen_minigames: Vec::new(),
+                seen_story: Vec::new(),
+                seen_synthesis: Vec::new(),
+                seen_reports: Vec::new(),
+                puzzles: journal::PuzzleSave::default(),
+                seen_chests: Vec::new(),
+                seen_maps: Vec::new(),
+                picture_sheets: HashMap::new(),
+                notice_sheets: HashMap::new(),
+                lang: settings.loaded_or("us"),
+                files: None,
+                steam_root: args[0].clone(),
+                ability_marks: HashMap::new(),
+                form_marks: HashMap::new(),
+                kills: HashMap::new(),
+                command_uses: HashMap::new(),
+                journal_save: Default::default(),
+                status_seen: status_forms::ALL_SEEN,
+            };
+            if let Some(image) = &load_image {
+                game_save::apply_camp(&mut camp, &game_save::CampContext::of(&game, image), image);
+            }
+            app.insert_resource(camp);
+        }
+        if let Some(src) = loaded.game_over.take() {
+            app.insert_resource(game_over::GameOverRes::new(
+                src,
+                (loaded.spawn.to_array(), loaded.yaw),
+                game_over_tour,
+            ));
+        }
+        if soak {
+            app.insert_resource(soak_tour::SoakRooms::new(soak_rooms, soak_rooms_every));
+            app.add_systems(Update, soak_tour::soak_rooms);
+        }
+        if room_survey {
+            app.insert_resource(soak_tour::Survey::new(
+                survey_rooms,
+                survey_settle,
+                survey_ms,
+            ));
+            app.add_systems(Last, soak_tour::survey);
+        }
+        app.add_systems(Last, cleanup::census);
+        app.insert_resource(controls);
+        app.add_systems(Update, show_devices);
+        app.insert_resource(game)
+            .insert_resource(Startup {
+                room: Some(loaded.room),
+                arena_mesh: loaded.arena_mesh,
+                actor: Some(loaded.kit.actor),
+                weapon: Some(loaded.kit.weapon),
+                hud: loaded.hud,
+                enemy_model,
+                effect_atlas,
+                npc_model,
+                menu_friends: std::mem::take(&mut loaded.menu_friends),
+            })
+            .insert_resource(rig)
+            .insert_resource(SparkRing::default())
+            .insert_resource(FrameStats {
+                started,
+                first_frame: false,
+                frames: 0,
+                sum: 0.,
+                worst: 0.,
+                slow: 0,
+                times: Vec::with_capacity(600),
+            })
+            .insert_resource(BoardModels {
+                keyblades: loaded.keyblades,
+                hand: loaded.weapon_model,
+                source: board_source,
+                motion: loaded.board_motion,
+                models: HashMap::new(),
+                shown: None,
+            })
+            .insert_resource(audio)
+            .insert_resource(settings)
+            .insert_resource(effects)
+            .insert_resource(drive_fx)
+            .insert_resource(spell_fx_resource)
+            .insert_resource(drop_view)
+            .insert_resource(gallery)
+            .init_resource::<enemy_target::Targeting>()
+            .insert_resource(Time::<Fixed>::from_hz(60.))
+            .insert_resource(ClearColor(Color::srgb(0.06, 0.07, 0.09)));
+        room_systems(app);
+    });
+    Ok((part, part_args))
+}
+
+/// The room's own resources and its systems, in order. `RoomSet` names the
+/// places an extension can order its systems around.
+pub fn room_systems(app: &mut crate::host::PartApp) {
+    {
+        app.init_resource::<crate::skate::Skate>()
+            .init_resource::<debug_menu::DebugMenu>()
+            .init_resource::<perf_overlay::PerfOverlay>()
+            .init_resource::<enemy_battle_tour::Checks>()
+            .init_resource::<area_enemies::AreaEnemies>()
+            .init_resource::<sephiroth::Fight>()
+            .init_resource::<boss_fight::Fight>()
+            .init_resource::<minigame_room::Minigames>()
+            .init_resource::<skateboard_room::Boards>()
+            .init_resource::<carpet_room::Carpet>()
+            .init_resource::<light_cycle_race::CycleBody>()
+            .init_resource::<pooh_room::Pooh>()
+            .add_systems(
+                Startup,
+                (setup, pause_for_autoplay, camp_setup, game_over::setup),
+            )
+            .add_systems(Update, crate::skate::toggle)
+            .add_systems(Update, settings_room::apply_settings)
+            .init_resource::<crate::game_settings::GameSettings>()
+            .add_systems(
+                Update,
+                (
+                    crate::game_settings::tick,
+                    crate::game_settings::open_keys,
+                    crate::game_settings::draw,
+                )
+                    .chain()
+                    // Over everything the room draws.
+                    .after(RoomSet::Finish),
+            )
+            .add_systems(Update, rumble_output)
+            .add_systems(
+                FixedUpdate,
+                (
+                    read_pad.in_set(RoomSet::ReadPad),
+                    (
+                        shop_room::open,
+                        world_menu_room::open,
+                        camp_tick,
+                        tutorial_pause::tick,
+                        mission_choice::tick,
+                        shop_room::shop_points,
+                    )
+                        .chain()
+                        .in_set(RoomSet::CampTick),
+                    game_over::tick,
+                    command_layout::follow,
+                    boss::mission_tick.in_set(RoomSet::MissionTick),
+                    (
+                        // The command manager's reaction search and Triangle
+                        // (FUN_1403b2340) run before Sora's update.
+                        reaction_command::tick.in_set(RoomSet::ReactionCommand),
+                        // A minigame has the last word on where Sora is.
+                        (
+                            simulate.in_set(RoomSet::Simulate),
+                            minigame_room::tick,
+                            skateboard_room::tick,
+                            carpet_room::tick,
+                            pooh_room::tick,
+                        )
+                            .chain(),
+                        summon::tick.in_set(RoomSet::SummonTick),
+                        skate_tick,
+                        area_tick,
+                        enemy_battle::tick,
+                        enemy_gallery::tick,
+                        enemy_battle_tour::tick,
+                        area_enemies::tick,
+                        sephiroth::tick,
+                        boss_fight::tick,
+                        enemy_tour::tick,
+                        (
+                            field_npc_tick,
+                            chest::tick,
+                            mickey::tick,
+                            crowd::tick,
+                            piece::tick,
+                            chest::count_journal,
+                            chest::sync_holdings,
+                            voice_partner::story_flags,
+                            story_events::tick,
+                            field_tutorial::tick,
+                            area_reset::tick,
+                        )
+                            .chain(),
+                        talk_tick,
+                        effects_tick.in_set(RoomSet::EffectsTick),
+                        drive_fx::tick.in_set(RoomSet::DriveFxTick),
+                        spell_fx::tick,
+                        hud_tick.in_set(RoomSet::HudTick),
+                        play_sounds.in_set(RoomSet::PlaySounds),
+                        music_tick.in_set(RoomSet::MusicTick),
+                    )
+                        .chain()
+                        .run_if(field_running),
+                    keep_weapon_pose.in_set(RoomSet::KeepWeaponPose),
+                )
+                    .chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    (
+                        debug_menu::tick,
+                        (
+                            area_enemies::read_ahead,
+                            boss::area_captures,
+                            enemy_gallery::service,
+                            enemy_assets::service,
+                        )
+                            .chain(),
+                        area_transition,
+                        cleanup::run,
+                        area_glow,
+                        transition_time,
+                        bg_visibility,
+                        boss::map_tint,
+                        area_music,
+                        uv_scroll_tick,
+                        texa_tick,
+                        (bob_levels, bob_present).chain(),
+                        field_npc_spawn_new,
+                        (
+                            field_npc_present,
+                            chest::present,
+                            mickey::present,
+                            piece::present,
+                            skateboard_room::present,
+                            carpet_room::present,
+                            pooh_room::present,
+                            light_cycle_race::present,
+                        ),
+                        dissolve_present,
+                        (camera_control, room_planes::apply).chain(),
+                        first_person_fade,
+                        game_over::camera,
+                        skate_camera,
+                    )
+                        .chain(),
+                    (
+                        drive_room::present,
+                        present.in_set(RoomSet::Present),
+                        drive_room::thrown_keyblade.in_set(RoomSet::ThrownKeyblade),
+                        skate_present,
+                        present_enemy,
+                        (enemy_gallery::present, present_spells, summon::present).chain(),
+                        (
+                            party_room::renumber,
+                            party_room::swap_weapons,
+                            party_room::present,
+                            mickey::friends_fade,
+                        )
+                            .chain(),
+                        drive_room::party_visibility,
+                        present_npc,
+                        present_effects,
+                        (drive_fx::present, spell_fx::present).chain(),
+                        item_drop_view::present,
+                        hud_present,
+                        resize_scene,
+                        afterimage.run_if(resource_exists::<Afterimage>),
+                        compose_2d,
+                        (
+                            menu_friend::sync,
+                            menu_model_present,
+                            journal_model::present,
+                        )
+                            .chain(),
+                        (
+                            camp_present,
+                            game_over::present,
+                            tutorial_pause::present,
+                            mission_choice::present,
+                            game_over::snap,
+                            perf_overlay::sample,
+                            perf_overlay::present.in_set(RoomSet::PerfPresent),
+                        )
+                            .chain(),
+                        finish.in_set(RoomSet::Finish),
+                        frame_stats,
+                    )
+                        .chain(),
+                )
+                    .chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    outfit::crown.after(drive_room::present),
+                    outfit::hud_faces.before(RoomSet::Finish),
+                ),
+            );
+    }
+}
+
+/// Runs this program with its arguments; `interactive` = started from the
+/// launcher menu (keep the console open on an error).
+pub fn main(args: Vec<PathBuf>, interactive: bool) -> std::process::ExitCode {
+    match run(args, None) {
+        Ok(AppExit::Success) => std::process::ExitCode::SUCCESS,
+        Ok(_) => std::process::ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("Test room rejected: {e}");
+            // Keep a double-clicked console open long enough to read the error.
+            if interactive {
+                eprintln!("Press Enter to close.");
+                let _ = std::io::stdin().read_line(&mut String::new());
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
