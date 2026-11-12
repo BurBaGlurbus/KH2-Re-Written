@@ -25,7 +25,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-            BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer, BufferInitDescriptor,
+            BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer, BufferDescriptor,
             BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
             DepthStencilState, Extent3d, FilterMode, FragmentState, IndexFormat, LoadOp,
             Operations, Origin3d, PipelineCache, RenderPassColorAttachment,
@@ -485,6 +485,10 @@ struct HudGpu {
     targets: Option<Targets>,
     /// The last frame and its buffers, until it is drawn.
     pending: Option<(Frame, Buffer, Buffer)>,
+    /// The vertex and index buffers the frames are written into, with their
+    /// sizes: kept from frame to frame and only replaced by larger ones.
+    vertex_buffer: Option<(Buffer, u64)>,
+    index_buffer: Option<(Buffer, u64)>,
 }
 
 fn prepare(
@@ -576,17 +580,50 @@ fn prepare(
     } else {
         &frame.indices
     };
-    let vertex = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("hud canvas vertices"),
-        contents: bytemuck::cast_slice(vertices),
-        usage: BufferUsages::VERTEX,
-    });
-    let index = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("hud canvas indices"),
-        contents: bytemuck::cast_slice(indices),
-        usage: BufferUsages::INDEX,
-    });
+    let vertex = write_kept(
+        &device,
+        &queue,
+        &mut gpu.vertex_buffer,
+        "hud canvas vertices",
+        BufferUsages::VERTEX,
+        bytemuck::cast_slice(vertices),
+    );
+    let index = write_kept(
+        &device,
+        &queue,
+        &mut gpu.index_buffer,
+        "hud canvas indices",
+        BufferUsages::INDEX,
+        bytemuck::cast_slice(indices),
+    );
     gpu.pending = Some((frame, vertex, index));
+}
+
+/// Writes `bytes` at the start of the kept buffer, made anew (a power of two
+/// in size) only when it is too small. The draw reads the frame's own index
+/// ranges, so what lies past `bytes` is never read.
+fn write_kept(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    kept: &mut Option<(Buffer, u64)>,
+    label: &'static str,
+    usage: BufferUsages,
+    bytes: &[u8],
+) -> Buffer {
+    let need = bytes.len() as u64;
+    if kept.as_ref().is_none_or(|(_, size)| *size < need) {
+        let size = need.next_power_of_two().max(4096);
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size,
+            usage: usage | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *kept = Some((buffer, size));
+    }
+    let (buffer, _) = kept.as_ref().expect("kept buffer");
+    queue.write_buffer(buffer, 0, bytes);
+    buffer.clone()
 }
 
 fn texture(

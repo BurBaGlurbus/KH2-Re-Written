@@ -506,11 +506,20 @@ fn run(
     }
 }
 
+/// The pass's bind groups by the texture view each samples: the views live
+/// for many frames (a view id is never reused), so their groups are made
+/// once. A few are kept; past that the list starts again.
+#[derive(Default)]
+struct GlowGroups(Vec<(bevy::render::render_resource::TextureViewId, BindGroup)>);
+
+const KEPT_GLOW_GROUPS: usize = 8;
+
 /// FUN_140169bd0.
 fn glow(
     view: ViewQuery<(&ViewTarget, &GlowReset, Option<&GlowView>)>,
     cache: Res<PipelineCache>,
     pipeline: Res<GlowPipeline>,
+    mut kept: Local<GlowGroups>,
     mut ctx: RenderContext,
 ) {
     let (target, reset, glow) = view.into_inner();
@@ -524,12 +533,21 @@ fn glow(
         );
         if let (Some(masked), Some(copy), Some(half), Some(add)) = found {
             let layout = cache.get_bind_group_layout(&pipeline.layout);
-            let group = |view: &TextureView| {
-                ctx.render_device().create_bind_group(
+            let device = ctx.render_device().clone();
+            let mut group = |view: &TextureView| {
+                if let Some((_, g)) = kept.0.iter().find(|(id, _)| *id == view.id()) {
+                    return g.clone();
+                }
+                if kept.0.len() >= KEPT_GLOW_GROUPS {
+                    kept.0.clear();
+                }
+                let g = device.create_bind_group(
                     Some("glow bind group"),
                     &layout,
                     &BindGroupEntries::sequential((view, &pipeline.sampler)),
-                )
+                );
+                kept.0.push((view.id(), g.clone()));
+                g
             };
             let (from_scene, from_full, from_a, from_b) = (
                 group(scene),
