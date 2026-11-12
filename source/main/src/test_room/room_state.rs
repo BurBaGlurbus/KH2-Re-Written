@@ -293,6 +293,11 @@ pub struct Game {
     /// Sora's body is skinned on the GPU (visual::skin): his root holds
     /// `display_bones` and `display` is kept only for unattended logs.
     pub sora_skinned: bool,
+    /// The Keyblade (slot 0) and the Drive forms' second one (slot 1) are
+    /// skinned on the GPU from their hand's `SkinPose` (room_spawn.rs
+    /// `spawn_weapon`).
+    pub weapon_skinned: bool,
+    pub weapon2_skinned: bool,
     /// The shown pose's bone matrices (root removed) and those of
     /// `blend_from`'s pose, when skinned on the GPU.
     pub display_bones: Vec<Mat4>,
