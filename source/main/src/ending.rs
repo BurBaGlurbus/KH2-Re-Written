@@ -7,16 +7,19 @@
 //! Decide saves (the save menu over the title), back ends the game without
 //! saving.
 //!
-//! Not 1:1 yet: the report's texts are placed by hand rather than by
-//! `ending.2ld`'s seq 1 groups; the OK / No-Yes dialogs are not drawn (the
-//! choice is taken at once); Jiminy's Journal completion reads 0.
+//! The report's texts are `ending.2ld` sequence 1 SpriteMessages playing
+//! their entry groups (FUN_14031c410); the Save (OK) and End Game (No /
+//! Yes) questions are sequence 0's box, rows, glove and LightCur
+//! (FUN_14031b020 / FUN_14031b220 / FUN_14031be80). Not ported: the wipe
+//! into the save menu and the pause-menu-hosted ("wiped") variant.
 use bevy::{app::AppExit, prelude::*};
-use data::{path_lookup::Library, probe_source::ProbeSource, sprite_sequence::Quad};
+use data::{path_lookup::Library, probe_source::ProbeSource, sprite_sequence::Sequence};
 use std::path::PathBuf;
 use visual::{
-    field_command_menu::{self, Font},
+    field_command_menu::Font,
     menu_screen::{self, Menu2ld},
     overlay::Ui2dFrame,
+    sprite_player::{Id, LightCur, Sheet, Sprites, Text},
 };
 
 const MUSIC_KEY: u32 = 8_400_000;
@@ -207,53 +210,122 @@ fn report(
     ]
 }
 
+/// `ending.2ld`'s sequences: 1 holds the report texts (image 1), 0 the
+/// questions, their items, the glove and the LightCur (image 0)
+/// (FUN_140300620 / FUN_1402eb960 / FUN_1402f6610 / FUN_1402faf40 take
+/// (sequence, image) as their third and fourth arguments).
+const REPORT_SEQ: usize = 1;
+const REPORT_IMAGE: usize = 1;
+const DIALOG_SEQ: usize = 0;
+const DIALOG_IMAGE: usize = 0;
+/// FUN_14031c410: title 1 → 2, hint 7 → 8, labels 4 → 5, values 10.
+const TITLE_GROUPS: [usize; 2] = [1, 2];
+const HINT_GROUPS: [usize; 2] = [7, 8];
+const LABEL_GROUPS: [usize; 2] = [4, 5];
+const VALUE_GROUP: usize = 10;
+const PRIO_REPORT: u32 = 0x753b;
+const PRIO_VALUE: u32 = 0x753c;
+/// FUN_14031b020: the question box opens on 4, holds on 5 and closes on 6
+/// (FUN_14031b220).
+const BOX_GROUPS: [usize; 3] = [4, 5, 6];
+const PRIO_DIALOG: u32 = 0x753d;
+/// 0x1405bbad0 through FUN_1402eb960: a row appears on 1, closes on 3 and
+/// rests on 2, or on 0 under the cursor.
+const ROW_APPEAR: usize = 1;
+const ROW_CLOSE: usize = 3;
+const ROW_IDLE: usize = 2;
+const ROW_SELECTED: usize = 0;
+/// FUN_1402f6610(0, 0, 0, layout, 8, 8, 0): the glove.
+const HAND_GROUP: usize = 8;
+/// 0x1405bbad8 through FUN_1402faf40: the LightCur opens on 10 and rests
+/// on 11 (12, its close, is not played: FUN_1402fb040 removes it).
+const LIGHT_GROUPS: [usize; 2] = [10, 11];
+const PRIO_POINTER: u32 = 0x754a;
+
+/// Logical pad bits (FUN_14039b780).
+const DECIDE: u64 = 0x4;
+const CANCEL: u64 = 0x8;
+const LEFT: u64 = 0x40;
+const RIGHT: u64 = 0x80;
+
+/// se000 sounds (FUN_1402eb740 / FUN_1402f6270 with profile 1).
+const SOUND_MOVE: u32 = 1;
+const SOUND_DECIDE: u32 = 2;
+const SOUND_CANCEL: u32 = 4;
+
 #[derive(Resource)]
 struct Ending {
     menu: Menu2ld,
     sheets: Vec<usize>,
     task: data::menu_layout::LayoutTask,
     font: visual::hud::SystemFont,
+    icons: visual::hud::SystemFont,
     font_sheet: usize,
-    white_sheet: usize,
-    title: Vec<u8>,
-    hint: Vec<u8>,
-    labels: Vec<Vec<u8>>,
-    values: Vec<Vec<u8>>,
+    icon_sheet: usize,
     image: save::data::SaveData,
     output: Option<audio::Output>,
     music: Option<visual::sound::MusicSlot>,
     banks: visual::sound::Banks,
     ticks: u32,
-    report: Report,
+    /// The BATTLE REPORT's SpriteMessages (sequence 1).
+    report: Sprites,
+    hint: Id,
+    /// The questions' sprites (sequence 0).
+    dialog_sprites: Sprites,
     /// The open question (FUN_14031b020), if any.
-    dialog: Option<Dialog>,
+    dialog: Option<Question>,
     /// sys.bar: the two questions, OK, No, Yes.
     questions: [Vec<u8>; 2],
     answers: [Vec<u8>; 3],
     left: Option<bool>,
-    autoplay: Option<u32>,
-    /// `--capture <new png>`: one picture at tick 600 (unattended checks).
-    capture: Option<PathBuf>,
+    autoplay: Option<Autoplay>,
+    /// `--capture <new png> [--at <tick>]`: pictures for unattended checks.
+    captures: Vec<(u32, PathBuf)>,
+    /// `--quit-at <tick>`: end the run there (unattended checks).
+    quit_at: Option<u32>,
 }
 
-fn capture_once(mut commands: Commands, mut ending: ResMut<Ending>) {
-    if ending.ticks < 600 {
-        return;
+/// Scripted presses for unattended runs: from `start`, one key every 40
+/// ticks (the last one repeats; decide when none is named).
+struct Autoplay {
+    start: u32,
+    keys: Vec<u64>,
+}
+
+impl Autoplay {
+    fn press(&self, tick: u32) -> u64 {
+        if tick < self.start || !tick.is_multiple_of(40) {
+            return 0;
+        }
+        let k = ((tick - self.start) / 40) as usize;
+        self.keys
+            .get(k)
+            .or(self.keys.last())
+            .copied()
+            .unwrap_or(DECIDE)
     }
-    let Some(path) = ending.capture.take() else {
-        return;
-    };
-    commands
-        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-        .observe(
-            move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
-                if let Ok(image) = captured.image.clone().try_into_dynamic()
-                    && let Err(e) = image.save(&path)
-                {
-                    eprintln!("Ending capture failed: {e}");
-                }
-            },
-        );
+}
+
+fn capture_due(mut commands: Commands, mut ending: ResMut<Ending>) {
+    let tick = ending.ticks;
+    let due: Vec<PathBuf> = ending
+        .captures
+        .extract_if(.., |(at, _)| *at <= tick)
+        .map(|(_, p)| p)
+        .collect();
+    for path in due {
+        commands
+            .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+            .observe(
+                move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
+                    if let Ok(image) = captured.image.clone().try_into_dynamic()
+                        && let Err(e) = image.save(&path)
+                    {
+                        eprintln!("Ending capture failed: {e}");
+                    }
+                },
+            );
+    }
 }
 
 fn setup(
@@ -271,12 +343,17 @@ fn setup(
                 .push(frame.add_sheet(&mut images, vec![0; 4], [1, 1], 1.));
         }
     }
-    e.white_sheet = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
     e.font_sheet = frame.add_sheet(
         &mut images,
         std::mem::take(&mut e.font.rgba),
         e.font.size,
         e.font.texel_scale as f32,
+    );
+    e.icon_sheet = frame.add_sheet(
+        &mut images,
+        std::mem::take(&mut e.icons.rgba),
+        e.icons.size,
+        e.icons.texel_scale as f32,
     );
 }
 
@@ -291,6 +368,318 @@ fn play(e: &mut Ending, id: u32) {
     }
 }
 
+/// A SpriteMessage's text (FUN_14016aa50 with FUN_140166ba0: no group
+/// position): the creation group's TextScale, else 15. `keep_rgb` is flag
+/// 8, which the report's texts clear (FUN_1401672c0) to take the
+/// animation's whole colour.
+fn message(seq: &Sequence, group: usize, bytes: Vec<u8>, align: u8, keep_rgb: bool) -> Text {
+    let scale = seq.groups.get(group).map_or(0, |g| g.text_scale);
+    let mut t = Text::new(bytes, if scale > 0 { scale as f32 } else { 15. });
+    t.group_position = false;
+    t.align = align;
+    t.keep_rgb = keep_rgb;
+    t
+}
+
+/// FUN_14031c410's texts: title, hint, then per row its label (stepped
+/// down by the label group's pitch) and its value (right-aligned, a child
+/// of the label at the label group's (LightPositionX, TextPositionY)).
+fn build_report(
+    seq: &Sequence,
+    title: Vec<u8>,
+    hint: Vec<u8>,
+    labels: Vec<Vec<u8>>,
+    values: Vec<Vec<u8>>,
+) -> (Sprites, Id) {
+    let mut s = Sprites::default();
+    let t = message(seq, TITLE_GROUPS[0], title, 2, false);
+    s.create(
+        seq,
+        PRIO_REPORT,
+        REPORT_IMAGE,
+        TITLE_GROUPS[0],
+        Some(TITLE_GROUPS[1]),
+        Some(t),
+    );
+    let t = message(seq, HINT_GROUPS[0], hint, 2, false);
+    let h = s.create(
+        seq,
+        PRIO_REPORT,
+        REPORT_IMAGE,
+        HINT_GROUPS[0],
+        Some(HINT_GROUPS[1]),
+        Some(t),
+    );
+    let g = &seq.groups[LABEL_GROUPS[0]];
+    let (pitch, at) = (
+        g.ui_padding as f32,
+        [g.light_position_x as f32, g.text_position_y as f32],
+    );
+    for (k, (label, value)) in labels.into_iter().zip(values).enumerate() {
+        let t = message(seq, LABEL_GROUPS[0], label, 0, false);
+        let l = s.create(
+            seq,
+            PRIO_REPORT,
+            REPORT_IMAGE,
+            LABEL_GROUPS[0],
+            Some(LABEL_GROUPS[1]),
+            Some(t),
+        );
+        s.get_mut(l).offset = [0., pitch * k as f32];
+        let t = message(seq, VALUE_GROUP, value, 1, false);
+        let v = s.create(seq, PRIO_VALUE, REPORT_IMAGE, VALUE_GROUP, None, Some(t));
+        s.attach(v, l);
+        s.get_mut(v).offset = at;
+    }
+    (s, h)
+}
+
+/// An open question (FUN_14031b020): its box, its items (one OK, or No and
+/// Yes with No first and under the cursor) and the list state of
+/// FUN_14031b220.
+struct Question {
+    /// 1 Save (OK), 2 End Game (No / Yes).
+    phase: u8,
+    /// 0 opening, 1 the rows have settled, 2 closing.
+    sub: u8,
+    /// FUN_1402f6560: 3 accepted, 0 back to the prompt.
+    result: u8,
+    text: Id,
+    rows: Vec<Id>,
+    cursor: usize,
+    /// List enable mask (+0x40): 0x10 decide, 0x20 cancel, 0x1 / 0x2 the
+    /// steps (RIGHT back, LEFT on: FUN_1402f8eb0(list, 0x80, 0x40)).
+    mask: u32,
+    /// +0xe: the rows were sent to their close group.
+    closed: bool,
+    hand: Option<Id>,
+    light: LightCur,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    None,
+    Row(usize),
+    Cancel,
+}
+
+impl Question {
+    /// FUN_14031b020 for `kind` 0 (one item) or 1 (two).
+    fn open(
+        sprites: &mut Sprites,
+        seq: &Sequence,
+        kind: u8,
+        question: Vec<u8>,
+        items: Vec<Vec<u8>>,
+    ) -> Self {
+        let t = message(seq, BOX_GROUPS[0], question, 2, true);
+        let text = sprites.create(
+            seq,
+            PRIO_DIALOG,
+            DIALOG_IMAGE,
+            BOX_GROUPS[0],
+            Some(BOX_GROUPS[1]),
+            Some(t),
+        );
+        let g = &seq.groups[BOX_GROUPS[0]];
+        let at = [g.light_position_x as f32, g.text_position_y as f32];
+        let r = &seq.groups[ROW_APPEAR];
+        let (pitch, dx) = (r.ui_padding as f32, r.text_position_x as f32);
+        let mut rows = Vec::new();
+        for (i, label) in items.into_iter().enumerate() {
+            // FUN_1402f8c90(list, 0, ..): row 0 is the cursor's.
+            let rest = if i == 0 { ROW_SELECTED } else { ROW_IDLE };
+            let mut t = message(seq, ROW_APPEAR, label, 2, true);
+            t.offset = [dx, 0.];
+            let row = sprites.create(
+                seq,
+                PRIO_DIALOG,
+                DIALOG_IMAGE,
+                ROW_APPEAR,
+                Some(rest),
+                Some(t),
+            );
+            sprites.attach(row, text);
+            sprites.get_mut(row).die_with_parent = true;
+            sprites.get_mut(row).offset = [pitch * i as f32 + at[0], at[1]];
+            rows.push(row);
+        }
+        // FUN_1402eb960 clears 0x43 (one item) or 0x40, then
+        // FUN_14031b020 clears 0x60 or 0x40: OK only decides, No / Yes
+        // steps, decides and cancels.
+        let mask = if kind == 0 { 0x10 } else { 0x33 };
+        Self {
+            phase: kind + 1,
+            sub: 0,
+            result: 0,
+            text,
+            rows,
+            cursor: 0,
+            mask,
+            closed: false,
+            hand: None,
+            light: LightCur::default(),
+        }
+    }
+
+    fn rest_group(&self, row: usize) -> usize {
+        if row == self.cursor {
+            ROW_SELECTED
+        } else {
+            ROW_IDLE
+        }
+    }
+
+    /// FUN_1402f9440 for this list: RIGHT steps back, LEFT on, both
+    /// wrapping on a fresh press.
+    fn input(&mut self, trig: u64) -> (Pick, bool) {
+        let n = self.rows.len();
+        let before = self.cursor;
+        if trig & RIGHT != 0 && self.mask & 0x1 != 0 {
+            self.cursor = if self.cursor > 0 {
+                self.cursor - 1
+            } else {
+                n - 1
+            };
+        } else if trig & LEFT != 0 && self.mask & 0x2 != 0 {
+            self.cursor = if self.cursor + 1 < n {
+                self.cursor + 1
+            } else {
+                0
+            };
+        }
+        if self.cursor != before {
+            return (Pick::None, true);
+        }
+        let pick = if trig & DECIDE != 0 && self.mask & 0x10 != 0 {
+            Pick::Row(self.cursor)
+        } else if trig & CANCEL != 0 && self.mask & 0x20 != 0 {
+            Pick::Cancel
+        } else {
+            Pick::None
+        };
+        (pick, false)
+    }
+
+    /// FUN_1402f93a0(list, 0): row 0 rests in its own group.
+    fn settled(&self, sprites: &Sprites) -> bool {
+        self.rows
+            .first()
+            .is_some_and(|&r| sprites.get(r).player.group == self.rest_group(0))
+    }
+
+    fn rows_alive(&self, sprites: &Sprites) -> bool {
+        self.rows.iter().any(|&r| sprites.alive(r))
+    }
+
+    /// FUN_14031b220 while the question is open; returns the sounds.
+    fn answer(&mut self, sprites: &mut Sprites, seq: &Sequence, trig: u64) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        let (pick, moved) = self.input(trig);
+        if (pick != Pick::None || moved) && !self.settled(sprites) {
+            // A press skips the opening (FUN_14016b270(text, 5),
+            // FUN_1402f81a0).
+            let s = sprites.get_mut(self.text);
+            s.player = data::sprite_sequence::Player::new(seq, BOX_GROUPS[1]);
+            for i in 0..self.rows.len() {
+                let g = self.rest_group(i);
+                sprites.set(seq, self.rows[i], g, None);
+            }
+        }
+        // FUN_1402f6270.
+        match pick {
+            _ if moved => sounds.push(SOUND_MOVE),
+            Pick::Row(_) => sounds.push(SOUND_DECIDE),
+            Pick::Cancel => sounds.push(SOUND_CANCEL),
+            Pick::None => {}
+        }
+        if self.settled(sprites) && self.sub != 1 {
+            self.sub = 1;
+        }
+        // Row 0 or cancel is 0, row 1 is 1.
+        let mapped = match pick {
+            Pick::Row(0) | Pick::Cancel => Some(0),
+            Pick::Row(_) => Some(1),
+            Pick::None => None,
+        };
+        if let Some(m) = mapped {
+            self.result = if m == 1 || self.phase == 1 { 3 } else { 0 };
+            sprites.close(seq, self.text, BOX_GROUPS[2]);
+            if self.rows_alive(sprites) && !self.closed {
+                // FUN_1402f7db0.
+                for &r in &self.rows {
+                    if sprites.alive(r) && sprites.get(r).player.group != ROW_CLOSE {
+                        sprites.close(seq, r, ROW_CLOSE);
+                    }
+                }
+                self.closed = true;
+            }
+            self.sub = 2;
+        }
+        sounds
+    }
+
+    /// FUN_14031be80's dialog part: once the rows settle the glove and the
+    /// LightCur come to the cursor row and follow it; on close they go.
+    fn pointers(&mut self, sprites: &mut Sprites, seq: &Sequence, moved: bool) {
+        match self.sub {
+            1 => {
+                let row = self.rows[self.cursor];
+                if self.hand.is_none() {
+                    let h = sprites.create(seq, PRIO_POINTER, DIALOG_IMAGE, HAND_GROUP, None, None);
+                    sprites.get_mut(h).parent = Some(row);
+                    self.hand = Some(h);
+                    if self.light.id.is_none() {
+                        let l = sprites.create(
+                            seq,
+                            PRIO_POINTER,
+                            DIALOG_IMAGE,
+                            LIGHT_GROUPS[0],
+                            Some(LIGHT_GROUPS[1]),
+                            None,
+                        );
+                        self.light = LightCur::new(l);
+                    }
+                }
+                if moved {
+                    // FUN_1402f8bd0 / FUN_1402f90b0.
+                    for i in 0..self.rows.len() {
+                        let g = self.rest_group(i);
+                        sprites.set(seq, self.rows[i], g, None);
+                    }
+                    if let Some(h) = self.hand {
+                        sprites.get_mut(h).parent = Some(row);
+                    }
+                    self.light.retarget();
+                }
+            }
+            2 => {
+                // FUN_1402f6780 / FUN_1402fb040.
+                if let Some(h) = self.hand.take() {
+                    sprites.kill(h);
+                }
+                self.light.kill(sprites);
+            }
+            _ => {}
+        }
+    }
+
+    /// The LightCur's glide toward the cursor row's light point.
+    fn place_light(&mut self, sprites: &mut Sprites, seq: &Sequence) {
+        if self.light.id.is_none() {
+            return;
+        }
+        let row = self.rows[self.cursor];
+        let c = sprites.context(row);
+        let g = &seq.groups[sprites.get(row).player.group];
+        let target = [
+            c[0] + g.light_position_x as f32,
+            c[1] + g.text_position_y as f32,
+        ];
+        self.light.place(sprites, target);
+    }
+}
+
 fn tick(
     mut ending: ResMut<Ending>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -300,6 +689,10 @@ fn tick(
     use bevy::input::gamepad::GamepadButton;
     let e = &mut *ending;
     e.ticks += 1;
+    if e.quit_at.is_some_and(|t| e.ticks >= t) {
+        exit.write(AppExit::Success);
+        return;
+    }
     // The stream starts once (FUN_140537420(.., 0x3fff, ..)).
     if let Some(slot) = &e.music
         && let Some(Ok(m)) = slot.lock().ok().and_then(|mut r| r.take())
@@ -313,62 +706,108 @@ fn tick(
     }
     let layout = &e.menu.layout;
     e.task.update(layout, 1.);
-    if let Some(seq) = layout.sequences.get(1) {
-        e.report.step(seq);
+    let (Some(report_seq), Some(dialog_seq)) = (
+        layout.sequences.get(REPORT_SEQ),
+        layout.sequences.get(DIALOG_SEQ),
+    ) else {
+        return;
+    };
+    e.report.update(report_seq);
+    e.dialog_sprites.update(dialog_seq);
+    if let Some(q) = e.dialog.as_mut() {
+        q.place_light(&mut e.dialog_sprites, dialog_seq);
     }
     if e.left.is_some() {
         return;
     }
-    let scripted = e.autoplay.is_some_and(|t| e.ticks >= t);
-    let decide = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space])
-        || pads.iter().any(|p| p.just_pressed(GamepadButton::South))
-        || (scripted && e.ticks.is_multiple_of(40));
-    let back = keys.any_just_pressed([KeyCode::Backspace, KeyCode::Escape])
-        || pads.iter().any(|p| p.just_pressed(GamepadButton::East));
-    let up = keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW])
-        || pads.iter().any(|p| p.just_pressed(GamepadButton::DPadUp));
-    let down = keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS])
-        || pads.iter().any(|p| p.just_pressed(GamepadButton::DPadDown));
-    // Input waits for the hint's hold (sprite[1] state 8) [I: the picture's
-    // fade-in, 240 frames].
-    if e.ticks < 240 && !scripted {
-        return;
-    }
-    // FUN_14031be80 phase 0: decide asks to save (0xceca, OK), back asks
-    // to end without saving (0xcecb, No / Yes with the cursor on No);
-    // FUN_14031b220 takes the answer.
-    let choice = match e.dialog {
-        None => {
-            if decide || back {
-                // se000 #2 for both (FUN_1402eb740(8, 1)).
-                play(e, 2);
-                e.dialog = Some(Dialog {
-                    save: decide,
-                    cursor: 0,
-                });
-            }
-            None
-        }
-        Some(mut d) => {
-            if !d.save && (up || down) {
-                d.cursor ^= 1;
-                play(e, 1);
-            }
-            let answer = if decide {
-                play(e, 2);
-                Some(d.save || d.cursor == 1)
-            } else if back {
-                play(e, 4);
-                Some(false)
-            } else {
-                None
-            };
-            e.dialog = if answer.is_some() { None } else { Some(d) };
-            // A "No" (or cancel) goes back to the prompt.
-            answer.filter(|&a| a).map(|_| d.save)
-        }
+    let pressed = |k: &[KeyCode], b: GamepadButton| {
+        keys.any_just_pressed(k.iter().copied()) || pads.iter().any(|p| p.just_pressed(b))
     };
-    if let Some(save) = choice {
+    let mut trig = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks));
+    for (bit, k, b) in [
+        (
+            DECIDE,
+            &[KeyCode::Enter, KeyCode::Space][..],
+            GamepadButton::South,
+        ),
+        (
+            CANCEL,
+            &[KeyCode::Backspace, KeyCode::Escape][..],
+            GamepadButton::East,
+        ),
+        (
+            LEFT,
+            &[KeyCode::ArrowLeft, KeyCode::KeyA][..],
+            GamepadButton::DPadLeft,
+        ),
+        (
+            RIGHT,
+            &[KeyCode::ArrowRight, KeyCode::KeyD][..],
+            GamepadButton::DPadRight,
+        ),
+    ] {
+        if pressed(k, b) {
+            trig |= bit;
+        }
+    }
+    let mut sounds = Vec::new();
+    let mut moved = false;
+    let mut leave = None;
+    match e.dialog.as_mut() {
+        // FUN_14031be80 phase 0: only once the hint rests in its hold
+        // group (sprite[1] +0x1d4 == 8). Decide asks to save (0xceca, OK),
+        // back to end without saving (0xcecb, No / Yes).
+        None => {
+            if e.report.get(e.hint).player.group == HINT_GROUPS[1] {
+                let kind = if trig & DECIDE != 0 {
+                    Some(0)
+                } else if trig & CANCEL != 0 {
+                    Some(1)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    // se000 #2 for both (FUN_1402eb740(8, 1)).
+                    sounds.push(SOUND_DECIDE);
+                    let items = if kind == 0 {
+                        vec![e.answers[0].clone()]
+                    } else {
+                        vec![e.answers[1].clone(), e.answers[2].clone()]
+                    };
+                    let q = e.questions[usize::from(kind)].clone();
+                    e.dialog = Some(Question::open(
+                        &mut e.dialog_sprites,
+                        dialog_seq,
+                        kind,
+                        q,
+                        items,
+                    ));
+                }
+            }
+        }
+        Some(q) if q.sub == 2 => {
+            // Once the box and its rows are gone: an accepted answer
+            // leaves, a "No" (or cancel) goes back to the prompt.
+            if !e.dialog_sprites.alive(q.text) && !q.rows_alive(&e.dialog_sprites) {
+                if q.result != 0 {
+                    leave = Some(q.phase == 1);
+                }
+                e.dialog = None;
+            }
+        }
+        Some(q) => {
+            let before = q.cursor;
+            sounds = q.answer(&mut e.dialog_sprites, dialog_seq, trig);
+            moved = q.cursor != before;
+        }
+    }
+    if let Some(q) = e.dialog.as_mut() {
+        q.pointers(&mut e.dialog_sprites, dialog_seq, moved);
+    }
+    for s in sounds {
+        play(e, s);
+    }
+    if let Some(save) = leave {
         e.left = Some(save);
         if let Some(out) = e.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
@@ -391,108 +830,6 @@ fn tick(
     }
 }
 
-/// A question over the report: Save (one item, OK) or End Game (No / Yes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Dialog {
-    save: bool,
-    /// 0 No, 1 Yes (End Game only).
-    cursor: u8,
-}
-
-/// One SpriteMessage of the report (FUN_140300620): a player on seq 1's
-/// `group`, then `hold` when it ends.
-struct Message {
-    player: data::sprite_sequence::Player,
-    hold: Option<usize>,
-}
-
-impl Message {
-    fn new(seq: &data::sprite_sequence::Sequence, group: usize, hold: Option<usize>) -> Self {
-        Self {
-            player: data::sprite_sequence::Player::new(seq, group),
-            hold,
-        }
-    }
-
-    fn step(&mut self, seq: &data::sprite_sequence::Sequence) {
-        self.player.update(seq, 1.);
-        if self.player.finished()
-            && let Some(h) = self.hold.take()
-        {
-            self.player = data::sprite_sequence::Player::new(seq, h);
-        }
-    }
-
-    /// The text's place (the group's child context).
-    fn at(&self, seq: &data::sprite_sequence::Sequence) -> [f32; 2] {
-        let m = data::sprite_sequence::Modifiers::default();
-        seq.child_context(&self.player, &m).unwrap_or([0.; 2])
-    }
-}
-
-/// The report's text players: title (1 → 2), hint (7 → 8), labels (4 → 5)
-/// and values (10, parented to their label).
-struct Report {
-    title: Message,
-    hint: Message,
-    labels: Vec<Message>,
-    values: Vec<Message>,
-}
-
-impl Report {
-    fn new(seq: &data::sprite_sequence::Sequence) -> Self {
-        Self {
-            // The hold groups place the texts [I: the entry groups 1, 7 and
-            // 4 stay on their first frame here, alpha 0; the texts fade in
-            // after the picture instead].
-            title: Message::new(seq, 2, None),
-            hint: Message::new(seq, 8, None),
-            labels: (0..8).map(|_| Message::new(seq, 5, None)).collect(),
-            values: (0..8).map(|_| Message::new(seq, 10, None)).collect(),
-        }
-    }
-
-    fn step(&mut self, seq: &data::sprite_sequence::Sequence) {
-        for m in std::iter::once(&mut self.title)
-            .chain(std::iter::once(&mut self.hint))
-            .chain(&mut self.labels)
-            .chain(&mut self.values)
-        {
-            m.step(seq);
-        }
-    }
-}
-
-/// A message split at its colour codes (0x07 R G B A): each run with the
-/// colour set before it (None: the text's own white).
-fn colour_runs(bytes: &[u8]) -> Vec<(Vec<u8>, Option<[u8; 3]>)> {
-    let mut out = vec![(Vec::new(), None)];
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x07 && i + 4 < bytes.len() {
-            out.push((Vec::new(), Some([bytes[i + 1], bytes[i + 2], bytes[i + 3]])));
-            i += 5;
-        } else {
-            if let Some(last) = out.last_mut() {
-                last.0.push(bytes[i]);
-            }
-            i += 1;
-        }
-    }
-    out.retain(|(t, _)| !t.is_empty());
-    out
-}
-
-/// Text size of a group (+0x18 TextScale; 0 = the default 14) [I: the
-/// units are taken as the system font's size].
-fn text_size(seq: &data::sprite_sequence::Sequence, group: usize) -> f32 {
-    seq.groups
-        .get(group)
-        .map(|g| g.text_scale)
-        .filter(|&s| s > 0)
-        .map_or(14., |s| s as f32)
-}
-
 fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
     let e = &*ending;
     for b in menu_screen::draw(&e.menu, &e.task, [0, 0]) {
@@ -500,101 +837,27 @@ fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
             frame.draws.push((sheet, b.quads));
         }
     }
-    let Some(seq) = e.menu.layout.sequences.get(1) else {
-        return;
-    };
     let font = Font {
         widths: &e.font.widths,
         pad: 1,
     };
-    let mut quads: Vec<Quad> = Vec::new();
-    let mut text = |bytes: &[u8], at: [f32; 2], alpha: f32, group: usize, align: u8| {
-        let size = text_size(seq, group);
-        let runs = colour_runs(bytes);
-        let width: f32 = runs
-            .iter()
-            .map(|(t, _)| field_command_menu::text_width(t, &font, size))
-            .sum();
-        // +0x214: 0 left, 1 right, 2 centre [I].
-        let mut x = match align {
-            1 => at[0] - width,
-            2 => at[0] - width / 2.,
-            _ => at[0],
+    let seqs = &e.menu.layout.sequences;
+    // The report (0x753b / 0x753c) under the question (0x753d / 0x754a).
+    for (sprites, seq) in [(&e.report, REPORT_SEQ), (&e.dialog_sprites, DIALOG_SEQ)] {
+        let Some(seq) = seqs.get(seq) else {
+            continue;
         };
-        for (run, colour) in runs {
-            let [r, g, b] = colour.map_or([1.; 3], |c| c.map(|v| f32::from(v) / 255.));
-            quads.extend(field_command_menu::text_quads_sized(
-                &run,
-                [x, at[1]],
-                [r, g, b, alpha],
-                &font,
-                size,
-            ));
-            x += field_command_menu::text_width(&run, &font, size);
+        for (sheet, quads) in sprites.draw(seq, &font) {
+            let slot = match sheet {
+                Sheet::Art(image) => e.sheets.get(image).copied(),
+                Sheet::Font => Some(e.font_sheet),
+                Sheet::Icon => Some(e.icon_sheet),
+            };
+            if let Some(slot) = slot {
+                frame.draws.push((slot, quads));
+            }
         }
-    };
-    let r = &e.report;
-    // The texts fade in once the picture is up (frames 240..270) [I].
-    let a = ((e.ticks as f32 - 240.) / 30.).clamp(0., 1.);
-    let at = r.title.at(seq);
-    text(&e.title, at, a, 1, 2);
-    // FUN_14031c410: label k moves down by the group's pitch (+0x1c) times
-    // k; its value sits at the label group's (+0x10, +0x14) from it.
-    let label_group = seq.groups.get(4);
-    let pitch = label_group.map_or(0., |g| g.ui_padding as f32);
-    let offset = label_group.map_or([0.; 2], |g| {
-        [g.light_position_x as f32, g.text_position_y as f32]
-    });
-    for (k, (label, value)) in e.labels.iter().zip(&e.values).enumerate() {
-        let at = r.labels[k].at(seq);
-        let at = [at[0], at[1] + pitch * k as f32];
-        text(label, at, a, 4, 0);
-        let v = r.values[k].at(seq);
-        text(
-            value,
-            [at[0] + offset[0] + v[0], at[1] + offset[1] + v[1]],
-            a,
-            10,
-            1,
-        );
     }
-    let at = r.hint.at(seq);
-    text(&e.hint, at, a, 7, 2);
-    // The question and its items, centred over the report [I: the window's
-    // own groups 0xa/0xc/0xb are not drawn].
-    let mut shade = None;
-    if let Some(d) = e.dialog {
-        let q = &e.questions[usize::from(!d.save)];
-        text(q, [256., 176.], 1., 0, 2);
-        let items: Vec<&Vec<u8>> = if d.save {
-            vec![&e.answers[0]]
-        } else {
-            vec![&e.answers[1], &e.answers[2]]
-        };
-        for (k, item) in items.into_iter().enumerate() {
-            let selected = d.save || usize::from(d.cursor) == k;
-            text(
-                item,
-                [256., 224. + 28. * k as f32],
-                if selected { 1. } else { 0.5 },
-                0,
-                2,
-            );
-        }
-        shade = Some(());
-    }
-    if shade.is_some() {
-        frame.draws.push((
-            e.white_sheet,
-            vec![Quad {
-                corners: [[-88., 150.], [600., 150.], [-88., 290.], [600., 290.]],
-                uv: [0, 0, 1, 1],
-                colors: [[0., 0., 0., 0.75]; 4],
-                blend: 0,
-            }],
-        ));
-    }
-    frame.draws.push((e.font_sheet, quads));
 }
 
 fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16]), String> {
@@ -605,37 +868,68 @@ fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16
 }
 
 /// Builds the ending for the host: `ending <Steam-root> <manifest>
-/// [--load-image <save>] [--autoplay <ticks>]`.
+/// [--load-image <save>] [--journal <percent>]`, and for unattended checks
+/// `[--autoplay <tick> [--autoplay-keys decide,back,left,right]]
+/// [--capture <png> [--at <tick>]]... [--quit-at <tick>]`.
 pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     if args.len() < 2 {
         return Err("usage: kh2fm ending <Steam-root> <manifest> [--load-image <save>] [--autoplay <ticks>]".into());
     }
     let mut image_path = None;
-    let mut autoplay = None;
-    let mut capture = None;
+    let mut autoplay: Option<Autoplay> = None;
+    let mut keys = Vec::new();
+    let mut captures: Vec<(u32, PathBuf)> = Vec::new();
+    let mut quit_at = None;
     let mut journal = 0i32;
     let mut options = args[2..].iter();
+    let number = |o: Option<&PathBuf>| -> Result<u32, Box<dyn std::error::Error>> {
+        o.and_then(|v| v.to_str())
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| "an ending option needs a number".into())
+    };
     while let Some(o) = options.next() {
         match o.to_str() {
             Some("--load-image") => image_path = options.next().cloned(),
-            Some("--capture") => capture = options.next().cloned(),
+            // The picture is taken at tick 600 unless `--at` follows.
+            Some("--capture") => {
+                let path = options.next().cloned().ok_or("--capture needs a path")?;
+                captures.push((600, path));
+            }
+            Some("--at") => {
+                let at = number(options.next())?;
+                captures.last_mut().ok_or("--at follows --capture")?.0 = at;
+            }
+            Some("--quit-at") => quit_at = Some(number(options.next())?),
             // Jiminy's Journal completion, worked out where the chain
             // started (the room holds the Journal's tables).
-            Some("--journal") => {
-                journal = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0)
-            }
+            Some("--journal") => journal = number(options.next())? as i32,
             Some("--autoplay") => {
-                autoplay = options
+                autoplay = Some(Autoplay {
+                    start: number(options.next())?,
+                    keys: Vec::new(),
+                })
+            }
+            Some("--autoplay-keys") => {
+                let list = options
                     .next()
                     .and_then(|v| v.to_str())
-                    .and_then(|v| v.parse().ok())
+                    .ok_or("--autoplay-keys needs a list")?;
+                for k in list.split(',') {
+                    keys.push(match k {
+                        "decide" => DECIDE,
+                        "back" => CANCEL,
+                        "left" => LEFT,
+                        "right" => RIGHT,
+                        "none" => 0,
+                        _ => return Err("unknown autoplay key".into()),
+                    });
+                }
             }
             _ => return Err("unknown ending option".into()),
         }
+    }
+    if let Some(a) = autoplay.as_mut() {
+        a.keys = keys;
     }
     let source = ProbeSource::bind_session(&args[0], &args[1])?;
     source.verify_session()?;
@@ -650,12 +944,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .find_map(|n| locate(&library, n).ok())
         .ok_or("ending.2ld is not installed")?;
     let menu = menu_screen::load_with_originals(&source, layout.0, layout.1, layout.2)?;
-    let players = Report::new(
-        menu.layout
-            .sequences
-            .get(1)
-            .ok_or("ending.2ld has no text sequence")?,
-    );
+    if [REPORT_SEQ, DIALOG_SEQ]
+        .iter()
+        .any(|&k| menu.layout.sequences.get(k).is_none())
+    {
+        return Err("ending.2ld lacks its text sequences".into());
+    }
     let diff = image.u8_at(DIFFICULTY);
     let (start, hold) = picture_scenes(diff, journal == 100);
     let mut task = data::menu_layout::LayoutTask::new(&menu.layout, start);
@@ -681,11 +975,19 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .unwrap_or_default()
     };
     let values = report(&image, journal, &text);
-    let font = visual::hud::load_system_font(
-        &source,
+    let (report, hint) = build_report(
+        &menu.layout.sequences[REPORT_SEQ],
+        text(TITLE),
+        text(HINT),
+        LABELS.iter().map(|&i| text(i)).collect(),
+        values,
+    );
+    let (font_image, font_info) = (
         locate(&library, "msg/us/fontimage.bar")?,
         locate(&library, "msg/us/fontinfo.bar")?,
-    )?;
+    );
+    let font = visual::hud::load_system_font(&source, font_image, font_info)?;
+    let icons = visual::hud::load_font(&source, font_image, font_info, b"icon")?;
     let music = library
         .read("vagstream/End_Piano.win32.scd")
         .map(visual::sound::decode_music_in_background)
@@ -701,24 +1003,24 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         sheets: Vec::new(),
         task,
         font,
+        icons,
         font_sheet: 0,
-        white_sheet: 0,
-        title: text(TITLE),
-        hint: text(HINT),
-        labels: LABELS.iter().map(|&i| text(i)).collect(),
-        values,
+        icon_sheet: 0,
         image,
         output,
         music,
         banks,
         ticks: 0,
-        report: players,
+        report,
+        hint,
+        dialog_sprites: Sprites::default(),
         dialog: None,
         questions: [text(QUESTION_SAVE), text(QUESTION_END)],
         answers: [text(ANSWER_OK), text(ANSWER_NO), text(ANSWER_YES)],
         left: None,
         autoplay,
-        capture,
+        captures,
+        quit_at,
     };
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (ending; rewrite)",
@@ -727,7 +1029,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 .insert_resource(Time::<Fixed>::from_hz(60.))
                 .add_systems(Startup, setup)
                 .add_systems(FixedUpdate, tick)
-                .add_systems(Update, (draw, capture_once));
+                .add_systems(Update, (draw, capture_due));
         },
     ))
 }
@@ -753,16 +1055,59 @@ mod tests {
         assert!(!fm_secret_movie(&image, &stock, 99));
     }
 
+    fn question(kind: u8) -> Question {
+        Question {
+            phase: kind + 1,
+            sub: 0,
+            result: 0,
+            text: Id(0),
+            rows: (1..=usize::from(kind) + 1).map(Id).collect(),
+            cursor: 0,
+            mask: if kind == 0 { 0x10 } else { 0x33 },
+            closed: false,
+            hand: None,
+            light: LightCur::default(),
+        }
+    }
+
     #[test]
-    fn colour_codes_split_the_text() {
-        let text = [0x2e, 0x07, 0xf0, 0xf0, 0x00, 0x80, 0x01, 0x2f];
-        assert_eq!(
-            colour_runs(&text),
-            vec![
-                (vec![0x2e], None),
-                (vec![0x01, 0x2f], Some([0xf0, 0xf0, 0x00]))
-            ]
-        );
+    fn the_ok_question_only_decides() {
+        let mut q = question(0);
+        assert_eq!(q.input(CANCEL), (Pick::None, false));
+        assert_eq!(q.input(LEFT), (Pick::None, false));
+        assert_eq!(q.input(DECIDE), (Pick::Row(0), false));
+    }
+
+    #[test]
+    fn no_yes_steps_both_ways_and_cancels() {
+        let mut q = question(1);
+        // No first; LEFT steps on to Yes, RIGHT back (wrapping).
+        assert_eq!(q.input(LEFT), (Pick::None, true));
+        assert_eq!(q.cursor, 1);
+        assert_eq!(q.input(LEFT), (Pick::None, true));
+        assert_eq!(q.cursor, 0);
+        assert_eq!(q.input(RIGHT), (Pick::None, true));
+        assert_eq!(q.cursor, 1);
+        assert_eq!(q.input(DECIDE), (Pick::Row(1), false));
+        assert_eq!(q.input(CANCEL), (Pick::Cancel, false));
+    }
+
+    #[test]
+    fn autoplay_presses_every_40_ticks_and_repeats_the_last_key() {
+        let a = Autoplay {
+            start: 100,
+            keys: vec![CANCEL, LEFT],
+        };
+        assert_eq!(a.press(80), 0);
+        assert_eq!(a.press(120), CANCEL);
+        assert_eq!(a.press(121), 0);
+        assert_eq!(a.press(160), LEFT);
+        assert_eq!(a.press(200), LEFT);
+        let d = Autoplay {
+            start: 0,
+            keys: Vec::new(),
+        };
+        assert_eq!(d.press(40), DECIDE);
     }
 
     #[test]
