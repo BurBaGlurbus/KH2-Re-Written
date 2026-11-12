@@ -69,6 +69,32 @@ struct Volume {
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
+/// The places of the weapons a hit sound can play at this tick: Sora's two
+/// Keyblade slots and each member's slot-0 weapon.
+struct Weapons {
+    blades: [Option<super::SoundWeapon>; 2],
+    members: Vec<Option<super::SoundWeapon>>,
+}
+
+impl Weapons {
+    /// FUN_1403dadf0's weapon for volume `v`'s owner: a member's slot-0
+    /// weapon, the Keyblade that plays the window, or for Sora's own windows
+    /// his slot-0 weapon (obj+0xd60). [I] A spell's owner is taken as not of
+    /// the PARTY or WEAPON class.
+    fn of(&self, v: &Volume) -> Option<super::SoundWeapon> {
+        if let Some(i) = v.member {
+            return self.members.get(i).copied().flatten();
+        }
+        if v.magic.is_some() {
+            return None;
+        }
+        match (v.key >> 5) & 3 {
+            1 => self.blades[1],
+            _ => self.blades[0],
+        }
+    }
+}
+
 /// FUN_1403c94c0 between an attack volume (a sphere, else a round kind-0
 /// shape) and a target shape of kind 0, 1 or 3.
 fn overlap(centre: Vec3, radius: f32, height: f32, sphere: bool, target: &WorldShape) -> bool {
@@ -106,6 +132,14 @@ fn event(log: &mut Option<std::fs::File>, value: serde_json::Value) {
 }
 
 pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
+    // Where a 500xxx hit sound of each side's weapon plays (FUN_1403dadf0).
+    let weapons = Weapons {
+        blades: [
+            super::keyblade_sound_weapon(game, 0),
+            super::keyblade_sound_weapon(game, 1),
+        ],
+        members: game.party.iter().map(|m| m.sound_weapon()).collect(),
+    };
     let Game {
         sora: Fighter { player, vitals, .. },
         clips,
@@ -117,7 +151,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         magic,
         drive,
         cheats,
-        sound_queue,
+        sound_at,
         effect_queue,
         fx_calls,
         log,
@@ -578,7 +612,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     (battle.assets.object_id, actor.id),
                     (aid, tick),
                     magic,
-                    sound_queue,
+                    (sound_at, actor.position.to_array(), weapons.of(&v)),
                     effect_queue,
                     fx_calls,
                 );
@@ -731,7 +765,9 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         (UNTRACKED_OBJECT, 0),
                         (aid, tick),
                         magic,
-                        sound_queue,
+                        // [I] At the struck HIT sphere: the made object's
+                        // origin is not tracked.
+                        (sound_at, sphere.0.to_array(), weapons.of(v)),
                         effect_queue,
                         fx_calls,
                     );
@@ -1089,7 +1125,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                     (claw_at, body_at, body_radius),
                     ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z),
                     (4, vitals.target.weakness),
-                    sound_queue,
+                    (sound_at, player.position),
                     effect_queue,
                 );
                 event(
@@ -1186,7 +1222,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 (claw_at, body_at, body_radius),
                 direction,
                 (if counted { 1 } else { 4 }, vitals.target.weakness),
-                sound_queue,
+                (sound_at, player.position),
                 effect_queue,
             );
             if vitals.hp == 0 && player.die(clips).is_some() {
@@ -1215,7 +1251,7 @@ fn sora_hit_feedback(
     (claw_at, body_at, body_radius): (Vec3, Vec3, f32),
     direction: Vec3,
     (context, weakness): (u64, [i32; 7]),
-    sound_queue: &mut Vec<(u32, &'static str)>,
+    (sound_at, sora_at): (&mut super::PlacedSounds, [f32; 3]),
     effect_queue: &mut Vec<EffectRequest>,
 ) {
     let gate = super::enemy_battle::HitGate {
@@ -1223,8 +1259,10 @@ fn sora_hit_feedback(
         ..super::enemy_battle::HitGate::OPEN
     };
     let zero = gate.zero(row.element);
+    // At the struck target, Sora (FUN_1403dadf0) [I: an enemy attacker
+    // is not of the PARTY or WEAPON class].
     if !zero && row.hit_sound >= 0 {
-        sound_queue.push((row.hit_sound as u32, "sora_hit"));
+        sound_at.push((row.hit_sound as u32, "sora_hit", sora_at));
     }
     if row.hit_effect == 0 {
         return;
@@ -1327,13 +1365,20 @@ fn hit_feedback(
     (object, victim_key): (u32, u64),
     (aid, tick): (u8, u64),
     magic: &mut Option<magic_room::MagicRt>,
-    sound_queue: &mut Vec<(u32, &'static str)>,
+    (sound_at, target_at, weapon): (
+        &mut super::PlacedSounds,
+        [f32; 3],
+        Option<super::SoundWeapon>,
+    ),
     effect_queue: &mut Vec<EffectRequest>,
     fx_calls: &mut Vec<super::spell_fx::Call>,
 ) {
     if !flags.zero {
+        // At the struck object's origin, a 500xxx id at the weapon
+        // (FUN_1403dadf0).
         if row.hit_sound >= 0 {
-            sound_queue.push((row.hit_sound as u32, "hit"));
+            let (id, at) = super::object_sound(row.hit_sound as u32, target_at, weapon);
+            sound_at.push((id, "hit", at));
         }
         effect_queue.push(EffectRequest::VictimSound {
             object,

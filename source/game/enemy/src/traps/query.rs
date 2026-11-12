@@ -799,9 +799,36 @@ fn set_pos_trans(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
     Ok(())
 }
 
+/// FUN_1403dadf0's weapon branch: a weapon-bank id (500000..500999) asked by
+/// a WEAPON object (+0x6c8 bit 6) plays from that object, by a PARTY-class
+/// object (bit 2) from its slot-0 weapon (obj+0xd60); any other object, or a
+/// party object with no weapon, plays it as asked, where it is.
+fn sound_weapon(sound: i32, class_flags: u32, own: ObjId, weapons: &[ObjId]) -> Option<ObjId> {
+    if !(500_000..501_000).contains(&sound) {
+        return None;
+    }
+    if class_flags & class_flag::WEAPON != 0 {
+        Some(own)
+    } else if class_flags & class_flag::PARTY_OBJECT != 0 {
+        weapons.first().copied()
+    } else {
+        None
+    }
+}
+
+/// The weapon's bank swap (FUN_1403dadf0): with a bank (>= 0) the id takes
+/// its thousand.
+fn swap_bank(sound: i32, bank: Option<i32>) -> i32 {
+    match bank {
+        Some(bank) if bank >= 0 => sound + (bank - sound / 1000) * 1000,
+        _ => sound,
+    }
+}
+
 /// 1:318 FUN_14042c060 -> FUN_1403dadf0: play sound effect `id` at the object
-/// (0x60708 is no sound). Ids 500000 to 500999 take the thousand of the
-/// object's sound bank. The host plays it.
+/// (0x60708 is no sound). A 500xxx id from a weapon or party-class object
+/// takes that weapon's bank and plays at the weapon (`sound_weapon`). The
+/// host plays it.
 fn play_se(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let mut sound = args[1].as_int();
@@ -809,12 +836,13 @@ fn play_se(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
         return Ok(());
     }
     let sys = &ctx.object(id)?.sys;
-    if (500_000..501_000).contains(&sound)
-        && let Some(bank) = sys.sound_bank
+    let mut position = sys.position;
+    if let Some(w) = sound_weapon(sound, sys.class_flags, id, &sys.weapons)
+        && let Ok(weapon) = ctx.object(w)
     {
-        sound += (bank - sound / 1000) * 1000;
+        sound = swap_bank(sound, weapon.sys.sound_bank);
+        position = weapon.sys.position;
     }
-    let position = sys.position;
     ctx.world.events.push(Event::Sound {
         object: id,
         id: sound,
@@ -877,4 +905,40 @@ fn obj_near_parts(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
         .map_or(-1, |&(part, _)| i32::from(part));
     int(args, nearest);
     Ok(())
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::*;
+
+    #[test]
+    fn only_weapons_and_party_objects_play_weapon_ids_from_a_weapon() {
+        let weapons = [7];
+        // An enemy plays 500010 as asked, where it is.
+        assert_eq!(sound_weapon(500_010, class_flag::ENEMY, 3, &weapons), None);
+        // A weapon plays it from itself; a party object from slot 0.
+        assert_eq!(
+            sound_weapon(500_010, class_flag::WEAPON, 3, &weapons),
+            Some(3)
+        );
+        assert_eq!(
+            sound_weapon(500_010, class_flag::PARTY_OBJECT, 3, &weapons),
+            Some(7)
+        );
+        assert_eq!(
+            sound_weapon(500_010, class_flag::PARTY_OBJECT, 3, &[]),
+            None
+        );
+        // Other ids never do.
+        assert_eq!(sound_weapon(501_000, class_flag::WEAPON, 3, &weapons), None);
+        assert_eq!(sound_weapon(499_999, class_flag::WEAPON, 3, &weapons), None);
+    }
+
+    #[test]
+    fn the_bank_swap_takes_the_weapons_thousand() {
+        assert_eq!(swap_bank(500_010, Some(512)), 512_010);
+        assert_eq!(swap_bank(500_010, Some(500)), 500_010);
+        assert_eq!(swap_bank(500_010, Some(-1)), 500_010);
+        assert_eq!(swap_bank(500_010, None), 500_010);
+    }
 }

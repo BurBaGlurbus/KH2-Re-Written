@@ -307,6 +307,8 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         sora: Fighter { player, .. },
         clips,
         sound_queue,
+        sound_owned,
+        sound_keys,
         drive,
         fx_calls,
         magic_tour,
@@ -364,7 +366,15 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         && !anti
         && let Some(id) = voices.as_mut().and_then(|v| v.pick(1, start.voice as i16))
     {
-        sound_queue.push((id, "spell_voice"));
+        // His voice player's line: at him, moving with him (FUN_1403ce260).
+        sound_owned.push(super::motion_sound::Request {
+            key: super::motion_sound::next_key(sound_keys),
+            id,
+            cause: "spell_voice",
+            owner: Some(super::motion_sound::Owner::Sora),
+            link: super::motion_sound::Link::Voice,
+            at: player.position,
+        });
     }
     // Script trigger 20: the cast effect starts with the motion; an earlier
     // cast that never released leaves its effect.

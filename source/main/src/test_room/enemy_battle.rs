@@ -24,6 +24,15 @@ pub enum Brain {
     Soldier(Box<soldier::Soldier>),
 }
 impl Brain {
+    /// The object has stop requests (obj+0x64c bit 0, `enemy_stop_all`):
+    /// part of FUN_1403baad0. The hand-written brains have none.
+    pub fn stopped(&self) -> bool {
+        match self {
+            Self::Script(a) => a.stopped(),
+            _ => false,
+        }
+    }
+
     /// Moves the object by a push (FUN_14040ad70 adds it to obj+0xa48).
     pub fn nudge(&mut self, d: [f32; 3]) {
         match self {
@@ -830,7 +839,8 @@ pub const SEPHIROTH: u32 = 2230;
 
 /// An object's YS::VOICE_EE: the line it was asked for (+0xc, -1 none), the
 /// priority of the last accepted request (+0x10) and the line playing
-/// (+0x14). [I] The priority's starting value is taken as 0.
+/// (+0x14, its request handle: here the mixer key). [I] The priority's
+/// starting value is taken as 0.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VoiceSlot {
     pending: Option<u32>,
@@ -851,17 +861,28 @@ impl VoiceSlot {
     }
 
     /// FUN_1403ce260, the object's update: a waiting line stops the one
-    /// playing (FUN_1401de500) and plays (FUN_1403ce560 -> FUN_1401de230);
-    /// otherwise a line that finished is dropped. Returns (stop, play).
-    pub fn update(&mut self, still_playing: impl Fn(u32) -> bool) -> (Option<u32>, Option<u32>) {
+    /// playing (FUN_1401de500) and plays (FUN_1403ce560 -> FUN_1401de230)
+    /// under a new key from `key`; otherwise a line that finished is
+    /// dropped. Returns (the key to stop, the line to play and its key).
+    pub fn update(
+        &mut self,
+        still_playing: impl Fn(u32) -> bool,
+        key: impl FnOnce() -> u32,
+    ) -> (Option<u32>, Option<(u32, u32)>) {
         if let Some(line) = self.pending.take() {
-            let stop = self.playing.replace(line);
-            return (stop, Some(line));
+            let k = key();
+            let stop = self.playing.replace(k);
+            return (stop, Some((line, k)));
         }
-        if self.playing.is_some_and(|l| !still_playing(l)) {
+        if self.playing.is_some_and(|k| !still_playing(k)) {
             self.playing = None;
         }
         (None, None)
+    }
+
+    /// The key of the line playing.
+    pub fn playing_key(&self) -> Option<u32> {
+        self.playing
     }
 }
 /// The ENMP row Sephiroth's script binds.
@@ -1980,14 +2001,16 @@ mod tests {
         // A waiting line of priority 5 refuses a lower one, takes an equal one.
         assert!(!v.request(11, 4));
         assert!(v.request(12, 5));
-        assert_eq!(v.update(|_| true), (None, Some(12)));
+        assert_eq!(v.update(|_| true, || 100), (None, Some((12, 100))));
         // Playing at 5: a lower request is refused, a higher one replaces
         // the playing line on the next update.
         assert!(!v.request(13, 1));
         assert!(v.request(14, 9));
-        assert_eq!(v.update(|_| true), (Some(12), Some(14)));
+        assert_eq!(v.update(|_| true, || 101), (Some(100), Some((14, 101))));
+        assert_eq!(v.playing_key(), Some(101));
         // Once the line ends the slot is free again, whatever the priority.
-        assert_eq!(v.update(|_| false), (None, None));
+        assert_eq!(v.update(|k| k != 101, || 102), (None, None));
+        assert_eq!(v.playing_key(), None);
         assert!(v.request(15, 0));
     }
 }

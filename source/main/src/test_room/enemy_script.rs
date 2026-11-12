@@ -2047,6 +2047,10 @@ impl ScriptBrain {
     pub fn position(&self) -> Vec3 {
         self.object.sys.position
     }
+    /// The object has stop requests (+0x64c, FUN_1403baad0).
+    pub fn stopped(&self) -> bool {
+        !self.object.sys.stop_requests.is_empty()
+    }
     /// The area's zone task (FUN_1403a4f90) tagged the object: +0xcf4, the
     /// word `touch_zone` reads.
     pub fn set_zone_tag(&mut self, tag: u32) {

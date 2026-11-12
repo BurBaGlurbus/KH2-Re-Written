@@ -17,8 +17,22 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
         .insert(actor.id, (actor.position, actor.yaw));
     game.actor_bones.insert(actor.id, battle.bones.clone());
     game.actor_centres.insert(actor.id, battle.assets.centres);
-    let from = match game.actor_scan.get(&actor.id) {
-        Some(&(s, f)) if s == serial && f <= frame => Some(f),
+    // FUN_1403baad0: an object with stop requests is stopped; its slot
+    // sounds are muted while it is.
+    if battle.brain.stopped() {
+        game.actor_stopped.insert(actor.id);
+    } else {
+        game.actor_stopped.remove(&actor.id);
+    }
+    let owner = motion_sound::Owner::Actor(actor.id);
+    let scanned = game.actor_scan.get(&actor.id).copied();
+    // A new motion (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's
+    // slot sounds first.
+    if scanned.is_some_and(|(s, _)| s != serial) {
+        game.clear_slot_sounds(owner);
+    }
+    let from = match scanned {
+        Some((s, f)) if s == serial && f <= frame => Some(f),
         _ => None,
     };
     game.actor_scan.insert(actor.id, (serial, frame));
@@ -30,14 +44,12 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                 continue;
             }
             match (f.trigger, f.parameters.as_slice()) {
-                // Trigger 8 plays at the object's origin (FUN_1403c8280),
-                // unless the same id is still live in its slots.
+                // Trigger 8 plays at the object's origin and moves with it
+                // (FUN_1403c8280), unless the same id is still live in its
+                // slots.
                 (8, &[p0, p1, ..]) if p0 >= 0 && p1 >= 0 => {
                     let id = p0 as u32 * 1000 + p1 as u32;
-                    if game.motion_sounds.entry(actor.id).or_default().admit(id) {
-                        game.sound_at
-                            .push((id, "enemy_motion", actor.position.to_array()));
-                    }
+                    game.play_slot_sound(id, "enemy_motion", owner, actor.position.to_array());
                 }
                 (1, &[id, ..]) if id >= 0 => {
                     game.effect_queue.push(EffectRequest::ActorElement {

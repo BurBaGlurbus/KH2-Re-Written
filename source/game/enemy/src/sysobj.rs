@@ -755,6 +755,12 @@ pub mod class_flag {
     pub const LEADER: u32 = 1 << 7;
     /// +0x6c8 bit 14: a party member (FUN_1403c2db0).
     pub const PARTY: u32 = 1 << 14;
+    /// +0x6c8 bit 2: the YS::PARTY class (FUN_1403d5840 sets it): Sora, the
+    /// members, friends, Mickey. FUN_1403dadf0 plays their 500xxx ids at
+    /// their slot-0 weapon.
+    pub const PARTY_OBJECT: u32 = 1 << 2;
+    /// +0x6c8 bit 6: a weapon object (FUN_1403ef750 sets it).
+    pub const WEAPON: u32 = 1 << 6;
     /// +0x6c8 bit 3: the object follows routes (a townsperson); read by
     /// FUN_14054e130 when it builds a route.
     pub const ROUTINE: u32 = 1 << 3;

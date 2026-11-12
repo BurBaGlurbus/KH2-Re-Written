@@ -620,6 +620,11 @@ pub fn service(
     // materialized, so clearing immediately after summoning also releases GPU
     // resources instead of accumulating hidden meshes/textures.
     for (id, root) in gallery.garbage.drain(..) {
+        // The deleted object's slot sounds fade and its voice line stops
+        // (FUN_1403dabe0, FUN_1403da540).
+        if let Some(game) = game.as_mut() {
+            game.forget_actor(id);
+        }
         let owned = parts
             .iter()
             .map(|(part, mesh, material)| (part.actor, mesh, material))

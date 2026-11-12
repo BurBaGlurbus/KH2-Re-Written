@@ -311,6 +311,12 @@ pub struct PartyKind {
     /// its hits come from them (FUN_1403d1b40 reads the attack owner's
     /// container, and the owner of a member's swing is its weapon).
     pub weapon_pax: Option<Arc<data::object_effect::Pax>>,
+    /// The weapon object's sound bank (its archive's `se/obj/seNNN`, the
+    /// obj+0xbb0 record's bank): read with the member, registered with the
+    /// room's banks (`weapon_bank`). FUN_1403dadf0 gives a party object's
+    /// 500xxx ids this bank's thousand.
+    pub weapon_bank_bytes: Option<Vec<u8>>,
+    pub weapon_bank: Option<u16>,
     /// The body's ATTACK shapes (collision type 6): group, radius.
     pub body_attacks: Vec<(u8, f32)>,
     /// The personality (records, follow distances, voice name) and the
@@ -1287,6 +1293,10 @@ pub fn load(
     let weapon_pax =
         data::object_effect::read_file_pax(library, &format!("obj/{weapon_name}.a.us"))
             .map(Arc::new);
+    let weapon_bank_bytes = weapon
+        .as_ref()
+        .and_then(|_| library.find(&format!("obj/{weapon_name}.a.us")))
+        .and_then(|f| visual::sound::object_bank(source, f.index, f.ordinal, f.name_hash));
     let (mut body_lift, mut heal_lift) = (85f32, 105f32);
     let mut obj_shapes = Vec::new();
     if let Some(found) = library.find(&format!("obj/{name}.mdlx"))
@@ -1439,6 +1449,8 @@ pub fn load(
         lengths,
         weapon_lengths,
         weapon_pax,
+        weapon_bank_bytes,
+        weapon_bank: None,
         member,
         jump_max,
         body_attacks,
@@ -2219,7 +2231,7 @@ pub fn land_volume(
     key: u64,
     facing: Vec3,
     tick: u64,
-    sound_queue: &mut Vec<(u32, &'static str)>,
+    (sound_at, weapon): (&mut super::PlacedSounds, Option<super::SoundWeapon>),
     log: &mut Option<File>,
 ) -> Option<(Vec3, Vec3, u8)> {
     if !rt.enabled || !rt.enemy.targetable() || !ensure_attack_rows(rt, v.atkp, v.sub) {
@@ -2277,10 +2289,13 @@ pub fn land_volume(
     {
         rt.last_attacker = Attacker::Member(index);
         rt.hits_landed += 1;
+        // FUN_1403dadf0: at the struck enemy; a 500xxx id at the attacker's
+        // weapon (`weapon`: a party-class caster's slot-0 weapon).
         if let Some(&id) = rt.hit_sounds.get(&v.atkp)
             && id >= 0
         {
-            sound_queue.push((id as u32, "party_hit"));
+            let (id, at) = super::object_sound(id as u32, rt.enemy.position, weapon);
+            sound_at.push((id, "party_hit", at));
         }
         log_event(
             log,
@@ -2459,6 +2474,26 @@ impl MemberRt {
         if let Some(id) = self.voices.as_mut().and_then(|v| v.pick(character, n)) {
             self.sounds_out.push((id, "party_voice"));
         }
+    }
+
+    /// FUN_1403b5b40 of the member's weapon object (obj+0xd60 slot 0),
+    /// which hangs from its hand bone (FUN_1403d9fe0): the shown frame's
+    /// hand placed by the member's origin and heading, the member's origin
+    /// without a hand pose; with the weapon's own sound bank. None for a
+    /// member with no weapon object.
+    pub fn sound_weapon(&self) -> Option<super::SoundWeapon> {
+        self.kind.weapon.as_ref()?;
+        let bank = self.kind.weapon_bank;
+        let at = Vec3::from_array(self.follower.position);
+        let Some(hand) = self.shown().and_then(|(d, f)| d.hand.get(f).copied()) else {
+            return Some(super::SoundWeapon {
+                at: self.follower.position,
+                bank,
+            });
+        };
+        let turn = Quat::from_rotation_y(self.follower.yaw);
+        let at = (at + turn * hand.transform_point3(Vec3::ZERO)).to_array();
+        Some(super::SoundWeapon { at, bank })
     }
 
     /// The clip the controller shows and its frame (the member's state's
@@ -3238,7 +3273,6 @@ pub fn tick(game: &mut Game, tick: u64) {
         party,
         enemy,
         log,
-        sound_queue,
         sound_at,
         effect_queue,
         fx_calls,
@@ -3835,7 +3869,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                     key,
                     Vec3::new(m.follower.yaw.sin(), 0., m.follower.yaw.cos()),
                     tick,
-                    sound_queue,
+                    (sound_at, m.sound_weapon()),
                     log,
                 ) {
                     // The next tick's callback keeps the shield on it.
@@ -3978,7 +4012,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                         key,
                         Vec3::new(facing[0], 0., facing[1]),
                         tick,
-                        sound_queue,
+                        (sound_at, m.sound_weapon()),
                         log,
                     ) && effect != 0
                         && let Some(pax) = &kind.pax
@@ -4104,17 +4138,13 @@ pub fn tick(game: &mut Game, tick: u64) {
                 rt.last_attacker = Attacker::Member(index);
                 rt.hits_landed += 1;
                 // FUN_1403dadf0: at the struck target; a 500xxx id from a
-                // party-class attacker plays at its weapon, here [I] the
-                // member's origin.
+                // party-class attacker plays at its weapon.
                 if let Some(&id) = rt.hit_sounds.get(&atkp)
                     && id >= 0
                 {
-                    let from = if (500_000..501_000).contains(&id) {
-                        m.follower.position
-                    } else {
-                        rt.enemy.position
-                    };
-                    sound_at.push((id as u32, "party_hit", from));
+                    let (id, from) =
+                        super::object_sound(id as u32, rt.enemy.position, m.sound_weapon());
+                    sound_at.push((id, "party_hit", from));
                 }
                 // The victim's own hit sound (FUN_140410d60).
                 effect_queue.push(EffectRequest::VictimSound {

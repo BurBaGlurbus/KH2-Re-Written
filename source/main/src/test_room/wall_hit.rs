@@ -216,7 +216,10 @@ pub fn tick(game: &mut Game, tick: u64) {
             yaw: contact.yaw,
         });
     }
-    game.sound_queue.push((CLANK_SOUND, "wall_hit"));
+    // FUN_1403d1960 plays the clank for a weapon-class owner only, and a
+    // 500xxx id from a weapon plays at that weapon (FUN_1403dadf0).
+    let at = keyblade_origin(game, usize::from(hand == 1)).unwrap_or(game.sora.player.position);
+    game.sound_at.push((CLANK_SOUND, "wall_hit", at));
     let recoil = game.sora.player.wall_recoil(&game.wall.sstm, &game.clips);
     if recoil.is_some() {
         game.action_started = tick;

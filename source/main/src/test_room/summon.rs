@@ -1377,7 +1377,7 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
             key,
             facing,
             tick,
-            &mut game.sound_queue,
+            (&mut game.sound_at, None),
             &mut game.log,
         );
         if landed.is_some() {
@@ -1478,7 +1478,7 @@ fn land_swings(game: &mut Game, a: &mut Actor, tick: u64) {
                 key,
                 facing,
                 tick,
-                &mut game.sound_queue,
+                (&mut game.sound_at, None),
                 &mut game.log,
             );
             if landed.is_some() {

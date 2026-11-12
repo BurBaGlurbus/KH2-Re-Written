@@ -1586,6 +1586,12 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
         // A key `enemy_battle_hits` shows as one of Sora's own volumes.
         let key = super::party_room::SCENE_VOLUME | serial << 7 | 2 << 5;
         run.volume_slots.insert(key, slot);
+        // A 500xxx hit sound plays at the owner's weapon (FUN_1403dadf0):
+        // the friend's, or Sora's Keyblade.
+        let weapon = match member {
+            Some(i) => game.party[i].sound_weapon(),
+            None => super::keyblade_sound_weapon(game, 0),
+        };
         let Some(rt) = game.enemy.as_mut() else {
             return;
         };
@@ -1646,7 +1652,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             key,
             facing,
             tick,
-            &mut game.sound_queue,
+            (&mut game.sound_at, weapon),
             &mut game.log,
         );
         if let Some((at, direction, effect)) = landed {
