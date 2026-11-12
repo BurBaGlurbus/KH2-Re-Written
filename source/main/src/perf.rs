@@ -119,8 +119,9 @@ fn record_frame(
     limit: Option<Res<visual::frame_limit::FrameLimit>>,
 ) {
     let elapsed = fixed.elapsed();
-    let fixed_ticks =
-        ((elapsed - *last_fixed).as_secs_f64() / fixed.timestep().as_secs_f64()).round() as u32;
+    let fixed_ticks = (elapsed.saturating_sub(*last_fixed).as_secs_f64()
+        / fixed.timestep().as_secs_f64())
+    .round() as u32;
     *last_fixed = elapsed;
     let process_gib = store
         .get(&SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE)
