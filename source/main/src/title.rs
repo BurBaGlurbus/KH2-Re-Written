@@ -225,8 +225,6 @@ struct Session {
     theater: Option<crate::theater::Screen>,
     /// The event part a Theater pick starts.
     theater_request: Option<Vec<String>>,
-    /// The ending's Save: open the save menu once the title is up.
-    save_clear: bool,
     /// `--autoplay-theater`.
     theater_plan: bool,
     /// `--autoplay-theater-play`: the plan picks a scene.
@@ -573,7 +571,10 @@ fn tick(
         t.continue_only = crate::sandbox::on();
         let scene = t.main.scene;
         s.title = Some(t);
-        s.event(serde_json::json!({"event":"title_start","tick":tick,"scene":scene}));
+        s.event(
+            serde_json::json!({"event":"title_start","tick":tick,"scene":scene,
+            "theater":unlocked}),
+        );
         // The stream starts one yield after the main layout (FUN_1402b4590).
         s.bgm_wanted = true;
     }
@@ -712,23 +713,6 @@ fn tick(
         }
         let mut loaded = None;
         let widths = s.font.widths.clone();
-        if s.save_clear
-            && let Some(f) = s.files.as_mut()
-            && f.ui.is_none()
-        {
-            s.save_clear = false;
-            let menu = save::menu::Menu::new(
-                save::menu::Kind::SavePoint { world_map: false },
-                &f.backend,
-                f.last_slot,
-            );
-            f.ui = Some(visual::file_menu::FileMenu::new(
-                menu,
-                f.texts.clone(),
-                &f.menu.layout,
-                widths.clone(),
-            ));
-        }
         if s.savepoint_plan
             && tick == 720
             && let Some(f) = s.files.as_mut()
@@ -1019,7 +1003,6 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let mut files_plan = false;
     let mut savepoint_plan = false;
     let mut theater_resume = None;
-    let mut save_clear = false;
     let mut theater_plan = false;
     let mut theater_play = false;
     let mut look_plan = false;
@@ -1042,9 +1025,6 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                 savepoint_plan = true;
                 autoplay = options.next().cloned();
             }
-            // After the ending's Save (FUN_14031ad20(4, 10)): the save menu
-            // over the title with the clear image.
-            Some("--save-clear") => save_clear = true,
             Some("--theater-resume") => {
                 theater_resume = options
                     .next()
@@ -1124,25 +1104,12 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         m.name_hash,
         &new_game::message_ids(),
     )?);
-    let backend = if autoplay.is_some() {
-        match std::env::var_os("KH2RW_TEST_SAVE") {
-            Some(path) => save_files::FileBackend::from_test_file(Path::new(&path))?,
-            None => save_files::FileBackend::in_memory(save_files::synthetic_container()),
-        }
+    let mut backend = if autoplay.is_some() {
+        save_files::unattended_backend(Path::new(&args[0]))?
     } else {
         save_files::FileBackend::open(&crate::launcher::data_dir(), Path::new(&args[0]))?
     };
     // The Theater: its list, the saved files' flags and the title row.
-    let mut backend = backend;
-    if save_clear {
-        match std::fs::read(crate::save_files::handoff_path())
-            .ok()
-            .and_then(|b| save::data::SaveData::from_bytes(&b).ok())
-        {
-            Some(image) => backend.set_snapshot(image),
-            None => save_clear = false,
-        }
-    }
     let theater = if crate::sandbox::on() {
         None
     } else {
@@ -1254,7 +1221,6 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         loaded_image: None,
         theater,
         theater_request: None,
-        save_clear,
         theater_plan,
         theater_play,
         look_plan,

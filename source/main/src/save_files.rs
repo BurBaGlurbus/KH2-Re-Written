@@ -21,9 +21,36 @@ use visual::{
 /// room to the world map and back): a save file of its own under the data
 /// folder, kept beside the container.
 pub fn handoff_path() -> PathBuf {
-    crate::launcher::data_dir()
-        .join("saves")
-        .join("handoff.sav")
+    saves_dir(&crate::launcher::data_dir()).join("handoff.sav")
+}
+
+/// `KH2RW_SAVE_DIR=<folder>` [test aid]: the rewrite's save container and
+/// hand-over image live there instead of the data folder's `saves`, and a
+/// container that is not there yet starts empty (the original game's file
+/// is not read). Unattended chains use it to keep their saves apart.
+pub const SAVE_DIR: &str = "KH2RW_SAVE_DIR";
+
+fn test_save_dir() -> Option<PathBuf> {
+    std::env::var_os(SAVE_DIR)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn saves_dir(data_dir: &Path) -> PathBuf {
+    test_save_dir().unwrap_or_else(|| data_dir.join("saves"))
+}
+
+/// The backend of an unattended run's file menu: the `SAVE_DIR` store when
+/// one is named (saves there persist from part to part), else a supplied
+/// file (`KH2RW_TEST_SAVE`) or generated saves, both kept in memory.
+pub fn unattended_backend(root: &Path) -> Result<FileBackend, Box<dyn std::error::Error>> {
+    if test_save_dir().is_some() {
+        return FileBackend::open(&crate::launcher::data_dir(), root);
+    }
+    match std::env::var_os("KH2RW_TEST_SAVE") {
+        Some(path) => FileBackend::from_test_file(Path::new(&path)),
+        None => Ok(FileBackend::in_memory(synthetic_container())),
+    }
 }
 
 /// A test of the chain between programs: with `KH2RW_CHAIN=1` an unattended
@@ -127,6 +154,14 @@ impl FileBackend {
     pub fn open(data_dir: &Path, root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let exe = std::fs::read(root.join("KINGDOM HEARTS II FINAL MIX.exe"))?;
         let sbox = save::cipher::Sbox::from_executable(&exe)?;
+        if let Some(dir) = test_save_dir() {
+            let own = Store::new(dir.join(store::FILE_NAME), 1, sbox);
+            return Ok(Self {
+                container: own.load()?,
+                store: Some(own),
+                snapshot: None,
+            });
+        }
         let original = store::original_folder(&crate::launcher::install::game_documents());
         let id = original
             .as_deref()

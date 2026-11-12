@@ -1,17 +1,25 @@
-//! `kh2fm ending`: the screen after the staff roll (menu mode 0x0F,
+//! `kh2fm ending`: the screen after the staff roll (menu 0x0F, mode 10:
 //! FUN_14031b960 / FUN_14031be80 / FUN_14031c410). The ending writes the
 //! clear: progress flags 0x4848 and 0x4849, and the place "before the last
 //! battle" (eh18, entrance 99) (FUN_14039ac40). `ending.2ld` plays the
 //! "The End" picture the difficulty and Jiminy's Journal pick, with the
 //! BATTLE REPORT over it and `vagstream/End_Piano.win32.scd` playing.
-//! Decide saves (the save menu over the title), back ends the game without
-//! saving.
+//! Decide asks to save, back to end the game without saving.
+//!
+//! Save opens the save menu (FUN_14031ad20(4, 10): menu mode 4, the save
+//! menu FUN_1402eaea0, then mode 10, this screen again; FUN_14031aac0 moves
+//! the queue). Leaving it comes back to this screen as it was, the picture
+//! and the report held and End_Piano still playing (FUN_14031b960 "wiped":
+//! no second clear, no second stream); its Title Screen goes to the title
+//! and clears the queue (FUN_1402e9060). End Game's Yes goes to the title
+//! (game request 3).
 //!
 //! The report's texts are `ending.2ld` sequence 1 SpriteMessages playing
 //! their entry groups (FUN_14031c410); the Save (OK) and End Game (No /
 //! Yes) questions are sequence 0's box, rows, glove and LightCur
 //! (FUN_14031b020 / FUN_14031b220 / FUN_14031be80). Not ported: the wipe
-//! into the save menu and the pause-menu-hosted ("wiped") variant.
+//! (0x7554) between this screen and the save menu, and the pause-menu-hosted
+//! variant.
 use bevy::{app::AppExit, prelude::*};
 use data::{path_lookup::Library, probe_source::ProbeSource, sprite_sequence::Sequence};
 use std::path::PathBuf;
@@ -247,6 +255,8 @@ const DECIDE: u64 = 0x4;
 const CANCEL: u64 = 0x8;
 const LEFT: u64 = 0x40;
 const RIGHT: u64 = 0x80;
+const UP: u64 = 0x10;
+const DOWN: u64 = 0x20;
 
 /// se000 sounds (FUN_1402eb740 / FUN_1402f6270 with profile 1).
 const SOUND_MOVE: u32 = 1;
@@ -278,6 +288,13 @@ struct Ending {
     questions: [Vec<u8>; 2],
     answers: [Vec<u8>; 3],
     left: Option<bool>,
+    /// The save menu (`save.2ld`), open after Save; None when it is missing.
+    files: Option<crate::save_files::Files>,
+    /// Steam root and manifest, for the title.
+    source_args: [String; 2],
+    /// `--then-title <config>`: the title's config when no hand-over flow
+    /// is set (a part started directly).
+    then_title: Option<String>,
     autoplay: Option<Autoplay>,
     /// `--capture <new png> [--at <tick>]`: pictures for unattended checks.
     captures: Vec<(u32, PathBuf)>,
@@ -355,6 +372,96 @@ fn setup(
         e.icons.size,
         e.icons.texel_scale as f32,
     );
+    if let Some(f) = e.files.as_mut() {
+        for k in 0..f.menu.image_sizes.len() {
+            if let Some(t) = f.menu.replacements[k].take() {
+                f.sheets
+                    .push(frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale));
+            }
+        }
+    }
+}
+
+/// The title after this screen: the game's hand-over flow, else the title
+/// config this part was given, else (under the developer list) a line
+/// asking the launcher for it.
+fn to_title(e: &Ending) {
+    if crate::host::handoff("Title") {
+        return;
+    }
+    if let Some(config) = &e.then_title {
+        let [root, manifest] = &e.source_args;
+        crate::save_files::start_next(vec![
+            "title".to_owned(),
+            root.clone(),
+            manifest.clone(),
+            config.clone(),
+        ]);
+        return;
+    }
+    crate::load_timer::trace("handoff ending Title");
+    println!("kh2fm-handoff Title");
+}
+
+/// The save menu while it is open: true while it holds the screen. Leaving
+/// it brings this screen back as it was; Title Screen ends the part.
+fn file_menu_tick(e: &mut Ending, trig: u64, exit: &mut MessageWriter<AppExit>) -> bool {
+    let Some(f) = e.files.as_mut() else {
+        return false;
+    };
+    let Some(ui) = f.ui.as_mut() else {
+        return false;
+    };
+    let pressed = crate::save_files::inputs(trig, trig);
+    let layout = &f.menu.layout;
+    let mut sounds = Vec::new();
+    let mut title = false;
+    for ev in ui.frame(layout, &mut f.backend, &pressed) {
+        match ev {
+            save::menu::Event::Sound(n) => sounds.push(n as u32),
+            save::menu::Event::Saved { slot } => {
+                f.last_slot = Some(slot);
+                eprintln!(
+                    "Ending: the clear saved in slot {slot} at tick {}.",
+                    e.ticks
+                );
+            }
+            // FUN_1402e9060: game request 3, the queued return cleared.
+            save::menu::Event::ReturnToTitle => {
+                title = true;
+                ui.close(layout);
+            }
+            _ => ui.close(layout),
+        }
+    }
+    let finished = ui.is_finished();
+    if finished {
+        f.ui = None;
+    }
+    for s in sounds {
+        play(e, s);
+    }
+    if title {
+        eprintln!(
+            "Ending: Title Screen from the save menu at tick {}.",
+            e.ticks
+        );
+        if let Some(out) = e.output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.fade(MUSIC_KEY, 0., 1., audio::FadeEnd::Stop);
+        }
+        e.left = Some(true);
+        to_title(e);
+        exit.write(AppExit::Success);
+        return true;
+    }
+    if finished {
+        // Mode 10 again, wiped: the screen as it was, input back.
+        eprintln!("Ending: back from the save menu at tick {}.", e.ticks);
+        e.left = None;
+    }
+    true
 }
 
 fn play(e: &mut Ending, id: u32) {
@@ -704,27 +811,21 @@ fn tick(
             mixer.play(m.clip, MUSIC_KEY, m.volume, 1.);
         }
     }
-    let layout = &e.menu.layout;
-    e.task.update(layout, 1.);
-    let (Some(report_seq), Some(dialog_seq)) = (
-        layout.sequences.get(REPORT_SEQ),
-        layout.sequences.get(DIALOG_SEQ),
-    ) else {
-        return;
-    };
-    e.report.update(report_seq);
-    e.dialog_sprites.update(dialog_seq);
-    if let Some(q) = e.dialog.as_mut() {
-        q.place_light(&mut e.dialog_sprites, dialog_seq);
-    }
-    if e.left.is_some() {
-        return;
-    }
     let pressed = |k: &[KeyCode], b: GamepadButton| {
         keys.any_just_pressed(k.iter().copied()) || pads.iter().any(|p| p.just_pressed(b))
     };
     let mut trig = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks));
     for (bit, k, b) in [
+        (
+            UP,
+            &[KeyCode::ArrowUp, KeyCode::KeyW][..],
+            GamepadButton::DPadUp,
+        ),
+        (
+            DOWN,
+            &[KeyCode::ArrowDown, KeyCode::KeyS][..],
+            GamepadButton::DPadDown,
+        ),
         (
             DECIDE,
             &[KeyCode::Enter, KeyCode::Space][..],
@@ -749,6 +850,27 @@ fn tick(
         if pressed(k, b) {
             trig |= bit;
         }
+    }
+    // The save menu holds the screen; the report and picture wait as they
+    // were (FUN_14031b960 wiped: back in their hold groups).
+    if file_menu_tick(e, trig, &mut exit) {
+        return;
+    }
+    let layout = &e.menu.layout;
+    e.task.update(layout, 1.);
+    let (Some(report_seq), Some(dialog_seq)) = (
+        layout.sequences.get(REPORT_SEQ),
+        layout.sequences.get(DIALOG_SEQ),
+    ) else {
+        return;
+    };
+    e.report.update(report_seq);
+    e.dialog_sprites.update(dialog_seq);
+    if let Some(q) = e.dialog.as_mut() {
+        q.place_light(&mut e.dialog_sprites, dialog_seq);
+    }
+    if e.left.is_some() {
+        return;
     }
     let mut sounds = Vec::new();
     let mut moved = false;
@@ -809,29 +931,74 @@ fn tick(
     }
     if let Some(save) = leave {
         e.left = Some(save);
-        if let Some(out) = e.output.as_ref()
-            && let Ok(mut mixer) = out.mixer.lock()
-        {
-            // End Game fades the stream over 0x3c; Save keeps it playing in
-            // the exe (here the title's save menu has its own music).
-            mixer.fade(MUSIC_KEY, 0., 1., audio::FadeEnd::Stop);
-        }
         if save {
-            write_clear(&mut e.image);
+            // Save: the save menu, End_Piano still playing (DAT_140bef410
+            // = 1 keeps the stream); the screen comes back after it.
             if let Err(err) = crate::save_files::write_handoff(&e.image) {
                 eprintln!("Clear data could not be kept: {err}");
             }
-            crate::host::handoff_with("Title", &["--save-clear".to_owned()]);
+            match e.files.as_mut() {
+                Some(f) => {
+                    f.backend.set_snapshot(e.image.clone());
+                    let menu = save::menu::Menu::new(
+                        save::menu::Kind::SavePoint { world_map: false },
+                        &f.backend,
+                        f.last_slot,
+                    );
+                    f.ui = Some(visual::file_menu::FileMenu::new(
+                        menu,
+                        f.texts.clone(),
+                        &f.menu.layout,
+                        e.font.widths.clone(),
+                    ));
+                    eprintln!("Ending: the save menu opens at tick {}.", e.ticks);
+                }
+                None => e.left = None,
+            }
         } else {
-            // Game request 3: to the title, nothing saved.
-            crate::host::handoff("Title");
+            // End Game, Yes: game request 3, the title with nothing saved;
+            // the stream fades over 0x3c.
+            if let Some(out) = e.output.as_ref()
+                && let Ok(mut mixer) = out.mixer.lock()
+            {
+                mixer.fade(MUSIC_KEY, 0., 1., audio::FadeEnd::Stop);
+            }
+            eprintln!("Ending: End Game to the title at tick {}.", e.ticks);
+            to_title(e);
+            exit.write(AppExit::Success);
         }
-        exit.write(AppExit::Success);
     }
 }
 
 fn draw(ending: Res<Ending>, mut frame: ResMut<Ui2dFrame>) {
     let e = &*ending;
+    // The save menu over black: the wipe's callback takes the screen's
+    // sprites out (FUN_14031bc50) and the mode's exit frees them.
+    if let Some(f) = &e.files
+        && let Some(ui) = &f.ui
+    {
+        let font = Font {
+            widths: &e.font.widths,
+            pad: 1,
+        };
+        let d = ui.draw(&f.menu, &font);
+        for (image, quads) in d.art {
+            if let Some(&sheet) = f.sheets.get(image) {
+                frame.draws.push((sheet, quads));
+            }
+        }
+        for (sheet, quads) in d.sheets {
+            let slot = match sheet {
+                Sheet::Art(image) => f.sheets.get(image).copied(),
+                Sheet::Font => Some(e.font_sheet),
+                Sheet::Icon => Some(e.icon_sheet),
+            };
+            if let Some(slot) = slot {
+                frame.draws.push((slot, quads));
+            }
+        }
+        return;
+    }
     for b in menu_screen::draw(&e.menu, &e.task, [0, 0]) {
         if let Some(&sheet) = e.sheets.get(b.image) {
             frame.draws.push((sheet, b.quads));
@@ -868,8 +1035,9 @@ fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16
 }
 
 /// Builds the ending for the host: `ending <Steam-root> <manifest>
-/// [--load-image <save>] [--journal <percent>]`, and for unattended checks
-/// `[--autoplay <tick> [--autoplay-keys decide,back,left,right]]
+/// [--load-image <save>] [--journal <percent>] [--then-title <config>]`, and
+/// for unattended checks `[--autoplay <tick> [--autoplay-keys
+/// decide,back,left,right,up,down,none]]
 /// [--capture <png> [--at <tick>]]... [--quit-at <tick>]`.
 pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     if args.len() < 2 {
@@ -881,6 +1049,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut captures: Vec<(u32, PathBuf)> = Vec::new();
     let mut quit_at = None;
     let mut journal = 0i32;
+    let mut then_title = None;
     let mut options = args[2..].iter();
     let number = |o: Option<&PathBuf>| -> Result<u32, Box<dyn std::error::Error>> {
         o.and_then(|v| v.to_str())
@@ -903,6 +1072,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             // Jiminy's Journal completion, worked out where the chain
             // started (the room holds the Journal's tables).
             Some("--journal") => journal = number(options.next())? as i32,
+            Some("--then-title") => {
+                then_title = Some(
+                    options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or("--then-title needs a title config")?
+                        .to_owned(),
+                )
+            }
             Some("--autoplay") => {
                 autoplay = Some(Autoplay {
                     start: number(options.next())?,
@@ -920,6 +1098,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                         "back" => CANCEL,
                         "left" => LEFT,
                         "right" => RIGHT,
+                        "up" => UP,
+                        "down" => DOWN,
                         "none" => 0,
                         _ => return Err("unknown autoplay key".into()),
                     });
@@ -933,11 +1113,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     }
     let source = ProbeSource::bind_session(&args[0], &args[1])?;
     source.verify_session()?;
-    let image = match image_path {
+    let mut image = match image_path {
         Some(p) => save::data::SaveData::from_bytes(&std::fs::read(p)?)
             .map_err(|e| format!("save image rejected: {e:?}"))?,
         None => save::data::SaveData::blank(),
     };
+    // FUN_14031b960 on the story path (not wiped): the clear is written as
+    // the screen opens; End Game leaves it in memory only.
+    write_clear(&mut image);
     let mut library = Library::open(&source)?;
     let layout = ["menu/us/ending.2ld", "menu/ending.2ld"]
         .into_iter()
@@ -997,6 +1180,20 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     if let Ok(bytes) = library.read("se/se000.win32.scd") {
         banks.insert(bytes)?;
     }
+    let root = std::path::Path::new(&args[0]);
+    let backend = if autoplay.is_some() {
+        crate::save_files::unattended_backend(root)
+    } else {
+        crate::save_files::FileBackend::open(&crate::launcher::data_dir(), root)
+    };
+    let files =
+        match backend.and_then(|b| crate::save_files::Files::load(&source, (si, so, sh), b, 0)) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("Save menu unavailable: {e}");
+                None
+            }
+        };
     let output = audio::Output::open().ok();
     let ending = Ending {
         menu,
@@ -1018,6 +1215,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         questions: [text(QUESTION_SAVE), text(QUESTION_END)],
         answers: [text(ANSWER_OK), text(ANSWER_NO), text(ANSWER_YES)],
         left: None,
+        files,
+        source_args: [
+            args[0].to_string_lossy().into_owned(),
+            args[1].to_string_lossy().into_owned(),
+        ],
+        then_title,
         autoplay,
         captures,
         quit_at,
