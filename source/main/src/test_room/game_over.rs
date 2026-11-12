@@ -658,6 +658,8 @@ fn continue_reload(
             overview: false,
             fade: 0.,
         },
+        // FUN_140164c60 puts a new player's camera in mode 0 first.
+        player::follow_camera::Special::Hang { .. } => player::follow_camera::Special::None,
         s => s,
     };
     rig.previous_position = game.sora.player.position;

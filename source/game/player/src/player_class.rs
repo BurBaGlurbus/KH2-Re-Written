@@ -53,6 +53,12 @@ pub mod object {
 pub mod action {
     pub const IDLE: u8 = 0;
     pub const JUMP: u8 = 1;
+    /// `YS::ACTION_HANG`: hanging from a ledge (FUN_14040ea20 enters it from
+    /// the jump, FUN_1403cb680). Its enter starts camera mode 6.
+    pub const HANG: u8 = 2;
+    pub const CARPET: u8 = 0xa;
+    pub const CARPET_JUMP: u8 = 0x14;
+    pub const CARPET_BLOW: u8 = 0x15;
     pub const LION_DASH: u8 = 0x16;
     pub const LIGHT_CYCLE: u8 = 0x17;
     pub const LION_DASH_JUMP: u8 = 0x1a;
@@ -61,6 +67,51 @@ pub mod action {
     pub const MERMAN_SWIM: u8 = 0x27;
     pub const MERMAN_DOLPHIN: u8 = 0x28;
     pub const DEAD_SORA: u8 = 0x29;
+
+    /// Each action's flag word (+0xc of the static action objects at
+    /// 0x140750950.., which FUN_140409d20 hands out by index). The object's
+    /// +0xc names its current action (FUN_1403b4da0 sets it on every
+    /// change). `None`: the four actions built at start-up (0x1e, 0x22..0x24:
+    /// FUN_140554ba0, FUN_140554b60, FUN_14053adc0), whose base flags were not
+    /// read.
+    pub const FLAGS: [Option<u32>; 0x40] = {
+        let words: [u32; 0x40] = [
+            0x180, 0x181, 0x105, 0x100, 0x1c1, 0x102, 0x100, 0x101, // 0x00
+            0x142, 0x101, 0x4012a, 0x103, 0x101, 0x102, 0x311, 0x112, // 0x08
+            0x100, 0x4101, 0x4101, 0x902, 0x40123, 0x16b, 0x100, 0x20000, // 0x10
+            0x12902, 0x102, 0x101, 0x102, 0x0, 0x18a, 0, 0x502, // 0x18
+            0x502, 0x542, 0, 0, 0, 0x102, 0x102, 0x102, // 0x20
+            0x102, 0x102, 0x100, 0x1900, 0x1901, 0x1941, 0x902, 0x900, // 0x28
+            0x100, 0x101, 0x10a, 0x101, 0x10a, 0x50902, 0x102, 0x102, // 0x30
+            0x102, 0x10a, 0x802, 0x8900, 0x900, 0x2101, 0x900, 0x901, // 0x38
+        ];
+        let mut out = [None; 0x40];
+        let mut i = 0;
+        while i < 0x40 {
+            if !matches!(i, 0x1e | 0x22..=0x24) {
+                out[i] = Some(words[i]);
+            }
+            i += 1;
+        }
+        out
+    };
+
+    /// Flag 0x8: the move request is three-dimensional (FUN_1403a8fa0), and
+    /// the camera's right-stick zoom is held (FUN_1403babf0, read by the
+    /// field, first-person, lock-on and hang cameras). The carpet ride and
+    /// its blow, merman Sora's float and three world limits
+    /// (Ts::ACTION_LIMIT_MULAN, _PETERPAN, _RIKU: 0x32, 0x34, 0x39) have it.
+    pub const ZOOM_LOCK: u32 = 0x8;
+
+    /// The current action holds the camera zoom (FUN_1403babf0). Unknown
+    /// actions do not.
+    pub fn zoom_locked(action: u8) -> bool {
+        FLAGS
+            .get(usize::from(action))
+            .copied()
+            .flatten()
+            .is_some_and(|f| f & ZOOM_LOCK != 0)
+    }
 }
 
 /// How the class turns the stick into its move request (`YS::PLAYER` slot
@@ -203,6 +254,25 @@ mod tests {
         assert!(Class::Sora.drive_usable(0));
         assert!(!Class::Sora.drive_usable(LION_KIND));
         assert!(!Class::Merman.drive_usable(8));
+    }
+
+    #[test]
+    fn the_carpet_ride_and_the_merman_float_hold_the_camera_zoom() {
+        let locked: Vec<u8> = (0..0x40u8).filter(|&a| action::zoom_locked(a)).collect();
+        assert_eq!(locked, [0xa, 0x15, 0x1d, 0x32, 0x34, 0x39]);
+        // The carpet's jump, the merman's dash and the ledge hang do not.
+        for a in [
+            action::CARPET_JUMP,
+            action::MERMAN_SWIM,
+            action::HANG,
+            action::IDLE,
+        ] {
+            assert!(!action::zoom_locked(a), "{a:#x}");
+        }
+        // The merman's flag word (T462) and the start-up actions.
+        assert_eq!(action::FLAGS[usize::from(action::MERMAN)], Some(0x18a));
+        assert_eq!(action::FLAGS[0x1e], None);
+        assert!(!action::zoom_locked(0x40));
     }
 
     #[test]

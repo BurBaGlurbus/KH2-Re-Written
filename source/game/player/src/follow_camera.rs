@@ -109,7 +109,20 @@ pub enum Special {
     /// Mode 8 (FUN_140177c90), camera kind 3 (missions 0x32..0x34, the
     /// Light Cycle race): the eye straight behind the player's facing.
     Behind,
+    /// Mode 6 (FUN_140177600), the ledge hang (`YS::ACTION_HANG`, action 2):
+    /// its enter (FUN_14040efa0) starts the mode for the lead player (obj
+    /// +0x6c8 bit 7) and its leave (FUN_14040ef20) ends it. `first` is
+    /// DAT_140abe580 (the first frame finds the anchor); `anchor` is
+    /// DAT_14071a558, the look point for the whole hang.
+    Hang { first: bool, anchor: Vec3 },
 }
+
+/// Mode 6: the eye sits this far below the look point less the radius curve
+/// (FUN_1401772c0 subtracts DAT_1405b22f8 = -220; mode 0 uses 150).
+pub const HANG_EYE_DROP: f32 = 220.;
+/// Mode 6: the eye-target clip pushes off a hit polygon this far
+/// (FUN_140164940 with its last argument 1: DAT_140623bcc).
+pub const HANG_PUSH: f32 = 30.;
 
 /// Mode 5: the floor probe starts this far above the player
 /// (0x140623be4) and ends this far below (0x1405b22e4).
@@ -354,18 +367,34 @@ pub fn sphere_hit(spheres: &[Sphere], start: Vec3, end: Vec3) -> Option<Vec3> {
 /// cut with no polygon behind it ends exactly on the sphere. Returns the
 /// clipped end.
 pub fn clip_with(prev: Vec3, from: Vec3, to: Vec3, cast: Cast, spheres: &[Sphere]) -> Option<Vec3> {
+    clip_push(prev, from, to, cast, spheres, COLLISION_OFFSET)
+}
+
+/// FUN_140164940 with its push-off: `push` for a plain hit (5, or 30 when the
+/// last argument is 1, as mode 6 calls it); a surface-5 re-cast always
+/// pushes 5.
+pub fn clip_push(
+    prev: Vec3,
+    from: Vec3,
+    to: Vec3,
+    cast: Cast,
+    spheres: &[Sphere],
+    push: f32,
+) -> Option<Vec3> {
     let cut = sphere_hit(spheres, from, to);
     let to = cut.unwrap_or(to);
     let Some(hit) = cast(from, to) else {
         return cut;
     };
     let mut end = hit.point;
+    let mut push = push;
     if hit.surface == 5 {
         let delta = sub(to, prev);
         let probe = [delta[0] + prev[0], hit.point[1], delta[2] + prev[2]];
         end = cast(from, probe).map_or(probe, |second| second.point);
+        push = COLLISION_OFFSET;
     }
-    Some([0, 1, 2].map(|k| end[k] + hit.normal[k] * COLLISION_OFFSET))
+    Some([0, 1, 2].map(|k| end[k] + hit.normal[k] * push))
 }
 
 /// `clip_with` against the camera collision alone.
@@ -400,9 +429,10 @@ pub struct CameraInput {
     pub right_stick: f32,
     /// Swing directly behind the player and restore the mode radius.
     pub recenter: bool,
-    /// The follow target's zoom lock (FUN_1403babf0: bit 3 of the object the
-    /// follow reference's +0xc handle names). While set, manual zoom is
-    /// ignored unless `zoom_override` is. No supported actor sets it.
+    /// The follow target's zoom lock (FUN_1403babf0: flag 0x8 of its current
+    /// action, which obj+0xc names; see `player_class::action::zoom_locked`).
+    /// While set, manual zoom is ignored unless `zoom_override` is (mode 6
+    /// ignores the override).
     pub zoom_locked: bool,
     /// Pad bit 32 (R2) held: zoom stays allowed through the lock, and the
     /// field camera's automatic swing is paused.
@@ -429,6 +459,10 @@ pub struct CameraInput {
     pub aim_recenter: bool,
     /// The head's height above the player's root (PRTY word 12).
     pub head_lift: f32,
+    /// Mode 6's anchor source (FUN_1403b58c0): the follow object's first
+    /// live kind-0x11 collision shape's centre, else its target point. `None`
+    /// takes the player's position.
+    pub hang_point: Option<Vec3>,
 }
 
 impl CameraInput {
@@ -576,6 +610,26 @@ impl FollowCamera {
         };
     }
 
+    /// Mode 6's entry (FUN_1401774f0, from ACTION_HANG's enter FUN_14040efa0
+    /// for the lead player): first person ends (FUN_140164870), the mode
+    /// becomes 6 from any other, and the next frame finds the anchor. The
+    /// radius and yaw stay as they were.
+    pub fn enter_hang(&mut self) {
+        self.first_person = false;
+        self.special = Special::Hang {
+            first: true,
+            anchor: self.look_at_target,
+        };
+    }
+
+    /// ACTION_HANG's leave (FUN_14040ef20): mode 6 ends for the field camera
+    /// or, with a lock held, mode 2 (FUN_1401656f0).
+    pub fn leave_hang(&mut self) {
+        if matches!(self.special, Special::Hang { .. }) {
+            self.special = Special::None;
+        }
+    }
+
     /// Mode 5's cross-fade: the old view's opacity over the new (0..1), from
     /// DAT_140abcc50 = 128 / 24 × the frames left, out of 128.
     pub fn hub_fade(&self) -> f32 {
@@ -668,6 +722,93 @@ impl FollowCamera {
             self.eye = eye;
             self.eye_target = eye;
         }
+    }
+
+    /// Mode 6 (FUN_140177600). The first frame casts the camera ray from the
+    /// player to the hang point (FUN_1403b58c0) and keeps the hit, or the
+    /// point, as the anchor; the yaw target goes behind the facing, and the
+    /// targets stay as they were. After that: R3 puts the yaw target behind,
+    /// the radius back to the row's and the eye on its target; otherwise the
+    /// right stick turns (3 degrees a frame at full tilt, the yaw target
+    /// with it). The zoom runs unless the zoom lock holds (no R2 override
+    /// here). The eye target is placed from the anchor (FUN_1401772c0) and
+    /// clipped with the 30 push-off; on a hit the frame's radius and yaw
+    /// target go back and it is placed and clipped once more. Then the common
+    /// spring and mode 0's collision (FUN_140165700). [I] The update's
+    /// follow-object gate (class vt+0x78, FUN_1403a8e90 for Sora: mission,
+    /// event and object locks) is taken as open.
+    fn tick_hang(&mut self, input: &CameraInput, gain: f32, cast: Cast, spheres: &[Sphere]) {
+        let Special::Hang { first, anchor } = self.special else {
+            return;
+        };
+        if first {
+            let point = input.hang_point.unwrap_or(input.player_position);
+            let anchor = cast(input.player_position, point).map_or(point, |h| h.point);
+            self.yaw_target = behind(input.player_forward);
+            self.special = Special::Hang {
+                first: false,
+                anchor,
+            };
+        } else {
+            let (radius, yaw_target) = (self.radius, self.yaw_target);
+            let mode = self.mode;
+            if input.recenter {
+                self.yaw_target = behind(input.player_forward);
+                self.radius = mode.radius;
+                self.eye = self.eye_target;
+            } else if input.turn != 0. {
+                self.yaw = wrap(self.yaw + MANUAL_TURN * input.turn);
+                self.yaw_target = self.yaw;
+            }
+            // FUN_1401654d0 behind FUN_1403babf0 alone.
+            if !input.zoom_locked {
+                if input.zoom < 0. {
+                    self.radius = (self.radius + input.zoom * MANUAL_ZOOM).max(mode.radius_min);
+                } else if input.zoom > 0. {
+                    self.radius = (self.radius + input.zoom * MANUAL_ZOOM).min(mode.radius_max);
+                }
+            }
+            self.place_hang_eye(anchor);
+            let clip = |c: &Self| {
+                clip_push(
+                    c.eye_target_prev,
+                    c.look_at_target,
+                    c.eye_target,
+                    cast,
+                    spheres,
+                    HANG_PUSH,
+                )
+            };
+            if let Some(end) = clip(self) {
+                self.eye_target = end;
+                self.radius = radius;
+                self.yaw_target = yaw_target;
+                self.place_hang_eye(anchor);
+                if let Some(end) = clip(self) {
+                    self.eye_target = end;
+                }
+            }
+        }
+        self.spring_to_targets(gain);
+        if let Some(eye) = clip_with(self.eye_target_prev, self.look_at, self.eye, cast, spheres) {
+            self.eye = eye;
+            self.eye_target = eye;
+        }
+    }
+
+    /// FUN_1401772c0: the look target is the anchor; the yaw eases toward its
+    /// target by 10 degrees a frame (DAT_14071a594); the eye target is the
+    /// radius back along the yaw, 220 below the anchor less the radius curve.
+    fn place_hang_eye(&mut self, anchor: Vec3) {
+        self.look_at_target = anchor;
+        let d = self.radius - self.mode.radius_min;
+        self.yaw = approach(self.yaw, self.yaw_target, YAW_EASE);
+        let (s, c) = self.yaw.sin_cos();
+        self.eye_target = [
+            anchor[0] + self.radius * s,
+            anchor[1] + HANG_EYE_DROP - d * d * self.mode.up_curve,
+            anchor[2] + self.radius * c,
+        ];
     }
 
     /// Vertical field of view for a 640x480 screen at the mode's horizontal
@@ -846,6 +987,13 @@ impl FollowCamera {
             Special::Behind if input.watch_target.is_some() => self.special = Special::None,
             Special::Behind => {
                 self.tick_behind(input, gain, cast, spheres);
+                return;
+            }
+            // Lock-on keeps mode 6 too (FUN_140176910 spares 6 and 8); a
+            // watch (FUN_140176310) replaces it.
+            Special::Hang { .. } if input.watch_target.is_some() => self.special = Special::None,
+            Special::Hang { .. } => {
+                self.tick_hang(input, gain, cast, spheres);
                 return;
             }
             Special::None => {}
@@ -1823,6 +1971,125 @@ mod tests {
         camera.tick(&step, &|_, _| None);
         assert_eq!(camera.yaw, before);
     }
+    #[test]
+    fn the_hang_camera_finds_its_anchor_then_turns_and_zooms_from_it() {
+        let mut step = input([0., 0., 0.], [0., 0., 1.]);
+        let mut camera = FollowCamera::new(OUTDOOR, &step);
+        camera.first_person = true;
+        camera.yaw = 0.5;
+        camera.radius = 300.;
+        camera.enter_hang();
+        assert!(!camera.first_person);
+        // The first frame: the ray from the player to the hang point hits a
+        // ceiling at y = -100; the targets do not move yet.
+        step.hang_point = Some([0., -150., 40.]);
+        let before = camera.look_at_target;
+        let ceiling = |a: Vec3, b: Vec3| {
+            (b[1] < -100.).then_some(RayHit {
+                point: [a[0], -100., b[2] * 100. / 150.],
+                normal: [0., 1., 0.],
+                surface: 0,
+            })
+        };
+        camera.tick(&step, &ceiling);
+        let anchor = [0., -100., 40. * 100. / 150.];
+        assert_eq!(
+            camera.special,
+            Special::Hang {
+                first: false,
+                anchor
+            }
+        );
+        assert_eq!(camera.look_at_target, before);
+        assert_eq!(camera.yaw_target, behind([0., 0., 1.]));
+        assert_eq!((camera.yaw, camera.radius), (0.5, 300.));
+        // Then: a turn sets the yaw and its target; the zoom lock holds the
+        // zoom even with R2 held; the eye is 220 below the anchor less the
+        // curve.
+        step.hang_point = None;
+        step.turn = 1.;
+        step.zoom = 1.;
+        step.zoom_locked = true;
+        step.zoom_override = true;
+        camera.tick(&step, &|_, _| None);
+        assert_eq!(camera.yaw, wrap(0.5 + MANUAL_TURN));
+        assert_eq!(camera.yaw_target, camera.yaw);
+        assert_eq!(camera.radius, 300.);
+        assert_eq!(camera.look_at_target, anchor);
+        let (s, c) = camera.yaw.sin_cos();
+        let target = [
+            anchor[0] + 300. * s,
+            anchor[1] + HANG_EYE_DROP - 50. * 50. * OUTDOOR.up_curve,
+            anchor[2] + 300. * c,
+        ];
+        assert_eq!(camera.eye_target, target);
+        // Unlocked, the zoom moves out by 8.
+        step.turn = 0.;
+        step.zoom_locked = false;
+        camera.tick(&step, &|_, _| None);
+        assert_eq!(camera.radius, 308.);
+    }
+
+    #[test]
+    fn a_hang_eye_that_hits_a_wall_is_pushed_off_30_and_keeps_the_frames_radius() {
+        let step = input([0., 0., 0.], [0., 0., 1.]);
+        let mut camera = FollowCamera::new(OUTDOOR, &step);
+        camera.enter_hang();
+        camera.tick(&step, &|_, _| None);
+        let Special::Hang { anchor, .. } = camera.special else {
+            panic!("{:?}", camera.special);
+        };
+        assert_eq!(anchor, [0., 0., 0.]);
+        // A wall at z = -100 behind the player; zooming out pushes into it.
+        let wall = [[
+            [-1000., -1000., -100.],
+            [1000., -1000., -100.],
+            [0., 1000., -100.],
+        ]];
+        let cast = |a, b| triangle_hit(&wall, a, b);
+        let zoom = CameraInput { zoom: 1., ..step };
+        let radius = camera.radius;
+        camera.tick(&zoom, &cast);
+        // The zoom was undone by the hit. The eye target was clipped 30 off
+        // the wall; the post-spring clip then puts the eye 5 off it (mode 0's
+        // case of FUN_140165700) and the target with it.
+        assert_eq!(camera.radius, radius);
+        assert!((camera.eye[2] - (-95.)).abs() < 1e-3, "{:?}", camera.eye);
+        assert_eq!(camera.eye_target, camera.eye);
+        let direct = clip_push(
+            [0.; 3],
+            [0., 0., 0.],
+            [0., 0., -400.],
+            &cast,
+            &[],
+            HANG_PUSH,
+        );
+        assert_eq!(direct, Some([0., 0., -70.]));
+    }
+
+    #[test]
+    fn lock_on_keeps_the_hang_camera_and_a_watch_or_the_leave_ends_it() {
+        let step = input([0., 0., 0.], [0., 0., 1.]);
+        let mut camera = FollowCamera::new(OUTDOOR, &step);
+        camera.enter_hang();
+        let lock = CameraInput {
+            lock_target: Some([0., 0., 300.]),
+            ..step
+        };
+        camera.tick(&lock, &|_, _| None);
+        camera.tick(&lock, &|_, _| None);
+        assert!(matches!(camera.special, Special::Hang { first: false, .. }));
+        camera.leave_hang();
+        assert_eq!(camera.special, Special::None);
+        camera.enter_hang();
+        let watch = CameraInput {
+            watch_target: Some([0., 0., 300.]),
+            ..step
+        };
+        camera.tick(&watch, &|_, _| None);
+        assert_eq!(camera.special, Special::None);
+    }
+
     #[test]
     fn area_kind_picks_the_table_row() {
         assert_eq!(area_row(0, false), Some(OUTDOOR));

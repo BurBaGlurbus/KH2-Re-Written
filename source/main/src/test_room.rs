@@ -2118,6 +2118,51 @@ pub fn first_person_allowed(player: &Player, clips: &Clips) -> bool {
             if (QUICK_RUN..=QUICK_RUN_END).contains(&m) || (GLIDE..=GLIDE_STAND).contains(&m))
 }
 
+/// Sora's current action where it matters to the camera's zoom lock
+/// (FUN_1403babf0 reads obj+0xc): the carpet ride's, or merman Sora's
+/// ACTION_LM (0x1d), ACTION_LM_SWIM (0x27) in its dash. `None` for the
+/// room's other actions, none of which has the flag.
+fn zoom_action(game: &Game) -> Option<u8> {
+    use player::player_class::action;
+    if let Some(a) = carpet_room::action() {
+        return Some(a);
+    }
+    let p = &game.sora.player;
+    p.merman_tuning.is_some().then_some(if p.swim.dash {
+        action::MERMAN_SWIM
+    } else {
+        action::MERMAN
+    })
+}
+
+/// `KH2RW_TOUR_ZOOM=<from>-<to>` [tour aid]: the ticks the right stick
+/// zooms out.
+fn tour_zoom(tick: u64) -> bool {
+    static RANGE: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+    RANGE
+        .get_or_init(|| {
+            let v = std::env::var("KH2RW_TOUR_ZOOM").ok()?;
+            let (a, b) = v.split_once('-')?;
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        })
+        .is_some_and(|(a, b)| (a..=b).contains(&tick))
+}
+
+/// A `camera_zoom_lock` log event when the lock or the action changes, and
+/// one every 30 ticks of a zoom tour, with the camera radius as the last
+/// tick left it.
+fn log_zoom_lock(game: &mut Game, action: Option<u8>, locked: bool, radius: f32) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
+    let key = u32::from(action.unwrap_or(0xff)) | u32::from(locked) << 8;
+    let tick = game.tick;
+    let changed = LAST.swap(key, Ordering::Relaxed) != key;
+    if changed || tour_zoom(tick) && tick.is_multiple_of(30) {
+        game.event(serde_json::json!({"event":"camera_zoom_lock","tick":tick,
+            "action":action,"locked":locked,"radius":radius}));
+    }
+}
+
 pub fn camera_input(player: &Player, previous: [f32; 3], speed: f32) -> CameraInput {
     let [s, c] = [player.yaw.sin(), player.yaw.cos()];
     CameraInput {
@@ -10283,9 +10328,19 @@ pub fn simulate(
     camera.zoom = zoom.clamp(-1., 1.);
     camera.right_stick = right_stick;
     camera.recenter = std::mem::take(&mut rig.recenter_queued);
-    // Pad bit 32 (R2) keeps manual zoom allowed through the follow target's
-    // zoom lock; no supported actor sets the lock.
+    // [Tour aid] `KH2RW_TOUR_ZOOM=<from>-<to>`: the right stick zooms out
+    // over those ticks.
+    if tour_zoom(game.tick) {
+        camera.zoom = 1.;
+        camera.right_stick = 1.;
+    }
+    // FUN_1403babf0: the zoom lock is flag 0x8 of Sora's current action
+    // (the carpet ride, the merman's float); pad bit 32 (R2) keeps manual
+    // zoom allowed through it.
+    let action = zoom_action(&game);
+    camera.zoom_locked = action.is_some_and(player::player_class::action::zoom_locked);
     camera.zoom_override = game.pad.held & (1 << 32) != 0;
+    log_zoom_lock(&mut game, action, camera.zoom_locked, rig.camera.radius);
     // Mode 3 ends with its object, or when the lock button changes mode.
     if game.camera_watch.is_some() && boss::watch_anchor(&game, &gallery).is_none() {
         game.camera_watch = None;

@@ -51,6 +51,20 @@ pub fn riding() -> bool {
     RIDING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The ride's action (`player_class::action`, 0xff off the carpet).
+static ACTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xff);
+
+/// Sora's action while he rides: ACTION_CARPET (10), CARPETJUMP (0x14) or
+/// CARPETBLOW (0x15).
+pub fn action() -> Option<u8> {
+    let a = ACTION.load(std::sync::atomic::Ordering::Relaxed);
+    (a != 0xff).then_some(a)
+}
+
+fn set_action(a: Option<u8>) {
+    ACTION.store(a.unwrap_or(0xff), std::sync::atomic::Ordering::Relaxed);
+}
+
 fn f32_word(words: &[u32; 13], i: usize) -> f32 {
     f32::from_bits(words[i])
 }
@@ -104,6 +118,7 @@ pub fn tick(
             game.event(serde_json::json!({"event":"carpet_off","tick":tick}));
         }
         RIDING.store(false, std::sync::atomic::Ordering::Relaxed);
+        set_action(None);
         return;
     }
     if carpet.tuning.is_none() {
@@ -210,6 +225,11 @@ pub fn tick(
         ];
     }
     let state = rider.state;
+    set_action(Some(match state {
+        State::Ride => player::player_class::action::CARPET,
+        State::Jump => player::player_class::action::CARPET_JUMP,
+        State::Blow => player::player_class::action::CARPET_BLOW,
+    }));
     let pos = rider.pos;
     let h = Vec2::new(rider.vel[0], rider.vel[2]);
     game.sora.player.position = from_world(pos).to_array();
