@@ -51,7 +51,45 @@ pub struct MapMove {
     /// The floor plane's normal (obj+0x758) in the engine's frame, for the
     /// next tick's ground projection; (0, -1, 0) without a floor.
     pub normal: Vec3,
+    /// The object mesh the floor came from (CB+0x78 / obj+0x748 names its
+    /// collision world), None for the map's own floor or none.
+    pub floor_mesh: Option<Riding>,
 }
+
+/// What a body stands on after a grounded move (obj+0x9d8, FUN_140409e70):
+/// another object's collision mesh, by the host's key for that object and
+/// the mesh's index in its list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Riding {
+    pub owner: u64,
+    pub mesh: usize,
+}
+
+/// FUN_14040a0a0's answer for a rider standing at a point: the mesh's last
+/// placement moves the point by `carry` and turns headings by `turn`
+/// (radians, the object's own yaw sense). `lets_off` is the ridden object's
+/// side of FUN_1403bab20: its range 0x26 (`+0x18c` bit 28) or its type-13
+/// class bit (`+0x6c8` bit 15, FUN_14041a210) lets a rider step off the
+/// mesh's edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ride {
+    pub carry: Vec3,
+    pub turn: f32,
+    pub lets_off: bool,
+}
+
+/// What FUN_1403b9090 adds to a body's solve while it rides: the carry
+/// joins the move after a grounded move is turned into the floor plane,
+/// and CB+0x84 (obj+0x754) widens the floor contact test by `snap`
+/// ([`RIDE_SNAP`] while obj+0x9d8 is set, else 0).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Carry {
+    pub displacement: Vec3,
+    pub snap: f32,
+}
+
+/// CB+0x84 while riding (DAT_14074b064).
+pub const RIDE_SNAP: f32 = 30.;
 
 /// The world around the actor.
 pub trait Env {
@@ -67,8 +105,9 @@ pub trait Env {
     }
     /// FUN_1403b9090's solve for a body (FUN_14016fec0): a grounded move is
     /// first turned into the floor plane whose normal (engine frame) the
-    /// last move left. `None` when the host has no map solver; the object
-    /// then moves by [`Env::movement`].
+    /// last move left; `carry` is added after that, unturned. `None` when
+    /// the host has no map solver; the object then moves by
+    /// [`Env::movement`].
     fn collide(
         &self,
         _body: &MapBody,
@@ -76,7 +115,13 @@ pub trait Env {
         _displacement: Vec3,
         _airborne: bool,
         _normal: Vec3,
+        _carry: Carry,
     ) -> Option<MapMove> {
+        None
+    }
+    /// FUN_14040a0a0 for a body that stands on `riding` at `at`: None when
+    /// the host has no such mesh (or no last placement for it).
+    fn ride(&self, _riding: Riding, _at: Vec3) -> Option<Ride> {
         None
     }
     /// The engine's ground probe (0 level, 1 higher, 2 lower, 3 no ground).

@@ -52,8 +52,10 @@ impl Env for BodyFloor {
         d: Vec3,
         _: bool,
         normal: Vec3,
+        carry: crate::env::Carry,
     ) -> Option<crate::env::MapMove> {
-        let mut position = [from[0] + d[0], from[1] + d[1], from[2] + d[2]];
+        let c = carry.displacement;
+        let mut position = [0, 1, 2].map(|k| from[k] + d[k] + c[k]);
         let floor = position[0] < 100.;
         if floor && position[1] <= 0. {
             position[1] = 0.;
@@ -62,6 +64,7 @@ impl Env for BodyFloor {
             position,
             no_floor: !(floor && position[1] <= 1.),
             normal,
+            floor_mesh: None,
         })
     }
     fn clips(&self, _: u32) -> &dyn Clips {
@@ -82,6 +85,145 @@ const BODY: crate::env::MapBody = crate::env::MapBody {
     mode: 0,
     class: 1,
 };
+
+/// A lift: a floor at y = 0 for 200 <= x < 400 that comes from object 7's
+/// mesh 1, nothing elsewhere. Each ride carries 2 along x and turns 0.1;
+/// the snaps the solves got are kept.
+struct Lift {
+    lets_off: bool,
+    snaps: std::cell::RefCell<Vec<f32>>,
+}
+
+const LIFT: crate::env::Riding = crate::env::Riding { owner: 7, mesh: 1 };
+
+impl Lift {
+    fn new(lets_off: bool) -> Self {
+        Self {
+            lets_off,
+            snaps: Default::default(),
+        }
+    }
+}
+
+impl Env for Lift {
+    fn floor(&self, _: f32, _: f32, _: f32) -> Option<f32> {
+        None
+    }
+    fn collide(
+        &self,
+        _: &crate::env::MapBody,
+        from: Vec3,
+        d: Vec3,
+        _: bool,
+        normal: Vec3,
+        carry: crate::env::Carry,
+    ) -> Option<crate::env::MapMove> {
+        self.snaps.borrow_mut().push(carry.snap);
+        let c = carry.displacement;
+        let mut position = [0, 1, 2].map(|k| from[k] + d[k] + c[k]);
+        let on = (200. ..400.).contains(&position[0]);
+        if on && position[1] <= 0. {
+            position[1] = 0.;
+        }
+        let floor = on && position[1] <= 1.;
+        Some(crate::env::MapMove {
+            position,
+            no_floor: !floor,
+            normal,
+            floor_mesh: floor.then_some(LIFT),
+        })
+    }
+    fn ride(&self, riding: crate::env::Riding, _: Vec3) -> Option<crate::env::Ride> {
+        (riding == LIFT).then_some(crate::env::Ride {
+            carry: [2., 0., 0.],
+            turn: 0.1,
+            lets_off: self.lets_off,
+        })
+    }
+    fn clips(&self, _: u32) -> &dyn Clips {
+        &Thirty
+    }
+    fn player_position(&self) -> Vec3 {
+        [0.; 3]
+    }
+    fn target_position(&self, _: u32) -> Option<Vec3> {
+        None
+    }
+}
+
+#[test]
+fn a_grounded_move_onto_a_mesh_rides_it_next_tick() {
+    // FUN_1403b9090 -> FUN_140409e70 keeps the mesh (obj+0x9d8); the next
+    // FUN_1403b89a0 carries the body by FUN_14040a0a0's displacement, turns
+    // it (FUN_1403b7a80) and widens the floor test (CB+0x84 = 30).
+    let lift = Lift::new(false);
+    let mut s = Sysobj::bare();
+    s.map_body = Some(BODY);
+    s.position = [300., 0., 0.];
+    s.end_tick(&lift);
+    assert_eq!(s.riding, Some(LIFT));
+    assert!(close(s.position[0], 300.));
+    // The wished heading turns with it (+0x7a8); no turn rate of its own.
+    s.turn_rate = 0.;
+    s.wish_yaw = Some(0.5);
+    s.end_tick(&lift);
+    assert!(close(s.position[0], 302.) && close(s.yaw, 0.1));
+    assert_eq!(s.wish_yaw.map(|w| (w * 1e4).round()), Some(6000.));
+    assert_eq!(s.riding, Some(LIFT));
+    assert_eq!(*lift.snaps.borrow(), vec![0., 30.]);
+    // The tick's displacement counts the carry.
+    assert!(close(s.moved[0], 2.));
+    // A host that no longer has the mesh drops the ride.
+    let mut s2 = Sysobj::bare();
+    s2.map_body = Some(BODY);
+    s2.position = [300., 0., 0.];
+    s2.riding = Some(crate::env::Riding { owner: 8, mesh: 0 });
+    s2.end_tick(&lift);
+    assert!(close(s2.position[0], 300.) && close(s2.yaw, 0.));
+    assert_eq!(s2.riding, Some(LIFT));
+}
+
+#[test]
+fn a_rider_refuses_the_mesh_edge_unless_its_object_lets_it_off() {
+    // FUN_1403bab20: riding (obj+0x9d8) an object without range 0x26 or the
+    // type-13 bit refuses edges; the probe (5 + 0.2 x 150, plus the carry)
+    // ends past x = 400, so only the carry is left of the move.
+    let walk = |lets_off: bool| {
+        let lift = Lift::new(lets_off);
+        let mut s = Sysobj::bare();
+        s.map_body = Some(BODY);
+        s.position = [380., 0., 0.];
+        s.end_tick(&lift);
+        assert_eq!(s.riding, Some(LIFT));
+        s.move_direction = [1., 0., 0.];
+        s.move_speed = 5.;
+        s.end_tick(&lift);
+        s
+    };
+    let held = walk(false);
+    assert!(close(held.position[0], 382.) && !held.is_jump());
+    // Let off, the step is taken; at 387 the floor is still under it.
+    let free = walk(true);
+    assert!(close(free.position[0], 387.) && !free.is_jump());
+}
+
+#[test]
+fn stepping_off_a_ridden_mesh_falls_with_the_own_move_only() {
+    // FUN_1403b9090's leave branch takes param_2, the object's own move:
+    // the ride's carry of 2 is not in the fall's velocity.
+    let lift = Lift::new(true);
+    let mut s = Sysobj::bare();
+    s.map_body = Some(BODY);
+    s.position = [396., 0., 0.];
+    s.end_tick(&lift);
+    s.move_direction = [1., 0., 0.];
+    s.move_speed = 5.;
+    s.end_tick(&lift);
+    assert!(close(s.position[0], 403.) && s.is_jump());
+    assert_eq!(s.riding, None);
+    let (_, v) = s.jump.expect("falling");
+    assert!((v[0] - 5.).abs() < 1e-4, "{v:?}");
+}
 
 #[test]
 fn a_body_leaves_and_lands_by_the_solver_not_the_room_floor() {

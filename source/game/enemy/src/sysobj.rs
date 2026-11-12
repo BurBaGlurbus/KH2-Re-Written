@@ -396,6 +396,18 @@ pub struct Sysobj {
     pub no_floor: bool,
     /// obj+0x758: the floor normal the last solve left (engine frame).
     pub floor_normal: Vec3,
+    /// obj+0x9d8: the object mesh the last grounded move ended on
+    /// (FUN_140409e70); the next tick rides it (FUN_14040a0a0).
+    pub riding: Option<crate::env::Riding>,
+    /// This tick's ride, taken at the start of the movement: the carry not
+    /// yet put into a move, and whether the ridden object lets riders off
+    /// its edges (FUN_1403bab20).
+    ride_carry: Option<Vec3>,
+    ride_lets_off: bool,
+    /// The object's own move this tick as FUN_1403b9090 gets it (param_2:
+    /// before the edge refusal, the push and the ride): the leave branch's
+    /// velocity.
+    own_move: Vec3,
     pub target: Target,
     /// +0x9f4: spawn arguments, and the spawn type byte at +0x1c.
     pub spawn_args: [i32; 8],
@@ -759,6 +771,9 @@ pub mod class_flag {
     /// members, friends, Mickey. FUN_1403dadf0 plays their 500xxx ids at
     /// their slot-0 weapon.
     pub const PARTY_OBJECT: u32 = 1 << 2;
+    /// +0x6c8 bit 15: the class objentry type 0xd builds (FUN_14041a210).
+    /// FUN_1403bab20 lets an object riding its meshes step off their edges.
+    pub const TYPE_13: u32 = 1 << 15;
     /// +0x6c8 bit 6: a weapon object (FUN_1403ef750 sets it).
     pub const WEAPON: u32 = 1 << 6;
     /// +0x6c8 bit 3: the object follows routes (a townsperson); read by
@@ -840,6 +855,10 @@ impl Sysobj {
             map_body: None,
             no_floor: false,
             floor_normal: [0., -1., 0.],
+            riding: None,
+            ride_carry: None,
+            ride_lets_off: true,
+            own_move: [0.; 3],
             target: Target::default(),
             spawn_args: [0; 8],
             appear_way: -1,
@@ -1162,6 +1181,7 @@ impl Sysobj {
                 self.pattern_mask |= 0x8404;
             }
             4 | 0x15 => self.class_flags |= class_flag::ZAKO,
+            0xd => self.class_flags |= class_flag::TYPE_13,
             _ => {}
         }
     }
@@ -1223,29 +1243,67 @@ impl Sysobj {
     /// FUN_1403bab20: a grounded object that may not step off an edge: range
     /// 0x1d (`+0x18c` bit 23), a battle object still knocked back
     /// (`+0xd30` > 0), or one whose type FUN_1403b5dc0 reads as 0xf (the
-    /// objentry type byte, for anything but the leader). [U] The branch for
-    /// an object carrying a rider (+0x9d8) needs the rider's flags, and no
-    /// object here rides another.
+    /// objentry type byte, for anything but the leader). An object riding
+    /// a mesh (obj+0x9d8) refuses them too unless the ridden object lets it
+    /// off ([`crate::env::Ride::lets_off`]).
     fn refuses_edges(&self) -> bool {
         self.motion.flags.word & 0x80_0000 != 0
+            || self.riding.is_some() && !self.ride_lets_off
             || self.class_flags & class_flag::BATTLE != 0
                 && self.knock.is_some_and(|k| k.speed > 0.)
             || self.class_flags & class_flag::LEADER == 0 && self.objentry_type == 0xf
+    }
+
+    /// FUN_1403b89a0 -> FUN_14040a0a0 at the start of the movement: an
+    /// object that stood on a mesh after its last move is carried by the
+    /// mesh's change from its previous placement to its current one, and
+    /// its heading and wished heading turn with it (FUN_1403b7a80, unless
+    /// +0x9b8 bit 3, which only a carried object gets). The carry joins this
+    /// tick's first move ([`Sysobj::apply_movement`]). A host without that
+    /// mesh any more drops the ride.
+    fn take_ride(&mut self, env: &dyn Env) {
+        self.ride_carry = None;
+        self.ride_lets_off = true;
+        let Some(riding) = self.riding else {
+            return;
+        };
+        let Some(ride) = env.ride(riding, self.position) else {
+            self.riding = None;
+            return;
+        };
+        self.ride_carry = Some(ride.carry);
+        self.ride_lets_off = ride.lets_off;
+        self.yaw = wrap(self.yaw + ride.turn);
+        if let Some(w) = self.wish_yaw.as_mut() {
+            *w = wrap(*w + ride.turn);
+        }
     }
 
     /// Applies a requested displacement through the collision world.
     fn apply_movement(&mut self, wished: Vec3, env: &dyn Env) {
         let from = self.position;
         let mut wished = wished;
+        self.own_move = wished;
+        // FUN_1403b9090 puts the ride's displacement into the move after the
+        // floor projection, and CB+0x84 is DAT_14074b064 while riding.
+        let carry = crate::env::Carry {
+            displacement: self.ride_carry.take().unwrap_or([0.; 3]),
+            snap: if self.riding.is_some() {
+                crate::env::RIDE_SNAP
+            } else {
+                0.
+            },
+        };
+        let air = self.air_query();
         // FUN_1403b9090's grounded step: an object that refuses edges probes
         // its move, turned into the floor plane keeping its length (the body
         // solve projects a grounded move the same way), lengthened by 0.2 x
-        // its body radius (DAT_14074b060), with a body solve (FUN_1403ba750);
-        // no floor there, and it stays where it is and a battle object's
-        // knock-back (+0xd24..+0xd30) ends. The probe adds the ride's
-        // displacement (FUN_14040a0a0), none here.
+        // its body radius (DAT_14074b060), plus the ride's carry, with a
+        // body solve (FUN_1403ba750); no floor there, and only the carry is
+        // left of the move and a battle object's knock-back (+0xd24..+0xd30)
+        // ends.
         if let Some(body) = self.map_body.as_ref()
-            && !self.air_query()
+            && !air
             && self.refuses_edges()
         {
             let len =
@@ -1254,7 +1312,7 @@ impl Sysobj {
                 let k = (EDGE_PROBE * body.radius + len) / len;
                 let probe = wished.map(|v| v * k);
                 if env
-                    .collide(body, from, probe, false, self.floor_normal)
+                    .collide(body, from, probe, false, self.floor_normal, carry)
                     .is_some_and(|m| m.no_floor)
                 {
                     if self.class_flags & class_flag::BATTLE != 0 {
@@ -1267,19 +1325,28 @@ impl Sysobj {
         let solved = self
             .map_body
             .as_ref()
-            .and_then(|body| env.collide(body, from, wished, self.air_query(), self.floor_normal));
+            .and_then(|body| env.collide(body, from, wished, air, self.floor_normal, carry));
+        // FUN_140409f30 then FUN_140409e70: a move outside the air query
+        // whose floor came from an object's mesh rides it next tick; any
+        // other move (or no solve) leaves nothing ridden.
+        self.riding = None;
         if let Some(m) = solved {
             self.position = m.position;
             self.no_floor = m.no_floor;
             self.floor_normal = m.normal;
+            if !air {
+                self.riding = m.floor_mesh;
+            }
         } else {
-            self.position = env.movement(from, wished);
+            let c = carry.displacement;
+            self.position = env.movement(from, [0, 1, 2].map(|k| wished[k] + c[k]));
         }
         self.wished = wished;
         self.moved = sub(self.position, from);
         // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
-        // SSTM +0x00 of its rise bumped the head.
-        self.head_bump = wished[1] > 0. && self.moved[1] / wished[1] < self.sstm.ceiling_stop;
+        // SSTM +0x00 of its rise bumped the head; the ride counts in both.
+        let rise = wished[1] + carry.displacement[1];
+        self.head_bump = rise > 0. && self.moved[1] / rise < self.sstm.ceiling_stop;
     }
 
     /// The floor an air move came down on this tick, if it did. With a map
@@ -1454,6 +1521,13 @@ impl Sysobj {
         let clips = env.clips(self.model);
         let no_control = self.motion.flags.word & motion::flag::NO_CONTROL != 0;
         let reacting = self.reaction != Reaction::None && self.hp > 0;
+        // FUN_1403b89a0's carried branch drops what the object rode
+        // (FUN_140409f30); any other object that moves takes its ride first.
+        if self.attached.is_some() {
+            self.riding = None;
+        } else if !self.camera_space && self.limit_stand.is_none() {
+            self.take_ride(env);
+        }
         if reacting {
             self.update_reaction(clips, env);
         }
@@ -1558,6 +1632,11 @@ impl Sysobj {
         }
         self.request_direction = [0.; 3];
         self.request_speed = 0.;
+        // A tick whose modes moved nothing still rides: FUN_1403b9090 runs
+        // with the carry alone.
+        if self.ride_carry.is_some() {
+            self.apply_movement([0.; 3], env);
+        }
     }
 
     /// One step of `YS::ACTION_LIGHTCYCLE` for a battle object (obj+0x6c8
@@ -2264,10 +2343,12 @@ impl Sysobj {
         if on_floor || w & 0x80_0000 != 0 {
             return;
         }
-        // The velocity (+0x20) becomes this tick's move, its length capped at
-        // 8 a tick (DAT_140623bac): the fall the script or the engine starts
+        // The velocity (+0x20) becomes this tick's own move (param_2: before
+        // the edge refusal, the push and the ride), normalised and scaled to
+        // its length over the frame time (DAT_140717480, 1), capped at 8 a
+        // tick (DAT_140623bac): the fall the script or the engine starts
         // next carries it.
-        let d = self.moved;
+        let d = self.own_move;
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if len > 0. {
             let k = len.min(LEAVE_SPEED_CAP) / len;

@@ -1718,6 +1718,23 @@ pub struct ObjectColliders {
     /// stood on (FUN_140163b80 sets +0x10 bit 0).
     pub solid: bool,
     pub meshes: Vec<ObjectMesh>,
+    /// FUN_1403bab20's side of the owner, as of its last update: its range
+    /// 0x26 (`+0x18c` bit 28) or its type-13 class bit (`+0x6c8` bit 15)
+    /// lets an object riding these meshes step off their edges.
+    pub lets_riders_off: bool,
+}
+
+/// One body's solve through [`MapWorld::body_move_riding`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyMoved {
+    /// The feet, scene side.
+    pub position: [f32; 3],
+    /// CB+0x74 bit 0.
+    pub no_floor: bool,
+    /// The floor normal, engine frame.
+    pub normal: [f32; 3],
+    /// The object mesh (owner, index) the floor came from (CB+0x78).
+    pub floor_mesh: Option<(u64, usize)>,
 }
 
 pub struct ObjectMesh {
@@ -1790,8 +1807,17 @@ impl MapWorld {
                     previous: None,
                 })
                 .collect(),
+            lets_riders_off: false,
         });
         id
+    }
+
+    /// The owner's FUN_1403bab20 flags for its riders, kept with its meshes.
+    pub fn set_lets_riders_off(&self, owner: u64, lets_off: bool) {
+        let mut list = self.colliders.lock().expect("colliders");
+        for c in list.iter_mut().filter(|c| c.owner == owner) {
+            c.lets_riders_off = lets_off;
+        }
     }
 
     /// FUN_140409de0: the meshes of objects `keep` refuses leave the solve.
@@ -1878,15 +1904,52 @@ impl MapWorld {
     /// mesh, where that mesh's last placement carries a point at `at`
     /// (scene) and by how much it turns his heading (scene yaw).
     pub fn ride(&self, at: Vec3) -> Option<(Vec3, f32)> {
-        let (owner, mesh) = (*self.riding.lock().expect("riding"))?;
+        let riding = (*self.riding.lock().expect("riding"))?;
+        self.ride_on(riding, at.to_array())
+            .map(|(d, turn, _)| (Vec3::from_array(d), turn))
+    }
+
+    /// FUN_1403b89a0 -> FUN_14040a0a0 for a body that moves through
+    /// [`player::World::collide`] (a party member, with the solver's ride
+    /// set to its own first): what it stood on after its last move carries
+    /// its feet at `at` (scene) through one solve with CB+0x84's snap, and
+    /// what it stands on after that becomes the solver's ride. Returns the
+    /// feet and the turn (scene yaw); None when it stood on no placed mesh
+    /// (the ride is then dropped).
+    pub fn ride_body(&self, at: [f32; 3]) -> Option<([f32; 3], f32)> {
+        let riding = self.riding()?;
+        let Some((carry, turn, _)) = self.ride_on(riding, at) else {
+            self.set_riding(None);
+            return None;
+        };
+        let normal = *self.floor_normal.lock().expect("floor normal");
+        let m = self.body_move_riding(
+            &SORA_BODY,
+            at,
+            [0.; 3],
+            false,
+            normal,
+            None,
+            (carry, enemy::env::RIDE_SNAP),
+        );
+        self.set_riding(m.floor_mesh);
+        Some((m.position, turn))
+    }
+
+    /// FUN_14040a0a0 for any body standing on `riding` (owner, mesh) at
+    /// `at` (scene): the carry (scene), the turn (scene yaw) and whether the
+    /// owner lets riders off the edges (FUN_1403bab20).
+    pub fn ride_on(&self, riding: (u64, usize), at: [f32; 3]) -> Option<([f32; 3], f32, bool)> {
+        let (owner, mesh) = riding;
         let list = self.colliders.lock().expect("colliders");
-        let m = list.iter().find(|c| c.owner == owner)?.meshes.get(mesh)?;
+        let c = list.iter().find(|c| c.owner == owner)?;
+        let m = c.meshes.get(mesh)?;
         let previous = m.previous?;
-        let p = engine(at.to_array());
+        let p = engine(at);
         let carried = m.world.carried(&previous, p);
         let d = engine([carried[0] - p[0], carried[1] - p[1], carried[2] - p[2]]);
         // Engine yaw Y = pi - scene yaw: an engine turn is the opposite one.
-        Some((Vec3::from_array(d), -m.world.carried_turn(&previous)))
+        Some((d, -m.world.carried_turn(&previous), c.lets_riders_off))
     }
 
     /// Puts another body's previous floor normal and material in place of
@@ -1929,11 +1992,40 @@ impl MapWorld {
         normal: [f32; 3],
         own: Option<u32>,
     ) -> ([f32; 3], bool, [f32; 3]) {
+        let m = self.body_move_riding(
+            body,
+            start,
+            displacement,
+            airborne,
+            normal,
+            own,
+            ([0.; 3], 0.),
+        );
+        (m.position, m.no_floor, m.normal)
+    }
+
+    /// [`MapWorld::body_move`] for a body that may ride: `carry` (scene
+    /// displacement, CB+0x84 snap) joins the move after a grounded move is
+    /// turned into the floor plane (FUN_1403b9090), and the result names the
+    /// object mesh the floor came from.
+    #[allow(clippy::too_many_arguments)]
+    pub fn body_move_riding(
+        &self,
+        body: &Body,
+        start: [f32; 3],
+        displacement: [f32; 3],
+        airborne: bool,
+        normal: [f32; 3],
+        own: Option<u32>,
+        carry: ([f32; 3], f32),
+    ) -> BodyMoved {
         let mut d = engine(displacement);
         if !airborne {
             d = collision::project_on_floor(d, [-normal[0], -normal[1], -normal[2]]);
         }
-        self.with_colliders(|colliders, _| {
+        let c = engine(carry.0);
+        let d = [d[0] + c[0], d[1] + c[1], d[2] + c[2]];
+        self.with_colliders(|colliders, owners| {
             let s = collision::solve_with(
                 &self.world,
                 colliders,
@@ -1943,11 +2035,20 @@ impl MapWorld {
                     start: engine(start),
                     displacement: d,
                     airborne,
-                    extra_snap: 0.,
+                    extra_snap: carry.1,
                 },
             );
             let floor = collision::floor_info_with(&self.world, colliders, &s);
-            (engine(s.position), s.no_floor, floor.normal)
+            let floor_mesh = s
+                .collider
+                .filter(|_| s.floor_from_collider && !s.no_floor)
+                .and_then(|i| owners.get(i).copied());
+            BodyMoved {
+                position: engine(s.position),
+                no_floor: s.no_floor,
+                normal: floor.normal,
+                floor_mesh,
+            }
         })
     }
 
@@ -2120,6 +2221,13 @@ impl player::World for MapWorld {
             let n = *self.floor_normal.lock().expect("floor normal");
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
+        // FUN_1403b9090 sets CB+0x84 to DAT_14074b064 while obj+0x9d8 holds
+        // a ridden object, else 0.
+        let snap = if self.riding.lock().expect("riding").is_some() {
+            enemy::env::RIDE_SNAP
+        } else {
+            0.
+        };
         // FUN_14016fec0 with the objects' meshes that are switched on.
         let (s, floor, riding) = self.with_colliders(|colliders, owners| {
             let s = collision::solve_with(
@@ -2131,7 +2239,7 @@ impl player::World for MapWorld {
                     start: engine(start),
                     displacement: d,
                     airborne,
-                    extra_snap: 0.,
+                    extra_snap: snap,
                 },
             );
             let floor = collision::floor_info_with(&self.world, colliders, &s);
@@ -2442,5 +2550,124 @@ mod command_layout_tests {
         assert_eq!(far_plane(2, 8), FAR_PLANE);
         assert_eq!(sky_scale(2, 14), 0.01);
         assert_eq!(sky_scale(2, 8), 1.);
+    }
+}
+
+#[cfg(test)]
+mod ride_tests {
+    use super::*;
+    use data::room_collision::{CollisionMesh, Node, Polygon, RoomCollision};
+
+    /// A generated 2000-square floor at y = 0 (engine frame, Y down).
+    fn floor() -> collision::World {
+        let v = |x: f32, z: f32| [x, 0., z, 1.].map(f32::to_bits);
+        let c = RoomCollision {
+            version: 1,
+            depth: 0,
+            kind: 0,
+            table_spans: [[0; 2]; 8],
+            nodes: vec![Node {
+                children: [-1; 8],
+                bounds: [-2000, -2000, -2000, 2000, 2000, 2000],
+                mesh_range: [0, 1],
+            }],
+            meshes: vec![CollisionMesh {
+                bounds: [-1000, -10, -1000, 1000, 10, 1000],
+                polygon_range: [0, 1],
+                visibility: 0,
+                group: 0,
+                padding: 0,
+            }],
+            polygons: vec![Polygon {
+                ground: 3,
+                floor_level: 0,
+                vertices: [0, 1, 2, 3],
+                plane: 0,
+                bounding_box: -1,
+                attribute: 0,
+            }],
+            vertex_bits: vec![
+                v(-1000., -1000.),
+                v(1000., -1000.),
+                v(1000., 1000.),
+                v(-1000., 1000.),
+            ],
+            plane_bits: vec![[0., -1., 0., 0.].map(f32::to_bits)],
+            bounding_boxes: vec![],
+            attributes: vec![0x11],
+        };
+        collision::World::new(&c, !0).unwrap()
+    }
+
+    /// A translation in the engine's row-vector form.
+    fn moved(x: f32, y: f32, z: f32) -> [f32; 16] {
+        [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.]
+    }
+
+    const BODY: Body = Body {
+        radius: 90.,
+        height: 90.,
+        offset: 115.,
+        mode: 1,
+        class: 0,
+    };
+
+    #[test]
+    fn a_body_on_an_object_mesh_names_it_and_rides_its_move() {
+        // The map's floor at scene y = 0; object 9's mesh, a copy raised to
+        // scene y = 200.
+        let map = MapWorld::new(floor());
+        map.add_colliders(9, false, vec![(0, floor())]);
+        map.place_colliders(9, |_| Some(moved(0., -200., 0.)));
+        // FUN_1403b9090 -> FUN_140409e70: a grounded move that ends on the
+        // mesh names it (CB+0x78).
+        let m = map.body_move_riding(
+            &BODY,
+            [0., 200., 0.],
+            [5., 0., 0.],
+            false,
+            [0., -1., 0.],
+            None,
+            ([0.; 3], 0.),
+        );
+        assert_eq!(m.floor_mesh, Some((9, 0)));
+        assert!((m.position[1] - 200.).abs() < 1e-3, "{m:?}");
+        // The map's own floor names none.
+        let m = map.body_move_riding(
+            &BODY,
+            [0., 0., 0.],
+            [5., 0., 0.],
+            false,
+            [0., -1., 0.],
+            None,
+            ([0.; 3], 0.),
+        );
+        assert!(!m.no_floor && m.floor_mesh.is_none(), "{m:?}");
+        // FUN_14040a0a0: the mesh moves 10 along x; a rider is carried by
+        // the change, with no turn, and held to the edges until the owner
+        // lets it off.
+        map.place_colliders(9, |_| Some(moved(10., -200., 0.)));
+        let (carry, turn, lets_off) = map.ride_on((9, 0), [5., 200., 0.]).expect("placed");
+        assert!(
+            (carry[0] - 10.).abs() < 1e-3 && carry[1].abs() < 1e-3,
+            "{carry:?}"
+        );
+        assert!(turn.abs() < 1e-6 && !lets_off);
+        map.set_lets_riders_off(9, true);
+        assert!(map.ride_on((9, 0), [5., 200., 0.]).unwrap().2);
+        assert_eq!(map.ride_on((9, 1), [5., 200., 0.]), None);
+        // The carry joins the move after the floor projection, with the
+        // CB+0x84 snap.
+        let m = map.body_move_riding(
+            &BODY,
+            [5., 200., 0.],
+            [0.; 3],
+            false,
+            [0., -1., 0.],
+            None,
+            (carry, enemy::env::RIDE_SNAP),
+        );
+        assert!((m.position[0] - 15.).abs() < 1e-3, "{m:?}");
+        assert_eq!(m.floor_mesh, Some((9, 0)));
     }
 }

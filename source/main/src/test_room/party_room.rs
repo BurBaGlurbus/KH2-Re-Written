@@ -528,6 +528,9 @@ pub struct MemberRt {
     /// the member last (obj+0xf88), by candidate key.
     pub targeting: player::party_style::Targeting,
     pub attacker: Option<u64>,
+    /// What the member stood on after its last move (obj+0x9d8): an object
+    /// mesh's owner and index.
+    pub riding: Option<(u64, usize)>,
     /// The controller start and frame the motion's frame triggers were last
     /// scanned at (the elements they start).
     pub fx_at: Option<(u32, f32)>,
@@ -3573,10 +3576,39 @@ pub fn tick(game: &mut Game, tick: u64) {
             can_bash: kind.script.is_some(),
             clips: Some(&KindClips(&kind, m.weapon_draw.shown)),
         };
+        // FUN_1403b89a0 -> FUN_14040a0a0: what the member stood on after its
+        // last move carries it and turns it first; its moves this tick go
+        // through the shared solver, which keeps what it stands on after
+        // them. [I] The carry is a solve of its own before the controller's
+        // moves: the controller has no single move a tick to put it into.
+        let map = match &*world {
+            RoomWorld::Map(map) => Some(map),
+            RoomWorld::Triangles(_) => None,
+        };
+        if let Some(map) = map {
+            map.set_riding(m.riding);
+            if m.limit.is_none()
+                && let Some((feet, turn)) = map.ride_body(m.follower.position)
+            {
+                m.follower.position = feet;
+                m.follower.yaw += turn;
+            }
+        }
         let was = m.follower.attack.is_some();
         match m.limit {
             Some(s) => m.follower.follow_script(s),
             None => m.follower.tick(kind.records, &scene),
+        }
+        if let Some(map) = map {
+            let now = map.riding();
+            if now != m.riding {
+                log_event(
+                    log,
+                    serde_json::json!({"event":"member_rides","tick":tick,"member":kind.name,
+                    "on":now,"position":m.follower.position}),
+                );
+            }
+            m.riding = now;
         }
         // FUN_1403efa60, the weapon's own update. A limit's scene shows its
         // motion past the controller; the owner stays on the battle variant.

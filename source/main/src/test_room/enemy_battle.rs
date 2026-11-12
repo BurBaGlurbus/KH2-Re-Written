@@ -1850,6 +1850,11 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                         joined = Some((meshes.meshes.len(), meshes.solid, at, Vec::new()));
                     }
                     map.place_colliders(actor.id, place);
+                    let lets_off = match &battle.brain {
+                        Brain::Script(a) => a.lets_riders_off(),
+                        _ => false,
+                    };
+                    map.set_lets_riders_off(actor.id, lets_off);
                     if let Some(j) = joined.as_mut() {
                         j.3 = map.collider_floors(actor.id);
                     }
@@ -1875,6 +1880,15 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                         if let Brain::Script(a) = &mut battle.brain {
                             a.collider = map.collider_id(actor.id);
                         }
+                    }
+                    // obj+0x9d8 changed: the object mesh it stands on now.
+                    if let Brain::Script(a) = &mut battle.brain
+                        && a.riding() != a.ride_seen
+                    {
+                        a.ride_seen = a.riding();
+                        let on = a.ride_seen.map(|r| (r.owner, r.mesh));
+                        game.event(serde_json::json!({"event":"enemy_rides","tick":tick,
+                            "actor":actor.id,"on":on,"position":actor.position.to_array()}));
                     }
                     // `obj_play_se` (1:318, FUN_1403dadf0) plays at the
                     // object's origin, given in the engine's frame (y down).

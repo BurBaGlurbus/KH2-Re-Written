@@ -301,6 +301,7 @@ impl Env for BrainEnv<'_> {
         displacement: Vec3,
         airborne: bool,
         normal: Vec3,
+        carry: enemy::env::Carry,
     ) -> Option<enemy::env::MapMove> {
         let super::RoomWorld::Map(map) = self.room? else {
             return None;
@@ -312,18 +313,34 @@ impl Env for BrainEnv<'_> {
             mode: body.mode,
             class: body.class,
         };
-        let (position, no_floor, normal) = map.body_move(
+        let m = map.body_move_riding(
             &body,
             from,
             displacement,
             airborne,
             normal,
             self.own_collider,
+            (carry.displacement, carry.snap),
         );
         Some(enemy::env::MapMove {
-            position,
-            no_floor,
-            normal,
+            position: m.position,
+            no_floor: m.no_floor,
+            normal: m.normal,
+            floor_mesh: m
+                .floor_mesh
+                .map(|(owner, mesh)| enemy::env::Riding { owner, mesh }),
+        })
+    }
+    /// FUN_14040a0a0 on another object's mesh (the room's object meshes).
+    fn ride(&self, riding: enemy::env::Riding, at: Vec3) -> Option<enemy::env::Ride> {
+        let super::RoomWorld::Map(map) = self.room? else {
+            return None;
+        };
+        let (carry, turn, lets_off) = map.ride_on((riding.owner, riding.mesh), at)?;
+        Some(enemy::env::Ride {
+            carry,
+            turn,
+            lets_off,
         })
     }
     // Objects the script made (`sysobj_appear`) carry their entry as the
@@ -778,6 +795,8 @@ pub struct ScriptBrain {
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
+    /// What the host last logged the object riding (obj+0x9d8).
+    pub ride_seen: Option<enemy::env::Riding>,
 }
 
 /// Each object entry's named cameras (its `obj/<model>.a.us` archive, BAR
@@ -1153,6 +1172,7 @@ impl ScriptBrain {
             command_image: None,
             occ: Vec::new(),
             collider: None,
+            ride_seen: None,
         }
     }
 
@@ -2050,6 +2070,18 @@ impl ScriptBrain {
     /// The object has stop requests (+0x64c, FUN_1403baad0).
     pub fn stopped(&self) -> bool {
         !self.object.sys.stop_requests.is_empty()
+    }
+    /// FUN_1403bab20's test of a ridden object: its motion's range 0x26
+    /// (`+0x18c` bit 28) or its type-13 class bit (`+0x6c8` bit 15) lets an
+    /// object riding its meshes step off their edges.
+    pub fn lets_riders_off(&self) -> bool {
+        let s = &self.object.sys;
+        s.motion.flags.word & 0x1000_0000 != 0
+            || s.class_flags & enemy::sysobj::class_flag::TYPE_13 != 0
+    }
+    /// What the object stands on (obj+0x9d8), the host's key and mesh.
+    pub fn riding(&self) -> Option<enemy::env::Riding> {
+        self.object.sys.riding
     }
     /// The area's zone task (FUN_1403a4f90) tagged the object: +0xcf4, the
     /// word `touch_zone` reads.

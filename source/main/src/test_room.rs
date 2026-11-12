@@ -18758,6 +18758,7 @@ fn prepare_with(
                 reflected: false,
                 targeting: player::party_style::Targeting::default(),
                 attacker: None,
+                riding: None,
             })
             .collect(),
         items: loaded.items.map(|src| {
