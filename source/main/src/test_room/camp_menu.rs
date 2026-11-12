@@ -559,140 +559,10 @@ pub fn camp_tick(
     }
     let mut sounds = Vec::new();
     let layout = &c.source.menu.layout;
-    // The room's HP/MP; the munny, level and clock as a save holds them.
-    let (hp, max_hp, mp, max_mp) = match (&game.enemy, &hud) {
-        (Some(_), Some(_)) => (
-            game.sora.vitals.hp,
-            game.sora.vitals.target.max_hp,
-            game.sora.player.mp.cur,
-            game.sora.player.mp.max,
-        ),
-        (None, Some(h)) => (
-            h.stats.hp,
-            h.stats.max_hp,
-            game.sora.player.mp.cur,
-            game.sora.player.mp.max,
-        ),
-        _ => (1, 1, 0, 1),
-    };
-    // The party list (FUN_1402fc360): Sora, then the members in the row's
-    // order, which a swap changes at once while the field keeps its own until
-    // the next area (FUN_14036b460) — also one a Drive form holds out of the
-    // field [I: the camp's MENU_FRIEND objects stand for them].
-    let party_row = game_save::world_party(
-        &game.save.party_table,
-        area.as_deref().map_or(0, |a| a.current.world),
-    );
-    let by_row = game_save::party_order(
-        &party_row,
-        &game
-            .party
-            .iter()
-            .map(|m| m.kind.character)
-            .collect::<Vec<_>>(),
-    );
-    let mut party_models: Vec<usize> = std::iter::once(0)
-        .chain(by_row.iter().map(|&i| i + 1))
-        .collect();
-    let mut party: Vec<CampMember> = by_row
-        .iter()
-        .map(|&i| &game.party[i])
-        .map(|m| CampMember {
-            character: m.kind.character,
-            hp: m.hp,
-            max_hp: m.max_hp,
-            mp: m.mp.cur,
-            max_mp: m.mp.max,
-            save: m.save,
-        })
-        .collect();
-    // The party list holds the row's fourth too (FUN_1402fc360); its model is
-    // the member after the two in the field.
-    if let Some(r) = &game.reserve {
-        party.push(CampMember {
-            character: r.character,
-            hp: r.hp,
-            max_hp: r.max_hp,
-            mp: r.mp,
-            max_mp: r.max_mp,
-            save: r.save,
-        });
-        party_models.push(3);
-    }
-    let panels = pause_menu::Panels {
-        munny: game.enemy.as_ref().map_or(0, |rt| rt.munny),
-        time_frames: game.save.play_frames(tick),
-        members: std::iter::once(pause_menu::Member {
-            name: c.source.name.clone(),
-            level: i32::from(game.sora.vitals.level),
-            hp,
-            max_hp,
-            mp,
-            max_mp,
-        })
-        .chain(party.iter().map(|m| pause_menu::Member {
-            name: party_source(c, m.character).map_or_else(Vec::new, |s| s.name.clone()),
-            level: 1,
-            hp: m.hp,
-            max_hp: m.max_hp,
-            mp: m.mp,
-            max_mp: m.max_mp,
-        }))
-        .collect(),
-        labels: c.source.labels.clone(),
-    };
-    let panels_again = panels.clone();
-    // Status values are built when the camp opens (FUN_140354340).
-    let gear = game.gear;
-    let form_weapon = game.form_weapon();
-    // Equip's form rows: the owned Valor, Master and Final Forms and the
-    // Keyblade each holds (FUN_1402fc630).
-    let form_slots: Vec<(u8, u16)> = game
-        .drive
-        .as_ref()
-        .map(|d| {
-            [
-                player::forms::VALOR,
-                player::forms::MASTER,
-                player::forms::FINAL,
-            ]
-            .into_iter()
-            .filter(|&f| d.forms.owned[f as usize])
-            .map(|f| (f, d.forms.record(f).map_or(0, |r| r.keyblade)))
-            .collect()
-        })
-        .unwrap_or_default();
-    let side = CampSide {
-        party_models,
-        gear,
-        form_slots,
-        ability_forms: status_forms::ability_forms(
-            &game,
-            c,
-            area.as_deref().map_or(0, |a| a.current.world),
-        ),
-        form_weapon,
-        hp,
-        max_hp,
-        mp,
-        max_mp,
-        party,
-        journal_tour: game.journal_tour,
-        status: status_forms::numbers(&game, c, area.as_deref().map_or(0, |a| a.current.world)),
-        party_locked: {
-            let world = area.as_deref().map_or(0, |a| a.current.world);
-            let row = game_save::world_party(&game.save.party_table, world);
-            let absent: Vec<u8> = game
-                .party
-                .iter()
-                .filter(|m| m.stored)
-                .map(|m| game_save::character_type(m.kind.character))
-                .collect();
-            (0..4)
-                .map(|k| game_save::party_locked(&row, k, &absent))
-                .collect()
-        },
-    };
+    // Built now while the camp or journal is open (their frames change what
+    // it reads); a closed camp builds it only on the tick it opens.
+    let mut inputs = (c.open.is_some() || c.journal.is_some())
+        .then(|| camp_inputs(&game, c, hud.as_deref(), area.as_deref(), tick));
     // The menu chain (menu mode 10, FUN_14031aac0): the camp; deciding a
     // journal brings the curtain down over the camp's close; the journal
     // runs; then the camp is rebuilt as the curtain lifts.
@@ -1024,9 +894,13 @@ pub fn camp_tick(
             game.event(serde_json::json!({"event":"journal_close","tick":tick}));
             // FUN_140304ea0: the camp is rebuilt (its open sound) and the
             // curtain lifts (FUN_14031a690).
+            let inputs = inputs
+                .as_mut()
+                .expect("camp inputs while the journal is open");
+            let panels = inputs.panels.take().expect("camp panels");
             let (menu, s) = Camp::open(
                 layout,
-                camp_data(c, panels, game.items.as_ref(), &settings, &side),
+                camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side),
                 c.memory,
             );
             c.open = Some(menu);
@@ -1069,7 +943,10 @@ pub fn camp_tick(
             c.memory.clear();
         }
         c.memory_key = Some(key);
-        let mut data = camp_data(c, panels, game.items.as_ref(), &settings, &side);
+        let inputs = inputs
+            .get_or_insert_with(|| camp_inputs(&game, c, hud.as_deref(), area.as_deref(), tick));
+        let panels = inputs.panels.take().expect("camp panels");
+        let mut data = camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side);
         if let Some((old, mode)) = notice {
             let objects = area
                 .as_deref()
@@ -1141,7 +1018,9 @@ pub fn camp_tick(
             Ok(()) => {
                 let mut old = c.open.take().expect("camp open");
                 old.commit_config();
-                let mut data = camp_data(c, panels_again, game.items.as_ref(), &settings, &side);
+                let inputs = inputs.as_mut().expect("camp inputs while the camp is open");
+                let panels = inputs.panels_again.take().expect("camp panels");
+                let mut data = camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side);
                 let o = &old.data;
                 data.config_flags = o.config_flags;
                 data.items.counts.clone_from(&o.items.counts);
@@ -1175,6 +1054,158 @@ pub fn camp_tick(
                 }
             }
         }
+    }
+}
+
+/// What the camp shows that the room holds: the panels' members and
+/// numbers (twice: one for a language switch's rebuild) and the side data
+/// (party, forms, status). Built while the camp or journal is open, and on
+/// the tick the camp opens; it reads nothing the closed camp's tick changes.
+struct CampInputs {
+    panels: Option<pause_menu::Panels>,
+    panels_again: Option<pause_menu::Panels>,
+    side: CampSide,
+}
+
+fn camp_inputs(
+    game: &Game,
+    c: &CampRes,
+    hud: Option<&Hud>,
+    area: Option<&AreaRes>,
+    tick: u64,
+) -> CampInputs {
+    // The room's HP/MP; the munny, level and clock as a save holds them.
+    let (hp, max_hp, mp, max_mp) = match (&game.enemy, &hud) {
+        (Some(_), Some(_)) => (
+            game.sora.vitals.hp,
+            game.sora.vitals.target.max_hp,
+            game.sora.player.mp.cur,
+            game.sora.player.mp.max,
+        ),
+        (None, Some(h)) => (
+            h.stats.hp,
+            h.stats.max_hp,
+            game.sora.player.mp.cur,
+            game.sora.player.mp.max,
+        ),
+        _ => (1, 1, 0, 1),
+    };
+    // The party list (FUN_1402fc360): Sora, then the members in the row's
+    // order, which a swap changes at once while the field keeps its own until
+    // the next area (FUN_14036b460) — also one a Drive form holds out of the
+    // field [I: the camp's MENU_FRIEND objects stand for them].
+    let party_row =
+        game_save::world_party(&game.save.party_table, area.map_or(0, |a| a.current.world));
+    let by_row = game_save::party_order(
+        &party_row,
+        &game
+            .party
+            .iter()
+            .map(|m| m.kind.character)
+            .collect::<Vec<_>>(),
+    );
+    let mut party_models: Vec<usize> = std::iter::once(0)
+        .chain(by_row.iter().map(|&i| i + 1))
+        .collect();
+    let mut party: Vec<CampMember> = by_row
+        .iter()
+        .map(|&i| &game.party[i])
+        .map(|m| CampMember {
+            character: m.kind.character,
+            hp: m.hp,
+            max_hp: m.max_hp,
+            mp: m.mp.cur,
+            max_mp: m.mp.max,
+            save: m.save,
+        })
+        .collect();
+    // The party list holds the row's fourth too (FUN_1402fc360); its model is
+    // the member after the two in the field.
+    if let Some(r) = &game.reserve {
+        party.push(CampMember {
+            character: r.character,
+            hp: r.hp,
+            max_hp: r.max_hp,
+            mp: r.mp,
+            max_mp: r.max_mp,
+            save: r.save,
+        });
+        party_models.push(3);
+    }
+    let panels = pause_menu::Panels {
+        munny: game.enemy.as_ref().map_or(0, |rt| rt.munny),
+        time_frames: game.save.play_frames(tick),
+        members: std::iter::once(pause_menu::Member {
+            name: c.source.name.clone(),
+            level: i32::from(game.sora.vitals.level),
+            hp,
+            max_hp,
+            mp,
+            max_mp,
+        })
+        .chain(party.iter().map(|m| pause_menu::Member {
+            name: party_source(c, m.character).map_or_else(Vec::new, |s| s.name.clone()),
+            level: 1,
+            hp: m.hp,
+            max_hp: m.max_hp,
+            mp: m.mp,
+            max_mp: m.max_mp,
+        }))
+        .collect(),
+        labels: c.source.labels.clone(),
+    };
+    let panels_again = panels.clone();
+    // Status values are built when the camp opens (FUN_140354340).
+    let gear = game.gear;
+    let form_weapon = game.form_weapon();
+    // Equip's form rows: the owned Valor, Master and Final Forms and the
+    // Keyblade each holds (FUN_1402fc630).
+    let form_slots: Vec<(u8, u16)> = game
+        .drive
+        .as_ref()
+        .map(|d| {
+            [
+                player::forms::VALOR,
+                player::forms::MASTER,
+                player::forms::FINAL,
+            ]
+            .into_iter()
+            .filter(|&f| d.forms.owned[f as usize])
+            .map(|f| (f, d.forms.record(f).map_or(0, |r| r.keyblade)))
+            .collect()
+        })
+        .unwrap_or_default();
+    let side = CampSide {
+        party_models,
+        gear,
+        form_slots,
+        ability_forms: status_forms::ability_forms(game, c, area.map_or(0, |a| a.current.world)),
+        form_weapon,
+        hp,
+        max_hp,
+        mp,
+        max_mp,
+        party,
+        journal_tour: game.journal_tour,
+        status: status_forms::numbers(game, c, area.map_or(0, |a| a.current.world)),
+        party_locked: {
+            let world = area.map_or(0, |a| a.current.world);
+            let row = game_save::world_party(&game.save.party_table, world);
+            let absent: Vec<u8> = game
+                .party
+                .iter()
+                .filter(|m| m.stored)
+                .map(|m| game_save::character_type(m.kind.character))
+                .collect();
+            (0..4)
+                .map(|k| game_save::party_locked(&row, k, &absent))
+                .collect()
+        },
+    };
+    CampInputs {
+        panels: Some(panels),
+        panels_again: Some(panels_again),
+        side,
     }
 }
 
