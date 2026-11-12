@@ -118,6 +118,8 @@ pub struct Loaded {
     pub paxes: EffectFiles,
     /// The resident common effect textures (`effect/texcommon.dpd`).
     pub texcommon: Option<object_effect::Dpd>,
+    /// The 2D layouts of SeqLayout (0x3D) by name.
+    pub layouts: Vec<(String, Menu2ld)>,
     pub summary: serde_json::Value,
 }
 
@@ -535,8 +537,23 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         }
     };
 
+    // SeqLayout's files (0x3E preloads and 0x3D names, FUN_1402dae90):
+    // `event/layout/<lang>/<name>.2ld`, else the language-less path. One
+    // that does not load is left out with a line on stderr.
+    let mut layouts = Vec::new();
+    for name in event::layouts::files(&commands) {
+        let found = event::layouts::paths(&name, LANGUAGE)
+            .into_iter()
+            .find_map(|p| locator(&library, &p).ok());
+        match found.map(|(i, o, h)| menu_screen::load_with_originals(source, i, o, h)) {
+            Some(Ok(menu)) => layouts.push((name, menu)),
+            Some(Err(e)) => eprintln!("event layout {name} left out: {e}"),
+            None => eprintln!("event layout {name} is not installed"),
+        }
+    }
     let summary = serde_json::json!({
         "event": "event_loaded",
+        "layouts": layouts.iter().map(|(n, m)| (n.clone(), m.layout.scenes.len())).collect::<Vec<_>>(),
         "commands": commands.len(),
         "actors": actors.iter().map(|a| (a.id, a.name.clone(), a.model_name.clone(),
             a.model.parts.len(), a.model.skinning.bones.len())).collect::<Vec<_>>(),
@@ -566,6 +583,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         tutorial_colour,
         paxes,
         texcommon,
+        layouts,
         summary,
     })
 }

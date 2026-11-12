@@ -1240,10 +1240,15 @@ impl FieldNpc {
     /// Talk end (FUN_140416d00 + after_talk): the idle, a fixed one's own,
     /// with no blend; face Sora, wait 60 ticks. A fixed one (flag 0) returns
     /// to fix_idle before `obj_set_dir`, keeping its facing.
+    ///
+    /// A townsperson that is not fixed also lets go of its head look at once
+    /// (FUN_140416ba0 / FUN_140416d00: FUN_1403e4f70 with 0 ticks, which
+    /// FUN_1403b7810 makes a one-tick ramp to 0).
     pub fn after_talk(&mut self, anims: &Anims, sora: Vec3) {
         if !matches!(self.act, Act::Fixed(_)) {
             let to = sora - self.position;
             self.yaw = to.x.atan2(to.z);
+            self.look_weight = 0.;
         }
         self.irq = Irq::NONE;
         self.partner = None;
@@ -1265,6 +1270,11 @@ impl FieldNpc {
     /// The running act, for logs.
     pub fn act_name(&self) -> String {
         format!("{:?}", self.act)
+    }
+
+    /// The head look's linear weight (0..1), for logs.
+    pub fn look_weight(&self) -> f32 {
+        self.look_weight
     }
 
     fn resume(&mut self) {
@@ -2044,7 +2054,7 @@ mod tests {
     }
 
     /// R30A's shape: 160 ticks, returning to tick 40.
-    fn gesture() -> Anims {
+    pub(super) fn gesture() -> Anims {
         let anim = |frames: usize, top: u32| Anim {
             frames: (0..frames)
                 .map(|t| vec![Vec3::new(t as f32, 0., 0.)])
@@ -2345,5 +2355,23 @@ mod meet_tests {
         n.tick_fade();
         assert_eq!(n.fade, 0.);
         assert!(!n.alive && n.leaving);
+    }
+
+    #[test]
+    fn the_talk_end_lets_go_of_the_look_at_once_unless_fixed() {
+        let anims = super::tests::gesture();
+        let near = Vec3::new(0., 0., 50.);
+        let mut n = npc(0, Vec3::ZERO, 0);
+        n.act = Act::Look(0.);
+        n.look_weight = 0.6;
+        n.after_talk(&anims, near);
+        assert_eq!(n.look_weight(), 0.);
+        assert_eq!(n.act, Act::AfterTalk(60));
+        // A fixed one (+0xccc bit 0) is not released by the talk's end.
+        let mut f = npc(0, Vec3::ZERO, 0);
+        f.act = Act::Fixed(0);
+        f.look_weight = 0.6;
+        f.after_talk(&anims, near);
+        assert_eq!(f.look_weight(), 0.6);
     }
 }

@@ -3,6 +3,7 @@
 //! event frame. Built from a decoded script (`data::event_script`).
 pub mod actor_motion;
 pub mod event_camera;
+pub mod layouts;
 pub mod look_at;
 pub mod musical;
 pub mod screen_effects;

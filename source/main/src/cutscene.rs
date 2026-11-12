@@ -4,6 +4,7 @@
 //! actors, motions, voices, music and subtitles.
 pub(crate) mod blur;
 mod fx;
+mod layout;
 mod load;
 mod musical;
 pub(crate) mod screen;
@@ -1092,6 +1093,7 @@ fn body_centre(positions: &[[u32; 3]]) -> Vec3 {
     Vec3::new(cx / n, 0., cz / n)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compose(
     event: Res<Event>,
     overlay: Res<Overlay>,
@@ -1100,6 +1102,7 @@ fn compose(
     blur: Res<blur::Blur>,
     balloons: Res<stage::Balloons>,
     movie: Res<stage::MovieState>,
+    layouts: Res<layout::Layouts>,
 ) {
     let (Some(_), Some(font_sheet)) = (overlay.scene_sheet, overlay.font_sheet) else {
         return;
@@ -1154,6 +1157,9 @@ fn compose(
             ));
         }
     };
+    // SeqLayout's scenes under the fades [I: priority 0x12c0 against the
+    // fade layers not traced].
+    layout::compose(&layouts, &mut frame);
     layer(&mut frame, 1);
     layer(&mut frame, 0);
     for (_slot, message) in event.timeline.subtitles_at(f) {
@@ -1550,6 +1556,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         return Ok(crate::host::Part::finished());
     }
     let timeline = Timeline::new(&loaded.commands);
+    let layouts = layout::Layouts::new(loaded.layouts, &timeline);
     // Atlantica's musicals (events 900..905) run their prompts over the event.
     let musical = id
         .name
@@ -1703,6 +1710,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ))
             .insert_resource(StartupRes(Some(Startup { room: loaded.room })))
             .insert_resource(balloons)
+            .insert_resource(layouts)
             .insert_resource(movie)
             .insert_resource(BgGroups {
                 initial: bg_mask,
@@ -1717,7 +1725,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ))
             .add_systems(Startup, (setup, stage::setup_movie).chain())
             .add_systems(Startup, musical::setup.after(setup))
-            .add_systems(FixedUpdate, (tick, musical::tick, stage::rumble).chain())
+            .add_systems(Startup, layout::setup.after(setup))
+            .add_systems(
+                FixedUpdate,
+                (tick, layout::tick, musical::tick, stage::rumble).chain(),
+            )
             .add_systems(
                 Update,
                 (

@@ -4,10 +4,11 @@
 //! it also prints every raw record of that opcode (event, size, payload) so
 //! its layout can be checked against the executable's handler. `--look`
 //! lists every look-at record (0x36) with its actor's name; `--dump <area>:<name>`
-//! prints one event's decoded records. Prints to
+//! prints one event's decoded records; `--list <hex>[,<hex>]` prints every
+//! decoded record of those opcodes with its event. Prints to
 //! stdout only; nothing is written.
 //!
-//! cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest> [--raw 1f] [--look] [--dump 02:204] [--worlds tt,hb]
+//! cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest> [--raw 1f] [--look] [--dump 02:204] [--list 0b] [--worlds tt,hb]
 use data::{
     bar,
     event_script::{self, Command, Load},
@@ -39,6 +40,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|i| args.get(i + 1))
         .and_then(|h| u16::from_str_radix(h.trim_start_matches("0x"), 16).ok());
     let look = args.iter().any(|a| a == "--look");
+    // `--list 0b,0c`: the opcodes whose decoded records are printed.
+    let list: Vec<u16> = args
+        .iter()
+        .position(|a| a == "--list")
+        .and_then(|i| args.get(i + 1))
+        .map(|h| {
+            h.split(',')
+                .filter_map(|h| u16::from_str_radix(h.trim_start_matches("0x"), 16).ok())
+                .collect()
+        })
+        .unwrap_or_default();
     // `--dump <area>:<name>`: every decoded record of that event.
     let dump: Option<String> = args
         .iter()
@@ -134,6 +146,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 *raw_loads.entry(*opcode).or_default() += 1;
                             }
                         }
+                    }
+                    if list.contains(&opcode) {
+                        println!("list {opcode:02x} {name} {label}: {command:?}");
                     }
                     if matches!(command, Command::Other { .. }) {
                         entry.2 += 1;

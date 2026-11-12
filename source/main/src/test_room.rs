@@ -7307,7 +7307,7 @@ pub fn field_npc_tick(
             });
             events.push(serde_json::json!({"event":"npc_motion","tick":game.tick,
                 "serial":n.serial,"motion":n.ctl.motion,"clock":n.ctl.clock,
-                "blend":n.ctl.blend,"jump":jump,"act":n.act_name(),
+                "blend":n.ctl.blend,"jump":jump,"act":n.act_name(),"look":n.look_weight(),
                 "position":n.position.to_array()}));
             tour_poses.insert(n.serial, pose.to_vec());
         }
