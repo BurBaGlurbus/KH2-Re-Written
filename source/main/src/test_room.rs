@@ -15427,7 +15427,13 @@ pub fn finish(
         None => keys.just_pressed(KeyCode::Escape),
     };
     if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
-        let code = if game.autoplay.is_some() && (!autoplay_done || game.autoplay_failed) {
+        // A chain test's hand-over (`KH2RW_CHAIN`, e.g. the last fight into
+        // the ending) ends the tour as a success so the next part starts.
+        let handed_over = crate::save_files::chain_test() && crate::host::next_pending();
+        let code = if game.autoplay.is_some()
+            && (!autoplay_done || game.autoplay_failed)
+            && !handed_over
+        {
             1
         } else {
             0

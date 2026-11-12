@@ -9,7 +9,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 (`ending-dialogs-spec.md`; decompiles `d1`, `d2`; table dump `data1.txt`; logs `logs\`), with the T500 notes in
 `research\story-20261107\ending\` (`ending-spec.md`, `layd.txt`, `d1`..`d4`). Plain Ghidra 12.1.4 headless on a
 private read-only project copy (`ghidra-kh2-t595`), no MCP. Runs: `%USERPROFILE%\kh2-issues-out\issues-pass-20261111b\t595\`
-(`ok1`, `end1`, `yes1`, `final`, `chain1`, each with its `.err` / `.out`).
+(`ok1`, `end1`, `yes1`, `final`, `chain1`, `ev140`, `ev140b`, `fight1`..`fight5`, each with its `.err` / `.out`
+or `.jsonl`).
 
 ## What the executable does
 
@@ -59,9 +60,36 @@ private read-only project copy (`ghidra-kh2-t595`), no MCP. Runs: `%USERPROFILE%
 | End Game question (`end1`) | PASS: QUESTION text, Yes left and No right with the cursor on No; LEFT moves to Yes with the orb gliding; RIGHT back; cancel closes the box and the prompt returns |
 | Yes leaves (`yes1`) | PASS: the box closes and the part ends on its own (~1500 ticks, before `--quit-at 1800`) |
 | Event into the ending (`chain1`: `event … --event es:0:999 --ending`) | PASS: `sec` played to its end and the ending loaded in the same window |
-| Save's OK into the save menu | NOT RUN in this task (unchanged since T500; it writes the hand-over save) |
-| The eh20 fight won into the chain | NOT RUN (the trigger in `story_events.rs` is from T500; winning the fight is not a short run) |
+| The eh20 fight won into the chain (second pass, `fight1`..`fight5`) | PASS in `fight5`: see "Second pass" |
+| The title after Save (`--save-clear`, the save menu, the title's result) | NOT RUN: a run started outside the launcher has no hand-over flow, so `handoff_with("Title")` does nothing and the part ends |
 | By hand, or against the installed game | NOT RUN |
+
+## Second pass: the last fight into the ending (2026-11-11)
+
+One unattended chain: `room … t595-eh20.json` (eh20, programs map 0, btl 74, evt 74) with `--enemy-combat-tour`,
+`KH2RW_AREA_ENEMIES=1 KH2RW_ENEMY_BOSSES=1 KH2RW_TOUR_LOW=600 KH2RW_STORY_EVENTS=1 KH2RW_CHAIN=1
+KH2RW_EVENT_SKIP_AT=120` and the ending's checks passed through `KH2RW_CHAIN_ARGS_ENDING` (autoplay decide twice,
+captures, quit at 1500). The handed-over save was backed up first and put back after.
+
+- `fight1`: EH20_MS113 cleared at tick 1842, signal 7 picked evt 74's entry (flag 0x4841, `eh_event_140`, jump
+  es program 51), `ending_chain` started, but the room ended with code 1: a tour that has not reached its end
+  exits as a failure, and the host only hands over on a successful exit. Fixed: a chain test's pending
+  hand-over (`KH2RW_CHAIN` and `host::next_pending`) ends the tour as a success.
+- `fight2`: the event part then rejected `eh_event_140` whole: its `event/effect/eh_event_140.pax` holds a
+  texture outside the PSMT8 profile the DPD reader takes. Fixed: an event PAX the reader cannot decode is left
+  out with a log line (`ev140b`: the event plays, its PAX effects not drawn).
+- `fight3`, `fight4`: the tour did not land the last blow (Xemnas takes 0 damage outside his laser phase, which
+  came at tick 7654 in `fight4`); no clear in 6000 / 9000 ticks.
+- `fight5`: PASS from the fight to the clear data. Clear at 1842 → `eh_event_140` → `es_event_995` → `es_event_998`
+  (`ena`, the staff roll) → the ending (Standard picture, the report, the OK question captured) → OK → the
+  hand-over save holds flags 0x4841, 0x4848, 0x4849 and the place eh18 entrance 99 (`handoff-after.sav`). `sec`
+  did not play: the image lacks its flags (0x1077, 0x2449, 0x2c3d). Each event was skipped at frame 120 by the
+  new tour aid.
+- Where it stops: after Save the part ends; the title with the save menu and its result was not reached in this
+  run (no launcher flow).
+
+New in this pass: `KH2RW_EVENT_SKIP_AT=<frame>` [tour aid] in the event part (Skip Scene at that frame), the
+tour exit rule above, and the PAX fallback.
 
 ## Uncertainty
 
@@ -71,6 +99,9 @@ private read-only project copy (`ghidra-kh2-t595`), no MCP. Runs: `%USERPROFILE%
 - Layout frames are taken as one per 60 Hz tick, as in the other menus [I]; the report then takes about 20 s to
   accept input.
 - The wipe into the save menu and the pause-menu-hosted ("wiped") variant are not ported.
+- Which texture of `eh_event_140.pax` is outside the profile (format or size) was not looked at; the event plays
+  without its PAX effects.
+- The tour wins the last fight only some runs (2 of 5 here).
 
 ## Verdict
 
@@ -79,4 +110,5 @@ texts play their layout entry groups; both checked in captures. No hand play and
 
 ## Next
 
-#180 has nothing built left open; the eh20 fight won into the chain and a side-by-side remain unrun.
+#180: the title after Save (the launcher's flow, `--save-clear`, the save menu and the title's result) in one
+run; `eh_event_140.pax`'s texture. A side-by-side remains unrun.

@@ -181,6 +181,11 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// A part was asked for next (a hand-over is waiting for this one to exit).
+pub fn next_pending() -> bool {
+    NEXT.lock().is_ok_and(|n| n.is_some())
+}
+
 /// A part the running one expects to hand over to soon (`decode_ahead`).
 static AHEAD: Mutex<Option<Request>> = Mutex::new(None);
 

@@ -513,8 +513,13 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
 
     let mut pax_files = Vec::new();
     for (id, name) in effect_files {
-        let pax = object_effect::read_pax_file(&mut library, &format!("event/effect/{name}.pax"))?;
-        pax_files.push((id, pax));
+        // A PAX the reader cannot decode leaves its effect out rather than
+        // the whole event (eh_event_140 holds a texture outside the PSMT8
+        // profile the DPD reader takes).
+        match object_effect::read_pax_file(&mut library, &format!("event/effect/{name}.pax")) {
+            Ok(pax) => pax_files.push((id, pax)),
+            Err(e) => eprintln!("event/effect/{name}.pax left out: {e}"),
+        }
     }
     let crowds = event_crowds(&mut library, &commands, &crowd_actors, &map);
     let paxes = EffectFiles {

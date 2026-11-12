@@ -681,6 +681,29 @@ fn tick(
     if event.finished {
         return;
     }
+    // [tour aid] `KH2RW_EVENT_SKIP_AT=<frame>`: Skip Scene at that event
+    // frame, as the pause list's pick does, so an unattended chain test
+    // passes each event of the ending chain quickly.
+    if std::env::var("KH2RW_EVENT_SKIP_AT")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .is_some_and(|at| event.frame >= at)
+    {
+        event.finished = true;
+        event.skipped = true;
+        if let Some(out) = audio.output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+                mixer.stop(key);
+            }
+        }
+        let (tick, frame) = (event.tick, event.frame);
+        event
+            .log
+            .push(serde_json::json!({"event":"tour_skip","tick":tick,"frame":frame}));
+        return;
+    }
     // A movie event runs on the movie's clock (op 0x44).
     let movie_event = stage::movie_tick(&mut event, &mut movie, &keys, &pads);
     if !movie_event {
