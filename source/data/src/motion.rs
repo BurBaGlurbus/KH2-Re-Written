@@ -60,6 +60,9 @@ pub struct InterpolatedMotion {
     pub external_effectors: Table,
     pub extra_sha256: String,
     pub extra_size: usize,
+    /// The evaluator's decoded tables, made on first use (motion_eval.rs).
+    #[serde(skip)]
+    pub eval_plan: crate::motion_eval::EvalPlanSlot,
 }
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -169,6 +172,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
             external_effectors: empty(2),
             extra_sha256: raw.extra_sha256.clone(),
             extra_size: raw.extra_size,
+            eval_plan: Default::default(),
             raw: Some(raw),
         });
     }
@@ -286,6 +290,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         external_effectors,
         extra_sha256: format!("{:x}", Sha256::digest(extra)),
         extra_size: extra.len(),
+        eval_plan: Default::default(),
     })
 }
 
@@ -470,6 +475,7 @@ impl SelectedMotion {
                 external_effectors: table(),
                 extra_sha256: String::new(),
                 extra_size: 0,
+                eval_plan: Default::default(),
             },
             triggers: Vec::new(),
         }

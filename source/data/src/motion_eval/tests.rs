@@ -459,6 +459,7 @@ fn two_key_motion() -> (InterpolatedMotion, Curve) {
         external_effectors: table(),
         extra_sha256: String::new(),
         extra_size: 0,
+        eval_plan: Default::default(),
     };
     let curve = Curve {
         joint_id: 0,

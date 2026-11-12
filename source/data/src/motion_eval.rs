@@ -358,6 +358,226 @@ fn set_channel(local: &mut Local, channel: u8, value: f32) {
     }
 }
 
+/// What `evaluate_with_clock` reads from a motion that no frame changes:
+/// the root curve indices, then the constraint, limiter, expression and joint
+/// order tables, decoded in the evaluator's order. A decode error is kept and
+/// returned where the evaluator met it.
+/// A motion's [`EvalPlan`], made on its first evaluation. A clone starts
+/// empty (a copy of a motion may be changed before it is evaluated).
+#[derive(Default)]
+pub struct EvalPlanSlot(std::sync::OnceLock<std::sync::Arc<EvalPlan>>);
+
+impl Clone for EvalPlanSlot {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for EvalPlanSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EvalPlanSlot")
+    }
+}
+
+impl EvalPlanSlot {
+    fn get_or_init(&self, make: impl FnOnce() -> std::sync::Arc<EvalPlan>) -> &EvalPlan {
+        self.0.get_or_init(make)
+    }
+}
+
+pub struct EvalPlan {
+    root_indices: Vec<i32>,
+    tables: Result<PlanTables, String>,
+}
+
+struct PlanTables {
+    /// `active` holds each record's own flag; the evaluation's time picks
+    /// from `activations` when timed.
+    constraints: Vec<Constraint>,
+    activations: Vec<Vec<(f32, bool)>>,
+    limiters: Vec<Limiter>,
+    nodes: Vec<Node>,
+    expressions: Vec<(usize, u8, usize)>,
+    joint_flags: Vec<(usize, u8)>,
+    flags: Vec<u8>,
+    order: Vec<usize>,
+    order_pos: Vec<usize>,
+    aim_target: Vec<Option<usize>>,
+    aimed_by: Vec<bool>,
+}
+
+impl EvalPlan {
+    fn new(m: &InterpolatedMotion) -> Self {
+        let root_indices = m
+            .root
+            .bytes
+            .get(48..84)
+            .map(|b| (0..9).map(|i| word(b, i * 4) as i32).collect())
+            .unwrap_or_default();
+        EvalPlan {
+            root_indices,
+            tables: plan_tables(m).map_err(|e| e.to_string()),
+        }
+    }
+}
+
+fn plan_tables(m: &InterpolatedMotion) -> io::Result<PlanTables> {
+    let total = m.total_bone_count;
+    let activation_bytes = &m.activations.bytes;
+    let mut constraints = Vec::new();
+    let mut activation_lists = Vec::new();
+    for b in m.constraints.bytes.as_chunks::<12>().0 {
+        let index = |v: i16| usize::try_from(v).ok().filter(|&j| j < total);
+        let (Some(constrained), Some(source)) = (index(half(b, 2)), index(half(b, 4))) else {
+            return Err(invalid("constraint joint outside skeleton"));
+        };
+        let count = usize::try_from(half(b, 8)).unwrap_or(0);
+        let first = usize::try_from(half(b, 10)).unwrap_or(0);
+        let mut activations = Vec::new();
+        for k in first..first + count {
+            let at = k * 8;
+            let record = activation_bytes
+                .get(at..at + 8)
+                .ok_or_else(|| invalid("constraint activation outside table"))?;
+            activations.push((float(record, 0), word(record, 4) != 0));
+        }
+        constraints.push(Constraint {
+            kind: b[0],
+            constrained,
+            source,
+            limiter: usize::try_from(half(b, 6)).ok(),
+            active: b[1] != 0,
+        });
+        activation_lists.push(activations);
+    }
+    let limiters: Vec<Limiter> = m
+        .limiters
+        .bytes
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .map(|b| {
+            let bits = word(b, 0);
+            Limiter {
+                kind: bits & 7,
+                global: bits & 8 != 0,
+                enabled: std::array::from_fn(|i| bits & (16 << i) != 0),
+                min: [float(b, 16), float(b, 20), float(b, 24)],
+                max: [float(b, 32), float(b, 36), float(b, 40)],
+                width: float(b, 8),
+                strength: float(b, 12),
+            }
+        })
+        .collect();
+    let nodes: Vec<Node> = m
+        .expression_nodes
+        .bytes
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|b| Node {
+            kind: b[0] as i8,
+            global: b[1] & 1 != 0,
+            element: half(b, 2),
+            value: float(b, 4),
+            car: half(b, 8),
+            cdr: half(b, 10),
+        })
+        .collect();
+    let expressions: Vec<(usize, u8, usize)> = m
+        .expressions
+        .bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter_map(|b| {
+            Some((
+                usize::try_from(half(b, 0)).ok().filter(|&j| j < total)?,
+                u8::try_from(half(b, 2)).ok()?,
+                usize::try_from(half(b, 6))
+                    .ok()
+                    .filter(|&n| n < nodes.len())?,
+            ))
+        })
+        .collect();
+    let joint_flags: Vec<(usize, u8)> = m
+        .joints
+        .bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| {
+            usize::try_from(half(b, 0))
+                .ok()
+                .filter(|&j| j < total)
+                .map(|j| (j, b[2]))
+                .ok_or_else(|| invalid("joint order entry outside skeleton"))
+        })
+        .collect::<io::Result<_>>()?;
+    let mut flags = vec![0u8; total];
+    for &(j, f) in &joint_flags {
+        flags[j] = f;
+    }
+
+    let order: Vec<usize> = if joint_flags.len() == total {
+        joint_flags.iter().map(|&(j, _)| j).collect()
+    } else {
+        (0..total).collect()
+    };
+    let mut order_pos = vec![usize::MAX; total];
+    for (at, &j) in order.iter().enumerate() {
+        order_pos[j] = at;
+    }
+    // Flag 128: an aim chain's target joint comes from the motion's external
+    // effector list, taken in joint order, instead of the next joint index.
+    let effectors: Vec<usize> = m
+        .external_effectors
+        .bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|b| usize::try_from(i16::from_le_bytes(*b)).ok())
+        .collect();
+    let mut aim_target = vec![None::<usize>; total];
+    let mut taken = 0;
+    for &j in &order {
+        if flags[j] & 3 == 1 {
+            aim_target[j] = if flags[j] & 128 != 0 {
+                let t = effectors.get(taken).copied();
+                taken += 1;
+                t
+            } else {
+                Some(j + 1)
+            };
+        } else if flags[j] & 128 != 0 && flags[j] & 3 != 0 {
+            // Chains of levels 2 and 3 take an effector entry too; joints
+            // without an IK level do not (FUN_1401d3b80 reads the list only
+            // under an IK level).
+            taken += 1;
+        }
+    }
+    let mut aimed_by = vec![false; total];
+    for t in aim_target.iter().flatten() {
+        if *t < total {
+            aimed_by[*t] = true;
+        }
+    }
+    Ok(PlanTables {
+        constraints,
+        activations: activation_lists,
+        limiters,
+        nodes,
+        expressions,
+        joint_flags,
+        flags,
+        order,
+        order_pos,
+        aim_target,
+        aimed_by,
+    })
+}
+
+#[derive(Clone, Copy)]
 struct Constraint {
     kind: u8,
     constrained: usize,
@@ -607,13 +827,12 @@ pub fn evaluate_with_clock(
             set_channel(&mut locals[j], curve.channel & 15, v);
         }
     }
+    // The frame-independent tables, decoded once per motion (`EvalPlan`).
+    let plan = m
+        .eval_plan
+        .get_or_init(|| std::sync::Arc::new(EvalPlan::new(m)));
     // Root fcurves index the combined forward+inverse curve list.
-    let root_indices: Vec<i32> = m
-        .root
-        .bytes
-        .get(48..84)
-        .map(|b| (0..9).map(|i| word(b, i * 4) as i32).collect())
-        .unwrap_or_default();
+    let root_indices = &plan.root_indices;
     let mut root = Local {
         scale: [1.; 3],
         rotation: [0.; 3],
@@ -650,104 +869,30 @@ pub fn evaluate_with_clock(
         }
     }
 
-    // Constraints, activations and limiters.
-    let activation_bytes = &m.activations.bytes;
-    let mut constraints = Vec::new();
-    for b in m.constraints.bytes.as_chunks::<12>().0 {
-        let index = |v: i16| usize::try_from(v).ok().filter(|&j| j < total);
-        let (Some(constrained), Some(source)) = (index(half(b, 2)), index(half(b, 4))) else {
-            return Err(invalid("constraint joint outside skeleton"));
-        };
-        let count = usize::try_from(half(b, 8)).unwrap_or(0);
-        let first = usize::try_from(half(b, 10)).unwrap_or(0);
-        let mut activations = Vec::new();
-        for k in first..first + count {
-            let at = k * 8;
-            let record = activation_bytes
-                .get(at..at + 8)
-                .ok_or_else(|| invalid("constraint activation outside table"))?;
-            activations.push((float(record, 0), word(record, 4) != 0));
-        }
-        constraints.push(Constraint {
-            kind: b[0],
-            constrained,
-            source,
-            limiter: usize::try_from(half(b, 6)).ok(),
-            active: if timed_activations {
-                constraint_active(b[1] != 0, &activations, frame)
-            } else {
-                b[1] != 0
-            },
-        });
-    }
-    let limiters: Vec<Limiter> = m
-        .limiters
-        .bytes
-        .as_chunks::<48>()
-        .0
-        .iter()
-        .map(|b| {
-            let bits = word(b, 0);
-            Limiter {
-                kind: bits & 7,
-                global: bits & 8 != 0,
-                enabled: std::array::from_fn(|i| bits & (16 << i) != 0),
-                min: [float(b, 16), float(b, 20), float(b, 24)],
-                max: [float(b, 32), float(b, 36), float(b, 40)],
-                width: float(b, 8),
-                strength: float(b, 12),
-            }
-        })
-        .collect();
-    let nodes: Vec<Node> = m
-        .expression_nodes
-        .bytes
-        .as_chunks::<12>()
-        .0
-        .iter()
-        .map(|b| Node {
-            kind: b[0] as i8,
-            global: b[1] & 1 != 0,
-            element: half(b, 2),
-            value: float(b, 4),
-            car: half(b, 8),
-            cdr: half(b, 10),
-        })
-        .collect();
-    let expressions: Vec<(usize, u8, usize)> = m
-        .expressions
-        .bytes
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .filter_map(|b| {
-            Some((
-                usize::try_from(half(b, 0)).ok().filter(|&j| j < total)?,
-                u8::try_from(half(b, 2)).ok()?,
-                usize::try_from(half(b, 6))
-                    .ok()
-                    .filter(|&n| n < nodes.len())?,
-            ))
-        })
-        .collect();
-    let joint_flags: Vec<(usize, u8)> = m
-        .joints
-        .bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| {
-            usize::try_from(half(b, 0))
-                .ok()
-                .filter(|&j| j < total)
-                .map(|j| (j, b[2]))
-                .ok_or_else(|| invalid("joint order entry outside skeleton"))
-        })
-        .collect::<io::Result<_>>()?;
-    let mut flags = vec![0u8; total];
-    for &(j, f) in &joint_flags {
-        flags[j] = f;
-    }
+    // Constraints, activations, limiters, expressions and the joint order
+    // (the plan's first decode error is this point's error, as before).
+    let tables = plan.tables.as_ref().map_err(|e| invalid(e))?;
+    let constraints: std::borrow::Cow<[Constraint]> = if timed_activations {
+        std::borrow::Cow::Owned(
+            tables
+                .constraints
+                .iter()
+                .zip(&tables.activations)
+                .map(|(c, acts)| Constraint {
+                    active: constraint_active(c.active, acts, frame),
+                    ..*c
+                })
+                .collect(),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(&tables.constraints[..])
+    };
+    let (limiters, nodes, expressions, flags) = (
+        &tables.limiters,
+        &tables.nodes[..],
+        &tables.expressions[..],
+        &tables.flags,
+    );
 
     // Provisional plain hierarchy pass, so a constraint source that the
     // processing order has not reached yet still has a defined transform.
@@ -790,55 +935,18 @@ pub fn evaluate_with_clock(
     // middle joint, whose pose must not be rebuilt from its channels.
     let mut solved_end = vec![false; total];
     let mut solved_mid = vec![false; total];
-    let order: Vec<usize> = if joint_flags.len() == total {
-        joint_flags.iter().map(|&(j, _)| j).collect()
-    } else {
-        (0..total).collect()
-    };
-    let mut order_pos = vec![usize::MAX; total];
-    for (at, &j) in order.iter().enumerate() {
-        order_pos[j] = at;
-    }
-    // Flag 128: an aim chain's target joint comes from the motion's external
-    // effector list, taken in joint order, instead of the next joint index.
-    let effectors: Vec<usize> = m
-        .external_effectors
-        .bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .filter_map(|b| usize::try_from(i16::from_le_bytes(*b)).ok())
-        .collect();
-    let mut aim_target = vec![None::<usize>; total];
-    let mut taken = 0;
-    for &j in &order {
-        if flags[j] & 3 == 1 {
-            aim_target[j] = if flags[j] & 128 != 0 {
-                let t = effectors.get(taken).copied();
-                taken += 1;
-                t
-            } else {
-                Some(j + 1)
-            };
-        } else if flags[j] & 128 != 0 && flags[j] & 3 != 0 {
-            // Chains of levels 2 and 3 take an effector entry too; joints
-            // without an IK level do not (FUN_1401d3b80 reads the list only
-            // under an IK level).
-            taken += 1;
-        }
-    }
-    let mut aimed_by = vec![false; total];
-    for t in aim_target.iter().flatten() {
-        if *t < total {
-            aimed_by[*t] = true;
-        }
-    }
-    for &j in &order {
+    let (order, order_pos, aim_target, aimed_by) = (
+        &tables.order,
+        &tables.order_pos,
+        &tables.aim_target,
+        &tables.aimed_by,
+    );
+    for &j in order {
         // Expressions override this joint's local channels first.
-        for &(joint, channel, node) in &expressions {
+        for &(joint, channel, node) in expressions {
             if joint == j {
                 let ctx = ExprContext {
-                    nodes: &nodes,
+                    nodes,
                     locals: &locals,
                     world: &world,
                     clock,
@@ -950,10 +1058,10 @@ pub fn evaluate_with_clock(
                 let target = world[targets[0]].translation;
                 // The chain's own expressions (roll channels) take effect
                 // before the solve reads them.
-                for &(joint, channel, node) in &expressions {
+                for &(joint, channel, node) in expressions {
                     if joint == mid || joint == end {
                         let ctx = ExprContext {
-                            nodes: &nodes,
+                            nodes,
                             locals: &locals,
                             world: &world,
                             clock,
@@ -990,7 +1098,7 @@ pub fn evaluate_with_clock(
                     pole,
                 );
                 stats.ik_chains_solved += 1;
-                write_back(&mut locals, &world, &parents, &flags, [j, mid]);
+                write_back(&mut locals, &world, &parents, flags, [j, mid]);
                 solved_end[end] = true;
                 solved_mid[mid] = true;
             }
@@ -1071,7 +1179,7 @@ pub fn evaluate_with_clock(
                             &mut locals,
                             &world,
                             &parents,
-                            &flags,
+                            flags,
                             [top as usize, mid as usize],
                         );
                         if flags[j] & 8 != 0 {
@@ -1240,7 +1348,7 @@ pub fn evaluate_with_clock(
         return Err(invalid("nonfinite evaluated joint"));
     }
     Ok(Evaluated {
-        chains: chain_tops(&joint_flags, bone_count, &locals),
+        chains: chain_tops(&tables.joint_flags, bone_count, &locals),
         joints: world,
         root_translation: root.translation,
         stats,

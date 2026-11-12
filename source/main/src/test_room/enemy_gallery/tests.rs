@@ -133,6 +133,7 @@ fn actor(id: u64, root: Entity) -> GalleryActor {
             external_effectors: table(),
             extra_sha256: String::new(),
             extra_size: 0,
+            eval_plan: Default::default(),
         },
     };
     GalleryActor {
