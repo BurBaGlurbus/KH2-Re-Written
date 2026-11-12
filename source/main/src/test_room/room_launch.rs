@@ -1684,7 +1684,7 @@ pub(super) fn prepare_with(
     eprintln!(
         "Test room ready (the original PC bindings). WASD moves (Left Alt walks), Space/Backspace jump, Enter/left-click decides (Attack), Up/Down choose a command, right-click/Right Shift guards, F/Right Ctrl reacts (Talk), M opens the menu, the mouse turns the camera, middle-click/Right Alt recentres, F3 opens the debug menu (F2 its help), Esc exits."
     );
-    // The host adds the per-frame record (`--perf`) to the app.
+    // The host adds the per-frame record (`--perf`) to the app (host::run).
     #[cfg(feature = "perf-diag")]
     let _ = perf_dir;
     let window_title = extension

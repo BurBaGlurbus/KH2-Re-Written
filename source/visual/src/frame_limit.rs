@@ -23,6 +23,9 @@ pub struct FrameLimit {
     /// Frames per second to hold; None or 0 = no limit.
     pub fps: Option<u16>,
     next: Option<Instant>,
+    /// How long the last frame slept for the cap (for the `--perf` record:
+    /// a frame's busy time is its length minus this).
+    pub slept: Duration,
 }
 
 impl FrameLimit {
@@ -30,6 +33,7 @@ impl FrameLimit {
         Self {
             fps: Some(fps),
             next: None,
+            slept: Duration::ZERO,
         }
     }
 }
@@ -60,15 +64,18 @@ fn due(next: Option<Instant>, now: Instant, interval: Duration) -> Instant {
 fn wait(mut limit: ResMut<FrameLimit>) {
     let Some(fps) = limit.fps.filter(|&f| f > 0) else {
         limit.next = None;
+        limit.slept = Duration::ZERO;
         return;
     };
     let interval = Duration::from_secs_f64(1. / f64::from(fps));
     let at = due(limit.next, Instant::now(), interval);
     // A wake a little late stays on the schedule, so nothing here spins.
     let left = at.saturating_duration_since(Instant::now());
+    let slept_from = Instant::now();
     if !left.is_zero() {
         std::thread::sleep(left);
     }
+    limit.slept = slept_from.elapsed();
     limit.next = Some(at + interval);
 }
 

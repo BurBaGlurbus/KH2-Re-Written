@@ -48,7 +48,14 @@ impl Plugin for PerfPlugin {
                 rows: Vec::with_capacity(1 << 16),
                 written: false,
             })
-            .add_systems(Last, (record_frame, write_record).chain());
+            // Before the cap's sleep, so a row's `slept` is the sleep that
+            // ended the previous frame, inside this row's `frame_ms`.
+            .add_systems(
+                Last,
+                (record_frame, write_record)
+                    .chain()
+                    .before(visual::frame_limit::FrameLimitSet),
+            );
         }
     }
 }
@@ -58,6 +65,8 @@ struct Row {
     at_ms: f64,
     /// Real time since the previous frame (ms).
     frame_ms: f64,
+    /// The part of `frame_ms` spent sleeping for the frame cap (ms).
+    slept_ms: f64,
     /// Virtual time is paused (unattended runs warm up paused).
     paused: bool,
     /// Fixed-timestep ticks run this frame.
@@ -107,6 +116,7 @@ fn record_frame(
     mut last_at: Local<f64>,
     mut meshes: MessageReader<AssetEvent<Mesh>>,
     mut images: MessageReader<AssetEvent<Image>>,
+    limit: Option<Res<visual::frame_limit::FrameLimit>>,
 ) {
     let elapsed = fixed.elapsed();
     let fixed_ticks =
@@ -130,6 +140,7 @@ fn record_frame(
     let row = Row {
         at_ms,
         frame_ms,
+        slept_ms: limit.map_or(0., |l| l.slept.as_secs_f64() * 1e3),
         paused: virt.is_paused(),
         fixed_ticks,
         entities: entities.count_spawned(),
@@ -162,12 +173,12 @@ fn write_record(mut exit: MessageReader<AppExit>, mut record: ResMut<PerfRecord>
     let _ = writeln!(
         out,
         "at_ms,frame_ms,paused,fixed_ticks,entities,process_gib,allocations,allocated_bytes,\
-         heap_bytes,meshes_added,meshes_modified,images_added,images_modified"
+         heap_bytes,meshes_added,meshes_modified,images_added,images_modified,slept_ms"
     );
     for r in &record.rows {
         let _ = writeln!(
             out,
-            "{:.3},{:.4},{},{},{},{:.4},{},{},{},{},{},{},{}",
+            "{:.3},{:.4},{},{},{},{:.4},{},{},{},{},{},{},{},{:.4}",
             r.at_ms,
             r.frame_ms,
             u8::from(r.paused),
@@ -180,7 +191,8 @@ fn write_record(mut exit: MessageReader<AppExit>, mut record: ResMut<PerfRecord>
             r.meshes_added,
             r.meshes_modified,
             r.images_added,
-            r.images_modified
+            r.images_modified,
+            r.slept_ms
         );
     }
     let _ = out.flush();

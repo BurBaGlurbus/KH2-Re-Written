@@ -306,6 +306,16 @@ struct Host {
 pub fn run(first: Request, boot: Boot) -> AppExit {
     let job = start_job(boot.prepare, first.clone());
     let mut app = app(&boot);
+    // `--perf <new-dir>`: the per-frame record of the whole run (perf.rs).
+    #[cfg(feature = "perf-diag")]
+    app.add_plugins(crate::perf::PerfPlugin {
+        dir: first
+            .args
+            .iter()
+            .position(|a| a == "--perf")
+            .and_then(|i| first.args.get(i + 1))
+            .cloned(),
+    });
     app.insert_resource(Host {
         stage: Stage::Loading {
             program: first.program,
