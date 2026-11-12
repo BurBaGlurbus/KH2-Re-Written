@@ -532,14 +532,18 @@ const CALLBACK_BUDGET: u64 = 1_000_000;
 pub fn run(inst: &mut Instance, th: &mut Thread, host: &mut dyn Host, budget: u64) -> Exit {
     let hd = host.frame_time() < 2.0;
     let fire = hd && inst.name().starts_with(b"fire");
-    let name = inst.name().to_vec();
+    // The name (at most 16 bytes) copied out, as `step` borrows `inst` mutably.
+    let mut name_buf = [0u8; 16];
+    let name_len = inst.name().len();
+    name_buf[..name_len].copy_from_slice(inst.name());
+    let name = &name_buf[..name_len];
     let mut spent = 0u64;
     loop {
         if spent >= budget {
             return Exit::Budget;
         }
         spent += 1;
-        match step(inst, th, host, hd, fire, &name) {
+        match step(inst, th, host, hd, fire, name) {
             Ok(None) => {}
             Ok(Some(exit)) => return exit,
             Err(fault) => return Exit::Fault(fault),
@@ -557,23 +561,15 @@ pub fn tick_tree(inst: &mut Instance, th: &mut Thread, host: &mut dyn Host, budg
             th.ended = true;
         }
     }
+    // Each child runs in place: a child's run reaches only its own thread
+    // and its own children, never this list.
     let mut i = 0;
     while i < th.children.len() {
-        let mut child = std::mem::replace(
-            &mut th.children[i],
-            Child {
-                kind: 0,
-                tag: 0,
-                handle: 0,
-                thread: Thread::with_sizes(0, 0, 0, 0, &[]),
-            },
-        );
-        tick_tree(inst, &mut child.thread, host, budget);
-        let done = child.thread.ended && child.thread.children.is_empty();
-        if done {
+        let child = &mut th.children[i].thread;
+        tick_tree(inst, child, host, budget);
+        if child.ended && child.children.is_empty() {
             th.children.remove(i);
         } else {
-            th.children[i] = child;
             i += 1;
         }
     }

@@ -483,19 +483,20 @@ impl World {
             .iter()
             .zip(visible)
             .map(|(p, visible)| PolyView {
-                corners: self.corners(p),
+                corners: self.corners(p).to_vec(),
                 attr: p.attr,
                 visible,
             })
             .collect()
     }
 
-    fn corners(&self, p: &Poly) -> Vec<V3> {
+    fn corners(&self, p: &Poly) -> Few<V3, 4> {
         let n = if p.verts[3] == 0xffff { 3 } else { 4 };
-        p.verts[..n]
-            .iter()
-            .map(|&v| self.verts[v as usize])
-            .collect()
+        let mut out = Few::new();
+        for &v in &p.verts[..n] {
+            out.push(self.verts[v as usize]);
+        }
+        out
     }
 
     fn plane(&self, p: &Poly) -> [f32; 4] {
@@ -562,13 +563,13 @@ impl World {
     /// world `point` to the mesh-space edge point.
     pub fn ledge(&self, point: V3, bx: [f32; 6], facing: V3) -> Option<Ledge> {
         let q = self.quantize(self.local_box(bx));
-        let mut list = Vec::new();
+        let mut list = ScratchList::take();
         // param_6 = 0xf: no class test (the switch's default).
         self.gather(0, &q, 0xf, Filter::LEDGE, &mut list);
         let p = self.local(point);
         let mut best = None;
         let mut score_best = LEDGE_SCORE_START;
-        for &pi in &list {
+        for &pi in list.iter() {
             let Some((hit, from, to)) = self.edge_point(&self.polys[pi as usize], p) else {
                 continue;
             };
@@ -597,7 +598,7 @@ impl World {
     fn edge_point(&self, poly: &Poly, p: V3) -> Option<(V3, V3, V3)> {
         let c = self.corners(poly);
         let next: &[usize] = if c.len() == 3 { &NEXT3 } else { &NEXT4 };
-        let mut found: Vec<(V3, V3, V3)> = Vec::new();
+        let mut found: Few<(V3, V3, V3), 4> = Few::new();
         for (i, &n) in next.iter().enumerate() {
             let (a, b) = (c[i], c[n]);
             let d = sub(b, a);
@@ -798,7 +799,7 @@ impl World {
             bottom + half,
             xz[1] + half,
         ]);
-        let mut list = Vec::new();
+        let mut list = ScratchList::take();
         self.gather(0, &bx, class, Filter::BODY, &mut list);
         list.retain(|&pi| self.plane(&self.polys[pi as usize])[1].abs() < WALL_MAX_Y);
         if list.is_empty() {
@@ -867,7 +868,7 @@ impl World {
         let lo = [p0[0].min(p1[0]), p0[1].min(p1[1]), p0[2].min(p1[2])];
         let hi = [p0[0].max(p1[0]), p0[1].max(p1[1]), p0[2].max(p1[2])];
         let bx = self.quantize([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
-        let mut list = Vec::new();
+        let mut list = ScratchList::take();
         let filter = if skip_nibble4 {
             Filter::BODY
         } else {
@@ -877,7 +878,7 @@ impl World {
         let dir = sub(p1, p0);
         let mut best = 1.0e14f32;
         let mut hit = None;
-        for &pi in &list {
+        for &pi in list.iter() {
             let p = &self.polys[pi as usize];
             let pl = self.plane(p);
             let n = [pl[0], pl[1], pl[2]];
@@ -1182,7 +1183,7 @@ fn sweep(w: &World, cb: &mut Cb) -> bool {
         c0[1].max(around[4]),
         c0[2].max(around[5]),
     ]);
-    let mut list = Vec::new();
+    let mut list = ScratchList::take();
     w.gather(0, &bx, class, Filter::BODY, &mut list);
     let ret = if list.is_empty() {
         cb.result = w.world(c1);
@@ -1344,7 +1345,7 @@ fn push(w: &World, list: &[u16], c: &mut V3, r: f32, qbox: &[f32; 6], cb: &mut C
 fn poly_box(w: &World, p: &Poly) -> [f32; 6] {
     let c = w.corners(p);
     let mut b = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
-    for v in c {
+    for v in c.iter() {
         for i in 0..3 {
             b[i] = b[i].min(v[i]);
             b[i + 3] = b[i + 3].max(v[i]);
@@ -1359,7 +1360,7 @@ fn closest(w: &World, p: &Poly, c: V3, r: f32) -> Option<V3> {
     let v = w.corners(p);
     let next: &[usize] = if v.len() == 3 { &NEXT3 } else { &NEXT4 };
     let r2 = r * r;
-    let mut found: Vec<V3> = Vec::new();
+    let mut found: Few<V3, 4> = Few::new();
     for (i, &n) in next.iter().enumerate() {
         let (a, b) = (v[i], v[n]);
         let d = sub(b, a);
@@ -1478,6 +1479,81 @@ pub fn project_on_floor(v: V3, down: V3) -> V3 {
     let mut b = cross(a, down);
     normalize(&mut b);
     scale(b, length)
+}
+
+/// A list of at most `N` items kept on the stack (a polygon's corners, the
+/// edges a query picks out of one polygon): what a `Vec` held there, without
+/// a heap allocation per polygon tested.
+#[derive(Clone, Copy)]
+struct Few<T: Copy + Default, const N: usize> {
+    items: [T; N],
+    len: usize,
+}
+
+impl<T: Copy + Default, const N: usize> Few<T, N> {
+    fn new() -> Self {
+        Few {
+            items: [T::default(); N],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, item: T) {
+        self.items[self.len] = item;
+        self.len += 1;
+    }
+}
+
+impl<T: Copy + Default, const N: usize> std::ops::Deref for Few<T, N> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+}
+
+impl<'a, T: Copy + Default, const N: usize> IntoIterator for &'a Few<T, N> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// A polygon list for one query, taken from a per-thread pool and given back
+/// when the query ends, so the per-tick queries (bodies, rays, ledges,
+/// sweeps) reuse their buffers instead of allocating one each.
+struct ScratchList(Vec<u16>);
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Vec<Vec<u16>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl ScratchList {
+    fn take() -> Self {
+        let mut list = SCRATCH.with(|p| p.borrow_mut().pop()).unwrap_or_default();
+        list.clear();
+        ScratchList(list)
+    }
+}
+
+impl Drop for ScratchList {
+    fn drop(&mut self) {
+        let list = std::mem::take(&mut self.0);
+        SCRATCH.with(|p| p.borrow_mut().push(list));
+    }
+}
+
+impl std::ops::Deref for ScratchList {
+    type Target = Vec<u16>;
+    fn deref(&self) -> &Vec<u16> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ScratchList {
+    fn deref_mut(&mut self) -> &mut Vec<u16> {
+        &mut self.0
+    }
 }
 
 #[cfg(test)]
