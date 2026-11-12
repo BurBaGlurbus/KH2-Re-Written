@@ -85,25 +85,78 @@ pub fn prepare(
     prepare_with(args, None).map(|(part, _)| part)
 }
 
-/// The room's decode; the arguments it returns are those an extension's
-/// `build_app` sees (after its own options are taken).
-pub(super) fn prepare_with(
-    mut args: Vec<PathBuf>,
-    mut extension: Option<&mut Box<dyn RoomExtension>>,
-) -> Result<(crate::host::Part, Vec<PathBuf>), Box<dyn std::error::Error>> {
-    if let Some(e) = &extension {
-        extension::install(e.hooks());
-    }
-    // No arguments: the private launch file; `talk`: the talk-room one.
-    if args.is_empty() {
-        args = launch_file_args("launch")?;
-    } else if args.len() == 1 && args[0].as_os_str() == "talk" {
-        args = launch_file_args("launch-talk")?;
-    }
-    let started = Instant::now();
-    if args.len() < 3 {
-        return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
-    }
+/// What `room`'s options after the three paths ask for (`parse_room_options`).
+struct RoomOptions {
+    log_path: Option<PathBuf>,
+    limit: Option<u64>,
+    autoplay: Option<PathBuf>,
+    show_collision: bool,
+    perf_overlay: bool,
+    basic_fk: bool,
+    input_assign: input::Assign,
+    ability_tour: bool,
+    gear_tour: bool,
+    gear_tour_quick: bool,
+    enemy_tour: bool,
+    enemy_battle_tour: bool,
+    boss_fight: bool,
+    sephiroth: bool,
+    sephiroth_result: Option<PathBuf>,
+    sephiroth_tour: bool,
+    magic_tour: bool,
+    soak: bool,
+    soak_ticks: u64,
+    soak_rooms: Vec<(u8, u8)>,
+    soak_rooms_every: u64,
+    room_survey: bool,
+    survey_rooms: Vec<(u8, u8)>,
+    survey_ms: u64,
+    survey_settle: u64,
+    party_hit_tour: bool,
+    party_anim_tour: bool,
+    magic_form: u8,
+    growth_tour: bool,
+    prize_tour: bool,
+    chest_tour: bool,
+    crowd_tour: bool,
+    piece_tour: bool,
+    npc_tour: bool,
+    save_point_tour: bool,
+    badge_tour: bool,
+    journal_tour: bool,
+    deck_tour: bool,
+    summon_tour: bool,
+    limit_tour: bool,
+    limit_form_tour: bool,
+    outfit_tour: Option<usize>,
+    place_tour: bool,
+    party_items_tour: bool,
+    party_camp_tour: bool,
+    game_over_tour: bool,
+    enemy_audit: Option<PathBuf>,
+    // `--load-image <file>`: start from a save image (the title's Load, tests);
+    // `--save-dump <file>`: each written save also goes to a file (tests).
+    load_image: Option<save::data::SaveData>,
+    party_notice: Option<([u8; 4], i16)>,
+    event_skipped: bool,
+    story_resume: Option<([f32; 3], f32, bool)>,
+    save_dump: Option<PathBuf>,
+    // Capture ticks replacing the unattended run's own list (research).
+    capture_at: Option<Vec<u64>>,
+    // `--party-styles D:G` (or D,G): the members' battle styles [tour setup].
+    party_styles: Vec<u8>,
+    // `--perf <new-dir>`: the per-frame record (perf-diag builds).
+    #[cfg(feature = "perf-diag")]
+    perf_dir: Option<PathBuf>,
+    // `--uncapped` / `--frame-cap N`: no V-Sync and no limit, or a cap of N
+    // frames per second, whatever the settings say (frame-rate checks).
+    frame_rate: Option<Option<u16>>,
+}
+
+/// Reads `room`'s options after the three paths (an extension has taken its
+/// own already). Each option sets its field; an unknown or repeated one is
+/// an error.
+fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::error::Error>> {
     let mut log_path = None;
     let mut limit = None;
     let mut autoplay = None;
@@ -168,12 +221,6 @@ pub(super) fn prepare_with(
     // `--uncapped` / `--frame-cap N`: no V-Sync and no limit, or a cap of N
     // frames per second, whatever the settings say (frame-rate checks).
     let mut frame_rate: Option<Option<u16>> = None;
-    if let Some(e) = extension.as_mut() {
-        let kept = e.take_options(&args[3..])?;
-        args.truncate(3);
-        args.extend(kept);
-    }
-    let schedule = extension.as_ref().and_then(|e| e.schedule());
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
         match option.to_str() {
@@ -579,6 +626,151 @@ pub(super) fn prepare_with(
             _ => return Err("unknown/duplicate test room option".into()),
         }
     }
+    Ok(RoomOptions {
+        log_path,
+        limit,
+        autoplay,
+        show_collision,
+        perf_overlay,
+        basic_fk,
+        input_assign,
+        ability_tour,
+        gear_tour,
+        gear_tour_quick,
+        enemy_tour,
+        enemy_battle_tour,
+        boss_fight,
+        sephiroth,
+        sephiroth_result,
+        sephiroth_tour,
+        magic_tour,
+        soak,
+        soak_ticks,
+        soak_rooms,
+        soak_rooms_every,
+        room_survey,
+        survey_rooms,
+        survey_ms,
+        survey_settle,
+        party_hit_tour,
+        party_anim_tour,
+        magic_form,
+        growth_tour,
+        prize_tour,
+        chest_tour,
+        crowd_tour,
+        piece_tour,
+        npc_tour,
+        save_point_tour,
+        badge_tour,
+        journal_tour,
+        deck_tour,
+        summon_tour,
+        limit_tour,
+        limit_form_tour,
+        outfit_tour,
+        place_tour,
+        party_items_tour,
+        party_camp_tour,
+        game_over_tour,
+        enemy_audit,
+        load_image,
+        party_notice,
+        event_skipped,
+        story_resume,
+        save_dump,
+        capture_at,
+        party_styles,
+        #[cfg(feature = "perf-diag")]
+        perf_dir,
+        frame_rate,
+    })
+}
+
+/// The room's decode; the arguments it returns are those an extension's
+/// `build_app` sees (after its own options are taken).
+pub(super) fn prepare_with(
+    mut args: Vec<PathBuf>,
+    mut extension: Option<&mut Box<dyn RoomExtension>>,
+) -> Result<(crate::host::Part, Vec<PathBuf>), Box<dyn std::error::Error>> {
+    if let Some(e) = &extension {
+        extension::install(e.hooks());
+    }
+    // No arguments: the private launch file; `talk`: the talk-room one.
+    if args.is_empty() {
+        args = launch_file_args("launch")?;
+    } else if args.len() == 1 && args[0].as_os_str() == "talk" {
+        args = launch_file_args("launch-talk")?;
+    }
+    let started = Instant::now();
+    if args.len() < 3 {
+        return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
+    }
+    if let Some(e) = extension.as_mut() {
+        let kept = e.take_options(&args[3..])?;
+        args.truncate(3);
+        args.extend(kept);
+    }
+    let schedule = extension.as_ref().and_then(|e| e.schedule());
+    let RoomOptions {
+        log_path,
+        limit,
+        autoplay,
+        show_collision,
+        perf_overlay,
+        basic_fk,
+        input_assign,
+        ability_tour,
+        gear_tour,
+        gear_tour_quick,
+        enemy_tour,
+        enemy_battle_tour,
+        boss_fight,
+        sephiroth,
+        sephiroth_result,
+        sephiroth_tour,
+        magic_tour,
+        soak,
+        soak_ticks,
+        soak_rooms,
+        soak_rooms_every,
+        room_survey,
+        survey_rooms,
+        survey_ms,
+        survey_settle,
+        party_hit_tour,
+        party_anim_tour,
+        magic_form,
+        growth_tour,
+        prize_tour,
+        chest_tour,
+        crowd_tour,
+        piece_tour,
+        npc_tour,
+        save_point_tour,
+        badge_tour,
+        journal_tour,
+        deck_tour,
+        summon_tour,
+        limit_tour,
+        limit_form_tour,
+        outfit_tour,
+        place_tour,
+        party_items_tour,
+        party_camp_tour,
+        game_over_tour,
+        enemy_audit,
+        load_image,
+        party_notice,
+        event_skipped,
+        story_resume,
+        save_dump,
+        capture_at,
+        party_styles,
+        #[cfg(feature = "perf-diag")]
+        perf_dir,
+        frame_rate,
+    } = parse_room_options(&args)?;
     let mut timer = LoadTimer::new();
     let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     timer.mark("source binding");
