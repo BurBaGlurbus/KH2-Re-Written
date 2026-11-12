@@ -298,6 +298,11 @@ pub struct Instance {
     /// pppRyjMngFlag bytes: draw layer, pause, camera offset.
     flags: [u8; 3],
     next_serial: u64,
+    /// A group's part ids as a pass began (the pass walks this snapshot:
+    /// births add parts to the group meanwhile); kept for its capacity.
+    snapshot: Vec<usize>,
+    /// The surviving ids `lifetime` builds; kept for its capacity.
+    kept: Vec<usize>,
     /// SeqEffect EndType 2: a looping effect ends when its parts are gone.
     released: bool,
     /// The bytes of the exe's shared particle heap (0x80000 at start-up,
@@ -350,6 +355,8 @@ impl Instance {
             user: UserLists::default(),
             flags: [0; 3],
             next_serial: 1,
+            snapshot: Vec::new(),
+            kept: Vec::new(),
             released: false,
             heap_limit: None,
             fade: None,
@@ -485,9 +492,10 @@ impl Instance {
             (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
         });
         let mut unsupported = std::mem::take(&mut self.unsupported);
-        let mut model_draws = Vec::new();
-        let mut triangles = Vec::new();
-        let mut refractions = Vec::new();
+        // Last frame's lists (cleared above) keep their capacity.
+        let mut model_draws = std::mem::take(&mut self.model_draws);
+        let mut triangles = std::mem::take(&mut self.triangles);
+        let mut refractions = std::mem::take(&mut self.refractions);
         let mut flags = self.flags;
         let mut user = std::mem::take(&mut self.user);
         let mut ctx = Ctx {
@@ -536,10 +544,6 @@ impl Instance {
             }
         }
         quads
-    }
-
-    fn entry_programs(&self, group: usize) -> &[Program] {
-        &self.dpd.pdata[self.pdata].entries[self.groups[group].entry].programs
     }
 
     /// The bytes the live parts hold in the exe's particle heap.
@@ -690,13 +694,19 @@ impl Instance {
     /// over each group's parts.
     fn update_pass(&mut self, ctx: &mut Ctx) {
         self.spawn_groups(ctx);
+        // The programs are read from the effect's own description, which the
+        // passes do not change (`ctx.dpd` is the instance's `dpd`).
+        let dpd = ctx.dpd;
         for g in 0..self.groups.len() {
-            let programs: Vec<Program> = self.entry_programs(g).to_vec();
+            let programs = &dpd.pdata[self.pdata].entries[self.groups[g].entry].programs;
             for (j, p) in programs.iter().enumerate() {
                 if !programs::has_update(p.kind) || programs::has_draw(p.kind) {
                     continue;
                 }
-                for id in self.groups[g].parts.clone() {
+                let mut snapshot = std::mem::take(&mut self.snapshot);
+                snapshot.clear();
+                snapshot.extend_from_slice(&self.groups[g].parts);
+                for &id in &snapshot {
                     let parent_cur = self.parent_matrix(id);
                     let Some(part) = self.parts[id].as_mut() else {
                         continue;
@@ -705,7 +715,7 @@ impl Instance {
                         continue;
                     }
                     if ctx.flags[1] == 0 && part.frame & 1 == 0 && part.restart_pending {
-                        Self::restart(part, &programs, ctx);
+                        Self::restart(part, programs, ctx);
                     }
                     Self::advance(ctx.dpd, part, j, p);
                     let cursor = part.cursors[j];
@@ -715,6 +725,7 @@ impl Instance {
                     }
                     self.births(ctx, id);
                 }
+                self.snapshot = snapshot;
             }
         }
     }
@@ -722,16 +733,20 @@ impl Instance {
     /// FUN_1404b09e0: programs with a draw function (updating first when
     /// they have one), then the frame advance and lifetime check.
     fn draw_pass(&mut self, ctx: &mut Ctx, draw: bool) {
+        let dpd = ctx.dpd;
         for g in 0..self.groups.len() {
             if self.groups[g].parts.is_empty() {
                 continue;
             }
-            let programs: Vec<Program> = self.entry_programs(g).to_vec();
+            let programs = &dpd.pdata[self.pdata].entries[self.groups[g].entry].programs;
             for (j, p) in programs.iter().enumerate() {
                 if !programs::has_draw(p.kind) {
                     continue;
                 }
-                for id in self.groups[g].parts.clone() {
+                let mut snapshot = std::mem::take(&mut self.snapshot);
+                snapshot.clear();
+                snapshot.extend_from_slice(&self.groups[g].parts);
+                for &id in &snapshot {
                     let parent_cur = self.parent_matrix(id);
                     if p.kind == thunder::KIND {
                         ctx.heads = self.heads();
@@ -744,7 +759,7 @@ impl Instance {
                     }
                     let update = programs::has_update(p.kind);
                     if update && ctx.flags[1] == 0 && part.frame & 1 == 0 && part.restart_pending {
-                        Self::restart(part, &programs, ctx);
+                        Self::restart(part, programs, ctx);
                     }
                     Self::advance(ctx.dpd, part, j, p);
                     let cursor = part.cursors[j];
@@ -756,9 +771,10 @@ impl Instance {
                         programs::draw(p, cursor, part, ctx);
                     }
                 }
+                self.snapshot = snapshot;
             }
             let paused = ctx.flags[1] != 0;
-            for id in self.groups[g].parts.clone() {
+            for &id in &self.groups[g].parts {
                 let Some(part) = self.parts[id].as_mut() else {
                     continue;
                 };
@@ -785,24 +801,29 @@ impl Instance {
     /// parts all live forever loses them at once.
     fn lifetime(&mut self, ctx: &mut Ctx) {
         let mut totals = 0u32;
+        let dpd = ctx.dpd;
         for g in 0..self.groups.len() {
-            let entry = &ctx.dpd.pdata[self.pdata].entries[self.groups[g].entry];
+            let entry = &dpd.pdata[self.pdata].entries[self.groups[g].entry];
             let total = entry.total_frame as u32;
             let (loop_start, loop_end) = (entry.loop_start, entry.loop_end);
             let looped = loop_start < NO_LOOP && loop_end < NO_LOOP;
-            let programs = entry.programs.clone();
-            let mut keep = Vec::new();
-            for id in self.groups[g].parts.clone() {
+            let programs = &entry.programs;
+            let mut keep = std::mem::take(&mut self.kept);
+            keep.clear();
+            let mut snapshot = std::mem::take(&mut self.snapshot);
+            snapshot.clear();
+            snapshot.extend_from_slice(&self.groups[g].parts);
+            for &id in &snapshot {
                 let Some(part) = self.parts[id].as_mut() else {
                     continue;
                 };
                 if !self.released && looped && loop_end <= part.frame as i32 {
-                    Self::restart(part, &programs, ctx);
+                    Self::restart(part, programs, ctx);
                     ctx.catch_up = true;
                     if loop_start == 0 {
                         // FUN_1404b0550: one update at frame 0, then the
                         // next even update restarts the part again.
-                        self.catch_up_tick(id, &programs, ctx);
+                        self.catch_up_tick(id, programs, ctx);
                         ctx.catch_up = false;
                         if let Some(part) = self.parts[id].as_mut() {
                             part.restart_pending = true;
@@ -812,7 +833,7 @@ impl Instance {
                             .as_ref()
                             .is_some_and(|p| (p.frame as i32) < loop_start)
                         {
-                            self.catch_up_tick(id, &programs, ctx);
+                            self.catch_up_tick(id, programs, ctx);
                         }
                         ctx.catch_up = false;
                     }
@@ -822,7 +843,7 @@ impl Instance {
                 totals |= total;
                 if total <= part.frame && !part.just_created {
                     if let Some(mut part) = self.parts[id].take() {
-                        for p in &programs {
+                        for p in programs {
                             programs::destroy(p, &mut part, ctx);
                         }
                     }
@@ -830,7 +851,8 @@ impl Instance {
                     keep.push(id);
                 }
             }
-            self.groups[g].parts = keep;
+            self.snapshot = snapshot;
+            self.kept = std::mem::replace(&mut self.groups[g].parts, keep);
         }
         if self.looping && self.released && totals == NO_LOOP as u32 {
             for g in 0..self.groups.len() {
