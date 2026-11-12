@@ -63,6 +63,12 @@ const TEXT_SIZE: f32 = 14.;
 const KEY_ROWS: u32 = 1000;
 const KEY_NODES: u32 = 2000;
 const KEY_CURSOR: u32 = 3000;
+const KEY_ASK: u32 = 4000;
+/// The question's line width and lines [rewrite: the window's inner width
+/// (about 420 after its appear animation) is measured from a capture, not
+/// read from the art].
+const QUESTION_WIDTH: f32 = 380.;
+const QUESTION_LINES: usize = 3;
 
 /// The main list (table 0x140782a38).
 const MAIN: [&str; 6] = [
@@ -868,38 +874,85 @@ pub fn draw(
         _ => "Left/Right  Change      Enter  Confirm      Esc  Cancel",
     };
     art.text(f, hints, [470., 208.], 12., 6, [1.; 4], 1);
-    if let Some((ask, yes)) = gs.ask {
-        let lines = art.wrap(ask.text(), 15., 560.);
-        for (n, line) in lines.iter().enumerate() {
-            art.text(f, line, [200., -60. + n as f32 * 21.], 15., 3, white, 1);
+    match gs.ask {
+        // The question's light sits on its button (the light sequence 101
+        // without the page cursor's glide [rewrite]).
+        Some((ask, yes)) => {
+            if let Some(at) = question(menu, f, ask.text(), yes) {
+                menu.sequence(f, KEY_ASK + 1, Sheet::Settings, 101, 0, at, None, [1.; 4]);
+            }
         }
-        let gold = [1., 0.85, 0.45, 1.];
-        let y = -60. + lines.len() as f32 * 21. + 20.;
-        art.text(
-            f,
-            "Yes",
-            [140., y],
-            15.,
-            3,
-            if yes { gold } else { white },
-            1,
-        );
-        art.text(
-            f,
-            "No",
-            [260., y],
-            15.,
-            3,
-            if yes { white } else { gold },
-            1,
-        );
-    }
-    if let Some([x, y]) = cursor_at {
-        menu.light_cursor(f, KEY_CURSOR, [x + LIGHT_AT[0], y + LIGHT_AT[1]]);
+        None => {
+            if let Some([x, y]) = cursor_at {
+                menu.light_cursor(f, KEY_CURSOR, [x + LIGHT_AT[0], y + LIGHT_AT[1]]);
+            }
+        }
     }
     if let Some(p) = gs.paint.as_mut() {
         p.flush(&mut images, f);
     }
+}
+
+/// The yes/no window (layout 650, FUN_14050fbb0's question): the screen
+/// dim (node 0), the window (651), the message (661), Yes (663, left) and
+/// No (662), each button's light point (683 / 684). Returns where the
+/// light cursor goes.
+fn question(
+    menu: &mut CollectionMenu,
+    f: &mut Ui2dFrame,
+    text: &str,
+    yes: bool,
+) -> Option<[f32; 2]> {
+    menu.node(f, KEY_ASK, Sheet::Settings, (650, 0), 1, None);
+    let (_, window) = menu.node(f, KEY_ASK + 651, Sheet::Settings, (650, 651), 1, None);
+    let (message, _) = menu.node(f, KEY_ASK + 661, Sheet::Settings, (650, 661), 1, window);
+    let mut light = None;
+    let mut labels = Vec::new();
+    for (id, label, on, at) in [(663u16, "Yes", yes, -96.), (662, "No", !yes, 8.)] {
+        let anim = if on { 4 } else { 0 };
+        let (texts, _) = menu.node(
+            f,
+            KEY_ASK + u32::from(id),
+            Sheet::Settings,
+            (650, id),
+            anim,
+            window,
+        );
+        if on {
+            // 683 / 684 sit at (88, -8) on their button.
+            light = Some([at + 88., 46. - 8.]);
+        }
+        labels.push((texts, label));
+    }
+    let art = menu.art.as_ref()?;
+    let file = art.file(Sheet::Settings);
+    let draw = |f: &mut Ui2dFrame, t: &data::l2d_play::DrawText, text: &str, wrap: bool| {
+        let slot = t.slot.and_then(|i| file.texts.get(i));
+        let mut size = slot.map_or(15., |s| f32::from(s.size));
+        let (align, edge) = slot.map_or((3, 0), |s| (s.align, s.edge));
+        let mut lines = vec![text.to_owned()];
+        if wrap {
+            // The window holds three lines (661's placeholder); a longer
+            // message is set smaller until it fits [rewrite].
+            loop {
+                lines = art.wrap(text, size, QUESTION_WIDTH);
+                if lines.len() <= QUESTION_LINES || size <= 10. {
+                    break;
+                }
+                size -= 0.5;
+            }
+        }
+        art.text(f, &lines.join("\n"), t.at, size, align, t.color, edge);
+    };
+    if let Some(t) = message.first() {
+        draw(f, t, text, true);
+    }
+    for (texts, label) in &labels {
+        if let Some(t) = texts.first() {
+            draw(f, t, label, false);
+        }
+    }
+    light
 }
 
 /// Key Configuration's table comes from the live bindings when its page

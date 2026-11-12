@@ -59,6 +59,9 @@ in `menus-sound-20261108\out\dc_key`, `dc_f`. Runs: `%USERPROFILE%\kh2-issues-ou
   `key_config_assign`, `key_config_delete`, `key_config_saved`.
 - `test_room::camp_tick`: the camp under the overlay takes no press, and a button held when it closes is no new
   press.
+- The overlay's yes/no questions are drawn on `setting_1525.l2d` layout 650 (dim node 0, window 651, message
+  661, Yes 663 on the left, No 662, the light at 683 / 684's place on the chosen button) in place of the loose
+  text over the rows. A long message is set smaller until it fits three lines [rewrite].
 
 ## Checks
 
@@ -69,6 +72,7 @@ in `menus-sound-20261108\out\dc_key`, `dc_f`. Runs: `%USERPROFILE%\kh2-issues-ou
 | `k1`: camp top page, Esc → overlay; Keyboard → Key Configuration; decide on Confirm/Main, `key=0x01` (Esc) refused, `key=0x10` → Q; Cancel/Sub takes Q (Confirm's Main Unassigned, warning, leave = CannotSave); back asks 0x358104, No stays; Confirm/Main gets left click back; Delete on Block/Sub (leave = Save); back, Yes → saved | PASS: events in `k1.jsonl`; captures `k1\test-room-01` (waiting cell, help 0x348306), `-03` (the question), `-06` (the camp again) |
 | The config copy after `k1` against the copy before | PASS: only file 0x36 (custom 0 → 1), 0x50 (Cancel Sub → Q) and 0x60 (Block Sub → 0) changed |
 | `k2`: Esc on the field at tick 1000 (no open), Square on the camp's top page opens; the Key Configuration table read back from the copy; Insert → Yes restores and saves | PASS: no `game_settings_open` before 1838; `key_config_open` shows the saved table; after the restore the copy equals the original byte for byte |
+| `q5` (second commit): the 0x358104 and 0x358102 questions on layout 650 | PASS: `q5\test-room-00`, `-01` (window, message in three / one lines, Yes / No, light on the chosen button) |
 | Real key presses, mouse clicks and a pad on the page by hand | NOT RUN (the owner's desktop is not driven from here; the capture reads Bevy's key and mouse edges, the runs inject codes) |
 | Against the installed game's overlay | NOT RUN |
 
@@ -81,11 +85,13 @@ in `menus-sound-20261108\out\dc_key`, `dc_f`. Runs: `%USERPROFILE%\kh2-issues-ou
   Backspace reach the key scan first (refused / taken), so only a pad or two keys at once cancel, as the exe's
   order gives [I: the exe's keyboard cancel is the Circle slot's keys].
 - The warning band (+0xbc) is not drawn (its text was not read); the "unassigned" state shows in the rows.
-- The dialog's default answer and what cancel on a dialog means are [U]; cancel closes the question here.
+- The dialog's default answer and what cancel on a dialog means are [U]; cancel closes the question here. Layout
+  650's dim (node 0) ends fully black after its appear animation, as the art plays here; whether the exe shows
+  the page through it is [U]. The question's light does not glide [rewrite].
 - Saving still goes to the rewrite's settings file for normal play; writing the player's own config1525.dat
   needs burba's go-ahead.
-- Not built: the pages' own layouts (550 brightness, 1020 colour filter, 250/850 keyboard layout, 300 key table,
-  650 yes/no), Button Calibration (CPadCalibration maps DirectInput buttons; the rewrite reads pads through
+- Not built: the pages' own layouts (550 brightness, 1020 colour filter, 250/850 keyboard layout, 300 key
+  table; their nodes are listed in the private notes), Button Calibration (CPadCalibration maps DirectInput buttons; the rewrite reads pads through
   gilrs and has no raw button index), Before You Stream....
 
 ## Verdict
@@ -96,5 +102,5 @@ hand play and no side-by-side with the game.
 
 ## Next
 
-Draw the pages on their own layouts (550, 1020, 250/850, 300, 650); open the overlay from the title menu; a
-player's check with real keys and a pad.
+Draw the pages on their own layouts (550, 1020, 250/850, 300); open the overlay from the title menu; a player's
+check with real keys and a pad.
