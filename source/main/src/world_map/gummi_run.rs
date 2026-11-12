@@ -1,0 +1,269 @@
+//! The Gummi flight between worlds: the save write, the flight's result and
+//! the per-tick Gummi update.
+
+use super::*;
+
+/// The result's save write (FUN_140210730 state 4): the unlocks
+/// (FUN_140209b50) on the save as it was, then on decide the record write
+/// (FUN_140209750) with the treasure share (FUN_1402083d0), into the loaded
+/// save and the image the field starts from. [Not built] The prizes, so no
+/// treasure bit changes here; the route panel keeps the records it loaded.
+pub(super) fn gummi_save_write(
+    wm: &mut WorldMap,
+    data: &visual::gummi_menu::GummiData,
+    route: u8,
+    (level, ex, run): (u8, bool, ::gummi::Mission),
+) {
+    let r = route.saturating_sub(1);
+    let mut block = run;
+    block.route = r;
+    block.level = level;
+    let images = wm
+        .gummi_save
+        .iter_mut()
+        .chain(wm.field.as_mut().map(|f| &mut f.image));
+    let mut log = None;
+    for image in images {
+        let Some(mut records) = ::gummi::read_records(image.bytes()) else {
+            continue;
+        };
+        let unlocked = ::gummi::rules::unlock(&mut records, r, level, ex, &block);
+        // Normal and EX treasures of the level count together.
+        let share = ::gummi::rules::treasure_share(data.treasures.iter().copied(), r, level, |b| {
+            ::gummi::obtained(image.bytes(), b)
+        });
+        ::gummi::rules::write_clear(&mut records, r, level, ex, &block, share);
+        let mut bytes = image.bytes().to_vec();
+        ::gummi::write_records(&mut bytes, &records);
+        image.set_slice(0, &bytes);
+        image.seal();
+        log.get_or_insert((
+            unlocked,
+            records[::gummi::record_index(r, level, ex)],
+            share,
+        ));
+    }
+    if let Some((unlocked, record, share)) = log {
+        wm.log.push(
+            serde_json::json!({"event":"gummi_save_write","tick":wm.tick,
+            "route":route,"level":level,"ex":ex,"unlocked":format!("{unlocked:?}"),
+            "record":format!("{record:?}"),"share":share}),
+        );
+    }
+}
+
+/// Opens the result panel for a flight's numbers (score, medals,
+/// destroyed, rank, rank up) on route `route`'s `level`.
+pub(super) fn open_gummi_result(
+    wm: &mut WorldMap,
+    ui: &UiRes,
+    route: u8,
+    level: u8,
+    ex: bool,
+    numbers: [u32; 5],
+) {
+    let at = |k: usize| numbers[k];
+    let missions = ui
+        .ui
+        .routes
+        .get(&route)
+        .map(|p| p.missions)
+        .unwrap_or_default();
+    let saved = missions[usize::from(ex)][(level.clamp(1, 3) - 1) as usize];
+    let mut run = ::gummi::Mission {
+        score: at(0),
+        medals: at(1).min(255) as u8,
+        rank: at(3).min(16) as u8,
+        rank_up: at(4) != 0,
+        ..::gummi::Mission::default()
+    };
+    run.counters[1] = at(2).min(0xffff) as u16;
+    wm.log.push(
+        serde_json::json!({"event":"gummi_result_open","tick":wm.tick,
+                "route":route,"level":level,"ex":ex,"run":format!("{run:?}")}),
+    );
+    wm.gummi_result = Some((
+        visual::gummi_result::ResultPanel::new(visual::gummi_result::ResultInput {
+            route_name: ui.ui.message(gummi::route_name(route)),
+            level,
+            ex,
+            kind: level - 1,
+            run,
+            saved,
+            first: level == 1 && !saved.cleared,
+        }),
+        route,
+    ));
+}
+
+/// The Gummi menu for one tick; true while it is up. [Not built] The leave
+/// window (0x4ab0) isn't drawn, so World Map returns at once; ship select
+/// and the editor end the run as the route did before.
+pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
+    // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: pressed then.
+    let extra = std::env::var("KH2RW_GUMMI_KEYS").ok().map_or(0, |v| {
+        v.split(',')
+            .filter_map(|p| {
+                let (t, b) = p.split_once(':')?;
+                let b = b.trim().trim_start_matches("0x");
+                (t.trim().parse::<u64>().ok()? == wm.tick)
+                    .then(|| u64::from_str_radix(b, 16).ok())?
+            })
+            .fold(0, |a, b| a | b)
+    });
+    let (pressed, repeat) = (wm.pad.pressed | extra, wm.pad.repeat | extra);
+    // Back from a flight: its result panel first (battle phase 0xe on).
+    if let Some([route, level, ex, score, medals, destroyed, rank]) = wm.gummi_return.take() {
+        let route = route.clamp(1, 9) as u8;
+        open_gummi_result(
+            wm,
+            ui,
+            route,
+            level.clamp(1, 3) as u8,
+            ex != 0,
+            [score, medals, destroyed, rank, 0],
+        );
+        return true;
+    }
+    // The after-clear menu (0x35): 1 retry, 2 the Gummi menu, 3 the world
+    // map (FUN_1401e17d0, FUN_140151930). [Not built] Retry needs the flight:
+    // it returns to the map.
+    if let (Some((list, route)), Some(menu)) = (wm.gummi_list.as_mut(), ui.ui.gummi_lists.as_ref())
+    {
+        let route = *route;
+        let sounds = list.tick(&menu.layout.sequences, pressed, repeat);
+        wm.sounds.extend(sounds);
+        if let Some(result) = list.result {
+            wm.log.push(
+                serde_json::json!({"event":"gummi_list_closed","tick":wm.tick,
+                "route":route,"result":result}),
+            );
+            wm.gummi_list = None;
+            if result == 2
+                && let Some((m, data)) = ui.ui.gummi.as_ref()
+            {
+                let missions = ui
+                    .ui
+                    .routes
+                    .get(&route)
+                    .map(|p| p.missions)
+                    .unwrap_or_default();
+                let top = visual::gummi_menu::GummiMenu::new(
+                    &m.layout,
+                    data,
+                    route.saturating_sub(1),
+                    ui.ui.message(gummi::route_name(route)),
+                    missions,
+                    false,
+                );
+                wm.gummi = Some((top, route));
+            }
+        }
+        return true;
+    }
+    if let (Some((panel, route)), Some(menu)) =
+        (wm.gummi_result.as_mut(), ui.ui.gummi_sprites.as_ref())
+    {
+        let route = *route;
+        let decide = pressed & world_map::landing::pad::DECIDE != 0;
+        let was_done = panel.done;
+        for e in panel.tick(&menu.layout.sequences, decide) {
+            let visual::gummi_result::ResultEvent::Sound(id) = e;
+            wm.sounds.push(id);
+        }
+        if panel.done && !was_done {
+            wm.log
+                .push(serde_json::json!({"event":"gummi_result_done","tick":wm.tick}));
+        }
+        // [Not built] The save write and the after-clear menu (0x35): decide
+        // on the finished panel returns to the map.
+        if was_done && decide {
+            wm.log
+                .push(serde_json::json!({"event":"gummi_result_closed","tick":wm.tick}));
+            let first = panel.first();
+            let input = panel.input();
+            wm.gummi_result = None;
+            if let Some((_, data)) = ui.ui.gummi.as_ref() {
+                gummi_save_write(wm, data, route, input);
+            }
+            // A first clear goes straight back to the map (battle phase 0x12).
+            if !first
+                && let (Some(menu), Some((_, data))) =
+                    (ui.ui.gummi_lists.as_ref(), ui.ui.gummi.as_ref())
+            {
+                let kind = visual::gummi_list::Kind::AfterClear;
+                let texts = kind.texts().map(|id| {
+                    data.texts
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| ui.ui.message(id))
+                });
+                let list = visual::gummi_list::ListMenu::new(&menu.layout.sequences, texts);
+                wm.log
+                    .push(serde_json::json!({"event":"gummi_list_open","tick":wm.tick,
+                    "route":route}));
+                wm.gummi_list = Some((list, route));
+            }
+        }
+        return true;
+    }
+    let Some((top, route)) = wm.gummi.as_mut() else {
+        return false;
+    };
+    let Some((menu, data)) = ui.ui.gummi.as_ref() else {
+        return false;
+    };
+    let route = *route;
+    let events = top.tick(&menu.layout, data, pressed, repeat);
+    // Its ids are bank × 1000 + entry, all se997's.
+    for e in &events {
+        if let visual::gummi_menu::MenuEvent::Sound(id) = e {
+            wm.sounds.push(*id);
+        }
+    }
+    for e in &events {
+        wm.log
+            .push(serde_json::json!({"event":"gummi_menu","tick":wm.tick,
+            "what":format!("{e:?}"),"cursor":top.cursor,"items":top.items()}));
+    }
+    if top.closed() {
+        let choice = top.chosen;
+        wm.log.push(
+            serde_json::json!({"event":"gummi_menu_closed","tick":wm.tick,
+            "route":route,"choice":format!("{choice:?}")}),
+        );
+        wm.gummi = None;
+        if let (Some(visual::gummi_menu::Choice::Fly { level, ex }), Ok(v)) =
+            (choice, std::env::var("KH2RW_GUMMI_RESULT"))
+        {
+            let n: Vec<u32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
+            let at = |k: usize| n.get(k).copied().unwrap_or(0);
+            open_gummi_result(
+                wm,
+                ui,
+                route,
+                level,
+                ex,
+                [at(0), at(1), at(2), at(3), at(4)],
+            );
+            return true;
+        }
+        // The flight (battle mode, FUN_14024ffb0 -> FUN_140151a50).
+        if let Some(visual::gummi_menu::Choice::Fly { level, ex }) = choice {
+            wm.log.push(
+                serde_json::json!({"event":"gummi_flight_start","tick":wm.tick,
+                "route":route,"level":level,"ex":ex}),
+            );
+            wm.flight = Some((route, level, ex));
+            return true;
+        }
+        if choice
+            != Some(visual::gummi_menu::Choice::Top(
+                ::gummi::menu::TopChoice::WorldMap,
+            ))
+        {
+            wm.jump = Some(world_state::Target::NONE);
+        }
+    }
+    true
+}
