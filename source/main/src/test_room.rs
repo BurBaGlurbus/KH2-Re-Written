@@ -1098,6 +1098,12 @@ impl World for RoomWorld {
             RoomWorld::Map(w) => w.resolve_walls(position, radius, low, high),
         }
     }
+    fn ledges(&self) -> Option<&dyn player::ledge_hang::Ledges> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.ledges(),
+        }
+    }
     fn collide(
         &self,
         start: player::Vec3,
@@ -2172,6 +2178,64 @@ fn tour_zoom(tick: u64) -> bool {
             Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
         })
         .is_some_and(|(a, b)| (a..=b).contains(&tick))
+}
+
+/// `KH2RW_TOUR_HANG` [tour aid]: where and when the ledge-hang tour drops
+/// Sora, and when it pushes the stick up.
+#[derive(Clone, Copy)]
+struct TourHang {
+    at: [f32; 3],
+    yaw: f32,
+    drop: u64,
+    climb: u64,
+}
+
+fn tour_hang() -> Option<TourHang> {
+    static HANG: std::sync::OnceLock<Option<TourHang>> = std::sync::OnceLock::new();
+    *HANG.get_or_init(|| {
+        let v = std::env::var("KH2RW_TOUR_HANG").ok()?;
+        let n: Vec<f32> = v
+            .split(',')
+            .map(|s| s.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        let [x, y, z, yaw, drop, climb] = n[..] else {
+            return None;
+        };
+        Some(TourHang {
+            at: [x, y, z],
+            yaw,
+            drop: drop as u64,
+            climb: climb as u64,
+        })
+    })
+}
+
+/// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
+/// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
+/// each change.
+fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
+    let hanging = game.sora.player.hang_camera();
+    let was = matches!(camera.special, follow_camera::Special::Hang { .. });
+    if hanging == was {
+        if was && game.tick.is_multiple_of(30) {
+            let record = serde_json::json!({"event":"camera_mode","tick":game.tick,
+                "mode":camera.mode_number(),"eye":camera.eye,"look_at":camera.look_at,
+                "radius":camera.radius,"yaw":camera.yaw});
+            game.event(record);
+        }
+        return;
+    }
+    if hanging {
+        camera.enter_hang();
+    } else {
+        camera.leave_hang();
+    }
+    let p = &game.sora.player;
+    let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
+        "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
+        "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number()});
+    game.event(record);
 }
 
 /// A `camera_zoom_lock` log event when the lock or the action changes, and
@@ -4260,6 +4324,13 @@ pub fn player_params(
         land_inertia: obj_params.word10,
         land_drag: obj_params.word11,
         head_height: obj_params.head,
+        hang: player::ledge_hang::Reach {
+            height: obj_params.hang_height,
+            margin: obj_params.hang_margin,
+            above: sstm.hang_above,
+            below: sstm.hang_below,
+            side: sstm.hang_side,
+        },
         step_height: STEP_HEIGHT,
         walk_threshold: WALK_THRESHOLD,
         radius: BODY_RADIUS,
@@ -4958,6 +5029,8 @@ pub fn load(
                 player::WALL_RECOIL_AIR,
                 summon::CALL_MOTION,
                 summon::APPEAR_MOTION,
+                player::ledge_hang::HANG_MOTION,
+                player::ledge_hang::CLIMB_MOTION,
             ],
             external: base_external.clone(),
         },
@@ -9091,6 +9164,22 @@ pub fn simulate(
     } else {
         stick
     };
+    // [Tour aid] `KH2RW_TOUR_HANG=x,y,z,yaw,drop,climb`: Sora is dropped at
+    // (x, y, z) facing `yaw` on tick `drop` and the stick points up for ten
+    // ticks from `climb`.
+    let tour_hang = tour_hang();
+    if let Some(t) = tour_hang
+        && tick == t.drop
+    {
+        game.sora.player.tour_drop(t.at, t.yaw);
+    }
+    let stick = match tour_hang {
+        Some(t) if (t.climb..t.climb + 10).contains(&tick) => Vec2::Y,
+        _ => stick,
+    };
+    // The raw stick pointing up (pad +0xb54 < 0 with a magnitude): the
+    // ledge hang's climb request (FUN_1403a8fa0, action 2).
+    let stick_up = stick.y > 0. && stick.length() > 0.;
     // Camera-relative stick: forward is the view direction on the ground,
     // right is screen right.
     let eye = from_world(rig.camera.eye);
@@ -9888,6 +9977,7 @@ pub fn simulate(
         target_shape: shapes.first().copied(),
         nearby,
         probe_blocked: false,
+        stick_up: !frozen && stick_up,
     };
     // L1 + face button: the shortcut's command (a spell's level-1 command id
     // stands for the spell of its magic type, FUN_1403b68b0). Unattended
@@ -10613,6 +10703,7 @@ pub fn simulate(
         camera.aim = Some(to_world(aim));
         camera.aim_recenter = recenter;
     }
+    follow_hang(&mut game, &mut rig.camera);
     let CameraRig {
         camera: follow,
         collision,

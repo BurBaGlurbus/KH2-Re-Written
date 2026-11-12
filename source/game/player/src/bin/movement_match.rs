@@ -9,6 +9,9 @@ use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
 fn sstm(brake_xz: f32, min_xz: f32, brake_up: f32) -> Sstm {
     Sstm {
         ceiling_stop: 0.,
+        hang_above: 0.,
+        hang_below: 0.,
+        hang_side: 0.,
         fall_max: 0.,
         blow_brake_xz: brake_xz,
         blow_min_xz: min_xz,

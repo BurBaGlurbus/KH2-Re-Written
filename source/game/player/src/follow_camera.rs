@@ -630,6 +630,25 @@ impl FollowCamera {
         }
     }
 
+    /// The camera mode number this state stands for, for logs: 1 first
+    /// person, 9 the aim view, 5 / 8 / 6 the special modes, else 0. The
+    /// lock-on and watch modes (2, 3) come from each tick's input and are not
+    /// told apart here.
+    pub fn mode_number(&self) -> u8 {
+        if self.first_person {
+            1
+        } else if self.aiming {
+            9
+        } else {
+            match self.special {
+                Special::None => 0,
+                Special::Hub { .. } => 5,
+                Special::Behind => 8,
+                Special::Hang { .. } => 6,
+            }
+        }
+    }
+
     /// Mode 5's cross-fade: the old view's opacity over the new (0..1), from
     /// DAT_140abcc50 = 128 / 24 × the frames left, out of 128.
     pub fn hub_fade(&self) -> f32 {

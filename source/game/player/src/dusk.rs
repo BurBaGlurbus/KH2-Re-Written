@@ -1250,6 +1250,9 @@ mod tests {
             TargetStats::enemy(100, 10000, 0, [100; 7], 100, 0),
             actor_physics::Sstm {
                 ceiling_stop: 0.,
+                hang_above: 0.,
+                hang_below: 0.,
+                hang_side: 0.,
                 fall_max: 20.,
                 blow_brake_xz: 0.9,
                 blow_min_xz: 1.,

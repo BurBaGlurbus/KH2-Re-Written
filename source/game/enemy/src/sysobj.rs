@@ -781,6 +781,9 @@ impl Sysobj {
         };
         let sstm = actor_physics::Sstm {
             ceiling_stop: 0.,
+            hang_above: 0.,
+            hang_below: 0.,
+            hang_side: 0.,
             fall_max: 20.,
             blow_brake_xz: 0.,
             blow_min_xz: 0.,

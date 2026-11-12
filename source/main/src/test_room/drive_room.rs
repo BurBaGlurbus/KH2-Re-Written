@@ -737,6 +737,8 @@ impl FormSources {
                         player::WALL_RECOIL_AIR,
                         summon::CALL_MOTION,
                         summon::APPEAR_MOTION,
+                        player::ledge_hang::HANG_MOTION,
+                        player::ledge_hang::CLIMB_MOTION,
                     ]
                 } else if player::player_class::Class::of_object(object.object_id)
                     == player::player_class::Class::LightCycle
@@ -773,7 +775,12 @@ impl FormSources {
                     // Mickey's own commands' motions (FUN_140415500).
                     super::mickey::scripted()
                 } else {
-                    vec![player::WALL_RECOIL_AIR]
+                    // The ledge hang's motions, where the set has them.
+                    vec![
+                        player::WALL_RECOIL_AIR,
+                        player::ledge_hang::HANG_MOTION,
+                        player::ledge_hang::CLIMB_MOTION,
+                    ]
                 },
                 // A worn body opens chests like the base one. A capture
                 // plays the captor's slot whose first entry names the

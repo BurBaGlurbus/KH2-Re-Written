@@ -1700,6 +1700,10 @@ pub struct MapWorld {
     /// What Sora stood on after his last move (obj+0x9d8, FUN_140409e70):
     /// the owner and mesh.
     riding: std::sync::Mutex<Option<(u64, usize)>>,
+    /// Sora's last solve's floor height (CB+0x68, obj+0x738; engine Y), or
+    /// None when its floor ray missed (CB+0x74 bit 1); f32 bits, `u32::MAX`
+    /// for None.
+    last_floor: std::sync::atomic::AtomicU32,
 }
 
 /// One object's collision meshes, placed every tick by its bones
@@ -1758,6 +1762,7 @@ impl MapWorld {
             floor_ground: std::sync::atomic::AtomicU8::new(FLOOR_NONE.1),
             colliders: std::sync::Mutex::new(Vec::new()),
             riding: std::sync::Mutex::new(None),
+            last_floor: std::sync::atomic::AtomicU32::new(u32::MAX),
         }
     }
 
@@ -2020,7 +2025,66 @@ impl MapWorld {
     }
 }
 
+/// The ledge hang's view of the walk collision (`DAT_140abd448`, the static
+/// map; engine space).
+impl player::ledge_hang::Ledges for MapWorld {
+    fn ledge(
+        &self,
+        point: [f32; 3],
+        bx: [f32; 6],
+        facing: [f32; 3],
+    ) -> Option<player::ledge_hang::Ledge> {
+        self.world
+            .ledge(point, bx, facing)
+            .map(|l| player::ledge_hang::Ledge {
+                point: l.point,
+                from: l.from,
+                to: l.to,
+                polygon: l.polygon,
+            })
+    }
+
+    fn floor_below(&self) -> Option<f32> {
+        let bits = self.last_floor.load(std::sync::atomic::Ordering::Relaxed);
+        (bits != u32::MAX).then(|| f32::from_bits(bits))
+    }
+
+    /// FUN_1403ba3b0: a still airborne solve (CB+0x70 bit 0) with the feet
+    /// at `feet`, the objects' meshes included.
+    fn fits(&self, feet: [f32; 3]) -> bool {
+        let s = self.with_colliders(|colliders, _| {
+            collision::solve_with(
+                &self.world,
+                colliders,
+                None,
+                &SORA_BODY,
+                &Query {
+                    start: feet,
+                    displacement: [0.; 3],
+                    airborne: true,
+                    extra_snap: 0.,
+                },
+            )
+        });
+        let d = [0, 1, 2].map(|i| s.position[i] - feet[i]);
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < player::ledge_hang::FIT_TOLERANCE
+    }
+
+    /// obj+0x6f0: Sora's map body radius.
+    fn body_radius(&self) -> f32 {
+        SORA_BODY.radius
+    }
+
+    fn polygon_live(&self, polygon: u16) -> bool {
+        self.world.polygon_live(polygon)
+    }
+}
+
 impl player::World for MapWorld {
+    fn ledges(&self) -> Option<&dyn player::ledge_hang::Ledges> {
+        Some(self)
+    }
+
     fn floor(&self, x: f32, z: f32, top: f32) -> Option<f32> {
         // The exe's floor ray (FUN_140173b30) straight down from `top`.
         let p0 = [x, -top, -z];
@@ -2080,6 +2144,13 @@ impl player::World for MapWorld {
             (s, floor, riding)
         });
         *self.riding.lock().expect("riding") = riding;
+        let floor_bits = if s.ray_missed {
+            u32::MAX
+        } else {
+            s.floor_y.to_bits()
+        };
+        self.last_floor
+            .store(floor_bits, std::sync::atomic::Ordering::Relaxed);
         *self.floor_normal.lock().expect("floor normal") = floor.normal;
         self.floor_ground
             .store(floor.ground, std::sync::atomic::Ordering::Relaxed);

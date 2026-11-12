@@ -72,6 +72,71 @@ pub const GATHER_MAX: usize = 0x3ff;
 pub const WALL_MAX_Y: f32 = 0.5;
 /// Pushes past which a grounded sub-step is reverted.
 pub const PUSH_LIMIT: u32 = 9;
+/// FUN_1401745c0's polygon filter: a polygon is gathered when
+/// `attr & mask` equals `value` (W+0xe4 = 0) or differs from it (W+0xe4 = 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Filter {
+    /// W+0x5c.
+    mask: u32,
+    /// W+0x60.
+    value: u32,
+    /// W+0xe4 = 1.
+    unequal: bool,
+}
+
+impl Filter {
+    /// FUN_1401745c0(W, 0xf, 4, 1, 0): body, floor and ray queries skip
+    /// surface nibble 4.
+    const BODY: Self = Self {
+        mask: 0xf,
+        value: 4,
+        unequal: true,
+    };
+    /// FUN_1401745c0(W, 0, 0, 0, 0): the filter cleared.
+    const NONE: Self = Self {
+        mask: 0,
+        value: 0,
+        unequal: false,
+    };
+    /// FUN_1401745c0(W, 0x400, 0x400, 0, 0) in FUN_140184e30: only the
+    /// polygons a ledge hang can take (attribute bit 10).
+    const LEDGE: Self = Self {
+        mask: LEDGE_ATTRIBUTE,
+        value: LEDGE_ATTRIBUTE,
+        unequal: false,
+    };
+
+    fn keeps(self, attr: u32) -> bool {
+        let m = attr & self.mask;
+        if self.unequal {
+            m != self.value
+        } else {
+            m == self.value
+        }
+    }
+}
+
+/// The attribute bit of the polygons the ledge hang searches
+/// (FUN_140184e30's filter).
+pub const LEDGE_ATTRIBUTE: u32 = 0x400;
+/// FUN_140184e30's pick: the score is the distance to the edge plus this
+/// times the miss of the facing (`DAT_140623bb4` = 10), from a start of
+/// `DAT_1405b2280` (1e14).
+pub const LEDGE_FACING_WEIGHT: f32 = 10.;
+const LEDGE_SCORE_START: f32 = 1.0e14;
+/// FUN_140185400's span margin (`DAT_14071b688`, 0.008 on each axis).
+const EDGE_MARGIN: f32 = 0.008;
+
+/// A ledge FUN_140184e30 found: the nearest point on a polygon edge, the
+/// edge's two corners in polygon order, and the polygon (obj+0xdb0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ledge {
+    pub point: V3,
+    pub from: V3,
+    pub to: V3,
+    pub polygon: u16,
+}
+
 /// Edge successor tables DAT_14071ba50 (triangle) / DAT_14071ba60 (quad).
 const NEXT3: [usize; 3] = [1, 2, 0];
 const NEXT4: [usize; 4] = [1, 2, 3, 0];
@@ -452,17 +517,123 @@ impl World {
         (l > 0.).then(|| self.world_normal([x / l, y / l, z / l]))
     }
 
-    /// FUN_1401741c0 with the body filter `(attr & 0xf) != 4`
-    /// (FUN_1401745c0(W, 0xf, 4, 1, 0)). Body and floor queries clear
-    /// W+0xe7, so the nibble-5 class bypass never applies here.
-    fn gather(
-        &self,
-        node: usize,
-        bx: &[i16; 6],
-        class: u32,
-        skip_nibble4: bool,
-        out: &mut Vec<u16>,
-    ) {
+    /// FUN_140171480 → FUN_140173e90: the hang's polygon is still switched
+    /// on. The first mesh whose polygon range holds it decides (its +0x10
+    /// byte); a polygon no mesh holds is off, and 0xffff (none) is on.
+    pub fn polygon_live(&self, poly: u16) -> bool {
+        if poly == 0xffff {
+            return true;
+        }
+        self.meshes
+            .iter()
+            .find(|m| m.polys[0] <= poly && poly < m.polys[1])
+            .is_some_and(|m| m.visible)
+    }
+
+    /// FUN_140184310: a world box's eight corners through W+0xa4, and their
+    /// bounds.
+    fn local_box(&self, b: [f32; 6]) -> [f32; 6] {
+        if self.transform.is_none() {
+            return b;
+        }
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for i in 0..8 {
+            let c = [
+                b[if i & 1 == 0 { 0 } else { 3 }],
+                b[if i & 2 == 0 { 1 } else { 4 }],
+                b[if i & 4 == 0 { 2 } else { 5 }],
+            ];
+            let l = self.local(c);
+            for k in 0..3 {
+                lo[k] = lo[k].min(l[k]);
+                hi[k] = hi[k].max(l[k]);
+            }
+        }
+        [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]
+    }
+
+    /// FUN_140184e30 (through FUN_140170a60 on the walk collision): among
+    /// the attribute-0x400 polygons in `bx` (engine box: min x y z, max x y
+    /// z), the edge point (FUN_140185400) that scores lowest on its distance
+    /// to `point` plus 10 × |the unit direction from `point` to it − `facing`|.
+    /// The search runs in the mesh's space and the answer comes back
+    /// through the matrix; as in the exe, the direction is taken from the
+    /// world `point` to the mesh-space edge point.
+    pub fn ledge(&self, point: V3, bx: [f32; 6], facing: V3) -> Option<Ledge> {
+        let q = self.quantize(self.local_box(bx));
+        let mut list = Vec::new();
+        // param_6 = 0xf: no class test (the switch's default).
+        self.gather(0, &q, 0xf, Filter::LEDGE, &mut list);
+        let p = self.local(point);
+        let mut best = None;
+        let mut score_best = LEDGE_SCORE_START;
+        for &pi in &list {
+            let Some((hit, from, to)) = self.edge_point(&self.polys[pi as usize], p) else {
+                continue;
+            };
+            let near = dot(sub(hit, p), sub(hit, p)).sqrt();
+            let mut d = sub(hit, point);
+            normalize(&mut d);
+            let miss = sub(d, facing);
+            let score = dot(miss, miss).sqrt() * LEDGE_FACING_WEIGHT + near;
+            if score <= score_best {
+                score_best = score;
+                best = Some((hit, from, to, pi));
+            }
+        }
+        best.map(|(hit, from, to, polygon)| Ledge {
+            point: self.world(hit),
+            from: self.world(from),
+            to: self.world(to),
+            polygon,
+        })
+    }
+
+    /// FUN_140185400: `p` projected on each edge's line (a degenerate edge
+    /// keeps its first corner); an edge counts when on some axis the point
+    /// does not lie on one side of both corners (each moved by 0.008). One
+    /// edge is the answer; of several, the projection nearest `p`.
+    fn edge_point(&self, poly: &Poly, p: V3) -> Option<(V3, V3, V3)> {
+        let c = self.corners(poly);
+        let next: &[usize] = if c.len() == 3 { &NEXT3 } else { &NEXT4 };
+        let mut found: Vec<(V3, V3, V3)> = Vec::new();
+        for (i, &n) in next.iter().enumerate() {
+            let (a, b) = (c[i], c[n]);
+            let d = sub(b, a);
+            let dd = dot(d, d);
+            let on = if dd != 0. {
+                add(scale(d, -(dot(sub(a, p), d) / dd)), a)
+            } else {
+                a
+            };
+            let (lo, hi) = (add(a, [EDGE_MARGIN; 3]), add(b, [EDGE_MARGIN; 3]));
+            if (0..3).any(|k| (on[k] < lo[k]) == (hi[k] < on[k])) {
+                found.push((on, a, b));
+            }
+        }
+        match found.len() {
+            0 => None,
+            1 => Some(found[0]),
+            _ => {
+                let mut pick = 0;
+                let mut best = LEDGE_SCORE_START;
+                for (i, f) in found.iter().enumerate() {
+                    let d = dist2(p, f.0);
+                    if d < best {
+                        best = d;
+                        pick = i;
+                    }
+                }
+                Some(found[pick])
+            }
+        }
+    }
+
+    /// FUN_1401741c0 with the polygon filter `filter` (FUN_1401745c0's
+    /// W+0x5c / W+0x60 / W+0xe4). Body and floor queries clear W+0xe7, so the
+    /// nibble-5 class bypass never applies here.
+    fn gather(&self, node: usize, bx: &[i16; 6], class: u32, filter: Filter, out: &mut Vec<u16>) {
         let Some(n) = self.nodes.get(node) else {
             return;
         };
@@ -481,7 +652,7 @@ impl World {
                     continue;
                 };
                 let a = p.attr;
-                if skip_nibble4 && a & 0xf == 4 {
+                if !filter.keeps(a) {
                     continue;
                 }
                 let pass = match class {
@@ -509,7 +680,7 @@ impl World {
             if child == -1 {
                 return;
             }
-            self.gather(child as usize, bx, class, skip_nibble4, out);
+            self.gather(child as usize, bx, class, filter, out);
         }
     }
 
@@ -621,7 +792,7 @@ impl World {
             xz[1] + half,
         ]);
         let mut list = Vec::new();
-        self.gather(0, &bx, class, true, &mut list);
+        self.gather(0, &bx, class, Filter::BODY, &mut list);
         list.retain(|&pi| self.plane(&self.polys[pi as usize])[1].abs() < WALL_MAX_Y);
         if list.is_empty() {
             return xz;
@@ -690,7 +861,12 @@ impl World {
         let hi = [p0[0].max(p1[0]), p0[1].max(p1[1]), p0[2].max(p1[2])];
         let bx = self.quantize([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
         let mut list = Vec::new();
-        self.gather(0, &bx, class, skip_nibble4, &mut list);
+        let filter = if skip_nibble4 {
+            Filter::BODY
+        } else {
+            Filter::NONE
+        };
+        self.gather(0, &bx, class, filter, &mut list);
         let dir = sub(p1, p0);
         let mut best = 1.0e14f32;
         let mut hit = None;
@@ -1000,7 +1176,7 @@ fn sweep(w: &World, cb: &mut Cb) -> bool {
         c0[2].max(around[5]),
     ]);
     let mut list = Vec::new();
-    w.gather(0, &bx, class, true, &mut list);
+    w.gather(0, &bx, class, Filter::BODY, &mut list);
     let ret = if list.is_empty() {
         cb.result = w.world(c1);
         false

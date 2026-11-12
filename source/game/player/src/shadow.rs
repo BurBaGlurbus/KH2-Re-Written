@@ -1233,6 +1233,9 @@ mod tests {
     fn sstm() -> actor_physics::Sstm {
         actor_physics::Sstm {
             ceiling_stop: 0.,
+            hang_above: 0.,
+            hang_below: 0.,
+            hang_side: 0.,
             fall_max: 16.,
             blow_brake_xz: 0.8,
             blow_min_xz: 0.1,

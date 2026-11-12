@@ -390,3 +390,64 @@ fn a_solid_moved_wall_pushes_and_a_floor_only_one_does_not() {
         }
     }
 }
+
+/// A floor at y = 0 and, in its own mesh, a ledge strip 50 wide at y = −1000
+/// (Y down) along x from 0 to 600 over z −850..−800, wound so its z = −850
+/// edge runs toward +x.
+fn ledge_room(strip_attr: u32) -> RoomCollision {
+    let mut c = room(WALL);
+    let v = |x: f32, y: f32, z: f32| [x, y, z, 1.].map(f32::to_bits);
+    let base = c.vertex_bits.len() as i16;
+    c.vertex_bits.extend([
+        v(0., -1000., -850.),
+        v(600., -1000., -850.),
+        v(600., -1000., -800.),
+        v(0., -1000., -800.),
+    ]);
+    c.polygons.push(Polygon {
+        ground: 0,
+        floor_level: 0,
+        vertices: [base, base + 1, base + 2, base + 3],
+        plane: 0,
+        bounding_box: -1,
+        attribute: 2,
+    });
+    c.attributes.push(strip_attr);
+    c.meshes.push(CollisionMesh {
+        bounds: [0, -1010, -860, 600, -990, -790],
+        polygon_range: [2, 3],
+        visibility: 0,
+        group: 2,
+        padding: 0,
+    });
+    c.nodes[0].mesh_range = [0, 3];
+    c
+}
+
+#[test]
+fn the_ledge_search_takes_the_nearest_edge_of_a_flagged_polygon() {
+    let w = World::new(&ledge_room(0x402), !0).unwrap();
+    // Sora's hang point 150 above his feet, 60 out from the strip's outer
+    // edge, facing it (+z).
+    let p = [300., -1010., -910.];
+    let bx = [190., -1040., -1020., 410., -950., -800.];
+    let l = w.ledge(p, bx, [0., 0., 1.]).expect("ledge");
+    assert_eq!(l.polygon, 2);
+    assert_eq!(l.point, [300., -1000., -850.]);
+    assert_eq!((l.from, l.to), ([0., -1000., -850.], [600., -1000., -850.]));
+    // Without bit 10 the strip is not a ledge.
+    let plain = World::new(&ledge_room(0x2), !0).unwrap();
+    assert_eq!(plain.ledge(p, bx, [0., 0., 1.]), None);
+}
+
+#[test]
+fn a_ledge_in_a_mesh_switched_off_is_not_live() {
+    let mut w = World::new(&ledge_room(0x402), !0).unwrap();
+    assert!(w.polygon_live(2));
+    w.set_group(2, false);
+    assert!(!w.polygon_live(2));
+    assert!(w.polygon_live(0xffff));
+    // A switched-off mesh is not gathered either.
+    let bx = [190., -1040., -1020., 410., -950., -800.];
+    assert_eq!(w.ledge([300., -1010., -910.], bx, [0., 0., 1.]), None);
+}

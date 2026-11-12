@@ -74,6 +74,10 @@ pub struct ObjParams {
     /// the first-person camera (FUN_1403b5c50) puts the eye at. 0 without a
     /// record.
     pub head: f32,
+    /// PRTY words 4 / 5 (record +0x10 / +0x14): the ledge hang's height
+    /// and margin (FUN_14040ea20). 0 without a record: no hang.
+    pub hang_height: f32,
+    pub hang_margin: f32,
 }
 
 impl ObjParams {
@@ -90,6 +94,8 @@ impl ObjParams {
             word10: f32::from_bits(0x3f73_3333),
             word11: 0.,
             head: 0.,
+            hang_height: 0.,
+            hang_margin: 0.,
         }
     }
 
@@ -104,6 +110,8 @@ impl ObjParams {
         self.word10 = f32::from_bits(words[10]);
         self.word11 = f32::from_bits(words[11]);
         self.head = f32::from_bits(words[12]);
+        self.hang_height = f32::from_bits(words[4]);
+        self.hang_margin = f32::from_bits(words[5]);
     }
 }
 
@@ -132,6 +140,11 @@ pub struct Sstm {
     /// +0x00: the head bump (FUN_1403b89a0): a rising move that keeps less
     /// than this share of its wanted rise sets obj+0x120 bit 22.
     pub ceiling_stop: f32,
+    /// +0x08 / +0x0c / +0x10: the ledge hang's search box above and below
+    /// its point and sideways past the body radius (FUN_14040ea20).
+    pub hang_above: f32,
+    pub hang_below: f32,
+    pub hang_side: f32,
     /// +0x14 FallMax.
     pub fall_max: f32,
     /// +0x18 BlowBrakeXZ.
@@ -173,6 +186,9 @@ impl Sstm {
         };
         Some(Sstm {
             ceiling_stop: f(0x00)?,
+            hang_above: f(0x08)?,
+            hang_below: f(0x0c)?,
+            hang_side: f(0x10)?,
             fall_max: f(0x14)?,
             blow_brake_xz: f(0x18)?,
             blow_min_xz: f(0x1c)?,
@@ -595,6 +611,9 @@ mod tests {
         assert_eq!(k.direction, d.map(|c| c * (1. / len)));
         let s = Sstm {
             ceiling_stop: 0.,
+            hang_above: 0.,
+            hang_below: 0.,
+            hang_side: 0.,
             fall_max: 16.,
             blow_brake_xz: 1.,
             blow_min_xz: 0.,
@@ -619,6 +638,9 @@ mod tests {
     fn blow_brakes_to_its_floor_and_falls() {
         let s = Sstm {
             ceiling_stop: 0.,
+            hang_above: 0.,
+            hang_below: 0.,
+            hang_side: 0.,
             fall_max: 16.,
             blow_brake_xz: 0.8,
             blow_min_xz: 0.1,
