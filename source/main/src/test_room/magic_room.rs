@@ -307,8 +307,6 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         sora: Fighter { player, .. },
         clips,
         sound_queue,
-        sound_owned,
-        sound_keys,
         drive,
         fx_calls,
         magic_tour,
@@ -362,20 +360,15 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     let anti = drive
         .as_ref()
         .is_some_and(|d| d.active && d.form == player::forms::ANTI);
-    if start.voice >= 0
-        && !anti
-        && let Some(id) = voices.as_mut().and_then(|v| v.pick(1, start.voice as i16))
-    {
-        // His voice player's line: at him, moving with him (FUN_1403ce260).
-        sound_owned.push(super::motion_sound::Request {
-            key: super::motion_sound::next_key(sound_keys),
-            id,
-            cause: "spell_voice",
-            owner: Some(super::motion_sound::Owner::Sora),
-            link: super::motion_sound::Link::Voice,
-            at: player.position,
-        });
-    }
+    // His voice player takes the line by its priority (FUN_1403dad90 ->
+    // FUN_1403ce580), below.
+    let line = (start.voice >= 0 && !anti)
+        .then(|| {
+            voices
+                .as_mut()
+                .and_then(|v| v.pick_line(1, start.voice as i16))
+        })
+        .flatten();
     // Script trigger 20: the cast effect starts with the motion; an earlier
     // cast that never released leaves its effect.
     if let Some(old) = m.cast.take()
@@ -446,6 +439,9 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         "airborne":start.airborne,"mp":mp.cur,"charging":mp.charging()});
     game.action_started = tick;
     game.event(record);
+    if let Some((id, priority)) = line {
+        super::voice_slot::request(game, super::motion_sound::Owner::Sora, id, priority);
+    }
     true
 }
 

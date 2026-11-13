@@ -54,6 +54,8 @@ pub enum Owner {
     Keyblade(usize),
     /// A party member, by its index in `Game::party`.
     Member(usize),
+    /// That member's weapon object (obj+0xd60 slot 0, on its hand bone).
+    MemberWeapon(usize),
     /// A battle actor of the gallery, by id.
     Actor(u64),
     /// The room's own battle enemy.
@@ -93,6 +95,32 @@ pub enum Step {
     Fade,
     /// Stopped at once.
     Stop,
+}
+
+/// The terms of FUN_1403baad0, "the object is stopped".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StopTerms {
+    /// obj+0x64c bit 0: the object's stop requests (FUN_14040a910).
+    pub requests: bool,
+    /// obj+0x6c8 & 0x44: the object is of the PARTY or WEAPON class.
+    pub party_or_weapon: bool,
+    /// DAT_142a24edc == 1 (FUN_1403de250): a summon is appearing.
+    pub summon_appearing: bool,
+    /// obj+0x120 bit 10. Only the minigame manager's object pool
+    /// (DAT_142b59840, objects with obj+0x6c8 bit 27) sets it, as it parks
+    /// a removed object (FUN_1405535c0 / FUN_140553570 with 0x403,
+    /// FUN_140562220, FUN_140552430); reusing it clears it (FUN_140552240,
+    /// FUN_140552770).
+    pub parked: bool,
+    /// FUN_14038ee40: the world map's event player (DAT_140bf2ac8) holds a
+    /// character scene in one of its four slots (worldmap::ObjWidget,
+    /// FUN_14038ee70; `world_map::widgets`).
+    pub map_scene: bool,
+}
+
+/// FUN_1403baad0.
+pub fn stopped(t: StopTerms) -> bool {
+    t.requests || (!t.party_or_weapon && t.summon_appearing) || t.parked || t.map_scene
 }
 
 /// FUN_1403c73c0 for a slot sound, FUN_1403ce260 for a voice line.
@@ -278,5 +306,37 @@ mod tests {
         assert_eq!(step(Link::Voice, stopped), Step::Move(at));
         assert_eq!(step(Link::Voice, Seen::Hidden), Step::Unlink);
         assert_eq!(step(Link::Voice, Seen::Gone), Step::Stop);
+    }
+
+    #[test]
+    fn an_object_is_stopped_by_any_of_the_four_terms() {
+        let none = StopTerms::default();
+        assert!(!stopped(none));
+        for t in [
+            StopTerms {
+                requests: true,
+                ..none
+            },
+            StopTerms {
+                parked: true,
+                ..none
+            },
+            StopTerms {
+                map_scene: true,
+                ..none
+            },
+            StopTerms {
+                summon_appearing: true,
+                ..none
+            },
+        ] {
+            assert!(stopped(t));
+            // Every term but the summon's holds a party or weapon object too.
+            let party = StopTerms {
+                party_or_weapon: true,
+                ..t
+            };
+            assert_eq!(stopped(party), !t.summon_appearing);
+        }
     }
 }

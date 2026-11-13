@@ -83,6 +83,9 @@ pub struct MotionData {
     pub item_use: Option<u32>,
     /// The clip's trigger tables as the object-script engine reads them.
     pub events: enemy::motion::MotionEvents,
+    /// The weapon clip's frame triggers 8 (its own sounds; the weapon
+    /// object's controller fires them, FUN_1403c8cd0).
+    pub weapon_sounds: Vec<enemy::motion::FrameEvent>,
     /// The hand bone in model space (root removed) per tick.
     pub hand: Vec<Mat4>,
     /// The motion set slot the clip was read from (FUN_1403c7c50's pick for
@@ -317,6 +320,11 @@ pub struct PartyKind {
     /// 500xxx ids this bank's thousand.
     pub weapon_bank_bytes: Option<Vec<u8>>,
     pub weapon_bank: Option<u16>,
+    /// The body object's own sound bank (`obj/<name>.a.us`'s `se/obj/seNNN`,
+    /// its obj+0xbb0 record): its motions' trigger-8 sounds, and the bank
+    /// their p3 gate compares with (FUN_14040dd70 case 8).
+    pub body_bank_bytes: Option<Vec<u8>>,
+    pub body_bank: Option<u16>,
     /// The body's ATTACK shapes (collision type 6): group, radius.
     pub body_attacks: Vec<(u8, f32)>,
     /// The personality (records, follow distances, voice name) and the
@@ -489,10 +497,16 @@ pub struct MemberRt {
     /// last scanned at.
     pub voices: Option<drive_room::Voices>,
     pub voice_at: (u16, u32),
-    /// Sounds this member raised this tick that play at it (its voices,
-    /// FUN_1403d69b0's voice player, and blows it takes): the room places
-    /// them at its origin (`place_sounds`).
+    /// Sounds this member raised this tick that play at it (the blows it
+    /// takes): the room places them at its origin (`place_sounds`).
     pub sounds_out: Vec<(u32, &'static str)>,
+    /// The battle lines this member asked its YS::VOICE for this tick (the
+    /// sound id, the vtbl row's priority): FUN_1403d69b0 -> FUN_1403dad90 ->
+    /// FUN_1403ce580, decided by `voice_slot`.
+    pub voice_lines: Vec<(u32, i32)>,
+    /// Frame trigger 8 of the member's own motion and of its weapon's raised
+    /// this tick (`member_sound`).
+    pub motion_sounds: super::member_sound::Raised,
     /// The item-use trigger of the running item motion has fired.
     pub item_fired: bool,
     /// The member's character record (abilities, item slots, frequencies).
@@ -694,6 +708,17 @@ fn build_motion(
                 })
                 .collect(),
         },
+        weapon_sounds: own
+            .into_iter()
+            .flat_map(|o| &o.triggers)
+            .flat_map(|t| &t.records.frames)
+            .filter(|f| f.trigger == 8)
+            .map(|f| enemy::motion::FrameEvent {
+                frame: f.frame as u16,
+                kind: f.trigger,
+                params: f.parameters.iter().map(|&v| v as u16).collect(),
+            })
+            .collect(),
         hand: Vec::new(),
         slot: selected.slot,
         motion: None,
@@ -1300,6 +1325,9 @@ pub fn load(
         .as_ref()
         .and_then(|_| library.find(&format!("obj/{weapon_name}.a.us")))
         .and_then(|f| visual::sound::object_bank(source, f.index, f.ordinal, f.name_hash));
+    let body_bank_bytes = library
+        .find(&format!("obj/{name}.a.us"))
+        .and_then(|f| visual::sound::object_bank(source, f.index, f.ordinal, f.name_hash));
     let (mut body_lift, mut heal_lift) = (85f32, 105f32);
     let mut obj_shapes = Vec::new();
     if let Some(found) = library.find(&format!("obj/{name}.mdlx"))
@@ -1454,6 +1482,8 @@ pub fn load(
         weapon_pax,
         weapon_bank_bytes,
         weapon_bank: None,
+        body_bank_bytes,
+        body_bank: None,
         member,
         jump_max,
         body_attacks,
@@ -2475,11 +2505,11 @@ impl MemberRt {
     }
 
     /// FUN_1403d69b0: a battle voice, picked from the vtbl rows of the
-    /// character.
+    /// character, asked of the member's voice player at the row's priority.
     pub fn say(&mut self, n: i16) {
         let character = self.kind.character;
-        if let Some(id) = self.voices.as_mut().and_then(|v| v.pick(character, n)) {
-            self.sounds_out.push((id, "party_voice"));
+        if let Some(line) = self.voices.as_mut().and_then(|v| v.pick_line(character, n)) {
+            self.voice_lines.push(line);
         }
     }
 
@@ -3699,6 +3729,7 @@ pub fn tick(game: &mut Game, tick: u64) {
             m.follower.position = moved.position;
         }
         m.motion_voices();
+        super::member_sound::scan(m);
         // Frame trigger 1 of the motion playing (FUN_14040dd70 case 1): an
         // element of the member's own container, bound to it. The Bash's
         // act runs on the engine, which starts its own.

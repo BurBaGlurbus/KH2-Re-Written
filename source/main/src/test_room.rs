@@ -122,6 +122,7 @@ pub mod limit_form_tour;
 pub mod limit_tour;
 pub mod magic_room;
 pub mod magic_tour;
+pub mod member_sound;
 pub mod menu_friend;
 pub mod minigame_room;
 pub mod motion_sound;
@@ -152,6 +153,7 @@ pub mod story_events;
 pub mod summon;
 pub mod summon_tour;
 pub mod victim_hit;
+pub mod voice_slot;
 pub mod wall_hit;
 pub mod weapon_trail;
 pub mod world_map_camp;
@@ -1753,6 +1755,16 @@ pub struct Game {
     pub sound_stops: Vec<u32>,
     /// Each battle actor's voice slot (enemy_battle::VoiceSlot).
     pub enemy_voice_slots: HashMap<u64, enemy_battle::VoiceSlot>,
+    /// Sora's and each party member's own YS::VOICE (obj+0xbb4), by owner:
+    /// their battle lines take turns by the vtbl row's priority
+    /// (FUN_1403ce580; `voice_slot`).
+    pub party_voices: HashMap<motion_sound::Owner, enemy_battle::VoiceSlot>,
+    /// The sound bank of each of Sora's weapon objects (slot 0, slot 1),
+    /// from the Keyblade's own archive (obj+0xbb0); None: the room's
+    /// Kingdom Key, bank 500 ([`WEAPON_BANK`]). Banks read with a kit wait
+    /// in `pending_banks` until `play_sounds` registers them.
+    pub keyblade_banks: [Option<u16>; 2],
+    pub pending_banks: Vec<Vec<u8>>,
     /// The vacuums' pull on each party member this tick (boss::requests).
     pub party_push: Vec<[f32; 3]>,
     /// Field talk: control locked, and this tick's reaction / advance
@@ -2297,7 +2309,19 @@ pub fn slot_sound(
     sound_at: &mut PlacedSounds,
     (id, cause, owner, at): (u32, &'static str, motion_sound::Owner, [f32; 3]),
 ) {
-    match slots.admit(id, || motion_sound::next_key(keys)) {
+    slot_sound_as(slots, keys, owned, sound_at, (id, id, cause, owner, at));
+}
+
+/// [`slot_sound`] for a trigger whose id (`slot_id`, p0 · 1000 + p1, the one
+/// the slot keeps) FUN_1403dadf0 swapped into another bank (`id`, played).
+pub fn slot_sound_as(
+    slots: &mut motion_sound::MotionSoundSlots,
+    keys: &mut u32,
+    owned: &mut Vec<motion_sound::Request>,
+    sound_at: &mut PlacedSounds,
+    (slot_id, id, cause, owner, at): (u32, u32, &'static str, motion_sound::Owner, [f32; 3]),
+) {
+    match slots.admit(slot_id, || motion_sound::next_key(keys)) {
         motion_sound::Admit::Skip => {}
         motion_sound::Admit::Slot(key) => owned.push(motion_sound::Request {
             key,
@@ -2333,10 +2357,12 @@ pub fn object_sound(id: u32, at: [f32; 3], weapon: Option<SoundWeapon>) -> (u32,
     }
 }
 
-/// Sora's Keyblade of `slot` as a sound weapon: the room's Kingdom Key bank
-/// is 500 itself ([`WEAPON_BANK`]), so the ids keep their thousand.
+/// Sora's Keyblade of `slot` as a sound weapon, with the bank of the
+/// Keyblade's own archive (`Game::keyblade_banks`); the room's Kingdom Key
+/// bank is 500 itself ([`WEAPON_BANK`]), so its ids keep their thousand.
 pub fn keyblade_sound_weapon(game: &Game, slot: usize) -> Option<SoundWeapon> {
-    keyblade_origin(game, slot).map(|at| SoundWeapon { at, bank: None })
+    let bank = game.keyblade_banks.get(slot).copied().flatten();
+    keyblade_origin(game, slot).map(|at| SoundWeapon { at, bank })
 }
 
 /// FUN_1403b5b40 of Sora's weapon object of `slot`: the weapon hangs from
@@ -2355,44 +2381,54 @@ pub fn keyblade_origin(game: &Game, slot: usize) -> Option<[f32; 3]> {
     Some((at + turn * hand.transform_point3(Vec3::ZERO)).to_array())
 }
 
-/// Where an owned sound's owner is this tick (`motion_sound::Seen`).
-/// FUN_1403baad0's "stopped": a gallery actor's stop requests, and for any
-/// object neither PARTY nor WEAPON class the summon appearing
-/// (DAT_142a24edc == 1). [U] Its +0x120 bit 10 and FUN_14038ee40 terms are
-/// not modelled.
+/// Where an owned sound's owner is this tick (`motion_sound::Seen`), with
+/// FUN_1403baad0's "stopped" (`motion_sound::stopped`): a gallery actor's
+/// stop requests, and for any object neither PARTY nor WEAPON class the
+/// summon appearing (DAT_142a24edc == 1). The other two terms are clear for
+/// every owner here: no owner is a minigame pool object (+0x120 bit 10),
+/// and the world map's event scenes (FUN_14038ee40) play in the world map,
+/// where none of these objects runs.
 fn sound_owner_seen(game: &Game, owner: motion_sound::Owner) -> motion_sound::Seen {
-    use motion_sound::{Owner, Seen};
+    use motion_sound::{Owner, Seen, StopTerms};
     let appearing = summon::state_of(game) == summon::state::APPEARING;
+    let party = |at| Seen::Here {
+        at,
+        stopped: motion_sound::stopped(StopTerms {
+            party_or_weapon: true,
+            summon_appearing: appearing,
+            ..StopTerms::default()
+        }),
+    };
+    let other = |at, requests| Seen::Here {
+        at,
+        stopped: motion_sound::stopped(StopTerms {
+            requests,
+            summon_appearing: appearing,
+            ..StopTerms::default()
+        }),
+    };
     let sora = game.sora.player.position;
     match owner {
-        Owner::Sora => Seen::Here {
-            at: sora,
-            stopped: false,
-        },
-        Owner::Keyblade(slot) => Seen::Here {
-            at: keyblade_origin(game, slot).unwrap_or(sora),
-            stopped: false,
-        },
+        Owner::Sora => party(sora),
+        Owner::Keyblade(slot) => party(keyblade_origin(game, slot).unwrap_or(sora)),
         Owner::Member(i) => match game.party.get(i) {
             None => Seen::Gone,
             Some(m) if m.stored || m.away => Seen::Hidden,
-            Some(m) => Seen::Here {
-                at: m.follower.position,
-                stopped: false,
-            },
+            Some(m) => party(m.follower.position),
+        },
+        // The weapon object hangs from the member's hand (FUN_1403b5b40 of
+        // an attached weapon: its world matrix's translation).
+        Owner::MemberWeapon(i) => match game.party.get(i) {
+            None => Seen::Gone,
+            Some(m) if m.stored || m.away => Seen::Hidden,
+            Some(m) => party(m.sound_weapon().map_or(m.follower.position, |w| w.at)),
         },
         Owner::Actor(id) => match game.actor_poses.get(&id) {
             None => Seen::Gone,
-            Some(p) => Seen::Here {
-                at: p.0.to_array(),
-                stopped: appearing || game.actor_stopped.contains(&id),
-            },
+            Some(p) => other(p.0.to_array(), game.actor_stopped.contains(&id)),
         },
         Owner::RoomEnemy => match game.enemy.as_ref() {
-            Some(rt) if !rt.enemy.gone => Seen::Here {
-                at: rt.enemy.position,
-                stopped: appearing,
-            },
+            Some(rt) if !rt.enemy.gone => other(rt.enemy.position, false),
             _ => Seen::Gone,
         },
     }
@@ -2442,6 +2478,25 @@ impl Game {
             &mut self.sound_owned,
             &mut self.sound_at,
             (id, cause, owner, at),
+        );
+    }
+
+    /// [`Self::play_slot_sound`] of trigger id `slot_id` played as `id`
+    /// (FUN_1403dadf0's weapon-bank swap).
+    pub fn play_slot_sound_as(
+        &mut self,
+        slot_id: u32,
+        id: u32,
+        cause: &'static str,
+        owner: motion_sound::Owner,
+        at: [f32; 3],
+    ) {
+        slot_sound_as(
+            self.motion_sounds.entry(owner).or_default(),
+            &mut self.sound_keys,
+            &mut self.sound_owned,
+            &mut self.sound_at,
+            (slot_id, id, cause, owner, at),
         );
     }
 
@@ -5018,6 +5073,7 @@ pub fn load(
             blade_reach: [character_kit::KINGDOM_KEY_REACH; 2],
             weapon_pax: None,
             weapon2_pax: None,
+            weapon_bank: None,
             weapon_joint,
             second_joint: None,
             motion_set: selection.clone(),
@@ -5607,9 +5663,18 @@ pub fn load(
                         }
                         k.weapon_bank = Some(number);
                     }
+                    // The body's own bank: its motions' trigger-8 sounds.
+                    if let Some(bytes) = k.body_bank_bytes.take()
+                        && let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
+                    {
+                        if !banks.numbers().contains(&number) {
+                            let _ = banks.insert(bytes);
+                        }
+                        k.body_bank = Some(number);
+                    }
                     eprintln!(
-                        "party member {} loaded (weapon sound bank {:?})",
-                        k.name, k.weapon_bank
+                        "party member {} loaded (weapon sound bank {:?}, body sound bank {:?})",
+                        k.name, k.weapon_bank, k.body_bank
                     );
                     // The member's battle voices: the same vtbl rows and
                     // `voice/us/battle/<world>0_<name>` (the exe's `%s%d_%s`,
@@ -11889,7 +11954,7 @@ pub fn rumble_output(
 /// (FUN_1403b5b40: obj+0x670) through FUN_1401de150; the 500xxx weapon ids
 /// at the wielder (FUN_1403dadf0).
 pub fn sora_sounds(game: &mut Game) {
-    use motion_sound::{Link, Owner};
+    use motion_sound::Owner;
     let origin = game.sora.player.position;
     let clip = game.poses[&game.sora.player.pose_key()];
     let frame = game.sora.player.motion_frame(&game.clips);
@@ -11909,8 +11974,14 @@ pub fn sora_sounds(game: &mut Game) {
         _ => None,
     };
     // The weapon motion's trigger 8 (the swing) is the Keyblade object's:
-    // it plays at the Keyblade through its own slots.
+    // it plays at the Keyblade through its own slots, a weapon-bank id in
+    // the Keyblade's own bank (FUN_1403dadf0, WEAPON class); the slot keeps
+    // the trigger's id.
     let blade = keyblade_origin(game, 0).unwrap_or(origin);
+    let weapon = SoundWeapon {
+        at: blade,
+        bank: game.keyblade_banks[0],
+    };
     let due: Vec<u32> = game.clip_poses[clip]
         .sounds
         .iter()
@@ -11918,7 +11989,8 @@ pub fn sora_sounds(game: &mut Game) {
         .map(|&(_, id)| id)
         .collect();
     for id in due {
-        game.play_slot_sound(id, "swing", Owner::Keyblade(0), blade);
+        let (played, at) = object_sound(id, blade, Some(weapon));
+        game.play_slot_sound_as(id, played, "swing", Owner::Keyblade(0), at);
     }
     game.sound_frame = Some((started, frame));
     // Frame trigger 14 (FUN_140404d00 → FUN_1403d69b0): a battle voice,
@@ -11937,20 +12009,19 @@ pub fn sora_sounds(game: &mut Game) {
         };
         v.scan = Some((key.0, key.1, raw));
         if !anti {
-            // FUN_1403d5dc0 asks for voice 2 as Sora dies; FUN_1403ce580 keeps
-            // a higher priority's request, so the DEAD motion's voice 1 on
-            // the same tick (vtbl priority 3 against 4) gives way [I].
+            // FUN_1403d5dc0 asks for voice 2 as Sora dies; his YS::VOICE
+            // (FUN_1403ce580) then keeps it against the DEAD motion's voice 1
+            // on the same tick by the rows' priorities.
             let dying = game.sora.player.dead() && from.is_none();
-            if dying && let Some(id) = v.pick(1, 2) {
-                said.push(id);
+            if dying && let Some(line) = v.pick_line(1, 2) {
+                said.push(line);
             }
             for &(at, n) in &clip.voices {
                 if from.is_none_or(|f| at > f)
                     && at <= raw
-                    && !(dying && at == 0)
-                    && let Some(id) = v.pick(1, n)
+                    && let Some(line) = v.pick_line(1, n)
                 {
-                    said.push(id);
+                    said.push(line);
                 }
             }
         }
@@ -11988,13 +12059,18 @@ pub fn sora_sounds(game: &mut Game) {
             }
         }
     }
-    // His voice player's line moves with him (FUN_1403ce260).
-    for id in said {
-        game.play_owned(id, "voice", Owner::Sora, Link::Voice, origin);
+    // His YS::VOICE takes the line by its priority (FUN_1403ce580); it
+    // plays on his update and moves with him (FUN_1403ce260, play_sounds).
+    for (id, priority) in said {
+        voice_slot::request(game, Owner::Sora, id, priority);
     }
-    // FUN_1403c8280: an id still live in Sora's slots is not restarted.
+    // FUN_1403c8280: an id still live in Sora's slots is not restarted. A
+    // weapon-bank id plays at his slot-0 Keyblade with its bank
+    // (FUN_1403dadf0: Sora is of the PARTY class).
+    let weapon = keyblade_sound_weapon(game, 0);
     for id in moves {
-        game.play_slot_sound(id, "move_se", Owner::Sora, origin);
+        let (played, at) = object_sound(id, origin, weapon);
+        game.play_slot_sound_as(id, played, "move_se", Owner::Sora, at);
     }
 }
 
@@ -12059,30 +12135,34 @@ pub fn play_sounds(
     rig: Option<Res<CameraRig>>,
 ) {
     let tick = game.tick;
-    // A party member's voices play at its origin and move with it
-    // (FUN_1403ce260); the blows it takes play at it (FUN_1403dadf0 at the
-    // struck target).
+    // Sound banks a new kit read (its Keyblades' own); one whose number is
+    // already held is not replaced.
+    for bytes in std::mem::take(&mut game.pending_banks) {
+        if let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
+            && !audio.banks.numbers().contains(&number)
+            && let Err(error) = audio.banks.insert(bytes)
+        {
+            eprintln!("Sound bank {number} not registered: {error}");
+        }
+    }
+    // The blows a party member takes play at it (FUN_1403dadf0 at the
+    // struck target); its battle lines go to its voice player.
+    let mut lines = Vec::new();
     {
         let g = &mut *game;
         for (i, m) in g.party.iter_mut().enumerate() {
             let at = m.follower.position;
             for (id, cause) in m.sounds_out.drain(..) {
-                if cause == "party_voice" {
-                    let key = motion_sound::next_key(&mut g.sound_keys);
-                    g.sound_owned.push(motion_sound::Request {
-                        key,
-                        id,
-                        cause,
-                        owner: Some(motion_sound::Owner::Member(i)),
-                        link: motion_sound::Link::Voice,
-                        at,
-                    });
-                } else {
-                    g.sound_at.push((id, cause, at));
-                }
+                g.sound_at.push((id, cause, at));
             }
+            lines.extend(m.voice_lines.drain(..).map(|l| (i, l)));
         }
     }
+    for (i, (id, priority)) in lines {
+        voice_slot::request(&mut game, motion_sound::Owner::Member(i), id, priority);
+    }
+    // The members' own motion sounds and their weapons' (trigger 8).
+    member_sound::play(&mut game);
     // FUN_1403c7300's fades (10 units) and the stops of deleted objects'
     // voices (FUN_1403cd8e0).
     if let Some(output) = &audio.output
@@ -12172,6 +12252,18 @@ pub fn play_sounds(
         }
     }
     game.enemy_voice_slots = slots;
+    // Sora's and the members' voice players (FUN_1403ce260).
+    {
+        let mut mixer = audio.output.as_ref().and_then(|o| o.mixer.lock().ok());
+        let stops = voice_slot::update(&mut game, |key| {
+            mixer.as_ref().is_some_and(|m| m.playing(key))
+        });
+        if let Some(m) = mixer.as_mut() {
+            for key in stops {
+                m.stop(key);
+            }
+        }
+    }
     for (id, cause) in requests {
         let Audio { output, banks, .. } = &mut *audio;
         // The ambient bed's mixer key carries a flag; the request id does
@@ -18765,6 +18857,8 @@ fn prepare_with(
                 voices: kind.voices.clone(),
                 voice_at: (u16::MAX, 0),
                 sounds_out: Vec::new(),
+                voice_lines: Vec::new(),
+                motion_sounds: Default::default(),
                 item_fired: false,
                 save: player::party_members::Save {
                     style: party_styles.get(i).copied().unwrap_or(kind.new_game.style),
@@ -18925,6 +19019,9 @@ fn prepare_with(
         map_fx_pending: true,
         sound_stops: Vec::new(),
         enemy_voice_slots: HashMap::new(),
+        party_voices: HashMap::new(),
+        keyblade_banks: [None; 2],
+        pending_banks: Vec::new(),
         party_push: Vec::new(),
         talking: false,
         rc_queued: false,

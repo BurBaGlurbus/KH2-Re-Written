@@ -554,6 +554,17 @@ impl FormSources {
         // The Keyblade's own effects (swing trail, hit sparks).
         let weapon_pax =
             model_of(weapons.main).and_then(|m| object_pax(&mut Library::open(source).ok()?, m));
+        // Each Keyblade object's own sound bank (its archive's se/obj bank,
+        // the obj+0xbb0 record): FUN_1403dadf0 plays a weapon-bank id
+        // (500xxx) it asks for in this bank's thousand.
+        let keyblade_bank = |item: u16| -> Option<(u16, Vec<u8>)> {
+            let m = model_of(item)?;
+            let library = Library::open(source).ok()?;
+            let f = library.find(&format!("obj/{m}.a.us"))?;
+            let bytes = visual::sound::object_bank(source, f.index, f.ordinal, f.name_hash)?;
+            Some((data::scd::read(&bytes).ok()?.number, bytes))
+        };
+        let bank0 = keyblade_bank(weapons.main);
         // FUN_1403ef750: each weapon slot's motion set is `obj/%s.mset` of
         // wmst row set × 2 + slot; an empty name (Antiform) leaves the
         // weapon without motions and unattached.
@@ -634,6 +645,16 @@ impl FormSources {
                 model_of(item).and_then(|m| object_pax(&mut Library::open(source).ok()?, m))
             })
             .flatten();
+        let bank1 = weapon2
+            .is_some()
+            .then(|| {
+                keyblade_bank(if weapons.sub != 0 {
+                    weapons.sub
+                } else {
+                    weapons.main
+                })
+            })
+            .flatten();
         let collision_archive = if self.hurt {
             let mut lib = Library::open(source)?;
             let own = lib.read_found(&model)?;
@@ -702,6 +723,8 @@ impl FormSources {
                         .take_while(|(a, b)| a.header_i32[1] == b.header_i32[1])
                         .count()
                 });
+        let weapon_banks = [bank0.as_ref().map(|b| b.0), bank1.as_ref().map(|b| b.0)];
+        let bank_bytes: Vec<Vec<u8>> = [bank0, bank1].into_iter().flatten().map(|b| b.1).collect();
         character_kit::load_kit(
             source,
             character_kit::KitInputs {
@@ -713,6 +736,7 @@ impl FormSources {
                 blade_reach: [reach0, reach1],
                 weapon_pax,
                 weapon2_pax,
+                weapon_bank: weapon_banks[0],
                 weapon_joint: joints.0,
                 second_joint,
                 motion_set,
@@ -821,6 +845,11 @@ impl FormSources {
                 },
             },
         )
+        .map(|mut kit| {
+            kit.weapon_banks = weapon_banks;
+            kit.bank_bytes = bank_bytes;
+            kit
+        })
     }
 }
 
@@ -881,6 +910,10 @@ struct Stash {
     /// Its body shapes (kind 1) and objentry weight (+0x50; Antiform 25).
     obj_shapes: Vec<object_collision::Entry>,
     weight: f32,
+    /// Its two Keyblades' own sound banks (`Game::keyblade_banks`), and the
+    /// bank files still to register (a new kit's).
+    keyblade_banks: [Option<u16>; 2],
+    bank_bytes: Vec<Vec<u8>>,
 }
 
 /// Drive state of the session.
@@ -1681,7 +1714,7 @@ fn execute(game: &mut Game, requested: u8) {
 /// Exchanges the room's active kit for `form`'s.
 fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
     let d = game.drive.as_mut().ok_or("no drive state")?;
-    let incoming = match d.stash.remove(&form) {
+    let mut incoming = match d.stash.remove(&form) {
         Some(s) => s,
         None => {
             let weight = d.src.object(form).map_or(100., |o| o.weight());
@@ -1718,11 +1751,16 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 attack: kit.attack,
                 obj_shapes: kit.obj_shapes,
                 weight,
+                keyblade_banks: kit.weapon_banks,
+                bank_bytes: kit.bank_bytes,
             }
         }
     };
     let shown = d.shown;
     d.previous_shown = shown;
+    // The kit's Keyblades' own sound banks, registered by play_sounds.
+    game.pending_banks
+        .extend(std::mem::take(&mut incoming.bank_bytes));
     // The swings' blade spheres follow the kit (the room Keyblade's map test
     // and, when there is an enemy, its hit test).
     let blade = std::mem::replace(&mut game.wall.blades, incoming.blade.clone());
@@ -1747,7 +1785,14 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         weapon2_pax: std::mem::replace(&mut game.weapon2_pax, incoming.weapon2_pax),
         obj_shapes: std::mem::replace(&mut game.sora_obj_shapes, incoming.obj_shapes),
         weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
+        keyblade_banks: std::mem::replace(&mut game.keyblade_banks, incoming.keyblade_banks),
+        bank_bytes: Vec::new(),
     };
+    let tick = game.tick;
+    let banks = game.keyblade_banks;
+    game.event(
+        serde_json::json!({"event":"keyblade_sound_banks","tick":tick,"form":form,"banks":banks}),
+    );
     game.weapon_pax_changed = true;
     // The change swaps the player object: its new weapons start hidden
     // (FUN_1403d7c70, FUN_1403ef750).
@@ -2884,10 +2929,22 @@ impl Voices {
     /// else a uniform pick among the unweighted ones. Returns the sound
     /// request id.
     pub fn pick(&mut self, character: u8, n: i16) -> Option<u32> {
+        self.pick_line(character, n).map(|(id, _)| id)
+    }
+
+    /// [`Self::pick`] with the row's priority (byte 2: FUN_1403cdb60's
+    /// `*param_4`), which FUN_1403d69b0 / FUN_1403d5180 hand the speaker's
+    /// YS::VOICE through FUN_1403dad90 (FUN_1403ce580). [U] A sound index of
+    /// -3 (the partner's character, obj+0xbf8, under story flags 0x184c /
+    /// 0x180c / 0x182e) is skipped here like any negative index.
+    pub fn pick_line(&mut self, character: u8, n: i16) -> Option<(u32, i32)> {
         let row = *self
             .rows
             .iter()
             .find(|r| r[0] == character && r[1] as i16 == n)?;
+        let priority = i32::from(row[2]);
+        let bank = u32::from(self.bank);
+        let line = |idx: i8| (bank * 1000 + idx as u32, priority);
         self.seed = self.seed.wrapping_mul(0x10dcd);
         let mut r = (self.seed / 0x28f_5c29) as i32;
         let mut cand = Vec::new();
@@ -2901,7 +2958,7 @@ impl Voices {
             } else {
                 r -= weight as i32;
                 if r < 0 {
-                    return Some(self.bank as u32 * 1000 + idx as u32);
+                    return Some(line(idx));
                 }
             }
         }
@@ -2911,7 +2968,7 @@ impl Voices {
         self.seed = self.seed.wrapping_mul(0x10dcd);
         let len = cand.len() as u64;
         let i = (self.seed as u64 / (1u64 << 32).div_ceil(len)) as usize;
-        Some(self.bank as u32 * 1000 + cand[i.min(cand.len() - 1)] as u32)
+        Some(line(cand[i.min(cand.len() - 1)]))
     }
 }
 

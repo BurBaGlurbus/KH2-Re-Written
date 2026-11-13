@@ -217,9 +217,12 @@ pub fn tick(game: &mut Game, tick: u64) {
         });
     }
     // FUN_1403d1960 plays the clank for a weapon-class owner only, and a
-    // 500xxx id from a weapon plays at that weapon (FUN_1403dadf0).
-    let at = keyblade_origin(game, usize::from(hand == 1)).unwrap_or(game.sora.player.position);
-    game.sound_at.push((CLANK_SOUND, "wall_hit", at));
+    // 500xxx id from a weapon plays at that weapon in its own bank
+    // (FUN_1403dadf0).
+    let slot = usize::from(hand == 1);
+    let at = keyblade_origin(game, slot).unwrap_or(game.sora.player.position);
+    let (id, at) = super::object_sound(CLANK_SOUND, at, super::keyblade_sound_weapon(game, slot));
+    game.sound_at.push((id, "wall_hit", at));
     let recoil = game.sora.player.wall_recoil(&game.wall.sstm, &game.clips);
     if recoil.is_some() {
         game.action_started = tick;

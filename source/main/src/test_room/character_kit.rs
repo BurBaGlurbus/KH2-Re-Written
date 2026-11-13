@@ -33,6 +33,10 @@ pub struct KitInputs<'a> {
     /// was built for a chosen Keyblade.
     pub weapon_pax: Option<data::object_effect::Pax>,
     pub weapon2_pax: Option<data::object_effect::Pax>,
+    /// The slot 0 Keyblade object's own sound bank (obj+0xbb0), which its
+    /// motion's trigger-8 bank gate compares with (FUN_14040dd70 case 8);
+    /// None: the Kingdom Key's [`WEAPON_BANK`].
+    pub weapon_bank: Option<u16>,
     /// Actor joints carrying weapon slots 0 and 1 (SKLT primary and
     /// secondary bone); slot 1 only for forms with a second Keyblade.
     pub weapon_joint: usize,
@@ -153,6 +157,10 @@ pub struct Kit {
     pub blades: [Blade; 2],
     pub weapon_pax: Option<data::object_effect::Pax>,
     pub weapon2_pax: Option<data::object_effect::Pax>,
+    /// The two Keyblades' own sound banks (None: the room's Kingdom Key),
+    /// and the bank files read for them, for the room to register.
+    pub weapon_banks: [Option<u16>; 2],
+    pub bank_bytes: Vec<Vec<u8>>,
     /// HIT spheres (bone, offset, radius, high) and the TARGET shape's
     /// radius and height.
     pub body: Vec<(usize, Vec3, f32, bool)>,
@@ -361,6 +369,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         blade_reach,
         weapon_pax,
         weapon2_pax,
+        weapon_bank,
         weapon_joint,
         second_joint,
         motion_set,
@@ -952,7 +961,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
                 body: body_frames,
                 sounds: weapon_motions[0]
                     .get(&selected.slot)
-                    .map(|own| sound_triggers(own, WEAPON_BANK))
+                    .map(|own| sound_triggers(own, weapon_bank.map_or(WEAPON_BANK, |b| b as i16)))
                     .unwrap_or_default(),
             },
             stats,
@@ -1244,6 +1253,8 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         blades,
         weapon_pax,
         weapon2_pax,
+        weapon_banks: [weapon_bank, None],
+        bank_bytes: Vec::new(),
         body,
         attack,
         target_radius,
