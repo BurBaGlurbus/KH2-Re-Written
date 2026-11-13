@@ -409,8 +409,18 @@ impl Reaction {
             Phase::Flinch | Phase::Bounce | Phase::Land | Phase::GetUp => {
                 if let Some(k) = self.knock.as_mut() {
                     match k.step() {
+                        // FUN_1403bab20: a member is a battle object (its class
+                        // setup FUN_1403c2db0 -> FUN_1403d5840 -> FUN_1403d2da0
+                        // sets +0x6c8 bit 1), so its running knock-slide
+                        // refuses edges, and a refused probe ends the slide.
                         Some(d) => {
-                            position = env.world.collide(position, d, false, &env.body).position
+                            position = env
+                                .world
+                                .collide_riding(position, d, [0.; 3], false, true, &env.body)
+                                .position;
+                            if env.world.last_edge_refused() {
+                                self.knock = None;
+                            }
                         }
                         None => self.knock = None,
                     }
@@ -655,6 +665,61 @@ mod tests {
             }
         }
         assert!(done);
+    }
+
+    /// A flat world that refuses every edge probe, and notes whether the
+    /// slide's moves asked for it.
+    struct Edge(std::cell::Cell<bool>);
+    impl World for Edge {
+        fn floor(&self, _: f32, _: f32, top: f32) -> Option<f32> {
+            (top >= 0.).then_some(0.)
+        }
+        fn resolve_walls(&self, p: [f32; 2], _: f32, _: f32, _: f32) -> [f32; 2] {
+            p
+        }
+        fn collide_riding(
+            &self,
+            start: Vec3,
+            _d: Vec3,
+            _carry: Vec3,
+            _air: bool,
+            edges: bool,
+            _body: &Body,
+        ) -> crate::Collided {
+            self.0.set(edges);
+            crate::Collided {
+                position: start,
+                on_floor: true,
+            }
+        }
+        fn last_edge_refused(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_members_slide_refuses_edges_and_ends_on_a_refusal() {
+        // FUN_1403bab20 for a battle object: the knock-slide's move asks to
+        // refuse edges, and a refused probe clears the slide.
+        let s = sstm();
+        let mut r = start(&hit(3, [0., -1.], true), &s, [0., 1.], 0., false, &ALL)
+            .reaction
+            .unwrap();
+        let world = Edge(std::cell::Cell::new(false));
+        let env = Env {
+            world: &world,
+            body: Body {
+                radius: 20.,
+                height: 100.,
+                step: 40.,
+            },
+            length: &|_| Some(70),
+            actionable: &|_| Some(58),
+        };
+        let (p, _) = r.step([0.; 3], &env);
+        assert!(world.0.get());
+        assert_eq!(p, [0.; 3]);
+        assert!(r.knock.is_none());
     }
 
     #[test]

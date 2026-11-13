@@ -1920,6 +1920,9 @@ pub struct Game {
     /// mission sets it): Sora's fall raises 0x5a instead of the game over
     /// (FUN_140403300); and whether it was raised for this fall.
     pub no_gameover: bool,
+    /// DAT_142a11400 bit 20 (`status_close_pete_curtain`) as the mission's
+    /// script left it: one of the terms that shut camera mode 6's follow gate.
+    pub pete_curtain: bool,
     /// A mission's end asked for a mode-8 list (FUN_1403a3540): the
     /// definition and whether the mission was the Coliseum's (kind 0x1e).
     pub choice_wanted: Option<(u16, bool)>,
@@ -9260,6 +9263,7 @@ pub fn simulate(
     mut camp: Option<ResMut<CampRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     mut targeting: ResMut<enemy_target::Targeting>,
+    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
 ) {
     let tick = game.tick;
     // Preloading: every Drive form's kit is built ahead, one at a time, so
@@ -11053,6 +11057,18 @@ pub fn simulate(
     // FUN_1403b58c0: mode 6 casts its first frame's anchor ray to Sora's
     // HEAD shape, else his TARGET point.
     camera.hang_point = hang_point(&game).map(|p| to_world(p.to_array()));
+    // FUN_1403a8e90, Sora's follow gate for mode 6: shut while an area change
+    // runs (FUN_140152940: DAT_1409ba928, the change task FUN_140152990 /
+    // FUN_140152a90), while the system tutorial window is up (FUN_1403bbea0:
+    // DAT_142a16328, YS::WINDOW_SYSTEM_TUTORIAL) or while the scripts' status
+    // bit 20 holds. [U] The mission record's flag bit 4 (FUN_1403a3a70), the
+    // per-type control-off bit and +0x124 bit 21 (FUN_1403bfa40) are not
+    // modelled; Sora's +0x9b8 bit 7 is taken as set.
+    camera.follow_closed = area
+        .as_deref()
+        .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
+        || tutorial.as_deref().is_some_and(|t| t.open())
+        || game.pete_curtain;
     follow_hang(&mut game, &mut rig.camera);
     let CameraRig {
         camera: follow,
@@ -11158,7 +11174,7 @@ pub fn simulate(
         game.event(
             serde_json::json!({"event":"state","tick":tick,"position":position,"yaw":yaw,
             "action":format!("{action:?}"),"camera_eye":rig.camera.eye,"camera_yaw":rig.camera.yaw,
-            "camera_collision_triangles":rig.collision.polygons(),"camera_collision_hits":rig.collision_hits,
+            "camera_collision_triangles":rig.collision.polygons(),"camera_collision_hits":rig.collision_hits,"camera_sphere_cuts":follow_camera::SPHERE_CUTS.load(std::sync::atomic::Ordering::Relaxed),"camera_spheres":enemy_target::camera_spheres(&gallery, to_world).len(),
             "enemy":enemy,
             "npcs":area.as_deref().map(|a| a.current.npcs.iter().map(|n| serde_json::json!({
                 "kind":a.source.kinds[n.kind].name,"position":n.position.to_array(),"yaw":n.yaw,
@@ -19351,6 +19367,7 @@ fn prepare_with(
         struggle_prize: false,
         struggle_orbs: Vec::new(),
         no_gameover: false,
+        pete_curtain: false,
         choice_wanted: None,
         no_gameover_raised: false,
         game_speed: 1.,

@@ -1714,6 +1714,7 @@ pub fn mission_tick(
             e.rng = rng;
         }
         game.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
+        game.pete_curtain = script.status() & enemy::world::status::PETE_CURTAIN != 0;
         if let Some(fault) = script.fault.take() {
             game.event(serde_json::json!({"event":"mission_fault","tick":tick,"fault":fault}));
         }

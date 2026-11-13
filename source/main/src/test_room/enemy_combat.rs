@@ -418,7 +418,7 @@ impl EnemyCombat {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let spheres = camera_spheres(&collision);
+        let spheres = camera_spheres(&collision, bones, default_groups);
         let battle = super::enemy_prepare::read(source, "00battle.bin")?;
         let enemy = battle_tables::enemy(payload(&battle, b"enmp")?, binding.enmp_id)
             .map_err(|e| e.to_string())?;
@@ -759,23 +759,29 @@ pub fn origin_offset(offset: Vec3) -> Vec3 {
     Vec3::new(-offset.x, -offset.y, offset.z)
 }
 
-/// The kind-18 entries that are live without script help: FUN_1403c9c00
-/// zeroes a sphere unless its bone field carries bit 14 or the actor's flag
-/// +0x9b8 bit 10 is set (the motion calculation, FUN_1403beec0 /
-/// FUN_1403bfab0, sets it on every posed object, so skeleton-bone spheres
-/// are live too: not modelled here, the actors' bones are not posed for it),
-/// and only the plain
-/// actor-origin attachment (0x4000) is modelled; the other 0x4001..0x4009
-/// attachments need the executable's bone-pair anchors (FUN_1403b5450).
-fn camera_spheres(entries: &[object_collision::Entry]) -> Vec<HitShape> {
+/// The kind-18 camera-collision spheres FUN_140167c20 collects through
+/// FUN_1403b3e90 -> FUN_1403c9c00: those whose group is on (FUN_1403ba550,
+/// here the groups on by default), on the actor's origin (0x4000) or on a
+/// bone of its skeleton. FUN_1403c9c00 zeroes a skeleton-bone centre only
+/// while the actor's +0x9b8 bit 10 is clear, and the motion calculation
+/// (FUN_1403beec0 / FUN_1403bfab0) sets that bit on every object it poses,
+/// so a posed actor's bone spheres are live: the Groundshaker's back and
+/// legs carry two dozen. [U] The other attachments (0x4001..0x4009) need the
+/// executable's bone-pair anchors (FUN_1403b5450) and are left out.
+fn camera_spheres(entries: &[object_collision::Entry], bones: usize, groups: u32) -> Vec<HitShape> {
     entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.kind == 18 && e.bone == 0x4000 && e.radius > 0)
+        .filter(|(_, e)| {
+            e.kind == 18
+                && (e.bone == 0x4000 || (0..bones as i16).contains(&e.bone))
+                && e.radius > 0
+                && groups >> (e.group & 31) & 1 != 0
+        })
         .map(|(ordinal, e)| HitShape {
             ordinal,
             group: e.group,
-            bone: 0x4000,
+            bone: e.bone as usize,
             offset: Vec3::from_array(e.position.map(f32::from)),
             position_height: e.position_height as f32,
             radius: e.radius as f32,
@@ -1037,7 +1043,19 @@ mod tests {
             origin_offset(Vec3::new(1., -200., -281.)),
             Vec3::new(-1., 200., -281.)
         );
-        let spheres = camera_spheres(&[root_sphere, entry(18, 3), entry(object_collision::HIT, 3)]);
+        // A sphere on bone 0 counts once the skeleton has that bone; one in a
+        // group that is off by default does not.
+        let mut off = entry(18, 3);
+        off.group = 5;
+        let entries = [
+            root_sphere,
+            entry(18, 3),
+            entry(object_collision::HIT, 3),
+            off,
+        ];
+        assert_eq!(camera_spheres(&entries, 2, 1).len(), 2);
+        assert_eq!(camera_spheres(&entries, 2, 1 | 1 << 5).len(), 3);
+        let spheres = camera_spheres(&entries, 0, 1);
         assert_eq!(spheres.len(), 1);
         let data = EnemyCombat {
             camera: Vec::new(),

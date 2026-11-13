@@ -358,6 +358,9 @@ pub fn sphere_hit(spheres: &[Sphere], start: Vec3, end: Vec3) -> Option<Vec3> {
     hit
 }
 
+/// [Log] How many camera clips a dynamic sphere has cut since start.
+pub static SPHERE_CUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// FUN_140164940 with the default push-off: the segment `from` -> `to` is
 /// first cut at the dynamic spheres (empty when no actor has any), then cast
 /// against the camera collision; on a hit the end moves to the hit point plus
@@ -382,6 +385,9 @@ pub fn clip_push(
     push: f32,
 ) -> Option<Vec3> {
     let cut = sphere_hit(spheres, from, to);
+    if cut.is_some() {
+        SPHERE_CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let to = cut.unwrap_or(to);
     let Some(hit) = cast(from, to) else {
         return cut;
@@ -463,6 +469,9 @@ pub struct CameraInput {
     /// live kind-0x11 collision shape's centre, else its target point. `None`
     /// takes the player's position.
     pub hang_point: Option<Vec3>,
+    /// Mode 6's follow-object gate is shut (class vt+0x78, FUN_1403a8e90 for
+    /// Sora): FUN_140177600 then returns at once and the camera holds.
+    pub follow_closed: bool,
 }
 
 impl CameraInput {
@@ -753,10 +762,13 @@ impl FollowCamera {
     /// here). The eye target is placed from the anchor (FUN_1401772c0) and
     /// clipped with the 30 push-off; on a hit the frame's radius and yaw
     /// target go back and it is placed and clipped once more. Then the common
-    /// spring and mode 0's collision (FUN_140165700). [I] The update's
-    /// follow-object gate (class vt+0x78, FUN_1403a8e90 for Sora: mission,
-    /// event and object locks) is taken as open.
+    /// spring and mode 0's collision (FUN_140165700). The update first asks
+    /// the follow object's gate (class vt+0x78, FUN_1403a8e90 for Sora) and
+    /// does nothing while it is shut ([`CameraInput::follow_closed`]).
     fn tick_hang(&mut self, input: &CameraInput, gain: f32, cast: Cast, spheres: &[Sphere]) {
+        if input.follow_closed {
+            return;
+        }
         let Special::Hang { first, anchor } = self.special else {
             return;
         };
@@ -1990,6 +2002,28 @@ mod tests {
         camera.tick(&step, &|_, _| None);
         assert_eq!(camera.yaw, before);
     }
+    #[test]
+    fn a_shut_follow_gate_holds_the_hang_camera() {
+        // FUN_140177600 returns at once while the follow object's gate is
+        // shut (an area change, the system tutorial window, ...): no anchor,
+        // no turn, no spring.
+        let mut step = input([0., 0., 0.], [0., 0., 1.]);
+        let mut camera = FollowCamera::new(OUTDOOR, &step);
+        camera.enter_hang();
+        step.hang_point = Some([0., -150., 40.]);
+        step.follow_closed = true;
+        step.turn = 1.;
+        let (eye, look, yaw) = (camera.eye, camera.look_at, camera.yaw);
+        let entered = camera.special;
+        camera.tick(&step, &|_, _| None);
+        assert_eq!(camera.special, entered);
+        assert_eq!((camera.eye, camera.look_at, camera.yaw), (eye, look, yaw));
+        // Open again, the first frame finds its anchor.
+        step.follow_closed = false;
+        camera.tick(&step, &|_, _| None);
+        assert!(matches!(camera.special, Special::Hang { first: false, .. }));
+    }
+
     #[test]
     fn the_hang_camera_finds_its_anchor_then_turns_and_zooms_from_it() {
         let mut step = input([0., 0., 0.], [0., 0., 1.]);
