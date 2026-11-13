@@ -75,8 +75,10 @@ pub mod crowd;
 pub mod debug_menu;
 pub mod field_tutorial;
 pub mod light_cycle_race;
+pub mod medal_scatter;
 pub mod mickey;
 pub mod mission_choice;
+pub mod mission_readout;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
@@ -1994,9 +1996,10 @@ pub struct Hud {
     pub mission_gauges: Option<Vec<MissionGaugeHud>>,
     /// And its counts' and combo counter's widgets (boss::CountWidget).
     pub mission_counts: Option<Vec<MissionCountHud>>,
-    /// And its timer's readout (dk::TIMER): the sheet, the side and the
-    /// frames since it was shown.
-    pub mission_timer: Option<(Arc<visual::hud::Sheet>, visual::mission_timer::Side, u32)>,
+    /// And its timer's and stopwatch's readouts (dk::TIMER, in the slot
+    /// table; mission_readout.rs).
+    pub mission_timer: Option<mission_readout::Readout>,
+    pub mission_watch: Option<mission_readout::Readout>,
     /// And its start banner this frame.
     pub mission_banner: Option<(Arc<visual::hud::Sheet>, Vec<data::sprite_sequence::Quad>)>,
     /// The Light Cycle's `tr_cy.2ld` turn arrows (light_cycle_race.rs).
@@ -8028,6 +8031,7 @@ pub fn setup(
             mission_gauges: None,
             mission_counts: None,
             mission_timer: None,
+            mission_watch: None,
             mission_banner: None,
             cycle_prompt: None,
             menu_skin: None,
@@ -13007,8 +13011,10 @@ pub fn hud_tick(
             }
         }
     }
+    mission_readout::register(&game, &mut hud);
     mission_gauges(&game, &mut hud);
     mission_counts(&game, &mut hud);
+    mission_readout::update(&mut game, &mut hud);
     light_cycle_race::hud_update(&mut game, &mut hud);
     hud.updated = true;
 }
@@ -13037,31 +13043,11 @@ pub struct MissionCountHud {
 fn mission_counts(game: &Game, hud: &mut Hud) {
     let Hud {
         mission_counts,
-        mission_timer,
         mission_banner,
         slots,
         ..
     } = hud;
     *mission_banner = game.mission.as_ref().and_then(|m| m.banner_quads());
-    // The timer's readout (FUN_1403f9ec0 -> FUN_14017b8a0), aged a frame a
-    // step.
-    match game.mission.as_ref() {
-        Some(m) => {
-            if mission_timer.is_none() {
-                *mission_timer = m.count_widgets.iter().find(|w| w.timer).map(|w| {
-                    let side = match w.side {
-                        0 => visual::mission_timer::Side::Left,
-                        1 => visual::mission_timer::Side::Right,
-                        _ => visual::mission_timer::Side::Centre,
-                    };
-                    (w.sheet.clone(), side, 0)
-                });
-            } else if let Some((_, _, age)) = mission_timer.as_mut() {
-                *age = age.saturating_add(1);
-            }
-        }
-        None => *mission_timer = None,
-    }
     let Some(mission) = game.mission.as_ref() else {
         for c in mission_counts.take().into_iter().flatten() {
             c.counter.release(slots);
@@ -13076,7 +13062,7 @@ fn mission_counts(game: &Game, hud: &mut Hud) {
         mission
             .count_widgets
             .iter()
-            .filter(|w| !w.timer)
+            .filter(|w| !w.timer && !w.watch)
             .filter_map(|w| {
                 // The combo counter is always two rows (FUN_1403fa730): the
                 // hits and the best.
@@ -13241,6 +13227,7 @@ pub fn hud_present(
         mission_gauges,
         mission_counts,
         mission_timer,
+        mission_watch,
         mission_banner,
         cycle_prompt,
         exp_popups,
@@ -13391,31 +13378,25 @@ pub fn hud_present(
                 sheet: at,
             });
         }
-        // The mission's timer (dk::TIMER, FUN_14018d830).
-        if let Some((sheet, side, age)) = mission_timer.as_ref() {
-            let frames = enemy_script::fighters_teamwork()
-                .lock()
-                .map(|t| (t.timer.shown && !t.timer.disabled).then_some(t.timer.shown_frames))
-                .ok()
-                .flatten();
-            if let Some(frames) = frames {
-                let at = textures.len();
-                textures.push(Texture {
-                    rgba: &sheet.texture_rgba,
-                    size: sheet.texture_size.map(|v| v as usize),
-                    texel_scale: sheet.texel_scale as f32,
-                });
-                draws.push(visual::gauge::Draw::Quads {
-                    quads: visual::mission_timer::quads(
-                        &sheet.sequence,
-                        *side,
-                        frames.max(0) as u32,
-                        *age,
-                    ),
-                    z: 0,
-                    sheet: at,
-                });
-            }
+        // The mission's timer and stopwatch (dk::TIMER, FUN_14018d830).
+        let frames = enemy_script::fighters_teamwork()
+            .lock()
+            .map_or(0, |t| t.timer.shown_frames);
+        for r in [mission_timer.as_ref(), mission_watch.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let at = textures.len();
+            textures.push(Texture {
+                rgba: &r.sheet.texture_rgba,
+                size: r.sheet.texture_size.map(|v| v as usize),
+                texel_scale: r.sheet.texel_scale as f32,
+            });
+            draws.push(visual::gauge::Draw::Quads {
+                quads: r.quads(frames),
+                z: 0,
+                sheet: at,
+            });
         }
         // The Light Cycle's turn arrows (tr_cy.2ld).
         if let Some((sheet, prompt)) = cycle_prompt.as_ref() {

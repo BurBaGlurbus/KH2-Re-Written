@@ -48,6 +48,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (4, 26) => get_timer,
         (4, 40) => get_timer_second,
         (4, 49) => disable_timer,
+        (4, 39) => set_watch,
+        (4, 45) => disable_watch,
         _ => return None,
     })
 }
@@ -225,6 +227,35 @@ fn disable_timer(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
         with_counts(ctx, |t| {
             t.timer.shown = false;
             t.timer.disabled = true;
+        });
+    }
+    Ok(())
+}
+
+/// 4:39 FUN_140433650: watch `args[1]`'s value (+0x40) becomes `args[0]`
+/// when a record made it. A readout already shown keeps the value it was
+/// shown with (FUN_1403fb100 copies it).
+fn set_watch(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (value, index) = (args[0].as_int(), args[1].as_int());
+    if index == 0 {
+        with_counts(ctx, |t| {
+            if t.watch.defined {
+                t.watch.value = value;
+            }
+        });
+    }
+    Ok(())
+}
+
+/// 4:45 FUN_140433660 -> FUN_1403fa070: watch `args[0]` is taken down
+/// (hidden when shown) and not shown again.
+fn disable_watch(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    if args[0].as_int() == 0 {
+        with_counts(ctx, |t| {
+            if t.watch.defined {
+                t.watch.shown = false;
+                t.watch.disabled = true;
+            }
         });
     }
     Ok(())
@@ -756,6 +787,28 @@ mod count_tests {
         // Outside the block, or between its words: not the world work.
         assert_eq!(world.static_read(w + 2), None);
         assert_eq!(world.static_read(w + 0x40), None);
+    }
+
+    #[test]
+    fn the_watch_takes_a_value_only_when_a_record_made_it_and_can_be_taken_down() {
+        let mut world = World::default();
+        // No kind-9 record: neither native touches it.
+        call(&mut world, 4, 39, &[int(3600), int(0)]);
+        call(&mut world, 4, 45, &[int(0)]);
+        assert_eq!(world.teamwork.lock().unwrap().watch, Default::default());
+        {
+            let mut t = world.teamwork.lock().unwrap();
+            t.watch.defined = true;
+            t.watch.shown = true;
+        }
+        // The jobs' trigger 3: the best time (score type 4) goes on the
+        // watch; another watch number is ignored.
+        call(&mut world, 4, 39, &[int(2_345), int(0)]);
+        call(&mut world, 4, 39, &[int(9), int(1)]);
+        assert_eq!(world.teamwork.lock().unwrap().watch.value, 2_345);
+        call(&mut world, 4, 45, &[int(0)]);
+        let w = world.teamwork.lock().unwrap().watch;
+        assert!(w.disabled && !w.shown);
     }
 }
 

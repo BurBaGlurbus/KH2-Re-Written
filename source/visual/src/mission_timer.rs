@@ -76,7 +76,8 @@ pub fn group_quads(seq: &Sequence, group: usize, age: u32, origin: [f32; 2]) -> 
     seq.quads(&player(seq, group, age), origin, &Modifiers::default())
 }
 
-/// Which edge the readout sits on (dk::TIMER +0x1ea0).
+/// Which edge the readout sits on (the widget's +0x2c, FUN_14018d1b0's
+/// fourth argument; +0x1ea0 is the stopwatch's fixed time, -1 for the clock).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left = 0,
@@ -85,8 +86,21 @@ pub enum Side {
 }
 
 /// The readout showing `ticks` (counting down), `age` frames after it was
-/// shown, at the top of its side (no other HUD widget stacks above it).
+/// shown, at the top of its side.
 pub fn quads(seq: &Sequence, side: Side, ticks: u32, age: u32) -> Vec<Quad> {
+    quads_at(seq, side, ticks, age, 0.)
+}
+
+/// FUN_14018d1b0 -> FUN_140182b10: the readout's height in the HUD slot
+/// table, its frame group's UiPadding (FUN_140192de0).
+pub fn height(seq: &Sequence) -> i32 {
+    seq.groups.get(FRAME).map_or(0, |g| g.ui_padding)
+}
+
+/// As `quads`, the frame `y` down: the stacking position its slot gives it
+/// (FUN_14018d830 -> FUN_140182c60, then FUN_14016b330 places the frame at
+/// (+0x28, +0x2c)).
+pub fn quads_at(seq: &Sequence, side: Side, ticks: u32, age: u32, y: f32) -> Vec<Quad> {
     let needed = [
         FRAME,
         LABEL,
@@ -109,9 +123,9 @@ pub fn quads(seq: &Sequence, side: Side, ticks: u32, age: u32) -> Vec<Quad> {
             Side::Centre => 0.,
         };
     let frame = player(seq, FRAME, age);
-    let mut out = seq.quads(&frame, [x, 0.], &m);
+    let mut out = seq.quads(&frame, [x, y], &m);
     let context = seq.child_context(&frame, &m).unwrap_or([0.; 2]);
-    let base = [x + context[0], context[1]];
+    let base = [x + context[0], y + context[1]];
     // FUN_14018d830: a label whose pitch is 1 shows a running second up.
     let shown = if seq.groups[LABEL].text_position_x == 1 && ticks != 0 {
         ticks + 60

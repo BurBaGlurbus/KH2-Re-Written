@@ -297,6 +297,8 @@ pub struct Teamwork {
     /// The mission's timer (`YS::MISSION_TIMER`, mission +0x128) and the
     /// game clock it starts (DAT_140abb850..868, FUN_1401571b0).
     pub timer: Timer,
+    /// The mission's stopwatch (`YS::MISSION_WATCH`, mission +0x328).
+    pub watch: Watch,
     /// The world work (DAT_142ae7cc8, FUN_1403f7d80) scripts reach through
     /// `trap_worldwork_get`: it outlives a mission, so a Coliseum cup carries
     /// its score (+4), best combo (+0xc), kills (+0x10) and double-score
@@ -414,6 +416,26 @@ impl Timer {
         }
         false
     }
+}
+
+/// The mission's stopwatch (`YS::MISSION_WATCH`, mission +0x328): a record
+/// of kind 9 (FUN_1403a31a0 case 8 -> FUN_1403fc2b0 -> FUN_1403fc150) makes
+/// it. Its show (FUN_1403fb100) hands a second dk::TIMER its value as a
+/// fixed time (FUN_14017b660 -> FUN_14018d490: +0x1ea0 = the value, where
+/// the mission timer's is -1, the game clock). The Twilight Town jobs and
+/// the Mushroom XIII missions set it to the job's best time (score type 4)
+/// and take it down when there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watch {
+    /// +0x18 bit 0: a record made it (vtable +8, FUN_1403fb170).
+    pub defined: bool,
+    /// +0x18 bit 2 (FUN_1403f9d90).
+    pub shown: bool,
+    /// +0x18 bit 4 (`trap_mission_disable_watch`, FUN_1403fa070).
+    pub disabled: bool,
+    /// +0x40: the frames it shows (vtable +0x30, FUN_1403fb190: the
+    /// record's first value; `trap_mission_set_watch`).
+    pub value: i32,
 }
 
 /// Signals a count raises (FUN_1403fa230): 0xe when it falls to 0 and 0x7b

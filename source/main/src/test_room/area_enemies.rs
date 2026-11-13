@@ -442,6 +442,8 @@ pub fn tick(
                 placed.push(p);
             }
         }
+        // Port Royal's prize objects leave their medals (medal_scatter.rs).
+        super::medal_scatter::at_spawn(&mut game, &spawns, here.0, &area.source);
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
             .iter()

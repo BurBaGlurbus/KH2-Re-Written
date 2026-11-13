@@ -143,6 +143,42 @@ fn count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), F
     Ok(())
 }
 
+/// FUN_14040b6c0's reach (DAT_140623bf8) and the lift above the floor it
+/// leaves each medal at (DAT_1405ce6a8, -6.2 in the executable's Y-down).
+pub const SCATTER_RADIUS: f32 = 300.;
+pub const SCATTER_LIFT: f32 = 6.2;
+
+/// FUN_14040b6c0: where `n` medals a Port Royal object that isn't a battle
+/// object carries (its spawn record's byte +0x31, FUN_1403b4bd0) are left
+/// around it, as offsets in the executable's (x, z). Each takes two draws of
+/// the shared stream (DAT_140783ca0 ×0x10dcd): a distance up to 300 and a
+/// direction, sin for x and cos for z; then FUN_1403dc950 makes the prize
+/// with three more draws for a velocity the scatter zeroes.
+pub fn scatter_offsets(n: u32, mut draw: impl FnMut() -> u32) -> Vec<[f32; 2]> {
+    const UNIT: f32 = 1. / 4_294_967_296.;
+    (0..n)
+        .map(|_| {
+            let distance = draw() as f32 * UNIT * SCATTER_RADIUS;
+            let angle = draw() as f32 * UNIT * std::f32::consts::TAU;
+            for _ in 0..3 {
+                draw();
+            }
+            [angle.sin() * distance, angle.cos() * distance]
+        })
+        .collect()
+}
+
+/// A scattered medal (FUN_14040b6c0): still, never running out (prize flag
+/// 4), and sitting where it was put (its update is FUN_140413a80 with 1:
+/// no fall; every 30 frames it probes the floor again, FUN_140413590, and
+/// falls only when that finds none, which is not modelled).
+pub fn sitting_medal(at: [f32; 3]) -> Medal {
+    let mut orb = Orb::spawn(MEDAL_KIND, at, [0.5; 3]);
+    orb.velocity = [0.; 3];
+    orb.landed = true;
+    Medal { orb, target: None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +256,25 @@ mod tests {
         let team = world.teamwork.lock().unwrap();
         assert_eq!(team.medals.prizes.len(), 5);
         assert!(team.medals.prizes.iter().all(|m| m.target == Some(2)));
+    }
+
+    #[test]
+    fn a_scatter_takes_five_draws_a_medal_and_stays_within_its_reach() {
+        let mut seed = 1u32;
+        let mut draws = 0;
+        let offsets = scatter_offsets(40, || {
+            draws += 1;
+            seed = seed.wrapping_mul(0x10dcd);
+            seed
+        });
+        assert_eq!((offsets.len(), draws), (40, 200));
+        assert!(offsets.iter().all(|o| o[0].hypot(o[1]) <= SCATTER_RADIUS));
+        // Two draws: a distance, then a direction (sin for x, cos for z).
+        let mut it = [u32::MAX / 2, 0, 0, 0, 0].into_iter();
+        let o = scatter_offsets(1, || it.next().unwrap());
+        assert!((o[0][0]).abs() < 1e-3 && (o[0][1] - 150.).abs() < 1e-2);
+        let m = sitting_medal([1., 2., 3.]);
+        assert!(m.orb.landed && m.orb.velocity == [0.; 3] && m.target.is_none());
     }
 
     #[test]

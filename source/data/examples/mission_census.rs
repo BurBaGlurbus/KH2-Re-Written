@@ -1,9 +1,11 @@
 //! Research tool: finds every mission BAR (`msn/us/<WWNN>_MS<NNN>.bar`) and
 //! prints its entries and its record's sub-records of kind 6 (gauges) and
 //! 7 (counters), so the HUD widgets a mission makes can be traced. Prints
-//! numbers only; nothing is written.
+//! numbers only; nothing is written. With a third argument, the output of
+//! `ard_missions`, it reads the missions the areas name instead (the
+//! Coliseum's and the lettered ones too).
 //!
-//! cargo run -p data --release --example mission_census --locked -- <Steam-root> <manifest>
+//! cargo run -p data --release --example mission_census --locked -- <Steam-root> <manifest> [ard_missions output]
 use data::{bar, path_lookup::Library, probe_source::ProbeSource};
 use std::path::PathBuf;
 
@@ -15,14 +17,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let source = ProbeSource::bind_session(&PathBuf::from(&args[0]), &PathBuf::from(&args[1]))?;
     source.verify_full_source()?;
     let mut library = Library::open(&source)?;
-    let worlds = [
-        "AL", "BB", "CA", "DC", "EH", "ES", "EX", "GM", "HB", "HE", "LK", "LM", "MI", "MU", "NM",
-        "PO", "TR", "TT", "WI", "ZZ", "TZ", "WM", "ZE", "SP", "FN",
-    ];
-    for world in worlds {
-        for area in 0..100 {
-            for n in 0..1000 {
-                let name = format!("msn/us/{world}{area:02}_MS{n:03}.bar");
+    let mut names = Vec::new();
+    if let Some(list) = args.get(2) {
+        // The last word of each line of `ard_missions`' output.
+        for line in std::fs::read_to_string(list)?.lines() {
+            if let Some(n) = line.split_whitespace().last()
+                && line.contains("mission ")
+                && !names.contains(&format!("msn/us/{n}.bar"))
+            {
+                names.push(format!("msn/us/{n}.bar"));
+            }
+        }
+    } else {
+        let worlds = [
+            "AL", "BB", "CA", "DC", "EH", "ES", "EX", "GM", "HB", "HE", "LK", "LM", "MI", "MU",
+            "NM", "PO", "TR", "TT", "WI", "ZZ", "TZ", "WM", "ZE", "SP", "FN",
+        ];
+        for world in worlds {
+            for area in 0..100 {
+                for n in 0..1000 {
+                    names.push(format!("msn/us/{world}{area:02}_MS{n:03}.bar"));
+                }
+            }
+        }
+    }
+    {
+        {
+            for name in names {
                 if library.find(&name).is_none() {
                     continue;
                 }

@@ -712,6 +712,8 @@ pub struct Mission {
     pub combo_max: Option<i32>,
     /// The kind-4 record's timer: first value, maximum, warning (seconds).
     pub timer: Option<(i32, u32, i32)>,
+    /// The kind-9 record's stopwatch: its first value (frames).
+    pub watch: Option<i32>,
     /// The start overlay's banner, shown from its op 0x50 on.
     pub banner: Option<Banner>,
     /// FUN_1403a35c0's state after the clear started: 3 the boss overlay
@@ -771,6 +773,8 @@ pub struct CountWidget {
     pub combo: bool,
     /// The timer's (kind 4): dk::TIMER (FUN_14017b8a0).
     pub timer: bool,
+    /// The stopwatch's (kind 9): a dk::TIMER of its own (FUN_14017b660).
+    pub watch: bool,
     pub index: u8,
     pub side: u8,
     pub slot: usize,
@@ -993,6 +997,7 @@ impl Mission {
         // (record kind, number, side, slot, layout entry).
         let mut count_layouts = Vec::new();
         let mut timer = None;
+        let mut watch = None;
         let mut gauges = Vec::new();
         // (gauge number, side, slot, layout entry) of the gauges with one.
         let mut layouts = Vec::new();
@@ -1030,8 +1035,11 @@ impl Mission {
             }
             // Kinds 5 and 7 (FUN_1403fc210 / FUN_1403fc1f0 -> FUN_1403fc150):
             // vtable +0x30 with the first value, the maximum and the
-            // warning level, on count +0x13 or the combo counter.
-            if let (4 | 5 | 7, Some(first), Some(max), Some(warning), Some(&index)) = (
+            // warning level, on count +0x13 or the combo counter. Kind 9
+            // (FUN_1403fc2b0) is the stopwatch (mission +0x328 + 0x48 n):
+            // its +0x30 (FUN_1403fb190) also takes the first value as the
+            // time it shows.
+            if let (4 | 5 | 7 | 9, Some(first), Some(max), Some(warning), Some(&index)) = (
                 kind,
                 i32_at(at + 4),
                 u32_at(at + 8),
@@ -1044,8 +1052,12 @@ impl Mission {
                     }
                 } else if kind == 5 {
                     counts.push((index, first, max, warning));
+                } else if kind == 7 {
+                    if index == 0 {
+                        combo_max = Some((max & 0xbfff_ffff) as i32);
+                    }
                 } else if index == 0 {
-                    combo_max = Some((max & 0xbfff_ffff) as i32);
+                    watch = Some(first);
                 }
                 // Its widget (FUN_1403fc150): the layout +0x10, side +0x12,
                 // slot 3 + the widget records before it.
@@ -1136,6 +1148,7 @@ impl Mission {
                 Some(CountWidget {
                     combo: kind == 7,
                     timer: kind == 4,
+                    watch: kind == 9,
                     index,
                     side,
                     slot,
@@ -1213,6 +1226,7 @@ impl Mission {
             counts,
             combo_max,
             timer,
+            watch,
             banner,
             end: None,
             state: 0,
@@ -1335,6 +1349,15 @@ pub fn mission_tick(
                             t.timer.warning = warning;
                             t.timer.start();
                         }
+                        // The stopwatch (FUN_1403fb170, FUN_1403fb190); the
+                        // HUD takes its value when it first draws it, after
+                        // the script's first step (FUN_1403fb100 copies it).
+                        t.watch = Default::default();
+                        if let Some(first) = m.watch {
+                            t.watch.defined = true;
+                            t.watch.value = first;
+                            t.watch.shown = true;
+                        }
                     }
                     // FUN_1403a3fd0: the objective in the information bar.
                     let world = area.as_ref().map_or(0, |a| a.current.world);
@@ -1355,6 +1378,7 @@ pub fn mission_tick(
                         m.cycle_sheet =
                             super::light_cycle_race::sheet(&gallery.source).map(Arc::new);
                     }
+                    super::mission_readout::tour_record(&mut game);
                     game.mission = Some(m);
                 }
                 None => {
@@ -1813,6 +1837,10 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
         kept.push(m);
     }
     team.medals.prizes = kept;
+    if game.tick.is_multiple_of(100) {
+        let (tick, out, sora) = (game.tick, team.medals.prizes.len(), team.medals.player);
+        game.event(serde_json::json!({"event":"medals","tick":tick,"out":out,"sora":sora}));
+    }
 }
 
 /// FUN_1404334d0 (`trap_mission_dead_boss`): the bonus, the clear sound, the
