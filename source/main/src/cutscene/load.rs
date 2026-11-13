@@ -36,17 +36,45 @@ pub struct Actor {
     /// The look bone (the object collision's first kind-12 entry,
     /// FUN_1403e4f90); None: the actor ignores look-ats (0x36).
     pub look_bone: Option<usize>,
+    /// Its map body (SeqBgcol 0x0C, `super::collide::event_body`).
+    pub body: Option<collision::Body>,
 }
 
 /// An mdlx's look bone, from its object collision (BAR type 23).
 fn look_bone(archive: &[u8]) -> Option<usize> {
+    data::object_collision::look_bone(object_collision(archive)?)
+        .ok()
+        .flatten()
+}
+
+/// An mdlx's object collision (BAR type 23).
+fn object_collision(archive: &[u8]) -> Option<&[u8]> {
     let table = data::bar::read_bar(archive).ok()?;
     let e = table
         .entries
         .iter()
         .find(|e| e.entry_type == 23 && e.size > 0)?;
-    let bytes = archive.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-    data::object_collision::look_bone(bytes).ok().flatten()
+    archive.get(e.offset as usize..e.offset as usize + e.size as usize)
+}
+
+/// SSTM FallMax (03system `pref` / `sstm`, the record its second word
+/// names): an event object's +0x138 (FUN_14040a440).
+fn sstm_fall_max(library: &mut Library) -> Option<f32> {
+    let system = library.read("03system.bin").ok()?;
+    let entry = |bytes: &[u8], name: &[u8; 4]| -> Option<(usize, usize)> {
+        let table = bar::read_bar(bytes).ok()?;
+        let e = table
+            .entries
+            .iter()
+            .find(|e| &e.name_bytes == name && e.size > 0)?;
+        Some((e.offset as usize, e.size as usize))
+    };
+    let (po, ps) = entry(&system, b"pref")?;
+    let pref = system.get(po..po + ps)?;
+    let (so, ss) = entry(pref, b"sstm")?;
+    let sstm = pref.get(so..so + ss)?;
+    let at = u32::from_le_bytes(sstm.get(4..8)?.try_into().ok()?) as usize;
+    player::actor_physics::Sstm::read(sstm.get(at..)?).map(|s| s.fall_max)
 }
 
 /// One motion frame trigger (the type-16 entry of an ANB): fires when the
@@ -124,6 +152,10 @@ pub struct Loaded {
     pub texcommon: Option<object_effect::Dpd>,
     /// The 2D layouts of SeqLayout (0x3D) by name.
     pub layouts: Vec<(String, Menu2ld)>,
+    /// The map's collision (every group) and SSTM FallMax, for the actors
+    /// SeqBgcol (0x0C) puts in map collision.
+    pub map_collision: Option<collision::World>,
+    pub fall_max: f32,
     pub summary: serde_json::Value,
 }
 
@@ -354,6 +386,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 model_name,
                 model: InspectionModel::empty(),
                 look_bone: None,
+                body: None,
             });
             continue;
         }
@@ -367,16 +400,20 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             }],
             &options,
         )?;
-        let look = library
-            .read(&format!("obj/{model_name}.mdlx"))
-            .ok()
-            .and_then(|a| look_bone(&a));
+        let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
+        let look = archive.as_deref().and_then(look_bone);
+        let body = archive
+            .as_deref()
+            .and_then(object_collision)
+            .and_then(|b| data::object_collision::read(b).ok())
+            .and_then(|e| super::collide::event_body(&e, entry.object_type));
         actors.push(Actor {
             id,
             name,
             model_name,
             model: models.remove(0),
             look_bone: look,
+            body,
         });
     }
 
@@ -531,6 +568,15 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         }
     }
     let crowds = event_crowds(&mut library, &commands, &crowd_actors, &map);
+    let map_collision = match crate::area::map_collision(&map, u64::MAX) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("{map_name}: no map collision for the event actors: {e}");
+            None
+        }
+    };
+    // The installed SSTM's FallMax should its record not read.
+    let fall_max = sstm_fall_max(&mut library).unwrap_or(16.);
     let paxes = EffectFiles {
         paxes: pax_files,
         triggers,
@@ -591,6 +637,8 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         paxes,
         texcommon,
         layouts,
+        map_collision,
+        fall_max,
         summary,
     })
 }

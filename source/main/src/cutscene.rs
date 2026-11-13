@@ -3,6 +3,7 @@
 //! Axel fight in Betwixt and Between — from the event script's own cameras,
 //! actors, motions, voices, music and subtitles.
 pub(crate) mod blur;
+mod collide;
 mod crowd_shots;
 mod fx;
 mod layout;
@@ -69,6 +70,8 @@ struct ActorRuntime {
     motions: HashMap<String, Arc<InterpolatedMotion>>,
     /// The object collision's look bone (event look-at, 0x36).
     look_bone: Option<usize>,
+    /// Its map body (SeqBgcol 0x0C).
+    body: Option<collision::Body>,
 }
 
 #[derive(Resource)]
@@ -833,6 +836,7 @@ fn present(
     mut look_logged: Local<std::collections::HashSet<(i16, i32)>>,
     mut shadows: Query<(&ActorRoot, &mut visual::actor_shadow::ShadowCaster)>,
     mut shadow_logged: Local<HashMap<i16, (bool, i32, bool)>>,
+    grounds: Res<collide::Grounds>,
 ) {
     let frame = event.frame + fixed.overstep_fraction() * (EVENT_FPS / TICK_HZ as f32);
     let frame = frame.min(event.timeline.end_frame.max(1) as f32);
@@ -970,6 +974,13 @@ fn present(
             }),
             (None, None) => None,
         };
+        // SeqBgcol (0x0C): where the map collision left the object.
+        let placement = placement.map(|mut p| {
+            if let Some(offset) = grounds.offset(root.0) {
+                p.position = (Vec3::from_array(p.position) + offset).to_array();
+            }
+            p
+        });
         if let Some(p) = placement {
             transform.translation = Vec3::from_array(p.position);
             // The script's yaw is a heading in the exe's left-handed
@@ -1037,15 +1048,20 @@ fn present(
         let state = event::shadow::state(&event.timeline.other, id, caster.kind, frame);
         caster.on = state.on;
         caster.alpha = state.alpha;
-        caster.falloff = state.map_collision;
+        // The height fade needs FUN_1403ba940: a map body, map collision
+        // since the object was made, and no parent.
+        let collides = event.actors[root.0].body.is_some()
+            && event::map_collision::switched_on(&event.timeline.other, &event.timeline, id, frame)
+            && !event::map_collision::attached(&event.timeline, id, frame);
+        caster.falloff = collides;
         // A line per change (alpha in steps of 8), for the test logs.
-        let seen = (state.on, state.alpha as i32 / 8, state.map_collision);
+        let seen = (state.on, state.alpha as i32 / 8, collides);
         if shadow_logged.insert(id, seen) != Some(seen) {
             eprintln!(
                 "{}",
                 serde_json::json!({"event":"event_shadow","actor":id,"frame":frame.floor() as i32,
                     "kind":caster.kind,"on":state.on,"alpha":state.alpha,
-                    "map_collision":state.map_collision})
+                    "map_collision":collides})
             );
         }
         if let Some(b) = bones.get(&root.0) {
@@ -1645,6 +1661,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             name: a.name,
             model: a.model,
             look_bone: a.look_bone,
+            body: a.body,
         })
         .collect::<Vec<_>>();
     // The look-at records and the actors' look bones (event 0x36).
@@ -1764,6 +1781,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 fog: None,
                 sky: true,
             })
+            .insert_resource(collide::Grounds::new(loaded.map_collision, loaded.fall_max))
             .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(visual::frame_limit::FrameLimit::new(
@@ -1774,7 +1792,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .add_systems(Startup, layout::setup.after(setup))
             .add_systems(
                 FixedUpdate,
-                (tick, layout::tick, musical::tick, stage::rumble).chain(),
+                (
+                    tick,
+                    collide::step,
+                    layout::tick,
+                    musical::tick,
+                    stage::rumble,
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,

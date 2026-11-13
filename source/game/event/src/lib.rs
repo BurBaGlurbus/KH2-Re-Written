@@ -5,6 +5,7 @@ pub mod actor_motion;
 pub mod event_camera;
 pub mod layouts;
 pub mod look_at;
+pub mod map_collision;
 pub mod musical;
 pub mod project;
 pub mod screen_effects;
