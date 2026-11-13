@@ -429,3 +429,23 @@ fn nothing_runs_a_lent_object() {
     let o = world.objects[1].as_ref().unwrap();
     assert_eq!(o.sys.capture.as_ref().unwrap().remaining, 5);
 }
+
+#[test]
+fn a_switched_off_motion_effect_starts_nothing() {
+    let run = |off: bool| {
+        let mut world = World::default();
+        let mut o = Object::bare(1);
+        if off {
+            crate::traps::motion_effect::add(&mut o.sys.motion_effect_off, 42);
+        }
+        o.sys.effects.push(Effect::EffectOrSound { id: 42 });
+        o.carry_out_motion_effects(&mut world, &NullEnv);
+        world
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::MotionEffect { id: 42, .. }))
+            .count()
+    };
+    assert_eq!(run(false), 1);
+    assert_eq!(run(true), 0);
+}

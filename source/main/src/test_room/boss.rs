@@ -801,6 +801,15 @@ pub struct Overlay {
     /// overlay starts (states 3 / 4 copy the object's matrix), and its
     /// position, followed every frame (states 7 / 8).
     anchor: Option<(f32, Vec3)>,
+    /// Its Tag records below 100 (opcode 0x51, FUN_1402dbd40): calls of the
+    /// event's callback, which every camera event start (FUN_1403ad2d0,
+    /// FUN_1403ac350 -> FUN_1402cc4b0) sets to FUN_1403ac630. (frame, tag).
+    tags: Vec<(f32, i32)>,
+    /// How many of `tags` its frame has passed.
+    tags_passed: usize,
+    /// FUN_1403ac630's choice of base: tag 1 Sora (FUN_140406bc0 state 3 for
+    /// camera type 2), tag 2 the dead boss (state 4).
+    tag_base: Option<Anchor>,
 }
 
 /// A running overlay's camera in the scene frame, for `camera_control`.
@@ -878,6 +887,16 @@ impl Overlay {
 
     fn read(bytes: &[u8]) -> Option<Self> {
         let commands = data::event_script::read(bytes).ok()?;
+        let mut tags: Vec<(f32, i32)> = commands
+            .iter()
+            .filter_map(|c| match *c {
+                data::event_script::Command::Tag { frame, tag, .. } if tag < 100 => {
+                    Some((f32::from(frame), tag))
+                }
+                _ => None,
+            })
+            .collect();
+        tags.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut speeds = Vec::new();
         let collision = commands
             .iter()
@@ -900,7 +919,34 @@ impl Overlay {
             collision,
             frame: None,
             anchor: None,
+            tags,
+            tags_passed: 0,
+            tag_base: None,
         })
+    }
+
+    /// The callback tags (FUN_1403ac630) its frame has now passed, each once:
+    /// 1 bases it on Sora, 2 on the dead boss; 0 (a screen request when the
+    /// event's flags have bit 3, FUN_140156ce0) is only reported.
+    fn pass_tags(&mut self) -> Vec<i32> {
+        let Some(f) = self.frame else {
+            return Vec::new();
+        };
+        let mut passed = Vec::new();
+        while let Some(&(at, tag)) = self.tags.get(self.tags_passed)
+            && at <= f
+        {
+            self.tags_passed += 1;
+            // FUN_140406bc0 states 3 / 4: the base's matrix is taken again
+            // (FUN_140406a90), then its place follows (states 7 / 8).
+            match tag {
+                1 => (self.tag_base, self.anchor) = (Some(Anchor::Sora), None),
+                2 => (self.tag_base, self.anchor) = (Some(Anchor::DeadBoss), None),
+                _ => {}
+            }
+            passed.push(tag);
+        }
+        passed
     }
 
     fn end(&self) -> f32 {
@@ -1646,11 +1692,12 @@ pub fn mission_tick(
     let mut camera = None;
     let mut blur = None;
     let mut repeat_sound = false;
+    let mut tag_log = Vec::new();
     if let Some(m) = game.mission.as_mut() {
-        for (o, anchor) in [
-            (&mut m.start_event, Anchor::Sora),
-            (&mut m.boss_event, Anchor::DeadBoss),
-            (&mut m.clear_event, Anchor::Sora),
+        for (which, o, anchor) in [
+            ("start", &mut m.start_event, Anchor::Sora),
+            ("boss", &mut m.boss_event, Anchor::DeadBoss),
+            ("clear", &mut m.clear_event, Anchor::Sora),
         ] {
             let Some(o) = o.as_mut() else {
                 continue;
@@ -1660,6 +1707,13 @@ pub fn mission_tick(
                 && *f < end
             {
                 *f += step;
+                // The event's Tag records call FUN_1403ac630, which picks the
+                // base. [I] Before (or without) a tag 1 / 2 the overlay keeps
+                // the base its kind had here.
+                for tag in o.pass_tags() {
+                    tag_log.push((which, tag, o.frame.unwrap_or(0.)));
+                }
+                let anchor = o.tag_base.unwrap_or(anchor);
                 // (yaw, the matrix's place, what the place follows).
                 let (yaw, root, at) = match anchor {
                     Anchor::Sora => Some((sora.0, sora.1, Some(sora.1))),
@@ -1742,6 +1796,12 @@ pub fn mission_tick(
     }
     game.overlay_camera = camera;
     game.overlay_blur = blur;
+    for (which, tag, frame) in tag_log {
+        game.event(
+            serde_json::json!({"event":"overlay_tag","tick":tick,"overlay":which,
+            "tag":tag,"frame":frame}),
+        );
+    }
     if repeat_sound {
         game.sound_queue.push((0x1b68, "mission_repeat_clear"));
     }
@@ -1992,5 +2052,37 @@ mod colosseum_tests {
         assert_eq!(colosseum_points(&counts, 1.5, false, 0), (12, 0));
         // Double score doubles the rate; the big prizes stop at six.
         assert_eq!(colosseum_points(&counts, 1., true, 40), (14, 6));
+    }
+}
+
+#[cfg(test)]
+mod overlay_tag_tests {
+    use super::*;
+
+    #[test]
+    fn an_overlays_callback_tags_pick_its_base_once_each_as_its_frame_passes_them() {
+        let mut o = Overlay {
+            timeline: ::event::timeline::Timeline::new(&[]),
+            countdown: None,
+            speeds: Vec::new(),
+            blur: Vec::new(),
+            collision: false,
+            frame: Some(0.),
+            anchor: None,
+            tags: vec![(0., 2), (10., 0), (10., 1)],
+            tags_passed: 0,
+            tag_base: None,
+        };
+        o.anchor = Some((1., Vec3::ZERO));
+        assert_eq!(o.pass_tags(), vec![2]);
+        assert!(matches!(o.tag_base, Some(Anchor::DeadBoss)));
+        assert!(o.anchor.is_none());
+        o.frame = Some(9.5);
+        assert!(o.pass_tags().is_empty());
+        o.frame = Some(10.);
+        assert_eq!(o.pass_tags(), vec![0, 1]);
+        assert!(matches!(o.tag_base, Some(Anchor::Sora)));
+        o.frame = Some(30.);
+        assert!(o.pass_tags().is_empty());
     }
 }

@@ -750,7 +750,14 @@ impl World {
     /// it), so nibble-4 polygons count. Returns the hit point, the plane
     /// normal and the surface nibble.
     pub fn attack_ray(&self, p0: V3, p1: V3) -> Option<AttackHit> {
-        let (point, poly) = self.ray_filtered(p0, p1, 4, false)?;
+        self.attack_ray_class(p0, p1, 4)
+    }
+
+    /// [`World::attack_ray`] for any collision class: FUN_140171090 passes
+    /// its caller's class on (4 for an attack volume, the low 16 bits of
+    /// the mask for a script's map-line query, FUN_14040c2b0).
+    pub fn attack_ray_class(&self, p0: V3, p1: V3, class: u32) -> Option<AttackHit> {
+        let (point, poly) = self.ray_filtered(p0, p1, class, false)?;
         let p = self.polys.get(poly as usize)?;
         let plane = self.plane(p);
         Some(AttackHit {

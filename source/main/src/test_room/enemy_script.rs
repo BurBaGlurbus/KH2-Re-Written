@@ -411,16 +411,37 @@ impl Env for BrainEnv<'_> {
     /// A game map answers any segment for the given class; the generated
     /// arena keeps the vertical floor test.
     fn line_hit_polygon(&self, from: Vec3, to: Vec3, class: u32) -> Option<(Vec3, i32)> {
+        self.line_hit_collider(from, to, class)
+            .map(|(p, polygon, _)| (p, polygon))
+    }
+    /// FUN_14040c2b0: mask bit 16 takes the attack ray (FUN_140171090) with
+    /// the mask's low 16 bits as its class, through the objects' meshes
+    /// first; the record names the mesh it crossed.
+    fn line_hit_collider(&self, from: Vec3, to: Vec3, class: u32) -> Option<(Vec3, i32, u32)> {
         match self.room? {
-            // FUN_14040c2b0: mask bit 16 takes the attack ray (FUN_140171090),
-            // which reports the polygon it hit like the other classes.
             super::RoomWorld::Map(map) if class >> 16 & 1 != 0 => map
-                .attack_hit(from, to)
-                .map(|h| (h.point, i32::from(h.polygon))),
+                .attack_line(from, to, class & 0xffff)
+                .map(|(h, collider)| (h.point, i32::from(h.polygon), collider)),
             super::RoomWorld::Map(map) => map
                 .line(from, to, class)
-                .map(|(p, poly)| (p, i32::from(poly))),
-            super::RoomWorld::Triangles(_) => self.line_hit(from, to).map(|p| (p, -1)),
+                .map(|(p, poly)| (p, i32::from(poly), 0)),
+            super::RoomWorld::Triangles(_) => self.line_hit(from, to).map(|p| (p, -1, 0)),
+        }
+    }
+    fn collider_normal(&self, collider: u32, polygon: i32) -> Option<Vec3> {
+        match self.room? {
+            super::RoomWorld::Map(map) => {
+                map.collider_normal(collider, u16::try_from(polygon).ok()?)
+            }
+            super::RoomWorld::Triangles(_) => None,
+        }
+    }
+    fn collider_surface(&self, collider: u32, polygon: i32) -> Option<u32> {
+        match self.room? {
+            super::RoomWorld::Map(map) => {
+                map.collider_surface(collider, u16::try_from(polygon).ok()?)
+            }
+            super::RoomWorld::Triangles(_) => None,
         }
     }
     fn map_normal(&self, polygon: i32) -> Option<Vec3> {

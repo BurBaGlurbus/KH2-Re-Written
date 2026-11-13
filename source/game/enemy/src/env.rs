@@ -162,6 +162,25 @@ pub trait Env {
     fn line_hit_polygon(&self, from: Vec3, to: Vec3, _class: u32) -> Option<(Vec3, i32)> {
         self.line_hit(from, to).map(|p| (p, -1))
     }
+    /// FUN_14040c2b0's whole record: [`Env::line_hit_polygon`] and the
+    /// collider (+0x18): with mask bit 16 the attack ray (FUN_140171090)
+    /// also tries the objects' meshes and names the one it hit; 0 is the
+    /// map (and every hit of the plain segment ray, FUN_140171350).
+    fn line_hit_collider(&self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, i32, u32)> {
+        self.line_hit_polygon(from, to, mask)
+            .map(|(p, polygon)| (p, polygon, 0))
+    }
+    /// FUN_14040c3c0 for a record naming a collider: the normal of its
+    /// polygon through the mesh's matrix (FUN_140173500). `None`: straight
+    /// up.
+    fn collider_normal(&self, _collider: u32, _polygon: i32) -> Option<Vec3> {
+        None
+    }
+    /// FUN_14040c380 for a record naming a collider: its polygon's surface
+    /// nibble (FUN_140173300).
+    fn collider_surface(&self, _collider: u32, _polygon: i32) -> Option<u32> {
+        None
+    }
     /// Whether the map blocks the line between two points.
     fn line_blocked(&self, from: Vec3, to: Vec3) -> bool {
         self.line_hit(from, to).is_some()

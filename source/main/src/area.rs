@@ -1966,15 +1966,12 @@ impl MapWorld {
         (normal, ground)
     }
 
-    /// An attack volume's segment against the map (FUN_140171090, class 4)
-    /// in scene coordinates: the hit point is scene, the polygon normal
-    /// stays in the engine's space (it only turns an effect).
+    /// An attack volume's segment against the objects' meshes and the map
+    /// (FUN_140171090, class 4; [`MapWorld::attack_line`]) in scene
+    /// coordinates: the hit point is scene, the polygon normal stays in the
+    /// engine's space (it only turns an effect).
     pub fn attack_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<collision::AttackHit> {
-        let hit = self.world.attack_ray(engine(from), engine(to))?;
-        Some(collision::AttackHit {
-            point: engine(hit.point),
-            ..hit
-        })
+        self.attack_line(from, to, 4).map(|(hit, _)| hit)
     }
 
     /// FUN_1403b9090's solve for another object's body, in scene
@@ -2424,6 +2421,8 @@ pub fn command_layout(world: &str, variant: u8, language: &str, default: bool) -
         format!("field2d/{language}/{world}{variant}command.2dd")
     }
 }
+
+mod attack_line;
 
 #[cfg(test)]
 mod signal_tests {

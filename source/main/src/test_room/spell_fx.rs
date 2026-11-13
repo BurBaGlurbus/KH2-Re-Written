@@ -105,6 +105,47 @@ struct Running {
     sound_wait: f32,
     /// The sound once it plays, following the element (FUN_1401deee0).
     followed: Option<u32>,
+    /// A battle actor's motion it ends with (flags 0x21, FUN_1403c8000 on
+    /// the actor's motion controller): the actor and the motion's serial,
+    /// with how the next motion ends it (FUN_1403c7300 -> FUN_1402c7300).
+    motion: Option<(u64, u64, super::drive_fx::MotionEnd)>,
+}
+
+/// FUN_1402c6b30: a bound element with flag 0x20 joins the motion list of
+/// the object it is bound to; for a battle actor, the motion it has now
+/// (`actor_scan`'s serial).
+fn actor_motion(
+    flags: u32,
+    bound: Option<Anchor>,
+    serials: &HashMap<u64, (u64, f32)>,
+    end: super::drive_fx::MotionEnd,
+) -> Option<(u64, u64, super::drive_fx::MotionEnd)> {
+    match bound {
+        Some(Anchor::Actor(id)) if flags & 0x21 == 0x21 => {
+            serials.get(&id).map(|&(serial, _)| (id, serial, end))
+        }
+        _ => None,
+    }
+}
+
+/// FUN_1403c7300 marks the elements on the actor's motion list when its next
+/// motion starts (+0xc bit 25); FUN_1402c58f0 -> FUN_1402c7300 then ends
+/// each once by its flags (0x80 its loop, 0x40 a fade, else it stays).
+/// Returns the actor whose motion ended it.
+fn end_with_actor_motion(r: &mut Running, serials: &HashMap<u64, (u64, f32)>) -> Option<u64> {
+    let (id, serial, end) = r.motion?;
+    // [I] An actor no longer scanned is left to the owner's own cleanup
+    // (the executable's flags 0x200 / 0x400 branch for a gone object).
+    if serials.get(&id).is_none_or(|&(now, _)| now == serial) {
+        return None;
+    }
+    r.motion = None;
+    match end {
+        super::drive_fx::MotionEnd::Release => r.instance.release(),
+        super::drive_fx::MotionEnd::Fade(frames) => r.instance.fade_out(frames),
+        super::drive_fx::MotionEnd::Stay => {}
+    }
+    Some(id)
 }
 
 /// Sora's frames of this tick.
@@ -522,6 +563,12 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
                     followed: None,
+                    motion: actor_motion(
+                        element.flags,
+                        bound,
+                        &game.actor_scan,
+                        super::drive_fx::MotionEnd::of(&element),
+                    ),
                 };
                 r.instance.world = r.world(&frames);
                 if let Some(id) = r.sound
@@ -601,6 +648,12 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     let mut unsupported = Vec::new();
     let trace = std::env::var_os("KH2_FX_TRACE").is_some();
     for r in fx.running.iter_mut() {
+        if let Some(actor) = end_with_actor_motion(r, &game.actor_scan) {
+            log.push(
+                serde_json::json!({"event":"spell_effect_motion_end","tick":tick,
+                "key":r.key,"actor":actor}),
+            );
+        }
         let world = r.world(&frames);
         r.instance.world = world;
         if let Some(id) = r.followed {
@@ -1063,5 +1116,22 @@ mod tests {
         let m = ::effect::instance_matrix([0.; 3], dir_euler([0., 0., 1.]), [1.; 3]);
         // The effect's +Z axis lands on effect-space −Z (sim +Z).
         assert!(m[2][2] < -0.99);
+    }
+
+    #[test]
+    fn only_a_bound_motion_element_of_a_battle_actor_ends_with_its_motion() {
+        use super::super::drive_fx::MotionEnd;
+        let serials: HashMap<u64, (u64, f32)> = [(7, (3, 12.))].into();
+        let end = MotionEnd::Release;
+        assert!(matches!(
+            actor_motion(0x21, Some(Anchor::Actor(7)), &serials, end),
+            Some((7, 3, MotionEnd::Release))
+        ));
+        // Not bound, or not on the motion list, or not an actor.
+        assert!(actor_motion(0x20, Some(Anchor::Actor(7)), &serials, end).is_none());
+        assert!(actor_motion(0x01, Some(Anchor::Actor(7)), &serials, end).is_none());
+        assert!(actor_motion(0x21, Some(Anchor::Caster), &serials, end).is_none());
+        assert!(actor_motion(0x21, None, &serials, end).is_none());
+        assert!(actor_motion(0x21, Some(Anchor::Actor(8)), &serials, end).is_none());
     }
 }

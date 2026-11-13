@@ -653,6 +653,14 @@ impl Object {
                     id: i32::from(id),
                     arg: i32::from(arg),
                 }),
+                // FUN_1403c7db0: an id the script switched off
+                // (`obj_motion_disable_anmatr_effect`) starts nothing and
+                // tells the script nothing.
+                Effect::EffectOrSound { id }
+                    if crate::traps::motion_effect::listed(
+                        &self.sys.motion_effect_off,
+                        i32::from(id),
+                    ) => {}
                 Effect::EffectOrSound { id } => {
                     let handle = world.next_effect_handle();
                     world.events.push(Event::MotionEffect {

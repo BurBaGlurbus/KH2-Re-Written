@@ -15,6 +15,7 @@ pub mod limit;
 pub mod math;
 pub mod medal;
 pub mod mission;
+pub mod motion_effect;
 pub mod object;
 pub mod presentation;
 pub mod query;
@@ -51,6 +52,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         .or_else(|| presentation::lookup(table, index))
         .or_else(|| mission::lookup(table, index))
         .or_else(|| medal::lookup(table, index))
+        .or_else(|| motion_effect::lookup(table, index))
         .or_else(|| service::lookup(table, index))
         .or_else(|| gimmick::lookup(table, index))
         .or_else(|| state::lookup(table, index))

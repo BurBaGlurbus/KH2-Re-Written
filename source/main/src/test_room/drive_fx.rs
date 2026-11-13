@@ -216,6 +216,20 @@ fn map_tint_colour(colour: &mut [f32; 4], tint: [u8; 3]) {
     }
 }
 
+/// FUN_1403f7040's latch (DAT_142ae7660): the scene tint turning black stops
+/// the map's effects once (FUN_1401625f0: every live element of the map's
+/// container hidden, FUN_1402bebb0), and turning from black restarts them
+/// (FUN_140162460: shown again, FUN_1402bea70). Returns the change: Some(true)
+/// to hide, Some(false) to show.
+fn map_black_switch(latch: &mut bool, tint: [u8; 3]) -> Option<bool> {
+    let black = tint == [0; 3];
+    if black == *latch {
+        return None;
+    }
+    *latch = black;
+    Some(black)
+}
+
 /// A draw's colour times a look's tint.
 fn tinted(c: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|i| c[i] * tint[i])
@@ -294,19 +308,21 @@ struct Running {
     life: Option<f32>,
     /// A look's element: the tick it started (its end is logged).
     styled: Option<u64>,
+    /// +0xc bit 23 (FUN_1402bebb0): not drawn (FUN_1402bd830 skips it).
+    hidden: bool,
 }
 
 /// What ending an element with its motion does (FUN_1402c7300): flag 0x80
 /// ends its loop, flag 0x40 fades it over its own fade frames (PAX +5).
 #[derive(Clone, Copy)]
-enum MotionEnd {
+pub(super) enum MotionEnd {
     Release,
     Fade(f32),
     Stay,
 }
 
 impl MotionEnd {
-    fn of(element: &object_effect::Element) -> Self {
+    pub(super) fn of(element: &object_effect::Element) -> Self {
         if element.flags & 0x80 != 0 {
             Self::Release
         } else if element.flags & 0x40 != 0 {
@@ -354,6 +370,8 @@ pub struct DriveFx {
     /// DPDs seen, for the texture lookup by key.
     dpds: Vec<Arc<Dpd>>,
     reported: Vec<u32>,
+    /// DAT_142ae7660: the map's elements were stopped at a black tint.
+    map_black: bool,
 }
 
 impl DriveFx {
@@ -1032,6 +1050,7 @@ pub fn tick(
                 tint: style.tint,
                 life: style.life.map(|l| l + wait),
                 styled: style.life.map(|_| tick),
+                hidden: false,
             });
         }
     }
@@ -1073,6 +1092,10 @@ pub fn tick(
         super::rival::swap(&mut game, rv);
     }
     game.rivals = rivals;
+    let black_switch = map_black_switch(&mut fx.map_black, game.scene_tint);
+    if let Some(hidden) = black_switch {
+        game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
+    }
     for (i, r) in fx.running.iter_mut().enumerate() {
         let own = match r.rival {
             Some(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| &p.1),
@@ -1171,6 +1194,9 @@ pub fn tick(
         // instance colour (+0x30; x DAT_1405a9c98 = 1/128), alpha untouched.
         if r.group.is_some() {
             map_tint_colour(&mut r.instance.colour, game.scene_tint);
+            if let Some(hide) = black_switch {
+                r.hidden = hide;
+            }
         }
         // FUN_1402bd190 → FUN_1401702c0: the map's elements are held still
         // while off screen or behind the map's occluders (viewClipStop).
@@ -1218,8 +1244,9 @@ pub fn tick(
                 unsupported.push(k);
             }
         }
-        // A program this translation lacks: stepped, not shown.
-        let complete = r.instance.unsupported.is_empty();
+        // A program this translation lacks: stepped, not shown; a hidden
+        // element is stepped and not drawn either (FUN_1402bd830).
+        let complete = r.instance.unsupported.is_empty() && !r.hidden;
         let d = std::mem::take(&mut r.instance.model_draws);
         let layer = layer_rank(r.instance.layer());
         let mask = r.instance.use_texture();
@@ -1701,6 +1728,7 @@ mod tests {
             tint: [1.; 4],
             life: None,
             styled: None,
+            hidden: false,
             camera: None,
             motion: None,
             end: MotionEnd::Stay,
@@ -1726,6 +1754,17 @@ mod tests {
         assert_eq!(c, [1., 0.5, 0., 0.25]);
         map_tint_colour(&mut c, [0xff, 0x80, 0x80]);
         assert_eq!(c, [255. / 128., 1., 1., 0.25]);
+    }
+
+    #[test]
+    fn the_map_effects_stop_once_at_black_and_restart_once_after() {
+        let mut latch = false;
+        assert_eq!(map_black_switch(&mut latch, [0x80; 3]), None);
+        assert_eq!(map_black_switch(&mut latch, [0, 0, 1]), None);
+        assert_eq!(map_black_switch(&mut latch, [0; 3]), Some(true));
+        assert_eq!(map_black_switch(&mut latch, [0; 3]), None);
+        assert_eq!(map_black_switch(&mut latch, [0, 2, 0]), Some(false));
+        assert_eq!(map_black_switch(&mut latch, [0x80; 3]), None);
     }
 
     #[test]

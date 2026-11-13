@@ -18,8 +18,10 @@
 //! the equipped Keyblade's bank); and recoils Sora.
 //!
 //! [I] The volume's flag bit 8 (a penetrating volume, set only by the spell
-//! volumes' routines) is taken as clear for the Keyblade. Dynamic collision
-//! objects (`FUN_140163fc0`'s list) do not exist in the supported rooms.
+//! volumes' routines) is taken as clear for the Keyblade. The objects' own
+//! meshes (`FUN_140163fc0`'s list) are tried before the map
+//! (`area::MapWorld::attack_line`); the surface and normal are then the
+//! mesh's polygon's (FUN_1403d1960).
 use super::*;
 use std::collections::HashSet;
 

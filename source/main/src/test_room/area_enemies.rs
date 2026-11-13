@@ -165,13 +165,24 @@ impl enemy::env::Env for MapEnv<'_> {
         to: [f32; 3],
         class: u32,
     ) -> Option<([f32; 3], i32)> {
+        self.line_hit_collider(from, to, class)
+            .map(|(p, polygon, _)| (p, polygon))
+    }
+    /// FUN_14040c2b0: mask bit 16 takes the attack ray (FUN_140171090),
+    /// class the mask's low 16 bits, through the objects' meshes first.
+    fn line_hit_collider(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        class: u32,
+    ) -> Option<([f32; 3], i32, u32)> {
         match self.room {
             RoomWorld::Map(map) if class >> 16 & 1 != 0 => map
-                .attack_hit(from, to)
-                .map(|h| (h.point, i32::from(h.polygon))),
+                .attack_line(from, to, class & 0xffff)
+                .map(|(h, collider)| (h.point, i32::from(h.polygon), collider)),
             RoomWorld::Map(map) => map
                 .line(from, to, class)
-                .map(|(p, poly)| (p, i32::from(poly))),
+                .map(|(p, poly)| (p, i32::from(poly), 0)),
             RoomWorld::Triangles(_) => None,
         }
     }

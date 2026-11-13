@@ -399,6 +399,9 @@ pub struct Sysobj {
     /// obj+0x9d8: the object mesh the last grounded move ended on
     /// (FUN_140409e70); the next tick rides it (FUN_14040a0a0).
     pub riding: Option<crate::env::Riding>,
+    /// The motion controller's (obj+0x158) frame-trigger effects a script
+    /// switched off (+0x1b8, `traps::motion_effect`).
+    pub motion_effect_off: [i32; crate::traps::motion_effect::SLOTS],
     /// This tick's ride, taken at the start of the movement: the carry not
     /// yet put into a move, and whether the ridden object lets riders off
     /// its edges (FUN_1403bab20).
@@ -856,6 +859,7 @@ impl Sysobj {
             no_floor: false,
             floor_normal: [0., -1., 0.],
             riding: None,
+            motion_effect_off: crate::traps::motion_effect::EMPTY,
             ride_carry: None,
             ride_lets_off: true,
             own_move: [0.; 3],

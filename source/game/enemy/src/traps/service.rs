@@ -111,8 +111,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 310) => obj_get_weight,
         (1, 317) => no_gameover,
         (4, 15) => mission_deactivate2d,
-        (1, 270) => disable_anmatr_effect,
-        (1, 271) => enable_anmatr_effect,
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
@@ -340,8 +338,6 @@ forward_traps! {
     enable_occ_bone = "obj_enable_occ_bone", Some(0), None, None;
     // 1:344 FUN_14042c500: the object's meshes are dropped (the host's).
     clear_occ = "obj_clear_occ", Some(0), None, None;
-    disable_anmatr_effect = "obj_motion_disable_anmatr_effect", Some(0), None, None;
-    enable_anmatr_effect = "obj_motion_enable_anmatr_effect", Some(0), None, None;
     carpet_idle = "obj_carpet_obj_idle", Some(0), None, None;
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
     prize_appear = "prize_appear", None, None, Some(0);

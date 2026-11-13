@@ -157,7 +157,13 @@ fn bg_get_normal(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
 /// record names, in the static vector 6:54 also uses (DAT_1407883d8).
 fn bghit_get_normal(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let polygon = super::state::record_polygon(ctx, m, args[0].value);
-    map_normal(ctx, m, args, (6, 54), polygon);
+    match super::state::record_collider(ctx, m, args[0].value) {
+        0 => map_normal(ctx, m, args, (6, 54), polygon),
+        c => {
+            let n = ctx.env.collider_normal(c, polygon).unwrap_or([0., 1., 0.]);
+            return_vec(ctx, m, args, (6, 54), [n[0], n[1], n[2], 1.0]);
+        }
+    }
     Ok(())
 }
 
