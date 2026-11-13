@@ -34,250 +34,51 @@ pub const PARTY_STAND: u32 = 1 << 0;
 
 pub const PARTY_COLLIDE: u32 = 1 << 4;
 
-#[allow(clippy::too_many_arguments)]
-pub fn simulate(
-    mut rig: ResMut<CameraRig>,
-    mut game: ResMut<Game>,
+/// The deck's buttons this tick, after talk locks and tours.
+struct DeckInput {
+    up: bool,
+    down: bool,
+    back: bool,
+    left: bool,
+    right: bool,
+    face: u8,
+    talking: bool,
+    scripted_menu: bool,
+}
+
+/// What the command deck decided this tick (`command_menu`).
+struct MenuTick {
+    attack: bool,
+    sub_was_open: bool,
+    cast: Option<u8>,
+    item: Option<usize>,
+    denied: bool,
+    cursor_moved: bool,
+}
+
+/// The command deck's tick: the rows' colours, the open submenu's rows,
+/// the cursor and what the decide button chose (an attack, a spell, an
+/// item, a Drive form or a refused row).
+fn command_menu(
+    game: &mut Game,
     hud: Option<ResMut<Hud>>,
-    mut area: Option<ResMut<AreaRes>>,
-    skate: Res<crate::skate::Skate>,
-    mut camp: Option<ResMut<CampRes>>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
-    mut targeting: ResMut<enemy_target::Targeting>,
-) {
+    gallery: &enemy_gallery::EnemyGallery,
+    world_index: Option<u8>,
+    decide: bool,
+    input: DeckInput,
+) -> MenuTick {
     let tick = game.tick;
-    // Preloading: every Drive form's kit is built ahead, one at a time, so
-    // a form change never waits on its load (`crate::preload`).
-    if crate::preload::wanted()
-        && let Some(d) = game.drive.as_mut()
-    {
-        d.preload();
-    }
-    // `KH2RW_TOUR_DRIVE`: the Drive tour works the deck while it opens a
-    // form, takes a limit or reverts.
-    let drive_buttons = drive_tour::press(
-        &mut game,
-        hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
-    );
-    let deck_buttons = if let Some(b) = drive_buttons {
-        b
-    } else if game.deck_tour {
-        deck_tour::press(tick)
-    } else if game.summon_tour {
-        summon_tour::press(tick)
-    } else if game.limit_tour {
-        // While a limit offers a row and no reaction command, the tour walks
-        // the cursor onto it.
-        // While reaction commands keep coming the tour only presses Triangle;
-        // the rows' commands are taken once none has been offered for a while.
-        let running = game.party_limit.as_ref().is_some_and(|r| {
-            r.special_deck().is_some() || tick > r.last_reaction + limit_tour::REACTION_QUIET
-        });
-        if limit_tour::lock(tick) {
-            game.lock_queued = true;
-        }
-        let seek = game
-            .party_limit
-            .as_ref()
-            .is_some_and(|r| tick > r.last_reaction + limit_tour::REACTION_QUIET)
-            && hud.as_ref().and_then(|h| h.menu.as_ref()).is_some_and(|m| {
-                let o = m.menu.overridden;
-                o.iter().any(|&b| b) && !o.get(m.menu.cursor).copied().unwrap_or(false)
-            });
-        limit_tour::press(tick, running, seek)
-    } else {
-        field_command_menu::Buttons::default()
-    };
-    let scripted_menu =
-        game.deck_tour || game.limit_tour || game.summon_tour || drive_buttons.is_some();
-    let (up, down) = if scripted_menu {
-        (deck_buttons.up, deck_buttons.down)
-    } else if game.ability_tour.is_some()
-        || game.enemy_tour
-        || game.enemy_battle_tour
-        || game.sephiroth_tour
-        || game.magic_tour
-    {
-        (false, false)
-    } else if game.autoplay.is_some() {
-        // (7690: back to Attack for the Drive forms' combos.)
-        (tick == 7690, tick == 980)
-    } else {
-        let queued = (game.menu_up_queued, game.menu_down_queued);
-        game.menu_up_queued = false;
-        game.menu_down_queued = false;
-        queued
-    };
-    let (stick, jump, decide) = if scripted_menu {
-        (Vec2::ZERO, false, deck_buttons.decide)
-    } else if game.sephiroth_tour {
-        sephiroth::tour_input(&game, tick)
-    } else if game.enemy_battle_tour {
-        (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
-    } else if game.enemy_tour {
-        (Vec2::ZERO, false, false)
-    } else if game.party_anim_tour {
-        (party_anim_tour::stick(tick), false, false)
-    } else if game.place_tour {
-        (Vec2::ZERO, false, false)
-    } else if game.outfit_tour.is_some() {
-        (outfit::tour_stick(tick), false, false)
-    } else if game.magic_tour {
-        (
-            Vec2::from_array(magic_tour::stick(tick, game.magic_shift)),
-            magic_tour::jump(tick, game.magic_shift),
-            magic_tour::attack(tick, game.magic_shift)
-                || game.limit_form_tour
-                    && limit_form_tour::attack(
-                        tick,
-                        game.sora.player.action == Action::GuardRecoil,
-                    ),
-        )
-    } else if let Some(tour) = &game.ability_tour {
-        (
-            Vec2::ZERO,
-            tick == tour.close + 60,
-            tour.attacks.contains(&tick),
-        )
-    } else if game.autoplay.is_some() {
-        if game.autoplay_end == AUTOPLAY_TALK_END || game.npc_tour {
-            // The talk room's and the townspeople's unattended runs stand still.
-            (Vec2::ZERO, false, false)
-        } else {
-            autoplay_input(tick)
-        }
-    } else {
-        // The left-stick vector past the game's 60-unit dead zone (up is
-        // negative in PADDATA), magnitude capped at 1.
-        let [x, y, magnitude] = controller::analog(game.pad_data.left);
-        let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
-        let queued = (game.jump_queued, game.attack_queued);
-        game.jump_queued = false;
-        game.attack_queued = false;
-        (stick, queued.0, queued.1)
-    };
-    game.decide_now = decide;
-    // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
-    // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).
-    // Riding the skateboard hands the pad to the Skate 3 skater.
-    // FUN_1403de460 holds Sora (player +0x120 |= 0x104) until the summon is
-    // out (FUN_1403de610 clears it).
-    let talking = game.talking
-        || area.as_deref().is_some_and(|a| a.transition.is_some())
-        || skate.riding()
-        || skateboard_room::riding()
-        || carpet_room::riding()
-        || minigame_room::holds_sora()
-        || game.summon.as_ref().is_some_and(|s| s.holds_sora);
-    let (stick, jump, decide) = if talking {
-        (Vec2::ZERO, false, false)
-    } else {
-        (stick, jump, decide)
-    };
-    // A won mission locks the commands (DAT_142a11400 bit 1 dims every row
-    // without flag bit 5, FUN_1403b6cf0).
-    let decide = decide && !game.battle_won;
-    let (up, down) = if talking { (false, false) } else { (up, down) };
-    // First person: the "is moving" predicates the idle and run states test
-    // (FUN_1403a7830, FUN_1403a8f00) are false, so the left stick starts no
-    // walk or run [I: read from those two predicates, not from a capture].
-    let stick = if rig.camera.first_person {
-        Vec2::ZERO
-    } else {
-        stick
-    };
-    // [Tour aid] `KH2RW_TOUR_HANG=x,y,z,yaw,drop,climb`: Sora is dropped at
-    // (x, y, z) facing `yaw` on tick `drop` and the stick points up for ten
-    // ticks from `climb`.
-    let tour_hang = tour_hang();
-    if let Some(t) = tour_hang
-        && tick == t.drop
-    {
-        game.sora.player.tour_drop(t.at, t.yaw);
-    }
-    let stick = match tour_hang {
-        Some(t) if (t.climb..t.climb + 10).contains(&tick) => Vec2::Y,
-        _ => stick,
-    };
-    // The raw stick pointing up (pad +0xb54 < 0 with a magnitude): the
-    // ledge hang's climb request (FUN_1403a8fa0, action 2).
-    let stick_up = stick.y > 0. && stick.length() > 0.;
-    // Camera-relative stick: forward is the view direction on the ground,
-    // right is screen right.
-    let eye = from_world(rig.camera.eye);
-    let look_at = from_world(rig.camera.look_at);
-    let forward = (look_at - eye).xz().normalize_or(Vec2::NEG_Y);
-    let right = Vec2::new(-forward.y, forward.x);
-    let direction = forward * stick.y + right * stick.x;
-    // Unattended area runs head for an exit that does not lead back to the
-    // previous area, so each run walks a chain of areas.
-    let (direction, stick) = match area
-        .as_deref()
-        .filter(|a| a.explore && game.autoplay.is_some())
-    {
-        Some(a) if a.pending.is_none() && a.transition.is_none() => {
-            let p = game.sora.player.position;
-            match area::exit_target(&a.current.state, a.previous, [p[0], p[2]]) {
-                Some(d) => (Vec2::from_array(d), Vec2::Y),
-                None => (direction, stick),
-            }
-        }
-        _ => (direction, stick),
-    };
-    // The decide button executes the command under the cursor; Attack
-    // (icon 1) is the only command this room implements.
+    let DeckInput {
+        up,
+        down,
+        back,
+        left,
+        right,
+        face,
+        talking,
+        scripted_menu,
+    } = input;
     let mut cursor_moved = false;
-    let back = (std::mem::take(&mut game.back_queued) || deck_buttons.back) && !talking;
-    let left = (std::mem::take(&mut game.deck_queued) || deck_buttons.left) && !talking;
-    let right = (std::mem::take(&mut game.open_queued) || deck_buttons.right) && !talking;
-    let face = if talking {
-        0
-    } else {
-        std::mem::take(&mut game.face_queued) | deck_buttons.face
-    };
-    // Mickey's deck (mode 1, DAT_1405cc458): Square takes Pearl.
-    let face = if game.mickey.as_ref().is_some_and(|m| !m.fell)
-        && face & player::mickey::PEARL_FACE_BIT != 0
-    {
-        mickey::press(&mut game, player::mickey::command::PEARL);
-        face & !player::mickey::PEARL_FACE_BIT
-    } else {
-        face
-    };
-    // The limit tour: full MP before each limit, and Trinity Limit.
-    if game.limit_tour {
-        if limit_tour::refill(tick) {
-            game.sora.player.mp.cur = game.sora.player.mp.max;
-            game.sora.player.mp.remaining = 0.;
-            game.sora.player.mp.total = 0.;
-            game.sora.player.mp_charging = false;
-            // [Tour setup] Sora stands STAND_OFF units in front of the
-            // Shadow, facing it, as a player would walk up before a limit.
-            if let Some(rt) = game.enemy.as_ref() {
-                let e = rt.enemy.position;
-                game.sora.player.position = [e[0], e[1], e[2] + limit_tour::STAND_OFF];
-                game.sora.player.yaw = std::f32::consts::PI;
-            }
-        }
-        if tick == 1
-            && let Some(&bit) = game
-                .second_deck
-                .as_ref()
-                .and_then(|d| d.ability_bits.get(&limit_tour::TRINITY_ABILITY))
-        {
-            game.sora.player.abilities.set(bit);
-        }
-    }
-    // The deck and summon tours own the summon charms.
-    if (game.deck_tour || game.summon_tour)
-        && tick == 1
-        && let Some(it) = game.items.as_mut()
-    {
-        for c in deck_tour::CHARMS {
-            it.stock.insert(c, 1);
-        }
-    }
-    let world_index = area.as_deref().map(|a| a.current.world);
     let mut attack = decide;
     let mut sub_was_open = false;
     let mut menu_cast = None;
@@ -322,7 +123,7 @@ pub fn simulate(
         }
         // The command manager's reaction slot (reaction_command.rs) and the
         // prompt's pen for this layout (FUN_140153850).
-        m.menu.reaction = reaction_command::menu_reaction(&game);
+        m.menu.reaction = reaction_command::menu_reaction(game);
         m.menu.reaction_pen = field_command_menu::reaction_pen(
             m.layout.as_deref().unwrap_or_default(),
             m.menu.list_mode,
@@ -354,7 +155,7 @@ pub fn simulate(
         }
         // The Drive row: "Drive" opening the forms (submenu 3), or "Revert"
         // in a form (FUN_1403f36c0), and the open submenu's colours.
-        if let Some((label, colour, opens)) = drive_room::menu_row(&game) {
+        if let Some((label, colour, opens)) = drive_room::menu_row(game) {
             if let Some(row) = m.menu.items.get_mut(3) {
                 row.label = label;
                 row.colour = colour;
@@ -392,14 +193,14 @@ pub fn simulate(
         }
         // The second deck's rows and open list, and the art set: battle
         // style 1 while the battle flag is on (DAT_142a11404).
-        let deck_room = second_deck::room(&game, world_index);
-        second_deck::refresh(&game, &mut m.menu, &deck_room);
+        let deck_room = second_deck::room(game, world_index);
+        second_deck::refresh(game, &mut m.menu, &deck_room);
         if game.second_deck.is_none() {
             m.menu.hold_first_deck();
         } else {
             m.menu.locked = false;
         }
-        m.menu.style = usize::from(second_deck::battle(&game));
+        m.menu.style = usize::from(second_deck::battle(game));
         // A party limit's commands (FUN_1403b0f20 with FUN_1403b2660): record
         // 0 takes the row of the Attack kind (icon 1), record 2 the Limit
         // row (command 0x51), with the override art; record 1 is the
@@ -408,12 +209,12 @@ pub fn simulate(
         // An enemy's script holding the decks (`command_override_top`,
         // records 3..6; reaction_command::enemy_deck), unless a limit's or a
         // summon's commands hold the menu.
-        let enemy_deck = (!limit_running && summon::offers(&game).is_none())
+        let enemy_deck = (!limit_running && summon::offers(game).is_none())
             .then(|| reaction_command::enemy_deck(&gallery.actors))
             .flatten();
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
-        if limit_running || enemy_deck.is_some() || mickey_deck::on(&game) {
+        if limit_running || enemy_deck.is_some() || mickey_deck::on(game) {
             if game.deck_saved.is_none() {
                 game.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
             }
@@ -437,7 +238,7 @@ pub fn simulate(
             .party_limit
             .as_ref()
             .map(|run| run.offers)
-            .or_else(|| summon::offers(&game));
+            .or_else(|| summon::offers(game));
         // An enemy's script on record 0 or 2 (Xaldin's Jump in the Attack
         // row): the same rows take its commands.
         let enemy_rows = if offers.is_none() && enemy_deck.is_none() {
@@ -544,8 +345,8 @@ pub fn simulate(
             .party_limit
             .as_ref()
             .and_then(|r| r.special_deck())
-            .or_else(|| summon::special_deck(&game))
-            .or_else(|| mickey_deck::rows(&game));
+            .or_else(|| summon::special_deck(game))
+            .or_else(|| mickey_deck::rows(game));
         if let Some(rows) = special {
             let deck = game.second_deck.as_ref();
             let items: Vec<Item> = rows
@@ -553,7 +354,7 @@ pub fn simulate(
                 .map(|&(cmd, _)| Item {
                     label: deck
                         .and_then(|d| d.names.get(&cmd).cloned())
-                        .or_else(|| mickey_deck::name(&game, cmd))
+                        .or_else(|| mickey_deck::name(game, cmd))
                         .unwrap_or_default(),
                     icon: deck
                         .and_then(|d| d.commands.get(&cmd))
@@ -571,7 +372,7 @@ pub fn simulate(
             }
             m.menu.overridden = [false; 8];
             records = [None; 8];
-            let base = mickey_deck::record_base(&game);
+            let base = mickey_deck::record_base(game);
             for (k, r) in records.iter_mut().take(n).enumerate() {
                 *r = Some(base + k);
             }
@@ -582,7 +383,7 @@ pub fn simulate(
                 for (k, record, cmd) in mickey_deck::overrides(&rows, icon, offers.or(enemy_rows)) {
                     let label = deck
                         .and_then(|d| d.names.get(&cmd).cloned())
-                        .or_else(|| mickey_deck::name(&game, cmd))
+                        .or_else(|| mickey_deck::name(game, cmd))
                         .unwrap_or_default();
                     let item = Item {
                         label,
@@ -611,13 +412,13 @@ pub fn simulate(
                 .party_limit
                 .as_ref()
                 .map(|r| r.hud_values().0)
-                .or_else(|| summon::hud_values(&game).map(|h| h.0));
+                .or_else(|| summon::hud_values(game).map(|h| h.0));
             if limit.is_some_and(|l| game.party_limits.limits[l].menu_sheet.is_some()) {
                 m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
                 m.menu.list_mode = if game.party_limit.is_some() {
                     3
                 } else {
-                    summon::special_mode(&game).unwrap_or(5)
+                    summon::special_mode(game).unwrap_or(5)
                 };
             } else if base == mickey_deck::RECORD {
                 // King Mickey's deck (mode 1) on his own `comd`.
@@ -627,7 +428,7 @@ pub fn simulate(
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).
         let free_deck = offers.is_none() && m.menu.list.is_none() && enemy_deck.is_none();
-        shortcut_menu::update(&mut game, &mut m.menu, was_shortcut, free_deck && !talking);
+        shortcut_menu::update(game, &mut m.menu, was_shortcut, free_deck && !talking);
         // [Test-room choice] While a limit runs only its rows are taken:
         // the checks other commands make during a limit are not traced.
         // [Tour setup] The tour's decide presses the top row's button in a
@@ -677,7 +478,7 @@ pub fn simulate(
             match record.checked_sub(reaction_command::ENEMY_DECK) {
                 Some(k) => game.reaction.deck_pick = Some(k),
                 None if mickey_deck::is_record(record) => {
-                    attack |= mickey_deck::take(&mut game, record);
+                    attack |= mickey_deck::take(game, record);
                 }
                 None => game.limit_decide = Some(record),
             }
@@ -713,7 +514,7 @@ pub fn simulate(
         let decision = if took_offer {
             Decision::None
         } else if m.menu.kind == field_command_menu::SECOND_DECK {
-            second_deck::decide(&mut game, &mut m.menu, decision, &deck_room)
+            second_deck::decide(game, &mut m.menu, decision, &deck_room)
         } else {
             decision
         };
@@ -906,6 +707,284 @@ pub fn simulate(
             _ => {}
         }
     }
+    MenuTick {
+        attack,
+        sub_was_open,
+        cast: menu_cast,
+        item: menu_item,
+        denied,
+        cursor_moved,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn simulate(
+    mut rig: ResMut<CameraRig>,
+    mut game: ResMut<Game>,
+    hud: Option<ResMut<Hud>>,
+    mut area: Option<ResMut<AreaRes>>,
+    skate: Res<crate::skate::Skate>,
+    mut camp: Option<ResMut<CampRes>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    mut targeting: ResMut<enemy_target::Targeting>,
+) {
+    let tick = game.tick;
+    // Preloading: every Drive form's kit is built ahead, one at a time, so
+    // a form change never waits on its load (`crate::preload`).
+    if crate::preload::wanted()
+        && let Some(d) = game.drive.as_mut()
+    {
+        d.preload();
+    }
+    // `KH2RW_TOUR_DRIVE`: the Drive tour works the deck while it opens a
+    // form, takes a limit or reverts.
+    let drive_buttons = drive_tour::press(
+        &mut game,
+        hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
+    );
+    let deck_buttons = if let Some(b) = drive_buttons {
+        b
+    } else if game.deck_tour {
+        deck_tour::press(tick)
+    } else if game.summon_tour {
+        summon_tour::press(tick)
+    } else if game.limit_tour {
+        // While a limit offers a row and no reaction command, the tour walks
+        // the cursor onto it.
+        // While reaction commands keep coming the tour only presses Triangle;
+        // the rows' commands are taken once none has been offered for a while.
+        let running = game.party_limit.as_ref().is_some_and(|r| {
+            r.special_deck().is_some() || tick > r.last_reaction + limit_tour::REACTION_QUIET
+        });
+        if limit_tour::lock(tick) {
+            game.lock_queued = true;
+        }
+        let seek = game
+            .party_limit
+            .as_ref()
+            .is_some_and(|r| tick > r.last_reaction + limit_tour::REACTION_QUIET)
+            && hud.as_ref().and_then(|h| h.menu.as_ref()).is_some_and(|m| {
+                let o = m.menu.overridden;
+                o.iter().any(|&b| b) && !o.get(m.menu.cursor).copied().unwrap_or(false)
+            });
+        limit_tour::press(tick, running, seek)
+    } else {
+        field_command_menu::Buttons::default()
+    };
+    let scripted_menu =
+        game.deck_tour || game.limit_tour || game.summon_tour || drive_buttons.is_some();
+    let (up, down) = if scripted_menu {
+        (deck_buttons.up, deck_buttons.down)
+    } else if game.ability_tour.is_some()
+        || game.enemy_tour
+        || game.enemy_battle_tour
+        || game.sephiroth_tour
+        || game.magic_tour
+    {
+        (false, false)
+    } else if game.autoplay.is_some() {
+        // (7690: back to Attack for the Drive forms' combos.)
+        (tick == 7690, tick == 980)
+    } else {
+        let queued = (game.menu_up_queued, game.menu_down_queued);
+        game.menu_up_queued = false;
+        game.menu_down_queued = false;
+        queued
+    };
+    let (stick, jump, decide) = if scripted_menu {
+        (Vec2::ZERO, false, deck_buttons.decide)
+    } else if game.sephiroth_tour {
+        sephiroth::tour_input(&game, tick)
+    } else if game.enemy_battle_tour {
+        (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
+    } else if game.enemy_tour {
+        (Vec2::ZERO, false, false)
+    } else if game.party_anim_tour {
+        (party_anim_tour::stick(tick), false, false)
+    } else if game.place_tour {
+        (Vec2::ZERO, false, false)
+    } else if game.outfit_tour.is_some() {
+        (outfit::tour_stick(tick), false, false)
+    } else if game.magic_tour {
+        (
+            Vec2::from_array(magic_tour::stick(tick, game.magic_shift)),
+            magic_tour::jump(tick, game.magic_shift),
+            magic_tour::attack(tick, game.magic_shift)
+                || game.limit_form_tour
+                    && limit_form_tour::attack(
+                        tick,
+                        game.sora.player.action == Action::GuardRecoil,
+                    ),
+        )
+    } else if let Some(tour) = &game.ability_tour {
+        (
+            Vec2::ZERO,
+            tick == tour.close + 60,
+            tour.attacks.contains(&tick),
+        )
+    } else if game.autoplay.is_some() {
+        if game.autoplay_end == AUTOPLAY_TALK_END || game.npc_tour {
+            // The talk room's and the townspeople's unattended runs stand still.
+            (Vec2::ZERO, false, false)
+        } else {
+            autoplay_input(tick)
+        }
+    } else {
+        // The left-stick vector past the game's 60-unit dead zone (up is
+        // negative in PADDATA), magnitude capped at 1.
+        let [x, y, magnitude] = controller::analog(game.pad_data.left);
+        let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
+        let queued = (game.jump_queued, game.attack_queued);
+        game.jump_queued = false;
+        game.attack_queued = false;
+        (stick, queued.0, queued.1)
+    };
+    game.decide_now = decide;
+    // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
+    // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).
+    // Riding the skateboard hands the pad to the Skate 3 skater.
+    // FUN_1403de460 holds Sora (player +0x120 |= 0x104) until the summon is
+    // out (FUN_1403de610 clears it).
+    let talking = game.talking
+        || area.as_deref().is_some_and(|a| a.transition.is_some())
+        || skate.riding()
+        || skateboard_room::riding()
+        || carpet_room::riding()
+        || minigame_room::holds_sora()
+        || game.summon.as_ref().is_some_and(|s| s.holds_sora);
+    let (stick, jump, decide) = if talking {
+        (Vec2::ZERO, false, false)
+    } else {
+        (stick, jump, decide)
+    };
+    // A won mission locks the commands (DAT_142a11400 bit 1 dims every row
+    // without flag bit 5, FUN_1403b6cf0).
+    let decide = decide && !game.battle_won;
+    let (up, down) = if talking { (false, false) } else { (up, down) };
+    // First person: the "is moving" predicates the idle and run states test
+    // (FUN_1403a7830, FUN_1403a8f00) are false, so the left stick starts no
+    // walk or run [I: read from those two predicates, not from a capture].
+    let stick = if rig.camera.first_person {
+        Vec2::ZERO
+    } else {
+        stick
+    };
+    // [Tour aid] `KH2RW_TOUR_HANG=x,y,z,yaw,drop,climb`: Sora is dropped at
+    // (x, y, z) facing `yaw` on tick `drop` and the stick points up for ten
+    // ticks from `climb`.
+    let tour_hang = tour_hang();
+    if let Some(t) = tour_hang
+        && tick == t.drop
+    {
+        game.sora.player.tour_drop(t.at, t.yaw);
+    }
+    let stick = match tour_hang {
+        Some(t) if (t.climb..t.climb + 10).contains(&tick) => Vec2::Y,
+        _ => stick,
+    };
+    // The raw stick pointing up (pad +0xb54 < 0 with a magnitude): the
+    // ledge hang's climb request (FUN_1403a8fa0, action 2).
+    let stick_up = stick.y > 0. && stick.length() > 0.;
+    // Camera-relative stick: forward is the view direction on the ground,
+    // right is screen right.
+    let eye = from_world(rig.camera.eye);
+    let look_at = from_world(rig.camera.look_at);
+    let forward = (look_at - eye).xz().normalize_or(Vec2::NEG_Y);
+    let right = Vec2::new(-forward.y, forward.x);
+    let direction = forward * stick.y + right * stick.x;
+    // Unattended area runs head for an exit that does not lead back to the
+    // previous area, so each run walks a chain of areas.
+    let (direction, stick) = match area
+        .as_deref()
+        .filter(|a| a.explore && game.autoplay.is_some())
+    {
+        Some(a) if a.pending.is_none() && a.transition.is_none() => {
+            let p = game.sora.player.position;
+            match area::exit_target(&a.current.state, a.previous, [p[0], p[2]]) {
+                Some(d) => (Vec2::from_array(d), Vec2::Y),
+                None => (direction, stick),
+            }
+        }
+        _ => (direction, stick),
+    };
+    // The decide button executes the command under the cursor; Attack
+    // (icon 1) is the only command this room implements.
+    let back = (std::mem::take(&mut game.back_queued) || deck_buttons.back) && !talking;
+    let left = (std::mem::take(&mut game.deck_queued) || deck_buttons.left) && !talking;
+    let right = (std::mem::take(&mut game.open_queued) || deck_buttons.right) && !talking;
+    let face = if talking {
+        0
+    } else {
+        std::mem::take(&mut game.face_queued) | deck_buttons.face
+    };
+    // Mickey's deck (mode 1, DAT_1405cc458): Square takes Pearl.
+    let face = if game.mickey.as_ref().is_some_and(|m| !m.fell)
+        && face & player::mickey::PEARL_FACE_BIT != 0
+    {
+        mickey::press(&mut game, player::mickey::command::PEARL);
+        face & !player::mickey::PEARL_FACE_BIT
+    } else {
+        face
+    };
+    // The limit tour: full MP before each limit, and Trinity Limit.
+    if game.limit_tour {
+        if limit_tour::refill(tick) {
+            game.sora.player.mp.cur = game.sora.player.mp.max;
+            game.sora.player.mp.remaining = 0.;
+            game.sora.player.mp.total = 0.;
+            game.sora.player.mp_charging = false;
+            // [Tour setup] Sora stands STAND_OFF units in front of the
+            // Shadow, facing it, as a player would walk up before a limit.
+            if let Some(rt) = game.enemy.as_ref() {
+                let e = rt.enemy.position;
+                game.sora.player.position = [e[0], e[1], e[2] + limit_tour::STAND_OFF];
+                game.sora.player.yaw = std::f32::consts::PI;
+            }
+        }
+        if tick == 1
+            && let Some(&bit) = game
+                .second_deck
+                .as_ref()
+                .and_then(|d| d.ability_bits.get(&limit_tour::TRINITY_ABILITY))
+        {
+            game.sora.player.abilities.set(bit);
+        }
+    }
+    // The deck and summon tours own the summon charms.
+    if (game.deck_tour || game.summon_tour)
+        && tick == 1
+        && let Some(it) = game.items.as_mut()
+    {
+        for c in deck_tour::CHARMS {
+            it.stock.insert(c, 1);
+        }
+    }
+    let world_index = area.as_deref().map(|a| a.current.world);
+    let menu = command_menu(
+        &mut game,
+        hud,
+        &gallery,
+        world_index,
+        decide,
+        DeckInput {
+            up,
+            down,
+            back,
+            left,
+            right,
+            face,
+            talking,
+            scripted_menu,
+        },
+    );
+    let (attack, sub_was_open, menu_cast, mut menu_item, denied, cursor_moved) = (
+        menu.attack,
+        menu.sub_was_open,
+        menu.cast,
+        menu.item,
+        menu.denied,
+        menu.cursor_moved,
+    );
     // Circle backs out of a submenu instead of jumping.
     let jump = jump && !sub_was_open;
     // Cursor moves play system sound 1 (FUN_1403bc640/FUN_1403b11e0).
