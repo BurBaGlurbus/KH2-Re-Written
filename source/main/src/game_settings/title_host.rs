@@ -158,10 +158,12 @@ pub fn tick(
     host.up = gs.up();
     host.quit |= gs.quit;
     host.esc_taken = keys.just_pressed(KeyCode::Escape) && (allowed || was_up || host.up);
-    // The window's mode and V-Sync, as the room applies them.
+    // The window's mode and V-Sync, as the room applies them. An
+    // unattended run keeps its window (a scripted Screen Mode must not
+    // cover the desktop it runs on).
     if let Ok(mut w) = windows.single_mut() {
         let (mode, present) = settings_room::window_look(&settings.current);
-        if w.mode != mode {
+        if w.mode != mode && !host.unattended {
             w.mode = mode;
         }
         if w.present_mode != present {

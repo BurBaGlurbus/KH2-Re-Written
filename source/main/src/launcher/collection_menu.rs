@@ -72,7 +72,18 @@ pub enum Sheet {
     Settings,
     /// `initialsetting.l2d`: the first-run menu.
     Initial,
+    /// `win_count.l2d`: the Game Settings overlay's countdown question
+    /// (CResolutionConfirmMenu), read with the extras.
+    Count,
 }
+
+/// A sheet that was not read: no layouts, so nothing is drawn from it.
+static NO_SHEET: L2d = L2d {
+    packs: Vec::new(),
+    layouts: Vec::new(),
+    nodes: Vec::new(),
+    texts: Vec::new(),
+};
 
 /// The package's language folder for the game's language (`us` text uses
 /// the English `uk` menus).
@@ -97,6 +108,7 @@ struct Page {
 struct Loaded {
     settings: L2d,
     initial: L2d,
+    count: Option<L2d>,
     pages: Vec<((Sheet, usize), Page)>,
     font: MenuFont,
     font_page: Page,
@@ -115,6 +127,7 @@ type Slot = Arc<Mutex<Option<Result<Loaded, String>>>>;
 pub struct Art {
     pub settings: L2d,
     pub initial: L2d,
+    pub count: Option<L2d>,
     sheets: HashMap<(Sheet, usize), usize>,
     font: MenuFont,
     font_sheet: usize,
@@ -214,6 +227,7 @@ impl CollectionMenu {
             self.art = Some(Art {
                 settings: loaded.settings,
                 initial: loaded.initial,
+                count: loaded.count.take(),
                 sheets,
                 font: loaded.font,
                 font_sheet,
@@ -572,6 +586,7 @@ impl Art {
         match sheet {
             Sheet::Settings => &self.settings,
             Sheet::Initial => &self.initial,
+            Sheet::Count => self.count.as_ref().unwrap_or(&NO_SHEET),
         }
     }
 
@@ -831,6 +846,15 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
     let packs: &[usize] = if extras { &[0, 1, 2, 3] } else { &[0, 1] };
     let settings = layout("setting_1525.l2d", Sheet::Settings, packs)?;
     let initial = layout("initialsetting.l2d", Sheet::Initial, &[0])?;
+    // The overlay's countdown question (CResolutionConfirmMenu's
+    // `win_count.l2d`, FUN_1404ed690), with the extras.
+    let count = if extras {
+        layout("win_count.l2d", Sheet::Count, &[0])
+            .inspect_err(|e| eprintln!("Settings menu countdown unavailable: {e}"))
+            .ok()
+    } else {
+        None
+    };
     let inf = payload(&format!("{lang}/font/menufont.inf"))?;
     let cod = payload(&format!("{lang}/font/menufont.cod"))?;
     let font = data::menu_font::read(&inf, &cod).map_err(|e| format!("menufont: {e}"))?;
@@ -899,6 +923,7 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
     Ok(Loaded {
         settings,
         initial,
+        count,
         pages,
         font,
         font_page,

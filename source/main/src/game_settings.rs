@@ -18,15 +18,19 @@
 //! commit on decide; cancel puts the old value back.
 //!
 //! What the pages hold here:
-//! - Display: the rewrite's window mode and V-Sync, Display Brightness
-//!   (-50..=50, CBrightness) and the Colorblind filter and its strength
-//!   (CColorBlindness); the last two drive the final copy
-//!   (`visual::screen_filter`).
-//! - Sound: master, music and effect volumes (the rewrite's own; it has no
-//!   voice bus).
-//! - Gamepad: Button Icons (CButtonIcon: Auto or Type 1..3).
+//! - Display: Screen Mode (the rewrite's window mode, CScreenMode), Frame
+//!   Rate (its frame cap: 30, 60, 120 or none, CFrameRate), Refresh Rate
+//!   (V-Sync, CVSyncMode), Display Brightness (-50..=50, CBrightness) and
+//!   the Colorblind filter and its strength (CColorBlindness); the last
+//!   two drive the final copy (`visual::screen_filter`). No Display
+//!   Resolution: the rewrite keeps no resolution setting.
+//! - Sound: master, music and effect volumes 1..=10 on the slider edit
+//!   (the rewrite has no voice bus, so no Voices row).
+//! - Gamepad: Confirm (COkButton: Cross or Circle decides), Button Icons
+//!   (CButtonIcon: Auto or Type 1..3).
 //! - Keyboard: Keyboard Layout (CKeyboardType), Key Configuration
-//!   (CKeyConfig, `visual::key_config`) and the mouse camera speed.
+//!   (CKeyConfig, `visual::key_config`) and Mouse Sensitivity (0..=40 as
+//!   the record keeps it, the mouse-look gain `1 + 0.02 v`).
 //! - Before You Stream... shows the streaming terms and opens the
 //!   official site in the browser (CCautionMenu).
 //! - Quit Game asks "Exit the game?" (0x358108) and leaves.
@@ -52,6 +56,7 @@ use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
 use visual::settings::{DISPLAY_MODES, SavedKeys, Settings};
 
+mod choices;
 mod first_run;
 mod lists;
 mod pages;
@@ -100,6 +105,10 @@ enum Ask {
     RestoreKeys,
     /// A new keyboard layout over custom keys resets them (0x358105).
     Layout(u8),
+    /// Insert on the Sound list (0x35810a).
+    RestoreVolumes,
+    /// Insert on the Mouse Sensitivity slider (0x358106).
+    RestoreSensitivity,
 }
 
 impl Ask {
@@ -114,6 +123,21 @@ impl Ask {
             Ask::Layout(_) => {
                 "Change keyboard layout and restore default key configuration settings?"
             }
+            Ask::RestoreVolumes => "Restore all settings to the defaults?",
+            Ask::RestoreSensitivity => "Restore mouse sensitivity to the default?",
+        }
+    }
+
+    /// The question's words in the menus' text (set 53, 0x358101..).
+    fn key(self) -> u32 {
+        match self {
+            Ask::Quit => 0x358108,
+            Ask::SaveKeys => 0x358102,
+            Ask::LeaveKeys => 0x358104,
+            Ask::RestoreKeys => 0x358101,
+            Ask::Layout(_) => 0x358105,
+            Ask::RestoreVolumes => 0x35810a,
+            Ask::RestoreSensitivity => 0x358106,
         }
     }
 }
@@ -167,6 +191,10 @@ pub struct GameSettings {
     first: Option<first_run::FirstRun>,
     /// Before You Stream...: the address to open in the browser.
     url: Option<String>,
+    /// A choice panel (Screen Mode, Frame Rate, Refresh Rate, Confirm) or
+    /// a slider edit (the volumes, Mouse Sensitivity) over a page.
+    panel: Option<choices::Panel>,
+    edit: Option<choices::Edit>,
 }
 
 impl GameSettings {
@@ -285,15 +313,22 @@ fn presses(
             .any(|&c| input::just_pressed(c, keys, mouse)),
         code: None,
     };
+    // Confirm (record +0x1e): Circle decides and Cross cancels when set
+    // (COkButton -> FUN_1404ebe90 / FUN_1404ebe20).
+    let (ok, no) = if controls.bindings.swap_confirm {
+        (GamepadButton::East, GamepadButton::South)
+    } else {
+        (GamepadButton::South, GamepadButton::East)
+    };
     for pad in pads {
         let j = |b| pad.just_pressed(b);
         p.up |= j(GamepadButton::DPadUp);
         p.down |= j(GamepadButton::DPadDown);
         p.left |= j(GamepadButton::DPadLeft);
         p.right |= j(GamepadButton::DPadRight);
-        p.decide |= j(GamepadButton::South);
-        p.decide_held |= pad.pressed(GamepadButton::South);
-        p.back |= j(GamepadButton::East);
+        p.decide |= j(ok);
+        p.decide_held |= pad.pressed(ok);
+        p.back |= j(no);
         p.delete |= j(GamepadButton::Select);
         p.insert |= j(GamepadButton::Start);
         p.square |= j(GamepadButton::West);
@@ -305,8 +340,11 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
     let v = |label: &str, value: String| (label.to_owned(), Some(value));
     match page {
         Page::Main => MAIN.iter().map(|m| (m.to_string(), None)).collect(),
+        // Screen Mode, Frame Rate and Refresh Rate open their panels
+        // (`choices`); the exe's Display Resolution is not offered.
         Page::Display => vec![
             v("Screen Mode", DISPLAY_MODES[s.display as usize].into()),
+            v("Frame Rate", s.frame_cap.to_string()),
             v(
                 "Refresh Rate",
                 if s.vsync { "V-Sync" } else { "Free" }.into(),
@@ -322,6 +360,7 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
             v("Sound Effects", s.effects_volume.to_string()),
         ],
         Page::Gamepad => vec![
+            ("Confirm".into(), None),
             v(
                 "Button Icons",
                 match s.button_icons {
@@ -359,18 +398,14 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
 }
 
 /// Left (-1) or right (+1) on a page row: the new settings, or None at a
-/// limit or on a row without a value.
+/// limit or on a row without a value. Only Button Icons changes on its row
+/// (its own page, CButtonIcon, is not built [rewrite]); the exe's other
+/// rows open panels or slider edits (`choices`).
 fn step(page: Page, row: usize, s: &Settings, d: i32) -> Option<Settings> {
     let mut n = s.clone();
     let bump = |v: i32, lo: i32, hi: i32| (v + d).clamp(lo, hi);
     match (page, row) {
-        (Page::Display, 0) => n.display = bump(n.display as i32, 0, 2) as u8,
-        (Page::Display, 1) => n.vsync = d > 0,
-        (Page::Sound, 0) => n.master_volume = bump(n.master_volume as i32, 0, 10) as u8,
-        (Page::Sound, 1) => n.music_volume = bump(n.music_volume as i32, 0, 10) as u8,
-        (Page::Sound, 2) => n.effects_volume = bump(n.effects_volume as i32, 0, 10) as u8,
-        (Page::Gamepad, 0) => n.button_icons = bump(n.button_icons as i32, 0, 3) as u8,
-        (Page::Keyboard, 2) => n.camera_speed = bump(n.camera_speed as i32, 1, 10) as u8,
+        (Page::Gamepad, 1) => n.button_icons = bump(n.button_icons as i32, 0, 3) as u8,
         _ => return None,
     }
     (n != *s).then_some(n)
@@ -515,6 +550,8 @@ fn open(gs: &mut GameSettings, settings: &SettingsRes, game: &mut dyn Host) {
     gs.page = Some(Page::Main);
     gs.cursor = gs.main_cursor;
     gs.scroll = 0;
+    gs.panel = None;
+    gs.edit = None;
     gs.menu.new_screen();
     gs.menu.play(Cue::Open);
     let tick = game.tick();
@@ -575,6 +612,11 @@ fn frame(
         page_event(game, was, gs, &settings.current);
         return;
     }
+    // A choice panel or a slider edit.
+    if gs.panel.is_some() || gs.edit.is_some() {
+        choices::tick(gs, p, settings, controls, game, frames);
+        return;
+    }
     if gs.hold > 0 {
         gs.hold = gs.hold.saturating_sub(frames);
         return;
@@ -595,12 +637,15 @@ fn frame(
         return;
     }
     let count = rows(page, &settings.current, gs.keys.as_ref()).len();
-    if p.up && gs.cursor > 0 {
-        gs.cursor -= 1;
+    // The list handler wraps from either end (FUN_140507100).
+    if (p.up || p.down) && count > 1 {
+        gs.cursor = choices::wrap(gs.cursor, count, p.down);
         gs.menu.play(Cue::Cursor);
-    } else if p.down && gs.cursor + 1 < count {
-        gs.cursor += 1;
-        gs.menu.play(Cue::Cursor);
+    } else if p.insert && page == Page::Sound {
+        // CSoundMenu state 3: Insert asks only off the defaults (0x35810a).
+        if choices::volumes_off_default(&settings.current) {
+            gs.ask = Some((Ask::RestoreVolumes, false));
+        }
     } else if p.left || p.right {
         let d = if p.right { 1 } else { -1 };
         if page == Page::Keys {
@@ -634,7 +679,7 @@ fn frame(
             gs.ask = Some((Ask::RestoreKeys, true));
         }
     } else if p.decide {
-        decide(gs, page, settings);
+        decide(gs, page, settings, controls);
         page_event(game, was, gs, &settings.current);
         if let Some(url) = gs.url.take() {
             open_site(&url, game);
@@ -742,7 +787,42 @@ fn to_page(gs: &mut GameSettings, page: Page, cursor: usize) {
     gs.menu.new_screen();
 }
 
-fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
+/// The choice panel a page row opens (CDisplayMenu cases 0 / 2 / 3 of
+/// the exe's rows, CGamePadMenu case 0).
+fn panel_of(page: Page, row: usize) -> Option<choices::Choice> {
+    use choices::Choice;
+    match (page, row) {
+        (Page::Display, 0) => Some(Choice::ScreenMode),
+        (Page::Display, 1) => Some(Choice::FrameRate),
+        (Page::Display, 2) => Some(Choice::Refresh),
+        (Page::Gamepad, 0) => Some(Choice::Confirm),
+        _ => None,
+    }
+}
+
+/// The slider a page row edits (CSoundMenu, CKeyboardMenu case 2).
+fn slider_of(page: Page, row: usize) -> Option<choices::Slider> {
+    use choices::Slider;
+    match (page, row) {
+        (Page::Sound, row) => Some(Slider::Volume(row)),
+        (Page::Keyboard, 2) => Some(Slider::Sensitivity),
+        _ => None,
+    }
+}
+
+fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes, controls: &Controls) {
+    if let Some(choice) = panel_of(page, gs.cursor) {
+        gs.menu.play(Cue::Decide);
+        gs.panel = Some(choices::Panel::open(choice, &settings.current, controls));
+        // The panel's light is placed without a glide (FUN_140505c30, 1).
+        gs.menu.cursor_at_rest();
+        return;
+    }
+    if let Some(slider) = slider_of(page, gs.cursor) {
+        gs.menu.play(Cue::Decide);
+        gs.edit = Some(choices::Edit::open(slider, &settings.current, controls));
+        return;
+    }
     match page {
         Page::Main => {
             gs.main_cursor = gs.cursor;
@@ -769,9 +849,9 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
         // Display Brightness and Colorblind open their pages (CDisplayMenu
         // cases 0x11 / 0x14), Keyboard Layout its panel (CKeyboardMenu
         // case 5).
-        Page::Display if matches!(gs.cursor, 2 | 3) => {
+        Page::Display if matches!(gs.cursor, 3 | 4) => {
             gs.menu.play(Cue::Decide);
-            let kind = if gs.cursor == 2 {
+            let kind = if gs.cursor == 3 {
                 pages::Kind::Brightness
             } else {
                 pages::Kind::Filter
@@ -791,7 +871,7 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
             gs.column = 0;
             gs.band = pages::Band::default();
         }
-        Page::Gamepad if gs.cursor == 1 => gs.menu.play(Cue::Refused),
+        Page::Gamepad if gs.cursor == 2 => gs.menu.play(Cue::Refused),
         Page::Keys => {
             let (_, function) = key_config::ROWS[gs.cursor];
             if key_config::locks(function) & (1 << gs.column) != 0 {
@@ -881,6 +961,8 @@ fn answer(
                 gs.before = Some(settings.current.clone());
             }
         }
+        Ask::RestoreVolumes => choices::restore_volumes(gs, settings),
+        Ask::RestoreSensitivity => choices::restore_sensitivity(gs, settings, controls, game),
     }
 }
 
@@ -978,7 +1060,7 @@ pub fn draw(
     } else {
         1
     };
-    let view = lists::View::of(gs, list_anim);
+    let view = lists::View::of(gs, list_anim, &controls);
     let custom =
         !KeyConfig::from_bindings(&controls.bindings).is_default(settings.current.keyboard_layout);
     let menu = &mut gs.menu;
@@ -1023,6 +1105,9 @@ pub fn draw(
     if let Some(sub) = &sub {
         pages::draw(menu, f, sub, &settings.current, &controls);
     }
+    if let Some(panel) = &gs.panel {
+        choices::draw(menu, f, panel, &settings.current, &controls);
+    }
     let Some(art) = &menu.art else { return };
     let hints = match page {
         Page::Main => Some("Enter  Decide      Esc  Close"),
@@ -1041,7 +1126,9 @@ pub fn draw(
         // The question's light sits on its button (the light sequence 101
         // without the page cursor's glide [rewrite]).
         Some((ask, yes)) => {
-            if let Some(at) = question(menu, f, ask.text(), yes) {
+            // The menus' own words (set 53), the rewrite's when not read.
+            let text = art.message(ask.key(), ask.text()).to_owned();
+            if let Some(at) = question(menu, f, &text, yes) {
                 menu.sequence(f, KEY_ASK + 1, Sheet::Settings, 101, 0, at, None, [1.; 4]);
             }
         }
@@ -1114,8 +1201,10 @@ fn question(
         draw(f, t, text, true);
     }
     for (texts, label) in &labels {
+        // Yes / No in the menus' words (0x358001 / 0x358002).
+        let key = if *label == "Yes" { 0x358001 } else { 0x358002 };
         if let Some(t) = texts.first() {
-            draw(f, t, label, false);
+            draw(f, t, art.message(key, label), false);
         }
     }
     light
@@ -1148,12 +1237,29 @@ mod tests {
     #[test]
     fn values_step_within_the_exes_ranges() {
         let s = Settings::default();
-        // Brightness and Colorblind open their pages: left / right on the
-        // Display list leaves them alone.
-        assert!(step(Page::Display, 2, &s, -1).is_none());
-        assert!(step(Page::Display, 3, &s, 1).is_none());
-        assert_eq!(rows(Page::Display, &s, None).len(), 4);
-        assert_eq!(step(Page::Gamepad, 0, &s, 1).unwrap().button_icons, 1);
+        // Every Display row opens a panel or a page: left / right on the
+        // list leaves them alone; so do the volumes and the sensitivity.
+        for row in 0..5 {
+            assert!(step(Page::Display, row, &s, -1).is_none());
+        }
+        assert!(step(Page::Sound, 0, &s, -1).is_none());
+        assert!(step(Page::Keyboard, 2, &s, 1).is_none());
+        assert_eq!(rows(Page::Display, &s, None).len(), 5);
+        assert_eq!(rows(Page::Gamepad, &s, None)[0].0, "Confirm");
+        assert_eq!(step(Page::Gamepad, 1, &s, 1).unwrap().button_icons, 1);
+    }
+
+    #[test]
+    fn rows_open_their_panels_and_sliders() {
+        use choices::{Choice, Slider};
+        assert_eq!(panel_of(Page::Display, 0), Some(Choice::ScreenMode));
+        assert_eq!(panel_of(Page::Display, 1), Some(Choice::FrameRate));
+        assert_eq!(panel_of(Page::Display, 2), Some(Choice::Refresh));
+        assert_eq!(panel_of(Page::Display, 3), None, "Display Brightness");
+        assert_eq!(panel_of(Page::Gamepad, 0), Some(Choice::Confirm));
+        assert_eq!(slider_of(Page::Sound, 2), Some(Slider::Volume(2)));
+        assert_eq!(slider_of(Page::Keyboard, 2), Some(Slider::Sensitivity));
+        assert_eq!(slider_of(Page::Keyboard, 1), None, "Key Configuration");
     }
 
     #[test]

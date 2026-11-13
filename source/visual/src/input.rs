@@ -280,6 +280,10 @@ impl Bindings {
         let custom = self.slots != defaults.slots || self.camera != defaults.camera;
         put(LAYOUT_AT, &u16::from(layout).to_le_bytes());
         put(CUSTOM_AT, &u16::from(custom).to_le_bytes());
+        // The record's Confirm (+0x1e) and Mouse Sensitivity (+0x24), which
+        // CSaveTask writes with the rest (COkButton / CKeyboardMenu).
+        put(0x32, &u16::from(self.swap_confirm).to_le_bytes());
+        put(0x38, &self.sensitivity.min(40).to_le_bytes());
         true
     }
 
@@ -715,6 +719,8 @@ mod tests {
         let mut b = Bindings::default();
         b.slots[2] = [0x24, 0];
         b.slots[3] = [0x1004, 0x10];
+        b.swap_confirm = true;
+        b.sensitivity = 33;
         let mut bytes = file(|f| {
             f[CUSTOM_AT] = 0;
             f[0x20] = 7;
@@ -724,6 +730,7 @@ mod tests {
         assert_eq!((bytes[CUSTOM_AT], bytes[0x20], bytes[0x1fb]), (1, 7, 0x5a));
         let back = Bindings::from_config(&bytes).unwrap();
         assert_eq!((back.slots, back.camera), (b.slots, b.camera));
+        assert_eq!((back.swap_confirm, back.sensitivity), (true, 33));
         // The layout's defaults clear the flag; no file, nothing written.
         assert!(Bindings::default().write_config(&mut bytes, 0));
         assert_eq!(bytes[CUSTOM_AT], 0);

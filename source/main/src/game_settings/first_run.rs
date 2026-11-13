@@ -159,11 +159,9 @@ pub(super) fn tick(
         }
         State::Load => State::Load,
         State::Rows => {
-            if p.up && m.row > 0 {
-                m.row -= 1;
-                gs.menu.play(Cue::Cursor);
-            } else if p.down && m.row < 2 {
-                m.row += 1;
+            // The list handler (FUN_140507100): up / down, wrapping.
+            if p.up || p.down {
+                m.row = super::choices::wrap(m.row, ROWS.len(), p.down);
                 gs.menu.play(Cue::Cursor);
             }
             if p.decide {
@@ -188,13 +186,11 @@ pub(super) fn tick(
         State::Showing(n) if let Some(n) = wait(n) => State::Showing(n),
         State::Showing(_) => State::Question,
         State::Question => {
-            // The two buttons stand side by side; either axis moves
-            // [inference: the list handler's keys are not traced].
-            if (p.left || p.up) && m.button > 0 {
-                m.button = 0;
-                gs.menu.play(Cue::Cursor);
-            } else if (p.right || p.down) && m.button < 1 {
-                m.button = 1;
+            // FUN_140507560(list, 2, 2, 1, horizontal): left / right move
+            // and wrap, so either press goes to the other button; up / down
+            // do nothing (FUN_140507100).
+            if p.left || p.right {
+                m.button = super::choices::wrap(m.button, BUTTONS.len(), p.right);
                 gs.menu.play(Cue::Cursor);
             }
             match (p.decide, m.button) {
@@ -274,9 +270,9 @@ fn slot_text(art: &Art, f: &mut Ui2dFrame, t: &DrawText, text: &str) {
 }
 
 /// A line of text with icon-font glyphs (the private-use codes) in it,
-/// aligned as its slot says.
-fn rich_text(art: &Art, f: &mut Ui2dFrame, t: &DrawText, text: &str) {
-    let slot = t.slot.and_then(|i| art.file(Sheet::Initial).texts.get(i));
+/// aligned as its slot in `sheet` says.
+pub(super) fn rich_text(art: &Art, f: &mut Ui2dFrame, sheet: Sheet, t: &DrawText, text: &str) {
+    let slot = t.slot.and_then(|i| art.file(sheet).texts.get(i));
     let size = slot.map_or(11., |s| f32::from(s.size));
     let (align, edge) = slot.map_or((4, 1), |s| (s.align, s.edge));
     let icon = art.line_height(size);
@@ -420,10 +416,18 @@ pub(super) fn draw(menu: &mut CollectionMenu, f: &mut Ui2dFrame, m: &FirstRun) {
         } else {
             msg(menu, 0x328003, "Set keyboard layout.")
         };
-        // The cursors wait while the root changes pages [inference: where
-        // CLightCursor / CFingerCursor stand then is not traced].
-        let moving = matches!(m.state, State::ToQuestion(_) | State::ToRows(_));
-        if !closing && !moving {
+        // The cursors stay up while the root changes pages: the light is
+        // attached to the page's group (node 20, or 30 on the question,
+        // FUN_140511d90) and the finger to the chosen row's or button's
+        // node, so both ride the root's anim 5 out; when the next page
+        // shows (anim 6) the light glides from where it stood to the new
+        // choice (FUN_140505c30 without the snap) and the finger moves to
+        // it (FUN_1405119b0 / FUN_1405118a0).
+        if !closing {
+            // Attached, the light rides the page out exactly (no glide).
+            if matches!(m.state, State::ToQuestion(_) | State::ToRows(_)) {
+                menu.cursor_at_rest();
+            }
             if let Some(at) = light {
                 menu.light_cursor_of(f, KEY_LIGHT, (s, 111), at);
             }
@@ -442,7 +446,7 @@ pub(super) fn draw(menu: &mut CollectionMenu, f: &mut Ui2dFrame, m: &FirstRun) {
             }
         }
         if let Some(t) = help.first() {
-            rich_text(art, f, t, &keys);
+            rich_text(art, f, s, t, &keys);
         }
     }
     if gone {
@@ -512,6 +516,16 @@ mod tests {
         run(&mut m, 1);
         assert_eq!(m.state, State::Question);
         assert!(m.question());
+    }
+
+    #[test]
+    fn the_light_glides_while_the_root_changes_pages() {
+        // Not hidden in the page change: drawn in ToQuestion / ToRows.
+        let mut m = FirstRun::new(0);
+        m.state = State::ToQuestion(ROOT);
+        assert!(!m.question(), "the rows (and their light) ride anim 5 out");
+        m.state = State::ToRows(ROOT);
+        assert!(m.question(), "the buttons ride it out on the way back");
     }
 
     #[test]

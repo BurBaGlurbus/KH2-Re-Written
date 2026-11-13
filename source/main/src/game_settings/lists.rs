@@ -21,11 +21,12 @@
 //!   opens the browser).
 //!
 //! The words are the menus' own (`<lang>/ctd/ct00100.ctd`). The rewrite's
-//! rows are fewer than the exe's: Display has no Display Resolution or
-//! Frame Rate row, Sound no Voices, Gamepad no Confirm; its rows take the
-//! first anchors [rewrite]. The exe's Screen Mode, Refresh Rate and Sound
-//! rows open pages of their own (CScreenMode, CVSyncMode, the volume
-//! edit); here left / right change them on the row [rewrite].
+//! rows are fewer than the exe's: Display has no Display Resolution (the
+//! rewrite keeps no resolution: its window takes any size and fullscreen
+//! keeps the desktop's mode) and Sound no Voices (the rewrite's mixer has
+//! no voice bus); its rows take the first anchors [rewrite]. Gamepad's
+//! Confirm is a layout-800 row with the decide button's glyph. The rows
+//! open their panels and slider edits (`choices`).
 use super::{GameSettings, Page};
 use crate::launcher::collection_menu::{Art, CollectionMenu, Sheet};
 use data::l2d_play::{Block, DrawText};
@@ -69,6 +70,8 @@ struct Row {
     value: String,
     /// A slider's frame (layout 950's node 962).
     frame: f32,
+    /// Confirm's row (layout 800): the value is this icon glyph.
+    glyph: Option<u16>,
 }
 
 fn row(label: (u32, &'static str), help: (u32, &'static str), value: String) -> Row {
@@ -78,6 +81,7 @@ fn row(label: (u32, &'static str), help: (u32, &'static str), value: String) -> 
         help,
         value,
         frame: 0.,
+        glyph: None,
     }
 }
 
@@ -94,6 +98,7 @@ fn volume(label: (u32, &'static str), help: (u32, &'static str), v: u8) -> Row {
         } else {
             SLIDER_END
         },
+        glyph: None,
     }
 }
 
@@ -129,8 +134,17 @@ fn msg(art: Option<&Art>, (key, fallback): (u32, &str)) -> String {
         .to_owned()
 }
 
+/// What the pages show that lives in the controls rather than the
+/// settings: Mouse Sensitivity (the slider's value while it is edited)
+/// and Confirm.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Live {
+    pub sensitivity: u16,
+    pub swap_confirm: bool,
+}
+
 /// The rows of a layout-200 page, in the menus' words.
-fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool) -> Vec<Row> {
+fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool, live: Live) -> Vec<Row> {
     let m = |k: (u32, &'static str)| msg(art, k);
     match page {
         Page::Display => {
@@ -162,11 +176,30 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool) -> Vec<R
                     s.vision_severity
                 )
             };
+            // Frame Rate: the record's choice (DAT_140783178); a cap the
+            // camp's Graphics page set that is none of them shows its
+            // number [rewrite].
+            let rate = if s.custom_frame_cap {
+                s.custom_cap.to_string()
+            } else {
+                match super::choices::FRAME_RATES
+                    .iter()
+                    .position(|&c| c == s.frame_cap)
+                {
+                    Some(i) => m(super::choices::frame_rate_label(i)),
+                    None => s.frame_cap.to_string(),
+                }
+            };
             vec![
                 row(
                     (0x330001, "Screen Mode"),
                     (0x330101, "Set screen display mode."),
                     m(mode),
+                ),
+                row(
+                    (0x330003, "Frame Rate"),
+                    (0x330103, "Set frame rate limit."),
+                    rate,
                 ),
                 row(
                     (0x330004, "Refresh Rate"),
@@ -214,6 +247,19 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool) -> Vec<R
                 ][usize::from(n.clamp(1, 3) - 1)]),
             };
             vec![
+                // Confirm (layout 800): its label and the decide button's
+                // glyph for the icon type (FUN_14050ccf0 -> FUN_14051b910).
+                Row {
+                    glyph: Some(super::choices::confirm_glyph(
+                        s.button_icons,
+                        live.swap_confirm,
+                    )),
+                    ..row(
+                        (0x340001, "Confirm"),
+                        (0x340101, "Set a button to the action Confirm."),
+                        String::new(),
+                    )
+                },
                 row(
                     (0x340002, "Button Icons"),
                     (0x340102, "Set a type for gamepad button icons."),
@@ -228,7 +274,7 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool) -> Vec<R
         }
         Page::Keyboard | Page::Keys => {
             // FUN_14050ea40: the layout's name, Default / Custom, the
-            // sensitivity's slider [rewrite: its 1..=10 over the slider].
+            // sensitivity "%.1F" of (v + 10) / 10 on the slider at v * 6.2.
             let layout = usize::from(s.keyboard_layout.min(2));
             vec![
                 row(
@@ -250,11 +296,12 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool) -> Vec<R
                     }),
                 ),
                 Row {
-                    frame: f32::from(s.camera_speed.saturating_sub(1)) * SLIDER_STEP,
+                    frame: super::choices::sensitivity_frame(live.sensitivity),
+                    value: super::choices::sensitivity_text(live.sensitivity),
                     ..volume(
                         (0x348003, "Mouse Sensitivity"),
                         (0x348103, "Adjust camera sensitivity when using the mouse."),
-                        s.camera_speed,
+                        0,
                     )
                 },
             ]
@@ -295,19 +342,35 @@ pub(super) struct View {
     pub caution_sent: bool,
     /// Layout 150's anim: 1, or 2 as a page takes the list's place.
     pub frame_anim: usize,
+    pub live: Live,
+    /// The open panel or slider: its help goes in the description
+    /// (FUN_1404f8960).
+    pub panel: Option<super::choices::Panel>,
+    pub edit: Option<super::choices::Edit>,
 }
 
 impl View {
-    pub fn of(gs: &GameSettings, frame_anim: usize) -> Self {
+    pub fn of(gs: &GameSettings, frame_anim: usize, controls: &visual::input::Controls) -> Self {
         let page = gs.page.unwrap_or(Page::Main);
         let open = page != Page::Main;
+        let sensitivity = match gs.edit {
+            Some(e) if e.slider == super::choices::Slider::Sensitivity => e.value,
+            _ => controls.bindings.sensitivity,
+        };
         Self {
             main: if open { gs.main_cursor } else { gs.cursor },
             page_open: open,
             cursor: gs.cursor,
-            sub_up: gs.sub.is_some(),
+            // A page, panel or slider of the page's own has the input.
+            sub_up: gs.sub.is_some() || gs.panel.is_some() || gs.edit.is_some(),
             caution_sent: page == Page::Caution && gs.hold > 0,
             frame_anim,
+            live: Live {
+                sensitivity,
+                swap_confirm: controls.bindings.swap_confirm,
+            },
+            panel: gs.panel,
+            edit: gs.edit,
         }
     }
 }
@@ -382,6 +445,15 @@ pub(super) fn draw(
                     help = h;
                 }
             }
+            // A panel's or slider's own help (0x330e01.., 0x338105, ..).
+            let own = match (v.panel, v.edit) {
+                (Some(p), _) => Some(p.choice.help(p.row, s.button_icons)),
+                (_, Some(e)) => Some(e.help()),
+                _ => None,
+            };
+            if let Some(key) = own {
+                help = msg(menu.art.as_ref(), key);
+            }
         }
         None => {}
     }
@@ -392,7 +464,12 @@ pub(super) fn draw(
         }
     }
     if let Some(t) = description.first() {
-        slot_text(art, f, t, &help);
+        // Confirm's help names its button with an icon glyph (0x340401..).
+        if help.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
+            super::first_run::rich_text(art, f, Sheet::Settings, t, &help);
+        } else {
+            slot_text(art, f, t, &help);
+        }
     }
     light
 }
@@ -409,7 +486,7 @@ fn draw_page(
     custom: bool,
 ) -> Option<(Option<[f32; 2]>, String)> {
     let sheet = Sheet::Settings;
-    let rows = page_rows(menu.art.as_ref(), page, s, custom);
+    let rows = page_rows(menu.art.as_ref(), page, s, custom, v.live);
     match page {
         // CGamePadMenu makes layout 400 in anim 4, CKeyboardMenu layout 350
         // in anim 4 with its picture held at the layout (FUN_14050ea40).
@@ -451,6 +528,8 @@ fn draw_page(
         let key = KEY_ROW + k as u32 * 8;
         let (layout, value, point, label) = if r.slider {
             (950, 962, 961, 952)
+        } else if r.glyph.is_some() {
+            (800, 801, 811, 802)
         } else {
             (750, 751, 761, 752)
         };
@@ -492,7 +571,10 @@ fn draw_page(
             slot_text(art, f, &t, &msg(Some(art), r.label));
         }
         if let Some(t) = slot(art, value_texts, (*layout, *value), 0) {
-            slot_text(art, f, &t, &r.value);
+            match r.glyph {
+                Some(code) => super::choices::slot_icon(art, f, &t, code),
+                None => slot_text(art, f, &t, &r.value),
+            }
         }
     }
     Some((if v.sub_up { None } else { light }, help))
@@ -567,13 +649,23 @@ mod tests {
             vision_severity: 4,
             ..Settings::default()
         };
-        let rows = page_rows(None, Page::Display, &s, false);
-        assert_eq!(rows.len(), 4);
+        let live = Live {
+            sensitivity: 25,
+            swap_confirm: true,
+        };
+        let rows = page_rows(None, Page::Display, &s, false, live);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1].value, "60", "Frame Rate");
         assert_eq!(
-            rows[3].value,
+            rows[4].value,
             "Type 2 (Deuteranopia)\u{3000}\u{3010}4\u{3011}"
         );
-        let rows = page_rows(None, Page::Sound, &s, false);
+        let rows = page_rows(None, Page::Sound, &s, false, live);
         assert!(rows.iter().all(|r| r.slider));
+        let rows = page_rows(None, Page::Gamepad, &s, false, live);
+        assert_eq!(rows[0].glyph, Some(0xe3f3), "Circle decides");
+        let rows = page_rows(None, Page::Keyboard, &s, false, live);
+        assert_eq!(rows[2].value, "3.5");
+        assert!((rows[2].frame - 155.).abs() < 0.01);
     }
 }

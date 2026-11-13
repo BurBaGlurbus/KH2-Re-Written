@@ -90,6 +90,13 @@ pub struct Settings {
 pub struct SavedKeys {
     pub slots: Vec<[u32; 2]>,
     pub camera: [u32; 4],
+    /// The Gamepad page's Confirm (record +0x1e: Circle decides) and the
+    /// Keyboard page's Mouse Sensitivity (+0x24, 0..=40); None keeps what
+    /// the controls were read with.
+    #[serde(default)]
+    pub swap_confirm: Option<bool>,
+    #[serde(default)]
+    pub sensitivity: Option<u16>,
 }
 
 impl SavedKeys {
@@ -97,6 +104,8 @@ impl SavedKeys {
         Self {
             slots: b.slots.to_vec(),
             camera: b.camera,
+            swap_confirm: Some(b.swap_confirm),
+            sensitivity: Some(b.sensitivity),
         }
     }
 
@@ -106,6 +115,12 @@ impl SavedKeys {
             *slot = *saved;
         }
         b.camera = self.camera;
+        if let Some(swap) = self.swap_confirm {
+            b.swap_confirm = swap;
+        }
+        if let Some(n) = self.sensitivity {
+            b.sensitivity = n.min(40);
+        }
     }
 }
 
