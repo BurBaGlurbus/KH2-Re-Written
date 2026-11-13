@@ -442,6 +442,9 @@ pub fn finish(
                 if uniform {
                     game.autoplay_failed = true;
                 }
+                // A minimized window captures as 1x1 transparent, not as a
+                // rendered black frame.
+                let size = [image.width(), image.height()];
                 let mut file = OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -456,7 +459,7 @@ pub fn finish(
                 time.unpause();
                 game.event(
                     serde_json::json!({"event":"capture","index":index,"tick":tick,"action":action,
-                    "luma_range":[low,high],"uniform":uniform}),
+                    "luma_range":[low,high],"uniform":uniform,"size":size}),
                 );
             },
         );
