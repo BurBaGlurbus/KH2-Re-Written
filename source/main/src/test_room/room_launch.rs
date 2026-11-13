@@ -1316,6 +1316,7 @@ pub(super) fn prepare_with(
         sora_skinned: false,
         weapon_skinned: false,
         weapon2_skinned: false,
+        weapon_rigid: Vec::new(),
         display_bones: Vec::new(),
         blend_from_bones: Vec::new(),
         blend_from: None,

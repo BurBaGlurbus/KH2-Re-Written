@@ -89,7 +89,7 @@ pub fn present(
     mut roots: Query<&mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
     mut hands: Query<(&mut Transform, &mut Visibility), WeaponOnly>,
     parts: Query<(&SoraPart, &Mesh3d)>,
-    weapon_parts: Query<(&WeaponPart, &Mesh3d)>,
+    weapon_parts: Query<(Entity, &WeaponPart, &Mesh3d)>,
     mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
     mut weapon_skins: Query<&mut visual::skin::SkinPose, WeaponOnly>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -344,10 +344,23 @@ pub fn present(
             && pose.matrices.len() == bones.len()
             && pose.matrices != bones
         {
+            // Its parts sort by their posed bounds, as the CPU path's
+            // rewritten vertices did.
+            for (entity, part, handle) in &weapon_parts {
+                visual::mesh_upload::centre(
+                    handle.0.id(),
+                    entity,
+                    visual::skin::posed_centre(
+                        &game.weapon_indices[part.0],
+                        &game.weapon_rigid,
+                        &bones,
+                    ),
+                );
+            }
             pose.matrices = bones;
         }
     } else if let Some(pose) = keyblade_pose(&game, clip, frame) {
-        for (part, handle) in &weapon_parts {
+        for (_, part, handle) in &weapon_parts {
             let positions = game.weapon_indices[part.0]
                 .iter()
                 .map(|&i| pose[i as usize].to_array());
