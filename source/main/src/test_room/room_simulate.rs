@@ -1655,6 +1655,84 @@ pub fn simulate(
             drive_room::motion_effects(&mut game);
         }
     }
+    camera_tick(&mut game, &mut rig, tick, stick, &gallery, &targeting);
+    rig.fade.tick();
+    rig.previous_position = game.sora.player.position;
+    game.tick += 1;
+    if let Some(action) = step.started {
+        let position = game.sora.player.position;
+        let armed = game.sora.player.armed;
+        game.action_started = game.tick;
+        // A command Sora asked for (the manager's request): it ends a held
+        // reaction command (FUN_1403a89a0).
+        if !matches!(
+            action,
+            Action::Idle
+                | Action::Walk
+                | Action::Run
+                | Action::Fall
+                | Action::Land
+                | Action::StanceSwitch
+                | Action::Hurt(_)
+        ) {
+            game.reaction.request_made = true;
+        }
+        if game.logging() {
+            let motion = game.sora.player.motion_id(&game.clips);
+            let ptya_id = match action {
+                Action::Attack(i) | Action::AirAttack(i) => Some(game.clips.records[i].id),
+                _ => None,
+            };
+            let combo = [game.sora.player.combo.step, game.sora.player.combo.finish];
+            game.event(
+            serde_json::json!({"event":"action","tick":tick,"action":format!("{action:?}"),"armed":armed,
+            "position":position,"landed":step.landed,"motion":motion,"ptya":ptya_id,"combo":combo}),
+        );
+        }
+    }
+    // The joiner's Sora sounds and raises dust on the host, which sends both.
+    if !game.replica {
+        sora_sounds(&mut game);
+        sora_dust(&mut game);
+    }
+    sora_vibration(&mut game);
+    if tick.is_multiple_of(60) && game.logging() {
+        let (position, yaw, action) = (
+            game.sora.player.position,
+            game.sora.player.yaw,
+            game.sora.player.action,
+        );
+        let enemy = game.enemy.as_ref().map(|e| {
+            serde_json::json!({"position":e.enemy.position,"yaw":e.enemy.yaw,
+                "hp":e.enemy.hp,"act":format!("{:?}", e.enemy.current_act()),"motion":e.enemy.motion})
+        });
+        game.event(
+            serde_json::json!({"event":"state","tick":tick,"position":position,"yaw":yaw,
+            "action":format!("{action:?}"),"camera_eye":rig.camera.eye,"camera_yaw":rig.camera.yaw,
+            "camera_collision_triangles":rig.collision.polygons(),"camera_collision_hits":rig.collision_hits,
+            "enemy":enemy,
+            "npcs":area.as_deref().map(|a| a.current.npcs.iter().map(|n| serde_json::json!({
+                "kind":a.source.kinds[n.kind].name,"position":n.position.to_array(),"yaw":n.yaw,
+                "motion":n.ctl.motion,"talk":n.talk,"reaction":n.reaction,"alive":n.alive,"fade":n.fade,
+                "serial":n.serial,"point":n.entity,"act":n.act_name(),
+                "script":a.current.scripts.contains_key(&n.talk),
+                "target":a.source.kinds[n.kind].target.is_some()})).collect::<Vec<_>>())}),
+        );
+    }
+}
+
+/// The tick's camera: its inputs (pad, mouse, unattended orbits), first
+/// person and the zoom lock, the follow camera's step and the views that
+/// replace it (limits, extensions), and Sora's fade with first person.
+fn camera_tick(
+    game: &mut Game,
+    rig: &mut CameraRig,
+    tick: u64,
+    stick: Vec2,
+    gallery: &enemy_gallery::EnemyGallery,
+    targeting: &enemy_target::Targeting,
+) {
+    let room_hooks = hooks();
     // Camera inputs: Q/E or J/L and the right stick turn, -/= zoom, C
     // recenters (test-room bindings for the original's camera buttons).
     let mut turn = 0f32;
@@ -1751,31 +1829,31 @@ pub fn simulate(
     // FUN_1403babf0: the zoom lock is flag 0x8 of Sora's current action
     // (the carpet ride, the merman's float); pad bit 32 (R2) keeps manual
     // zoom allowed through it.
-    let action = zoom_action(&game);
+    let action = zoom_action(game);
     camera.zoom_locked = action.is_some_and(player::player_class::action::zoom_locked);
     camera.zoom_override = game.pad.held & (1 << 32) != 0;
-    log_zoom_lock(&mut game, action, camera.zoom_locked, rig.camera.radius);
+    log_zoom_lock(game, action, camera.zoom_locked, rig.camera.radius);
     // Mode 3 ends with its object, or when the lock button changes mode.
-    if game.camera_watch.is_some() && boss::watch_anchor(&game, &gallery).is_none() {
+    if game.camera_watch.is_some() && boss::watch_anchor(game, gallery).is_none() {
         game.camera_watch = None;
     }
-    camera.watch_target = boss::watch_anchor(&game, &gallery).map(to_world);
+    camera.watch_target = boss::watch_anchor(game, gallery).map(to_world);
     camera.lock_target = if game.target_locked {
         targeting
             .holder
             .target
-            .and_then(|id| enemy_target::camera_anchor(&game, &gallery, id))
+            .and_then(|id| enemy_target::camera_anchor(game, gallery, id))
             .map(to_world)
     } else {
         None
     };
     // Chicken Little's limit: camera mode 9 on his aim point
     // (FUN_140178760), turned to a target as it is locked.
-    if let Some((aim, _, recenter)) = summon::aim_view(&game) {
+    if let Some((aim, _, recenter)) = summon::aim_view(game) {
         camera.aim = Some(to_world(aim));
         camera.aim_recenter = recenter;
     }
-    follow_hang(&mut game, &mut rig.camera);
+    follow_hang(game, &mut rig.camera);
     let CameraRig {
         camera: follow,
         collision,
@@ -1783,7 +1861,7 @@ pub fn simulate(
         ..
     } = &mut *rig;
     let hits = std::cell::Cell::new(0);
-    let spheres = enemy_target::camera_spheres(&gallery, to_world);
+    let spheres = enemy_target::camera_spheres(gallery, to_world);
     follow.tick_with(
         &camera,
         &|a, b| {
@@ -1796,7 +1874,7 @@ pub fn simulate(
     *collision_hits += hits.get();
     // An extension's camera over the follow camera.
     rig.extra_view = (room_hooks.camera_tick)(
-        &mut game,
+        game,
         &extension::CameraFrame {
             turn,
             height: zoom,
@@ -1828,69 +1906,6 @@ pub fn simulate(
             FadeRamp::SHOWN
         };
         rig.was_aiming = rig.camera.aiming;
-    }
-    rig.fade.tick();
-    rig.previous_position = game.sora.player.position;
-    game.tick += 1;
-    if let Some(action) = step.started {
-        let position = game.sora.player.position;
-        let armed = game.sora.player.armed;
-        game.action_started = game.tick;
-        // A command Sora asked for (the manager's request): it ends a held
-        // reaction command (FUN_1403a89a0).
-        if !matches!(
-            action,
-            Action::Idle
-                | Action::Walk
-                | Action::Run
-                | Action::Fall
-                | Action::Land
-                | Action::StanceSwitch
-                | Action::Hurt(_)
-        ) {
-            game.reaction.request_made = true;
-        }
-        if game.logging() {
-            let motion = game.sora.player.motion_id(&game.clips);
-            let ptya_id = match action {
-                Action::Attack(i) | Action::AirAttack(i) => Some(game.clips.records[i].id),
-                _ => None,
-            };
-            let combo = [game.sora.player.combo.step, game.sora.player.combo.finish];
-            game.event(
-            serde_json::json!({"event":"action","tick":tick,"action":format!("{action:?}"),"armed":armed,
-            "position":position,"landed":step.landed,"motion":motion,"ptya":ptya_id,"combo":combo}),
-        );
-        }
-    }
-    // The joiner's Sora sounds and raises dust on the host, which sends both.
-    if !game.replica {
-        sora_sounds(&mut game);
-        sora_dust(&mut game);
-    }
-    sora_vibration(&mut game);
-    if tick.is_multiple_of(60) && game.logging() {
-        let (position, yaw, action) = (
-            game.sora.player.position,
-            game.sora.player.yaw,
-            game.sora.player.action,
-        );
-        let enemy = game.enemy.as_ref().map(|e| {
-            serde_json::json!({"position":e.enemy.position,"yaw":e.enemy.yaw,
-                "hp":e.enemy.hp,"act":format!("{:?}", e.enemy.current_act()),"motion":e.enemy.motion})
-        });
-        game.event(
-            serde_json::json!({"event":"state","tick":tick,"position":position,"yaw":yaw,
-            "action":format!("{action:?}"),"camera_eye":rig.camera.eye,"camera_yaw":rig.camera.yaw,
-            "camera_collision_triangles":rig.collision.polygons(),"camera_collision_hits":rig.collision_hits,
-            "enemy":enemy,
-            "npcs":area.as_deref().map(|a| a.current.npcs.iter().map(|n| serde_json::json!({
-                "kind":a.source.kinds[n.kind].name,"position":n.position.to_array(),"yaw":n.yaw,
-                "motion":n.ctl.motion,"talk":n.talk,"reaction":n.reaction,"alive":n.alive,"fade":n.fade,
-                "serial":n.serial,"point":n.entity,"act":n.act_name(),
-                "script":a.current.scripts.contains_key(&n.talk),
-                "target":a.source.kinds[n.kind].target.is_some()})).collect::<Vec<_>>())}),
-        );
     }
 }
 
