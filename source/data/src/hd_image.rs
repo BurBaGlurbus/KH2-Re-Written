@@ -69,10 +69,13 @@ fn invalid(message: &str) -> io::Error {
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
-/// The longest side an HD image may have: the renderer's 2D texture limit
-/// (wgpu's default). Some installed textures are tall strips (Mulan's
-/// 192 x 7296); the total size stays bounded by the RGBA limits.
-pub const MAX_SIDE: u32 = 8192;
+/// The longest side an HD image may have: the 2D texture limit of the
+/// D3D11 feature levels the PC exe asks for (11_1, 11_0; FUN_14013ef00).
+/// Some installed textures are tall strips (Mulan's 192 x 7296, a Pride
+/// Lands lion's 704 x 8960); the total size stays bounded by the RGBA
+/// limits. A device that takes less halves the image when it is made
+/// (`visual::texture_limit`).
+pub const MAX_SIDE: u32 = 16384;
 
 fn dimensions(width: u32, height: u32) -> io::Result<()> {
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {

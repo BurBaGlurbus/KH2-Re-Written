@@ -733,6 +733,8 @@ pub fn rgba_image(
     pixels: Vec<u8>,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
+    // Longer than the device takes: halved to fit (crate::texture_limit).
+    let (width, height, pixels) = crate::texture_limit::fit(width, height, pixels);
     let mut image = Image::new(
         Extent3d {
             width,
@@ -776,6 +778,7 @@ pub fn static_rgba_image(
     pixels: Vec<u8>,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
+    let (width, height, pixels) = crate::texture_limit::fit(width, height, pixels);
     let mut image = Image::new(
         Extent3d {
             width,
