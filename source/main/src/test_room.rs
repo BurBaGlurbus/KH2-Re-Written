@@ -265,8 +265,8 @@ pub use room_sound::{
 mod room_spawn;
 pub use room_spawn::{
     MODEL_TEXTURES, MergedChunk, ModelTextureCache, Startup, model_texture, setup, spawn_model,
-    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_sora_body, spawn_weapon,
-    weapon_bind_bones, world_matrices,
+    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
+    spawn_sora_body, spawn_weapon, weapon_bind_bones, world_matrices,
 };
 use room_spawn::{Parts, spawn_parts};
 mod room_state;

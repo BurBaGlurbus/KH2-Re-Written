@@ -96,8 +96,17 @@ pub(super) fn to_scene(p: [f32; 3]) -> Vec3 {
 pub(super) fn present(
     wm: Res<WorldMap>,
     bobs: Option<Res<BobState>>,
-    mut roots: Query<(&ActorRoot, &mut Transform, &mut Visibility), Without<ActorPart>>,
+    mut roots: Query<
+        (
+            &ActorRoot,
+            &mut Transform,
+            &mut Visibility,
+            Option<&mut visual::skin::SkinPose>,
+        ),
+        Without<ActorPart>,
+    >,
     mut parts: Query<(
+        Entity,
         &ActorPart,
         &Mesh3d,
         &MeshMaterial3d<FogMaterial>,
@@ -119,17 +128,19 @@ pub(super) fn present(
     mut blends: Local<HashMap<usize, BlendTrack>>,
     mut posed: ResMut<PosedBones>,
     mut poses: Local<HashMap<usize, Vec<[f32; 3]>>>,
+    mut gpu: Local<GpuActors>,
 ) {
     if *shown == Some(wm.tick) {
         return;
     }
     *shown = Some(wm.tick);
+    gpu.posed.clear();
     // This tick's posed vertices by actor (kept for their capacity; an
     // actor not posed this tick has none).
     for pose in poses.values_mut() {
         pose.clear();
     }
-    for (root, mut transform, mut visibility) in &mut roots {
+    for (root, mut transform, mut visibility, skin) in &mut roots {
         let a = &wm.actors[root.0];
         *visibility = if a.drawn {
             Visibility::Inherited
@@ -184,7 +195,6 @@ pub(super) fn present(
                 }
             }
             track.joints = joints;
-            poses.insert(root.0, positions);
             // Row-vector matrix words: Bevy's column-major layout of the
             // same transform.
             let bones = posed.0.entry(root.0).or_default();
@@ -194,9 +204,19 @@ pub(super) fn present(
                     .iter()
                     .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits))),
             );
+            // Skinned on the GPU: the same matrices go to its SkinPose, and its
+            // parts find no vertices to write below.
+            if let Some(mut skin) = skin {
+                if skin.matrices != *bones {
+                    skin.matrices.clone_from(bones);
+                }
+                positions.clear();
+                gpu.posed.insert(root.0);
+            }
+            poses.insert(root.0, positions);
         }
     }
-    for (part, handle, material, mut visibility) in &mut parts {
+    for (entity, part, handle, material, mut visibility) in &mut parts {
         let a = &wm.actors[part.actor];
         let Some(model) = &a.model else { continue };
         // Frame triggers 26 / 27 [I: the part mask counts the model's
@@ -218,6 +238,24 @@ pub(super) fn present(
         {
             m.base.base_color = color;
             m.base.alpha_mode = alpha;
+        }
+        // Skinned on the GPU, a see-through part still sorts by its posed
+        // bounds, as the vertices written here would have placed them.
+        if gpu.posed.contains(&part.actor) {
+            if alpha != AlphaMode::Opaque
+                && let Some(bones) = posed.0.get(&part.actor)
+            {
+                let rigid = gpu
+                    .rigid
+                    .entry(part.actor)
+                    .or_insert_with(|| model.skinning.rigid().unwrap_or_default());
+                visual::mesh_upload::centre(
+                    handle.0.id(),
+                    entity,
+                    visual::skin::posed_centre(&model.parts[part.part].indices, rigid, bones),
+                );
+            }
+            continue;
         }
         let Some(pose) = poses.get(&part.actor).filter(|p| !p.is_empty()) else {
             continue;
@@ -279,6 +317,14 @@ pub(super) fn present(
             }
         }
     }
+}
+
+/// The actors skinned on the GPU and posed this tick, and each one's
+/// vertices as (bone, coordinates) for its see-through parts' sort centres.
+#[derive(Default)]
+pub(super) struct GpuActors {
+    posed: std::collections::HashSet<usize>,
+    rigid: HashMap<usize, Vec<(u16, [f32; 3])>>,
 }
 
 /// An actor's last shown motion and joints, and the crossfade from the

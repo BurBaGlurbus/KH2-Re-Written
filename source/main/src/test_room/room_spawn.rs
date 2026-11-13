@@ -68,10 +68,14 @@ pub fn spawn_sora_body(
     (skinned, part_indices)
 }
 
+/// A model's vertices as (bone, coordinates in its space): `Skinning::rigid`.
+pub type RigidVertices = Vec<(u16, [f32; 3])>;
+
 /// Spawns a Keyblade's parts under its hand: skinned on the GPU from the
 /// hand's `SkinPose` when the model has one bone per vertex and `bones` (its
 /// first pose) fits its skeleton, else posed on the CPU at `pose`. Returns
-/// whether it is skinned, and each spawned part's (ordinal, entity).
+/// its vertices as (bone, coordinates) when it is skinned, and each spawned
+/// part's (ordinal, entity).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_weapon(
     commands: &mut Commands,
@@ -82,7 +86,7 @@ pub fn spawn_weapon(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
-) -> (bool, Vec<(usize, Option<Entity>)>) {
+) -> (Option<RigidVertices>, Vec<(usize, Option<Entity>)>) {
     let rigid = weapon.skinning.rigid().filter(|_| visual::skin::enabled());
     if let (Some(rigid), Some(bones)) = (rigid, bones)
         && bones.len() == weapon.skinning.bones.len()
@@ -91,11 +95,11 @@ pub fn spawn_weapon(
             .entity(hand)
             .insert(visual::skin::SkinPose::new(bones));
         let parts = spawn_skinned_model(commands, weapon, &rigid, hand, meshes, materials, images);
-        return (true, parts);
+        return (Some(rigid), parts);
     }
     commands.entity(hand).remove::<visual::skin::SkinPose>();
     (
-        false,
+        None,
         spawn_model(commands, weapon, pose, hand, meshes, materials, images),
     )
 }
@@ -192,6 +196,32 @@ pub fn spawn_model_shaded(
         commands,
         model,
         Parts::Posed(pose),
+        parent,
+        meshes,
+        materials,
+        images,
+        Some(&every),
+    )
+}
+
+/// `spawn_skinned_model` with `spawn_model_shaded`'s vertex colours and
+/// per-part blending.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_skinned_model_shaded(
+    commands: &mut Commands,
+    model: &model_inspection::InspectionModel,
+    rigid: &[(u16, [f32; 3])],
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    alpha: &dyn Fn(u32) -> AlphaMode,
+) -> Vec<(usize, Option<Entity>)> {
+    let every = |w| Some(alpha(w));
+    spawn_parts(
+        commands,
+        model,
+        Parts::Skinned(rigid),
         parent,
         meshes,
         materials,
@@ -1132,7 +1162,8 @@ pub fn setup(
         &mut materials,
         &mut images,
     );
-    game.weapon_skinned = weapon_skinned;
+    game.weapon_skinned = weapon_skinned.is_some();
+    game.weapon_rigid = weapon_skinned.unwrap_or_default();
     for (ordinal, entity) in weapon_parts {
         weapon_indices.push(weapon.parts[ordinal].indices.clone());
         if let Some(entity) = entity {
