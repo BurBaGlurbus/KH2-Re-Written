@@ -193,6 +193,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         colosseum_prize,
         struggle_prize,
         struggle_orbs,
+        items,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -481,6 +482,25 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                         log,
                         serde_json::json!({"event":"gallery_item_drop","tick":tick,"actor":actor.id,"item":item}),
                     );
+                    // FUN_1403f8170: the item's treasure box at the kill, as
+                    // `prize_room::kill` drops it; `prize_room::tick` lands
+                    // it and gives it to Sora when he comes near.
+                    if let Some(style) = items
+                        .as_ref()
+                        .and_then(|i| i.src.box_styles.get(&item))
+                        .and_then(|&s| player::enemy_prizes::box_style(s))
+                    {
+                        let id = rt.next_drop;
+                        rt.next_drop += 1;
+                        let r = [(); 4].map(|_| rt.rng.range(0., 1.));
+                        rt.drops.push(player::enemy_prizes::ItemDrop::spawn(
+                            id,
+                            item,
+                            style,
+                            [at[0], floor.max(at[1]) + 20., at[2]],
+                            r,
+                        ));
+                    }
                 }
             }
         }

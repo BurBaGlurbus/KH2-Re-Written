@@ -794,6 +794,20 @@ pub fn jump_to_field(
     );
 }
 
+/// [Tour aid] `KH2RW_TOUR_FIELD_JUMP=<tick>:<world>:<area>:<entrance>`: at
+/// that tick an unattended run leaves as a door to that place does
+/// (`jump_to_field`): the save image, stock and all, goes to `--save-dump`
+/// and the run stops, so a later run can start there with `--load-image`.
+pub fn tour_field_jump(tick: u64) -> Option<(u8, u8, u8)> {
+    let v = std::env::var("KH2RW_TOUR_FIELD_JUMP").ok()?;
+    let mut parts = v.split(':').map(|p| p.trim().parse::<u64>().ok());
+    if parts.next()?? != tick {
+        return None;
+    }
+    let mut next = || u8::try_from(parts.next()??).ok();
+    Some((next()?, next()?, next()?))
+}
+
 /// FUN_1402ed110's copy: the running game into the image.
 pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
     let mut d = game.save.base.clone();
@@ -1407,21 +1421,28 @@ impl JournalSave {
                 (data.u32_at(at) as u8, data.u32_at(at + 4))
             })
             .collect();
-        let (moogle_seen, materials, collections, recipes) =
-            player::synthesis::Save::read(|at| data.u8_at(at)).journal();
         Self {
             limit_counts,
             minigames,
             menu_flags: read_bits(data, state::MENU_FLAGS, state::MENU_FLAG_WORDS * 4),
-            synthesis: journal::Synthesis {
-                moogle_seen,
-                level: data.u8_at(state::SYNTHESIS_LEVEL),
-                materials,
-                collections,
-                recipes,
-            },
+            synthesis: Self::synthesis(data),
             opened_bits: read_bits(data, state::CHESTS, state::CHEST_BYTES),
             story_flags: read_bits(data, state::FLAGS, state::FLAG_WORDS * 4),
+        }
+    }
+
+    /// The Synthesis Notes' numbers from the image's synthesis block
+    /// (FUN_1403397b0 reads the live save); a workshop that closes writes
+    /// the block, so the journal reads it again then (`shop_room::close`).
+    pub fn synthesis(data: &SaveData) -> journal::Synthesis {
+        let (moogle_seen, materials, collections, recipes) =
+            player::synthesis::Save::read(|at| data.u8_at(at)).journal();
+        journal::Synthesis {
+            moogle_seen,
+            level: data.u8_at(state::SYNTHESIS_LEVEL),
+            materials,
+            collections,
+            recipes,
         }
     }
 }

@@ -10581,6 +10581,13 @@ pub fn simulate(
         }
         // The Light Cycle's prompt task (FUN_14040c640) after the zones asked.
         light_cycle_race::prompt_tick(&mut game);
+        // [Tour aid] `KH2RW_TOUR_FIELD_JUMP` (game_save.rs).
+        if game.autoplay.is_some()
+            && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
+            && let Some(place) = game_save::tour_field_jump(tick)
+        {
+            game_save::jump_to_field(&mut game, c, Some(a), place);
+        }
         // A door's fade to black is done: the next world opens (game_save.rs).
         if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
             && a.pending.is_some()

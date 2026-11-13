@@ -275,15 +275,16 @@ pub fn open(
     }
     let mut stock = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
     // [Tour aid] `KH2RW_TOUR_STOCK=<n>`: a workshop opened by the tour hands
-    // over n of every material and one of every recipe, so a synthesis can
-    // be made without a battle first.
+    // over n of every material the stock lacks and one of every recipe, so a
+    // synthesis can be made without a battle first; materials already in the
+    // stock (won in battle) keep their own counts.
     if goods.synthesize
         && let Some(n) = std::env::var("KH2RW_TOUR_STOCK")
             .ok()
             .and_then(|v| v.parse::<u8>().ok())
     {
         for i in table.iter().filter(|i| i.kind == 0x10) {
-            stock.insert(i.id, n);
+            stock.entry(i.id).or_insert(n);
         }
         for r in src.mixdata.iter().flat_map(|m| &m.recipes) {
             stock.entry(r.id).or_insert(1);
@@ -431,6 +432,9 @@ fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
     game.save.base.set_u8(NOTICES, data.notices);
     if let Some(s) = data.synthesis {
         s.save.write(|at, v| game.save.base.set_u8(at, v));
+        // The journal's Synthesis Notes read the save the game keeps
+        // (FUN_1403397b0); the camp's copy follows the block just written.
+        c.journal_save.synthesis = game_save::JournalSave::synthesis(&game.save.base);
         c.shop_flags.extend(s.story_flags);
         // `--save-dump <file>`: the save image as the workshop left it (tests).
         if let Some(path) = &game.save.dump {
