@@ -278,4 +278,21 @@ Measured 2026-11-12, release `perf-diag` builds with Skate 3: base is `f13e3443`
 | base | 61.0 | 2,411 | 2,741 | 1.26 MiB | 10.5 |
 | head | 57.8 | 2,321 | 2,740 | 1.26 MiB | 10.3 |
 
+### The whole-code-base pass
+
+Measured 2026-11-12 in alternating pairs on a loaded PC: base `6982f083` with the perf-record fix, head the reverted branch head (no GPU skinning). Allocations are per frame after the first 120 frames; CPU moves 10 to 20% between runs here.
+
+| Mode | Allocations / frame | MiB / frame | Process CPU (s) | First frame (ms) |
+|---|---|---|---|---|
+| Test room autoplay | 2,592 → 2,455 | 1.20 → 1.02 | 69.5 → 68.1 | 2,600 → 2,204 |
+| Twilight Town tour | 2,935 → 2,747 | 1.53 → 1.30 | 80.0 → 81.6 | 3,098 → 2,993 |
+| Party battle | 4,610 → 4,097 | 2.08 → 1.73 | 28.5 → 27.8 | 2,948 → 2,716 |
+| Magic tour | 2,216 → 1,974 | 0.97 → 0.78 | 110.2 → 96.2 | 3,508 → 2,447 |
+| Drive tour | 4,192 → 3,536 | 1.90 → 1.63 | 331.3 → 339.8 | 2,913 → 5,316 (loaded) |
+| World map (three pairs) | 9,976–11,980 → 4,906–5,358 | 8.4–9.8 → 3.3–3.6 | 22.0–26.5 → 20.1–25.7 | |
+| Gummi flight | 1,211 → 1,208 | 0.27 → 0.26 | 40.3 → 30.6 | |
+| Cutscene | 5,985 → 5,720 | 3.75 → 2.44 | 30.5 → 27.5 | |
+
+Skate 3, the launcher and a cold start were not measured (they need a player or a flushed file cache).
+
 Moved code costs the same. A `perf-trace` run puts the rewrite's own systems under 1 ms of a frame (mesh uploads 0.18 ms, the party's `present` 0.17 ms, Sora's `present` 0.13 ms); the main thread is busy about 3.1 ms and the render app about 3.8 ms, almost all of it Bevy's pipeline. See [the task record](../tasks/T650-readability-refactor.md).
