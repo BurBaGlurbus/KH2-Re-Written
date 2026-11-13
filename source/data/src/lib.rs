@@ -94,6 +94,39 @@ pub struct IndexInventory {
     pub overlapping_ranges: usize,
     pub name_resolution: String,
     pub entries: Vec<HedEntry>,
+    /// Each name digest's first ordinal, made on the first lookup
+    /// (`first_ordinal`) and shared by every reader of this index.
+    #[serde(skip)]
+    first_ordinals: FirstOrdinals,
+}
+
+/// The digest -> first ordinal map of an index (`IndexInventory::first_ordinal`).
+#[derive(Default)]
+struct FirstOrdinals(std::sync::OnceLock<std::collections::HashMap<[u8; 16], usize>>);
+
+impl std::fmt::Debug for FirstOrdinals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FirstOrdinals")
+    }
+}
+
+impl IndexInventory {
+    /// The first record with name digest `hash`, as a scan from the start
+    /// finds it: the map of digests to first ordinals is built on the first
+    /// call (an area's open looks up about 1,200 names) and kept.
+    pub fn first_ordinal(&self, hash: &[u8; 16]) -> Option<usize> {
+        self.first_ordinals
+            .0
+            .get_or_init(|| {
+                let mut map = std::collections::HashMap::with_capacity(self.entries.len());
+                for (ordinal, e) in self.entries.iter().enumerate() {
+                    map.entry(e.name_hash).or_insert(ordinal);
+                }
+                map
+            })
+            .get(hash)
+            .copied()
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -197,6 +230,7 @@ pub fn read_hed(bytes: &[u8], package_length: u64) -> io::Result<IndexInventory>
         name_resolution: "all name hashes retained as unknown; no filename dictionary applied"
             .into(),
         entries,
+        first_ordinals: FirstOrdinals::default(),
     })
 }
 
