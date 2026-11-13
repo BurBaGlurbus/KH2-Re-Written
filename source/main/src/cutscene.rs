@@ -7,10 +7,13 @@ mod collide;
 mod crowd_shots;
 mod frame;
 mod fx;
+mod landing;
 mod layout;
 mod load;
 mod musical;
+mod root_motion;
 pub(crate) mod screen;
+mod slope_tilt;
 mod stage;
 mod texa;
 
@@ -73,6 +76,14 @@ struct ActorRuntime {
     look_bone: Option<usize>,
     /// Its map body (SeqBgcol 0x0C).
     body: Option<collision::Body>,
+    /// Made on the event class, so its motion's root moves it
+    /// (`root_motion`): every objentry type but 7, 0x16 and 0x18
+    /// (FUN_1403df930), and not a crowd.
+    root_motion: bool,
+    /// Its second and third map bodies (`slope_tilt`).
+    tilt: Option<[data::object_collision::Entry; 2]>,
+    /// Its set's land motion and the one queued after it (`landing`).
+    landing: Option<landing::Motions>,
 }
 
 #[derive(Resource)]
@@ -855,14 +866,27 @@ fn present(
             *visibility = Visibility::Hidden;
             continue;
         };
-        let Some(motion) = actor.motions.get(&state.animation.name) else {
-            *visibility = Visibility::Hidden;
-            continue;
-        };
+        // After a landing the set's motions 5 and 0 play until the next
+        // record (`landing`).
+        let (motion, motion_frame) =
+            match actor.landing.as_ref().and_then(|l| {
+                landing::playing(l, grounds.landed(root.0), state.animation.start, frame)
+            }) {
+                Some((m, start, t, _)) => (m, start + t),
+                None => {
+                    let Some(motion) = actor.motions.get(&state.animation.name) else {
+                        *visibility = Visibility::Hidden;
+                        continue;
+                    };
+                    (
+                        &**motion,
+                        state.animation.motion_start as f32 + state.elapsed,
+                    )
+                }
+            };
         // The motion free-runs from the record's frame at 30 motion
         // frames per second; past its end it jumps to FrameReturn (equal
         // to the end holds the last pose, earlier loops) [core-spec].
-        let motion_frame = state.animation.motion_start as f32 + state.elapsed;
         let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
         let motion_frame = if motion_frame > end && ret < end {
             ret + (motion_frame - end) % (end - ret)
@@ -974,6 +998,31 @@ fn present(
             // frame (cutscene::frame), as the exe's object matrix has them.
             *transform =
                 frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
+            // FUN_1403ccb90 → FUN_1403cd220: on the map, in the ground
+            // action, the turn follows the floor under the 2nd and 3rd body.
+            if let (Some(pair), Some(world), Some(b)) = (
+                actor.tilt.as_ref(),
+                grounds.world.as_ref(),
+                bones.get(&root.0),
+            ) && grounds.on_ground(root.0)
+                && let Some(q) = slope_tilt::tilt(
+                    pair,
+                    &transform,
+                    |i| b.get(i).copied(),
+                    |a, c| world.segment(a, c, collide::EVENT_CLASS).map(|h| h.0),
+                )
+            {
+                let whole = frame.floor() as i32;
+                if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id + 2000, whole)) {
+                    let pitch = (q * Vec3::Z).y.asin().to_degrees();
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"event":"event_tilt","actor":actor.id,"frame":whole,
+                            "pitch_degrees":pitch,"turn_degrees":transform.rotation.angle_between(q).to_degrees()})
+                    );
+                }
+                transform.rotation = q;
+            }
         } else {
             *transform = Transform::default();
         }
@@ -1619,6 +1668,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             model: a.model,
             look_bone: a.look_bone,
             body: a.body,
+            root_motion: a.root_motion,
+            tilt: a.tilt,
+            landing: a.landing.map(|(land, after)| landing::Motions {
+                land: Arc::new(land),
+                after: after.map(Arc::new),
+            }),
         })
         .collect::<Vec<_>>();
     // The look-at records and the actors' look bones (event 0x36).

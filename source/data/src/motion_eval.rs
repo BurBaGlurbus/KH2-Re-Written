@@ -1959,6 +1959,50 @@ impl ExprContext<'_> {
     }
 }
 
+/// The root-position curves alone at `frame` (the root [`evaluate`] reads):
+/// the motion's root translation and rotation in model space, without
+/// evaluating the joints. A raw motion has a root translation only. The exe
+/// samples this for root motion (FUN_1403c8520, motion vtable +0x28).
+pub fn root_at(m: &InterpolatedMotion, frame: f32) -> io::Result<Local> {
+    if let Some(raw) = &m.raw {
+        let (_, translation) = raw.sample(frame)?;
+        return Ok(Local {
+            scale: [1.; 3],
+            rotation: [0.; 3],
+            translation,
+        });
+    }
+    let mut root = Local {
+        scale: [1.; 3],
+        rotation: [0.; 3],
+        translation: m
+            .root
+            .bytes
+            .get(32..44)
+            .map(|b| [float(b, 0), float(b, 4), float(b, 8)])
+            .unwrap_or([0.; 3]),
+    };
+    let Some(indices) = m.root.bytes.get(48..84) else {
+        return Ok(root);
+    };
+    for channel in 0..9 {
+        let Ok(index) = usize::try_from(word(indices, channel * 4) as i32) else {
+            continue;
+        };
+        let curve = if index < m.forward_curves.len() {
+            m.forward_curves.get(index)
+        } else {
+            m.inverse_curves.get(index - m.forward_curves.len())
+        };
+        if let Some(curve) = curve
+            && let Some(v) = sample_curve(m, curve, frame)?
+        {
+            set_channel(&mut root, channel as u8, v);
+        }
+    }
+    Ok(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

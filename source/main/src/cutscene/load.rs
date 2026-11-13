@@ -38,6 +38,12 @@ pub struct Actor {
     pub look_bone: Option<usize>,
     /// Its map body (SeqBgcol 0x0C, `super::collide::event_body`).
     pub body: Option<collision::Body>,
+    /// Made on the event class (`super::root_motion`).
+    pub root_motion: bool,
+    /// Its second and third map bodies (`super::slope_tilt`).
+    pub tilt: Option<[data::object_collision::Entry; 2]>,
+    /// Its motion set's motions 5 and 0, for a landing (`super::landing`).
+    pub landing: Option<(InterpolatedMotion, Option<InterpolatedMotion>)>,
 }
 
 /// An mdlx's look bone, from its object collision (BAR type 23).
@@ -179,6 +185,38 @@ pub struct PauseSource {
     /// The definition's item messages (sys.bar), in item order.
     pub texts: Vec<Vec<u8>>,
     pub font: SystemFont,
+}
+
+/// The object's motion set's motions 5 (land) and 0 (FUN_1403b7890 /
+/// FUN_1403cb940 play 5 and queue 0), by the set's motion slots
+/// (FUN_1403c7c50, an event object out of battle); None when the set has no
+/// motion 5.
+fn landing_motions(
+    source: &ProbeSource,
+    library: &Library,
+    entry: &objentry::ObjectEntry,
+) -> Option<(InterpolatedMotion, Option<InterpolatedMotion>)> {
+    let name = String::from_utf8_lossy(&entry.animation_name).into_owned();
+    if name.is_empty() {
+        return None;
+    }
+    let name = if name.ends_with(".mset") {
+        name
+    } else {
+        format!("{name}.mset")
+    };
+    let found = library.find(&format!("obj/{name}"))?;
+    let set = data::motion::MotionSetSelection {
+        index: found.index.to_owned(),
+        ordinal: found.ordinal,
+        name_hash: found.name_hash,
+        battle: false,
+        has_weapon: false,
+    };
+    let mut read = data::motion::read_motion_ids_optional(source, &set, &[5, 0]).ok()?;
+    let after = read.pop().flatten().map(|m| m.motion);
+    let land = read.pop().flatten()?.motion;
+    Some((land, after))
 }
 
 fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16])> {
@@ -387,6 +425,9 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 model: InspectionModel::empty(),
                 look_bone: None,
                 body: None,
+                root_motion: false,
+                tilt: None,
+                landing: None,
             });
             continue;
         }
@@ -402,11 +443,26 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         )?;
         let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
         let look = archive.as_deref().and_then(look_bone);
-        let body = archive
+        let entries = archive
             .as_deref()
             .and_then(object_collision)
             .and_then(|b| data::object_collision::read(b).ok())
-            .and_then(|e| super::collide::event_body(&e, entry.object_type));
+            .unwrap_or_default();
+        let body = super::collide::event_body(&entries, entry.object_type);
+        let tilt = super::slope_tilt::entries(&entries, entry.object_type);
+        // Only an object with a map body falls and lands.
+        let landing = if body.is_some() {
+            landing_motions(source, &library, entry)
+        } else {
+            None
+        };
+        if let Some((land, after)) = &landing {
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"event_land_motions","actor":id,
+                    "land_window":land.frame_window().ok(),"then_motion_0":after.is_some()})
+            );
+        }
         actors.push(Actor {
             id,
             name,
@@ -414,6 +470,9 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             model: models.remove(0),
             look_bone: look,
             body,
+            root_motion: !matches!(entry.object_type, 7 | 0x16 | 0x18),
+            tilt,
+            landing,
         });
     }
 
