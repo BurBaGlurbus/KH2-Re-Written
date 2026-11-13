@@ -112,6 +112,7 @@ pub mod fighter;
 pub use fighter::{Fighter, Vitals};
 pub mod area_reset;
 pub mod boss_fight;
+mod bound_object;
 pub mod carpet_room;
 pub mod form_blade_sound;
 pub mod game_over;
@@ -1627,6 +1628,12 @@ pub struct Game {
     /// Gallery actors whose object is stopped this tick (stop requests,
     /// obj+0x64c bit 0: FUN_1403baad0).
     pub actor_stopped: std::collections::HashSet<u64>,
+    /// What an effect started with a gallery actor reads of it each tick
+    /// (FUN_1402c5f70 / FUN_1402c58f0); gone once the actor is deleted.
+    actor_held: HashMap<u64, bound_object::Held>,
+    /// Placed requests muted this frame: their effect is not drawn or its
+    /// object is stopped (FUN_1402c58f0 -> FUN_1401df020).
+    pub sound_mute: Vec<u32>,
     /// Vibration: the waves, the running one, this tick's motor bytes (set
     /// once per simulation tick, sent to the pad by `rumble_output`) and the
     /// frame trigger 31 scan.
@@ -2540,6 +2547,7 @@ impl Game {
             self.sound_key_stops.push(key);
         }
         self.actor_stopped.remove(&id);
+        self.actor_held.remove(&id);
     }
 
     pub fn event(&mut self, value: serde_json::Value) {
@@ -12559,6 +12567,7 @@ pub fn play_sounds(
     // A playing request follows its effect (FUN_1401deee0 every frame;
     // FUN_1401374e0 then moves the voice).
     let follow = std::mem::take(&mut game.sound_follow);
+    let mute = std::mem::take(&mut game.sound_mute);
     let Audio {
         output,
         placed,
@@ -12620,7 +12629,14 @@ pub fn play_sounds(
                 }
             }
         });
+        // FUN_1401df020: a request whose effect is not drawn (or whose
+        // object is stopped) is muted for the frame; the next move clears
+        // it (FUN_1401deee0).
+        for id in mute {
+            mixer.mute(id, true);
+        }
         for (id, at) in follow {
+            mixer.mute(id, false);
             let Some(&(raw, music, positional)) = placed.get(&id) else {
                 continue;
             };
@@ -18908,6 +18924,8 @@ fn prepare_with(
         sound_fades: Vec::new(),
         sound_key_stops: Vec::new(),
         actor_stopped: std::collections::HashSet::new(),
+        actor_held: HashMap::new(),
+        sound_mute: Vec::new(),
         vibration: loaded.vibration.take(),
         rumble: player::vibration::Playback::default(),
         motors: [0; 2],

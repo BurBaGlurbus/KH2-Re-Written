@@ -1022,6 +1022,19 @@ pub fn frame(game: &Game) -> Option<(Vec3, f32)> {
     (!a.gone()).then(|| (a.position(), a.yaw()))
 }
 
+/// What an effect started with the summon reads of it (FUN_1403ba720: None
+/// once it is gone): its motion, its class hide, its stop and its motion's
+/// range 0x27 (+0x18c bit 29).
+pub fn held(game: &Game) -> Option<super::bound_object::Held> {
+    let a = game.summon.as_ref()?.actor.as_ref()?;
+    (!a.gone()).then(|| super::bound_object::Held {
+        motion: super::bound_object::MotionKey::Serial(a.brain.serial()),
+        hidden: a.brain.hidden(),
+        stopped: a.brain.stopped(),
+        cut: a.brain.motion_flags() & 0x2000_0000 != 0,
+    })
+}
+
 /// The effect calls the summon's scripts made this tick, each on the PAX
 /// of the object whose script made it (FUN_1403cc650's object effects:
 /// the summon's own, or a made object's such as Chicken Little's

@@ -2509,6 +2509,10 @@ impl ScriptBrain {
     pub fn gone(&self) -> bool {
         self.object.sys.gone
     }
+    /// The script's class hide (1:133 / 1:134).
+    pub fn hidden(&self) -> bool {
+        self.object.sys.hidden
+    }
     pub fn description(&self) -> String {
         self.object
             .acts

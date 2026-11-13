@@ -70,6 +70,9 @@ struct Voice {
     /// stops (or pauses) the voice.
     fade: Option<(f32, f32, FadeEnd)>,
     paused: bool,
+    /// Plays on silent (a placed request muted for the frame, request
+    /// +0x28 bit 3 of FUN_1401df020; the next move clears it).
+    muted: bool,
     /// The voice also feeds the room reverb (`reverb`).
     send: bool,
 }
@@ -183,6 +186,7 @@ impl Mixer {
             pan,
             fade: None,
             paused: false,
+            muted: false,
             send,
         });
     }
@@ -223,6 +227,14 @@ impl Mixer {
     pub fn hold(&mut self, key: u32, held: bool) {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.paused = held;
+        }
+    }
+
+    /// Silences (`true`) or sounds again every voice of `key`; a muted
+    /// voice keeps its place, gain and fade.
+    pub fn mute(&mut self, key: u32, muted: bool) {
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            v.muted = muted;
         }
     }
 
@@ -299,7 +311,9 @@ impl Mixer {
             if v.paused {
                 return true;
             }
-            let bus = if gains.music_keys.contains(&v.key) {
+            let bus = if v.muted {
+                0.
+            } else if gains.music_keys.contains(&v.key) {
                 gains.music
             } else {
                 gains.effects
@@ -418,6 +432,20 @@ mod tests {
         m.set_stream(None);
         m.mix(&mut out);
         assert_eq!(out, [0; 4]);
+    }
+
+    #[test]
+    fn a_muted_voice_plays_on_silent_and_sounds_again() {
+        let mut m = Mixer::default();
+        m.play(clip(&[1000, 1000, 1000, 1000], 2, RATE), 7, 1., 1.);
+        m.mute(7, true);
+        let mut out = [0i16; 2];
+        m.mix(&mut out);
+        assert_eq!(out, [0; 2]);
+        assert!(m.playing(7));
+        m.mute(7, false);
+        m.mix(&mut out);
+        assert_eq!(out, [1000; 2]);
     }
 
     fn clip(samples: &[i16], channels: u16, rate: u32) -> Clip {

@@ -105,52 +105,37 @@ struct Running {
     sound_wait: f32,
     /// The sound once it plays, following the element (FUN_1401deee0).
     followed: Option<u32>,
-    /// A battle actor's motion it ends with (flags 0x21, FUN_1403c8000 on
-    /// the actor's motion controller): the actor and the motion's serial,
-    /// with how the next motion ends it (FUN_1403c7300 -> FUN_1402c7300).
-    motion: Option<(u64, u64, super::drive_fx::MotionEnd)>,
+    /// The object it was started with (`pax_start_bind`'s) as the element
+    /// record keeps it (`bound_object`): its motion list, let go, ended,
+    /// hidden and stopped; with the element's fade frames (PAX +5).
+    held: Option<super::bound_object::Bound>,
+    fade_frames: f32,
 }
 
-/// FUN_1402c6b30: a bound element with flag 0x20 joins the motion list of
-/// the object it is bound to; for a battle actor, the motion it has now
-/// (`actor_scan`'s serial).
-fn actor_motion(
-    flags: u32,
-    bound: Option<Anchor>,
-    serials: &HashMap<u64, (u64, f32)>,
-    end: super::drive_fx::MotionEnd,
-) -> Option<(u64, u64, super::drive_fx::MotionEnd)> {
-    match bound {
-        Some(Anchor::Actor(id)) if flags & 0x21 == 0x21 => {
-            serials.get(&id).map(|&(serial, _)| (id, serial, end))
-        }
-        _ => None,
+/// FUN_1402c58f0 for an element started with an object: the bind step's
+/// reading of it, then the end its flags ask for. Returns what the tick did.
+fn step_bound(r: &mut Running, frames: &Frames) -> Option<super::bound_object::Tick> {
+    let anchor = r.anchor?;
+    let b = r.held.as_mut()?;
+    let t = b.step(
+        r.flags,
+        r.fade_frames,
+        r.fixed.is_none(),
+        frames.held(anchor),
+    );
+    match t.end.map(|e| e.0) {
+        Some(super::drive_fx::MotionEnd::Release) => r.instance.release(),
+        Some(super::drive_fx::MotionEnd::Fade(f)) => r.instance.fade_out(f),
+        _ => {}
     }
-}
-
-/// FUN_1403c7300 marks the elements on the actor's motion list when its next
-/// motion starts (+0xc bit 25); FUN_1402c58f0 -> FUN_1402c7300 then ends
-/// each once by its flags (0x80 its loop, 0x40 a fade, else it stays).
-/// Returns the actor whose motion ended it.
-fn end_with_actor_motion(r: &mut Running, serials: &HashMap<u64, (u64, f32)>) -> Option<u64> {
-    let (id, serial, end) = r.motion?;
-    // [I] An actor no longer scanned is left to the owner's own cleanup
-    // (the executable's flags 0x200 / 0x400 branch for a gone object).
-    if serials.get(&id).is_none_or(|&(now, _)| now == serial) {
-        return None;
-    }
-    r.motion = None;
-    match end {
-        super::drive_fx::MotionEnd::Release => r.instance.release(),
-        super::drive_fx::MotionEnd::Fade(frames) => r.instance.fade_out(frames),
-        super::drive_fx::MotionEnd::Stay => {}
-    }
-    Some(id)
+    Some(t)
 }
 
 /// Sora's frames of this tick.
 struct Frames {
     root: Mat4,
+    /// His motion (the tick his action started, and the action).
+    own: super::bound_object::MotionKey,
     /// Each weapon slot's blade bone and reach (`drive_fx::slot_pose`).
     slots: [Option<(Mat4, f32)>; 2],
     bones: Option<super::BoneMatrices>,
@@ -177,6 +162,9 @@ struct MemberFrame {
     /// from the root in its own (turned) frame.
     body: Vec3,
     heal: Vec3,
+    /// What an element started with it reads (None: gone or withdrawn,
+    /// FUN_1403ba720).
+    held: Option<super::bound_object::Held>,
 }
 
 impl Frames {
@@ -217,6 +205,13 @@ impl Frames {
                     staff,
                     body: Vec3::Y * m.kind.body_lift,
                     heal: Vec3::Y * m.kind.heal_lift,
+                    // A member a Drive form or the summon took is withdrawn;
+                    // its motion is its controller's start count.
+                    held: (!m.stored).then(|| {
+                        super::bound_object::Held::plain(super::bound_object::MotionKey::Serial(
+                            u64::from(m.follower.ctl.serial),
+                        ))
+                    }),
                 }
             })
             .collect();
@@ -228,6 +223,7 @@ impl Frames {
             staff: None,
             body: Vec3::Y * 85.,
             heal: Vec3::Y * 105.,
+            held: super::summon::held(game),
         });
         // A battle actor: its root and heading, its bones of this tick
         // (`actor_bones`) and its own OBJ and kind-9 centres for the
@@ -245,12 +241,14 @@ impl Frames {
                         staff: None,
                         body,
                         heal,
+                        held: game.actor_held.get(&id).copied(),
                     },
                 )
             })
             .collect();
         Frames {
             root,
+            own: super::bound_object::MotionKey::Sora(game.action_started, game.sora.player.action),
             slots,
             bones,
             body_lift: game.magic.as_ref().map_or(85., |m| m.src.body_lift),
@@ -275,6 +273,24 @@ impl Frames {
         }
         game.rivals = rivals;
         frames
+    }
+
+    /// What an element started with `anchor` reads of it (FUN_1403ba720:
+    /// None when it is gone or withdrawn). [I] Sora and the other Soras are
+    /// never hidden, stopped or in range 0x27 here.
+    fn held(&self, anchor: Anchor) -> Option<super::bound_object::Held> {
+        use super::bound_object::Held;
+        match anchor {
+            Anchor::Caster | Anchor::Party(0) => Some(Held::plain(self.own)),
+            Anchor::Party(i) => self.members.get(i - 1).and_then(|m| m.held),
+            Anchor::Summon => self.summon.as_ref().and_then(|m| m.held),
+            Anchor::Actor(id) => self.actors.get(&id).and_then(|m| m.held),
+            Anchor::Rival(slot) => self
+                .rivals
+                .iter()
+                .find(|r| r.0 == slot)
+                .map(|(_, f)| Held::plain(f.own)),
+        }
     }
 
     /// The bound object's bone matrix (FUN_1403b50f0), in the scene space.
@@ -563,12 +579,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
                     followed: None,
-                    motion: actor_motion(
-                        element.flags,
-                        bound,
-                        &game.actor_scan,
-                        super::drive_fx::MotionEnd::of(&element),
-                    ),
+                    held: bound
+                        .map(|a| super::bound_object::Bound::new(element.flags, frames.held(a))),
+                    fade_frames: f32::from(element.fadeout_frame),
                 };
                 r.instance.world = r.world(&frames);
                 if let Some(id) = r.sound
@@ -648,16 +661,43 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     let mut unsupported = Vec::new();
     let trace = std::env::var_os("KH2_FX_TRACE").is_some();
     for r in fx.running.iter_mut() {
-        if let Some(actor) = end_with_actor_motion(r, &game.actor_scan) {
-            log.push(
-                serde_json::json!({"event":"spell_effect_motion_end","tick":tick,
-                "key":r.key,"actor":actor}),
-            );
+        let bound = step_bound(r, &frames);
+        if let Some(t) = bound {
+            let anchor = format!("{:?}", r.anchor);
+            if let Some((end, motion)) = t.end {
+                let event = if motion {
+                    "spell_effect_motion_end"
+                } else {
+                    "spell_effect_object_end"
+                };
+                log.push(serde_json::json!({"event":event,"tick":tick,"key":r.key,
+                    "anchor":anchor,"end":format!("{end:?}")}));
+            }
+            if t.let_go {
+                log.push(
+                    serde_json::json!({"event":"spell_effect_let_go","tick":tick,
+                    "key":r.key,"anchor":anchor}),
+                );
+            }
         }
-        let world = r.world(&frames);
+        // Let go, the element stays where it was (FUN_1402c58f0 no longer
+        // binds it).
+        let world = if r.held.is_some_and(|b| b.let_go) {
+            r.instance.world
+        } else {
+            r.world(&frames)
+        };
         r.instance.world = world;
+        // The element's sound follows it, or is muted for the frame while
+        // it is not drawn or its object is stopped (FUN_1402be840,
+        // FUN_1402be7b0 -> FUN_1401df020).
+        let muted = bound.is_some_and(|t| t.muted);
         if let Some(id) = r.followed {
-            game.sound_follow.push((id, w3(&world)));
+            if muted {
+                game.sound_mute.push(id);
+            } else {
+                game.sound_follow.push((id, w3(&world)));
+            }
         }
         let q = r.instance.frame(&view, &mut fx.rng);
         for &k in &r.instance.unsupported {
@@ -666,8 +706,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                 unsupported.push(k);
             }
         }
-        // A program this translation lacks: stepped, not shown.
-        let complete = r.instance.unsupported.is_empty();
+        // A program this translation lacks: stepped, not shown; nor is an
+        // element whose object is hidden (+0xc bit 23, FUN_1402bd830).
+        let complete = r.instance.unsupported.is_empty() && !r.held.is_some_and(|b| b.hidden);
         let d = std::mem::take(&mut r.instance.model_draws);
         if trace {
             let models: Vec<_> = d
@@ -941,6 +982,7 @@ mod tests {
     fn frames() -> Frames {
         Frames {
             rivals: Vec::new(),
+            own: super::super::bound_object::MotionKey::Sora(0, player::Action::Idle),
             root: Mat4::from_rotation_translation(
                 Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
                 Vec3::new(100., 0., 50.),
@@ -958,6 +1000,9 @@ mod tests {
                 staff: None,
                 body: Vec3::Y * 70.,
                 heal: Vec3::Y * 90.,
+                held: Some(super::super::bound_object::Held::plain(
+                    super::super::bound_object::MotionKey::Serial(1),
+                )),
             }],
             summon: None,
             actors: HashMap::new(),
@@ -1054,6 +1099,7 @@ mod tests {
                 staff: None,
                 body: Vec3::new(0., 150., 20.),
                 heal: Vec3::Y * 105.,
+                held: None,
             },
         );
         let m = element_world(
@@ -1119,19 +1165,51 @@ mod tests {
     }
 
     #[test]
-    fn only_a_bound_motion_element_of_a_battle_actor_ends_with_its_motion() {
-        use super::super::drive_fx::MotionEnd;
-        let serials: HashMap<u64, (u64, f32)> = [(7, (3, 12.))].into();
-        let end = MotionEnd::Release;
-        assert!(matches!(
-            actor_motion(0x21, Some(Anchor::Actor(7)), &serials, end),
-            Some((7, 3, MotionEnd::Release))
-        ));
-        // Not bound, or not on the motion list, or not an actor.
-        assert!(actor_motion(0x20, Some(Anchor::Actor(7)), &serials, end).is_none());
-        assert!(actor_motion(0x01, Some(Anchor::Actor(7)), &serials, end).is_none());
-        assert!(actor_motion(0x21, Some(Anchor::Caster), &serials, end).is_none());
-        assert!(actor_motion(0x21, None, &serials, end).is_none());
-        assert!(actor_motion(0x21, Some(Anchor::Actor(8)), &serials, end).is_none());
+    fn every_object_an_element_is_bound_to_reads_its_own_motion() {
+        use super::super::bound_object::{Bound, Held, MotionKey};
+        let mut f = frames();
+        let summon = MemberFrame {
+            pos: Vec3::ZERO,
+            yaw: 0.,
+            staff: None,
+            body: Vec3::ZERO,
+            heal: Vec3::ZERO,
+            held: Some(Held::plain(MotionKey::Serial(5))),
+        };
+        f.summon = Some(summon);
+        let mut rival = frames();
+        rival.own = MotionKey::Sora(40, player::Action::Idle);
+        f.rivals.push((2, rival));
+        assert_eq!(
+            f.held(Anchor::Party(1)).map(|h| h.motion),
+            Some(MotionKey::Serial(1))
+        );
+        assert_eq!(
+            f.held(Anchor::Summon).map(|h| h.motion),
+            Some(MotionKey::Serial(5))
+        );
+        assert_eq!(
+            f.held(Anchor::Rival(2)).map(|h| h.motion),
+            Some(MotionKey::Sora(40, player::Action::Idle))
+        );
+        assert_eq!(f.held(Anchor::Caster).map(|h| h.motion), Some(f.own));
+        // Gone: a rival slot no longer there, a member taken away.
+        assert!(f.held(Anchor::Rival(3)).is_none());
+        f.members[0].held = None;
+        assert!(f.held(Anchor::Party(1)).is_none());
+        // A member's listed element ends with its next motion.
+        let mut g = frames();
+        let mut b = Bound::new(0xa1, g.held(Anchor::Party(1)));
+        assert!(
+            b.step(0xa1, 0., true, g.held(Anchor::Party(1)))
+                .end
+                .is_none()
+        );
+        g.members[0].held = Some(Held::plain(MotionKey::Serial(2)));
+        assert!(
+            b.step(0xa1, 0., true, g.held(Anchor::Party(1)))
+                .end
+                .is_some()
+        );
     }
 }

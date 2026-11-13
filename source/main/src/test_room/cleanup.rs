@@ -351,6 +351,7 @@ pub fn run(
             game.actor_bones.clear();
             game.actor_centres.clear();
             game.actor_scan.clear();
+            game.actor_held.clear();
             game.victim_hits.clear();
             game.enemy_voice_slots.clear();
         }

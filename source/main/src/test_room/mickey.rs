@@ -337,12 +337,21 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
 fn event_tick(game: &mut Game) {
     let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
     let at = Vec3::from_array(game.sora.player.position);
+    let sora = (game.sora.player.yaw, at);
     let tick = game.tick;
-    let Some((o, base)) = game.mickey_event.as_mut() else {
+    let Some((o, _)) = game.mickey_event.as_mut() else {
         game.mickey_camera = None;
         return;
     };
-    let view = o.follow(step, at);
+    // Its Tags go through FUN_1403ac630 as every camera event's: [I] no
+    // dead boss is kept here, so a tag 2 leaves the base where it is.
+    let (view, tags) = o.follow(step, at, sora, None);
+    for tag in tags {
+        game.event(serde_json::json!({"event":"mickey_event_tag","tick":tick,"tag":tag}));
+    }
+    let Some((o, base)) = game.mickey_event.as_mut() else {
+        return;
+    };
     let base = *base;
     let running = o.is_running();
     game.mickey_camera = view;

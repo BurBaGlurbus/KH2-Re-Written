@@ -145,6 +145,8 @@ struct Running {
     sound: Option<u32>,
     sound_wait: f32,
     sound_started: bool,
+    /// +0xc bit 23 (FUN_1402bebb0): stepped, not drawn, its sound muted.
+    hidden: bool,
 }
 
 /// Odd layers behind everything, even layers in front, 0 by depth
@@ -181,6 +183,9 @@ fn scene(p: [f32; 3]) -> [f32; 3] {
 pub struct Step {
     pub sounds: Vec<u32>,
     pub stops: Vec<u32>,
+    /// Sounds muted (true) for the frame or sounding again (false): a map
+    /// element's while it is hidden (FUN_1402c58f0 -> FUN_1401df020).
+    pub mutes: Vec<(u32, bool)>,
     pub log: Vec<serde_json::Value>,
 }
 
@@ -200,6 +205,8 @@ pub struct Effects {
     reported: Vec<u32>,
     /// The draw groups whose map elements run.
     pub map_mask: u64,
+    /// The map's elements were hidden when the event's widgets came.
+    pub map_hidden: bool,
 }
 
 impl Effects {
@@ -288,6 +295,7 @@ impl Effects {
                 sound,
                 sound_wait: wait,
                 sound_started: wait <= 0.,
+                hidden: false,
             });
         }
     }
@@ -310,6 +318,26 @@ impl Effects {
         for r in self.running.iter_mut().filter(|r| r.handle == handle) {
             r.instance.release();
         }
+    }
+
+    /// FUN_1401625f0 (true) / FUN_140162460 (false), which FUN_14038ee70 and
+    /// FUN_14038f1f0 / FUN_14038f150 run when the event's first widget
+    /// comes and its last goes: every live element of the map's container
+    /// is hidden (FUN_1402bebb0, +0xc bit 23) or shown again (FUN_1402bea70).
+    /// A hidden element still steps; it is not drawn and its sound is muted.
+    /// Returns how many elements it changed.
+    pub fn hide_map(&mut self, hidden: bool, out: &mut Step) -> usize {
+        let mut n = 0;
+        for r in self.running.iter_mut().filter(|r| r.group.is_some()) {
+            if r.hidden != hidden {
+                n += 1;
+            }
+            r.hidden = hidden;
+            if !hidden && let Some(id) = r.sound.filter(|_| r.sound_started) {
+                out.mutes.push((id, false));
+            }
+        }
+        n
     }
 
     /// FUN_1402c65a0: the group's map elements leave, their sounds stop.
@@ -386,6 +414,12 @@ impl Effects {
                     }
                 }
             }
+            // FUN_1402c58f0: a hidden element's sound is muted each frame.
+            if r.hidden
+                && let Some(id) = r.sound.filter(|_| r.sound_started)
+            {
+                out.mutes.push((id, true));
+            }
         }
         // The particle heap every running effect shares: each instance may
         // grow into what is free this tick (parts only; the emitters' own
@@ -414,8 +448,9 @@ impl Effects {
                         .push(serde_json::json!({"event":"effect_unsupported","program":k}));
                 }
             }
-            // A program this translation lacks: stepped, not shown.
-            let complete = r.instance.unsupported.is_empty();
+            // A program this translation lacks: stepped, not shown; a
+            // hidden element is stepped and not drawn either (FUN_1402bd830).
+            let complete = r.instance.unsupported.is_empty() && !r.hidden;
             let d = std::mem::take(&mut r.instance.model_draws);
             let t = std::mem::take(&mut r.instance.triangles);
             let layer = layer_rank(r.instance.layer());

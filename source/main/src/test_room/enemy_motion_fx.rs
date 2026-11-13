@@ -26,6 +26,22 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
     } else {
         game.actor_stopped.remove(&actor.id);
     }
+    // What an effect started with it reads (FUN_1402c5f70, FUN_1402c58f0):
+    // its motion, its hidden bit [I: a script's class hide is taken as
+    // +0x124 bit 7], its stop, and its motion's range 0x27 (+0x18c bit 29).
+    let (hidden, cut) = match &battle.brain {
+        enemy_battle::Brain::Script(s) => (s.hidden(), s.motion_flags() & 0x2000_0000 != 0),
+        _ => (false, false),
+    };
+    game.actor_held.insert(
+        actor.id,
+        super::bound_object::Held {
+            motion: super::bound_object::MotionKey::Serial(serial),
+            hidden,
+            stopped: battle.brain.stopped(),
+            cut,
+        },
+    );
     let owner = motion_sound::Owner::Actor(actor.id);
     let scanned = game.actor_scan.get(&actor.id).copied();
     // A new motion (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's

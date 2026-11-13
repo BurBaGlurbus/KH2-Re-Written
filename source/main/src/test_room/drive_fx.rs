@@ -314,7 +314,7 @@ struct Running {
 
 /// What ending an element with its motion does (FUN_1402c7300): flag 0x80
 /// ends its loop, flag 0x40 fades it over its own fade frames (PAX +5).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum MotionEnd {
     Release,
     Fade(f32),
@@ -323,10 +323,15 @@ pub(super) enum MotionEnd {
 
 impl MotionEnd {
     pub(super) fn of(element: &object_effect::Element) -> Self {
-        if element.flags & 0x80 != 0 {
+        Self::of_flags(element.flags, f32::from(element.fadeout_frame))
+    }
+
+    /// The same from the element's flags and fade frames.
+    pub(super) fn of_flags(flags: u32, fade: f32) -> Self {
+        if flags & 0x80 != 0 {
             Self::Release
-        } else if element.flags & 0x40 != 0 {
-            Self::Fade(f32::from(element.fadeout_frame))
+        } else if flags & 0x40 != 0 {
+            Self::Fade(fade)
         } else {
             Self::Stay
         }
@@ -1165,10 +1170,16 @@ pub fn tick(
             }
         }
         // FUN_1402c58f0: a playing sound moves with its element
-        // (FUN_1401deee0).
+        // (FUN_1401deee0), or is muted for the frame while the element is
+        // not drawn (+0xc bit 23, FUN_1402be7b0 -> FUN_1401df020): the map's
+        // elements at a black tint.
         if let Some(id) = r.followed {
-            game.sound_follow
-                .push((id, effect_point(&r.instance.world)));
+            if r.hidden {
+                game.sound_mute.push(id);
+            } else {
+                game.sound_follow
+                    .push((id, effect_point(&r.instance.world)));
+            }
         }
         // The crowd of lasers' lists, in the scene's frame (FUN_1402bebf0).
         let laser = r.owner.wrapping_sub(super::LASER_FX);

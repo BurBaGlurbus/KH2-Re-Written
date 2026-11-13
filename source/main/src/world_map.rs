@@ -319,6 +319,8 @@ struct WorldMap {
     fx_requests: Vec<FxRequest>,
     next_fx: u64,
     sound_stops: Vec<u32>,
+    /// Map effect sounds muted or sounding again (a hidden map).
+    sound_mutes: Vec<(u32, bool)>,
     /// The worlds that list an unlocked episode still marked new, and
     /// whether the arrival's events task has ended (FUN_14038de20).
     new_worlds: Vec<u8>,
@@ -2653,6 +2655,14 @@ fn play_audio(mut wm: ResMut<WorldMap>, mut audio: ResMut<AudioRes>) {
         wm.log
             .push(serde_json::json!({"event":"sound_fade","tick":tick,"id":id}));
     }
+    // A hidden map element's sound is muted (FUN_1401df020) until it shows.
+    for (id, muted) in std::mem::take(&mut wm.sound_mutes) {
+        if let Some(output) = audio.output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            mixer.mute(id, muted);
+        }
+    }
     // Map effect sounds stop with their draw group.
     for id in std::mem::take(&mut wm.sound_stops) {
         if let Some(output) = audio.output.as_ref()
@@ -3201,6 +3211,16 @@ fn effects_tick(
     }
     *last = Some(wm.tick);
     let mut step = effects::Step::default();
+    // The event's first widget hides the map's elements and its last brings
+    // them back (FUN_14038ee70 -> FUN_1401625f0, FUN_14038f1f0 /
+    // FUN_14038f150 -> FUN_140162460).
+    let shown = wm.scene.shown();
+    if shown != fx.map_hidden {
+        fx.map_hidden = shown;
+        let n = fx.hide_map(shown, &mut step);
+        step.log
+            .push(serde_json::json!({"event":"map_fx_hidden","hidden":shown,"elements":n}));
+    }
     let (mask, before) = (wm.bg_mask, fx.map_mask);
     if let Some(pax) = wm.map_pax.clone() {
         for bit in 0..64u8 {
@@ -3267,6 +3287,7 @@ fn effects_tick(
     let tick = wm.tick;
     wm.sounds.extend(step.sounds);
     wm.sound_stops.extend(step.stops);
+    wm.sound_mutes.extend(step.mutes);
     for mut v in step.log {
         if let Some(o) = v.as_object_mut() {
             o.insert("tick".into(), tick.into());
@@ -4229,6 +4250,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         fx_requests: Vec::new(),
         next_fx: 0,
         sound_stops: Vec::new(),
+        sound_mutes: Vec::new(),
         new_worlds: Vec::new(),
         events_ended: false,
         riding: false,

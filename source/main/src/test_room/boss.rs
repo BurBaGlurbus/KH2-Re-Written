@@ -810,6 +810,31 @@ pub struct Overlay {
     /// FUN_1403ac630's choice of base: tag 1 Sora (FUN_140406bc0 state 3 for
     /// camera type 2), tag 2 the dead boss (state 4).
     tag_base: Option<Anchor>,
+    /// The camera event record's word bit 3 (DAT_142a11478 +0): tag 0 then
+    /// fades the screen out to black over n = 15 (FUN_140156dc0 ->
+    /// FUN_140156ce0(fade, 0xf, 0)). Only FUN_1403a41e0's dead-boss overlay
+    /// sets it (FUN_1403fb000's third argument).
+    pub screen_request: bool,
+}
+
+/// What FUN_1403ac630 asks of the field for one tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagCall {
+    /// Tag 0 with the record's bit 3: the screen fades out to black.
+    FadeOut,
+    /// Tag 1 / 2: the base becomes Sora / the dead boss.
+    Base,
+    /// Anything else (tag 0 without bit 3, tags 3..99): nothing.
+    Nothing,
+}
+
+/// FUN_1403ac630, the one callback every camera event start installs.
+pub fn tag_call(tag: i32, screen_request: bool) -> TagCall {
+    match tag {
+        0 if screen_request => TagCall::FadeOut,
+        1 | 2 => TagCall::Base,
+        _ => TagCall::Nothing,
+    }
 }
 
 /// A running overlay's camera in the scene frame, for `camera_control`.
@@ -852,16 +877,36 @@ impl Overlay {
     /// One frame of an object's event (FUN_1403db2f0 with an object:
     /// FUN_1403ad270 -> FUN_140406bc0 state 3 for camera type 2, then 7):
     /// `step` event frames on, the base's yaw kept from the start and its
-    /// place following the object at `at`. The view, None once it has
-    /// ended.
-    pub fn follow(&mut self, step: f32, at: Vec3) -> Option<OverlayView> {
+    /// place following the object at `at`. Its Tags go through the same
+    /// callback (FUN_1403ac630): tag 1 re-bases it on Sora (`sora`, his yaw
+    /// taken then and his place followed), tag 2 on the dead boss (`boss`;
+    /// with none, FUN_140406a90 states 4 -> 8 -> 0 leave the base where it
+    /// is). The view, None once it has ended, and the tags passed.
+    pub fn follow(
+        &mut self,
+        step: f32,
+        at: Vec3,
+        sora: (f32, Vec3),
+        boss: Option<(f32, Vec3)>,
+    ) -> (Option<OverlayView>, Vec<i32>) {
         if let Some(f) = self.frame.as_mut() {
             *f += step;
         }
-        if let Some((yaw, _)) = self.anchor {
-            self.anchor = Some((yaw, at));
-        }
-        self.camera()
+        let before = self.anchor;
+        let tags = self.pass_tags();
+        let place = match self.tag_base {
+            None => Some((None, at)),
+            Some(Anchor::Sora) => Some((Some(sora.0), sora.1)),
+            Some(Anchor::DeadBoss) => boss.map(|(y, p)| (Some(y), p)),
+        };
+        self.anchor = match (self.anchor, place) {
+            (Some((yaw, _)), Some((_, p))) => Some((yaw, p)),
+            (None, Some((Some(yaw), p))) => Some((yaw, p)),
+            // Nothing to copy (no dead boss): the base keeps its matrix.
+            (None, _) => before,
+            (old, None) => old,
+        };
+        (self.camera(), tags)
     }
 
     /// Whether it still runs (its frame short of its EndFrame).
@@ -922,12 +967,13 @@ impl Overlay {
             tags,
             tags_passed: 0,
             tag_base: None,
+            screen_request: false,
         })
     }
 
     /// The callback tags (FUN_1403ac630) its frame has now passed, each once:
-    /// 1 bases it on Sora, 2 on the dead boss; 0 (a screen request when the
-    /// event's flags have bit 3, FUN_140156ce0) is only reported.
+    /// 1 bases it on Sora, 2 on the dead boss (the base's matrix is taken
+    /// again); 0 is the caller's ([`tag_call`]).
     fn pass_tags(&mut self) -> Vec<i32> {
         let Some(f) = self.frame else {
             return Vec::new();
@@ -1735,6 +1781,7 @@ pub fn mission_tick(
     let mut blur = None;
     let mut repeat_sound = false;
     let mut tag_log = Vec::new();
+    let mut fade_out = false;
     if let Some(m) = game.mission.as_mut() {
         for (which, o, anchor) in [
             ("start", &mut m.start_event, Anchor::Sora),
@@ -1753,6 +1800,9 @@ pub fn mission_tick(
                 // base. [I] Before (or without) a tag 1 / 2 the overlay keeps
                 // the base its kind had here.
                 for tag in o.pass_tags() {
+                    if tag_call(tag, o.screen_request) == TagCall::FadeOut {
+                        fade_out = true;
+                    }
                     tag_log.push((which, tag, o.frame.unwrap_or(0.)));
                 }
                 let anchor = o.tag_base.unwrap_or(anchor);
@@ -1844,6 +1894,12 @@ pub fn mission_tick(
             "tag":tag,"frame":frame}),
         );
     }
+    if fade_out {
+        // FUN_140156ce0(fade, 0xf, 0): black over n = 15, held until the
+        // area's entry the end raises takes the screen over.
+        game.screen_fade.fade_out(15, false);
+        game.event(serde_json::json!({"event":"overlay_screen_fade","tick":tick}));
+    }
     if repeat_sound {
         game.sound_queue.push((0x1b68, "mission_repeat_clear"));
     }
@@ -1851,6 +1907,17 @@ pub fn mission_tick(
         game.mission_cleared = true;
         let end = game.mission.as_ref().and_then(|m| m.end);
         let kind = game.mission.as_ref().map_or(0, |m| m.kind);
+        // [I] The entry's event takes the screen over with its own fades
+        // (the event player's layers here): the overlay's black is let go
+        // as the end goes out.
+        if game
+            .mission
+            .as_ref()
+            .and_then(|m| m.boss_event.as_ref())
+            .is_some_and(|o| o.screen_request)
+        {
+            game.screen_fade = Default::default();
+        }
         raise_end(&mut game, kind, end);
         game.event(serde_json::json!({"event":"mission_clear","tick":tick,"end":end}));
     }
@@ -1991,6 +2058,11 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
     let clear = code == 0x10 || code == REPEAT_CLEAR || (answered && m.flags & 0x40 == 0);
     if let Some(o) = m.boss_event.as_mut() {
         o.frame = Some(0.);
+        // FUN_1403fb000's third argument: the record's bit 3 when an entry
+        // answers the code and no clear overlay follows. [I] Without the
+        // story's entries (story_events) nothing would take the black over,
+        // so the fade waits for them.
+        o.screen_request = !clear && answered && story_events::enabled();
         m.state = if clear { 3 } else { 4 };
     } else {
         m.state = 4;
@@ -2101,9 +2173,8 @@ mod colosseum_tests {
 mod overlay_tag_tests {
     use super::*;
 
-    #[test]
-    fn an_overlays_callback_tags_pick_its_base_once_each_as_its_frame_passes_them() {
-        let mut o = Overlay {
+    fn overlay(tags: Vec<(f32, i32)>) -> Overlay {
+        Overlay {
             timeline: ::event::timeline::Timeline::new(&[]),
             countdown: None,
             speeds: Vec::new(),
@@ -2111,10 +2182,52 @@ mod overlay_tag_tests {
             collision: false,
             frame: Some(0.),
             anchor: None,
-            tags: vec![(0., 2), (10., 0), (10., 1)],
+            tags,
             tags_passed: 0,
             tag_base: None,
-        };
+            screen_request: false,
+        }
+    }
+
+    #[test]
+    fn tag_0_fades_only_with_the_records_bit_3() {
+        assert_eq!(tag_call(0, true), TagCall::FadeOut);
+        assert_eq!(tag_call(0, false), TagCall::Nothing);
+        assert_eq!(tag_call(1, false), TagCall::Base);
+        assert_eq!(tag_call(2, true), TagCall::Base);
+        assert_eq!(tag_call(7, true), TagCall::Nothing);
+    }
+
+    #[test]
+    fn an_objects_event_follows_its_object_until_a_tag_rebases_it() {
+        let mut o = overlay(vec![(10., 1), (20., 2)]);
+        o.anchor = Some((0.5, Vec3::ZERO));
+        let sora = (2., Vec3::new(5., 0., 0.));
+        let (_, tags) = o.follow(4., Vec3::new(1., 0., 0.), sora, None);
+        assert!(tags.is_empty());
+        assert_eq!(o.anchor, Some((0.5, Vec3::new(1., 0., 0.))));
+        // Tag 1: Sora's yaw taken, his place followed.
+        let (_, tags) = o.follow(6., Vec3::new(1., 0., 0.), sora, None);
+        assert_eq!(tags, vec![1]);
+        assert_eq!(o.anchor, Some((2., Vec3::new(5., 0., 0.))));
+        let (_, _) = o.follow(1., Vec3::new(1., 0., 0.), (2., Vec3::new(6., 0., 0.)), None);
+        assert_eq!(o.anchor, Some((2., Vec3::new(6., 0., 0.))));
+        // Tag 2 with no dead boss: the base stays where it is.
+        let (_, tags) = o.follow(10., Vec3::new(1., 0., 0.), sora, None);
+        assert_eq!(tags, vec![2]);
+        assert_eq!(o.anchor, Some((2., Vec3::new(6., 0., 0.))));
+        o.follow(1., Vec3::new(1., 0., 0.), (2., Vec3::new(8., 0., 0.)), None);
+        assert_eq!(o.anchor, Some((2., Vec3::new(6., 0., 0.))));
+        let mut o = overlay(vec![(0., 2)]);
+        o.anchor = Some((0.5, Vec3::ZERO));
+        let boss = Some((3., Vec3::new(0., 0., 9.)));
+        o.follow(1., Vec3::new(1., 0., 0.), sora, boss);
+        assert_eq!(o.anchor, Some((3., Vec3::new(0., 0., 9.))));
+    }
+
+    #[test]
+    fn an_overlays_callback_tags_pick_its_base_once_each_as_its_frame_passes_them() {
+        let mut o = overlay(vec![(0., 2), (10., 0), (10., 1)]);
         o.anchor = Some((1., Vec3::ZERO));
         assert_eq!(o.pass_tags(), vec![2]);
         assert!(matches!(o.tag_base, Some(Anchor::DeadBoss)));
