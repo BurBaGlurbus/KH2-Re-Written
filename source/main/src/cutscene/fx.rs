@@ -6,8 +6,9 @@
 //! actors' space; the exe's y-down game space) and the camera pose is the
 //! player's. The effect VM runs against a view matrix built from that
 //! camera, and the view-space output goes back through the camera into
-//! the scene: `effect view (x right, y down, z forward)` â†” camera local
-//! (x right, y up, âˆ’z forward), `game (x, y, z)` â†” scene `(x, âˆ’y, z)`.
+//! the scene: `effect view (x right, y down, z forward)` to camera local
+//! (x right, y up, -z forward), `game (x, y, z)` to scene `(x, -y, -z)`
+//! (cutscene::frame).
 use super::ActorRuntime;
 use super::load::{EffectFiles, EventCrowd, FrameTrigger};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
@@ -92,42 +93,15 @@ fn actor_pose(actors: &[ActorRuntime], timeline: &Timeline, id: i16, frame: f32)
         .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
         .collect();
     let root = match state.placement {
-        Some(p) => {
-            let turned = Quat::from_euler(
-                EulerRot::YXZ,
-                (-p.rotation[1]).to_radians(),
-                p.rotation[0].to_radians(),
-                p.rotation[2].to_radians(),
-            );
-            let base = Quat::from_euler(
-                EulerRot::YXZ,
-                p.rotation[1].to_radians(),
-                p.rotation[0].to_radians(),
-                p.rotation[2].to_radians(),
-            );
-            let n = pose.position_bits.len().max(1) as f32;
-            let (mut cx, mut cz) = (0f32, 0f32);
-            for q in &pose.position_bits {
-                cx += f32::from_bits(q[0]);
-                cz += f32::from_bits(q[2]);
-            }
-            let c = Vec3::new(cx / n, 0., cz / n);
-            Transform {
-                translation: Vec3::from_array(p.position) + base * c - turned * c,
-                rotation: turned,
-                scale: Vec3::ONE,
-            }
-            .to_matrix()
-        }
+        Some(p) => super::frame::actor_transform(p.position, p.rotation, Vec3::ONE).to_matrix(),
         None => Mat4::IDENTITY,
     };
     Some(Pose { root, bones })
 }
 
-/// The scene matrix into the effect's y-down game space (scene = (x, âˆ’y, z)).
+/// The scene matrix into the effect's y-down game space (scene = (x, -y, -z)).
 fn to_game(m: Mat4) -> Mat {
-    let flip = Mat4::from_diagonal(Vec4::new(1., -1., 1., 1.));
-    (flip * m * flip).to_cols_array_2d()
+    super::frame::to_world(m).to_cols_array_2d()
 }
 
 /// FUN_1402c49d0 (bound instance): the bound matrix times the element's
@@ -192,16 +166,14 @@ fn script_frame(c: &Command) -> i16 {
 }
 
 /// The camera's transform and field of view at an event frame (the exe's
-/// camera output negates y and z; actors keep the script coordinates).
+/// camera output negates y and z into its y-down world, so the keys as
+/// stored are the scene's; cutscene::frame).
 pub fn camera_pose(timeline: &Timeline, frame: f32) -> Option<(Transform, f32)> {
     let cut = timeline.cut_at(frame)?;
     let data = timeline.camera(cut.camera)?;
     let seconds = (frame - cut.start as f32).min((cut.end - cut.start) as f32) / super::EVENT_FPS;
     let v = event_camera::view(data, seconds);
-    let eye = Vec3::new(v.eye[0], v.eye[1], -v.eye[2]);
-    let target = Vec3::new(v.target[0], v.target[1], -v.target[2]);
-    let mut transform = Transform::from_translation(eye).looking_at(target, Vec3::Y);
-    transform.rotate_local_z(v.roll.to_radians());
+    let transform = super::frame::camera(v.eye, v.target, v.roll);
     Some((transform, v.fov.to_radians()))
 }
 
@@ -457,7 +429,7 @@ impl Fx {
         let view_m = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.))
             * Mat4::from_scale_rotation_translation(Vec3::ONE, cam.rotation, cam.translation)
                 .inverse()
-            * Mat4::from_diagonal(Vec4::new(1., -1., 1., 1.));
+            * Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
         let view: Mat = view_m.to_cols_array_2d();
         // Bound instances follow their actor's bone this tick.
         let mut poses: HashMap<i16, Option<Pose>> = HashMap::new();

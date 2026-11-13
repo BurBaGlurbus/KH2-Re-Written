@@ -5,6 +5,7 @@
 pub(crate) mod blur;
 mod collide;
 mod crowd_shots;
+mod frame;
 mod fx;
 mod layout;
 mod load;
@@ -893,19 +894,6 @@ fn present(
         else {
             continue;
         };
-        // The body's horizontal centre (the turn below is made about it),
-        // taken without the look so a head turn does not slide the body.
-        let centre = match look {
-            Some(_) => actor
-                .model
-                .skinning
-                .sample_evaluated(motion, sample)
-                .map_or_else(
-                    |_| body_centre(&pose.position_bits),
-                    |(p, _)| body_centre(&p.position_bits),
-                ),
-            None => body_centre(&pose.position_bits),
-        };
         if let (Some((bone, (_, w))), Some((before, after))) = (look, turned) {
             let whole = frame.floor() as i32;
             if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id, whole)) {
@@ -982,28 +970,10 @@ fn present(
             p
         });
         if let Some(p) = placement {
-            transform.translation = Vec3::from_array(p.position);
-            // The script's yaw is a heading in the exe's left-handed
-            // world; here it is the same angle with the opposite sense
-            // (ry 180 stays, -90 becomes +90). The turn is made about the
-            // body's centre so the framed body stays where the script's
-            // camera expects it.
-            let base = Quat::from_euler(
-                EulerRot::YXZ,
-                p.rotation[1].to_radians(),
-                p.rotation[0].to_radians(),
-                p.rotation[2].to_radians(),
-            );
-            let turned = Quat::from_euler(
-                EulerRot::YXZ,
-                (-p.rotation[1]).to_radians(),
-                p.rotation[0].to_radians(),
-                p.rotation[2].to_radians(),
-            );
-            let c = centre;
-            transform.translation = Vec3::from_array(p.position) + base * c - turned * c;
-            transform.rotation = turned;
-            transform.scale = Vec3::from_array(moved.scale);
+            // The y-down script position and turn in the field's scene
+            // frame (cutscene::frame), as the exe's object matrix has them.
+            *transform =
+                frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
         } else {
             *transform = Transform::default();
         }
@@ -1101,8 +1071,8 @@ fn present(
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         }
     }
-    // The exe's camera output negates y and z (FUN_1402d3d40; camera
-    // space is y-down), actors use the raw script coordinates.
+    // The exe's camera output negates y and z (FUN_1402d3d40) into its
+    // y-down world, so the keys as stored are the scene's (cutscene::frame).
     if let Some((pose, fov)) = fx::camera_pose(&event.timeline, frame)
         && let Ok((mut transform, mut projection)) = cameras.single_mut()
     {
@@ -1128,18 +1098,6 @@ fn present(
     }
 }
 
-/// The body's horizontal centre in model space: the mean of its skinned
-/// vertices' x and z.
-fn body_centre(positions: &[[u32; 3]]) -> Vec3 {
-    let n = positions.len().max(1) as f32;
-    let (mut cx, mut cz) = (0f32, 0f32);
-    for q in positions {
-        cx += f32::from_bits(q[0]);
-        cz += f32::from_bits(q[2]);
-    }
-    Vec3::new(cx / n, 0., cz / n)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn compose(
     event: Res<Event>,
@@ -1155,9 +1113,8 @@ fn compose(
         return;
     };
     let movie_drawn = stage::compose_movie(&movie, &mut frame);
-    // The scene with the SeqBlur feedback pass applied.
-    // The exe's world is left-handed; the scene is rendered right-handed,
-    // so the image is mirrored in x when composed.
+    // The scene with the SeqBlur feedback pass applied. The scene is the
+    // field's frame (cutscene::frame), drawn without a mirror.
     if !movie_drawn {
         let sheet = blur.sheet();
         let [w, h] = frame.sheets[sheet].size;
@@ -1167,10 +1124,10 @@ fn compose(
             sheet,
             vec![data::sprite_sequence::Quad {
                 corners: [
-                    [r, 0.],
                     [l, 0.],
-                    [r, visual::overlay::HEIGHT],
+                    [r, 0.],
                     [l, visual::overlay::HEIGHT],
+                    [r, visual::overlay::HEIGHT],
                 ],
                 uv: [0, 0, w as i32, h as i32],
                 colors: [[1.; 4]; 4],
