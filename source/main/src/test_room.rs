@@ -1140,17 +1140,25 @@ impl World for RoomWorld {
         displacement: player::Vec3,
         carry: player::Vec3,
         airborne: bool,
+        refuse_edges: bool,
         body: &player::Body,
     ) -> player::Collided {
+        let (s, d, c, a, e) = (start, displacement, carry, airborne, refuse_edges);
         match self {
-            RoomWorld::Triangles(w) => w.collide_riding(start, displacement, carry, airborne, body),
-            RoomWorld::Map(w) => w.collide_riding(start, displacement, carry, airborne, body),
+            RoomWorld::Triangles(w) => w.collide_riding(s, d, c, a, e, body),
+            RoomWorld::Map(w) => w.collide_riding(s, d, c, a, e, body),
         }
     }
     fn last_floor_on_object(&self) -> bool {
         match self {
             RoomWorld::Triangles(_) => false,
             RoomWorld::Map(w) => w.last_floor_on_object(),
+        }
+    }
+    fn last_edge_refused(&self) -> bool {
+        match self {
+            RoomWorld::Triangles(_) => false,
+            RoomWorld::Map(w) => w.last_edge_refused(),
         }
     }
 }
@@ -2296,9 +2304,12 @@ pub(crate) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
     })
 }
 
-/// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
-/// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
-/// each change.
+/// [Tour aid] A ride tour (`KH2RW_TOUR_RIDE`) has dropped Sora: from then on
+/// the enemy-combat tour neither attacks, casts, guards nor places him.
+pub(crate) fn ride_tour_holds(tick: u64) -> bool {
+    tour_ride().is_some_and(|(at, _, _)| tick >= at)
+}
+
 /// FUN_1403b58c0 for Sora: the centre of the first live HEAD entry (kind
 /// 0x11) of his collision list, else that of his TARGET entry
 /// (FUN_1403bdde0), scene side. FUN_1403c9c00 places an entry on a
@@ -2329,6 +2340,9 @@ fn hang_point(game: &Game) -> Option<Vec3> {
         .filter(|p| p.is_finite())
 }
 
+/// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
+/// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
+/// each change.
 fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
     let hanging = game.sora.player.hang_camera();
     let was = matches!(camera.special, follow_camera::Special::Hang { .. });
@@ -2816,6 +2830,9 @@ pub fn clip_for(
             42 => clip.inertia.push((start, stop)),
             44 => clip.heavy.push((start, stop)),
             31 => clip.fixed.push((start, stop)),
+            // obj+0x18c bit 23 (FUN_14040d810 case 0x1d): no stepping off
+            // an edge (FUN_1403bab20).
+            29 => clip.no_edge.push((start, stop)),
             // 28 turns toward the lock-on target, 22 toward the command
             // target; one enemy here, so they are the same.
             28 | 22 => {
@@ -9312,7 +9329,10 @@ pub fn simulate(
     } else if game.sephiroth_tour {
         sephiroth::tour_input(&game, tick)
     } else if game.enemy_battle_tour {
-        (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
+        // A ride tour stops the tour's attacks once it drops Sora, so only its
+        // stick moves him.
+        let attack = enemy_battle_tour::attack_pressed(tick) && !ride_tour_holds(tick);
+        (Vec2::ZERO, false, attack)
     } else if game.enemy_tour {
         (Vec2::ZERO, false, false)
     } else if game.party_anim_tour {
@@ -10156,7 +10176,9 @@ pub fn simulate(
         !game.magic_tour && !game.sephiroth_tour && AUTOPLAY_GUARDS.contains(&tick)
             || game.limit_form_tour && limit_form_tour::guard(tick, claw, guarding)
             || game.magic_tour && magic_tour::guard(tick, game.magic_shift).0
-            || game.enemy_battle_tour && enemy_battle_tour::guard_pressed(tick)
+            || game.enemy_battle_tour
+                && enemy_battle_tour::guard_pressed(tick)
+                && !ride_tour_holds(tick)
     } else {
         std::mem::take(&mut game.guard_queued)
     } && !talking;
@@ -10339,7 +10361,7 @@ pub fn simulate(
         game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
     }
     if game.enemy_battle_tour {
-        cast = cast.or_else(|| enemy_battle_tour::cast(tick));
+        cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
     }
     if game.autoplay.is_some()
         && !game.enemy_battle_tour
@@ -10559,6 +10581,9 @@ pub fn simulate(
                 && let Ok(mut s) = map.ride_log.solve.lock()
             {
                 *s = None;
+                map.ride_log
+                    .edge_refused
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
             }
             if let RoomWorld::Map(map) = world
                 && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
@@ -10568,6 +10593,15 @@ pub fn simulate(
                 rode = Some((carry, turn));
             }
             let step = sora.player.tick(&input, params, clips, world);
+            // [Log] FUN_1403bab20 held Sora at an edge this tick off a ride
+            // (a range 0x1d, a knock-slide); a ride's own refusals are in
+            // `sora_rides`.
+            if rode.is_none() && player::World::last_edge_refused(&game.world) {
+                let p = &game.sora.player;
+                let record = serde_json::json!({"event":"sora_edge_held","tick":tick,
+                    "position":p.position,"knock":p.knock.is_some()});
+                game.event(record);
+            }
             if let Some((carry, turn)) = rode {
                 let (on, solve) = match &game.world {
                     RoomWorld::Map(map) => {

@@ -146,6 +146,9 @@ pub struct Clip {
     /// Range trigger 31 (obj+0x18c bit 25): the object cannot be pushed
     /// (FUN_1403ba7d0).
     pub fixed: Vec<(u32, u32)>,
+    /// Range trigger 29 (obj+0x18c bit 23): the object may not step off an
+    /// edge (FUN_1403bab20).
+    pub no_edge: Vec<(u32, u32)>,
     /// Range trigger 28: turn toward the target by up to `deg` per tick.
     pub turn_to_target: Vec<(u32, u32, f32)>,
     /// Frame trigger 21: turn toward the target by up to `deg` at a tick.
@@ -567,15 +570,20 @@ pub trait World {
     /// FUN_1403b9090 takes the ride's displacement (FUN_14040a0a0, `carry`)
     /// apart from the move and the push, and adds it only after a grounded
     /// move is turned into the floor plane. A world without object meshes
-    /// adds it to the move.
+    /// adds it to the move. `refuse_edges`: FUN_1403bab20 answers yes for
+    /// the body itself (a motion range 0x1d, a battle object's knock-slide);
+    /// a world without the executable's solver ignores it.
+    #[allow(clippy::too_many_arguments)]
     fn collide_riding(
         &self,
         start: Vec3,
         displacement: Vec3,
         carry: Vec3,
         airborne: bool,
+        refuse_edges: bool,
         body: &Body,
     ) -> Collided {
+        let _ = refuse_edges;
         let d = [0, 1, 2].map(|i| displacement[i] + carry[i]);
         self.collide(start, d, airborne, body)
     }
@@ -586,6 +594,13 @@ pub trait World {
     /// (FUN_140409e70) and carries the body on the next one. A world without
     /// object meshes never has one.
     fn last_floor_on_object(&self) -> bool {
+        false
+    }
+
+    /// The last solve's edge probe (FUN_1403bab20 -> FUN_1403ba750) found no
+    /// floor, so the move was dropped and only the ride kept; a battle
+    /// object's knock-slide then ends (+0xd24..+0xd30 cleared).
+    fn last_edge_refused(&self) -> bool {
         false
     }
 }
@@ -2962,8 +2977,19 @@ impl Player {
                 height: p.height,
                 step: p.step_height,
             };
-            let moved = world.collide_riding(self.position, disp, carry, airborne, &body);
+            // FUN_1403bab20 for the body itself: range 0x1d, or the knock-slide
+            // still running (a battle object, +0x6c8 bit 1, whose +0xd30 is
+            // above 0 after this tick's step; Sora is one, FUN_1403d5840 ->
+            // FUN_1403d2da0). The leader's objentry type never refuses.
+            let refuse_edges =
+                Clip::within(&self.clip(clips).no_edge, self.frame) || self.knock.is_some();
+            let moved =
+                world.collide_riding(self.position, disp, carry, airborne, refuse_edges, &body);
             self.on_object = world.last_floor_on_object();
+            // A refused edge ends a battle object's knock-slide.
+            if world.last_edge_refused() {
+                self.knock = None;
+            }
             // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
             // SSTM +0x00 of its rise bumped the head; the ride counts in both.
             let rise = disp[1] + carry[1];
@@ -4526,7 +4552,15 @@ mod tests {
         fn resolve_walls(&self, p: [f32; 2], _r: f32, _l: f32, _h: f32) -> [f32; 2] {
             p
         }
-        fn collide_riding(&self, s: Vec3, d: Vec3, carry: Vec3, air: bool, b: &Body) -> Collided {
+        fn collide_riding(
+            &self,
+            s: Vec3,
+            d: Vec3,
+            carry: Vec3,
+            air: bool,
+            _edges: bool,
+            b: &Body,
+        ) -> Collided {
             self.0.set(self.0.get() + 1);
             self.1.set(carry);
             let d = [0, 1, 2].map(|i| d[i] + carry[i]);
@@ -4537,6 +4571,66 @@ mod tests {
         }
     }
 
+    /// A flat world that records whether each solve was asked to refuse
+    /// edges, and answers that the edge probe refused when told to.
+    struct EdgeWorld {
+        asked: std::cell::Cell<Option<bool>>,
+        refuse: bool,
+    }
+    impl World for EdgeWorld {
+        fn floor(&self, _x: f32, _z: f32, top: f32) -> Option<f32> {
+            (top >= -1e-3).then_some(0.)
+        }
+        fn resolve_walls(&self, p: [f32; 2], _r: f32, _l: f32, _h: f32) -> [f32; 2] {
+            p
+        }
+        fn collide_riding(
+            &self,
+            s: Vec3,
+            d: Vec3,
+            carry: Vec3,
+            air: bool,
+            edges: bool,
+            b: &Body,
+        ) -> Collided {
+            self.asked.set(Some(edges));
+            let d = [0, 1, 2].map(|i| d[i] + carry[i]);
+            self.collide(s, d, air, b)
+        }
+        fn last_edge_refused(&self) -> bool {
+            self.refuse
+        }
+    }
+
+    #[test]
+    fn a_knocked_back_body_refuses_edges_and_a_refused_edge_ends_the_slide() {
+        // FUN_1403bab20: a battle object (Sora, +0x6c8 bit 1) whose
+        // knock-slide (+0xd30) still runs refuses edges; when the probe
+        // finds no floor the slide ends (+0xd24..+0xd30 cleared).
+        let (p, c) = (params(), clips());
+        let w = EdgeWorld {
+            asked: Default::default(),
+            refuse: false,
+        };
+        let mut player = Player::new([0., 0., 0.], 0.);
+        player.tick(&Input::default(), &p, &c, &w);
+        player.guard_recoil([0., -1.], &c);
+        player.tick(&Input::default(), &p, &c, &w);
+        assert_eq!(w.asked.get(), Some(true));
+        assert!(player.knock.is_some());
+        let held = EdgeWorld {
+            asked: Default::default(),
+            refuse: true,
+        };
+        player.tick(&Input::default(), &p, &c, &held);
+        assert!(player.knock.is_none());
+        // Walking with no slide and no range 0x1d does not refuse.
+        let mut walker = Player::new([0., 0., 0.], 0.);
+        for _ in 0..10 {
+            walker.tick(&hold([1., 0.]), &p, &c, &w);
+        }
+        assert_eq!(w.asked.get(), Some(false));
+    }
     #[test]
     fn a_still_body_on_an_object_mesh_is_solved_every_tick_with_its_carry() {
         // FUN_1403b9090 runs each tick: standing still on an object's mesh

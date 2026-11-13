@@ -1734,6 +1734,8 @@ pub struct RideLog {
     pub floor_on_object: std::sync::atomic::AtomicBool,
     /// [Log] The last move made while riding.
     pub solve: std::sync::Mutex<Option<RideSolve>>,
+    /// The last move's edge probe found no floor, so only the ride was kept.
+    pub edge_refused: std::sync::atomic::AtomicBool,
 }
 
 /// [Log] A player-solver move made while riding (FUN_1403b9090 with obj+0x9d8 set).
@@ -2334,7 +2336,13 @@ impl player::World for MapWorld {
         airborne: bool,
         body: &player::Body,
     ) -> player::Collided {
-        self.collide_riding(start, displacement, [0.; 3], airborne, body)
+        self.collide_riding(start, displacement, [0.; 3], airborne, false, body)
+    }
+
+    fn last_edge_refused(&self) -> bool {
+        self.ride_log
+            .edge_refused
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn last_floor_on_object(&self) -> bool {
@@ -2349,6 +2357,7 @@ impl player::World for MapWorld {
         displacement: player::Vec3,
         carry: player::Vec3,
         airborne: bool,
+        refuse_edges: bool,
         _body: &player::Body,
     ) -> player::Collided {
         let mut d = engine(displacement);
@@ -2371,13 +2380,13 @@ impl player::World for MapWorld {
         // FUN_1403bab20's rider branch: riding an object that does not let
         // riders off, a grounded move is probed lengthened by 0.2 x the body
         // radius (DAT_14074b060), plus the ride (FUN_1403ba750); with no
-        // floor there only the ride is kept. [U] Its other terms (range
-        // 0x1d, a battle object's knock-back, objentry type 0xf) are not
-        // read for Sora or the members here.
+        // floor there only the ride is kept. Its other terms are the body's
+        // own (`refuse_edges`: range 0x1d, a battle object's knock-slide;
+        // objentry type 0xf, which spares the leader).
         let lets_off = ridden.is_none_or(|(owner, _)| self.lets_riders_off(owner));
         let moved = d;
         let mut refused = false;
-        if !airborne && !lets_off {
+        if !airborne && (refuse_edges || !lets_off) {
             let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             if len > 0. {
                 let k = (enemy::sysobj::EDGE_PROBE * SORA_BODY.radius + len) / len;
@@ -2403,6 +2412,9 @@ impl player::World for MapWorld {
                 }
             }
         }
+        self.ride_log
+            .edge_refused
+            .store(refused, std::sync::atomic::Ordering::Relaxed);
         // The ride joins the move after the projection, unturned.
         let d = [0, 1, 2].map(|i| d[i] + c[i]);
         // FUN_14016fec0 with the objects' meshes that are switched on.
@@ -2896,7 +2908,14 @@ mod ride_tests {
             "{carry:?}"
         );
         let body = PLAYER_BODY;
-        let m = map.collide_riding([1., 200., 0.], [0.; 3], carry.to_array(), false, &body);
+        let m = map.collide_riding(
+            [1., 200., 0.],
+            [0.; 3],
+            carry.to_array(),
+            false,
+            false,
+            &body,
+        );
         assert!(m.on_floor && (m.position[1] - 220.).abs() < 1e-3, "{m:?}");
         assert_eq!(map.riding(), Some((9, 0)));
     }
@@ -2909,16 +2928,60 @@ mod ride_tests {
         // bit, so the move toward the edge at x = 1000, probed 18 further
         // (0.2 x 90), finds no floor and only the (zero) ride is kept.
         let map = standing_on_the_mesh([960., 200., 0.]);
-        let m = map.collide_riding([961., 200., 0.], [40., 0., 0.], [0.; 3], false, &body);
+        let m = map.collide_riding(
+            [961., 200., 0.],
+            [40., 0., 0.],
+            [0.; 3],
+            false,
+            false,
+            &body,
+        );
         assert!(m.on_floor && (m.position[0] - 961.).abs() < 1e-3, "{m:?}");
         assert_eq!(map.riding(), Some((9, 0)));
         // A short step that keeps the probe on the mesh is not refused.
-        let m = map.collide_riding([961., 200., 0.], [10., 0., 0.], [0.; 3], false, &body);
+        let m = map.collide_riding(
+            [961., 200., 0.],
+            [10., 0., 0.],
+            [0.; 3],
+            false,
+            false,
+            &body,
+        );
         assert!((m.position[0] - 971.).abs() < 1e-3, "{m:?}");
         // An owner that lets riders off: the same move walks off the edge.
         let map = standing_on_the_mesh([960., 200., 0.]);
         map.set_lets_riders_off(9, true);
-        let m = map.collide_riding([961., 200., 0.], [40., 0., 0.], [0.; 3], false, &body);
+        let m = map.collide_riding(
+            [961., 200., 0.],
+            [40., 0., 0.],
+            [0.; 3],
+            false,
+            false,
+            &body,
+        );
         assert!(!m.on_floor && m.position[0] > 1000., "{m:?}");
+        assert!(!player::World::last_edge_refused(&map));
+        // The body's own refusal (range 0x1d, a knock-slide) holds it at an
+        // edge whatever it stands on: here the owner lets riders off.
+        let m = map.collide_riding([961., 200., 0.], [40., 0., 0.], [0.; 3], false, true, &body);
+        assert!(m.on_floor && (m.position[0] - 961.).abs() < 1e-3, "{m:?}");
+        assert!(player::World::last_edge_refused(&map));
+    }
+
+    #[test]
+    fn a_body_that_refuses_edges_stops_at_the_map_edge_too() {
+        use player::World as _;
+        // No object at all: the map's 2000-square floor ends at x = 1000.
+        let map = MapWorld::new(floor());
+        let body = PLAYER_BODY;
+        let start = [961., 0., 0.];
+        let walk = map.collide_riding(start, [40., 0., 0.], [0.; 3], false, false, &body);
+        assert!(!walk.on_floor, "{walk:?}");
+        let held = map.collide_riding(start, [40., 0., 0.], [0.; 3], false, true, &body);
+        assert!(
+            held.on_floor && (held.position[0] - 961.).abs() < 1e-3,
+            "{held:?}"
+        );
+        assert!(map.last_edge_refused());
     }
 }
