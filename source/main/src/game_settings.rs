@@ -32,9 +32,12 @@
 //! Drawn with the collection's own `setting_1525.l2d` (the launcher's
 //! `collection_menu`): the background and title band (layout 100), the frame
 //! and panel (layout 150), row buttons (sequence 210) and the light cursor
-//! (sequence 101). The exe gives each option its own layout (550, 1020,
-//! 250, 300); here every page is the row list with the value beside the row
-//! [rewrite layout]. Button Calibration and Before You Stream... are listed
+//! (sequence 101). Display Brightness (550), Colorblind (1020), Keyboard
+//! Layout (250 / 850) and Key Configuration (300) are drawn on their own
+//! layouts as the exe's page classes draw them (`pages`); the other pages
+//! are the row list with the value beside the row [rewrite layout: the
+//! exe's Display page is layout 200 with layout-750 rows]. Button
+//! Calibration and Before You Stream... are listed
 //! but not built (refused). Values live in the rewrite's settings file; a
 //! measuring run's config copy (`KH2RW_CONFIG_FILE`) also gets the keys in
 //! config1525.dat's layout. The player's own config1525.dat is never
@@ -48,6 +51,8 @@ use visual::key_config::{self, KeyConfig, Leave};
 use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
 use visual::settings::{DISPLAY_MODES, SavedKeys, Settings};
+
+mod pages;
 
 /// The settings menu's row anchors (layout 150, nodes 161..167) and pitch.
 const ROW_X: f32 = -430.;
@@ -155,6 +160,14 @@ pub struct GameSettings {
     pub quit: bool,
     /// The next scripted press (`KH2RW_GAME_SETTINGS`).
     script_next: usize,
+    /// A page on its own layout (brightness, colour filter, keyboard
+    /// layout), and frames the list waits after one closes.
+    sub: Option<pages::Sub>,
+    hold: u8,
+    /// Key Configuration's warning band.
+    band: pages::Band,
+    /// The game tick last seen (the pages' waits count game frames).
+    last_tick: u64,
 }
 
 impl GameSettings {
@@ -286,16 +299,10 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
                 "Refresh Rate",
                 if s.vsync { "V-Sync" } else { "Free" }.into(),
             ),
+            // These two open their pages (`pages`); the strength is on the
+            // Colorblind page.
             v("Display Brightness", s.screen_brightness.to_string()),
             v("Colorblind", VISION_TYPES[s.vision_type as usize].into()),
-            v(
-                "Filter Strength",
-                if s.vision_type == 0 {
-                    "-".into()
-                } else {
-                    s.vision_severity.to_string()
-                },
-            ),
         ],
         Page::Sound => vec![
             v("Master Volume", s.master_volume.to_string()),
@@ -346,14 +353,6 @@ fn step(page: Page, row: usize, s: &Settings, d: i32) -> Option<Settings> {
     match (page, row) {
         (Page::Display, 0) => n.display = bump(n.display as i32, 0, 2) as u8,
         (Page::Display, 1) => n.vsync = d > 0,
-        (Page::Display, 2) => {
-            n.screen_brightness = bump(n.screen_brightness as i32, -50, 50) as i16
-        }
-        (Page::Display, 3) => n.vision_type = bump(n.vision_type as i32, 0, 3) as u8,
-        // The strength row is inert while the filter is off.
-        (Page::Display, 4) if n.vision_type > 0 => {
-            n.vision_severity = bump(n.vision_severity as i32, 1, 10) as u8
-        }
         (Page::Sound, 0) => n.master_volume = bump(n.master_volume as i32, 0, 10) as u8,
         (Page::Sound, 1) => n.music_volume = bump(n.music_volume as i32, 0, 10) as u8,
         (Page::Sound, 2) => n.effects_volume = bump(n.effects_volume as i32, 0, 10) as u8,
@@ -422,9 +421,12 @@ pub fn tick(
         });
         if (p.esc || p.square) && allowed {
             if let Some(root) = game.save.args.first() {
+                // The pages' pictures and the icon font too.
+                gs.menu.extras = true;
                 gs.menu.load(root, Some(&settings.current.language));
             }
             gs.open = true;
+            gs.last_tick = game.tick;
             gs.page = Some(Page::Main);
             gs.cursor = gs.main_cursor;
             gs.scroll = 0;
@@ -436,6 +438,14 @@ pub fn tick(
         return;
     }
     let page = gs.page.unwrap_or(Page::Main);
+    let frames = game.tick.saturating_sub(gs.last_tick).min(8) as u8;
+    gs.last_tick = game.tick;
+    if page == Page::Keys {
+        let on = gs.keys.as_ref().is_some_and(KeyConfig::warning);
+        for _ in 0..frames {
+            gs.band.step(on);
+        }
+    }
     // A question takes the presses first.
     if let Some((ask, yes)) = gs.ask {
         if p.left || p.right || p.up || p.down {
@@ -455,6 +465,17 @@ pub fn tick(
             }
         }
         sync(&settings, &mut filter);
+        return;
+    }
+    // A page on its own layout, then the list's wait after it.
+    let was = gs.sub.map(|s| s.kind);
+    if pages::tick(gs, &p, &mut settings, &mut controls, frames) {
+        page_event(&mut game, was, gs, &settings.current);
+        sync(&settings, &mut filter);
+        return;
+    }
+    if gs.hold > 0 {
+        gs.hold = gs.hold.saturating_sub(frames);
         return;
     }
     // Key Configuration's capture.
@@ -487,11 +508,6 @@ pub fn tick(
                 gs.column = col;
                 gs.menu.play(Cue::Cursor);
             }
-        } else if page == Page::Keyboard && gs.cursor == 0 {
-            let layout = (settings.current.keyboard_layout as i32 + d).clamp(0, 2) as u8;
-            if layout != settings.current.keyboard_layout {
-                change_layout(gs, layout, &mut settings, &mut controls);
-            }
         } else if let Some(n) = step(page, gs.cursor, &settings.current, d) {
             // The value previews at once (FUN_14051a3f0 / FUN_140125d00).
             settings.current = n;
@@ -518,6 +534,7 @@ pub fn tick(
         }
     } else if p.decide {
         decide(gs, page, &mut settings);
+        page_event(&mut game, was, gs, &settings.current);
     } else if p.back {
         back(gs, page, &mut settings);
     }
@@ -560,6 +577,25 @@ fn capture_frame(
         },
     };
     event
+}
+
+/// A log line when a page on its own layout opens or closes, with the
+/// values it holds (unattended checks read it).
+fn page_event(
+    game: &mut crate::test_room::Game,
+    was: Option<pages::Kind>,
+    gs: &GameSettings,
+    s: &Settings,
+) {
+    let now = gs.sub.map(|s| s.kind);
+    if now == was {
+        return;
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"game_settings_page","tick":tick,
+        "open":now.map(|k| format!("{k:?}")),"closed":was.map(|k| format!("{k:?}")),
+        "brightness":s.screen_brightness,"vision_type":s.vision_type,
+        "vision_severity":s.vision_severity,"keyboard_layout":s.keyboard_layout}));
 }
 
 /// A log line with the page's table (unattended checks read it).
@@ -614,11 +650,30 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
                 None => gs.menu.play(Cue::Refused),
             }
         }
+        // Display Brightness and Colorblind open their pages (CDisplayMenu
+        // cases 0x11 / 0x14), Keyboard Layout its panel (CKeyboardMenu
+        // case 5).
+        Page::Display if matches!(gs.cursor, 2 | 3) => {
+            gs.menu.play(Cue::Decide);
+            let kind = if gs.cursor == 2 {
+                pages::Kind::Brightness
+            } else {
+                pages::Kind::Filter
+            };
+            gs.sub = Some(pages::Sub::open(kind, &settings.current));
+        }
+        Page::Keyboard if gs.cursor == 0 => {
+            gs.menu.play(Cue::Decide);
+            gs.sub = Some(pages::Sub::open(pages::Kind::Layout, &settings.current));
+            // CKeyboardType makes a light cursor of its own (no glide).
+            gs.menu.cursor_at_rest();
+        }
         Page::Keyboard if gs.cursor == 1 => {
             gs.menu.play(Cue::Decide);
             gs.keys = None;
             to_page(gs, Page::Keys, 0);
             gs.column = 0;
+            gs.band = pages::Band::default();
         }
         Page::Gamepad if gs.cursor == 1 => gs.menu.play(Cue::Refused),
         Page::Keys => {
@@ -696,7 +751,14 @@ fn answer(
             controls.bindings.camera = defaults.camera;
             save_keys(settings, controls, game);
         }
-        Ask::Layout(layout) => set_layout(layout, settings, controls),
+        // FUN_14051f0c0, then the save (state 6).
+        Ask::Layout(layout) => {
+            set_layout(layout, settings, controls);
+            settings.save_if_changed();
+            if gs.before.is_some() {
+                gs.before = Some(settings.current.clone());
+            }
+        }
     }
 }
 
@@ -729,8 +791,10 @@ fn change_layout(
     if custom {
         gs.ask = Some((Ask::Layout(layout), false));
     } else {
-        gs.menu.play(Cue::Cursor);
+        // FUN_14051f270 state 1: se7777 #2, the layout, the save.
+        gs.menu.play(Cue::Decide);
         set_layout(layout, settings, controls);
+        settings.save_if_changed();
     }
 }
 
@@ -750,6 +814,7 @@ pub fn draw(
     mut frame: ResMut<Ui2dFrame>,
     mut images: ResMut<Assets<Image>>,
     settings: Option<Res<SettingsRes>>,
+    controls: Res<Controls>,
     time: Res<Time>,
 ) {
     let gs = &mut *gs;
@@ -773,6 +838,15 @@ pub fn draw(
     }
     gs.menu.advance(time.delta_secs().min(0.1));
     let page = gs.page.unwrap_or(Page::Main);
+    let sub = gs.sub;
+    // The brightness and colour pages and Key Configuration take the
+    // list's place; the list goes first (anim 2, FUN_1404f9280).
+    let list_hidden = page == Page::Keys || sub.is_some_and(|s| s.hides_list());
+    let list_anim = if sub.is_some_and(|s| s.kind != pages::Kind::Layout) {
+        2
+    } else {
+        1
+    };
     let menu = &mut gs.menu;
     for id in [101u16, 102, 103] {
         menu.node(
@@ -784,96 +858,109 @@ pub fn draw(
             None,
         );
     }
-    let (_, frame_block) = menu.node(f, KEY_NODES + 151, Sheet::Settings, (150, 151), 1, None);
-    let (_, panel) = menu.node(f, KEY_NODES + 152, Sheet::Settings, (150, 152), 1, None);
-    menu.node(f, KEY_NODES + 181, Sheet::Settings, (150, 181), 0, panel);
-    let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
-    let all = rows(page, &settings.current, gs.keys.as_ref());
-    if gs.cursor < gs.scroll {
-        gs.scroll = gs.cursor;
-    } else if gs.cursor >= gs.scroll + ROWS_SHOWN {
-        gs.scroll = gs.cursor + 1 - ROWS_SHOWN;
-    }
     let mut cursor_at = None;
-    for (k, (label, value)) in all.iter().enumerate().skip(gs.scroll).take(ROWS_SHOWN) {
-        let slot = k - gs.scroll;
-        let anchor = [ROW_X, ROW_Y + slot as f32 * ROW_STEP];
-        let on = k == gs.cursor;
-        let refused = matches!((page, k), (Page::Main, 4) | (Page::Gamepad, 1));
-        let anim = match (refused, on) {
-            (true, _) => 3,
-            (false, true) => 4,
-            (false, false) => 0,
-        };
-        let (texts, _) = menu.sequence(
+    if !list_hidden {
+        let (_, frame_block) = menu.node(
             f,
-            KEY_ROWS + slot as u32,
+            KEY_NODES + 151,
             Sheet::Settings,
-            210,
-            anim,
-            anchor,
-            frame_block,
-            [1.; 4],
+            (150, 151),
+            list_anim,
+            None,
         );
-        let Some(art) = &menu.art else { return };
-        if let Some(t) = texts.first() {
-            art.text(f, label, t.at, TEXT_SIZE, 0, t.color, 1);
+        let (_, panel) = menu.node(
+            f,
+            KEY_NODES + 152,
+            Sheet::Settings,
+            (150, 152),
+            list_anim,
+            None,
+        );
+        menu.node(f, KEY_NODES + 181, Sheet::Settings, (150, 181), 0, panel);
+        let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
+        let all = rows(page, &settings.current, gs.keys.as_ref());
+        if gs.cursor < gs.scroll {
+            gs.scroll = gs.cursor;
+        } else if gs.cursor >= gs.scroll + ROWS_SHOWN {
+            gs.scroll = gs.cursor + 1 - ROWS_SHOWN;
         }
-        if let Some(value) = value {
-            let at = [anchor[0] + 230., anchor[1] - 8.];
-            let gold = [1., 0.85, 0.45, fade];
-            let white = [1., 1., 1., fade];
-            let shown = if page == Page::Keys && on {
-                let [main, sub] = gs.keys.as_ref().map_or([0, 0], |c| c.cells[k]);
-                let pick = |n: u32, col: usize| {
-                    let name = key_config::key_name_in(n, settings.current.keyboard_layout);
-                    if col == gs.column {
-                        if gs.capture.is_some() {
-                            "[ ... ]".to_owned()
-                        } else {
-                            format!("[{name}]")
-                        }
-                    } else {
-                        name
-                    }
-                };
-                format!("{} / {}", pick(main, 0), pick(sub, 1))
-            } else {
-                value.clone()
+        for (k, (label, value)) in all.iter().enumerate().skip(gs.scroll).take(ROWS_SHOWN) {
+            let slot = k - gs.scroll;
+            let anchor = [ROW_X, ROW_Y + slot as f32 * ROW_STEP];
+            let on = k == gs.cursor;
+            let refused = matches!((page, k), (Page::Main, 4) | (Page::Gamepad, 1));
+            let anim = match (refused, on) {
+                (true, _) => 3,
+                (false, true) => 4,
+                (false, false) => 0,
             };
-            art.text(
+            let (texts, _) = menu.sequence(
                 f,
-                &shown,
-                at,
-                TEXT_SIZE,
-                0,
-                if on { gold } else { white },
-                1,
+                KEY_ROWS + slot as u32,
+                Sheet::Settings,
+                210,
+                anim,
+                anchor,
+                frame_block,
+                [1.; 4],
             );
+            let Some(art) = &menu.art else { return };
+            if let Some(t) = texts.first() {
+                art.text(f, label, t.at, TEXT_SIZE, 0, t.color, 1);
+            }
+            if let Some(value) = value {
+                let at = [anchor[0] + 230., anchor[1] - 8.];
+                let gold = [1., 0.85, 0.45, fade];
+                let white = [1., 1., 1., fade];
+                art.text(f, value, at, TEXT_SIZE, 0, if on { gold } else { white }, 1);
+            }
+            if on {
+                cursor_at = Some(anchor);
+            }
         }
-        if on {
-            cursor_at = Some(anchor);
-        }
+        let Some(art) = &menu.art else { return };
+        let white = [1., 1., 1., fade];
+        let title = match page {
+            Page::Main => "GAME SETTINGS",
+            Page::Display => "Display",
+            Page::Sound => "Sound",
+            Page::Gamepad => "Gamepad",
+            Page::Keyboard => "Keyboard",
+            Page::Keys => "Key Configuration",
+        };
+        art.text(f, title, [ROW_X, -175.], 15., 0, white, 1);
+    }
+    if page == Page::Keys
+        && let Some(keys) = gs.keys.as_ref()
+    {
+        gs.scroll = pages::key_top(gs.scroll, gs.cursor);
+        let capturing = matches!(gs.capture, Some(Stage::Arm(_) | Stage::Listen));
+        pages::draw_keys(
+            menu,
+            f,
+            keys,
+            (gs.cursor, gs.column, gs.scroll),
+            capturing,
+            &gs.band,
+            settings.current.keyboard_layout,
+        );
+    }
+    if let Some(sub) = &sub {
+        pages::draw(menu, f, sub, &settings.current, &controls);
     }
     let Some(art) = &menu.art else { return };
-    let white = [1., 1., 1., fade];
-    let title = match page {
-        Page::Main => "GAME SETTINGS",
-        Page::Display => "Display",
-        Page::Sound => "Sound",
-        Page::Gamepad => "Gamepad",
-        Page::Keyboard => "Keyboard",
-        Page::Keys => "Key Configuration",
-    };
-    art.text(f, title, [ROW_X, -175.], 15., 0, white, 1);
     let hints = match page {
-        Page::Main => "Enter  Decide      Esc  Close",
-        // 0x348306 while a cell waits for its key.
-        Page::Keys if gs.capture.is_some() => "Select a key to assign an action.",
-        Page::Keys => "Enter  Assign      Delete  Unassign      Insert  Defaults      Esc  Back",
-        _ => "Left/Right  Change      Enter  Confirm      Esc  Cancel",
+        Page::Main => Some("Enter  Decide      Esc  Close"),
+        // The pages show their own key help.
+        _ if list_hidden && page != Page::Keys => None,
+        Page::Keys => {
+            Some("Enter  Assign      Delete  Unassign      Insert  Defaults      Esc  Back")
+        }
+        _ => Some("Left/Right  Change      Enter  Confirm      Esc  Cancel"),
     };
-    art.text(f, hints, [470., 208.], 12., 6, [1.; 4], 1);
+    if let Some(hints) = hints {
+        art.text(f, hints, [470., 208.], 12., 6, [1.; 4], 1);
+    }
     match gs.ask {
         // The question's light sits on its button (the light sequence 101
         // without the page cursor's glide [rewrite]).
@@ -883,7 +970,10 @@ pub fn draw(
             }
         }
         None => {
-            if let Some([x, y]) = cursor_at {
+            // A page's own cursor replaces the list's (FUN_140505820).
+            if sub.is_none()
+                && let Some([x, y]) = cursor_at
+            {
                 menu.light_cursor(f, KEY_CURSOR, [x + LIGHT_AT[0], y + LIGHT_AT[1]]);
             }
         }
@@ -977,16 +1067,11 @@ mod tests {
     #[test]
     fn values_step_within_the_exes_ranges() {
         let s = Settings::default();
-        let n = step(Page::Display, 2, &s, -1).unwrap();
-        assert_eq!(n.screen_brightness, -1);
-        let mut low = s.clone();
-        low.screen_brightness = -50;
-        assert!(step(Page::Display, 2, &low, -1).is_none());
-        // The strength row is inert with the filter off.
-        assert!(step(Page::Display, 4, &s, 1).is_none());
-        let on = step(Page::Display, 3, &s, 1).unwrap();
-        assert_eq!(on.vision_type, 1);
-        assert_eq!(step(Page::Display, 4, &on, 1).unwrap().vision_severity, 2);
+        // Brightness and Colorblind open their pages: left / right on the
+        // Display list leaves them alone.
+        assert!(step(Page::Display, 2, &s, -1).is_none());
+        assert!(step(Page::Display, 3, &s, 1).is_none());
+        assert_eq!(rows(Page::Display, &s, None).len(), 4);
         assert_eq!(step(Page::Gamepad, 0, &s, 1).unwrap().button_icons, 1);
     }
 

@@ -101,6 +101,9 @@ struct Loaded {
     font: MenuFont,
     font_page: Page,
     sounds: Vec<Option<(audio::Clip, f32)>>,
+    /// The icon font (`<lang>/font/FontIcon.inf`, `Icon.tm2`), read with
+    /// the extras.
+    icons: Option<(HashMap<u16, [u16; 4]>, Page)>,
 }
 
 /// Where the loader thread leaves what it read.
@@ -113,6 +116,9 @@ pub struct Art {
     sheets: HashMap<(Sheet, usize), usize>,
     font: MenuFont,
     font_sheet: usize,
+    /// Icon glyphs by code (texels x0, y0, x1, y1) and their page.
+    icons: HashMap<u16, [u16; 4]>,
+    icon_sheet: Option<usize>,
 }
 
 /// A sequence the menu plays, by the caller's key.
@@ -140,6 +146,9 @@ pub struct CollectionMenu {
     /// A read is under way (the screen waits for it rather than flashing
     /// the plain look first).
     waiting: bool,
+    /// Also read the settings menu's full-screen pictures (packs 2 and 3)
+    /// and the icon font: the in-game Game Settings pages draw them.
+    pub extras: bool,
 }
 
 impl CollectionMenu {
@@ -152,8 +161,9 @@ impl CollectionMenu {
         self.job = Some(slot.clone());
         self.waiting = true;
         let (root, lang) = (root.to_path_buf(), language_folder(language));
+        let extras = self.extras;
         std::thread::spawn(move || {
-            let got = read(&root, lang);
+            let got = read(&root, lang, extras);
             if let Ok(mut s) = slot.lock() {
                 *s = Some(got);
             }
@@ -178,6 +188,13 @@ impl CollectionMenu {
             }
             let font_sheet =
                 frame.add_sheet(images, loaded.font_page.rgba, loaded.font_page.size, 1.);
+            let (icons, icon_sheet) = match loaded.icons.take() {
+                Some((glyphs, page)) => (
+                    glyphs,
+                    Some(frame.add_sheet(images, page.rgba, page.size, 1.)),
+                ),
+                None => (HashMap::new(), None),
+            };
             self.sounds = std::mem::take(&mut loaded.sounds);
             let cues = [Cue::Cursor, Cue::Decide, Cue::Open, Cue::Back, Cue::Refused];
             let ready = cues
@@ -196,6 +213,8 @@ impl CollectionMenu {
                 sheets,
                 font: loaded.font,
                 font_sheet,
+                icons,
+                icon_sheet,
             });
         }
         self.art.is_some()
@@ -330,9 +349,30 @@ impl CollectionMenu {
         parent: Option<Block>,
         color: [f32; 4],
     ) -> (Vec<DrawText>, Option<Block>) {
-        let Some((pack, seq, clock)) = self.clock(key, sheet, seq_id, anim) else {
+        self.sequence_at(f, key, sheet, seq_id, (anim, None), at, parent, color)
+    }
+
+    /// `sequence` held at `frame` when one is given (a node's speed set to
+    /// a frame, CD2SeqCtrl 0x1404fd090: the menu code picks a look that
+    /// way, e.g. a slider's place).
+    #[allow(clippy::too_many_arguments)]
+    pub fn sequence_at(
+        &mut self,
+        f: &mut Ui2dFrame,
+        key: u32,
+        sheet: Sheet,
+        seq_id: u16,
+        (anim, frame): (usize, Option<f32>),
+        at: [f32; 2],
+        parent: Option<Block>,
+        color: [f32; 4],
+    ) -> (Vec<DrawText>, Option<Block>) {
+        let Some((pack, seq, mut clock)) = self.clock(key, sheet, seq_id, anim) else {
             return (Vec::new(), None);
         };
+        if let Some(t) = frame {
+            clock.time = t;
+        }
         let Some(art) = &self.art else {
             return (Vec::new(), None);
         };
@@ -408,6 +448,19 @@ impl CollectionMenu {
         anim: usize,
         under: Option<Block>,
     ) -> (Vec<DrawText>, Option<Block>) {
+        self.node_at(f, key, sheet, (layout_id, node_id), (anim, None), under)
+    }
+
+    /// `node` held at `frame` when one is given (as `sequence_at`).
+    pub fn node_at(
+        &mut self,
+        f: &mut Ui2dFrame,
+        key: u32,
+        sheet: Sheet,
+        (layout_id, node_id): (u16, u16),
+        (anim, frame): (usize, Option<f32>),
+        under: Option<Block>,
+    ) -> (Vec<DrawText>, Option<Block>) {
         let none = (Vec::new(), None);
         let Some(art) = &self.art else {
             return none;
@@ -430,9 +483,12 @@ impl CollectionMenu {
         else {
             return none;
         };
-        let Some((_, _, clock)) = self.clock_of(key, sheet, pack, seq, anim) else {
+        let Some((_, _, mut clock)) = self.clock_of(key, sheet, pack, seq, anim) else {
             return none;
         };
+        if let Some(t) = frame {
+            clock.time = t;
+        }
         let Some(art) = &self.art else {
             return none;
         };
@@ -479,6 +535,12 @@ impl CollectionMenu {
         self.sequence(f, key, Sheet::Settings, 101, 0, at, None, [1.; 4]);
     }
 
+    /// The next light cursor starts where it is drawn (a new cursor, no
+    /// glide from the last one).
+    pub fn cursor_at_rest(&mut self) {
+        self.glide = None;
+    }
+
     /// A new screen: the light cursor starts on its row and the screen's
     /// own sequences (keys below `KEEP`) start again (their appear
     /// animation); the background's keep playing.
@@ -520,6 +582,11 @@ impl Art {
         self.font
             .layout(&self.printable(text), size, LETTER_SPACING, LINE_GAP)
             .1
+    }
+
+    /// A line's height in the menu font at `size` (0x140146d20).
+    pub fn line_height(&self, size: f32) -> f32 {
+        self.font.line_height(size)
     }
 
     /// `text` as the menu font can show it: its code 0x5C is the yen sign
@@ -587,6 +654,44 @@ impl Art {
                 .collect();
             f.draws.push((self.font_sheet, quads));
         }
+    }
+
+    /// One icon-font glyph (`code`, e.g. a key cap 0xE4xx) where a text
+    /// slot would put a glyph of `size`: the cell scaled to the line height
+    /// and raised by an eighth of it, tinted 0x404040 (x2) times `color`
+    /// [launcher spec §4; the icon's advance taken as the line height:
+    /// inference]. False when the font or the code is missing.
+    pub fn icon(
+        &self,
+        f: &mut Ui2dFrame,
+        code: u16,
+        at: [f32; 2],
+        size: f32,
+        align: u8,
+        color: [f32; 4],
+    ) -> bool {
+        let (Some(sheet), Some(&[x0, y0, x1, y1])) = (self.icon_sheet, self.icons.get(&code))
+        else {
+            return false;
+        };
+        let h = self.font.line_height(size);
+        let (ha, va) = l2d_play::alignment(align);
+        let x = (at[0] - h * f32::from(ha) / 2.).round();
+        let y = (at[1] - h * f32::from(va) / 2. - h / 8.).round();
+        let c = color.map(|c| c.clamp(0., 1.));
+        let quad = Quad {
+            corners: [
+                to_layout([x, y]),
+                to_layout([x + h, y]),
+                to_layout([x, y + h]),
+                to_layout([x + h, y + h]),
+            ],
+            uv: [x0, y0, x1, y1].map(i32::from),
+            colors: [c; 4],
+            blend: 0,
+        };
+        f.draws.push((sheet, vec![quad]));
+        true
     }
 
     /// `text` wrapped to `width` logical units.
@@ -659,7 +764,7 @@ fn crop(picture: data::tim2::Picture, used: [u32; 2]) -> Page {
     Page { rgba, size: [w, h] }
 }
 
-fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
+fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
     let hed = std::fs::read(root.join(format!("{PACKAGE}.hed"))).map_err(|e| e.to_string())?;
     let mut pkg = File::open(root.join(format!("{PACKAGE}.pkg"))).map_err(|e| e.to_string())?;
     let len = pkg.metadata().map_err(|e| e.to_string())?.len();
@@ -695,9 +800,10 @@ fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
         Ok(file)
     };
     // The settings menu's background and art (packs 0 and 1; 2 and 3 are
-    // full-screen pictures these screens do not show) and the first-run
-    // menu's one pack.
-    let settings = layout("setting_1525.l2d", Sheet::Settings, &[0, 1])?;
+    // the brightness and colour pages' full-screen pictures, read only with
+    // the extras) and the first-run menu's one pack.
+    let packs: &[usize] = if extras { &[0, 1, 2, 3] } else { &[0, 1] };
+    let settings = layout("setting_1525.l2d", Sheet::Settings, packs)?;
     let initial = layout("initialsetting.l2d", Sheet::Initial, &[0])?;
     let inf = payload(&format!("{lang}/font/menufont.inf"))?;
     let cod = payload(&format!("{lang}/font/menufont.cod"))?;
@@ -741,6 +847,19 @@ fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
             Vec::new()
         }
     };
+    let icons = if extras {
+        let inf = payload(&format!("{lang}/font/FontIcon.inf"))?;
+        let tm2 = payload(&format!("{lang}/font/Icon.tm2"))?;
+        let mut picture = data::tim2::read(&tm2, 0).map_err(|e| format!("Icon.tm2: {e}"))?;
+        widen(&mut picture.rgba, false);
+        let glyphs = icon_glyphs(&inf);
+        let used = glyphs.values().fold([1, 1], |m, g| {
+            [m[0].max(u32::from(g[2])), m[1].max(u32::from(g[3]))]
+        });
+        Some((glyphs, crop(picture, used)))
+    } else {
+        None
+    };
     Ok(Loaded {
         settings,
         initial,
@@ -748,7 +867,27 @@ fn read(root: &Path, lang: &str) -> Result<Loaded, String> {
         font,
         font_page,
         sounds,
+        icons,
     })
+}
+
+/// FontIcon.inf: u16 width, u16 height, u32 count, 8 bytes, then 16-byte
+/// entries (u16 code, u16 x0, y0, x1, y1, 6 bytes) [launcher spec §4].
+fn icon_glyphs(inf: &[u8]) -> HashMap<u16, [u16; 4]> {
+    let count = inf
+        .get(4..8)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) as usize;
+    inf.get(16..)
+        .unwrap_or(&[])
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .take(count)
+        .map(|e| {
+            let w = |o: usize| u16::from_le_bytes([e[o], e[o + 1]]);
+            (w(0), [w(2), w(4), w(6), w(8)])
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -777,6 +916,27 @@ mod tests {
     fn the_logical_screen_fills_the_design_space() {
         assert_eq!(to_design([-480., -270.]), [0., 0.]);
         assert_eq!(to_design([480., 270.]), [paint::W, paint::H]);
+    }
+
+    #[test]
+    fn icon_entries_are_read_by_code() {
+        let mut inf = vec![0u8; 16];
+        inf[4] = 2;
+        for (code, x) in [(0xe474u16, 449u16), (0xe476, 417)] {
+            let mut e = [0u8; 16];
+            e[0..2].copy_from_slice(&code.to_le_bytes());
+            e[2..4].copy_from_slice(&x.to_le_bytes());
+            e[4..6].copy_from_slice(&321u16.to_le_bytes());
+            e[6..8].copy_from_slice(&(x + 30).to_le_bytes());
+            e[8..10].copy_from_slice(&351u16.to_le_bytes());
+            inf.extend_from_slice(&e);
+        }
+        // A third entry past the count is not read.
+        inf.extend_from_slice(&[0x29, 0xe1, 1, 0, 1, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        let g = icon_glyphs(&inf);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[&0xe474], [449, 321, 479, 351]);
+        assert!(!g.contains_key(&0xe129));
     }
 
     #[test]

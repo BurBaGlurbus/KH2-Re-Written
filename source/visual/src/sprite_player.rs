@@ -513,7 +513,7 @@ pub fn set_key_caps(b: &crate::input::Bindings) {
 
 /// FUN_1404ebfe0: a DirectInput key's (or 0x1000 + a mouse code's)
 /// key-name id; 0x20 for a key without one.
-fn key_id(code: u32) -> u16 {
+pub fn key_id(code: u32) -> u16 {
     match code {
         0x01 => 0xe476,
         0x02..=0x0a => 0xe491 + (code - 2) as u16,

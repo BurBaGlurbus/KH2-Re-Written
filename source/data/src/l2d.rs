@@ -418,7 +418,7 @@ fn read_pack(at: &At, po: usize) -> io::Result<Pack> {
         })
         .collect::<io::Result<_>>()?;
     let (n, o) = table(sq, 0x20)?;
-    let layers = (0..n)
+    let layers: Vec<Layer> = (0..n)
         .map(|k| {
             let s = o + 0x1c * k;
             let mut counts = [0i8; 12];
@@ -438,18 +438,37 @@ fn read_pack(at: &At, po: usize) -> io::Result<Pack> {
             })
         })
         .collect::<io::Result<_>>()?;
+    // The count at +0x28 is not always the table's length: in
+    // setting_1525.l2d's pack 1 the layers index keys past it (the sliders'
+    // sequence 121 from key 1643 of a count of 947). The table runs to the
+    // last key a layer uses; keys past the count are read while the file
+    // holds them [installed-build observation].
     let (n, o) = table(sq, 0x28)?;
-    let keys = (0..n)
-        .map(|k| {
-            let s = o + 12 * k;
-            Ok(Key {
-                frame: at.f32(s)?,
-                value: at.u32(s + 4)?,
-                mode: at.u8(s + 8)?,
-                params: [at.u8(s + 9)?, at.u8(s + 10)?, at.u8(s + 11)?],
-            })
+    let used = layers
+        .iter()
+        .filter_map(|l: &Layer| {
+            let first = usize::try_from(l.first_key).ok()?;
+            Some(first + l.counts.iter().map(|&c| c.max(0) as usize).sum::<usize>())
         })
-        .collect::<io::Result<_>>()?;
+        .max()
+        .unwrap_or(0)
+        .min(MAX_RECORDS as usize);
+    let key = |k: usize| -> io::Result<Key> {
+        let s = o + 12 * k;
+        Ok(Key {
+            frame: at.f32(s)?,
+            value: at.u32(s + 4)?,
+            mode: at.u8(s + 8)?,
+            params: [at.u8(s + 9)?, at.u8(s + 10)?, at.u8(s + 11)?],
+        })
+    };
+    let mut keys = (0..n).map(key).collect::<io::Result<Vec<_>>>()?;
+    for k in n..used {
+        match key(k) {
+            Ok(v) => keys.push(v),
+            Err(_) => break,
+        }
+    }
     Ok(Pack {
         sprites,
         parts,
@@ -702,6 +721,19 @@ pub(crate) mod tests {
         assert_eq!(l.node_position(&layout, i), [108., -10.]);
         assert_eq!(l.texts[0].text, "Hi");
         assert_eq!(l.texts[0].align, 3);
+    }
+
+    #[test]
+    fn keys_past_the_count_are_read_when_layers_use_them() {
+        let mut b = synthetic();
+        // The key table's count says 1; layer 0 uses keys 0 and 1.
+        put(&mut b, 0x200 + 0x28, &1u32.to_le_bytes());
+        let l = read(&b).unwrap();
+        let p = &l.packs[0];
+        let anim = *p.anim(0, 0).unwrap();
+        let x = p.keys_of(&p.layers_of(&anim)[0], channel::X);
+        assert_eq!(x.len(), 2);
+        assert_eq!(x[1].float(), 10.);
     }
 
     #[test]

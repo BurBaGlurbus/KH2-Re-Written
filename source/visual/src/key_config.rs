@@ -168,6 +168,13 @@ impl KeyConfig {
         self.cells != self.opened
     }
 
+    /// Row `row`'s bits as CKeyConfig keeps them (+0x1bc): its locks (1
+    /// Main, 2 Sub), 0x10 Main unassigned, 0x40 / 0x80 a Main / Sub taken.
+    pub fn row_bits(&self, row: usize) -> u8 {
+        let lock = ROWS.get(row).map_or(0, |&(_, f)| locks(f));
+        lock | self.flags.get(row).copied().unwrap_or(0)
+    }
+
     /// The warning band (CKeyConfig +0xbc) fades in while a cell that had a
     /// key at the start has lost it to another cell.
     pub fn warning(&self) -> bool {
@@ -440,6 +447,17 @@ mod tests {
         assert_eq!(k.leave(), Leave::Save);
         // Enter, Confirm's old Sub, was replaced in place: no taken mark.
         assert!(k.assign(1, 1, 0x1c) && k.cells[0][1] == 0x39);
+    }
+
+    #[test]
+    fn a_rows_bits_hold_its_locks_and_marks() {
+        let mut k = KeyConfig::from_bindings(&Bindings::default());
+        assert_eq!(k.row_bits(row(22)), 3);
+        assert_eq!(k.row_bits(row(13)), 2);
+        assert_eq!(k.row_bits(0), 0);
+        // Space taken from Cancel's Main: unassigned and taken.
+        assert!(k.assign(0, 1, 0x39));
+        assert_eq!(k.row_bits(1), MAIN_UNASSIGNED | MAIN_TAKEN);
     }
 
     #[test]

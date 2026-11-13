@@ -16086,7 +16086,8 @@ pub fn camp_tick(
     // The Game Settings overlay runs in a loop of its own on PC
     // (FUN_140103440): the camp under it takes no press, and a button held
     // when it closes is no new press.
-    if game_settings.is_some_and(|g| g.up()) {
+    let overlay_up = game_settings.is_some_and(|g| g.up());
+    if overlay_up {
         c.pad.pressed = 0;
         c.pad.repeat = 0;
         c.pad.released = 0;
@@ -16270,9 +16271,14 @@ pub fn camp_tick(
                 "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
         }
         game.tick += 1;
-        // The settings pages apply as they change.
-        if let Some(s) = &menu.data.settings {
-            settings.current.clone_from(s);
+        // The settings pages apply as they change; while the overlay is up
+        // its pages hold the settings and the camp's copy follows them.
+        if let Some(s) = &mut menu.data.settings {
+            if overlay_up {
+                s.clone_from(&settings.current);
+            } else {
+                settings.current.clone_from(s);
+            }
         }
         // Each equipment change in the open menu, with the totals the
         // Equip screen then shows.
