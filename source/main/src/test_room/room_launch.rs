@@ -687,6 +687,178 @@ fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::erro
     })
 }
 
+/// The unattended tour a run plays. When several are asked for, the first
+/// in this order wins, as `prepare_with`'s choices always did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScheduledTour {
+    PartyHit,
+    Deck,
+    Summon,
+    LimitForm,
+    PartyItems,
+    Limit,
+    PartyAnim,
+    Journal,
+    Npc,
+    SavePoint,
+    Soak,
+    Survey,
+    Magic,
+    Chest,
+    Crowd,
+    Piece,
+    Prize,
+    Growth,
+    GameOver,
+    Sephiroth,
+    EnemyBattle,
+    Enemy,
+    /// The room's own autoplay, an extension's schedule or the ability
+    /// tours.
+    Other,
+}
+
+impl ScheduledTour {
+    fn of(o: &RoomOptions) -> Self {
+        use ScheduledTour::*;
+        [
+            (o.party_hit_tour, PartyHit),
+            (o.deck_tour, Deck),
+            (o.summon_tour, Summon),
+            (o.limit_form_tour, LimitForm),
+            (o.party_items_tour, PartyItems),
+            (o.limit_tour, Limit),
+            (o.party_anim_tour, PartyAnim),
+            (o.journal_tour, Journal),
+            (o.npc_tour, Npc),
+            (o.save_point_tour, SavePoint),
+            (o.soak, Soak),
+            (o.room_survey, Survey),
+            (o.magic_tour, Magic),
+            (o.chest_tour, Chest),
+            (o.crowd_tour, Crowd),
+            (o.piece_tour, Piece),
+            (o.prize_tour, Prize),
+            (o.growth_tour, Growth),
+            (o.game_over_tour, GameOver),
+            (o.sephiroth_tour, Sephiroth),
+            (o.enemy_battle_tour, EnemyBattle),
+            (o.enemy_tour, Enemy),
+        ]
+        .into_iter()
+        .find(|(on, _)| *on)
+        .map_or(Other, |(_, tour)| tour)
+    }
+
+    /// A form's change takes about 260 ticks before the first cast; the
+    /// deck-driven tours never reach the magic tour's schedule.
+    fn magic_shift(self, magic_form: u8) -> u64 {
+        use ScheduledTour::*;
+        match self {
+            PartyHit | Deck | Summon | LimitForm | PartyItems | Limit | PartyAnim => 1 << 40,
+            _ if magic_form != 0 => 260,
+            _ => 0,
+        }
+    }
+
+    /// The ticks captured.
+    fn captures(
+        self,
+        magic_shift: u64,
+        capture_at: Option<&Vec<u64>>,
+        schedule: Option<&(Vec<u64>, u64)>,
+        tour: Option<&ability_inventory::Tour>,
+        talk_room: bool,
+    ) -> Vec<u64> {
+        use ScheduledTour::*;
+        match self {
+            // The tour asks for its captures as its cases happen.
+            PartyHit => Vec::new(),
+            Deck => deck_tour::captures(),
+            Summon => summon_tour::captures(),
+            LimitForm => limit_form_tour::captures(),
+            PartyItems => party_items_tour::captures(),
+            Limit => limit_tour::captures(),
+            PartyAnim => party_anim_tour::captures(),
+            Journal => journal_tour::captures(),
+            Npc => capture_at
+                .cloned()
+                .unwrap_or_else(|| NPC_TOUR_CAPTURES.to_vec()),
+            SavePoint => reaction_command::SAVE_TOUR_CAPTURES.to_vec(),
+            Soak | Survey => capture_at.cloned().unwrap_or_default(),
+            // `--capture-at` replaces the tour's own shots (frame-by-frame checks).
+            Magic => capture_at
+                .cloned()
+                .unwrap_or_else(|| magic_tour::captures(magic_shift)),
+            Chest => chest::CAPTURES.to_vec(),
+            Crowd => crowd::CAPTURES.to_vec(),
+            Piece => piece::CAPTURES.to_vec(),
+            Prize => prize_room::CAPTURES.to_vec(),
+            Growth => level_growth::CAPTURES.to_vec(),
+            GameOver => game_over::CAPTURES.to_vec(),
+            Sephiroth => sephiroth::tour_captures(),
+            EnemyBattle => enemy_battle_tour::captures(),
+            Enemy => enemy_tour::CAPTURES.to_vec(),
+            Other => match (schedule, tour) {
+                (Some((captures, _)), _) => captures.clone(),
+                (None, Some(t)) => t.captures.clone(),
+                (None, None) if talk_room => capture_at
+                    .cloned()
+                    .unwrap_or_else(|| AUTOPLAY_TALK_CAPTURES.to_vec()),
+                (None, None) => capture_at
+                    .cloned()
+                    .unwrap_or_else(|| AUTOPLAY_CAPTURES.to_vec()),
+            },
+        }
+    }
+
+    /// The tick the run ends on.
+    fn end(
+        self,
+        magic_shift: u64,
+        soak_ticks: u64,
+        capture_at: Option<&Vec<u64>>,
+        schedule: Option<&(Vec<u64>, u64)>,
+        tour: Option<&ability_inventory::Tour>,
+        talk_room: bool,
+    ) -> u64 {
+        use ScheduledTour::*;
+        match self {
+            PartyHit => party_hit_tour::END,
+            Deck => deck_tour::end(),
+            Summon => summon_tour::end(),
+            LimitForm => limit_form_tour::end(),
+            PartyItems => party_items_tour::end(),
+            Limit => limit_tour::end(),
+            PartyAnim => party_anim_tour::END,
+            Journal => journal_tour::end(),
+            Npc => NPC_TOUR_END,
+            SavePoint => reaction_command::SAVE_TOUR_END,
+            Soak => soak_ticks,
+            // The survey sets its end when the last room is done.
+            Survey => u64::MAX,
+            Magic => magic_tour::end() + magic_shift,
+            Chest => chest::END,
+            Crowd => crowd::end(),
+            Piece => piece::END,
+            Prize => prize_room::END,
+            Growth => level_growth::END,
+            GameOver => game_over::END,
+            Sephiroth => sephiroth::tour_end(),
+            EnemyBattle => enemy_battle_tour::end(),
+            Enemy => enemy_tour::END,
+            Other => match (schedule, tour) {
+                (Some((_, end)), _) => *end,
+                (None, Some(t)) => t.end,
+                (None, None) if talk_room => AUTOPLAY_TALK_END,
+                (None, None) => capture_at
+                    .and_then(|c| c.last())
+                    .map_or(AUTOPLAY_END, |last| last + 2),
+            },
+        }
+    }
+}
+
 /// The room's decode; the arguments it returns are those an extension's
 /// `build_app` sees (after its own options are taken).
 pub(super) fn prepare_with(
@@ -712,6 +884,8 @@ pub(super) fn prepare_with(
         args.extend(kept);
     }
     let schedule = extension.as_ref().and_then(|e| e.schedule());
+    let options = parse_room_options(&args)?;
+    let scheduled = ScheduledTour::of(&options);
     let RoomOptions {
         log_path,
         limit,
@@ -770,7 +944,7 @@ pub(super) fn prepare_with(
         #[cfg(feature = "perf-diag")]
         perf_dir,
         frame_rate,
-    } = parse_room_options(&args)?;
+    } = options;
     let mut timer = LoadTimer::new();
     let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     timer.mark("source binding");
@@ -955,146 +1129,22 @@ pub(super) fn prepare_with(
     } else {
         None
     };
-    // A form's change takes about 260 ticks before the first cast.
-    let magic_shift = if party_hit_tour
-        || deck_tour
-        || limit_tour
-        || summon_tour
-        || limit_form_tour
-        || party_items_tour
-        || party_anim_tour
-    {
-        // The magic tour's schedule never comes up.
-        1 << 40
-    } else if magic_form != 0 {
-        260
-    } else {
-        0
-    };
-    let captures = if party_hit_tour {
-        // The tour asks for its captures as its cases happen.
-        Vec::new()
-    } else if deck_tour {
-        deck_tour::captures()
-    } else if summon_tour {
-        summon_tour::captures()
-    } else if limit_form_tour {
-        limit_form_tour::captures()
-    } else if party_items_tour {
-        party_items_tour::captures()
-    } else if limit_tour {
-        limit_tour::captures()
-    } else if party_anim_tour {
-        party_anim_tour::captures()
-    } else if journal_tour {
-        journal_tour::captures()
-    } else if npc_tour {
-        capture_at
-            .clone()
-            .unwrap_or_else(|| NPC_TOUR_CAPTURES.to_vec())
-    } else if save_point_tour {
-        reaction_command::SAVE_TOUR_CAPTURES.to_vec()
-    } else if soak || room_survey {
-        capture_at.clone().unwrap_or_default()
-    } else if magic_tour {
-        // `--capture-at` replaces the tour's own shots (frame-by-frame checks).
-        capture_at
-            .clone()
-            .unwrap_or_else(|| magic_tour::captures(magic_shift))
-    } else if chest_tour {
-        chest::CAPTURES.to_vec()
-    } else if crowd_tour {
-        crowd::CAPTURES.to_vec()
-    } else if piece_tour {
-        piece::CAPTURES.to_vec()
-    } else if prize_tour {
-        prize_room::CAPTURES.to_vec()
-    } else if growth_tour {
-        level_growth::CAPTURES.to_vec()
-    } else if game_over_tour {
-        game_over::CAPTURES.to_vec()
-    } else if sephiroth_tour {
-        sephiroth::tour_captures()
-    } else if enemy_battle_tour {
-        enemy_battle_tour::captures()
-    } else if enemy_tour {
-        enemy_tour::CAPTURES.to_vec()
-    } else if let Some((captures, _)) = &schedule {
-        captures.clone()
-    } else {
-        tour.as_ref()
-            .map(|t| t.captures.clone())
-            .unwrap_or_else(|| {
-                if talk_room {
-                    capture_at
-                        .clone()
-                        .unwrap_or_else(|| AUTOPLAY_TALK_CAPTURES.to_vec())
-                } else {
-                    capture_at
-                        .clone()
-                        .unwrap_or_else(|| AUTOPLAY_CAPTURES.to_vec())
-                }
-            })
-    };
-    let autoplay_end = if party_hit_tour {
-        party_hit_tour::END
-    } else if deck_tour {
-        deck_tour::end()
-    } else if summon_tour {
-        summon_tour::end()
-    } else if limit_form_tour {
-        limit_form_tour::end()
-    } else if party_items_tour {
-        party_items_tour::end()
-    } else if limit_tour {
-        limit_tour::end()
-    } else if party_anim_tour {
-        party_anim_tour::END
-    } else if journal_tour {
-        journal_tour::end()
-    } else if npc_tour {
-        NPC_TOUR_END
-    } else if save_point_tour {
-        reaction_command::SAVE_TOUR_END
-    } else if soak {
-        soak_ticks
-    } else if room_survey {
-        // The survey sets its end when the last room is done.
-        u64::MAX
-    } else if magic_tour {
-        magic_tour::end() + magic_shift
-    } else if chest_tour {
-        chest::END
-    } else if crowd_tour {
-        crowd::end()
-    } else if piece_tour {
-        piece::END
-    } else if prize_tour {
-        prize_room::END
-    } else if growth_tour {
-        level_growth::END
-    } else if game_over_tour {
-        game_over::END
-    } else if sephiroth_tour {
-        sephiroth::tour_end()
-    } else if enemy_battle_tour {
-        enemy_battle_tour::end()
-    } else if enemy_tour {
-        enemy_tour::END
-    } else if let Some((_, end)) = &schedule {
-        *end
-    } else {
-        tour.as_ref().map_or(
-            if talk_room {
-                AUTOPLAY_TALK_END
-            } else if let Some(last) = capture_at.as_ref().and_then(|c| c.last()) {
-                last + 2
-            } else {
-                AUTOPLAY_END
-            },
-            |t| t.end,
-        )
-    };
+    let magic_shift = scheduled.magic_shift(magic_form);
+    let captures = scheduled.captures(
+        magic_shift,
+        capture_at.as_ref(),
+        schedule.as_ref(),
+        tour.as_ref(),
+        talk_room,
+    );
+    let autoplay_end = scheduled.end(
+        magic_shift,
+        soak_ticks,
+        capture_at.as_ref(),
+        schedule.as_ref(),
+        tour.as_ref(),
+        talk_room,
+    );
     player.abilities = loaded.abilities.build(&ability_slots, &equipment);
     player.fmab = std::mem::take(&mut loaded.fmab);
     if autoplay.is_some() {
