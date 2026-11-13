@@ -1050,7 +1050,7 @@ pub struct Sampled {
     pub points: Vec<Vec3>,
     joints: Vec<Vec3>,
     /// Each bone's matrix, moved back by the same offset as the points.
-    matrices: Vec<Mat4>,
+    pub matrices: Vec<Mat4>,
 }
 
 /// Each bone's joint position (the translation row of its matrix), moved by

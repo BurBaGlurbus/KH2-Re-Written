@@ -94,7 +94,8 @@ pub fn spawn_weapon(
         commands
             .entity(hand)
             .insert(visual::skin::SkinPose::new(bones));
-        let parts = spawn_skinned_weapon(commands, weapon, &rigid, hand, meshes, materials, images);
+        let parts =
+            spawn_skinned_unshadowed(commands, weapon, &rigid, hand, meshes, materials, images);
         return (Some(rigid), parts);
     }
     commands.entity(hand).remove::<visual::skin::SkinPose>();
@@ -260,9 +261,9 @@ pub fn spawn_skinned_model(
     )
 }
 
-/// `spawn_skinned_model` for a held weapon: no shadow of its own, as
-/// `spawn_model` gives it on the CPU path.
-pub fn spawn_skinned_weapon(
+/// `spawn_skinned_model` without the model's shadow caster, for models the
+/// CPU path spawns with `spawn_model` (weapons, summons), which has none.
+pub fn spawn_skinned_unshadowed(
     commands: &mut Commands,
     model: &model_inspection::InspectionModel,
     rigid: &[(u16, [f32; 3])],

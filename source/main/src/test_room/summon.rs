@@ -25,7 +25,7 @@ use super::{
     enemy_gallery::{EnemyGallery, sample},
     enemy_script::ScriptBrain,
     second_deck::SummonRow,
-    spawn_model,
+    spawn_model, spawn_skinned_unshadowed,
 };
 use bevy::prelude::*;
 use data::objentry;
@@ -86,6 +86,9 @@ pub struct Actor {
     clips: Arc<Clips>,
     rng: ScriptRandom,
     pub pose: Vec<Vec3>,
+    /// The pose's bone matrices in place of its vertices when the model is
+    /// skinned on the GPU (`gpu_skinned`).
+    pub matrices: Vec<Mat4>,
     pub revision: u64,
     reported: bool,
     /// The leaving fade (`sysobj_fadeout` in the act `leave`) has begun.
@@ -916,19 +919,25 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             .clips
             .pose_key(a.brain.motion(), a.brain.elapsed(), blending)
         {
-            Some((_, motion, key)) => match sample(&a.kind, &motion, key, false, false, true) {
-                Ok(p) => {
-                    a.pose = p.points;
-                    a.revision += 1;
+            Some((_, motion, key)) => {
+                match sample(&a.kind, &motion, key, false, false, !gpu_skinned(&a.kind)) {
+                    Ok(p) => {
+                        if gpu_skinned(&a.kind) {
+                            a.matrices = p.matrices;
+                        } else {
+                            a.pose = p.points;
+                        }
+                        a.revision += 1;
+                    }
+                    Err(e) if !a.reported => {
+                        a.reported = true;
+                        game.event(
+                            serde_json::json!({"event":"summon_pose_failed","tick":tick,"error":e}),
+                        );
+                    }
+                    Err(_) => {}
                 }
-                Err(e) if !a.reported => {
-                    a.reported = true;
-                    game.event(
-                        serde_json::json!({"event":"summon_pose_failed","tick":tick,"error":e}),
-                    );
-                }
-                Err(_) => {}
-            },
+            }
             None if !a.reported => {
                 a.reported = true;
                 let motion = a.brain.motion();
@@ -1180,6 +1189,7 @@ fn spawn(
         .collect();
     Ok(Actor {
         pose: Vec::new(),
+        matrices: Vec::new(),
         kind,
         brain,
         clips,
@@ -1529,6 +1539,12 @@ fn finish(game: &mut Game, s: Summoned, tick: u64) {
 #[derive(Component)]
 pub struct SummonRoot(u64);
 
+/// The summon's model is skinned on the GPU (visual::skin): every vertex
+/// follows one bone.
+fn gpu_skinned(kind: &Kind) -> bool {
+    kind.rigid.is_some() && visual::skin::enabled()
+}
+
 #[derive(Component)]
 pub struct SummonPart {
     ordinal: usize,
@@ -1548,7 +1564,13 @@ pub fn present(
     mut commands: Commands,
     game: Option<Res<Game>>,
     world: Option<Res<SceneRoot>>,
-    mut roots: Query<(Entity, &SummonRoot, &mut Transform, &mut Visibility)>,
+    mut roots: Query<(
+        Entity,
+        &SummonRoot,
+        &mut Transform,
+        &mut Visibility,
+        Option<&mut visual::skin::SkinPose>,
+    )>,
     mut parts: Query<PartQuery>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
@@ -1558,14 +1580,21 @@ pub fn present(
         .as_ref()
         .and_then(|g| g.summon.as_ref())
         .and_then(|s| Some((s.serial, s.actor.as_ref()?)))
-        .filter(|(_, a)| !a.gone() && !a.pose.is_empty());
+        .filter(|(_, a)| !a.gone() && !(a.pose.is_empty() && a.matrices.is_empty()));
     let mut live = false;
-    for (entity, root, mut transform, mut visibility) in &mut roots {
+    for (entity, root, mut transform, mut visibility, skin) in &mut roots {
         match actor {
             Some((serial, a)) if serial == root.0 => {
                 live = true;
                 transform.translation = a.position();
                 transform.rotation = a.rotation();
+                if let Some(mut skin) = skin
+                    && skin.revision != a.revision
+                    && skin.matrices.len() == a.matrices.len()
+                {
+                    skin.matrices.clone_from(&a.matrices);
+                    skin.revision = a.revision;
+                }
                 // FUN_1401cb6c0 fades Chicken Little out (+0xa10) for his
                 // limit, FUN_1401cb180 back in.
                 let shown = if a.brain.chicken_limit() {
@@ -1601,15 +1630,32 @@ pub fn present(
                 Visibility::default(),
             ))
             .id();
-        for (ordinal, entity) in spawn_model(
-            &mut commands,
-            &a.kind.model,
-            &a.pose,
-            root,
-            &mut meshes,
-            &mut materials,
-            &mut images,
-        ) {
+        let spawned = match &a.kind.rigid {
+            Some(rigid) if gpu_skinned(&a.kind) => {
+                let mut pose = visual::skin::SkinPose::new(a.matrices.clone());
+                pose.revision = a.revision;
+                commands.entity(root).insert(pose);
+                spawn_skinned_unshadowed(
+                    &mut commands,
+                    &a.kind.model,
+                    rigid,
+                    root,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                )
+            }
+            _ => spawn_model(
+                &mut commands,
+                &a.kind.model,
+                &a.pose,
+                root,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+            ),
+        };
+        for (ordinal, entity) in spawned {
             if let Some(entity) = entity {
                 commands.entity(entity).insert(SummonPart {
                     ordinal,
@@ -1620,7 +1666,8 @@ pub fn present(
         return;
     }
     for (mut part, mesh, _) in &mut parts {
-        if part.revision == a.revision {
+        // Skinned on the GPU from the root's SkinPose (above).
+        if part.revision == a.revision || gpu_skinned(&a.kind) {
             continue;
         }
         if let Some(mut m) = meshes.get_mut(mesh.0.id()) {

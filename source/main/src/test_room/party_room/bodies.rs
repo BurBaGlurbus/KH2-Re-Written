@@ -54,7 +54,7 @@ pub fn spawn_weapon(
                     ChildOf(root),
                 ))
                 .id();
-            spawn_skinned_weapon(commands, weapon, rigid, holder, meshes, materials, images)
+            spawn_skinned_unshadowed(commands, weapon, rigid, holder, meshes, materials, images)
         }
         _ => {
             let Some(pose) = idle.weapon_vertices(Some(weapon), 0) else {
