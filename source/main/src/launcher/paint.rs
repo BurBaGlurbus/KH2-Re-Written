@@ -62,6 +62,11 @@ const FACES: [(Face, &[&str]); 2] = [
             "NotoSans-BoldItalic.ttf",
             "DejaVuSans-BoldOblique.ttf",
             "FreeSansBoldOblique.ttf",
+            // Android's own (newer versions ship one variable Roboto).
+            "Roboto-BoldItalic.ttf",
+            "Roboto-Italic.ttf",
+            "Roboto-Regular.ttf",
+            "RobotoStatic-Regular.ttf",
         ],
     ),
     (
@@ -75,6 +80,9 @@ const FACES: [(Face, &[&str]); 2] = [
             "NotoSans-Regular.ttf",
             "DejaVuSans.ttf",
             "FreeSans.ttf",
+            "Roboto-Regular.ttf",
+            "RobotoStatic-Regular.ttf",
+            "DroidSans.ttf",
         ],
     ),
 ];
@@ -180,6 +188,9 @@ fn load_font(face: Face) -> Option<fontdue::Font> {
         PathBuf::from("/usr/share/fonts"),
         PathBuf::from("/usr/local/share/fonts"),
     ];
+    if cfg!(target_os = "android") {
+        folders.push(PathBuf::from("/system/fonts"));
+    }
     folders.extend(validation::host::local_data_root().map(|data| data.join("fonts")));
     folders.extend(std::env::home_dir().map(|home| home.join(".fonts")));
     let mut files = Vec::new();

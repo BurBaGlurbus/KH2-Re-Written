@@ -9,8 +9,7 @@ publish = false
 # The Android app's native library (docs/ANDROID.md). `tools/Build-Android.ps1`
 # builds it for aarch64-linux-android and packs it into an APK. Plain desktop
 # builds leave this package out (it is not a default member), and on any other
-# target the library is empty (a `--workspace` build only compiles its
-# dependencies, which the launcher already uses).
+# target the library is empty and has no dependencies.
 [lib]
 name = "kh2rw_android"
 crate-type = ["cdylib"]
@@ -19,20 +18,19 @@ test = false
 bench = false
 doctest = false
 
-# Bevy is listed in plain [dependencies] because its derive macros look for it
-# only there. These features are a subset of the launcher's, so a `--workspace`
-# desktop build compiles the same Bevy as before.
-[dependencies]
-bevy = { version = "=0.19.1", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_log", "bevy_asset", "bevy_window", "bevy_winit", "bevy_render", "bevy_camera", "bevy_image", "bevy_sprite", "bevy_sprite_render", "bevy_core_pipeline"] }
-fontdue = { version = "=0.9.4", default-features = false, features = ["std"] }
-
 [target.'cfg(target_os = "android")'.dependencies]
+# The engine, without Skate 3 (its sound decoder is a desktop program).
+main = { path = "../main" }
 bevy = { version = "=0.19.1", default-features = false, features = ["android-native-activity"] }
 # Vulkan first; OpenGL ES 3 when a phone has no usable Vulkan driver.
 bevy_render = { version = "=0.19.1", default-features = false, features = ["gles"] }
+# Printed output to logcat (the versions Bevy already uses).
+libc = "0.2"
+android_log-sys = "0.3"
 
-# The workspace forbids unsafe code, which would also forbid the one exported
-# symbol (`android_main`) the activity glue looks up by name. Deny keeps the
-# rule and lets that single item opt out.
+# The workspace forbids unsafe code, which would also forbid the exported
+# symbol (`android_main`) the activity glue looks up by name and the pipe that
+# carries printed output to logcat. Deny keeps the rule and lets those two
+# items opt out.
 [lints.rust]
 unsafe_code = "deny"

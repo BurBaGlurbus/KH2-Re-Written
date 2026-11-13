@@ -207,6 +207,21 @@ pub fn detect_installs() -> Vec<PathBuf> {
             found.push(folder);
         }
     }
+    // An app's own folder for the game (Android): the folder copied into it,
+    // or its contents copied straight in.
+    if let Some(app) = validation::host::app_folders() {
+        let copied = if has_executable(&app.games) {
+            Some(app.games.clone())
+        } else {
+            find_game_below(&app.games)
+        };
+        if let Some(folder) = copied {
+            let folder = fs::canonicalize(&folder).unwrap_or(folder);
+            if !found.contains(&folder) {
+                found.push(folder);
+            }
+        }
+    }
     found
 }
 

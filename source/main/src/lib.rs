@@ -3,6 +3,8 @@
 //! on the room through `test_room`'s public items.
 #![allow(clippy::new_without_default, clippy::len_without_is_empty)]
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod area;
 pub mod chests;
 pub mod crowds;

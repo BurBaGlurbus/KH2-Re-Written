@@ -3,7 +3,8 @@
 Goal: play KH2 Re:Written on an Android phone, first a Samsung Galaxy A36 (Snapdragon 6 Gen 3, Adreno 710, Vulkan,
 6-8 GB RAM), reading the player's own copy of the game. [T604](tasks/T604-android-first-apk.md) records the survey
 and the first build. The test app installs and runs on burba's A36 and renders through Vulkan on the Adreno 710.
-The game itself does not run on Android yet.
+[T605](tasks/T605-android-engine-in-app.md): the app now runs the game's launcher and engine in its own process.
+That build has not run on the phone yet.
 
 No game files go into the APK or into Git. The app reads the player's copy at runtime, as on Windows and Linux.
 
@@ -39,8 +40,19 @@ Copy the whole `KINGDOM HEARTS -HD 1.5+2.5 ReMIX-` folder from the PC over USB i
 
 `Internal storage/Android/data/io.github.kh2rewritten/files/`
 
-Only `KINGDOM HEARTS II FINAL MIX.exe` and `Image/dt/kh2_*.hed` / `.pkg` are needed (see [LINUX.md](LINUX.md)). This
-folder needs no storage permission, and Android removes it when the app is uninstalled. Since Android 11, file
+Only 13 files are needed, 15.3 GiB of the 71.9 GiB install (T605). The game folder must keep their names and places:
+
+```
+KINGDOM HEARTS -HD 1.5+2.5 ReMIX-/
+  KINGDOM HEARTS II FINAL MIX.exe          (hashed to identify the build; never run)
+  Image/dt/kh2_first.hed  kh2_first.pkg
+  Image/dt/kh2_second.hed kh2_second.pkg
+  ...through kh2_sixth.hed kh2_sixth.pkg
+```
+
+`Image/SettingMenu.hed/.pkg` (928 MiB) is optional; it gives the launcher the collection's own menus. Movies are not
+used on Android. This folder needs no storage permission, and Android removes it when the app is uninstalled. The app
+writes its printed messages to `KH2RW-log.txt` in the same `files` folder. Since Android 11, file
 managers on the phone hide `Android/data`, but Windows Explorer shows it over a USB file-transfer connection. `adb push`
 works too. The test build shows this path on screen.
 
@@ -69,7 +81,8 @@ phones.
 
 ## Launcher
 
-Android cannot start a program again with a program name, so the app goes straight into the one-window host
+For now a tap is a left click and Back is Escape, so the launcher's rows work by touch (T605). Android cannot start a
+program again with a program name, so the app goes straight into the one-window host
 (`source/main/src/host.rs`). The launcher's checks (find the folder, validate, settings) become a first screen inside
 the app. The developer test list and the viewers, which relaunch the executable, stay desktop-only. The Windows-only
 parts (Media Foundation movies, the folder dialog, the working-set trim) already have non-Windows stubs. Movies would
@@ -96,10 +109,9 @@ Android stops apps that use too much memory.
 
 1. **Test APK (runs on the A36; touch, Back and background not yet reported).** Full-screen window, version, the folder it would read, touch and key logging, closes
    when sent to the background or on Back. No game data.
-2. **The engine runs inside the app.** `main`'s library already type-checks for Android with no source change
-   (`cargo check -p main -p android --lib --target aarch64-linux-android`); it has not been linked or run. Still to do:
-   data folders from the activity (not `HOME`), `/system/fonts`, no relaunching, and the host started from
-   `android_main`.
+2. **The engine runs inside the app (built, not yet run).** `android_main` starts the host from the launcher in this
+   process. Folders come from the activity, fonts from `/system/fonts`, taps act as the mouse and Back as Escape, and
+   preloading is off.
 3. **Title screen on the phone** from the copied folder, after validation; time the first scan.
 4. **Controls:** Bluetooth pad axes and buttons, then the touch overlay.
 5. **Field play** in the test room with sound; measure FPS, memory and heat; tune the budget above.

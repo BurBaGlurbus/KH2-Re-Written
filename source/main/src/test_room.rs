@@ -1052,6 +1052,9 @@ pub const SE_UNLOCK: u32 = 8;
 
 /// The room collision the controller and the enemy read: the generated
 /// arena's triangles, or a game map's COCT through the exe's routines.
+// Only the Android build's layout crosses clippy's size line; one room
+// world exists at a time, so boxing would buy nothing.
+#[cfg_attr(target_os = "android", allow(clippy::large_enum_variant))]
 pub enum RoomWorld {
     Triangles(TriangleWorld),
     Map(MapWorld),

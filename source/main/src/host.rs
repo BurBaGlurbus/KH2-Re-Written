@@ -422,6 +422,8 @@ fn app(boot: &Boot) -> App {
         })
         .add_plugins(crate::test_room::SkatePlugins)
         .add_plugins(crate::loading_screen::LoadingScreenPlugin);
+    #[cfg(target_os = "android")]
+    app.add_plugins(crate::android::AndroidPlugin);
     app.world_mut()
         .resource_mut::<bevy::app::MainScheduleOrder>()
         .insert_after(Last, HostSwap);

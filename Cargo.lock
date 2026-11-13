@@ -148,9 +148,11 @@ dependencies = [
 name = "android"
 version = "0.1.2"
 dependencies = [
+ "android_log-sys",
  "bevy",
  "bevy_render",
- "fontdue",
+ "libc",
+ "main",
 ]
 
 [[package]]

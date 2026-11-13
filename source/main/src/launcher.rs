@@ -395,8 +395,12 @@ fn browse_roots() -> Vec<PathBuf> {
             .map(|d| PathBuf::from(format!("{d}:\\")))
             .collect()
     } else {
-        std::env::home_dir()
+        // An app's own game folder first (Android, where little else is
+        // readable).
+        validation::host::app_folders()
+            .map(|app| app.games.clone())
             .into_iter()
+            .chain(std::env::home_dir())
             .chain(["/", "/mnt", "/media", "/run/media"].map(PathBuf::from))
             .collect()
     };

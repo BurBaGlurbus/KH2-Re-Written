@@ -21,6 +21,7 @@ mod windows_decoder;
 /// The rate the sound is delivered at (the mixer's).
 pub const RATE: u32 = 48_000;
 /// Decoded pictures kept ahead of the clock.
+#[cfg_attr(not(windows), allow(dead_code))] // only the Windows decoder feeds the player
 const FRAMES_AHEAD: usize = 6;
 
 /// Random access to a movie file's plain bytes.
@@ -75,6 +76,7 @@ impl Shared {
 
     /// Queues a picture, waiting while the queue is full. False once the
     /// player has stopped.
+    #[cfg_attr(not(windows), allow(dead_code))] // only the Windows decoder feeds the player
     pub(crate) fn push_picture(&self, frame: Frame) -> bool {
         let Ok(mut p) = self.pictures.lock() else {
             return false;
@@ -95,6 +97,7 @@ impl Shared {
         true
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))] // only the Windows decoder feeds the player
     pub(crate) fn push_sound(&self, samples: &[i16]) {
         if let Ok(mut s) = self.sound.lock() {
             s.extend(samples.iter().copied());
@@ -111,6 +114,7 @@ impl Shared {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))] // only the Windows decoder feeds the player
     pub(crate) fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }

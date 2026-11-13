@@ -2,10 +2,36 @@
 //! look, not evidence: whatever is found still has to pass source validation.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-/// The folder private per-user program data goes under: `%LOCALAPPDATA%` on
-/// Windows, the XDG data folder (`~/.local/share`) elsewhere.
+/// Folders the system hands an app in place of a home folder (Android's
+/// internal and external files folders).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppFolders {
+    /// Private data: settings, manifests, saves, logs.
+    pub data: PathBuf,
+    /// Where the player copies the collection's folder.
+    pub games: PathBuf,
+}
+
+static APP_FOLDERS: OnceLock<AppFolders> = OnceLock::new();
+
+/// Set once, before anything looks for a folder; later calls are ignored.
+pub fn set_app_folders(folders: AppFolders) {
+    let _ = APP_FOLDERS.set(folders);
+}
+
+pub fn app_folders() -> Option<&'static AppFolders> {
+    APP_FOLDERS.get()
+}
+
+/// The folder private per-user program data goes under: the app's own
+/// folder when the system gave one, else `%LOCALAPPDATA%` on Windows and the
+/// XDG data folder (`~/.local/share`) elsewhere.
 pub fn local_data_root() -> Option<PathBuf> {
+    if let Some(folders) = app_folders() {
+        return Some(folders.data.clone());
+    }
     if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {

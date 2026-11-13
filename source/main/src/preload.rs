@@ -145,7 +145,13 @@ fn records(root: &Path) -> Result<Vec<Record>, String> {
 /// Starts reading the packages of the game folder `root`.
 pub fn start(root: &Path) -> Result<Preload, String> {
     let all = spans(&records(root)?);
-    let budget = audio::memory::physical_memory().map_or(u64::MAX, |m| m.saturating_sub(HEADROOM));
+    // A phone ends an app that holds gigabytes, so Android reads nothing
+    // ahead until its own limit is measured (docs/ANDROID.md).
+    let budget = if cfg!(target_os = "android") {
+        0
+    } else {
+        audio::memory::physical_memory().map_or(u64::MAX, |m| m.saturating_sub(HEADROOM))
+    };
     let (spans, skipped_bytes) = within(all, budget);
     let total_bytes = spans.iter().map(|s| s.end - s.start).sum();
     let done_bytes = Arc::new(AtomicU64::new(0));
