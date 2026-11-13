@@ -4547,7 +4547,10 @@ pub fn load(
             area,
             entrance,
             story: Vec::new(),
-            stay: false,
+            // The config's tour choice holds for the loaded place too (T627:
+            // without it an unattended run walked the loaded Sora to the
+            // nearest exit, which read as an arrival walk).
+            stay: jump.as_ref().is_some_and(|j| j.stay),
             // FUN_140152be0: a jump's own programs win; otherwise the
             // save's program table for the place (New Game writes 52 for
             // tt01, DAT_14074d238). An empty entry keeps the area's own.
