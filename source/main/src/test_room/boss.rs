@@ -1356,8 +1356,21 @@ pub fn mission_tick(
     mut game: ResMut<Game>,
     mut area: Option<ResMut<AreaRes>>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
+    enemies: Option<Res<super::area_enemies::AreaEnemies>>,
 ) {
-    if game.mission.is_none() && !game.mission_tried {
+    // The mission starts once the area's spawns are made (T638).
+    let spawns_ready = !super::area_enemies::enabled()
+        || area
+            .as_deref()
+            .zip(enemies.as_deref())
+            .is_none_or(|(a, s)| {
+                super::area_enemies::spawns_ready(
+                    s,
+                    &gallery,
+                    (a.current.world, a.current.area, a.loads),
+                )
+            });
+    if game.mission.is_none() && !game.mission_tried && spawns_ready {
         game.mission_tried = true;
         if let Some((id, name)) = area
             .as_ref()

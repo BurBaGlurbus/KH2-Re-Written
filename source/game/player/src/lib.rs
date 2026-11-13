@@ -19,6 +19,7 @@ pub mod equipment_stats;
 pub mod follow_camera;
 pub mod forms;
 pub mod growth;
+mod hang_command;
 pub mod ledge_hang;
 pub mod light_cycle;
 pub mod limit_form;
@@ -2096,7 +2097,7 @@ impl Player {
                 self.action,
                 Action::Scripted(ledge_hang::HANG_MOTION | ledge_hang::CLIMB_MOTION)
             ) {
-                return self.tick_hang(input, clips, world);
+                return self.tick_hang(input, p, clips, world);
             }
             // Another action took over (a hit, a script).
             self.hang = None;
@@ -2170,14 +2171,25 @@ impl Player {
     /// Jump branch) while hanging; during the climb, motion 8's root motion
     /// through the solver (FUN_1403b89a0 runs in every mode [I: the mode's
     /// velocity slots are empty]) and, at its end, FUN_14040edf0's fall.
-    /// The other commands are not taken while hanging [U].
-    fn tick_hang(&mut self, input: &Input, clips: &Clips, world: &impl World) -> Step {
+    /// Square and Attack go through `hang_command` first (T638).
+    fn tick_hang(&mut self, input: &Input, p: &Params, clips: &Clips, world: &impl World) -> Step {
         let mut step = Step::default();
         self.advance_frame();
         let Some(mut h) = self.hang else {
             return step;
         };
         if !h.climbing {
+            // FUN_1403d6fc0 runs before the hang's update: a Jump press
+            // lets go (the action's slot +0x48), and the dispatch goes on
+            // with Square and the command in the jump action.
+            if self.actionable(clips) && input.jump {
+                self.end_hang([0.; 2], ledge_hang::LET_GO_BLEND, &mut step);
+                self.hang_command(input, p, clips, world, &mut step);
+                return step;
+            }
+            if self.hang_command(input, p, clips, world, &mut step) {
+                return step;
+            }
             let live = world.ledges().is_none_or(|w| w.polygon_live(h.polygon));
             match ledge_hang::hold(self.actionable(clips), input.stick_up, input.jump, live) {
                 ledge_hang::Hold::Hang => {}
@@ -6614,5 +6626,90 @@ mod tests {
         w.live.set(false);
         player.tick(&Input::default(), &p, &c, &w);
         assert_eq!(player.action, Action::Fall);
+    }
+
+    /// T638: the hang reads as airborne (ACTION_HANG's flags 0x105, bit 0),
+    /// so Attack takes an air record, whose hop leaves the hang through the
+    /// action's slot +0x18 (FUN_140409ad0) into the jump mode.
+    #[test]
+    fn attack_from_the_hang_hops_into_an_air_attack() {
+        let (p, c) = (hang_params(), hang_clips());
+        let w = LedgeWall {
+            live: std::cell::Cell::new(true),
+        };
+        let mut player = hang_from_a_fall(&w);
+        let attack = Input {
+            attack: true,
+            ..Input::default()
+        };
+        player.tick(&attack, &p, &c, &w);
+        let Action::AirAttack(i) = player.action else {
+            panic!("{:?}", player.action);
+        };
+        assert_eq!(c.records[i].id, 9);
+        assert!(player.hang.is_none());
+        assert!(!player.hang_camera());
+        // FUN_1403d6ca0 out of a range 0-2 with no combo window: a new combo.
+        assert_eq!(player.combo, ptya::Combo { step: 1, finish: 1 });
+        // The record's hop (21) is launched from the hang.
+        assert!(player.arc.rise > 0.);
+        // Jump and Attack together: the hang lets go and the attack still
+        // runs, now in the jump action.
+        let mut player = hang_from_a_fall(&w);
+        let both = Input {
+            attack: true,
+            jump: true,
+            ..Input::default()
+        };
+        player.tick(&both, &p, &c, &w);
+        assert!(matches!(player.action, Action::AirAttack(_)));
+    }
+
+    /// T638: Square from the hang starts the Glide standing (no stick in
+    /// action 2) when the feet are above its start height; without the
+    /// Glide, Square does nothing and the hang holds.
+    #[test]
+    fn square_from_the_hang_glides_only_with_the_glide() {
+        let p = hang_params();
+        let mut c = growth_clips();
+        c.scripted = hang_clips().scripted;
+        let w = LedgeWall {
+            live: std::cell::Cell::new(true),
+        };
+        let square = Input {
+            guard: true,
+            guard_held: true,
+            ..Input::default()
+        };
+        let mut player = hang_from_a_fall(&w);
+        player.tick(&square, &p, &c, &w);
+        assert_eq!(player.action, Action::Scripted(ledge_hang::HANG_MOTION));
+        assert!(player.hang_camera());
+        let mut player = hang_from_a_fall(&w);
+        player.fmab = fmab();
+        player.abilities.growth[growth::GLIDE] = 1;
+        player.tick(&square, &p, &c, &w);
+        assert_eq!(player.action, Action::Growth(growth::motion::GLIDE_STAND));
+        assert!(player.hang.is_none());
+    }
+
+    /// T638: a spell from the hang is the air cast (the action's slot +0x20,
+    /// FUN_140409b00) and ends the hang; an item is refused (command flag
+    /// bit 1 while airborne).
+    #[test]
+    fn a_spell_from_the_hang_is_the_air_cast_and_items_are_refused() {
+        let (p, c) = (hang_params(), hang_clips());
+        let w = LedgeWall {
+            live: std::cell::Cell::new(true),
+        };
+        let mut player = hang_from_a_fall(&w);
+        assert_eq!(player.use_item(&c), None);
+        player.mp = magic::Mp::new(100);
+        let (action, start) = player.cast(&fire(1), 12, 0, false, &c).unwrap();
+        assert_eq!(action, Action::AirCast(2));
+        assert_eq!(start.motion, 58);
+        player.tick(&Input::default(), &p, &c, &w);
+        assert!(player.hang.is_none());
+        assert_eq!(player.action, Action::AirCast(2));
     }
 }

@@ -25,6 +25,25 @@ pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> R
     Ok(())
 }
 
+/// [Tour aid] `KH2RW_TOUR_SCAN=<tick>`: Scan is equipped and the lock-on
+/// pressed on that tick (T638: a boss's shapes and their HP pools on the
+/// Scan gauge).
+pub fn tour_scan(game: &mut Game) {
+    let Some(at) = std::env::var("KH2RW_TOUR_SCAN")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    else {
+        return;
+    };
+    if game.tick == at {
+        let result = set_scan(game, None, true);
+        game.lock_queued = true;
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"tour_scan","tick":tick,
+            "result":format!("{result:?}")}));
+    }
+}
+
 fn set_scan_slots(slots: &mut [u16], enabled: bool) -> Result<(), String> {
     let mut found = false;
     for slot in slots.iter_mut().filter(|slot| **slot & 0x7fff == SCAN_ITEM) {

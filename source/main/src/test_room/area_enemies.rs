@@ -246,6 +246,44 @@ pub fn enabled() -> bool {
         || std::env::var_os("KH2RW_AREA_ENEMIES").is_some()
 }
 
+/// T638: the field's enter (FUN_140152cd0 / FUN_140152f40) makes the area's
+/// spawn sets (FUN_14039ca10 -> FUN_1403a4e10 -> FUN_1403ff550) before it
+/// starts the mission (FUN_1403a3140), so the mission script's first
+/// searches find them (CA01_MS204's count loop reads the medals of the
+/// chest and the Grim Reaper it looks up then). Here they are placed from
+/// the room's tick 30 and armed a few ticks later: true once this area
+/// load's spawns are placed and every placed fighter is made and armed (or
+/// refused).
+pub fn spawns_ready(
+    state: &AreaEnemies,
+    gallery: &enemy_gallery::EnemyGallery,
+    here: (u8, u8, u32),
+) -> bool {
+    ready(
+        state.placed,
+        here,
+        gallery.spawns_pending(),
+        gallery
+            .actors
+            .iter()
+            .filter(|a| a.spawn_serial != 0)
+            .map(|a| a.id),
+        &state.enabled,
+    )
+}
+
+/// `spawns_ready` on its parts: the load placed, nothing still being made
+/// or armed, and every placed fighter asked for its AI.
+fn ready(
+    placed: Option<(u8, u8, u32)>,
+    here: (u8, u8, u32),
+    pending: bool,
+    mut fighters: impl Iterator<Item = u64>,
+    enabled: &std::collections::HashSet<u64>,
+) -> bool {
+    placed == Some(here) && !pending && fighters.all(|id| enabled.contains(&id))
+}
+
 /// The group point's view of the room's objects.
 struct Census<'a> {
     gallery: &'a enemy_gallery::EnemyGallery,
@@ -391,6 +429,7 @@ pub fn tick(
     let Some(mut area) = area else {
         return;
     };
+    super::enemy_target::tour_scan(&mut game);
     let tick = game.tick;
     let here = (area.current.world, area.current.area);
     let load = area.loads;
@@ -678,5 +717,38 @@ pub fn tick(
         state.enabled.insert(id);
         gallery.select(id);
         gallery.queue_battle();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mission_waits_for_this_loads_spawns_to_be_made_and_armed() {
+        let here = (4, 1, 2);
+        let enabled: std::collections::HashSet<u64> = [1, 2].into();
+        // Not yet placed, or placed for another load.
+        assert!(!ready(None, here, false, [].into_iter(), &enabled));
+        assert!(!ready(
+            Some((4, 1, 1)),
+            here,
+            false,
+            [].into_iter(),
+            &enabled
+        ));
+        // Placed but a fighter is still being made or armed.
+        assert!(!ready(Some(here), here, true, [1].into_iter(), &enabled));
+        // Made but not yet asked for its AI.
+        assert!(!ready(
+            Some(here),
+            here,
+            false,
+            [1, 3].into_iter(),
+            &enabled
+        ));
+        assert!(ready(Some(here), here, false, [1, 2].into_iter(), &enabled));
+        // An area with nothing to place is ready at once.
+        assert!(ready(Some(here), here, false, [].into_iter(), &enabled));
     }
 }
