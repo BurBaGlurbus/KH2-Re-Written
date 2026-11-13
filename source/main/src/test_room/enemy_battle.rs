@@ -1875,6 +1875,15 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 }
                 if let Some(battle) = actor.battle.as_mut() {
                     let reports = battle.brain.take_script_reports();
+                    for &occ in &reports.occ {
+                        let (bone, on) = match occ {
+                            super::enemy_script::Occ::Switch(bone, on) => (bone, Some(on)),
+                            super::enemy_script::Occ::Clear => (None, None),
+                        };
+                        let record = serde_json::json!({"event":"object_colliders_switch",
+                            "tick":tick,"actor":actor.id,"bone":bone,"on":on});
+                        game.event(record);
+                    }
                     if let RoomWorld::Map(map) = &game.world {
                         for &occ in &reports.occ {
                             match occ {

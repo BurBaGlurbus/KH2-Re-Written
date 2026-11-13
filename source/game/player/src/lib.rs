@@ -562,6 +562,32 @@ pub trait World {
             on_floor: false,
         }
     }
+
+    /// [`World::collide`] for a body standing on an object's mesh:
+    /// FUN_1403b9090 takes the ride's displacement (FUN_14040a0a0, `carry`)
+    /// apart from the move and the push, and adds it only after a grounded
+    /// move is turned into the floor plane. A world without object meshes
+    /// adds it to the move.
+    fn collide_riding(
+        &self,
+        start: Vec3,
+        displacement: Vec3,
+        carry: Vec3,
+        airborne: bool,
+        body: &Body,
+    ) -> Collided {
+        let d = [0, 1, 2].map(|i| displacement[i] + carry[i]);
+        self.collide(start, d, airborne, body)
+    }
+
+    /// The last solve's floor came from an object's mesh (CB+0x78), the
+    /// landing's included. FUN_1403b9090 runs every tick, so a body standing
+    /// still there is still solved: that solve names the mesh ridden
+    /// (FUN_140409e70) and carries the body on the next one. A world without
+    /// object meshes never has one.
+    fn last_floor_on_object(&self) -> bool {
+        false
+    }
 }
 
 /// The ledge hang in progress (`YS::ACTION_HANG`).
@@ -690,6 +716,15 @@ pub struct Player {
     /// summed into the movement by FUN_1403b89a0 before collision); taken
     /// once.
     pub push: [f32; 3],
+    /// The ridden mesh's carry for the next tick (FUN_14040a0a0, the fourth
+    /// argument of FUN_1403b9090): kept apart from the move and the push so
+    /// that it joins the move after the floor projection and stays out of
+    /// a walk-off's velocity; taken once.
+    pub ride_carry: [f32; 3],
+    /// The last solve stood the body on an object's mesh
+    /// ([`World::last_floor_on_object`]): a still body there is solved
+    /// every tick.
+    on_object: bool,
     /// Lion Sora's dash numbers: set while the body is kind 7 (P_LK100),
     /// None otherwise.
     pub lion_tuning: Option<lion::Tuning>,
@@ -876,6 +911,8 @@ impl Player {
             scripted_air: false,
             hang: None,
             push: [0.; 3],
+            ride_carry: [0.; 3],
+            on_object: false,
             lion_tuning: None,
             lion: None,
             merman_tuning: None,
@@ -2899,25 +2936,39 @@ impl Player {
                 None => self.knock = None,
             }
         }
+        // FUN_1403b9090's own move (param_2): before the push and the ride.
+        let own = disp;
         let push = std::mem::take(&mut self.push);
         disp[0] += push[0];
         disp[1] += push[1];
         disp[2] += push[2];
+        let carry = std::mem::take(&mut self.ride_carry);
         let airborne = self.in_air();
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
-        // A ride's vertical carry (FUN_14040a0a0) moves a body that stands.
-        if airborne || disp[0] != 0. || disp[2] != 0. || push[1] != 0. {
+        // A ride's carry (FUN_14040a0a0) moves a body that stands still,
+        // vertically as well; a still body on an object's mesh is solved
+        // all the same (FUN_1403b9090 runs every tick), which starts the
+        // ride the tick after a landing.
+        if airborne
+            || disp[0] != 0.
+            || disp[2] != 0.
+            || push[1] != 0.
+            || carry != [0.; 3]
+            || self.on_object
+        {
             let body = Body {
                 radius: p.radius,
                 height: p.height,
                 step: p.step_height,
             };
-            let moved = world.collide(self.position, disp, airborne, &body);
+            let moved = world.collide_riding(self.position, disp, carry, airborne, &body);
+            self.on_object = world.last_floor_on_object();
             // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
-            // SSTM +0x00 of its rise bumped the head.
-            self.head_bump = disp[1] > 0.
-                && (moved.position[1] - self.position[1]) / disp[1] < self.ceiling_stop;
+            // SSTM +0x00 of its rise bumped the head; the ride counts in both.
+            let rise = disp[1] + carry[1];
+            self.head_bump =
+                rise > 0. && (moved.position[1] - self.position[1]) / rise < self.ceiling_stop;
             self.position = moved.position;
             // An attack that hops from the ground (FUN_1403d78d0 → the
             // mode's jump slot) enters mode 1 at the arc's start; the mode's
@@ -2964,15 +3015,17 @@ impl Player {
                 }
             } else if !airborne && !moved.on_floor {
                 // Walked off a ledge: fall keeping this tick's horizontal
-                // displacement, capped at 8 per tick, as the velocity.
-                let h = disp[0].hypot(disp[2]);
+                // own move, capped at 8 per tick, as the velocity
+                // (FUN_1403b9090's leave branch reads param_2, without the
+                // push or the ride).
+                let h = own[0].hypot(own[2]);
                 let k = if h > WALK_OFF_SPEED {
                     WALK_OFF_SPEED / h
                 } else {
                     1.
                 };
                 let dashing = self.lion.is_some();
-                self.drop_off([disp[0] * k, disp[2] * k], &mut step);
+                self.drop_off([own[0] * k, own[2] * k], &mut step);
                 // FUN_1404240e0: off a ledge in the dash, ACTION_LKDASH_JUMP
                 // with the fall motion.
                 if dashing && let Some(l) = self.lion.as_mut() {
@@ -4461,6 +4514,61 @@ mod tests {
             assert!(w.0.get() - before <= 1, "tick {t}");
         }
         assert!(player.position[0] > 0.);
+    }
+
+    /// A flat world whose floor is an object's mesh, and which records the
+    /// carry each solve was handed.
+    struct ObjectFloor(std::cell::Cell<u32>, std::cell::Cell<Vec3>);
+    impl World for ObjectFloor {
+        fn floor(&self, _x: f32, _z: f32, top: f32) -> Option<f32> {
+            (top >= -1e-3).then_some(0.)
+        }
+        fn resolve_walls(&self, p: [f32; 2], _r: f32, _l: f32, _h: f32) -> [f32; 2] {
+            p
+        }
+        fn collide_riding(&self, s: Vec3, d: Vec3, carry: Vec3, air: bool, b: &Body) -> Collided {
+            self.0.set(self.0.get() + 1);
+            self.1.set(carry);
+            let d = [0, 1, 2].map(|i| d[i] + carry[i]);
+            self.collide(s, d, air, b)
+        }
+        fn last_floor_on_object(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_still_body_on_an_object_mesh_is_solved_every_tick_with_its_carry() {
+        // FUN_1403b9090 runs each tick: standing still on an object's mesh
+        // still solves (which names the mesh ridden), and the ride's carry
+        // reaches the solve apart from the move, vertical part included.
+        let (p, c) = (params(), clips());
+        let w = ObjectFloor(Default::default(), Default::default());
+        let mut player = Player::new([0., 0., 0.], 0.);
+        player.tick(&hold([1., 0.]), &p, &c, &w);
+        let idle = Input::default();
+        for _ in 0..40 {
+            player.tick(&idle, &p, &c, &w);
+        }
+        let before = w.0.get();
+        player.tick(&idle, &p, &c, &w);
+        assert_eq!(w.0.get(), before + 1);
+        assert_eq!(w.1.get(), [0.; 3]);
+        player.ride_carry = [3., 20., 0.];
+        player.tick(&idle, &p, &c, &w);
+        assert_eq!(w.1.get(), [3., 20., 0.]);
+        // Taken once.
+        player.tick(&idle, &p, &c, &w);
+        assert_eq!(w.1.get(), [0.; 3]);
+        // On the static map a still body makes no solve.
+        let w = Counting(std::cell::Cell::new(0));
+        let mut player = Player::new([0., 0., 0.], 0.);
+        for _ in 0..40 {
+            player.tick(&idle, &p, &c, &w);
+        }
+        let before = w.0.get();
+        player.tick(&idle, &p, &c, &w);
+        assert_eq!(w.0.get(), before);
     }
 
     #[test]

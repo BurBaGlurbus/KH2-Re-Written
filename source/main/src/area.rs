@@ -1697,9 +1697,9 @@ pub struct MapWorld {
     /// The objects' own collision meshes (obj+0x9c0, FUN_14040a2b0), each
     /// object's in one record.
     colliders: std::sync::Mutex<Vec<ObjectColliders>>,
-    /// What Sora stood on after his last move (obj+0x9d8, FUN_140409e70):
-    /// the owner and mesh.
-    riding: std::sync::Mutex<Option<(u64, usize)>>,
+    /// The player solver's last move as it concerns riding (boxed: the
+    /// map world is one variant of the room's world).
+    pub ride_log: Box<RideLog>,
     /// Sora's last solve's floor height (CB+0x68, obj+0x738; engine Y), or
     /// None when its floor ray missed (CB+0x74 bit 1); f32 bits, `u32::MAX`
     /// for None.
@@ -1722,6 +1722,36 @@ pub struct ObjectColliders {
     /// 0x26 (`+0x18c` bit 28) or its type-13 class bit (`+0x6c8` bit 15)
     /// lets an object riding these meshes step off their edges.
     pub lets_riders_off: bool,
+}
+
+/// The player solver's last move as riding sees it.
+#[derive(Default)]
+pub struct RideLog {
+    /// What Sora stood on after his last move (obj+0x9d8, FUN_140409e70):
+    /// the owner and mesh.
+    riding: std::sync::Mutex<Option<(u64, usize)>>,
+    /// Its floor came from an object's mesh (CB+0x78), airborne or not.
+    pub floor_on_object: std::sync::atomic::AtomicBool,
+    /// [Log] The last move made while riding.
+    pub solve: std::sync::Mutex<Option<RideSolve>>,
+}
+
+/// [Log] A player-solver move made while riding (FUN_1403b9090 with obj+0x9d8 set).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct RideSolve {
+    /// The feet the move started from, scene side.
+    pub start: [f32; 3],
+    /// Where the solve left them, scene side.
+    pub end: [f32; 3],
+    /// The move after the floor projection (engine frame), before the
+    /// edge refusal.
+    pub moved: [f32; 3],
+    /// The owner lets riders off its edges.
+    pub lets_off: bool,
+    /// The edge probe found no floor: only the ride was kept.
+    pub refused: bool,
+    /// The solve found no floor (CB+0x74 bit 0).
+    pub no_floor: bool,
 }
 
 /// One body's solve through [`MapWorld::body_move_riding`].
@@ -1778,7 +1808,7 @@ impl MapWorld {
             floor_normal: std::sync::Mutex::new(FLOOR_NONE.0),
             floor_ground: std::sync::atomic::AtomicU8::new(FLOOR_NONE.1),
             colliders: std::sync::Mutex::new(Vec::new()),
-            riding: std::sync::Mutex::new(None),
+            ride_log: Box::default(),
             last_floor: std::sync::atomic::AtomicU32::new(u32::MAX),
         }
     }
@@ -1818,6 +1848,17 @@ impl MapWorld {
         for c in list.iter_mut().filter(|c| c.owner == owner) {
             c.lets_riders_off = lets_off;
         }
+    }
+
+    /// FUN_1403bab20's side of the ridden `owner`: it lets riders step off
+    /// its meshes' edges. An owner with no meshes left lets them off.
+    pub fn lets_riders_off(&self, owner: u64) -> bool {
+        self.colliders
+            .lock()
+            .expect("colliders")
+            .iter()
+            .find(|c| c.owner == owner)
+            .is_none_or(|c| c.lets_riders_off)
     }
 
     /// FUN_140409de0: the meshes of objects `keep` refuses leave the solve.
@@ -1881,13 +1922,54 @@ impl MapWorld {
             .collect()
     }
 
+    /// [Tour aid] The centre of `owner`'s largest floor polygon (one that
+    /// faces up) as its meshes stand now, scene side: where a tour drops a
+    /// body to ride it.
+    pub fn collider_floor_point(&self, owner: u64) -> Option<[f32; 3]> {
+        let list = self.colliders.lock().expect("colliders");
+        let c = list.iter().find(|c| c.owner == owner)?;
+        let mut best: Option<(f32, [f32; 3])> = None;
+        for m in c.meshes.iter().filter(|m| !m.off) {
+            let t = m.world.matrix();
+            let world = |v: [f32; 3]| {
+                [0, 1, 2].map(|i| v[0] * t[i] + v[1] * t[4 + i] + v[2] * t[8 + i] + t[12 + i])
+            };
+            for (i, p) in m.world.polygons().iter().enumerate() {
+                if !m
+                    .world
+                    .polygon_normal(i as u16)
+                    .is_some_and(|n| n[1] < -0.5)
+                {
+                    continue;
+                }
+                let c: Vec<[f32; 3]> = p.corners.iter().map(|&v| world(v)).collect();
+                // Twice the polygon's area seen from above.
+                let area = (1..c.len().saturating_sub(1))
+                    .map(|k| {
+                        let (a, b) = (
+                            [c[k][0] - c[0][0], c[k][2] - c[0][2]],
+                            [c[k + 1][0] - c[0][0], c[k + 1][2] - c[0][2]],
+                        );
+                        (a[0] * b[1] - a[1] * b[0]).abs()
+                    })
+                    .sum::<f32>();
+                let n = c.len() as f32;
+                let centre = [0, 1, 2].map(|k| c.iter().map(|v| v[k]).sum::<f32>() / n);
+                if best.is_none_or(|(a, _)| area > a) {
+                    best = Some((area, engine(centre)));
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     /// What Sora rides, kept across another body's moves through this map
     /// (the party members move through the same solver).
     pub fn riding(&self) -> Option<(u64, usize)> {
-        *self.riding.lock().expect("riding")
+        *self.ride_log.riding.lock().expect("riding")
     }
     pub fn set_riding(&self, riding: Option<(u64, usize)>) {
-        *self.riding.lock().expect("riding") = riding;
+        *self.ride_log.riding.lock().expect("riding") = riding;
     }
 
     /// An object's collider id, if it has meshes.
@@ -1904,7 +1986,7 @@ impl MapWorld {
     /// mesh, where that mesh's last placement carries a point at `at`
     /// (scene) and by how much it turns his heading (scene yaw).
     pub fn ride(&self, at: Vec3) -> Option<(Vec3, f32)> {
-        let riding = (*self.riding.lock().expect("riding"))?;
+        let riding = (*self.ride_log.riding.lock().expect("riding"))?;
         self.ride_on(riding, at.to_array())
             .map(|(d, turn, _)| (Vec3::from_array(d), turn))
     }
@@ -2250,24 +2332,81 @@ impl player::World for MapWorld {
         start: player::Vec3,
         displacement: player::Vec3,
         airborne: bool,
+        body: &player::Body,
+    ) -> player::Collided {
+        self.collide_riding(start, displacement, [0.; 3], airborne, body)
+    }
+
+    fn last_floor_on_object(&self) -> bool {
+        self.ride_log
+            .floor_on_object
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn collide_riding(
+        &self,
+        start: player::Vec3,
+        displacement: player::Vec3,
+        carry: player::Vec3,
+        airborne: bool,
         _body: &player::Body,
     ) -> player::Collided {
         let mut d = engine(displacement);
         if !airborne {
-            // FUN_1403b9090: the move is turned into the floor plane,
-            // keeping its length (n = obj+0x768 = −floor normal).
+            // FUN_1403b9090: the move (with the push) is turned into the
+            // floor plane, keeping its length (n = obj+0x768 = −floor
+            // normal).
             let n = *self.floor_normal.lock().expect("floor normal");
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
         // FUN_1403b9090 sets CB+0x84 to DAT_14074b064 while obj+0x9d8 holds
         // a ridden object, else 0.
-        let snap = if self.riding.lock().expect("riding").is_some() {
+        let ridden = *self.ride_log.riding.lock().expect("riding");
+        let snap = if ridden.is_some() {
             enemy::env::RIDE_SNAP
         } else {
             0.
         };
+        let c = engine(carry);
+        // FUN_1403bab20's rider branch: riding an object that does not let
+        // riders off, a grounded move is probed lengthened by 0.2 x the body
+        // radius (DAT_14074b060), plus the ride (FUN_1403ba750); with no
+        // floor there only the ride is kept. [U] Its other terms (range
+        // 0x1d, a battle object's knock-back, objentry type 0xf) are not
+        // read for Sora or the members here.
+        let lets_off = ridden.is_none_or(|(owner, _)| self.lets_riders_off(owner));
+        let moved = d;
+        let mut refused = false;
+        if !airborne && !lets_off {
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if len > 0. {
+                let k = (enemy::sysobj::EDGE_PROBE * SORA_BODY.radius + len) / len;
+                let probe = [0, 1, 2].map(|i| d[i] * k + c[i]);
+                let off = self.with_colliders(|colliders, _| {
+                    collision::solve_with(
+                        &self.world,
+                        colliders,
+                        None,
+                        &SORA_BODY,
+                        &Query {
+                            start: engine(start),
+                            displacement: probe,
+                            airborne: false,
+                            extra_snap: snap,
+                        },
+                    )
+                    .no_floor
+                });
+                if off {
+                    d = [0.; 3];
+                    refused = true;
+                }
+            }
+        }
+        // The ride joins the move after the projection, unturned.
+        let d = [0, 1, 2].map(|i| d[i] + c[i]);
         // FUN_14016fec0 with the objects' meshes that are switched on.
-        let (s, floor, riding) = self.with_colliders(|colliders, owners| {
+        let (s, floor, riding, on_object) = self.with_colliders(|colliders, owners| {
             let s = collision::solve_with(
                 &self.world,
                 colliders,
@@ -2283,13 +2422,25 @@ impl player::World for MapWorld {
             let floor = collision::floor_info_with(&self.world, colliders, &s);
             // FUN_140409f30 then FUN_140409e70: a grounded move that ends on
             // an object's mesh rides it next tick.
-            let riding = s
+            let on_object = s
                 .collider
-                .filter(|_| s.floor_from_collider && !airborne && !s.no_floor)
+                .filter(|_| s.floor_from_collider && !s.no_floor)
                 .and_then(|i| owners.get(i).copied());
-            (s, floor, riding)
+            let riding = on_object.filter(|_| !airborne);
+            (s, floor, riding, on_object.is_some())
         });
-        *self.riding.lock().expect("riding") = riding;
+        *self.ride_log.solve.lock().expect("ride solve") = ridden.map(|_| RideSolve {
+            start,
+            end: engine(s.position),
+            moved,
+            lets_off,
+            refused,
+            no_floor: s.no_floor,
+        });
+        *self.ride_log.riding.lock().expect("riding") = riding;
+        self.ride_log
+            .floor_on_object
+            .store(on_object, std::sync::atomic::Ordering::Relaxed);
         let floor_bits = if s.ray_missed {
             u32::MAX
         } else {
@@ -2709,5 +2860,65 @@ mod ride_tests {
         );
         assert!((m.position[0] - 15.).abs() < 1e-3, "{m:?}");
         assert_eq!(m.floor_mesh, Some((9, 0)));
+    }
+
+    const PLAYER_BODY: player::Body = player::Body {
+        radius: 90.,
+        height: 90.,
+        step: 30.,
+    };
+
+    /// Sora (or a member) steps onto object 9's mesh, raised to scene
+    /// y = 200, through the player solver; the solver then names it.
+    fn standing_on_the_mesh(at: [f32; 3]) -> MapWorld {
+        use player::World as _;
+        let map = MapWorld::new(floor());
+        map.add_colliders(9, false, vec![(0, floor())]);
+        map.place_colliders(9, |_| Some(moved(0., -200., 0.)));
+        let body = PLAYER_BODY;
+        let m = map.collide(at, [1., 0., 0.], false, &body);
+        assert!(m.on_floor && (m.position[1] - 200.).abs() < 1e-3, "{m:?}");
+        assert_eq!(map.riding(), Some((9, 0)));
+        map
+    }
+
+    #[test]
+    fn a_rising_mesh_carries_a_standing_rider_up() {
+        use player::World as _;
+        let map = standing_on_the_mesh([0., 200., 0.]);
+        // The mesh rises 20 (scene): FUN_14040a0a0's carry is straight up,
+        // and FUN_1403b9090 adds it after the floor projection, so a rider
+        // with no move of its own goes up with it.
+        map.place_colliders(9, |_| Some(moved(0., -220., 0.)));
+        let (carry, _) = map.ride(Vec3::new(1., 200., 0.)).expect("riding");
+        assert!(
+            carry.x.abs() < 1e-3 && (carry.y - 20.).abs() < 1e-3,
+            "{carry:?}"
+        );
+        let body = PLAYER_BODY;
+        let m = map.collide_riding([1., 200., 0.], [0.; 3], carry.to_array(), false, &body);
+        assert!(m.on_floor && (m.position[1] - 220.).abs() < 1e-3, "{m:?}");
+        assert_eq!(map.riding(), Some((9, 0)));
+    }
+
+    #[test]
+    fn a_rider_is_held_at_the_mesh_edge_unless_its_owner_lets_it_off() {
+        use player::World as _;
+        let body = PLAYER_BODY;
+        // FUN_1403bab20: the owner has neither range 0x26 nor the type-13
+        // bit, so the move toward the edge at x = 1000, probed 18 further
+        // (0.2 x 90), finds no floor and only the (zero) ride is kept.
+        let map = standing_on_the_mesh([960., 200., 0.]);
+        let m = map.collide_riding([961., 200., 0.], [40., 0., 0.], [0.; 3], false, &body);
+        assert!(m.on_floor && (m.position[0] - 961.).abs() < 1e-3, "{m:?}");
+        assert_eq!(map.riding(), Some((9, 0)));
+        // A short step that keeps the probe on the mesh is not refused.
+        let m = map.collide_riding([961., 200., 0.], [10., 0., 0.], [0.; 3], false, &body);
+        assert!((m.position[0] - 971.).abs() < 1e-3, "{m:?}");
+        // An owner that lets riders off: the same move walks off the edge.
+        let map = standing_on_the_mesh([960., 200., 0.]);
+        map.set_lets_riders_off(9, true);
+        let m = map.collide_riding([961., 200., 0.], [40., 0., 0.], [0.; 3], false, &body);
+        assert!(!m.on_floor && m.position[0] > 1000., "{m:?}");
     }
 }
