@@ -43,6 +43,7 @@ pub mod overlay;
 pub mod par;
 pub mod pause_definition;
 pub mod pause_menu;
+pub mod pipelines;
 pub mod radar;
 pub mod refraction;
 pub mod room;

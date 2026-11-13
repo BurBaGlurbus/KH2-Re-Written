@@ -426,6 +426,7 @@ fn app(boot: &Boot) -> App {
         .add_plugins(visual::low_cost::LowCostPlugin)
         .add_plugins(visual::mesh_upload::MeshUploadPlugin)
         .add_plugins(visual::skin::SkinPlugin)
+        .add_plugins(visual::pipelines::PipelinesPlugin)
         .add_plugins(visual::area_fog::FogPlugin)
         .add_plugins(visual::hud_canvas::HudCanvasPlugin)
         .add_plugins(visual::smoothing::SmoothingPlugin)

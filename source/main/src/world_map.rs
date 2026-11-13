@@ -127,6 +127,12 @@ const AUTOPLAY_END: u64 = 1060;
 const WARM_UP_FRAMES: u32 = 90;
 const SETTLED_FRAMES: u32 = 2;
 const SETTLED_MS: f64 = 34.;
+/// Settled frames are not enough while render pipelines still compile: they
+/// compile off the frame, and a mesh without its pipeline is not drawn, so
+/// the island and the sky could come in after the fade (seconds late on a
+/// loaded PC). The first tick also waits for them, the loading screen held
+/// (its heart shows after a second), but no longer than this.
+const PIPELINE_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 /// The arrival's fade in (FUN_1401561b0, n = 15) and a margin.
 const FADE_IN_TICKS: u64 = 30;
 /// The map camera's near plane.
@@ -1496,6 +1502,14 @@ fn present_effects(
     );
 }
 
+/// The frames before the map's first tick: the first one's time and the
+/// last one's.
+#[derive(Default)]
+struct WarmUp {
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+}
+
 fn finish(
     mut commands: Commands,
     mut wm: ResMut<WorldMap>,
@@ -1503,19 +1517,25 @@ fn finish(
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     keys: Res<ButtonInput<KeyCode>>,
     camp: Res<CampHost>,
-    mut last_frame: Local<Option<std::time::Instant>>,
+    mut warm_up: Local<WarmUp>,
 ) {
     wm.frames = wm.frames.saturating_add(1);
     if !wm.started {
         let now = std::time::Instant::now();
-        let quick = last_frame.is_some_and(|l| (now - l).as_secs_f64() * 1e3 < SETTLED_MS);
-        *last_frame = Some(now);
+        let quick = warm_up
+            .last
+            .is_some_and(|l| (now - l).as_secs_f64() * 1e3 < SETTLED_MS);
+        warm_up.last = Some(now);
         wm.settled = if quick { wm.settled + 1 } else { 0 };
-        if wm.settled >= SETTLED_FRAMES || wm.frames >= WARM_UP_FRAMES {
+        let waited = now - *warm_up.first.get_or_insert(now) >= PIPELINE_WAIT_MAX;
+        let compiling = visual::pipelines::waiting() > 0 && !waited;
+        crate::loading_screen::hold(compiling);
+        if !compiling && (wm.settled >= SETTLED_FRAMES || wm.frames >= WARM_UP_FRAMES) {
             wm.started = true;
             let frames = wm.frames;
             wm.log
-                .push(serde_json::json!({"event":"first_tick","frame":frames}));
+                .push(serde_json::json!({"event":"first_tick","frame":frames,
+                    "after_ms":warm_up.first.map_or(0, |f| f.elapsed().as_millis() as u64)}));
             crate::load_timer::trace("wm first tick");
         }
     }
