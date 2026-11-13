@@ -47,6 +47,9 @@ pub struct Anim {
     pub source: Option<AnimSource>,
     /// One per tick from the first key to the end, the end included.
     pub frames: Vec<Vec<Vec3>>,
+    /// For a model skinned on the GPU, each tick's bone matrices (root
+    /// removed) in place of `frames`, which is then empty.
+    pub bone_frames: Vec<Vec<Mat4>>,
     /// The return frame the clock wraps to, in ticks from the first key.
     pub loop_start: u32,
     pub bones: Vec<Option<Mat4>>,
@@ -57,8 +60,86 @@ pub struct Anim {
 impl Anim {
     /// The motion's length in ticks: the clock wraps on reaching it.
     pub fn length(&self) -> u32 {
-        (self.frames.len() as u32).saturating_sub(1).max(1)
+        (self.ticks() as u32).saturating_sub(1).max(1)
     }
+
+    /// The baked ticks, vertices or bones.
+    pub fn ticks(&self) -> usize {
+        self.frames.len().max(self.bone_frames.len())
+    }
+}
+
+/// A townsperson's pose: vertices, or bone matrices when it is skinned on
+/// the GPU (`Anim::bone_frames`).
+#[derive(Clone, Copy)]
+pub enum NpcPose<'a> {
+    Vertices(&'a [Vec3]),
+    Bones(&'a [Mat4]),
+}
+
+/// A model is skinned on the GPU (visual::skin) when every vertex follows one
+/// bone: its townspeople's motions are baked as bone matrices.
+pub fn skinned(model: &InspectionModel) -> bool {
+    model.skinning.rigid().is_some() && visual::skin::enabled()
+}
+
+/// `build_anim` for a townsperson's kind: as bone matrices when the model is
+/// skinned on the GPU (`skinned`), else as vertices.
+fn build_kind_anim(
+    model: &InspectionModel,
+    selected: &Arc<motion::SelectedMotion>,
+    bone: Option<usize>,
+    gpu: bool,
+) -> Result<Anim> {
+    if gpu {
+        build_anim_bones(model, selected, bone)
+    } else {
+        build_anim(model, selected, bone)
+    }
+}
+
+/// `build_anim` with each tick's bone matrices (root removed) in place of
+/// its vertices: the matrices `sample_evaluated` skins them with.
+fn build_anim_bones(
+    model: &InspectionModel,
+    selected: &Arc<motion::SelectedMotion>,
+    bone: Option<usize>,
+) -> Result<Anim> {
+    let (clip, key_start) = crate::test_room::clip_for(selected)?;
+    let ticks = visual::par::map_indexed(clip.end as usize + 1, |offset| {
+        let (matrices, evaluated) = model
+            .skinning
+            .evaluated_matrices(&selected.motion, (key_start + offset as u32) as f32)?;
+        let r = Vec3::from_array(evaluated.root_translation);
+        let back = Mat4::from_translation(-r);
+        let frame: Vec<Mat4> = matrices
+            .iter()
+            .map(|m| back * Mat4::from_cols_array_2d(m))
+            .collect();
+        let bone = bone.and_then(|b| matrices.get(b)).map(|m| {
+            let mut m = Mat4::from_cols_array_2d(m);
+            m.w_axis -= r.extend(0.);
+            m
+        });
+        Ok::<_, std::io::Error>((frame, bone, r))
+    })?;
+    let (mut bone_frames, mut bones, mut root) = (Vec::new(), Vec::new(), Vec::new());
+    for (f, b, r) in ticks {
+        bone_frames.push(f);
+        bones.push(b);
+        root.push(r);
+    }
+    Ok(Anim {
+        source: Some(AnimSource {
+            motion: Arc::clone(selected),
+            key_start: key_start as f32,
+        }),
+        frames: Vec::new(),
+        bone_frames,
+        loop_start: clip.loop_start,
+        bones,
+        root,
+    })
 }
 
 /// A motion with its first key: a tick is one key (the keys run at 60 a
@@ -232,6 +313,7 @@ pub(crate) fn build_anim(
             key_start: key_start as f32,
         }),
         frames,
+        bone_frames: Vec::new(),
         loop_start: clip.loop_start,
         bones,
         root,
@@ -319,10 +401,11 @@ impl NpcKind {
                 height: t.height as f32,
             });
         let bone = target.as_ref().map(|t| t.bone);
+        let gpu = skinned(&model);
         let mut extra = HashMap::new();
         for s in std::iter::once(50u16).chain(283..=292) {
             if let Some(m) = slot(s as usize)
-                && let Ok(a) = build_anim(&model, &m, bone)
+                && let Ok(a) = build_kind_anim(&model, &m, bone, gpu)
             {
                 extra.insert(s, a);
             }
@@ -372,9 +455,9 @@ impl NpcKind {
             name: model_name,
             program,
             anims: Anims {
-                idle: build_anim(&model, &idle, bone)?,
-                walk: slot(SLOT_WALK).and_then(|m| build_anim(&model, &m, bone).ok()),
-                turn: slot(SLOT_TURN).and_then(|m| build_anim(&model, &m, bone).ok()),
+                idle: build_kind_anim(&model, &idle, bone, gpu)?,
+                walk: slot(SLOT_WALK).and_then(|m| build_kind_anim(&model, &m, bone, gpu).ok()),
+                turn: slot(SLOT_TURN).and_then(|m| build_kind_anim(&model, &m, bone, gpu).ok()),
                 extra,
                 look_limit,
             },
@@ -815,6 +898,9 @@ pub struct FieldNpc {
     /// Vertex positions with the head turned or a blend running (None: the
     /// cached frame).
     pub look_positions: Option<Vec<Vec3>>,
+    /// `look_positions` as bone matrices, for a townsperson skinned on the
+    /// GPU.
+    pub look_bones: Option<Vec<Mat4>>,
     /// What was last shown, for a blending switch to turn from.
     shown: Shown,
     /// The pose a running blend turns from.
@@ -856,6 +942,8 @@ struct Shown {
     /// were themselves a blend).
     chains: Vec<motion_eval::ChainTop>,
     vertices: Vec<Vec3>,
+    /// `vertices` as bone matrices (a motion baked as bones).
+    bones: Vec<Mat4>,
 }
 
 /// Ticks of a townsperson's pop-in and pop-out fade (DAT_140623bb4).
@@ -1016,6 +1104,7 @@ impl FieldNpc {
             last_look: None,
             look_frozen: None,
             look_positions: None,
+            look_bones: None,
             shown: Shown::default(),
             blend_from: Shown::default(),
             blend_serial: 0,
@@ -1500,13 +1589,34 @@ impl FieldNpc {
     /// The tick of the motion shown: its clock, or the frame it holds while a
     /// blend runs.
     fn shown_frame(&self, a: &Anim) -> usize {
-        (self.ctl.frame().max(0.) as usize).min(a.frames.len() - 1)
+        (self.ctl.frame().max(0.) as usize).min(a.ticks() - 1)
     }
 
-    /// Current vertex positions.
+    /// Current vertex positions (empty for a motion baked as bones).
     pub fn frame_positions<'a>(&self, anims: &'a Anims) -> &'a [Vec3] {
         let a = self.anim(anims);
-        &a.frames[self.shown_frame(a)]
+        a.frames.get(self.shown_frame(a)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The pose shown this tick: the head turned or a blend running, else
+    /// the cached frame.
+    pub fn pose<'a>(&'a self, anims: &'a Anims) -> NpcPose<'a> {
+        if let Some(b) = &self.look_bones {
+            return NpcPose::Bones(b);
+        }
+        if let Some(v) = &self.look_positions {
+            return NpcPose::Vertices(v);
+        }
+        self.frame_pose(anims)
+    }
+
+    /// The cached frame of this tick.
+    pub fn frame_pose<'a>(&self, anims: &'a Anims) -> NpcPose<'a> {
+        let a = self.anim(anims);
+        match a.bone_frames.get(self.shown_frame(a)) {
+            Some(b) => NpcPose::Bones(b),
+            None => NpcPose::Vertices(self.frame_positions(anims)),
+        }
     }
 
     /// The talk-camera bone matrix this tick.
@@ -1630,6 +1740,7 @@ impl FieldNpc {
     /// shape's yaw/pitch at 5 and 3 degrees per tick and turns the head bone.
     pub fn update_look(&mut self, kind: &NpcKind, sora: Vec3) {
         self.look_positions = None;
+        self.look_bones = None;
         let anim = self.anim(&kind.anims);
         let frame = self.shown_frame(anim);
         let weight = self.ctl.weight();
@@ -1642,7 +1753,7 @@ impl FieldNpc {
                     && from.vertices.is_empty()
                     && let Some(old) = kind.anims.by_id(from.motion)
                 {
-                    let f = from.frame.min(old.frames.len() - 1);
+                    let f = from.frame.min(old.ticks() - 1);
                     (from.joints, from.chains) = old
                         .source
                         .as_ref()
@@ -1656,7 +1767,10 @@ impl FieldNpc {
                         })
                         .unwrap_or_default();
                     if from.joints.is_empty() {
-                        from.vertices.clone_from(&old.frames[f]);
+                        match old.bone_frames.get(f) {
+                            Some(b) => from.bones.clone_from(b),
+                            None => from.vertices.clone_from(&old.frames[f]),
+                        }
                     }
                 }
                 from
@@ -1722,12 +1836,50 @@ impl FieldNpc {
                         ),
                         _ => (to, to_chains),
                     };
-                    self.look_positions = self.pose_with_look(kind, &joints, aim, sora, held);
+                    let matrices = self.look_matrices(kind, &joints, aim, sora, held);
+                    // Baked as bones, the GPU skins them; else the vertices.
+                    if anim.bone_frames.is_empty() {
+                        self.look_positions = matrices.and_then(|m| {
+                            let pose = kind.model.skinning.pose_from_look_matrices(m).ok()?;
+                            Some(
+                                pose.position_bits
+                                    .iter()
+                                    .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                                    .collect(),
+                            )
+                        });
+                    } else {
+                        self.look_bones =
+                            matrices.map(|m| m.iter().map(Mat4::from_cols_array_2d).collect());
+                    }
                     now.joints = joints;
                     now.chains = chains;
                 }
-                // Raw-matrix motions have no joints: their vertices turn.
-                (None, Some(w)) if self.blend_from.vertices.len() == anim.frames[frame].len() => {
+                // Raw-matrix motions have no joints: their bones (a motion
+                // baked as bones; the same weighting of each vertex's one
+                // bone) or vertices turn.
+                (None, Some(w))
+                    if !self.blend_from.bones.is_empty()
+                        && anim
+                            .bone_frames
+                            .get(frame)
+                            .is_some_and(|b| b.len() == self.blend_from.bones.len()) =>
+                {
+                    now.bones = self
+                        .blend_from
+                        .bones
+                        .iter()
+                        .zip(&anim.bone_frames[frame])
+                        .map(|(a, b)| *a * (1. - w) + *b * w)
+                        .collect();
+                    self.look_bones = Some(now.bones.clone());
+                }
+                (None, Some(w))
+                    if anim
+                        .frames
+                        .get(frame)
+                        .is_some_and(|f| f.len() == self.blend_from.vertices.len()) =>
+                {
                     now.vertices = self
                         .blend_from
                         .vertices
@@ -1770,20 +1922,20 @@ impl FieldNpc {
 
     /// The vertices of `joints` with the head bone turned, and the aim stepped
     /// toward the clamped target for the next tick.
-    fn pose_with_look(
+    fn look_matrices(
         &mut self,
         kind: &NpcKind,
         joints: &[motion_eval::World],
         aim: Option<(LookShape, f32, f32)>,
         sora: Vec3,
         held: Option<(f32, f32)>,
-    ) -> Option<Vec<Vec3>> {
+    ) -> Option<Vec<[[f32; 4]; 4]>> {
         let inverse = Quat::from_rotation_y(-self.yaw);
         let head = sora + Vec3::Y * SORA_OBJ[2];
         let (yaw_now, pitch_now) = held.unwrap_or((self.look_yaw, self.look_pitch));
         let desired = std::cell::Cell::new(None);
         let position = self.position;
-        let pose = kind.model.skinning.pose_from_worlds_look(
+        let matrices = kind.model.skinning.matrices_from_worlds_look(
             joints,
             aim.map_or(usize::MAX, |(shape, ..)| shape.bone),
             |origin| {
@@ -1817,13 +1969,7 @@ impl FieldNpc {
             self.look_yaw += (yaw - self.look_yaw).clamp(-YAW_RATE, YAW_RATE);
             self.look_pitch += (pitch - self.look_pitch).clamp(-PITCH_RATE, PITCH_RATE);
         }
-        let pose = pose.ok()?;
-        Some(
-            pose.position_bits
-                .iter()
-                .map(|p| Vec3::from_array(p.map(f32::from_bits)))
-                .collect(),
-        )
+        Some(matrices)
     }
 
     fn facing(&self) -> Vec3 {
@@ -1959,6 +2105,7 @@ mod walk_tests {
         // A motion whose root travels `travel` per tick.
         let anim = |frames: usize, travel: f32| Anim {
             frames: vec![vec![Vec3::ZERO]; frames],
+            bone_frames: Vec::new(),
             loop_start: 0,
             bones: vec![None; frames],
             source: None,

@@ -38,15 +38,30 @@ pub fn spawn_field_npcs(
                 Visibility::default(),
             ))
             .id();
-        for (ordinal, entity) in spawn_model(
-            commands,
-            &kind.model,
-            npc.frame_positions(&kind.anims),
-            root,
-            meshes,
-            materials,
-            images,
-        ) {
+        // A kind baked as bones is skinned on the GPU from the root's pose.
+        let spawned = match npc.frame_pose(&kind.anims) {
+            crate::npcs::NpcPose::Bones(bones) => match kind.model.skinning.rigid() {
+                Some(rigid) => {
+                    commands
+                        .entity(root)
+                        .insert(visual::skin::SkinPose::new(bones.to_vec()));
+                    spawn_skinned_unshadowed(
+                        commands,
+                        &kind.model,
+                        &rigid,
+                        root,
+                        meshes,
+                        materials,
+                        images,
+                    )
+                }
+                None => Vec::new(),
+            },
+            crate::npcs::NpcPose::Vertices(pose) => {
+                spawn_model(commands, &kind.model, pose, root, meshes, materials, images)
+            }
+        };
+        for (ordinal, entity) in spawned {
             if let Some(entity) = entity {
                 commands
                     .entity(entity)
@@ -260,10 +275,21 @@ pub fn field_npc_tick(
         // The tour's motion log: the clock wrapping shows the loop, and the
         // furthest a vertex moved since the last tick shows any pop.
         if game.npc_tour {
-            let pose = n
-                .look_positions
-                .as_deref()
-                .unwrap_or_else(|| n.frame_positions(&kind.anims));
+            // (A pose baked as bones is skinned here for the log.)
+            let skinned;
+            let pose = match n.pose(&kind.anims) {
+                crate::npcs::NpcPose::Vertices(v) => v,
+                crate::npcs::NpcPose::Bones(b) => {
+                    let m: Vec<_> = b.iter().map(Mat4::to_cols_array_2d).collect();
+                    skinned = kind
+                        .model
+                        .skinning
+                        .positions_with(&m)
+                        .map(|p| p.into_iter().map(Vec3::from_array).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    &skinned
+                }
+            };
             let jump = tour_poses.get(&n.serial).map_or(0., |last| {
                 last.iter()
                     .zip(pose)
@@ -322,17 +348,29 @@ pub fn field_npc_spawn_new(
     area.rendered = area.current.npcs.len();
 }
 
+/// A model's vertices as (bone, coordinates), for posed sort centres.
+type Rigid = Vec<(u16, [f32; 3])>;
+
+/// A townsperson's root: its place, whether it shows, and its GPU pose.
+type NpcRootItems = (
+    &'static FieldNpcRoot,
+    &'static mut Transform,
+    &'static mut Visibility,
+    Option<&'static mut visual::skin::SkinPose>,
+);
+
 /// Places and poses the townspeople.
 #[allow(clippy::too_many_arguments)]
 pub fn field_npc_present(
     game: Res<Game>,
     area: Option<Res<AreaRes>>,
-    mut roots: Query<(&FieldNpcRoot, &mut Transform, &mut Visibility)>,
-    parts: Query<(&FieldNpcPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
+    mut roots: Query<NpcRootItems>,
+    parts: Query<(Entity, &FieldNpcPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
     added: Query<(), Added<FieldNpcPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut shown: Local<Option<u64>>,
+    mut rigid: Local<HashMap<usize, Rigid>>,
 ) {
     let Some(area) = area else { return };
     // Townspeople move and pose once per tick.
@@ -341,7 +379,7 @@ pub fn field_npc_present(
     }
     *shown = Some(game.tick);
     let (kinds, npcs) = (&area.source.kinds, &area.current.npcs);
-    for (root, mut t, mut v) in &mut roots {
+    for (root, mut t, mut v, skin) in &mut roots {
         if let Some(n) = npcs.get(root.0) {
             t.translation = n.position;
             t.rotation = Quat::from_rotation_y(n.yaw);
@@ -350,9 +388,17 @@ pub fn field_npc_present(
             } else {
                 Visibility::Hidden
             };
+            if let Some(mut skin) = skin
+                && n.alive
+                && let crate::npcs::NpcPose::Bones(b) = n.pose(&kinds[n.kind].anims)
+                && skin.matrices.len() == b.len()
+                && skin.matrices != b
+            {
+                skin.matrices.copy_from_slice(b);
+            }
         }
     }
-    for (part, handle, material) in &parts {
+    for (entity, part, handle, material) in &parts {
         let Some(n) = npcs.get(part.npc).filter(|n| n.alive) else {
             continue;
         };
@@ -368,10 +414,28 @@ pub fn field_npc_present(
             };
         }
         let kind = &kinds[n.kind];
-        let frame = n
-            .look_positions
-            .as_deref()
-            .unwrap_or_else(|| n.frame_positions(&kind.anims));
+        let frame = match n.pose(&kind.anims) {
+            crate::npcs::NpcPose::Vertices(v) => v,
+            // Skinned on the GPU from the root's pose; while it fades it
+            // sorts by its posed bounds, as the vertices written below would.
+            crate::npcs::NpcPose::Bones(b) => {
+                if n.fade < 1. {
+                    let rigid = rigid
+                        .entry(n.kind)
+                        .or_insert_with(|| kind.model.skinning.rigid().unwrap_or_default());
+                    visual::mesh_upload::centre(
+                        handle.0.id(),
+                        entity,
+                        visual::skin::posed_centre(
+                            &kind.model.parts[part.ordinal].indices,
+                            rigid,
+                            b,
+                        ),
+                    );
+                }
+                continue;
+            }
+        };
         let positions = kind.model.parts[part.ordinal]
             .indices
             .iter()

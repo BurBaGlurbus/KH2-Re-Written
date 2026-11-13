@@ -66,6 +66,7 @@ fn walk_switches_to_turn_on_a_large_heading_error() {
     // A motion whose root travels `travel` per tick.
     let anim = |frames: usize, travel: f32| Anim {
         frames: vec![vec![Vec3::ZERO]; frames],
+        bone_frames: Vec::new(),
         loop_start: 0,
         bones: vec![None; frames],
         source: None,
@@ -109,6 +110,7 @@ fn walk_switches_to_turn_on_a_large_heading_error() {
         last_look: None,
         look_frozen: None,
         look_positions: None,
+        look_bones: None,
         shown: Shown::default(),
         blend_from: Shown::default(),
         blend_serial: 0,
@@ -139,6 +141,7 @@ pub(super) fn gesture() -> Anims {
         frames: (0..frames)
             .map(|t| vec![Vec3::new(t as f32, 0., 0.)])
             .collect(),
+        bone_frames: Vec::new(),
         loop_start: top,
         bones: vec![None; frames],
         source: None,
@@ -205,6 +208,7 @@ fn root_motion_follows_the_clock_across_the_wrap() {
     let frames = 11;
     anims.walk = Some(Anim {
         frames: vec![vec![Vec3::ZERO]; frames],
+        bone_frames: Vec::new(),
         loop_start: 4,
         bones: vec![None; frames],
         source: None,

@@ -488,6 +488,28 @@ impl Skinning {
         bone: usize,
         look: impl FnOnce([f32; 3]) -> Option<([f32; 3], f32)>,
     ) -> io::Result<ModelPose> {
+        let matrices = self.matrices_from_worlds_look(worlds, bone, look);
+        self.pose_from_look_matrices(matrices)
+    }
+
+    /// The vertices of `matrices_from_worlds_look`'s matrices, skinned as
+    /// `pose_from_worlds_look` skins them.
+    pub fn pose_from_look_matrices(&self, matrices: Vec<Matrix>) -> io::Result<ModelPose> {
+        self.pose(
+            matrices,
+            PoseProfile::Legacy,
+            "motion_eval_ik_constraints_look_v1",
+        )
+    }
+
+    /// `pose_from_worlds_look`'s bone matrices, without skinning the
+    /// vertices.
+    pub fn matrices_from_worlds_look(
+        &self,
+        worlds: &[crate::motion_eval::World],
+        bone: usize,
+        look: impl FnOnce([f32; 3]) -> Option<([f32; 3], f32)>,
+    ) -> Vec<Matrix> {
         let mut matrices: Vec<Matrix> = worlds
             .iter()
             .take(self.bones.len())
@@ -500,11 +522,7 @@ impl Skinning {
                 apply_look(&mut matrices, &parents, bone, point, weight);
             }
         }
-        self.pose(
-            matrices,
-            PoseProfile::Legacy,
-            "motion_eval_ik_constraints_look_v1",
-        )
+        matrices
     }
 
     /// Full motion evaluation (IK helpers, constraints, IK chains and
