@@ -298,9 +298,6 @@ pub struct Game {
     /// `spawn_weapon`).
     pub weapon_skinned: bool,
     pub weapon2_skinned: bool,
-    /// A skinned Keyblade's vertices as (bone, coordinates), for its parts'
-    /// posed sort centres.
-    pub weapon_rigid: Vec<(u16, [f32; 3])>,
     /// The shown pose's bone matrices (root removed) and those of
     /// `blend_from`'s pose, when skinned on the GPU.
     pub display_bones: Vec<Mat4>,

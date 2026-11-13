@@ -2580,7 +2580,6 @@ pub fn present(
     let mut weapon_indices = Vec::new();
     let mut weapon2_indices = Vec::new();
     let (mut weapon_skinned, mut weapon2_skinned) = (false, false);
-    let mut weapon_rigid = Vec::new();
     for (k, &h) in hands_to_fill.iter().enumerate() {
         let (model, pose) = if k == 0 {
             (weapon, &weapon_pose)
@@ -2617,10 +2616,9 @@ pub fn present(
             &mut images,
         );
         if k == 0 {
-            weapon_skinned = skinned.is_some();
-            weapon_rigid = skinned.unwrap_or_default();
+            weapon_skinned = skinned;
         } else {
-            weapon2_skinned = skinned.is_some();
+            weapon2_skinned = skinned;
         }
         for (ordinal, entity) in spawned {
             if k == 0 {
@@ -2643,7 +2641,6 @@ pub fn present(
     g.weapon2_indices = weapon2_indices;
     g.weapon_skinned = weapon_skinned;
     g.weapon2_skinned = weapon2_skinned;
-    g.weapon_rigid = weapon_rigid;
     g.display = pose;
     g.display_bones.clear();
     g.blend_from_bones.clear();

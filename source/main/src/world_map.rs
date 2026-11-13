@@ -30,7 +30,6 @@ mod ui;
 use crate::area::{self, AreaSource, LoadedArea};
 use crate::test_room::{
     BgChunk, BobPart, RoomPart, spawn_bobs_with, spawn_model, spawn_model_shaded, spawn_room,
-    spawn_skinned_model_shaded,
 };
 use ::area::world_state;
 use bevy::{

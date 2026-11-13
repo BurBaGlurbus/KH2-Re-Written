@@ -182,51 +182,23 @@ pub(super) fn setup(
                 ActorRoot(i),
             ))
             .id();
+        let pose: Vec<Vec3> = model.poses[0]
+            .position_bits
+            .iter()
+            .map(|v| Vec3::from_array(v.map(f32::from_bits)))
+            .collect();
         // The objects' parts carry their own vertex colours: the symbols'
         // baked shading and their glow cards' soft edges (alpha 0..126).
-        // With one bone per vertex the parts are skinned on the GPU from the
-        // root's SkinPose (present writes its matrices), from the bind pose.
-        let rigid = model.skinning.rigid().filter(|_| visual::skin::enabled());
-        let spawned = match rigid {
-            Some(rigid) => {
-                let bind = model.poses[0]
-                    .matrix_bits
-                    .iter()
-                    .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                    .collect();
-                commands
-                    .entity(actor_root)
-                    .insert(visual::skin::SkinPose::new(bind));
-                spawn_skinned_model_shaded(
-                    &mut commands,
-                    model,
-                    &rigid,
-                    actor_root,
-                    &mut meshes,
-                    &mut materials,
-                    &mut images,
-                    &blend,
-                )
-            }
-            None => {
-                let pose: Vec<Vec3> = model.poses[0]
-                    .position_bits
-                    .iter()
-                    .map(|v| Vec3::from_array(v.map(f32::from_bits)))
-                    .collect();
-                spawn_model_shaded(
-                    &mut commands,
-                    model,
-                    &pose,
-                    actor_root,
-                    &mut meshes,
-                    &mut materials,
-                    &mut images,
-                    &blend,
-                )
-            }
-        };
-        for (part, entity) in spawned {
+        for (part, entity) in spawn_model_shaded(
+            &mut commands,
+            model,
+            &pose,
+            actor_root,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+            &blend,
+        ) {
             if let Some(e) = entity {
                 commands.entity(e).insert(ActorPart { actor: i, part });
             }
