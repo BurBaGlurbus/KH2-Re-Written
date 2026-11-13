@@ -1083,6 +1083,16 @@ pub fn setup(
         let c = &game.clip_poses[walk];
         c.frame(0).iter().map(|p| *p + c.root[0]).collect()
     };
+    // Skinned on the GPU like Sora's body: the same frame as bone matrices.
+    let walk_bones: Option<Vec<Mat4>> = skinned.then(|| {
+        let c = &game.clip_poses[walk];
+        let lift = Mat4::from_translation(c.root[0]);
+        c.frame_bones(0).into_iter().map(|b| lift * b).collect()
+    });
+    let walk_menu_pose = match &walk_bones {
+        Some(b) => MenuPose::Bones(b),
+        None => MenuPose::Vertices(&walk_pose),
+    };
     // Each slot renders alone into its own target (camp-03 §5.1: RT1 is
     // cleared and drawn per member): Sora on MENU_LAYER, the members on
     // the layers after it.
@@ -1090,7 +1100,7 @@ pub fn setup(
         &mut commands,
         0,
         &actor,
-        &walk_pose,
+        walk_menu_pose,
         &mut meshes,
         &mut materials,
         &mut images,
@@ -1105,7 +1115,7 @@ pub fn setup(
                 &mut commands,
                 i + 1,
                 &f.model,
-                &f.frames[0],
+                f.frames.at(0),
                 &mut meshes,
                 &mut materials,
                 &mut images,

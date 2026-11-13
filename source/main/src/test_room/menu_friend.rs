@@ -14,8 +14,8 @@ const MOTION: u16 = 0x8b;
 
 pub struct MenuFriend {
     pub model: model_inspection::InspectionModel,
-    /// The vertices at each tick 0..=length, root motion kept (camp-03 §7).
-    pub frames: Vec<Vec<Vec3>>,
+    /// The pose at each tick 0..=length, root motion kept (camp-03 §7).
+    pub frames: MenuFrames,
     /// The motion's length in ticks; the walk runs 1..=length.
     pub length: f32,
 }
@@ -79,18 +79,35 @@ pub fn load_object(
     // The keys run at 60 a second (one per tick, as the party's clips).
     let length = ((end - start) * 60. / fps).round();
     let key0 = (start * 60. / fps).round();
-    let frames = (0..=length as usize)
-        .map(|k| {
-            let (pose, _) = model
-                .skinning
-                .sample_evaluated(&selected.motion, key0 + k as f32)?;
-            Ok(pose
-                .position_bits
-                .iter()
-                .map(|p| Vec3::from_array(p.map(f32::from_bits)))
-                .collect())
-        })
-        .collect::<Result<_, std::io::Error>>()?;
+    // Skinned on the GPU, each tick keeps the matrices the vertices would
+    // have been skinned with.
+    let frames = if model.skinning.rigid().is_some() && visual::skin::enabled() {
+        MenuFrames::Bones(
+            (0..=length as usize)
+                .map(|k| {
+                    let (matrices, _) = model
+                        .skinning
+                        .evaluated_matrices(&selected.motion, key0 + k as f32)?;
+                    Ok(matrices.iter().map(Mat4::from_cols_array_2d).collect())
+                })
+                .collect::<Result<_, std::io::Error>>()?,
+        )
+    } else {
+        MenuFrames::Vertices(
+            (0..=length as usize)
+                .map(|k| {
+                    let (pose, _) = model
+                        .skinning
+                        .sample_evaluated(&selected.motion, key0 + k as f32)?;
+                    Ok(pose
+                        .position_bits
+                        .iter()
+                        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                        .collect())
+                })
+                .collect::<Result<_, std::io::Error>>()?,
+        )
+    };
     Ok(MenuFriend {
         model,
         frames,
@@ -133,7 +150,7 @@ pub fn sync(
                     character,
                     sheet: 0,
                     indices: f.model.parts.iter().map(|p| p.indices.clone()).collect(),
-                    frames: Vec::new(),
+                    frames: MenuFrames::Vertices(Vec::new()),
                     length: f.length,
                 };
                 let slot = member - 1;
@@ -151,7 +168,7 @@ pub fn sync(
                         &mut commands,
                         member,
                         &f.model,
-                        &f.frames[0],
+                        f.frames.at(0),
                         &mut meshes,
                         &mut materials,
                         &mut images,
@@ -161,7 +178,7 @@ pub fn sync(
                         &mut commands,
                         member,
                         &f.model,
-                        &f.frames[0],
+                        f.frames.at(0),
                         &mut meshes,
                         &mut materials,
                         &mut images,

@@ -194,8 +194,8 @@ pub use field_npcs::{
 mod menu_models;
 use menu_models::NOTICE_AFTER;
 pub use menu_models::{
-    MENU_LAYER, MENU_TARGET, MenuCamera, MenuFriendView, MenuModel, MenuModelPart, MenuModelRoot,
-    MenuSlot, menu_model_present, spawn_menu_parts, spawn_menu_slot,
+    MENU_LAYER, MENU_TARGET, MenuCamera, MenuFrames, MenuFriendView, MenuModel, MenuModelPart,
+    MenuModelRoot, MenuPose, MenuSlot, menu_model_present, spawn_menu_parts, spawn_menu_slot,
 };
 mod room_area;
 pub use room_area::{

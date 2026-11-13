@@ -780,6 +780,15 @@ pub fn pose(res: &GameOverRes, rig: &SoraRig, time: f32) -> Option<Vec<[f32; 3]>
     )
 }
 
+/// `pose`'s bone matrices, for Sora skinned on the GPU.
+pub fn bones(res: &GameOverRes, rig: &SoraRig, time: f32) -> Option<Vec<Mat4>> {
+    let (matrices, _) = rig
+        .skinning
+        .evaluated_matrices(&res.src.motion.motion, time)
+        .ok()?;
+    Some(matrices.iter().map(Mat4::from_cols_array_2d).collect())
+}
+
 /// The placeholder sprite sits at its base (0, 0), so the model lands at the
 /// projection centre.
 const MODEL_OFFSET: [f32; 2] = [0., 0.];

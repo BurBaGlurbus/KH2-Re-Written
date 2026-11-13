@@ -40,16 +40,52 @@ pub struct MenuFriendView {
     pub character: u8,
     pub sheet: usize,
     pub indices: Vec<Vec<u32>>,
-    pub frames: Vec<Vec<Vec3>>,
+    pub frames: MenuFrames,
     pub length: f32,
 }
 
-/// A member's model under its own root and layer.
+/// A menu model's poses by tick: its vertices, or its bones' matrices when
+/// it is skinned on the GPU (visual::skin).
+pub enum MenuFrames {
+    Vertices(Vec<Vec<Vec3>>),
+    Bones(Vec<Vec<Mat4>>),
+}
+
+impl MenuFrames {
+    pub fn len(&self) -> usize {
+        match self {
+            MenuFrames::Vertices(f) => f.len(),
+            MenuFrames::Bones(f) => f.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Tick `k`'s pose.
+    pub fn at(&self, k: usize) -> MenuPose<'_> {
+        match self {
+            MenuFrames::Vertices(f) => MenuPose::Vertices(&f[k]),
+            MenuFrames::Bones(f) => MenuPose::Bones(&f[k]),
+        }
+    }
+}
+
+/// One menu pose: vertices, or bone matrices for a model skinned on the GPU.
+#[derive(Clone, Copy)]
+pub enum MenuPose<'a> {
+    Vertices(&'a [Vec3]),
+    Bones(&'a [Mat4]),
+}
+
+/// A member's model under its own root and layer: skinned on the GPU from
+/// the root's `SkinPose` when the pose is given as bone matrices.
 pub fn spawn_menu_parts(
     commands: &mut Commands,
     member: usize,
     model: &model_inspection::InspectionModel,
-    pose: &[Vec3],
+    pose: MenuPose,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
@@ -64,9 +100,26 @@ pub fn spawn_menu_parts(
             layer.clone(),
         ))
         .id();
-    for (ordinal, entity) in
-        spawn_model(commands, model, pose, menu_root, meshes, materials, images)
-    {
+    let rigid = match pose {
+        MenuPose::Bones(_) => model.skinning.rigid(),
+        MenuPose::Vertices(_) => None,
+    };
+    let spawned = match (pose, rigid) {
+        (MenuPose::Bones(bones), Some(rigid)) => {
+            commands
+                .entity(menu_root)
+                .insert(visual::skin::SkinPose::new(bones.to_vec()));
+            spawn_skinned_unshadowed(
+                commands, model, &rigid, menu_root, meshes, materials, images,
+            )
+        }
+        (MenuPose::Vertices(pose), _) => {
+            spawn_model(commands, model, pose, menu_root, meshes, materials, images)
+        }
+        // (Bones are only made for rigid models.)
+        (MenuPose::Bones(_), None) => Vec::new(),
+    };
+    for (ordinal, entity) in spawned {
         if let Some(entity) = entity {
             commands
                 .entity(entity)
@@ -83,7 +136,7 @@ pub fn spawn_menu_slot(
     commands: &mut Commands,
     member: usize,
     model: &model_inspection::InspectionModel,
-    pose: &[Vec3],
+    pose: MenuPose,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
@@ -146,9 +199,19 @@ pub fn menu_model_present(
     game: Res<Game>,
     mut cameras: Query<(&mut Camera, &MenuCamera)>,
     mut roots: Query<&mut Visibility, With<MenuModelRoot>>,
-    parts: Query<(&MenuModelPart, &Mesh3d)>,
+    mut skins: Query<(&MenuSlot, &mut visual::skin::SkinPose), With<MenuModelRoot>>,
+    parts: Query<(&MenuModelPart, &Mesh3d), Without<visual::skin::SkinnedPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    // A model skinned on the GPU takes its pose as bone matrices (its parts
+    // are left out of `parts`).
+    let mut set_bones = |member: usize, bones: &[Mat4]| {
+        for (slot, mut skin) in &mut skins {
+            if slot.0 == member && skin.matrices.len() == bones.len() && skin.matrices != bones {
+                skin.matrices.copy_from_slice(bones);
+            }
+        }
+    };
     let Some(mut model) = model else { return };
     // The game-over list shows Sora on the GAMEOVER set's motion.
     let over = game_over.as_ref().and_then(|g| g.model_time());
@@ -190,7 +253,11 @@ pub fn menu_model_present(
     }
     let Some(t) = time else { return };
     if let (Some(t), Some(g), Some(rig)) = (over, game_over.as_ref(), sora_rig.as_ref()) {
-        if let Some(positions) = game_over::pose(g, rig, t) {
+        if game.sora_skinned {
+            if let Some(bones) = game_over::bones(g, rig, t) {
+                set_bones(0, &bones);
+            }
+        } else if let Some(positions) = game_over::pose(g, rig, t) {
             for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
                 let positions = model.indices[part.ordinal]
                     .iter()
@@ -205,11 +272,22 @@ pub fn menu_model_present(
             continue;
         };
         let k = menu_friend::time(model.steps, f.length).min(f.frames.len() - 1);
-        let pose = &f.frames[k];
+        let MenuPose::Vertices(pose) = f.frames.at(k) else {
+            continue;
+        };
         let positions = f.indices[part.ordinal]
             .iter()
             .map(|&i| pose[i as usize].to_array());
         visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+    for (i, f) in model.friends.iter().enumerate() {
+        if let Some(f) = f
+            && let MenuFrames::Bones(frames) = &f.frames
+            && !frames.is_empty()
+        {
+            let k = menu_friend::time(model.steps, f.length).min(frames.len() - 1);
+            set_bones(i + 1, &frames[k]);
+        }
     }
     // The member model is base Sora's walk; in a Drive form the room's
     // clips are the form's, and while a body change is still loading they
@@ -224,6 +302,12 @@ pub fn menu_model_present(
     let c = &game.clip_poses[model.clip];
     let f = (t as usize).min(c.len() - 1);
     let root = c.root[f.min(c.root.len() - 1)];
+    if game.sora_skinned {
+        let lift = Mat4::from_translation(root);
+        let bones: Vec<Mat4> = c.frame_bones(f).into_iter().map(|b| lift * b).collect();
+        set_bones(0, &bones);
+        return;
+    }
     let pose = c.frame(f);
     for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
         let positions = model.indices[part.ordinal]
