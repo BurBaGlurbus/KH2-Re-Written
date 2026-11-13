@@ -835,13 +835,28 @@ pub struct Sprite {
 /// Sprite frame `index` of the shape whose anim header is at `anim`
 /// (FUN_1404ad7b0 axis-aligned / FUN_1404ada10 four-corner).
 pub fn shape_frame(b: &[u8], anim: usize, index: usize) -> io::Result<Vec<Sprite>> {
+    let mut out = Vec::new();
+    shape_frame_into(b, anim, index, &mut out)?;
+    Ok(out)
+}
+
+/// `shape_frame` into `out` (cleared first), so a caller drawing every frame
+/// can keep one list. On an error `out` holds a partial frame; the caller
+/// drops it as it would the error.
+pub fn shape_frame_into(
+    b: &[u8],
+    anim: usize,
+    index: usize,
+    out: &mut Vec<Sprite>,
+) -> io::Result<()> {
+    out.clear();
     let address = i16_at(b, anim + 0x10 + index * 8)? as isize;
     let f = (anim as isize + address) as usize;
     let vuflag = i16_at(b, f)?;
     let count = i16_at(b, f + 2)?.max(0) as usize;
     let colours = f + i32_at(b, f + 4)? as usize;
     let four = vuflag & 8 != 0;
-    let mut out = Vec::with_capacity(count);
+    out.reserve(count);
     for k in 0..count {
         let (stride, base) = if four { (24, f + 0x20) } else { (16, f + 0x20) };
         let s = base + k * stride;
@@ -874,7 +889,7 @@ pub fn shape_frame(b: &[u8], anim: usize, index: usize) -> io::Result<Vec<Sprite
             colour,
         });
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Shape sequence table: (frame wait, loop flag) for each sequence.
@@ -958,30 +973,30 @@ pub fn omd_meshes(b: &[u8], hdr: usize) -> io::Result<Vec<OmdMesh>> {
         for k in 0..count {
             let r = at + 0x10 + k * stride;
             let n = if quad { 4 } else { 3 };
-            let colour: Vec<[u8; 4]> = (0..n)
-                .map(|i| {
-                    b.get(r + 4 * i..r + 4 * i + 4)
-                        .map(|c| [c[0], c[1], c[2], c[3]])
-                        .ok_or_else(|| invalid("OMD record"))
-                })
-                .collect::<io::Result<_>>()?;
+            // The record's corners (three or four) on the stack, read in the
+            // same order: colours, then indices, then uvs.
+            let mut colour = [[0u8; 4]; 4];
+            for (i, c) in colour.iter_mut().enumerate().take(n) {
+                *c = b
+                    .get(r + 4 * i..r + 4 * i + 4)
+                    .map(|c| [c[0], c[1], c[2], c[3]])
+                    .ok_or_else(|| invalid("OMD record"))?;
+            }
             let idx_at = r + 4 * n;
-            let index: Vec<u16> = (0..n)
-                .map(|i| i16_at(b, idx_at + 2 * i).map(|v| v as u16))
-                .collect::<io::Result<_>>()?;
+            let mut index = [0u16; 4];
+            for (i, v) in index.iter_mut().enumerate().take(n) {
+                *v = i16_at(b, idx_at + 2 * i)? as u16;
+            }
             let uv_at = idx_at + 2 * n;
-            let uv: Vec<[u16; 2]> = (0..n)
-                .map(|i| {
-                    if textured {
-                        Ok([
-                            i16_at(b, uv_at + 4 * i)? as u16,
-                            i16_at(b, uv_at + 4 * i + 2)? as u16,
-                        ])
-                    } else {
-                        Ok([2048, 2048])
-                    }
-                })
-                .collect::<io::Result<_>>()?;
+            let mut uv = [[2048u16, 2048]; 4];
+            if textured {
+                for (i, v) in uv.iter_mut().enumerate().take(n) {
+                    *v = [
+                        i16_at(b, uv_at + 4 * i)? as u16,
+                        i16_at(b, uv_at + 4 * i + 2)? as u16,
+                    ];
+                }
+            }
             let corner = |s: usize| (index[s], colour[s], uv[s]);
             let order: &[[usize; 3]] = if quad {
                 &[[0, 1, 3], [0, 3, 2]]

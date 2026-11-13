@@ -119,12 +119,15 @@ impl Frame {
         draws: &[Draw],
         textures: &[Texture],
         keys: &[u64],
+        capacity: [usize; 3],
     ) -> Self {
         let size = canvas_size(scale);
         let mut f = Frame {
             target,
             size,
-            ..default()
+            vertices: Vec::with_capacity(capacity[0]),
+            indices: Vec::with_capacity(capacity[1]),
+            batches: Vec::with_capacity(capacity[2]),
         };
         let [w, h] = size.map(|v| v as f32);
         let clip = |[x, y]: [f32; 2]| {
@@ -217,6 +220,11 @@ pub struct HudCanvas {
     dropped: Vec<u64>,
     /// Sheets the render world has, by fingerprint.
     sent: HashSet<u64>,
+    /// The last frame's vertex, index and batch counts: the next frame's
+    /// lists start that large instead of growing from empty.
+    capacity: [usize; 3],
+    /// The textures' fingerprints, kept for its capacity.
+    keys: Vec<u64>,
 }
 
 impl HudCanvas {
@@ -230,7 +238,9 @@ impl HudCanvas {
         draws: &[Draw],
         textures: &[Texture],
     ) {
-        let keys: Vec<u64> = textures.iter().map(Texture::fingerprint).collect();
+        let mut keys = std::mem::take(&mut self.keys);
+        keys.clear();
+        keys.extend(textures.iter().map(Texture::fingerprint));
         for (t, &key) in textures.iter().zip(&keys) {
             if self.sent.insert(key) {
                 self.uploads.push(Upload {
@@ -252,7 +262,14 @@ impl HudCanvas {
                 self.dropped.push(k);
             }
         }
-        self.frame = Some(Frame::build(target, scale, draws, textures, &keys));
+        let frame = Frame::build(target, scale, draws, textures, &keys, self.capacity);
+        self.capacity = [
+            frame.vertices.len(),
+            frame.indices.len(),
+            frame.batches.len(),
+        ];
+        self.frame = Some(frame);
+        self.keys = keys;
     }
 
     /// Sends every sheet again with the next draw (after replacing one in
@@ -800,7 +817,7 @@ mod tests {
             z: 0,
             sheet: 0,
         }];
-        let f = Frame::build(AssetId::default(), 2., &draws, &textures, &[7]);
+        let f = Frame::build(AssetId::default(), 2., &draws, &textures, &[7], [0; 3]);
         assert_eq!(f.size, canvas_size(2.));
         let [w, h] = f.size.map(|v| v as f32);
         // Corner 3: layout (10, 10) is pixel ((10 + pad) * 2, 20).
@@ -847,7 +864,7 @@ mod tests {
                 sheet: 1,
             },
         ];
-        let f = Frame::build(AssetId::default(), 1., &draws, &textures, &[11, 22]);
+        let f = Frame::build(AssetId::default(), 1., &draws, &textures, &[11, 22], [0; 3]);
         let shape: Vec<_> = f
             .batches
             .iter()

@@ -831,9 +831,17 @@ fn push_sprite_quads(
     out: &mut Vec<Quad>,
 ) {
     let packet: [f32; 4] = packet.map(|c| c as f32 / 128.);
-    let Ok(sprites) = object_effect::shape_frame(b, anim, index) else {
+    // The frame's sprites go into a list this thread keeps (one per sprite
+    // element per frame otherwise).
+    thread_local! {
+        static SPRITES: std::cell::RefCell<Vec<object_effect::Sprite>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let mut sprites = SPRITES.with_borrow_mut(std::mem::take);
+    if object_effect::shape_frame_into(b, anim, index, &mut sprites).is_err() {
+        SPRITES.with_borrow_mut(|kept| *kept = sprites);
         return;
-    };
+    }
     out.reserve(sprites.len());
     let address = i16_at(b, anim + 0x10 + index * 8).unwrap_or(0) as isize;
     let frame = (anim as isize + address) as usize;
@@ -844,7 +852,7 @@ fn push_sprite_quads(
         (1u32 << ((tex0 >> 26) & 0xf).min(10)) as f32,
         (1u32 << ((tex0 >> 30) & 0xf).min(10)) as f32,
     ];
-    for s in sprites {
+    for s in sprites.iter() {
         let corners = s.corners.map(|[x, y]| {
             let v = math::apply(m, [x as f32 / 16., y as f32 / 16., 0., 1.]);
             [v[0], v[1], v[2]]
@@ -871,6 +879,7 @@ fn push_sprite_quads(
             tex0,
         });
     }
+    SPRITES.with_borrow_mut(|kept| *kept = sprites);
 }
 
 /// FUN_1404d4ea0 → FUN_1404e1780 → FUN_1404d4f80: every `interval` ticks
