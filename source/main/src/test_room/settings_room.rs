@@ -162,6 +162,22 @@ impl SettingsRes {
         }
     }
 
+    /// Writes the settings even when unchanged (the first run's save).
+    pub fn save_now(&mut self) {
+        if let Some(path) = &self.path {
+            match self.current.save(path) {
+                Ok(()) => self.saved = self.current.clone(),
+                Err(e) => eprintln!("Settings not saved to {}: {e}", path.display()),
+            }
+        }
+    }
+
+    /// Whether a settings file is kept and none that reads is there yet:
+    /// the first run (as the exe finds no valid config1525.dat).
+    pub fn first_run(&self) -> bool {
+        self.path.as_deref().is_some_and(|p| !Settings::reads(p))
+    }
+
     /// `l` in language `to` when it is one of a language's files (`extra`
     /// adds paths to try); otherwise `l` unchanged. A file the install
     /// lacks in `to` stays as configured.
@@ -355,6 +371,23 @@ fn frame_limit(s: &Settings, focused: bool, unattended: bool) -> Option<u16> {
     }
 }
 
+/// The window's mode and presentation for `s`.
+pub fn window_look(s: &Settings) -> (WindowMode, PresentMode) {
+    let mode = match s.display {
+        1 => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        2 => WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current),
+        _ => WindowMode::Windowed,
+    };
+    // A cap at or under the original's frame rate cannot need more than a
+    // monitor's refresh, so it presents without tearing.
+    let present = if s.vsync || s.frame_limit().is_some_and(|c| c <= ORIGINAL_FPS) {
+        PresentMode::AutoVsync
+    } else {
+        PresentMode::AutoNoVsync
+    };
+    (mode, present)
+}
+
 /// The window, the frame rate, the scene camera's multisampling and the
 /// mixer's volumes.
 pub fn apply_settings(
@@ -377,21 +410,10 @@ pub fn apply_settings(
     let s = settings.current.clone();
     let key = (s.clone(), focused);
     if let Ok(mut w) = windows.single_mut() {
-        let mode = match s.display {
-            1 => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
-            2 => WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current),
-            _ => WindowMode::Windowed,
-        };
+        let (mode, present) = window_look(&s);
         if w.mode != mode {
             w.mode = mode;
         }
-        // A cap at or under the original's frame rate cannot need more than a
-        // monitor's refresh, so it presents without tearing.
-        let present = if s.vsync || s.frame_limit().is_some_and(|c| c <= ORIGINAL_FPS) {
-            PresentMode::AutoVsync
-        } else {
-            PresentMode::AutoNoVsync
-        };
         if w.present_mode != present {
             w.present_mode = present;
         }

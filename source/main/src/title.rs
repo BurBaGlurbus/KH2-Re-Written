@@ -5,8 +5,11 @@
 //! mapping (pad mode 7).
 //!
 //! Every launch checks the selected source (executable and indexes rehashed,
-//! each package byte read verified against the full-scan record). Not built:
-//! the file menu, the Theater and the Game Settings overlay. Esc quits (on PC it opens Game Settings).
+//! each package byte read verified against the full-scan record). Esc or
+//! the pad's Square opens the PC Game Settings overlay while the menu's
+//! rows take input (`game_settings::title_host`), and a first run (no
+//! settings file yet) asks the keyboard layout before the title plays;
+//! elsewhere Esc quits [rewrite].
 use crate::save_files;
 use bevy::{
     app::AppExit,
@@ -138,6 +141,22 @@ const THEATER_PLAY_CAPTURES: &[u64] = &[830, 900, 940];
 /// from a Theater scene).
 const LOOK_CAPTURES: &[u64] = &[120, 400];
 const LOOK_END: u64 = 480;
+
+/// `--autoplay-settings`: no title presses (the Game Settings overlay's
+/// own script, `KH2RW_GAME_SETTINGS`, drives it); captures at the ticks
+/// `KH2RW_TITLE_CAPTURES` lists, the run ending 30 ticks after the last.
+fn settings_captures() -> &'static [u64] {
+    static TICKS: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    TICKS.get_or_init(|| {
+        let mut t: Vec<u64> = std::env::var("KH2RW_TITLE_CAPTURES")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|v| v.trim().parse().ok())
+            .collect();
+        t.sort_unstable();
+        t
+    })
+}
 const THEATER_END: u64 = 1300;
 
 /// Unattended plan for the Load menu (`--autoplay-files`): down to Load,
@@ -231,17 +250,22 @@ struct Session {
     theater_play: bool,
     /// `--autoplay-look`: captures only.
     look_plan: bool,
+    /// `--autoplay-settings`: captures only, the overlay's script presses.
+    settings_plan: bool,
     /// The Steam root and manifest, for the event a pick starts.
     root_manifest: (String, String),
     /// This title's config, for the title after an event.
     title_config: String,
     /// The source, for a pick's lookups.
     source: Option<std::sync::Arc<ProbeSource>>,
+    /// The volumes last given to the mixer (the settings' music and effect
+    /// gains).
+    gains: Option<(f32, f32)>,
 }
 
 impl Session {
     fn presses(&self) -> &'static [(u64, u64)] {
-        if self.look_plan {
+        if self.look_plan || self.settings_plan {
             &[]
         } else if self.theater_plan && self.theater_play {
             THEATER_PLAY_PRESSES
@@ -257,7 +281,9 @@ impl Session {
     }
 
     fn captures(&self) -> &'static [u64] {
-        if self.look_plan {
+        if self.settings_plan {
+            settings_captures()
+        } else if self.look_plan {
             LOOK_CAPTURES
         } else if self.theater_plan && self.theater_play {
             THEATER_PLAY_CAPTURES
@@ -273,7 +299,9 @@ impl Session {
     }
 
     fn end(&self) -> u64 {
-        if self.look_plan {
+        if self.settings_plan {
+            settings_captures().last().map_or(60, |t| t + 30)
+        } else if self.look_plan {
             LOOK_END
         } else if self.theater_plan {
             THEATER_END
@@ -394,10 +422,33 @@ fn tick(
     pads: Query<(&Gamepad, Option<&Name>)>,
     controls: Option<Res<input::Controls>>,
     mut session: ResMut<Session>,
+    overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
+    settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
 ) {
     let s = &mut *session;
     s.tick += 1;
     let tick = s.tick;
+    // The settings' volumes on the title's mixer.
+    if let Some(set) = &settings {
+        let gains = (set.current.music_gain(), set.current.effects_gain());
+        if s.gains != Some(gains)
+            && let Some(o) = &s.output
+            && let Ok(mut m) = o.mixer.lock()
+        {
+            m.set_gains(gains.0, gains.1, &[BGM_KEY]);
+            s.gains = Some(gains);
+        }
+    }
+    // The Game Settings overlay runs in place of the title's frame.
+    let mut overlay = overlay;
+    if let Some(o) = overlay.as_mut() {
+        o.tick = tick;
+        if o.up {
+            o.allowed = false;
+            s.wheel = 0.;
+            return;
+        }
+    }
     let default = input::Controls::default();
     let controls = controls.as_deref().unwrap_or(&default);
     let (data, keyboard, pad_glyph) = input::read_devices(&keys, &mouse, s.wheel, &pads, controls);
@@ -825,6 +876,17 @@ fn tick(
         }
     }
     s.fade_drawn = s.fade.update(1.);
+    // FUN_1402b35a0: the overlay is allowed while the rows take input.
+    if let Some(o) = overlay.as_mut() {
+        let file_open = s.files.as_ref().is_some_and(|f| f.ui.is_some());
+        o.allowed = s
+            .title
+            .as_ref()
+            .is_some_and(|t| t.state == State::Menu && t.cursor_layout.is_some() && !t.leaving)
+            && !file_open
+            && s.dialog.is_none()
+            && s.handoff.is_none();
+    }
 }
 
 /// This frame's layouts and dialog, then the fade on top.
@@ -851,7 +913,19 @@ fn finish(
     mut time: ResMut<Time<Virtual>>,
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     mut exit: MessageWriter<AppExit>,
+    overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
 ) {
+    // The overlay's log lines go to the title's log.
+    let mut overlay = overlay;
+    let (esc_taken, quit) = match overlay.as_mut() {
+        Some(o) => {
+            for e in o.take_events() {
+                session.event(e);
+            }
+            (o.esc_taken, o.quit)
+        }
+        None => (false, false),
+    };
     session.rendered_frames += 1;
     if session.autoplay.is_some()
         && time.is_paused()
@@ -902,7 +976,9 @@ fn finish(
     let handed_off = session.handoff.is_some()
         && session.title.is_none()
         && (session.autoplay.is_none() || crate::save_files::chain_test());
-    if keys.just_pressed(KeyCode::Escape)
+    // Esc quits where it does not open the overlay; Quit Game quits.
+    if (keys.just_pressed(KeyCode::Escape) && !esc_taken)
+        || quit
         || window_closed
         || autoplay_done
         || handed_off
@@ -1006,6 +1082,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let mut theater_plan = false;
     let mut theater_play = false;
     let mut look_plan = false;
+    let mut settings_plan = false;
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
         match option.to_str() {
@@ -1031,6 +1108,10 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     .and_then(|v| v.to_str())
                     .and_then(crate::theater::parse_cursors);
             }
+            Some("--autoplay-settings") if autoplay.is_none() => {
+                settings_plan = true;
+                autoplay = options.next().cloned();
+            }
             Some("--autoplay-look") if autoplay.is_none() => {
                 look_plan = true;
                 autoplay = options.next().cloned();
@@ -1051,7 +1132,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
             _ => return Err("unknown/duplicate title option".into()),
         }
     }
-    let source = ProbeSource::bind_session(&args[0], &args[1])?;
+    let source = std::sync::Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     let log_path = match log_path {
         Some(path) => {
             let path = source.output_path(&path)?;
@@ -1179,6 +1260,24 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     // Unattended plans press at fixed ticks from the scene-17 start, so they
     // skip the boot splash.
     let first_boot = config.first_boot && autoplay.is_none();
+    // The Game Settings overlay: the settings beside the configuration (as
+    // the room keeps them); unattended runs keep the defaults unless
+    // `KH2RW_SETTINGS_FILE` names a file.
+    let settings_path = autoplay
+        .is_none()
+        .then(|| {
+            args[2]
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("kh2fm-settings.json")
+        })
+        .or_else(|| std::env::var_os("KH2RW_SETTINGS_FILE").map(PathBuf::from));
+    let overlay = crate::game_settings::title_host::TitleOverlay::new(
+        source.clone(),
+        settings_path,
+        args[0].clone(),
+        autoplay.is_some(),
+    )?;
     let session = Session {
         menu,
         first_boot,
@@ -1224,12 +1323,14 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         theater_plan,
         theater_play,
         look_plan,
+        settings_plan,
         root_manifest: (
             args[0].to_string_lossy().into_owned(),
             args[1].to_string_lossy().into_owned(),
         ),
         title_config: args[2].to_string_lossy().into_owned(),
-        source: Some(std::sync::Arc::new(source)),
+        source: Some(source.clone()),
+        gains: None,
     };
     eprintln!(
         "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, M/Start skips the intro, Esc quits."
@@ -1237,6 +1338,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (title; quarantined source)",
         move |app| {
+            overlay.insert(app);
             app.insert_resource(session)
                 .insert_resource(Time::<Fixed>::from_hz(60.))
                 .insert_resource(ClearColor(Color::BLACK))
@@ -1246,7 +1348,17 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                 .add_systems(Startup, (setup, pause_for_autoplay))
                 .add_systems(PreUpdate, collect_wheel.after(bevy::input::InputSystems))
                 .add_systems(FixedUpdate, tick)
-                .add_systems(Update, (draw, finish).chain());
+                .add_systems(
+                    Update,
+                    (
+                        crate::game_settings::title_host::tick,
+                        draw,
+                        // Over the title and its fade.
+                        crate::game_settings::draw,
+                        finish,
+                    )
+                        .chain(),
+                );
         },
     ))
 }

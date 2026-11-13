@@ -7,9 +7,9 @@
 //! menu and the camp's top page set it, any other camp page and the camp's
 //! close clear it. Then FUN_140103440 runs the overlay in a loop of its own
 //! in place of the game's frame: nothing under it moves on PC. Here the
-//! camp under it keeps drawing but takes no press [rewrite]. The rewrite's
-//! title is not wired. The first run's automatic open (the widget's
-//! first-run flag) is not built.
+//! camp under it keeps drawing but takes no press [rewrite]; the title
+//! stands still under it (`title_host`). With no valid settings at boot it
+//! opens by itself on the keyboard layout question (`first_run`).
 //!
 //! The exe's KH2 list has six rows (table 0x140782a38): Display, Sound,
 //! Gamepad, Keyboard, Before You Stream..., Quit Game. Decide opens a page
@@ -27,18 +27,18 @@
 //! - Gamepad: Button Icons (CButtonIcon: Auto or Type 1..3).
 //! - Keyboard: Keyboard Layout (CKeyboardType), Key Configuration
 //!   (CKeyConfig, `visual::key_config`) and the mouse camera speed.
+//! - Before You Stream... shows the streaming terms and opens the
+//!   official site in the browser (CCautionMenu).
 //! - Quit Game asks "Exit the game?" (0x358108) and leaves.
 //!
 //! Drawn with the collection's own `setting_1525.l2d` (the launcher's
-//! `collection_menu`): the background and title band (layout 100), the frame
-//! and panel (layout 150), row buttons (sequence 210) and the light cursor
-//! (sequence 101). Display Brightness (550), Colorblind (1020), Keyboard
-//! Layout (250 / 850) and Key Configuration (300) are drawn on their own
-//! layouts as the exe's page classes draw them (`pages`); the other pages
-//! are the row list with the value beside the row [rewrite layout: the
-//! exe's Display page is layout 200 with layout-750 rows]. Button
-//! Calibration and Before You Stream... are listed
-//! but not built (refused). Values live in the rewrite's settings file; a
+//! `collection_menu`) and its text: the background and title band (layout
+//! 100), the main list and the page beside it (`lists`: layouts 150, 700,
+//! 200 with 750 / 950 rows, 350, 400, 450) and the light cursor (sequence
+//! 101). Display Brightness (550), Colorblind (1020), Keyboard Layout
+//! (250 / 850) and Key Configuration (300) are drawn on their own layouts
+//! as the exe's page classes draw them (`pages`). Button Calibration is
+//! listed but not built (refused). Values live in the rewrite's settings file; a
 //! measuring run's config copy (`KH2RW_CONFIG_FILE`) also gets the keys in
 //! config1525.dat's layout. The player's own config1525.dat is never
 //! written.
@@ -52,21 +52,12 @@ use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
 use visual::settings::{DISPLAY_MODES, SavedKeys, Settings};
 
+mod first_run;
+mod lists;
 mod pages;
+pub mod title_host;
 
-/// The settings menu's row anchors (layout 150, nodes 161..167) and pitch.
-const ROW_X: f32 = -430.;
-const ROW_Y: f32 = -147.;
-const ROW_STEP: f32 = 145. / 6.;
-/// Rows on screen before the list scrolls.
-const ROWS_SHOWN: usize = 13;
-/// The light cursor beside a row (0x1401675b0).
-const LIGHT_AT: [f32; 2] = [196., -10.];
-/// Sequence 210's text slot size.
-const TEXT_SIZE: f32 = 14.;
 /// Keys of the sequences this screen plays.
-const KEY_ROWS: u32 = 1000;
-const KEY_NODES: u32 = 2000;
 const KEY_CURSOR: u32 = 3000;
 const KEY_ASK: u32 = 4000;
 /// The question's line width and lines [rewrite: the window's inner width
@@ -93,6 +84,8 @@ enum Page {
     Gamepad,
     Keyboard,
     Keys,
+    /// Before You Stream... (CCautionMenu).
+    Caution,
 }
 
 /// A yes/no question and what Yes does.
@@ -138,6 +131,8 @@ enum Stage {
 
 /// The 4.0 frames of states 2 and 4.
 const CAPTURE_WAIT: u8 = 4;
+/// CCautionMenu's 24 frames after it opens the browser.
+const CAUTION_WAIT: u8 = 24;
 
 /// The overlay's state.
 #[derive(Resource, Default)]
@@ -168,12 +163,29 @@ pub struct GameSettings {
     band: pages::Band,
     /// The game tick last seen (the pages' waits count game frames).
     last_tick: u64,
+    /// The first run's keyboard layout question (CInitialSettingMenu).
+    first: Option<first_run::FirstRun>,
+    /// Before You Stream...: the address to open in the browser.
+    url: Option<String>,
 }
 
 impl GameSettings {
     /// The overlay holds the screen and the field stands still.
     pub fn up(&self) -> bool {
         self.open
+    }
+
+    /// The first run: the overlay opens by itself on the keyboard layout
+    /// question (CSettingMenu state 3 -> 4 when the first-run flag is up).
+    pub(crate) fn first_run(&mut self, settings: &SettingsRes, game: &mut dyn Host) {
+        load_art(self, settings, &*game);
+        self.open = true;
+        self.page = None;
+        self.last_tick = game.tick();
+        self.menu.new_screen();
+        self.first = Some(first_run::FirstRun::new(settings.current.keyboard_layout));
+        let tick = game.tick();
+        game.event(serde_json::json!({"event":"first_run","tick":tick}));
     }
 }
 
@@ -252,7 +264,7 @@ fn press_named(what: &str) -> Option<Press> {
 fn presses(
     keys: &ButtonInput<KeyCode>,
     mouse: &ButtonInput<MouseButton>,
-    pads: &Query<&Gamepad>,
+    pads: &[&Gamepad],
     controls: &Controls,
 ) -> Press {
     let k = |c: &[KeyCode]| keys.any_just_pressed(c.iter().copied());
@@ -327,6 +339,7 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
             ("Key Configuration".into(), None),
             v("Mouse Sensitivity", s.camera_speed.to_string()),
         ],
+        Page::Caution => Vec::new(),
         Page::Keys => key_config::ROWS
             .iter()
             .enumerate()
@@ -385,8 +398,36 @@ fn new_codes(keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> V
     out
 }
 
-/// Opens where the game allows it, runs the pages, and keeps the settings,
-/// the filter and the controls in step.
+/// What the overlay needs from the part it opens over: the part's tick
+/// (the pages' waits and an unattended run's script count it), whether the
+/// run is unattended, the game folder (the menus' art) and its log.
+pub trait Host {
+    fn tick(&self) -> u64;
+    fn unattended(&self) -> bool;
+    fn root(&self) -> Option<std::path::PathBuf>;
+    fn event(&mut self, value: serde_json::Value);
+}
+
+impl Host for crate::test_room::Game {
+    fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    fn unattended(&self) -> bool {
+        self.autoplay.is_some()
+    }
+
+    fn root(&self) -> Option<std::path::PathBuf> {
+        self.save.args.first().cloned()
+    }
+
+    fn event(&mut self, value: serde_json::Value) {
+        crate::test_room::Game::event(self, value);
+    }
+}
+
+/// Opens where the game allows it (the camp's top page), runs the pages,
+/// and keeps the settings, the filter and the controls in step.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     mut gs: ResMut<GameSettings>,
@@ -400,46 +441,108 @@ pub fn tick(
     camp: Option<Res<crate::test_room::CampRes>>,
 ) {
     let Some(mut settings) = settings else { return };
-    let gs = &mut *gs;
-    sync(&settings, &mut filter);
-    // An unattended run reads its script once a frame on the camp's tick
-    // (the camp under the overlay keeps counting).
-    let unattended = game.autoplay.is_some();
-    let p = if unattended {
-        scripted(game.tick, &mut gs.script_next).unwrap_or_default()
+    // FUN_14014eb70: Esc or Square, where DAT_14079cee0 allows it.
+    let allowed = camp.as_ref().is_some_and(|c| {
+        c.open.as_ref().is_some_and(|m| m.top_page_up())
+            && c.shop.is_none()
+            && c.world_menu.is_none()
+            && c.journal.is_none()
+            && c.curtain.is_none()
+    });
+    let input = Input {
+        keys: &keys,
+        mouse: &mouse,
+        pads: pads.iter().collect(),
+    };
+    run(
+        &mut gs,
+        &input,
+        &mut settings,
+        &mut controls,
+        &mut filter,
+        &mut *game,
+        allowed,
+    );
+}
+
+/// This frame's devices.
+pub(crate) struct Input<'a> {
+    pub keys: &'a ButtonInput<KeyCode>,
+    pub mouse: &'a ButtonInput<MouseButton>,
+    pub pads: Vec<&'a Gamepad>,
+}
+
+/// One frame of the overlay over any part: opens it when `allowed` and Esc
+/// or Square is pressed, then runs what is open. True when it holds the
+/// screen after this frame.
+pub(crate) fn run(
+    gs: &mut GameSettings,
+    input: &Input,
+    settings: &mut SettingsRes,
+    controls: &mut Controls,
+    filter: &mut ScreenFilterSettings,
+    game: &mut dyn Host,
+    allowed: bool,
+) -> bool {
+    sync(settings, filter);
+    // An unattended run reads its script once a frame on the part's tick
+    // (the part under the overlay keeps counting).
+    let p = if game.unattended() {
+        scripted(game.tick(), &mut gs.script_next).unwrap_or_default()
     } else {
-        presses(&keys, &mouse, &pads, &controls)
+        presses(input.keys, input.mouse, &input.pads, controls)
     };
     if !gs.open {
-        // FUN_14014eb70: Esc or Square, where DAT_14079cee0 allows it.
-        let allowed = camp.as_ref().is_some_and(|c| {
-            c.open.as_ref().is_some_and(|m| m.top_page_up())
-                && c.shop.is_none()
-                && c.world_menu.is_none()
-                && c.journal.is_none()
-                && c.curtain.is_none()
-        });
         if (p.esc || p.square) && allowed {
-            if let Some(root) = game.save.args.first() {
-                // The pages' pictures and the icon font too.
-                gs.menu.extras = true;
-                gs.menu.load(root, Some(&settings.current.language));
-            }
-            gs.open = true;
-            gs.last_tick = game.tick;
-            gs.page = Some(Page::Main);
-            gs.cursor = gs.main_cursor;
-            gs.scroll = 0;
-            gs.menu.new_screen();
-            gs.menu.play(Cue::Open);
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"game_settings_open","tick":tick}));
+            open(gs, settings, game);
         }
-        return;
+        return gs.open;
     }
+    if gs.first.is_some() {
+        first_run::tick(gs, &p, settings, controls, game);
+    } else {
+        frame(gs, &p, input, settings, controls, game);
+    }
+    sync(settings, filter);
+    gs.open
+}
+
+/// Opens the overlay on its main list (state 10: se7777 #3).
+fn open(gs: &mut GameSettings, settings: &SettingsRes, game: &mut dyn Host) {
+    load_art(gs, settings, &*game);
+    gs.open = true;
+    gs.last_tick = game.tick();
+    gs.page = Some(Page::Main);
+    gs.cursor = gs.main_cursor;
+    gs.scroll = 0;
+    gs.menu.new_screen();
+    gs.menu.play(Cue::Open);
+    let tick = game.tick();
+    game.event(serde_json::json!({"event":"game_settings_open","tick":tick}));
+}
+
+/// Starts reading the menus' art, with the pages' pictures, the icon font
+/// and the menus' text (the extras).
+fn load_art(gs: &mut GameSettings, settings: &SettingsRes, game: &dyn Host) {
+    if let Some(root) = game.root() {
+        gs.menu.extras = true;
+        gs.menu.load(&root, Some(&settings.current.language));
+    }
+}
+
+/// One frame of the open overlay: a question, a page on its own layout,
+/// the capture, or the lists.
+fn frame(
+    gs: &mut GameSettings,
+    p: &Press,
+    input: &Input,
+    settings: &mut SettingsRes,
+    controls: &mut Controls,
+    game: &mut dyn Host,
+) {
     let page = gs.page.unwrap_or(Page::Main);
-    let frames = game.tick.saturating_sub(gs.last_tick).min(8) as u8;
-    gs.last_tick = game.tick;
+    let frames = game.tick().saturating_sub(gs.last_tick).min(8) as u8;
+    gs.last_tick = game.tick();
     if page == Page::Keys {
         let on = gs.keys.as_ref().is_some_and(KeyConfig::warning);
         for _ in 0..frames {
@@ -458,20 +561,18 @@ pub fn tick(
             gs.ask = None;
             gs.menu.play(Cue::Decide);
             if yes {
-                answer(gs, ask, &mut settings, &mut controls, &mut game);
+                answer(gs, ask, settings, controls, game);
             } else if ask == Ask::SaveKeys {
                 // No: leave without saving.
                 to_page(gs, Page::Keyboard, 1);
             }
         }
-        sync(&settings, &mut filter);
         return;
     }
     // A page on its own layout, then the list's wait after it.
     let was = gs.sub.map(|s| s.kind);
-    if pages::tick(gs, &p, &mut settings, &mut controls, frames) {
-        page_event(&mut game, was, gs, &settings.current);
-        sync(&settings, &mut filter);
+    if pages::tick(gs, p, settings, controls, frames) {
+        page_event(game, was, gs, &settings.current);
         return;
     }
     if gs.hold > 0 {
@@ -484,11 +585,11 @@ pub fn tick(
     {
         let new = match p.code {
             Some(code) => vec![code],
-            None if unattended => Vec::new(),
-            None => new_codes(&keys, &mouse),
+            None if game.unattended() => Vec::new(),
+            None => new_codes(input.keys, input.mouse),
         };
-        let tick = game.tick;
-        if let Some(e) = capture_frame(gs, stage, &p, &new, tick) {
+        let tick = game.tick();
+        if let Some(e) = capture_frame(gs, stage, p, &new, tick) {
             game.event(e);
         }
         return;
@@ -522,7 +623,7 @@ pub fn tick(
             .is_some_and(|k| k.clear(gs.cursor, gs.column))
         {
             gs.menu.play(Cue::Cursor);
-            if let Some(e) = key_event("key_config_delete", gs, None, game.tick) {
+            if let Some(e) = key_event("key_config_delete", gs, None, game.tick()) {
                 game.event(e);
             }
         }
@@ -533,12 +634,14 @@ pub fn tick(
             gs.ask = Some((Ask::RestoreKeys, true));
         }
     } else if p.decide {
-        decide(gs, page, &mut settings);
-        page_event(&mut game, was, gs, &settings.current);
+        decide(gs, page, settings);
+        page_event(game, was, gs, &settings.current);
+        if let Some(url) = gs.url.take() {
+            open_site(&url, game);
+        }
     } else if p.back {
-        back(gs, page, &mut settings);
+        back(gs, page, settings);
     }
-    sync(&settings, &mut filter);
 }
 
 /// One frame of the capture: the waits around it, then one new key into
@@ -579,19 +682,34 @@ fn capture_frame(
     event
 }
 
+/// Before You Stream...'s decide: the site in the player's browser
+/// (FUN_140122370 calls ShellExecuteA "open" with the address). An
+/// unattended run only logs it.
+fn open_site(url: &str, game: &mut dyn Host) {
+    let opened = !game.unattended() && url.starts_with("https://") && {
+        #[cfg(windows)]
+        let child = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("xdg-open").arg(url).spawn();
+        child.is_ok()
+    };
+    let tick = game.tick();
+    game.event(
+        serde_json::json!({"event":"before_you_stream_open","tick":tick,
+        "url":url,"opened":opened}),
+    );
+}
+
 /// A log line when a page on its own layout opens or closes, with the
 /// values it holds (unattended checks read it).
-fn page_event(
-    game: &mut crate::test_room::Game,
-    was: Option<pages::Kind>,
-    gs: &GameSettings,
-    s: &Settings,
-) {
+fn page_event(game: &mut dyn Host, was: Option<pages::Kind>, gs: &GameSettings, s: &Settings) {
     let now = gs.sub.map(|s| s.kind);
     if now == was {
         return;
     }
-    let tick = game.tick;
+    let tick = game.tick();
     game.event(serde_json::json!({"event":"game_settings_page","tick":tick,
         "open":now.map(|k| format!("{k:?}")),"closed":was.map(|k| format!("{k:?}")),
         "brightness":s.screen_brightness,"vision_type":s.vision_type,
@@ -628,27 +746,25 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
     match page {
         Page::Main => {
             gs.main_cursor = gs.cursor;
-            let next = match gs.cursor {
-                0 => Some(Page::Display),
-                1 => Some(Page::Sound),
-                2 => Some(Page::Gamepad),
-                3 => Some(Page::Keyboard),
-                5 => {
-                    gs.ask = Some((Ask::Quit, false));
-                    gs.menu.play(Cue::Decide);
-                    return;
-                }
-                _ => None,
-            };
-            match next {
+            match lists::page_of(gs.cursor) {
                 Some(p) => {
                     gs.menu.play(Cue::Decide);
                     gs.before = Some(settings.current.clone());
                     to_page(gs, p, 0);
                 }
-                // Before You Stream... is not built.
-                None => gs.menu.play(Cue::Refused),
+                None => {
+                    gs.ask = Some((Ask::Quit, false));
+                    gs.menu.play(Cue::Decide);
+                }
             }
+        }
+        // CCautionMenu state 3: se7777 #2, the address row's anim 5, the
+        // browser opens the site (FUN_140122370: ShellExecuteA "open"), 24
+        // frames (0x41c00000) before the page takes input again.
+        Page::Caution => {
+            gs.menu.play(Cue::Decide);
+            gs.hold = CAUTION_WAIT;
+            gs.url = Some(lists::caution_address(gs.menu.art.as_ref()));
         }
         // Display Brightness and Colorblind open their pages (CDisplayMenu
         // cases 0x11 / 0x14), Keyboard Layout its panel (CKeyboardMenu
@@ -702,6 +818,12 @@ fn back(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes) {
             gs.page = None;
             gs.menu.play(Cue::Back);
         }
+        // CCautionMenu state 3: se7777 #4, back to the main list.
+        Page::Caution => {
+            gs.menu.play(Cue::Back);
+            gs.before = None;
+            to_page(gs, Page::Main, gs.main_cursor);
+        }
         Page::Keys => match gs.keys.as_ref().map_or(Leave::Close, |k| k.leave()) {
             Leave::Close => {
                 gs.menu.play(Cue::Back);
@@ -726,7 +848,7 @@ fn answer(
     ask: Ask,
     settings: &mut SettingsRes,
     controls: &mut Controls,
-    game: &mut crate::test_room::Game,
+    game: &mut dyn Host,
 ) {
     match ask {
         Ask::Quit => gs.quit = true,
@@ -764,7 +886,7 @@ fn answer(
 
 /// The save (FUN_140506d90 rebuilds the bindings, CSaveTask writes the
 /// file): the rewrite's settings, and a measuring run's config copy.
-fn save_keys(settings: &mut SettingsRes, controls: &Controls, game: &mut crate::test_room::Game) {
+fn save_keys(settings: &mut SettingsRes, controls: &Controls, game: &mut dyn Host) {
     settings.current.keys = Some(SavedKeys::of(&controls.bindings));
     settings.save_if_changed();
     let layout = settings.current.keyboard_layout;
@@ -772,7 +894,7 @@ fn save_keys(settings: &mut SettingsRes, controls: &Controls, game: &mut crate::
     if let Err(e) = &copy {
         eprintln!("Key Configuration: {e}");
     }
-    let tick = game.tick;
+    let tick = game.tick();
     game.event(serde_json::json!({"event":"key_config_saved","tick":tick,
         "config_copy":matches!(copy, Ok(Some(_))),"slots":controls.bindings.slots,
         "camera":controls.bindings.camera}));
@@ -837,6 +959,15 @@ pub fn draw(
         return;
     }
     gs.menu.advance(time.delta_secs().min(0.1));
+    // The first run's question alone (the menu's own layouts are not made
+    // until it has gone).
+    if let Some(m) = gs.first {
+        first_run::draw(&mut gs.menu, f, &m);
+        if let Some(p) = gs.paint.as_mut() {
+            p.flush(&mut images, f);
+        }
+        return;
+    }
     let page = gs.page.unwrap_or(Page::Main);
     let sub = gs.sub;
     // The brightness and colour pages and Key Configuration take the
@@ -847,8 +978,11 @@ pub fn draw(
     } else {
         1
     };
+    let view = lists::View::of(gs, list_anim);
+    let custom =
+        !KeyConfig::from_bindings(&controls.bindings).is_default(settings.current.keyboard_layout);
     let menu = &mut gs.menu;
-    for id in [101u16, 102, 103] {
+    for id in [101u16, 102] {
         menu.node(
             f,
             collection_menu::KEEP + u32::from(id),
@@ -858,77 +992,18 @@ pub fn draw(
             None,
         );
     }
+    // Layout 100's picture held at the main cursor's row (FUN_1404f9180).
+    menu.node_at(
+        f,
+        collection_menu::KEEP + 103,
+        Sheet::Settings,
+        (100, 103),
+        (4, Some(view.main.min(5) as f32)),
+        None,
+    );
     let mut cursor_at = None;
     if !list_hidden {
-        let (_, frame_block) = menu.node(
-            f,
-            KEY_NODES + 151,
-            Sheet::Settings,
-            (150, 151),
-            list_anim,
-            None,
-        );
-        let (_, panel) = menu.node(
-            f,
-            KEY_NODES + 152,
-            Sheet::Settings,
-            (150, 152),
-            list_anim,
-            None,
-        );
-        menu.node(f, KEY_NODES + 181, Sheet::Settings, (150, 181), 0, panel);
-        let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
-        let all = rows(page, &settings.current, gs.keys.as_ref());
-        if gs.cursor < gs.scroll {
-            gs.scroll = gs.cursor;
-        } else if gs.cursor >= gs.scroll + ROWS_SHOWN {
-            gs.scroll = gs.cursor + 1 - ROWS_SHOWN;
-        }
-        for (k, (label, value)) in all.iter().enumerate().skip(gs.scroll).take(ROWS_SHOWN) {
-            let slot = k - gs.scroll;
-            let anchor = [ROW_X, ROW_Y + slot as f32 * ROW_STEP];
-            let on = k == gs.cursor;
-            let refused = matches!((page, k), (Page::Main, 4) | (Page::Gamepad, 1));
-            let anim = match (refused, on) {
-                (true, _) => 3,
-                (false, true) => 4,
-                (false, false) => 0,
-            };
-            let (texts, _) = menu.sequence(
-                f,
-                KEY_ROWS + slot as u32,
-                Sheet::Settings,
-                210,
-                anim,
-                anchor,
-                frame_block,
-                [1.; 4],
-            );
-            let Some(art) = &menu.art else { return };
-            if let Some(t) = texts.first() {
-                art.text(f, label, t.at, TEXT_SIZE, 0, t.color, 1);
-            }
-            if let Some(value) = value {
-                let at = [anchor[0] + 230., anchor[1] - 8.];
-                let gold = [1., 0.85, 0.45, fade];
-                let white = [1., 1., 1., fade];
-                art.text(f, value, at, TEXT_SIZE, 0, if on { gold } else { white }, 1);
-            }
-            if on {
-                cursor_at = Some(anchor);
-            }
-        }
-        let Some(art) = &menu.art else { return };
-        let white = [1., 1., 1., fade];
-        let title = match page {
-            Page::Main => "GAME SETTINGS",
-            Page::Display => "Display",
-            Page::Sound => "Sound",
-            Page::Gamepad => "Gamepad",
-            Page::Keyboard => "Keyboard",
-            Page::Keys => "Key Configuration",
-        };
-        art.text(f, title, [ROW_X, -175.], 15., 0, white, 1);
+        cursor_at = lists::draw(menu, f, &view, &settings.current, custom);
     }
     if page == Page::Keys
         && let Some(keys) = gs.keys.as_ref()
@@ -956,6 +1031,7 @@ pub fn draw(
         Page::Keys => {
             Some("Enter  Assign      Delete  Unassign      Insert  Defaults      Esc  Back")
         }
+        Page::Caution => Some("Enter  Decide      Esc  Back"),
         _ => Some("Left/Right  Change      Enter  Confirm      Esc  Cancel"),
     };
     if let Some(hints) = hints {
@@ -972,9 +1048,9 @@ pub fn draw(
         None => {
             // A page's own cursor replaces the list's (FUN_140505820).
             if sub.is_none()
-                && let Some([x, y]) = cursor_at
+                && let Some(at) = cursor_at
             {
-                menu.light_cursor(f, KEY_CURSOR, [x + LIGHT_AT[0], y + LIGHT_AT[1]]);
+                menu.light_cursor(f, KEY_CURSOR, at);
             }
         }
     }
@@ -1052,9 +1128,14 @@ pub fn open_keys(
     controls: Res<Controls>,
     mut game: ResMut<crate::test_room::Game>,
 ) {
+    keys_opened(&mut gs, &controls, &mut *game);
+}
+
+/// Key Configuration's table from the live bindings, once its page opens.
+pub(crate) fn keys_opened(gs: &mut GameSettings, controls: &Controls, game: &mut dyn Host) {
     if gs.page == Some(Page::Keys) && gs.keys.is_none() {
         gs.keys = Some(KeyConfig::from_bindings(&controls.bindings));
-        if let Some(e) = key_event("key_config_open", &gs, None, game.tick) {
+        if let Some(e) = key_event("key_config_open", gs, None, game.tick()) {
             game.event(e);
         }
     }

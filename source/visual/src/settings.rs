@@ -175,6 +175,14 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// Whether `path` holds settings that read (a missing or broken file
+    /// does not).
+    pub fn reads(path: &std::path::Path) -> bool {
+        std::fs::read(path)
+            .ok()
+            .is_some_and(|b| serde_json::from_slice::<Settings>(&b).is_ok())
+    }
+
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         std::fs::write(path, json)

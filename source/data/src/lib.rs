@@ -10,6 +10,7 @@ pub mod bar;
 pub mod battle_tables;
 pub mod bdscript;
 pub mod command_table;
+pub mod ctd;
 pub mod enemy_actions;
 pub mod event_script;
 pub mod event_viewer;

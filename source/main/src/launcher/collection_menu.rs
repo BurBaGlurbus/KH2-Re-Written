@@ -104,6 +104,8 @@ struct Loaded {
     /// The icon font (`<lang>/font/FontIcon.inf`, `Icon.tm2`), read with
     /// the extras.
     icons: Option<(HashMap<u16, [u16; 4]>, Page)>,
+    /// The menus' text (`<lang>/ctd/ct00100.ctd`), read with the extras.
+    text: Option<data::ctd::Ctd>,
 }
 
 /// Where the loader thread leaves what it read.
@@ -119,6 +121,8 @@ pub struct Art {
     /// Icon glyphs by code (texels x0, y0, x1, y1) and their page.
     icons: HashMap<u16, [u16; 4]>,
     icon_sheet: Option<usize>,
+    /// The menus' text, by message id (read with the extras).
+    pub text: Option<data::ctd::Ctd>,
 }
 
 /// A sequence the menu plays, by the caller's key.
@@ -215,6 +219,7 @@ impl CollectionMenu {
                 font_sheet,
                 icons,
                 icon_sheet,
+                text: loaded.text.take(),
             });
         }
         self.art.is_some()
@@ -510,6 +515,18 @@ impl CollectionMenu {
     /// The light cursor (sequence 101) gliding to `to` over 30 updates with
     /// `1 - (1 - t/30)^2.5` (CLightCursor 0x140163dc0 / 0x140164060).
     pub fn light_cursor(&mut self, f: &mut Ui2dFrame, key: u32, to: [f32; 2]) {
+        self.light_cursor_of(f, key, (Sheet::Settings, 101), to);
+    }
+
+    /// `light_cursor` with another file's light (the first-run menu's is
+    /// `initialsetting` sequence 111).
+    pub fn light_cursor_of(
+        &mut self,
+        f: &mut Ui2dFrame,
+        key: u32,
+        (sheet, seq): (Sheet, u16),
+        to: [f32; 2],
+    ) {
         const GLIDE: f32 = 30.;
         let at = match &mut self.glide {
             Some((from, target, t)) => {
@@ -532,7 +549,7 @@ impl CollectionMenu {
                 to
             }
         };
-        self.sequence(f, key, Sheet::Settings, 101, 0, at, None, [1.; 4]);
+        self.sequence(f, key, sheet, seq, 0, at, None, [1.; 4]);
     }
 
     /// The next light cursor starts where it is drawn (a new cursor, no
@@ -556,6 +573,15 @@ impl Art {
             Sheet::Settings => &self.settings,
             Sheet::Initial => &self.initial,
         }
+    }
+
+    /// Message `key` of the menus' text (FUN_1404f1810), or `fallback`
+    /// when the text was not read.
+    pub fn message<'a>(&'a self, key: u32, fallback: &'a str) -> &'a str {
+        self.text
+            .as_ref()
+            .and_then(|t| t.text(key))
+            .unwrap_or(fallback)
     }
 
     /// The quads of `drawn`, in order, onto their texture pages.
@@ -860,6 +886,16 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
     } else {
         None
     };
+    // The overlay's text (FUN_1404f1280 finds it among the loaded ".ctd"
+    // files by message range); a page without it uses its own words.
+    let text = if extras {
+        payload(&format!("{lang}/ctd/ct00100.ctd"))
+            .and_then(|b| data::ctd::read(&b).map_err(|e| e.to_string()))
+            .inspect_err(|e| eprintln!("Settings menu text unavailable: {e}"))
+            .ok()
+    } else {
+        None
+    };
     Ok(Loaded {
         settings,
         initial,
@@ -868,6 +904,7 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
         font_page,
         sounds,
         icons,
+        text,
     })
 }
 
