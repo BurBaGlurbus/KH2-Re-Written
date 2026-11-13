@@ -25,9 +25,15 @@ and exactly equivalent. "Done" names the commit's subject; "Left" says why.
 
 ## GPU skinning
 
-Tried for the Keyblade and the world map's actors and reverted (black frames in unattended runs; see the task
-record). Townspeople have baked vertex frames (no skin to upload); Donald's and Goofy's weapons, menu models and
-summons wait on the black-frame cause.
+The Keyblades, Donald's and Goofy's weapons, the world map's actors, summons, the camp menu models (and the
+game-over Sora) and the townspeople are skinned on the GPU, each in its own commit (see the task record). The first
+revert was for black captures that turned out to be a minimized window.
+
+## Hand splits
+
+`simulate` (`command_menu`), `prepare_with` (`ScheduledTour`) and `load` (`load_hud`, `menu_forms`,
+`start_party_load`, `finish_party_load`). The loops of `party_room::tick`, `enemy_battle_hits::tick`,
+`combat_tick` and `drive_fx::tick` are left whole (their steps share 14 to 20 borrows; see the task record).
 
 ## Not changed on purpose
 
