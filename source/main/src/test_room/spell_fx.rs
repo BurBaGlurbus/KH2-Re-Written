@@ -514,7 +514,10 @@ impl SpellFx {
 pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>) {
     let calls = std::mem::take(&mut game.fx_calls);
     let tick = game.tick;
-    let frames = Frames::with_rivals(&mut game);
+    // The bound objects' poses, read only by effects: none to start and none
+    // running (the calls below are what start them) needs no snapshot.
+    let frames =
+        (!calls.is_empty() || !fx.running.is_empty()).then(|| Frames::with_rivals(&mut game));
     let mut sounds = Vec::new();
     let mut log = Vec::new();
     let mut live: HashMap<u64, FxLive> = HashMap::new();
@@ -579,11 +582,15 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
                     followed: None,
-                    held: bound
-                        .map(|a| super::bound_object::Bound::new(element.flags, frames.held(a))),
+                    held: bound.map(|a| {
+                        super::bound_object::Bound::new(
+                            element.flags,
+                            frames.as_ref().expect("frames while effects start").held(a),
+                        )
+                    }),
                     fade_frames: f32::from(element.fadeout_frame),
                 };
-                r.instance.world = r.world(&frames);
+                r.instance.world = r.world(frames.as_ref().expect("frames while effects start"));
                 if let Some(id) = r.sound
                     && wait <= 0.
                 {
@@ -661,7 +668,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     let mut unsupported = Vec::new();
     let trace = visual::env::is_set("KH2_FX_TRACE");
     for r in fx.running.iter_mut() {
-        let bound = step_bound(r, &frames);
+        let bound = step_bound(r, frames.as_ref().expect("frames while effects run"));
         if let Some(t) = bound {
             let anchor = format!("{:?}", r.anchor);
             if let Some((end, motion)) = t.end {
@@ -685,7 +692,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         let world = if r.held.is_some_and(|b| b.let_go) {
             r.instance.world
         } else {
-            r.world(&frames)
+            r.world(frames.as_ref().expect("frames while effects run"))
         };
         r.instance.world = world;
         // The element's sound follows it, or is muted for the frame while
