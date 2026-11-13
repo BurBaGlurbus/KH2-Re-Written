@@ -359,7 +359,7 @@ pub fn voice_fades(event: &Event, audio: &Audio, before: f32, now: f32) {
 /// (FUN_14019bbe0 sends them each update).
 pub fn rumble(
     event: Res<Event>,
-    pads: Query<(Entity, &Gamepad)>,
+    pads: Query<(Entity, &Gamepad), Without<crate::touch_controls::VirtualPad>>,
     mut requests: MessageWriter<GamepadRumbleRequest>,
 ) {
     if event.timeline.screen.rumbles.is_empty() {

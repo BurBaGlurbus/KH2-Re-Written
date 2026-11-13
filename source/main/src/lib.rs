@@ -38,4 +38,5 @@ pub mod story;
 pub mod test_room;
 pub mod theater;
 pub mod title;
+pub mod touch_controls;
 pub mod world_map;

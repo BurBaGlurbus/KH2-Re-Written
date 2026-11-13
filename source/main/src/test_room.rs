@@ -11927,7 +11927,8 @@ pub fn sora_vibration(game: &mut Game) {
 /// vibration bit (default on) is taken as set.
 pub fn rumble_output(
     mut game: ResMut<Game>,
-    pads: Query<Entity, With<Gamepad>>,
+    // The touch controls' pad has no motors.
+    pads: Query<Entity, (With<Gamepad>, Without<crate::touch_controls::VirtualPad>)>,
     mut requests: MessageWriter<GamepadRumbleRequest>,
 ) {
     if !std::mem::take(&mut game.motors_fresh) {

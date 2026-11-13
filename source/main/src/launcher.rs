@@ -97,6 +97,8 @@ enum Action {
     SetPreload(bool),
     /// The settings' Preload row.
     TogglePreload,
+    /// The settings' Touch controls row (Android): Auto, On, Off.
+    ToggleTouch,
     Settings,
     /// The quick start again, from its first step.
     QuickStart,
@@ -322,9 +324,19 @@ impl Launcher {
                         "OFF"
                     }),
                 Item::new("Controls", Action::Guide),
+            ]
+            .into_iter()
+            .chain(crate::touch_controls::available().then(|| {
+                let mode = self.settings.touch_controls;
+                Item::new("Touch controls", Action::ToggleTouch)
+                    .detail(mode.detail())
+                    .tag(mode.tag())
+            }))
+            .chain([
                 Item::new("Quick start", Action::QuickStart),
                 Item::new("Quit", Action::Quit),
-            ],
+            ])
+            .collect(),
             Screen::Preloading(..) => vec![Item::new("Skip", Action::SkipPreload)],
             Screen::Browse(path) => browse_items(path.as_deref()),
             Screen::BrowseIso(path, b) => browse_iso_items(path.as_deref(), b),
@@ -930,6 +942,14 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             l.items = l.build_items();
             l.cursor = cursor;
         }
+        Action::ToggleTouch => {
+            l.settings.touch_controls = l.settings.touch_controls.next();
+            crate::touch_controls::set_mode(l.settings.touch_controls);
+            save(l);
+            let cursor = l.cursor;
+            l.items = l.build_items();
+            l.cursor = cursor;
+        }
         Action::Settings => {
             if let Screen::Tests(b) | Screen::Problem { retry: Some(b), .. } = &l.screen {
                 let b = b.clone();
@@ -1267,7 +1287,9 @@ fn probe(folder: PathBuf, dir: PathBuf, hint: Option<PathBuf>) -> Probe {
 /// Shift held as the game starts (asked of the system: a key held before
 /// the window had the keyboard sends no key event), or `KH2RW_SETTINGS`.
 fn settings_key_held() -> bool {
-    if std::env::var_os("KH2RW_SETTINGS").is_some() {
+    // A phone has no Shift to hold: its launcher always opens on the
+    // settings, whose first row starts the game.
+    if cfg!(target_os = "android") || std::env::var_os("KH2RW_SETTINGS").is_some() {
         return true;
     }
     audio::memory::shift_held()
@@ -2230,6 +2252,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .map(|why| why.to_string_lossy().into_owned());
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
+    crate::touch_controls::set_mode(settings.touch_controls);
     let quiet_settings = settings.guide_seen && settings.game_folder.is_some() && problem.is_none();
     if !debug {
         crate::sandbox::enable();

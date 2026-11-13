@@ -177,7 +177,7 @@ fn font_candidates<'a>(names: &[&str], files: &'a [PathBuf]) -> Vec<&'a PathBuf>
     ranked
 }
 
-fn load_font(face: Face) -> Option<fontdue::Font> {
+pub fn load_font(face: Face) -> Option<fontdue::Font> {
     let names = FACES.iter().find(|(f, _)| *f == face)?.1;
     if cfg!(windows) {
         let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());

@@ -72,6 +72,8 @@ type Install = Box<dyn FnOnce(&mut PartApp) + Send>;
 pub struct HostView {
     /// The next part is decoding: the screen is held black.
     pub loading: bool,
+    /// The part loading or running (`launcher`, `title`, `room`, ...).
+    pub program: String,
 }
 
 /// A decoded part, ready to go into the app.
@@ -424,6 +426,9 @@ fn app(boot: &Boot) -> App {
         .add_plugins(crate::loading_screen::LoadingScreenPlugin);
     #[cfg(target_os = "android")]
     app.add_plugins(crate::android::AndroidPlugin);
+    if crate::touch_controls::available() {
+        app.add_plugins(crate::touch_controls::TouchControlsPlugin);
+    }
     app.world_mut()
         .resource_mut::<bevy::app::MainScheduleOrder>()
         .insert_after(Last, HostSwap);
@@ -473,8 +478,11 @@ pub fn loading(world: &World) -> bool {
 
 fn swap(world: &mut World) {
     swap_parts(world);
-    let loading = matches!(world.resource::<Host>().stage, Stage::Loading { .. });
-    world.insert_resource(HostView { loading });
+    let (loading, program) = match &world.resource::<Host>().stage {
+        Stage::Loading { program, .. } => (true, program.clone()),
+        Stage::Running { program, .. } => (false, program.clone()),
+    };
+    world.insert_resource(HostView { loading, program });
 }
 
 fn swap_parts(world: &mut World) {

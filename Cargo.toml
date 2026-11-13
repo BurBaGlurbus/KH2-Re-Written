@@ -47,6 +47,12 @@ default-members = [
     "source/extras/skateboard/source",
 ]
 resolver = "3"
+# Vendored and patched for Android only (source/android/android-activity/PATCHED.md).
+exclude = ["source/android/android-activity"]
+
+# Android's activity glue with a gamepad input hook; built only for Android.
+[patch.crates-io]
+android-activity = { path = "source/android/android-activity" }
 
 [workspace.package]
 version = "0.1.2"

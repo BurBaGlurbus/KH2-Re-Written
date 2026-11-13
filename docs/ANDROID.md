@@ -66,12 +66,18 @@ sessions use the manifest's quick check and the per-chunk checks as on Windows.
 
 ## Controls
 
-- **Bluetooth controller.** gilrs has no Android backend, so Bevy sees no gamepads. winit's Android code passes pad
-  buttons on as key events and drops stick and trigger axes. We need our own route from Android's input events,
-  through android-activity's input queue, or Paddleboat with GameActivity, into PADDATA (`source/visual/src/input.rs`).
-  The test build logs every key event, to show what a pad sends.
-- **Touch.** A virtual stick, buttons and a camera drag drawn by the GPU HUD canvas, feeding the same PADDATA. Bevy
-  already delivers touches; the test build logs them.
+Built in [T606](tasks/T606-android-touch-controls-pad.md), not yet tried on the phone:
+
+- **Bluetooth controller.** gilrs has no Android backend, and winit passes pad buttons on as keys and drops sticks and
+  triggers. So the app reads pads from Android's own input events, through a small patch to android-activity
+  (`source/android/android-activity/PATCHED.md`), and feeds a virtual gamepad.
+- **Touch.** The touch controls feed the same virtual gamepad, so the game reads them as a pad. They are:
+  - a floating left stick and a right-side camera drag;
+  - Cross, Circle, Square and Triangle;
+  - a D-pad, L1/L2/R1/R2, and Start/Select.
+
+  The launcher's "Touch controls" setting chooses Auto (hidden while a pad or keyboard is used), On or Off. Preview
+  them on the desktop with `KH2RW_TOUCH_PREVIEW=1`.
 
 ## Sound
 
@@ -113,7 +119,7 @@ Android stops apps that use too much memory.
    process. Folders come from the activity, fonts from `/system/fonts`, taps act as the mouse and Back as Escape, and
    preloading is off.
 3. **Title screen on the phone** from the copied folder, after validation; time the first scan.
-4. **Controls:** Bluetooth pad axes and buttons, then the touch overlay.
+4. **Controls (built, not yet run on the phone):** the Bluetooth pad's axes and buttons, and the touch controls.
 5. **Field play** in the test room with sound; measure FPS, memory and heat; tune the budget above.
 6. **Life cycle:** pause instead of closing in the background, recreate the window surface on return, save safely.
 7. **The rest:** movies through `AMediaCodec`, a first-run screen in place of the launcher, a Storage Access Framework

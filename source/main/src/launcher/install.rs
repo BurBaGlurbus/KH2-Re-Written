@@ -81,6 +81,9 @@ pub struct Settings {
     /// one, or none, goes through it again from the game folder.
     #[serde(default)]
     pub quick_start: u32,
+    /// On-screen touch controls (Android): Auto, On or Off.
+    #[serde(default)]
+    pub touch_controls: crate::touch_controls::TouchMode,
 }
 
 /// The quick start as it is now: the game folder, then preloading.
@@ -1275,6 +1278,7 @@ mod tests {
             guide_seen: true,
             preload: Some(true),
             quick_start: QUICK_START,
+            touch_controls: crate::touch_controls::TouchMode::Off,
         };
         save_settings(&f.0, &s).unwrap();
         assert_eq!(load_settings(&f.0), s);
