@@ -65,7 +65,9 @@ the launcher, the engine crates, the smoke program.
 | Check | Result |
 | --- | --- |
 | `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 48,402,864 bytes (46.2 MiB) after the fix, version 0.1.2 code 102 |
-| Install on burba's A36 (My Files) | FAIL with the first APK: "App not installed" (cause and fix below); the fixed APK is not yet tried |
+| Install on burba's A36 (My Files) | FAIL with the first APK: "App not installed" (cause and fix below). PASS with the fixed APK (`a24cff72`), 2026-11-13 |
+| Opens and draws on the A36 | PASS, burba's report: the window opens with readable text; the GPU line reads "Adreno (TM) 710 (Vulkan)", so wgpu chose Vulkan, not GLES |
+| Touch, keys, Back, background, logcat, frame rate on the A36 | NOT RUN: not yet reported |
 | `aapt2 dump badging` | PASS: package `io.github.kh2rewritten`, minSdk 26, target 35, launchable `android.app.NativeActivity`, native code `arm64-v8a` only, GLES 3 required, Vulkan optional |
 | APK listing | FAIL at first: the library was deflated, not stored (see the fix below). Now PASS: `AndroidManifest.xml`, `resources.arsc`, `lib/arm64-v8a/libkh2rw_android.so` (48,377,608 bytes, stored), signature files; nothing else |
 | `zipalign -c -P 16 4` | PASS |
@@ -80,7 +82,6 @@ the launcher, the engine crates, the smoke program.
 | `cargo build --locked` | PASS |
 | `cargo run -p main --locked -- --frames 180` | PASS (exit 0) |
 | `--workspace --features main/skate3` clippy and test | NOT RUN: Skate 3 files are untouched; the new member's Bevy features are a subset of the launcher's |
-| Install and run on a phone | NOT RUN: no phone connected |
 | Emulator | NOT RUN |
 
 ### Fix after burba's first install: "App not installed"
@@ -114,18 +115,18 @@ installed on a device.
 
 ## Uncertainty
 
-- Nothing has run on a phone or an emulator. An emulator was not tried: on this x86_64 PC it runs x86_64 system
+- Only burba's on-screen report confirms the first run; no log was captured. An emulator was not tried: on this x86_64 PC it runs x86_64 system
   images, which would run the arm64 library through Android's ARM translation, so a pass there would say little about
   the A36.
-- Whether Bevy 0.19's NativeActivity path draws on the Adreno 710, which backend wgpu picks, how touch coordinates map,
-  and whether leaving the process on suspend is clean are all unverified.
+- How touch coordinates map, what a Bluetooth pad sends, and whether leaving the process on suspend is clean are
+  unverified.
 - The library is 46 MiB stripped at `opt-level = 3`; size options are untried.
 
 ## Verdict
 
-PASS for the build: the APK builds, is aligned and signed, and holds the arm64 library with the exported entry point
-and no non-system libraries; desktop checks pass. NOT RUN on a device: the window, text, touch, keys and closing are
-untested.
+PASS for the build and the first run: the fixed APK installs on burba's Galaxy A36, opens, draws its text and renders
+on the Adreno 710 through Vulkan; desktop checks pass. NOT RUN: touch, keys, Back and closing in the background are
+not yet reported.
 
 ## Next
 

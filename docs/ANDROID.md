@@ -2,7 +2,8 @@
 
 Goal: play KH2 Re:Written on an Android phone, first a Samsung Galaxy A36 (Snapdragon 6 Gen 3, Adreno 710, Vulkan,
 6-8 GB RAM), reading the player's own copy of the game. [T604](tasks/T604-android-first-apk.md) records the survey
-and the first build. **Nothing has run on a phone or an emulator yet.**
+and the first build. The test app installs and runs on burba's A36 and renders through Vulkan on the Adreno 710.
+The game itself does not run on Android yet.
 
 No game files go into the APK or into Git. The app reads the player's copy at runtime, as on Windows and Linux.
 
@@ -93,7 +94,7 @@ Android stops apps that use too much memory.
 
 ## Milestones
 
-1. **Test APK (built, not run).** Full-screen window, version, the folder it would read, touch and key logging, closes
+1. **Test APK (runs on the A36; touch, Back and background not yet reported).** Full-screen window, version, the folder it would read, touch and key logging, closes
    when sent to the background or on Back. No game data.
 2. **The engine runs inside the app.** `main`'s library already type-checks for Android with no source change
    (`cargo check -p main -p android --lib --target aarch64-linux-android`); it has not been linked or run. Still to do:
