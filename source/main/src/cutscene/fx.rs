@@ -496,14 +496,24 @@ impl Fx {
         }
         self.spawned_effects = alive;
         // Each crowd stands from its SeqMob to the SeqLeave on its actor; a
-        // crowd made again starts with its members' first look
-        // (crowd_shots.rs).
+        // crowd made again takes that make's fresh places (crowd_shots.rs).
         for c in &mut self.crowds {
-            let standing = super::crowd_shots::standing(&c.spans, frame);
-            if standing && !c.standing && c.shown {
-                super::crowd_shots::renew(&mut c.members);
+            let span = super::crowd_shots::span_at(&c.spans, frame);
+            if let Some(k) = span
+                && !c.standing
+                && c.shown
+                && let Some((at, yaw, members)) = super::crowd_shots::made(&c.placements, k)
+            {
+                c.at = *at;
+                c.yaw = *yaw;
+                c.members = members.clone();
+                self.log.push(
+                    serde_json::json!({"event":"event_crowd_made","actor":c.actor,
+                    "frame":frame,"span":k,"members":c.members.len(),
+                    "first":c.members.first().map(|m| m.position)}),
+                );
             }
-            c.standing = standing;
+            c.standing = span.is_some();
         }
         // The event crowds' pools (FUN_140412b90): each record follows its
         // object (FUN_14041f100) and is a point of the object's own program
@@ -566,7 +576,8 @@ impl Fx {
                 self.log
                     .push(serde_json::json!({"event":"event_crowd","actor":c.actor,
                     "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len(),
-                    "at":c.at,"first":c.members.first().map(|m| m.position)}));
+                    "at":c.at,"first":c.members.first().map(|m| m.position),
+                    "draw_flags":c.sprites.flags,"depth_writers":c.sprites.depth_writers()}));
             }
             if !list.is_empty() {
                 quads.push((c.dpd.clone(), [0xff; 16], 0, list));

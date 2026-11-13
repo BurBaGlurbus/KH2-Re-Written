@@ -120,6 +120,10 @@ pub struct EventCrowd {
     pub dpd: std::sync::Arc<object_effect::Dpd>,
     pub sprites: std::sync::Arc<::effect::prize::Prize>,
     pub members: Vec<enemy::crowd::Member>,
+    /// What each span's SeqMob makes, in span order (the first is `at`,
+    /// `yaw` and `members` as loaded): its place, its yaw and the members
+    /// it draws fresh cells for (crowd_shots.rs).
+    pub placements: Vec<super::crowd_shots::Placement>,
     /// Its first frame was reported.
     pub shown: bool,
     /// The frames it stands (`crowd_shots::spans`), and whether it stood
@@ -228,10 +232,12 @@ fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 1
 
 /// The crowds of the event's SeqMob records. FUN_1402d23b0 makes the actor's
 /// object only while it has none (FUN_1404ad270 of its handle), so an
-/// actor's later records place nothing [I: unless the object went away in
-/// between, which the event player does not model]. Each objentry's
-/// members share one pool (FUN_14041f660: 1000 records, 6000 for the
-/// townspeople). The townspeople stand on the map's floor (mask 4).
+/// actor's later records place nothing until a SeqLeave took the object
+/// away; then the next one makes a new crowd (crowd_shots.rs). Each
+/// objentry's members share one pool (FUN_14041f660: 1000 records, 6000 for
+/// the townspeople), which goes with its last crowd (FUN_14041f350 ->
+/// FUN_14041f880), so a crowd made again has the whole pool. The
+/// townspeople stand on the map's floor (mask 4).
 fn event_crowds(
     library: &mut Library,
     commands: &[Command],
@@ -245,15 +251,38 @@ fn event_crowds(
     let mut sources: HashMap<u32, Option<CrowdSource>> = HashMap::new();
     let mut used: HashMap<u32, usize> = HashMap::new();
     let mut rng = enemy::world::Lcg::default();
+    // One SeqMob's members (`place_event` on the map's floor).
+    let place = |rng: &mut enemy::world::Lcg, sub: u8, c: &Command| {
+        let Command::Mob {
+            position,
+            param,
+            area,
+            ..
+        } = c
+        else {
+            return Vec::new();
+        };
+        let count = (*param).max(0) as u32;
+        match &floor {
+            Some(world) => enemy::crowd::place_event(
+                rng,
+                sub,
+                *position,
+                *area,
+                count,
+                &crate::crowds::MapFloor(world),
+            ),
+            None => enemy::crowd::place_event(rng, sub, *position, *area, count, &NoFloor),
+        }
+    };
     let mut out: Vec<EventCrowd> = Vec::new();
     for c in commands {
         let Command::Mob {
             frame,
             actor,
             position,
-            param,
-            area,
             yaw,
+            ..
         } = c
         else {
             continue;
@@ -273,28 +302,12 @@ fn event_crowds(
             eprintln!("crowd {:#x}: no sprites in its archive", entry.object_id);
             continue;
         };
-        let mut members = match &floor {
-            Some(world) => enemy::crowd::place_event(
-                &mut rng,
-                entry.sub_type,
-                *position,
-                *area,
-                (*param).max(0) as u32,
-                &crate::crowds::MapFloor(world),
-            ),
-            None => enemy::crowd::place_event(
-                &mut rng,
-                entry.sub_type,
-                *position,
-                *area,
-                (*param).max(0) as u32,
-                &NoFloor,
-            ),
-        };
+        let mut members = place(&mut rng, entry.sub_type, c);
         let pool = used.entry(entry.object_id).or_default();
         let room = enemy::crowd::event_pool(entry.sub_type).saturating_sub(*pool);
         members.truncate(room);
         *pool += members.len();
+        let spans = super::crowd_shots::spans(commands, *actor);
         out.push(EventCrowd {
             actor: *actor,
             object: entry.object_id,
@@ -303,11 +316,36 @@ fn event_crowds(
             yaw: yaw.to_radians(),
             dpd,
             sprites,
+            placements: vec![(*position, yaw.to_radians(), members.clone())],
             members,
             shown: false,
-            spans: super::crowd_shots::spans(commands, *actor),
+            spans,
             standing: false,
         });
+    }
+    // Each later span's SeqMob makes the crowd again: its vt+0xf0
+    // (FUN_1403e5990 / FUN_14041eed0) draws fresh cells from the same
+    // generator (FUN_140412bf0's DAT_140783ca0), in a fresh pool.
+    for crowd in &mut out {
+        let Some(entry) = actors.get(&crowd.actor) else {
+            continue;
+        };
+        for &(start, _) in crowd.spans.iter().skip(1) {
+            let Some(c) = commands.iter().find(|c| {
+                matches!(c, Command::Mob { frame, actor, .. }
+                    if *actor == crowd.actor && f32::from(*frame) == start)
+            }) else {
+                continue;
+            };
+            let Command::Mob { position, yaw, .. } = c else {
+                continue;
+            };
+            let mut members = place(&mut rng, entry.sub_type, c);
+            members.truncate(enemy::crowd::event_pool(entry.sub_type));
+            crowd
+                .placements
+                .push((*position, yaw.to_radians(), members));
+        }
     }
     out
 }

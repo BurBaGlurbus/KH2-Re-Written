@@ -63,14 +63,22 @@ fn land_due(s: &mut Held, landed: bool) -> Option<(u32, i32)> {
     }
 }
 
+/// What FUN_1403cb940 queues behind the land motion: FUN_1403c8310(ctl, 0,
+/// 0, 0, 0), motion 0 with no blend. The queue entry's flag (+0x70) is 0, so
+/// when the land motion ends FUN_1403c6740 plays it through FUN_1403c88c0 →
+/// FUN_1403c8cd0, which takes the slot from Sora's own sets (ctl+8, then
+/// ctl+0) and clears the captor's set (ctl+0x160): his own idle, not the
+/// captor's motion 0.
+const AFTER_LAND: [(usize, f32); 1] = [(0, 0.)];
+
 /// After Sora's tick: on touching down while a capture held him, the
 /// script's land motion plays from the captor's set (FUN_1403cb940 →
-/// FUN_1403c7190). A land motion left over once no capture holds him is
-/// dropped.
+/// FUN_1403c7190), with his own motion 0 queued behind it. A land motion
+/// left over once no capture holds him is dropped.
 pub fn after_tick(game: &mut Game, landed: bool) {
     let due = land_due(&mut state(), landed);
     if let Some((object, slot)) = due {
-        super::boss::play_on_sora(game, object, &[(slot, 0.)], &[]);
+        super::boss::play_on_sora(game, object, &[(slot, 0.)], &AFTER_LAND);
         let tick = game.tick;
         game.event(serde_json::json!({"event":"capture_land","tick":tick,
             "object":object,"slot":slot}));

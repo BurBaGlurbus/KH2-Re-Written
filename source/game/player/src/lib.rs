@@ -6392,6 +6392,26 @@ mod tests {
     }
 
     #[test]
+    fn a_captured_motion_with_motion_0_queued_ends_in_his_own_idle() {
+        // FUN_1403cb940: the land motion, then FUN_1403c8310(ctl, 0, ...).
+        let (p, c, w) = (params(), clips(), room());
+        let mut player = Player::new([0., 0., 0.], 0.);
+        assert!(player.capture_motion(WALL_RECOIL_AIR, 0., &c));
+        player.queue_motion(0, 0.);
+        for _ in 0..45 {
+            player.tick(&Input::default(), &p, &c, &w);
+        }
+        assert_eq!(player.action, Action::Idle);
+        // With nothing queued a ground scripted motion holds on.
+        let mut held = Player::new([0., 0., 0.], 0.);
+        assert!(held.capture_motion(WALL_RECOIL_AIR, 0., &c));
+        for _ in 0..45 {
+            held.tick(&Input::default(), &p, &c, &w);
+        }
+        assert_eq!(held.action, Action::Scripted(WALL_RECOIL_AIR));
+    }
+
+    #[test]
     fn a_swing_that_meets_the_map_in_the_air_hops_back_and_falls() {
         let (p, c, w) = (params(), clips(), room());
         let mut player = Player::new([0., 100., 0.], 0.);

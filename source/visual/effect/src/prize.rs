@@ -20,12 +20,24 @@ struct Group {
     scale: f32,
     count: usize,
     looping: bool,
+    /// +0xb is 0xff: FUN_1404d7ed0 sets draw flag 0x100, and FUN_1404ae220
+    /// then hangs the depth-writing ZBUF (DAT_142b1f190, ZMSK clear) on the
+    /// draw instead of DAT_142b1f100 (ZMSK set). The pool's batch path (over
+    /// 1000 records) takes only such groups and writes depth too.
+    depth_write: bool,
 }
 
 /// The ten prize groups of a PRIZE effect.
 #[derive(Debug, Default)]
 pub struct Prize {
     groups: [Option<Group>; GROUPS],
+    /// FUN_1404d7ed0's draw flags from the parameter block's +0x80 (0x800)
+    /// and +0x81 (0x400) bytes. The PC draw (FUN_1404ae220 ->
+    /// FUN_1404ae9b0) keeps them in the packet but reads only its 0x10
+    /// (depth test off) bit there: these two change nothing on the PC. The
+    /// depth test stays the effects' TEST 0x7000d (ZTE on, GREATER, which
+    /// FUN_1404724e0 gives D3D as LESS) in both draw paths.
+    pub flags: u16,
 }
 
 /// The flip-book frame a prize shows `age` ticks after it appeared:
@@ -55,6 +67,9 @@ impl Prize {
             .find(|p| p.kind == PROGRAM)?;
         let b = &dpd.bytes;
         let mut prize = Prize::default();
+        let byte = |at: usize| b.get(program.params + at).copied().unwrap_or(0);
+        prize.flags =
+            if byte(0x80) != 0 { 0x800 } else { 0 } | if byte(0x81) != 0 { 0x400 } else { 0 };
         for (g, slot) in prize.groups.iter_mut().enumerate() {
             let at = program.params + 4 + g * 12;
             let id = u32_at(b, at).ok()? as i32;
@@ -73,9 +88,21 @@ impl Prize {
                 scale: f32_at(b, at + 8).ok()?,
                 count,
                 looping,
+                depth_write: *b.get(at + 7)? == 0xff,
             });
         }
         Some(prize)
+    }
+
+    /// The groups whose draws write depth (+0xb is 0xff).
+    pub fn depth_writers(&self) -> Vec<u8> {
+        (0..GROUPS as u8)
+            .filter(|&k| {
+                self.groups[k as usize]
+                    .as_ref()
+                    .is_some_and(|g| g.depth_write)
+            })
+            .collect()
     }
 
     /// The frame of a prize of `kind` at `age`, or `None` for a kind
@@ -165,6 +192,7 @@ mod tests {
                 scale: 1.,
                 count: 4,
                 looping,
+                depth_write: looping,
             })
         };
         let mut prize = Prize::default();
@@ -175,5 +203,6 @@ mod tests {
         assert_eq!(prize.point_frame(2, 3, 0.5), Some((3, 3)));
         assert_eq!(prize.point_frame(2, 0xff, 0.5), Some((3, 3)));
         assert_eq!(prize.point_frame(5, 0, 0.5), None);
+        assert_eq!(prize.depth_writers(), vec![7]);
     }
 }
