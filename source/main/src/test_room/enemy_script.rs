@@ -185,6 +185,10 @@ pub struct HostFacts {
     pub partner: Option<(Vec3, f32, u16)>,
     /// A system tutorial window is open (DAT_142a16328, native 1:301).
     pub tutorial_open: bool,
+    /// An event is current (DAT_142a11478, FUN_1403ac220): `event_is_exec`
+    /// (1:34) answers yes. The room's: King Mickey's
+    /// ([`super::mickey::event_current`]).
+    pub event_running: bool,
 }
 
 /// The first party member as a target of the final Xemnas's lasers.
@@ -212,6 +216,9 @@ impl Env for BrainEnv<'_> {
     }
     fn tutorial_open(&self) -> bool {
         self.facts.tutorial_open
+    }
+    fn event_running(&self) -> bool {
+        self.facts.event_running
     }
     fn effect_active(&self, handle: u32) -> bool {
         self.fx.active(handle)

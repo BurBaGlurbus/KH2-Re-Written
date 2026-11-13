@@ -759,6 +759,7 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             partner_obj: None,
             partner: None,
             tutorial_open: false,
+            event_running: super::mickey::event_current(game),
             player_pulses: None,
         };
         let enemy = super::party_limit::room_enemy(game);

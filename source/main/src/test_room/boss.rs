@@ -1273,7 +1273,11 @@ impl Mission {
 
 /// FUN_1403ad9a0 for a mission's message: `id & 0x7fff` in the world's
 /// message table, then sys.bar.
-fn mission_text(source: &data::probe_source::ProbeSource, world: u8, id: u16) -> Option<Vec<u8>> {
+pub fn mission_text(
+    source: &data::probe_source::ProbeSource,
+    world: u8,
+    id: u16,
+) -> Option<Vec<u8>> {
     let library = data::path_lookup::Library::open(source).ok()?;
     let mut files = Vec::new();
     if let Some(code) = crate::area::world_code(world) {
@@ -1453,6 +1457,8 @@ pub fn mission_tick(
     // list. Its calls come after.
     let sora_damages = std::mem::take(&mut game.sora_damages);
     if let Some(mut script) = game.mission.as_mut().and_then(|m| m.script.take()) {
+        // `event_is_exec` (1:34) sees King Mickey's events.
+        script.facts.event_running = mickey::event_current(&game);
         let mut rng = game
             .enemy
             .as_mut()

@@ -21,9 +21,11 @@
 //! himself; the revive starts its event "10" on Sora (FUN_1403db2f0, event
 //! kind 0xb: a camera only, the player keeps control, 03system `evtp`).
 //!
-//! [Not built] His list-deck art (the init's FUN_1403db140(obj, 1)), the
-//! light's messages, the friends' 15-frame fade-in, and scripts seeing
-//! Mickey's events through `event_is_exec`.
+//! His messages (`player::mickey::messages`) show in the information bar;
+//! the friends made anew after the revive fade in over 15 frames
+//! (`friends_fade`); the scripts' `event_is_exec` sees his events
+//! ([`event_current`]); his list deck and its `comd` art are
+//! `mickey_deck.rs`.
 use super::*;
 use player::mickey::{self, Requests, Turn};
 
@@ -80,6 +82,13 @@ pub struct MickeyTurn {
     pub sora_abilities: player::abilities::Abilities,
     /// The events of his archive (P_EX200.a.us, BAR type 22) by name.
     pub events: Vec<([u8; 4], Vec<u8>)>,
+    /// His message ring (+0xe18), and the texts read for its ids.
+    pub messages: mickey::messages::Messages,
+    pub texts: Vec<(u32, Option<Vec<u8>>)>,
+    /// The place's world, for its message table.
+    pub world: u8,
+    /// His archive's `comd` art for his list deck (`mickey_deck`).
+    pub comd: Option<Arc<Sheet>>,
 }
 
 /// What the base of an event of Mickey's follows (FUN_1403db2f0's third
@@ -135,6 +144,9 @@ const REVIVE_EVENT: [u8; 4] = *b"10\0\0";
 const ARRIVAL_MOTION: u16 = 0xbf;
 /// FUN_140414e30: FUN_1403db140(obj, 1), his own command-menu art.
 const DECK_MODE: u8 = 1;
+
+/// FUN_140400440: the friends' fade-in (DAT_140623bc0).
+const FRIEND_FADE_FRAMES: f32 = 15.;
 
 /// Motion 0xc0's frame trigger 1 argument that starts the revive thread
 /// (TR16 n = 6, frame 138), and the thread's wait before
@@ -348,8 +360,12 @@ fn event_tick(game: &mut Game) {
     }
 }
 
-/// FUN_1403ac220 for Mickey's update: an event is current.
-fn event_running(game: &Game) -> bool {
+/// FUN_1403ac220 (DAT_142a11478 != 0): an event of Mickey's is current
+/// (FUN_1403db2f0 -> FUN_1403ad2d0 made it so). His update, his messages
+/// and the scripts' `event_is_exec` (1:34, FUN_140430630) all read it.
+/// [Not built] The other makers of the current event (the game over's,
+/// FUN_1403fc7a0; FUN_1403fb000; FUN_1403d8cf0) are not counted here.
+pub fn event_current(game: &Game) -> bool {
     game.mickey_event
         .as_ref()
         .is_some_and(|(o, _)| o.is_running())
@@ -412,6 +428,8 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     // 0xfc with blend 0 (FUN_1403c6cc0), drawn by `present`.
     let lying = lying_body(game, object, sora_at, sora_yaw);
     let events = archive_events(game, object);
+    let comd = mickey_deck::load_art(game, object);
+    let comd_groups = comd.as_ref().map(|s| s.sequence.groups.len());
     let sora_abilities = game.sora.player.abilities.clone();
     // FUN_1404158c0: Mickey round Sora (FUN_1403f3fa0, 200 out), facing him.
     let front = Vec3::new(sora_yaw.sin(), 0., sora_yaw.cos());
@@ -460,6 +478,9 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         .is_some_and(|d| d.outfit == Some(u32::from(object)) && !d.outfit_pending);
     let lying_drawn = lying.is_some();
     game.mickey_lying = lying;
+    // FUN_1404158c0: his ring starts with 0xbbc2 (FUN_14042af30).
+    let mut messages = mickey::messages::Messages::default();
+    messages.restart(mickey::messages::ARRIVAL, mickey::messages::FRAMES);
     // FUN_1404158c0: system element 0x11 plays on Sora where he lies (and
     // ends when he gets up).
     let system_pax = game.drive.as_ref().and_then(|d| d.src.system_pax.clone());
@@ -491,6 +512,10 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         started: false,
         sora_abilities,
         events,
+        messages,
+        texts: Vec::new(),
+        world: area.map_or(0, |a| a.current.world),
+        comd,
     });
     game.event(
         serde_json::json!({"event":"mickey_comes","tick":tick,"object":object,
@@ -498,7 +523,7 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         "stats":stats.map(|(s, m, d, _, l)| serde_json::json!({"level":l,
             "strength":s,"magic":m,"defense":d})),"sora_stats":sora_stats,
         "abilities":abilities.as_ref().map(|(_, ids)| ids.clone()),
-        "kit_on":kit_on,"sora_lying":lying_drawn}),
+        "kit_on":kit_on,"sora_lying":lying_drawn,"comd_groups":comd_groups}),
     );
     if let Some(mut m) = game.mickey.take() {
         start(game, &mut m);
@@ -510,9 +535,8 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
 /// YS::MICKEY's init (slot 1, FUN_140414e30), on his first update once his
 /// kit is on: motion 0xbf plays (FUN_1403c86a0, blend 0) with 0 behind it
 /// (FUN_1403c8310), and FUN_1403db2f0 starts his event "00" on himself.
-/// [Not built] Its FUN_1403db140(obj, 1): his archive's `comd` art (23
-/// sequences) for the list deck of mode 1 (FUN_1403b2a90); the room's
-/// whole-menu skin cannot draw it.
+/// Its FUN_1403db140(obj, 1), his archive's `comd` art for the list deck of
+/// mode 1 (FUN_1403b2a90), is worn from here on (`mickey_deck`).
 fn start(game: &mut Game, m: &mut MickeyTurn) {
     if m.started
         || !game
@@ -580,6 +604,7 @@ pub fn tick(mut game: ResMut<Game>) {
     }
     stand_up(&mut game);
     event_tick(&mut game);
+    step_friends_fade(&mut game);
     let Some(mut m) = game.mickey.take() else {
         return;
     };
@@ -663,8 +688,103 @@ pub fn tick(mut game: ResMut<Game>) {
             }
         }
         game.event(serde_json::json!({"event":"mickey_light_full","tick":tick,"elements":started}));
+        // The same first frame: his ring restarts on 0xbbc3, then 0xbbc4
+        // (FUN_14042af30, FUN_14042aec0).
+        m.messages
+            .restart(mickey::messages::LIGHT_FULL[0], mickey::messages::FRAMES);
+        m.messages
+            .push(mickey::messages::LIGHT_FULL[1], mickey::messages::FRAMES);
     }
+    show_message(&mut game, &mut m);
     game.mickey = Some(m);
+}
+
+/// FUN_14042ae10 at the end of his update: the ring's message for the
+/// information bar (FUN_14017b710 -> FUN_14018dcd0), its text found by
+/// FUN_1403ad9a0 (the place's world table, then sys.bar).
+fn show_message(game: &mut Game, m: &mut MickeyTurn) {
+    let Some(id) = m.messages.tick(event_current(game), 1.) else {
+        return;
+    };
+    let text = match m.texts.iter().find(|(i, _)| *i == id) {
+        Some((_, t)) => t.clone(),
+        None => {
+            let t = game
+                .drive
+                .as_ref()
+                .and_then(|d| boss::mission_text(&d.source(), m.world, id as u16));
+            m.texts.push((id, t.clone()));
+            t
+        }
+    };
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"mickey_message","tick":tick,
+        "id":id,"found":text.is_some(),"bytes":text.as_ref().map(Vec::len)}));
+    if let Some(t) = text {
+        game.info_texts.push(t);
+    }
+}
+
+/// FUN_1403b77c0 on each friend's +0xa08 ramp, once a frame.
+fn step_friends_fade(game: &mut Game) {
+    let tick = game.tick;
+    let mut shown = Vec::new();
+    for (i, f) in &mut game.mickey_friends_fade {
+        if f.step(1.) && f.rate == 0. {
+            shown.push(*i);
+        }
+    }
+    game.mickey_friends_fade.retain(|(_, f)| f.rate != 0.);
+    for i in shown {
+        game.event(serde_json::json!({"event":"mickey_friend_shown","tick":tick,"member":i}));
+    }
+}
+
+/// Draws the friends' fade-in (the object's alpha, +0xa08): each body part's
+/// colour alpha, and its weapon's times its own [I: the weapon object is
+/// taken to follow its owner's alpha, as Sora's first-person fade does].
+/// Runs after `party_room::present`; a body is opaque again once its ramp
+/// is done.
+pub fn friends_fade(
+    game: Res<Game>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    parts: Query<(&party_room::PartyPart, &MeshMaterial3d<FogMaterial>)>,
+    mut faded: Local<Vec<usize>>,
+) {
+    let now: Vec<usize> = game.mickey_friends_fade.iter().map(|(i, _)| *i).collect();
+    if now.is_empty() && faded.is_empty() {
+        return;
+    }
+    for (part, material) in &parts {
+        let alpha = match game
+            .mickey_friends_fade
+            .iter()
+            .find(|(i, _)| *i == part.member)
+        {
+            Some((_, f)) => f.value.clamp(0., 1.),
+            None if faded.contains(&part.member) && !part.weapon => 1.,
+            None => continue,
+        };
+        let Some(mut m) = materials.get_mut(&material.0) else {
+            continue;
+        };
+        // The weapon's own alpha as `party_room::present` gives it.
+        let alpha = match game.party.get(part.member) {
+            Some(member) if part.weapon && member.shield.is_none() => {
+                member.weapon_draw.alpha * alpha
+            }
+            _ => alpha,
+        };
+        if (m.base.base_color.alpha() - alpha).abs() > 1e-4 {
+            m.base.base_color = m.base.base_color.with_alpha(alpha);
+            m.base.alpha_mode = if alpha < 1. {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            };
+        }
+    }
+    *faded = now;
 }
 
 /// FUN_140415500: a command taken from Mickey's record 1.
@@ -775,10 +895,17 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
 /// each friend FUN_140400a30 took away is made anew from its record
 /// (FUN_1403c2fc0 -> FUN_1401b06e0): standing, not knocked out, with the HP
 /// and MP FUN_1403a5650(10) filled, round Sora (200 to 300 out, 100 above
-/// his feet) and facing him. [I] On the hand-back's frame; the list frees
-/// the object on its next pass. [Not drawn] Their 15-frame fade-in
-/// (FUN_1403b7810(+0xa08, 0, 1, 15)).
+/// his feet) and facing him, fading in from 0 to 1 over 15 frames
+/// (FUN_1403b7810(+0xa08, 0, DAT_140623a80 = 1, DAT_140623bc0 = 15); a new
+/// object's +0x9b8 bit 4 is clear). [I] On the hand-back's frame; the list
+/// frees the object on its next pass.
 fn friends_back(game: &mut Game, left: &[usize]) {
+    for &i in left {
+        let mut f = enemy::sysobj::Fade::default();
+        f.start(0., 1., FRIEND_FADE_FRAMES);
+        game.mickey_friends_fade.retain(|(k, _)| *k != i);
+        game.mickey_friends_fade.push((i, f));
+    }
     let sora = Vec3::from_array(game.sora.player.position);
     let yaw = game.sora.player.yaw;
     for &i in left {
@@ -1050,7 +1177,7 @@ pub fn offer(game: &Game) -> Option<u16> {
         .as_ref()
         .filter(|m| !m.fell)
         .map(|m| m.turn.command())
-        .filter(|&c| c != mickey::command::LIGHT || !event_running(game))
+        .filter(|&c| c != mickey::command::LIGHT || !event_current(game))
 }
 
 /// The root of Sora's lying body, and its mesh parts.

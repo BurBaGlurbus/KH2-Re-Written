@@ -77,6 +77,7 @@ pub mod field_tutorial;
 pub mod light_cycle_race;
 pub mod medal_scatter;
 pub mod mickey;
+pub mod mickey_deck;
 pub mod mission_choice;
 pub mod mission_readout;
 pub mod nav_map;
@@ -1842,6 +1843,9 @@ pub struct Game {
     pub mickey_camera: Option<boss::OverlayView>,
     /// Sora's body lying in Mickey's motion slot 0xfc while Mickey plays.
     pub mickey_lying: Option<mickey::Lying>,
+    /// The friends made anew after Mickey's revive, fading in (party index,
+    /// their +0xa08 ramp).
+    pub mickey_friends_fade: Vec<(usize, enemy::sysobj::Fade)>,
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
     pub mission_signals: Vec<(i32, i32)>,
@@ -9492,7 +9496,7 @@ pub fn simulate(
             .flatten();
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
-        if limit_running || enemy_deck.is_some() {
+        if limit_running || enemy_deck.is_some() || mickey_deck::on(&game) {
             if game.deck_saved.is_none() {
                 game.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
             }
@@ -9623,7 +9627,8 @@ pub fn simulate(
             .party_limit
             .as_ref()
             .and_then(|r| r.special_deck())
-            .or_else(|| summon::special_deck(&game));
+            .or_else(|| summon::special_deck(&game))
+            .or_else(|| mickey_deck::rows(&game));
         if let Some(rows) = special {
             let deck = game.second_deck.as_ref();
             let items: Vec<Item> = rows
@@ -9631,6 +9636,7 @@ pub fn simulate(
                 .map(|&(cmd, _)| Item {
                     label: deck
                         .and_then(|d| d.names.get(&cmd).cloned())
+                        .or_else(|| mickey_deck::name(&game, cmd))
                         .unwrap_or_default(),
                     icon: deck
                         .and_then(|d| d.commands.get(&cmd))
@@ -9648,8 +9654,9 @@ pub fn simulate(
             }
             m.menu.overridden = [false; 8];
             records = [None; 8];
+            let base = mickey_deck::record_base(&game);
             for (k, r) in records.iter_mut().take(n).enumerate() {
-                *r = Some(party_limit::SPECIAL + k);
+                *r = Some(base + k);
             }
             // Deck mode 0xE (FUN_1403b1780) with the limit file's `comd`
             // art: the list path, rows taken by their selector's button.
@@ -9665,6 +9672,10 @@ pub fn simulate(
                 } else {
                     summon::special_mode(&game).unwrap_or(5)
                 };
+            } else if base == mickey_deck::RECORD {
+                // King Mickey's deck (mode 1) on his own `comd`.
+                m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
+                m.menu.list_mode = mickey_deck::MODE;
             }
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).
@@ -9718,6 +9729,9 @@ pub fn simulate(
         {
             match record.checked_sub(reaction_command::ENEMY_DECK) {
                 Some(k) => game.reaction.deck_pick = Some(k),
+                None if mickey_deck::is_record(record) => {
+                    attack |= mickey_deck::take(&mut game, record);
+                }
                 None => game.limit_decide = Some(record),
             }
             took_offer = true;
@@ -12671,9 +12685,15 @@ pub fn hud_tick(
     } = &mut *hud;
     let mut reskin = menu_skin.as_ref().map(|s| s.1) != skin.as_ref().map(|s| s.1);
     *menu_skin = skin;
-    // An object's `comd` art, read once when its script hooks the menu.
-    if object_skin.as_ref().map(|s| s.0) != game.menu_object_skin {
-        *object_skin = game.menu_object_skin.and_then(|object| {
+    // An object's `comd` art, read once when its script hooks the menu, or
+    // King Mickey's with his list deck (mickey_deck.rs).
+    let mickey_skin = mickey_deck::skin(&game, listed).filter(|_| game.menu_object_skin.is_none());
+    let wanted_object = game.menu_object_skin.or(mickey_skin.as_ref().map(|s| s.0));
+    if object_skin.as_ref().map(|s| s.0) != wanted_object {
+        *object_skin = wanted_object.and_then(|object| {
+            if let Some(s) = mickey_skin.filter(|s| s.0 == object) {
+                return Some(s);
+            }
             let entry = gallery
                 .catalog
                 .entries
@@ -12695,7 +12715,7 @@ pub fn hud_tick(
         reskin = true;
         let tick = game.tick;
         let worn = object_skin.as_ref().map(|s| s.0);
-        let wanted = game.menu_object_skin;
+        let wanted = wanted_object;
         game.event(serde_json::json!({"event":"menu_object_skin","tick":tick,
             "object":wanted,"worn":worn}));
     }
@@ -19068,6 +19088,7 @@ fn prepare_with(
         mickey_event: None,
         mickey_camera: None,
         mickey_lying: None,
+        mickey_friends_fade: Vec::new(),
         mission_tried: false,
         mission_failed: false,
         mission_signals: Vec::new(),
@@ -19815,6 +19836,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             party_room::renumber,
                             party_room::swap_weapons,
                             party_room::present,
+                            mickey::friends_fade,
                         )
                             .chain(),
                         drive_room::party_visibility,

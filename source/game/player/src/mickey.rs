@@ -17,6 +17,8 @@
 //! 0xc1 for 120 frames, a point every SSTM +0xd4 frames of it; 0x1c8 plays
 //! motion 0xc0 and revives Sora (FUN_1403dd510).
 
+pub mod messages;
+
 /// Bit 9 of the mission record's flags (FUN_1403a3bd0).
 pub const MISSION_FLAG: u16 = 0x200;
 /// The `memt` member slot of Mickey's object.
@@ -46,9 +48,9 @@ pub mod command {
     pub const FALL: u16 = 0x22a;
 }
 /// Mickey's deck: FUN_1404060e0 mode 1 hands FUN_1403b19b0 the three rows
-/// of DAT_1405cc458, (command, selector): 0x1c6 on selector 1 (FUN_1403b1590
-/// shows the reaction command there), Pearl on 3 (Square) and Attack on 4
-/// (Cross).
+/// of DAT_1405cc458, (command, selector): 0x1c6 on selector 1 (taken, it
+/// sets the deck's flag 2 in FUN_1403b1590, as logical bit 8, the jump,
+/// does), Pearl on 3 (Square) and Attack on 4 (Cross).
 pub const DECK: [(u16, u16); 3] = [(0x1c6, 1), (command::PEARL, 3), (1, 4)];
 /// The face bit of selector 3 (Square) in the room's list-deck buttons.
 pub const PEARL_FACE_BIT: u8 = 1 << 2;
