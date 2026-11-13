@@ -61,8 +61,8 @@ pub fn centre(mesh: AssetId<Mesh>, entity: Entity, centre: Vec3) {
 
 /// A mesh's vertices as they stand in its buffer.
 enum Packed {
-    /// A position, UV and colour each.
-    Triangles(Vec<[f32; 9]>),
+    /// A position, UV and colour each: this range of `Uploads::vertices`.
+    Triangles(std::ops::Range<usize>),
     Other {
         vertex_size: u64,
         bytes: Vec<u8>,
@@ -74,9 +74,13 @@ struct Upload {
     packed: Packed,
 }
 
-/// This frame's vertex bytes.
+/// This frame's vertex bytes: the meshes, and the packed vertices of all of
+/// them in one list (kept for its capacity in both worlds).
 #[derive(Resource, Default)]
-struct Uploads(Vec<Upload>);
+struct Uploads {
+    meshes: Vec<Upload>,
+    vertices: Vec<[f32; 9]>,
+}
 
 /// This frame's new bounds centres: by mesh in its own space, and by entity in
 /// the world (`Moved` until the transforms are final).
@@ -148,6 +152,8 @@ fn collect(
     mut uploads: ResMut<Uploads>,
     mut centres: ResMut<Centres>,
     mut bounds: Bounds,
+    mut seen: Local<HashSet<AssetId<Mesh>>>,
+    mut aabbs: Local<HashMap<AssetId<Mesh>, Aabb>>,
 ) {
     if let Ok(mut given) = GIVEN.lock() {
         for (mesh, entity, centre) in given.drain(..) {
@@ -162,8 +168,9 @@ fn collect(
     if changed.is_empty() {
         return;
     }
-    let mut seen = HashSet::with_capacity(changed.len());
-    let mut aabbs = HashMap::with_capacity(changed.len());
+    // (Kept from frame to frame for their capacity.)
+    seen.clear();
+    aabbs.clear();
     for id in changed {
         if !seen.insert(id) {
             continue;
@@ -171,8 +178,9 @@ fn collect(
         let Some(mesh) = meshes.get(id) else {
             continue;
         };
-        let (packed, aabb) = match pack_triangles(mesh) {
-            Some((vertices, aabb)) => (Packed::Triangles(vertices), Some(aabb)),
+        let start = uploads.vertices.len();
+        let (packed, aabb) = match pack_triangles(mesh, &mut uploads.vertices) {
+            Some(aabb) => (Packed::Triangles(start..uploads.vertices.len()), Some(aabb)),
             None => (
                 Packed::Other {
                     vertex_size: mesh.get_vertex_size(),
@@ -181,7 +189,7 @@ fn collect(
                 mesh.compute_aabb(),
             ),
         };
-        uploads.0.push(Upload { mesh: id, packed });
+        uploads.meshes.push(Upload { mesh: id, packed });
         if let Some(aabb) = aabb {
             aabbs.insert(id, aabb);
             centres.meshes.push((id, aabb.center.into()));
@@ -273,9 +281,18 @@ fn take(
         orders.list = std::mem::take(&mut from.list);
     }
     if let Some(mut from) = main.get_resource_mut::<Uploads>()
-        && !from.0.is_empty()
+        && !from.meshes.is_empty()
     {
-        uploads.0.append(&mut from.0);
+        // (Ranges move with the vertices behind any not yet written.)
+        let shift = uploads.vertices.len();
+        let from = &mut *from;
+        uploads.meshes.extend(from.meshes.drain(..).map(|mut u| {
+            if let Packed::Triangles(r) = &mut u.packed {
+                *r = r.start + shift..r.end + shift;
+            }
+            u
+        }));
+        uploads.vertices.append(&mut from.vertices);
     }
     if let Some(mut from) = main.get_resource_mut::<Centres>() {
         centres.meshes.append(&mut from.meshes);
@@ -284,9 +301,9 @@ fn take(
 }
 
 /// A mesh with a position, UV and colour per vertex and nothing else, in one
-/// pass: its vertices as `create_packed_vertex_buffer_data` lays them out, and
-/// their bounds.
-fn pack_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 9]>, Aabb)> {
+/// pass: its vertices as `create_packed_vertex_buffer_data` lays them out,
+/// appended to `out`, and their bounds. Anything else: None, nothing added.
+fn pack_triangles(mesh: &Mesh, out: &mut Vec<[f32; 9]>) -> Option<Aabb> {
     let (
         3,
         Some(VertexAttributeValues::Float32x3(positions)),
@@ -306,7 +323,7 @@ fn pack_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 9]>, Aabb)> {
     }
     let mut min = positions[0];
     let mut max = positions[0];
-    let mut out = Vec::with_capacity(positions.len());
+    out.reserve(positions.len());
     for ((p, u), c) in positions.iter().zip(uvs).zip(colors) {
         for i in 0..3 {
             min[i] = min[i].min(p[i]);
@@ -315,7 +332,7 @@ fn pack_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 9]>, Aabb)> {
         out.push([p[0], p[1], p[2], u[0], u[1], c[0], c[1], c[2], c[3]]);
     }
     let aabb = Aabb::from_min_max(Vec3::from_array(min), Vec3::from_array(max));
-    Some((out, aabb))
+    Some(aabb)
 }
 
 /// A frame's vertex bytes go in one copy from a staging buffer kept between
@@ -333,7 +350,7 @@ fn write(
     queue: Res<RenderQueue>,
     mut belt: Local<Option<StagingBelt>>,
 ) {
-    if uploads.0.is_empty() {
+    if uploads.meshes.is_empty() {
         return;
     }
     let belt =
@@ -341,12 +358,15 @@ fn write(
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("mesh_upload"),
     });
-    for upload in uploads.0.drain(..) {
+    let uploads = &mut *uploads;
+    for upload in uploads.meshes.drain(..) {
         let Some(slice) = allocator.mesh_vertex_slice(&upload.mesh) else {
             continue;
         };
         let (bytes, vertex_size): (&[u8], u64) = match &upload.packed {
-            Packed::Triangles(vertices) => (bytemuck::cast_slice(vertices), 36),
+            Packed::Triangles(range) => {
+                (bytemuck::cast_slice(&uploads.vertices[range.clone()]), 36)
+            }
             Packed::Other { vertex_size, bytes } => (bytes, *vertex_size),
         };
         // Never past the mesh's own vertices.
@@ -365,6 +385,7 @@ fn write(
         view.slice(bytes.len()..)
             .copy_from_slice(&[0; 4][..padded as usize - bytes.len()]);
     }
+    uploads.vertices.clear();
     belt.finish();
     queue.submit([encoder.finish()]);
     belt.recall();
@@ -381,7 +402,8 @@ mod tests {
             vec![[0.25, 0.5], [0.75, 1.], [0., 0.125]],
             vec![[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8], [1., 0., 1., 0.]],
         );
-        let (vertices, aabb) = pack_triangles(&mesh).unwrap();
+        let mut vertices = Vec::new();
+        let aabb = pack_triangles(&mesh, &mut vertices).unwrap();
         let bytes: &[u8] = bytemuck::cast_slice(&vertices);
         assert_eq!(bytes, mesh.create_packed_vertex_buffer_data().as_slice());
         assert_eq!(mesh.get_vertex_size(), 36);
@@ -392,6 +414,8 @@ mod tests {
     fn a_mesh_with_other_attributes_takes_the_engine_s_path() {
         let mesh = crate::room::mesh(vec![[0.; 3]; 3], vec![[0.; 2]; 3], vec![[0.; 4]; 3])
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3]);
-        assert!(pack_triangles(&mesh).is_none());
+        let mut vertices = Vec::new();
+        assert!(pack_triangles(&mesh, &mut vertices).is_none());
+        assert!(vertices.is_empty());
     }
 }

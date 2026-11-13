@@ -118,12 +118,17 @@ pub(super) fn present(
     mut shown: Local<Option<u64>>,
     mut blends: Local<HashMap<usize, BlendTrack>>,
     mut posed: ResMut<PosedBones>,
+    mut poses: Local<HashMap<usize, Vec<[f32; 3]>>>,
 ) {
     if *shown == Some(wm.tick) {
         return;
     }
     *shown = Some(wm.tick);
-    let mut poses: HashMap<usize, Vec<[f32; 3]>> = HashMap::new();
+    // This tick's posed vertices by actor (kept for their capacity; an
+    // actor not posed this tick has none).
+    for pose in poses.values_mut() {
+        pose.clear();
+    }
     for (root, mut transform, mut visibility) in &mut roots {
         let a = &wm.actors[root.0];
         *visibility = if a.drawn {
@@ -141,13 +146,14 @@ pub(super) fn present(
                 model.skinning.sample_evaluated(m, motion_time(m, a.time))
         {
             let bones = model.skinning.bones.len();
-            let mut joints: Vec<_> = evaluated.joints.iter().take(bones).cloned().collect();
-            let mut positions: Vec<[f32; 3]> = pose
-                .position_bits
-                .iter()
-                .map(|p| p.map(f32::from_bits))
-                .collect();
-            let mut matrices = pose.matrix_bits.clone();
+            // (The evaluation's joints and the pose's matrices are moved, not
+            // copied: nothing else reads them.)
+            let mut joints = evaluated.joints;
+            joints.truncate(bones);
+            let mut positions = poses.remove(&root.0).unwrap_or_default();
+            positions.clear();
+            positions.extend(pose.position_bits.iter().map(|p| p.map(f32::from_bits)));
+            let mut matrices = pose.matrix_bits;
             // A motion change with a blend over 2 ticks crossfades from the
             // last shown joints (FUN_1403c86a0; the clock starts at 2 and
             // counts one tick before the first frame, as the field's Sora).
@@ -170,11 +176,8 @@ pub(super) fn present(
                         .collect();
                     let blended = data::motion_eval::blend_poses(&parents, from, &joints, weight);
                     if let Ok(p) = model.skinning.pose_from_worlds(&blended) {
-                        positions = p
-                            .position_bits
-                            .iter()
-                            .map(|v| v.map(f32::from_bits))
-                            .collect();
+                        positions.clear();
+                        positions.extend(p.position_bits.iter().map(|v| v.map(f32::from_bits)));
                         matrices = p.matrix_bits;
                         joints = blended;
                     }
@@ -184,12 +187,12 @@ pub(super) fn present(
             poses.insert(root.0, positions);
             // Row-vector matrix words: Bevy's column-major layout of the
             // same transform.
-            posed.0.insert(
-                root.0,
+            let bones = posed.0.entry(root.0).or_default();
+            bones.clear();
+            bones.extend(
                 matrices
                     .iter()
-                    .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                    .collect(),
+                    .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits))),
             );
         }
     }
@@ -216,14 +219,13 @@ pub(super) fn present(
             m.base.base_color = color;
             m.base.alpha_mode = alpha;
         }
-        let Some(pose) = poses.get(&part.actor) else {
+        let Some(pose) = poses.get(&part.actor).filter(|p| !p.is_empty()) else {
             continue;
         };
-        let positions: Vec<[f32; 3]> = model.parts[part.part]
+        let positions = model.parts[part.part]
             .indices
             .iter()
-            .map(|&i| pose[i as usize])
-            .collect();
+            .map(|&i| pose[i as usize]);
         visual::room::set_positions(&mut meshes, &handle.0, positions);
     }
     // The map objects: looping motions and the slots' hiding.
