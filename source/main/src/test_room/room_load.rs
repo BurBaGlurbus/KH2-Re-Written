@@ -328,6 +328,390 @@ pub fn player_params(
     Ok((params, prty_index, prty_offset))
 }
 
+/// The room's HUD sheets (`gaug`, the face sheets, the members' faces, the
+/// iris and the field layout), its starting stats (`plrp`) and its command
+/// menu, when the room configures a HUD.
+fn load_hud(
+    source: &ProbeSource,
+    config: &Config,
+    battle: &[u8],
+) -> Result<Option<HudSource>, Box<dyn std::error::Error>> {
+    Ok(match &config.hud {
+        Some(l) => {
+            let mut sheets = vec![hud::load(
+                source,
+                &l.index,
+                l.ordinal,
+                l.name_hash,
+                b"gaug",
+            )?];
+            if let Some(f) = &config.face {
+                sheets.push(hud::load(
+                    source,
+                    &f.index,
+                    f.ordinal,
+                    f.name_hash,
+                    b"face",
+                )?);
+            }
+            let menu = match &config.menu {
+                Some(m) => Some((
+                    hud::load(
+                        source,
+                        &m.command.index,
+                        m.command.ordinal,
+                        m.command.name_hash,
+                        b"comw",
+                    )?,
+                    hud::load_system_font(
+                        source,
+                        (
+                            &m.font_image.index,
+                            m.font_image.ordinal,
+                            m.font_image.name_hash,
+                        ),
+                        (
+                            &m.font_info.index,
+                            m.font_info.ordinal,
+                            m.font_info.name_hash,
+                        ),
+                    )?,
+                    hud::load_font(
+                        source,
+                        (
+                            &m.font_image.index,
+                            m.font_image.ordinal,
+                            m.font_image.name_hash,
+                        ),
+                        (
+                            &m.font_info.index,
+                            m.font_info.ordinal,
+                            m.font_info.name_hash,
+                        ),
+                        b"icon",
+                    )?,
+                    hud::load_messages(
+                        source,
+                        &m.messages.index,
+                        m.messages.ordinal,
+                        m.messages.name_hash,
+                        &MENU_MESSAGES,
+                    )?,
+                )),
+                None => None,
+            };
+            // The same field2d archive (<world>0field.2dd) holds 'mapj', the
+            // area-change iris (FUN_140153e50 table entry 2) [exit-01 §4.2].
+            let iris = match config.area {
+                Some(_) => Some(hud::load(
+                    source,
+                    &l.index,
+                    l.ordinal,
+                    l.name_hash,
+                    b"mapj",
+                )?),
+                None => None,
+            };
+            // The members' faces: the 'face' sequence of their own archives
+            // (obj/<model>.a.<lang>), after Sora's.
+            let mut friend_faces = [None; 2];
+            if let Ok(library) = data::path_lookup::Library::open(source) {
+                for (i, name) in party_names().into_iter().enumerate() {
+                    if let Some(found) = library.find(&format!("obj/{name}.a.us"))
+                        && let Ok(sheet) =
+                            hud::load(source, found.index, found.ordinal, found.name_hash, b"face")
+                    {
+                        friend_faces[i] = Some(sheets.len());
+                        sheets.push(sheet);
+                    }
+                }
+            }
+            Some(HudSource {
+                field: hud::load(source, &l.index, l.ordinal, l.name_hash, b"fiel")?,
+                friend_faces,
+                sheets,
+                iris,
+                stats: hud::starting_stats(bar_entry(battle, b"plrp")?)?,
+                menu,
+            })
+        }
+        None => None,
+    })
+}
+
+/// The Drive forms' texts for the menus: the forms' commands, Attack, Magic,
+/// Drive and Revert, and the level-up panels' item names and lines.
+fn menu_forms(
+    source: &ProbeSource,
+    config: &Config,
+    system: &[u8],
+    forms: Option<drive_room::FormSources>,
+) -> Result<Option<drive_room::FormSources>, Box<dyn std::error::Error>> {
+    Ok(match (forms, &config.menu) {
+        (Some(mut f), Some(menu)) => {
+            let mut wanted = f.named_commands();
+            wanted.push((0, MENU_MESSAGES[0]));
+            wanted.push((0, MENU_MESSAGES[1]));
+            wanted.push((0, MENU_MESSAGES[3]));
+            wanted.push((0, drive_room::REVERT_LABEL));
+            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
+            let texts = hud::load_messages_optional(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &ids,
+            )?;
+            for ((cmd, id), text) in wanted.into_iter().zip(texts) {
+                let text = text.unwrap_or_default();
+                match id {
+                    drive_room::REVERT_LABEL => f.revert_label = text,
+                    i if i == MENU_MESSAGES[3] && cmd == 0 => f.drive_label = text,
+                    i if i == MENU_MESSAGES[0] && cmd == 0 => f.attack_label = text,
+                    i if i == MENU_MESSAGES[1] && cmd == 0 => f.magic_label = text,
+                    _ => {
+                        f.names.insert(cmd, text);
+                    }
+                }
+            }
+            // The level-up panels' names (item table +8) and sys texts.
+            let table = data::item_table::read(bar_entry(system, b"item")?)?;
+            let mut items: Vec<u16> = drive_room::FORM_ITEMS.to_vec();
+            items.extend(player::forms::GROWTH_ITEMS.iter().flatten());
+            items.extend(f.fmlv.iter().map(|r| r.ability).filter(|&a| a != 0));
+            // Sora's level rows and bonus levels teach abilities (types
+            // 0x12..=0x14): their names are panel lines.
+            items.extend(
+                table
+                    .iter()
+                    .filter(|r| (0x12..=0x14).contains(&r.kind))
+                    .map(|r| r.id),
+            );
+            items.sort_unstable();
+            items.dedup();
+            let rows: Vec<_> = items
+                .iter()
+                .filter_map(|id| table.iter().find(|r| r.id == *id))
+                .collect();
+            let mut ids: Vec<u32> = rows.iter().map(|r| r.name as u32).collect();
+            ids.extend([0x43f2, 0x51f]);
+            ids.extend(level_growth::STAT_MESSAGES);
+            ids.extend(level_growth::BONUS_MESSAGES);
+            ids.extend(level_growth::NAME_MESSAGES);
+            let texts = hud::load_messages_optional(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &ids,
+            )?;
+            for (r, text) in rows.iter().zip(&texts) {
+                if let Some(t) = text {
+                    f.item_names.insert(r.id, t.clone());
+                }
+            }
+            let n = rows.len();
+            f.gauge_up = texts.get(n).cloned().flatten().unwrap_or_default();
+            f.sora_title = texts.get(n + 1).cloned().flatten().unwrap_or_default();
+            let text = |k: usize| texts.get(k).cloned().flatten().unwrap_or_default();
+            for (i, t) in f.growth.stat.iter_mut().enumerate() {
+                *t = text(n + 2 + i);
+            }
+            for (i, t) in f.growth.bonus.iter_mut().enumerate() {
+                *t = text(n + 6 + i);
+            }
+            for (i, t) in f.growth.names.iter_mut().enumerate() {
+                *t = text(n + 12 + i);
+            }
+            Some(f)
+        }
+        (f, _) => f,
+    })
+}
+
+/// What the party's load thread hands back: each member's kind (or why it
+/// failed) and each party slot's camp model.
+type PartyLoad = (
+    Vec<Result<(party_room::PartyKind, &'static player::party_roster::Member), String>>,
+    Vec<Option<menu_friend::MenuFriend>>,
+);
+
+/// A member's limit motions: (motion id, its motion, its weapon's).
+type LimitMotions = Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)>;
+
+/// Starts the party's load (rooms with a fight to join) on a thread of its
+/// own: Donald and Goofy with their limit motions, each on a thread with its
+/// own library, and the camp's model of each party slot.
+fn start_party_load(
+    source: &Arc<ProbeSource>,
+    config: &Config,
+    system: &[u8],
+    battle: &[u8],
+    objects: &[objentry::ObjectEntry],
+    member_limit_motions: &mut HashMap<u8, LimitMotions>,
+) -> Option<std::thread::JoinHandle<PartyLoad>> {
+    config.enemy.as_ref().map(|_| {
+        let jobs: Vec<_> = party_names()
+            .into_iter()
+            .filter_map(|name| {
+                // The personality of the object's character id
+                // (FUN_1401b06e0).
+                let Some(member) = objects
+                    .iter()
+                    .find(|o| o.model_name == name.as_bytes())
+                    .and_then(|o| player::party_roster::by_character(o.character as u8))
+                else {
+                    eprintln!("party member {name}: no friend personality");
+                    return None;
+                };
+                let motions = member_limit_motions
+                    .remove(&member.character)
+                    .unwrap_or_default();
+                Some((name, member, motions))
+            })
+            .collect();
+        let source = source.clone();
+        let (system, battle, objects) = (system.to_vec(), battle.to_vec(), objects.to_vec());
+        // The camp's model of each party slot (MENU_FRIEND_n). [I] Only
+        // Donald and Goofy in their own slots: what object a world guest's
+        // slot resolves to (FUN_1403dfeb0) is not traced.
+        let friend_slots: Vec<bool> = jobs
+            .iter()
+            .enumerate()
+            .map(|(i, (name, ..))| ["P_EX020", "P_EX030"].get(i) == Some(name))
+            .collect();
+        std::thread::spawn(move || {
+            // The members load on their own threads, each with its own
+            // library; the results keep the roster order.
+            let (source, system, objects) = (&source, &system, &objects);
+            let lvup = bar_entry(&battle, b"lvup").unwrap_or(&[]);
+            let plrp = bar_entry(&battle, b"plrp").unwrap_or(&[]);
+            std::thread::scope(|s| {
+                let friends: Vec<_> = friend_slots
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &wanted)| {
+                        s.spawn(move || {
+                            if !wanted {
+                                return None;
+                            }
+                            let mut library = data::path_lookup::Library::open(source).ok()?;
+                            menu_friend::load(source, &mut library, objects, i + 1)
+                                .map_err(|e| eprintln!("camp model of party slot {}: {e}", i + 1))
+                                .ok()
+                        })
+                    })
+                    .collect();
+                let threads: Vec<_> = jobs
+                    .into_iter()
+                    .map(|(name, member, motions)| {
+                        s.spawn(move || {
+                            let mut library = data::path_lookup::Library::open(source)
+                                .map_err(|e| format!("party member {name}: {e}"))?;
+                            party_room::load(
+                                source,
+                                &mut library,
+                                system,
+                                lvup,
+                                plrp,
+                                objects,
+                                name,
+                                member,
+                                motions,
+                                None,
+                            )
+                            .map(|k| (k, member))
+                            .map_err(|e| format!("party member {name}: {e}"))
+                        })
+                    })
+                    .collect();
+                let members: Vec<Result<_, String>> = threads
+                    .into_iter()
+                    .map(|t| t.join().expect("party member thread"))
+                    .collect();
+                let friends: Vec<_> = friends
+                    .into_iter()
+                    .map(|t| t.join().expect("camp model thread"))
+                    .collect();
+                (members, friends)
+            })
+        })
+    })
+}
+
+/// The party's load, joined: each member's kind with its sounds (its own
+/// bank and the weapon's, in the room's banks) and battle voices, and each
+/// party slot's camp model into `menu_friends`.
+fn finish_party_load(
+    source: &ProbeSource,
+    party_thread: Option<std::thread::JoinHandle<PartyLoad>>,
+    banks: &mut Banks,
+    voice_world: &str,
+    battle: &[u8],
+    menu_friends: &mut Vec<Option<menu_friend::MenuFriend>>,
+) -> Vec<Arc<party_room::PartyKind>> {
+    match party_thread {
+        Some(thread) => {
+            let (loaded, friends) = thread.join().expect("party thread");
+            let mut kinds = Vec::new();
+            if let Ok(mut library) = data::path_lookup::Library::open(source) {
+                for (result, friend) in loaded.into_iter().zip(friends) {
+                    let (mut k, member) = match result {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("{e}");
+                            continue;
+                        }
+                    };
+                    // The weapon's own sound bank (FUN_1403dadf0's swap); one
+                    // whose number is already held is not replaced.
+                    if let Some(bytes) = k.weapon_bank_bytes.take()
+                        && let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
+                    {
+                        if !banks.numbers().contains(&number) {
+                            let _ = banks.insert(bytes);
+                        }
+                        k.weapon_bank = Some(number);
+                    }
+                    // The body's own bank: its motions' trigger-8 sounds.
+                    if let Some(bytes) = k.body_bank_bytes.take()
+                        && let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
+                    {
+                        if !banks.numbers().contains(&number) {
+                            let _ = banks.insert(bytes);
+                        }
+                        k.body_bank = Some(number);
+                    }
+                    eprintln!(
+                        "party member {} loaded (weapon sound bank {:?}, body sound bank {:?})",
+                        k.name, k.weapon_bank, k.body_bank
+                    );
+                    // The member's battle voices: the same vtbl rows and
+                    // `voice/us/battle/<world>0_<name>` (the exe's `%s%d_%s`,
+                    // names by character id).
+                    let who = member.voice;
+                    k.voices = library
+                        .read(&format!("voice/us/battle/{voice_world}0_{who}.win32.scd"))
+                        .or_else(|_| {
+                            library
+                                .read(&format!("voice/us/battle/{}0_{who}.win32.scd", member.home))
+                        })
+                        .ok()
+                        .and_then(|bytes| banks.insert(bytes).ok())
+                        .and_then(|bank| {
+                            drive_room::Voices::read(bar_entry(battle, b"vtbl").ok()?, bank)
+                        });
+                    kinds.push(std::sync::Arc::new(k));
+                    // The camp model goes with the member it was read for.
+                    menu_friends.push(friend);
+                }
+            }
+            kinds
+        }
+        None => Vec::new(),
+    }
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -618,107 +1002,7 @@ pub fn load(
 
     // PTYA attack entries chosen by ID for the grounded and aerial combos.
     timer.mark("battle and abilities");
-    let hud = match &config.hud {
-        Some(l) => {
-            let mut sheets = vec![hud::load(
-                source,
-                &l.index,
-                l.ordinal,
-                l.name_hash,
-                b"gaug",
-            )?];
-            if let Some(f) = &config.face {
-                sheets.push(hud::load(
-                    source,
-                    &f.index,
-                    f.ordinal,
-                    f.name_hash,
-                    b"face",
-                )?);
-            }
-            let menu = match &config.menu {
-                Some(m) => Some((
-                    hud::load(
-                        source,
-                        &m.command.index,
-                        m.command.ordinal,
-                        m.command.name_hash,
-                        b"comw",
-                    )?,
-                    hud::load_system_font(
-                        source,
-                        (
-                            &m.font_image.index,
-                            m.font_image.ordinal,
-                            m.font_image.name_hash,
-                        ),
-                        (
-                            &m.font_info.index,
-                            m.font_info.ordinal,
-                            m.font_info.name_hash,
-                        ),
-                    )?,
-                    hud::load_font(
-                        source,
-                        (
-                            &m.font_image.index,
-                            m.font_image.ordinal,
-                            m.font_image.name_hash,
-                        ),
-                        (
-                            &m.font_info.index,
-                            m.font_info.ordinal,
-                            m.font_info.name_hash,
-                        ),
-                        b"icon",
-                    )?,
-                    hud::load_messages(
-                        source,
-                        &m.messages.index,
-                        m.messages.ordinal,
-                        m.messages.name_hash,
-                        &MENU_MESSAGES,
-                    )?,
-                )),
-                None => None,
-            };
-            // The same field2d archive (<world>0field.2dd) holds 'mapj', the
-            // area-change iris (FUN_140153e50 table entry 2) [exit-01 §4.2].
-            let iris = match config.area {
-                Some(_) => Some(hud::load(
-                    source,
-                    &l.index,
-                    l.ordinal,
-                    l.name_hash,
-                    b"mapj",
-                )?),
-                None => None,
-            };
-            // The members' faces: the 'face' sequence of their own archives
-            // (obj/<model>.a.<lang>), after Sora's.
-            let mut friend_faces = [None; 2];
-            if let Ok(library) = data::path_lookup::Library::open(source) {
-                for (i, name) in party_names().into_iter().enumerate() {
-                    if let Some(found) = library.find(&format!("obj/{name}.a.us"))
-                        && let Ok(sheet) =
-                            hud::load(source, found.index, found.ordinal, found.name_hash, b"face")
-                    {
-                        friend_faces[i] = Some(sheets.len());
-                        sheets.push(sheet);
-                    }
-                }
-            }
-            Some(HudSource {
-                field: hud::load(source, &l.index, l.ordinal, l.name_hash, b"fiel")?,
-                friend_faces,
-                sheets,
-                iris,
-                stats: hud::starting_stats(bar_entry(&battle, b"plrp")?)?,
-                menu,
-            })
-        }
-        None => None,
-    };
+    let hud = load_hud(source, &config, &battle)?;
     timer.mark("HUD");
     let ptya_bytes = bar_entry(&battle, b"ptya")?;
     // The six spells' tables and cast motions (magc, pref/magi, cmd).
@@ -785,93 +1069,14 @@ pub fn load(
     // Sora's kit and the rest decode.
     let mut member_limit_motions: HashMap<u8, Vec<_>> =
         [2u8, 3].map(|c| (c, limit_source.motions(c))).into();
-    let party_thread = config.enemy.as_ref().map(|_| {
-        let jobs: Vec<_> = party_names()
-            .into_iter()
-            .filter_map(|name| {
-                // The personality of the object's character id
-                // (FUN_1401b06e0).
-                let Some(member) = objects
-                    .iter()
-                    .find(|o| o.model_name == name.as_bytes())
-                    .and_then(|o| player::party_roster::by_character(o.character as u8))
-                else {
-                    eprintln!("party member {name}: no friend personality");
-                    return None;
-                };
-                let motions = member_limit_motions
-                    .remove(&member.character)
-                    .unwrap_or_default();
-                Some((name, member, motions))
-            })
-            .collect();
-        let source = source.clone();
-        let (system, battle, objects) = (system.clone(), battle.clone(), objects.clone());
-        // The camp's model of each party slot (MENU_FRIEND_n). [I] Only
-        // Donald and Goofy in their own slots: what object a world guest's
-        // slot resolves to (FUN_1403dfeb0) is not traced.
-        let friend_slots: Vec<bool> = jobs
-            .iter()
-            .enumerate()
-            .map(|(i, (name, ..))| ["P_EX020", "P_EX030"].get(i) == Some(name))
-            .collect();
-        std::thread::spawn(move || {
-            // The members load on their own threads, each with its own
-            // library; the results keep the roster order.
-            let (source, system, objects) = (&source, &system, &objects);
-            let lvup = bar_entry(&battle, b"lvup").unwrap_or(&[]);
-            let plrp = bar_entry(&battle, b"plrp").unwrap_or(&[]);
-            std::thread::scope(|s| {
-                let friends: Vec<_> = friend_slots
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &wanted)| {
-                        s.spawn(move || {
-                            if !wanted {
-                                return None;
-                            }
-                            let mut library = data::path_lookup::Library::open(source).ok()?;
-                            menu_friend::load(source, &mut library, objects, i + 1)
-                                .map_err(|e| eprintln!("camp model of party slot {}: {e}", i + 1))
-                                .ok()
-                        })
-                    })
-                    .collect();
-                let threads: Vec<_> = jobs
-                    .into_iter()
-                    .map(|(name, member, motions)| {
-                        s.spawn(move || {
-                            let mut library = data::path_lookup::Library::open(source)
-                                .map_err(|e| format!("party member {name}: {e}"))?;
-                            party_room::load(
-                                source,
-                                &mut library,
-                                system,
-                                lvup,
-                                plrp,
-                                objects,
-                                name,
-                                member,
-                                motions,
-                                None,
-                            )
-                            .map(|k| (k, member))
-                            .map_err(|e| format!("party member {name}: {e}"))
-                        })
-                    })
-                    .collect();
-                let members: Vec<Result<_, String>> = threads
-                    .into_iter()
-                    .map(|t| t.join().expect("party member thread"))
-                    .collect();
-                let friends: Vec<_> = friends
-                    .into_iter()
-                    .map(|t| t.join().expect("camp model thread"))
-                    .collect();
-                (members, friends)
-            })
-        })
-    });
+    let party_thread = start_party_load(
+        source,
+        &config,
+        &system,
+        &battle,
+        &objects,
+        &mut member_limit_motions,
+    );
     // A fight's objects name the motions Sora is captured into, so the area's
     // spawns come before his kit.
     let base_external = {
@@ -971,86 +1176,7 @@ pub fn load(
         .inspect_err(|e| eprintln!("Reaction commands unavailable: {e}"))
         .ok()
     });
-    let forms = match (forms, &config.menu) {
-        (Some(mut f), Some(menu)) => {
-            let mut wanted = f.named_commands();
-            wanted.push((0, MENU_MESSAGES[0]));
-            wanted.push((0, MENU_MESSAGES[1]));
-            wanted.push((0, MENU_MESSAGES[3]));
-            wanted.push((0, drive_room::REVERT_LABEL));
-            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
-            let texts = hud::load_messages_optional(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &ids,
-            )?;
-            for ((cmd, id), text) in wanted.into_iter().zip(texts) {
-                let text = text.unwrap_or_default();
-                match id {
-                    drive_room::REVERT_LABEL => f.revert_label = text,
-                    i if i == MENU_MESSAGES[3] && cmd == 0 => f.drive_label = text,
-                    i if i == MENU_MESSAGES[0] && cmd == 0 => f.attack_label = text,
-                    i if i == MENU_MESSAGES[1] && cmd == 0 => f.magic_label = text,
-                    _ => {
-                        f.names.insert(cmd, text);
-                    }
-                }
-            }
-            // The level-up panels' names (item table +8) and sys texts.
-            let table = data::item_table::read(bar_entry(&system, b"item")?)?;
-            let mut items: Vec<u16> = drive_room::FORM_ITEMS.to_vec();
-            items.extend(player::forms::GROWTH_ITEMS.iter().flatten());
-            items.extend(f.fmlv.iter().map(|r| r.ability).filter(|&a| a != 0));
-            // Sora's level rows and bonus levels teach abilities (types
-            // 0x12..=0x14): their names are panel lines.
-            items.extend(
-                table
-                    .iter()
-                    .filter(|r| (0x12..=0x14).contains(&r.kind))
-                    .map(|r| r.id),
-            );
-            items.sort_unstable();
-            items.dedup();
-            let rows: Vec<_> = items
-                .iter()
-                .filter_map(|id| table.iter().find(|r| r.id == *id))
-                .collect();
-            let mut ids: Vec<u32> = rows.iter().map(|r| r.name as u32).collect();
-            ids.extend([0x43f2, 0x51f]);
-            ids.extend(level_growth::STAT_MESSAGES);
-            ids.extend(level_growth::BONUS_MESSAGES);
-            ids.extend(level_growth::NAME_MESSAGES);
-            let texts = hud::load_messages_optional(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &ids,
-            )?;
-            for (r, text) in rows.iter().zip(&texts) {
-                if let Some(t) = text {
-                    f.item_names.insert(r.id, t.clone());
-                }
-            }
-            let n = rows.len();
-            f.gauge_up = texts.get(n).cloned().flatten().unwrap_or_default();
-            f.sora_title = texts.get(n + 1).cloned().flatten().unwrap_or_default();
-            let text = |k: usize| texts.get(k).cloned().flatten().unwrap_or_default();
-            for (i, t) in f.growth.stat.iter_mut().enumerate() {
-                *t = text(n + 2 + i);
-            }
-            for (i, t) in f.growth.bonus.iter_mut().enumerate() {
-                *t = text(n + 6 + i);
-            }
-            for (i, t) in f.growth.names.iter_mut().enumerate() {
-                *t = text(n + 12 + i);
-            }
-            Some(f)
-        }
-        (f, _) => f,
-    };
+    let forms = menu_forms(source, &config, &system, forms)?;
     // The enemy's character id (objentry +0x4c) by its model's name hash:
     // Wisdom and Final Form EXP count defeated Heartless / Nobodies.
     timer.mark("forms and party");
@@ -1466,66 +1592,14 @@ pub fn load(
         .unwrap_or_default();
     timer.mark("music and the rest");
     let mut menu_friends = Vec::new();
-    let party = match party_thread {
-        Some(thread) => {
-            let (loaded, friends) = thread.join().expect("party thread");
-            let mut kinds = Vec::new();
-            if let Ok(mut library) = data::path_lookup::Library::open(source) {
-                for (result, friend) in loaded.into_iter().zip(friends) {
-                    let (mut k, member) = match result {
-                        Ok(v) => v,
-                        Err(e) => {
-                            eprintln!("{e}");
-                            continue;
-                        }
-                    };
-                    // The weapon's own sound bank (FUN_1403dadf0's swap); one
-                    // whose number is already held is not replaced.
-                    if let Some(bytes) = k.weapon_bank_bytes.take()
-                        && let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
-                    {
-                        if !banks.numbers().contains(&number) {
-                            let _ = banks.insert(bytes);
-                        }
-                        k.weapon_bank = Some(number);
-                    }
-                    // The body's own bank: its motions' trigger-8 sounds.
-                    if let Some(bytes) = k.body_bank_bytes.take()
-                        && let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
-                    {
-                        if !banks.numbers().contains(&number) {
-                            let _ = banks.insert(bytes);
-                        }
-                        k.body_bank = Some(number);
-                    }
-                    eprintln!(
-                        "party member {} loaded (weapon sound bank {:?}, body sound bank {:?})",
-                        k.name, k.weapon_bank, k.body_bank
-                    );
-                    // The member's battle voices: the same vtbl rows and
-                    // `voice/us/battle/<world>0_<name>` (the exe's `%s%d_%s`,
-                    // names by character id).
-                    let who = member.voice;
-                    k.voices = library
-                        .read(&format!("voice/us/battle/{voice_world}0_{who}.win32.scd"))
-                        .or_else(|_| {
-                            library
-                                .read(&format!("voice/us/battle/{}0_{who}.win32.scd", member.home))
-                        })
-                        .ok()
-                        .and_then(|bytes| banks.insert(bytes).ok())
-                        .and_then(|bank| {
-                            drive_room::Voices::read(bar_entry(&battle, b"vtbl").ok()?, bank)
-                        });
-                    kinds.push(std::sync::Arc::new(k));
-                    // The camp model goes with the member it was read for.
-                    menu_friends.push(friend);
-                }
-            }
-            kinds
-        }
-        None => Vec::new(),
-    };
+    let party = finish_party_load(
+        source,
+        party_thread,
+        &mut banks,
+        &voice_world,
+        &battle,
+        &mut menu_friends,
+    );
     timer.mark("party");
     Ok(Loaded {
         atkp: bar_entry(&battle, b"atkp")?.to_vec(),
