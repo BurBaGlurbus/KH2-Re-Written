@@ -22,7 +22,10 @@ use player::party_spell;
 use std::sync::Arc;
 
 mod bodies;
-pub use bodies::{Body, PartyPart, PartyRoot, ShownPose, present, skinned, spawn_body};
+pub use bodies::{
+    Body, PartyPart, PartyRoot, PartyWeaponRoot, ShownPose, present, skinned, spawn_body,
+    spawn_weapon,
+};
 use bodies::{bone_matrices, unbits};
 mod hits;
 pub use hits::{heal_member, prize_rates, probe_claw, receive};

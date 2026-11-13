@@ -94,7 +94,7 @@ pub fn spawn_weapon(
         commands
             .entity(hand)
             .insert(visual::skin::SkinPose::new(bones));
-        let parts = spawn_skinned_model(commands, weapon, &rigid, hand, meshes, materials, images);
+        let parts = spawn_skinned_weapon(commands, weapon, &rigid, hand, meshes, materials, images);
         return (Some(rigid), parts);
     }
     commands.entity(hand).remove::<visual::skin::SkinPose>();
@@ -248,6 +248,29 @@ pub fn spawn_skinned_model(
             .entity(parent)
             .insert(visual::actor_shadow::ShadowCaster::new(shadow.clone()));
     }
+    spawn_parts(
+        commands,
+        model,
+        Parts::Skinned(rigid),
+        parent,
+        meshes,
+        materials,
+        images,
+        None,
+    )
+}
+
+/// `spawn_skinned_model` for a held weapon: no shadow of its own, as
+/// `spawn_model` gives it on the CPU path.
+pub fn spawn_skinned_weapon(
+    commands: &mut Commands,
+    model: &model_inspection::InspectionModel,
+    rigid: &[(u16, [f32; 3])],
+    parent: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) -> Vec<(usize, Option<Entity>)> {
     spawn_parts(
         commands,
         model,
@@ -1224,27 +1247,16 @@ pub fn setup(
             &mut materials,
             &mut images,
         );
-        if let (Some(weapon), Some(pose)) =
-            (&kind.weapon, idle.weapon_vertices(kind.weapon.as_ref(), 0))
-        {
-            for (ordinal, entity) in spawn_model(
-                &mut commands,
-                weapon,
-                &pose,
-                root,
-                &mut meshes,
-                &mut materials,
-                &mut images,
-            ) {
-                if let Some(entity) = entity {
-                    commands.entity(entity).insert(party_room::PartyPart {
-                        member: i,
-                        ordinal,
-                        weapon: true,
-                    });
-                }
-            }
-        }
+        party_room::spawn_weapon(
+            &mut commands,
+            kind,
+            idle,
+            root,
+            i,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+        );
     }
     // Which bodies are skinned on the GPU (visual::skin), for the logs.
     let skinned: Vec<_> = game

@@ -12,6 +12,92 @@ pub fn skinned(kind: &PartyKind) -> bool {
     kind.rigid.is_some() && visual::skin::enabled()
 }
 
+/// A member's weapon is skinned on the GPU (visual::skin).
+pub fn weapon_skinned(kind: &PartyKind) -> bool {
+    kind.weapon_rigid.is_some() && visual::skin::enabled()
+}
+
+/// Under a member's root, the root of its weapon skinned on the GPU: its
+/// `SkinPose` holds the weapon's bones in the member's space (the hand's
+/// matrix times each bone's), as the CPU path places its vertices.
+#[derive(Component)]
+pub struct PartyWeaponRoot;
+
+/// Spawns member `member`'s weapon parts at the idle motion's first tick:
+/// skinned on the GPU under a `PartyWeaponRoot` when the weapon allows it,
+/// else posed under `root`.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_weapon(
+    commands: &mut Commands,
+    kind: &PartyKind,
+    idle: &MotionData,
+    root: Entity,
+    member: usize,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) {
+    let Some(weapon) = &kind.weapon else {
+        return;
+    };
+    let parts = match &kind.weapon_rigid {
+        Some(rigid) if weapon_skinned(kind) => {
+            let Some(bones) = idle.weapon_bones(Some(weapon), 0) else {
+                return;
+            };
+            let holder = commands
+                .spawn((
+                    PartyWeaponRoot,
+                    Transform::default(),
+                    Visibility::default(),
+                    visual::skin::SkinPose::new(bones),
+                    ChildOf(root),
+                ))
+                .id();
+            spawn_skinned_weapon(commands, weapon, rigid, holder, meshes, materials, images)
+        }
+        _ => {
+            let Some(pose) = idle.weapon_vertices(Some(weapon), 0) else {
+                return;
+            };
+            spawn_model(commands, weapon, &pose, root, meshes, materials, images)
+        }
+    };
+    for (ordinal, entity) in parts {
+        if let Some(entity) = entity {
+            commands.entity(entity).insert(PartyPart {
+                member,
+                ordinal,
+                weapon: true,
+            });
+        }
+    }
+}
+
+/// A thrown shield's bones in its member's space: it flies as an object of
+/// its own, placed in the world by the script (the CPU path's vertices
+/// brought back into the member's space, as matrices).
+fn shield_bones(m: &MemberRt) -> Option<Vec<Mat4>> {
+    let s = m.shield?;
+    let weapon = m.kind.weapon.as_ref()?;
+    let motion = m.kind.motions.get(&s.motion)?;
+    let (bones, _, _) = motion.weapon_bones_with_chains(Some(weapon), motion.frame_of(s.tick))?;
+    let place = Mat4::from_quat(Quat::from_rotation_y(-m.follower.yaw))
+        * Mat4::from_translation(
+            Vec3::from_array(s.position) - Vec3::from_array(m.follower.position),
+        )
+        * Mat4::from_quat(Quat::from_rotation_y(s.yaw));
+    Some(bones.into_iter().map(|b| place * b).collect())
+}
+
+/// A weapon pose in its own space carried by the hand.
+fn in_hand(local: &Body, hand: Mat4) -> Body {
+    match local {
+        Body::Vertices(v) => Body::Vertices(v.iter().map(|v| hand.transform_point3(*v)).collect()),
+        Body::Bones(b) => Body::Bones(b.iter().map(|b| hand * *b).collect()),
+    }
+}
+
 /// Each joint's matrix.
 pub(super) fn bone_matrices(joints: &[Joint]) -> Vec<Mat4> {
     joints
@@ -75,7 +161,7 @@ pub fn spawn_body(
 }
 
 /// A member's shown body: its vertices, or its bones' matrices (root
-/// removed) when it is skinned on the GPU.
+/// removed) when it is skinned on the GPU. A weapon's likewise.
 pub enum Body {
     Vertices(Vec<Vec3>),
     Bones(Vec<Mat4>),
@@ -120,9 +206,10 @@ pub(super) fn unbits(bits: &[[u32; 3]]) -> Vec<Vec3> {
 /// space): the controller's clip at its frame, or, while a switch blends
 /// (FUN_1401c3a30 with FUN_1401c3970), the joints the switch left behind
 /// turned toward the new clip's start frame, body and weapon alike.
-pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, Vec<Vec3>)> {
+pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, Body)> {
     let kind = &m.kind;
     let gpu = skinned(kind);
+    let weapon_gpu = weapon_skinned(kind);
     let ctl = &m.follower.ctl;
     let (data, f) = m.shown()?;
     if shown.serial != Some(ctl.serial) {
@@ -140,9 +227,14 @@ pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, 
         }
     }
     let (body_now, body_target, body_chains) = data.posed_body(&kind.model, f, gpu)?;
-    let (weapon_local, weapon_target, weapon_chains) = data
-        .weapon_local_with_chains(kind.weapon.as_ref(), f)
-        .unwrap_or_default();
+    let (weapon_local, weapon_target, weapon_chains) = if weapon_gpu {
+        data.weapon_bones_with_chains(kind.weapon.as_ref(), f)
+            .map(|(b, j, c)| (Body::Bones(b), j, c))
+    } else {
+        data.weapon_local_with_chains(kind.weapon.as_ref(), f)
+            .map(|(v, j, c)| (Body::Vertices(v), j, c))
+    }
+    .unwrap_or_else(|| (Body::Vertices(Vec::new()), Vec::new(), Vec::new()));
     // The hand the weapon's vertices hang on, unblended.
     let weapon_hand = data.hand.get(f).copied().unwrap_or(Mat4::IDENTITY);
     if let Some(w) = ctl.weight()
@@ -197,22 +289,29 @@ pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, 
             weapon_target
         };
         let weapon_vertices = match (&kind.weapon, weapon.is_empty()) {
-            (Some(model), false) => model
-                .skinning
-                .pose_from_worlds(&weapon)
-                .ok()
-                .map(|p| {
-                    unbits(&p.position_bits)
-                        .into_iter()
-                        .map(|v| hand.transform_point3(v))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            (Some(model), false) if weapon_gpu => Body::Bones(
+                model
+                    .skinning
+                    .matrices_from_worlds(&weapon)
+                    .iter()
+                    .map(|m| hand * Mat4::from_cols_array_2d(m))
+                    .collect(),
+            ),
+            (Some(model), false) => Body::Vertices(
+                model
+                    .skinning
+                    .pose_from_worlds(&weapon)
+                    .ok()
+                    .map(|p| {
+                        unbits(&p.position_bits)
+                            .into_iter()
+                            .map(|v| hand.transform_point3(v))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            ),
             // A weapon without joints (no motion set) rides the hand.
-            _ => weapon_local
-                .iter()
-                .map(|v| hand.transform_point3(*v))
-                .collect(),
+            _ => in_hand(&weapon_local, hand),
         };
         shown.body = body;
         shown.weapon = weapon;
@@ -228,16 +327,14 @@ pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, 
     shown.weapon = weapon_target;
     shown.body_chains = body_chains;
     shown.weapon_chains = weapon_chains;
-    Some((
-        body_now,
-        weapon_local
-            .iter()
-            .map(|v| weapon_hand.transform_point3(*v))
-            .collect(),
-    ))
+    Some((body_now, in_hand(&weapon_local, weapon_hand)))
 }
 
+/// A weapon root's parent and pose.
+type WeaponSkin = (&'static ChildOf, &'static mut visual::skin::SkinPose);
+
 /// Places and poses the members.
+#[allow(clippy::too_many_arguments)]
 pub fn present(
     mut game: ResMut<Game>,
     mut shown: Local<Vec<ShownPose>>,
@@ -247,18 +344,21 @@ pub fn present(
         Option<&mut visual::skin::SkinPose>,
     )>,
     mut parts: Query<(
+        Entity,
         &PartyPart,
         &Mesh3d,
         &mut Visibility,
         &MeshMaterial3d<FogMaterial>,
     )>,
+    mut weapon_roots: Query<WeaponSkin, (With<PartyWeaponRoot>, Without<PartyRoot>)>,
+    members: Query<&PartyRoot>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
     while shown.len() < game.party.len() {
         shown.push(ShownPose::default());
     }
-    let posed: Vec<Option<(Body, Vec<Vec3>)>> = game
+    let posed: Vec<Option<(Body, Body)>> = game
         .party
         .iter()
         .zip(shown.iter_mut())
@@ -274,6 +374,31 @@ pub fn present(
             && skin.matrices != *matrices
         {
             skin.matrices.copy_from_slice(matrices);
+        }
+    }
+    // Weapons skinned on the GPU: the thrown shield's flight, else the
+    // posed bones in the member's space.
+    let mut weapon_bones: Vec<Option<Vec<Mat4>>> = vec![None; game.party.len()];
+    for (i, m) in game.party.iter().enumerate() {
+        if !weapon_skinned(&m.kind) {
+            continue;
+        }
+        weapon_bones[i] = if m.shield.is_some() {
+            shield_bones(m)
+        } else {
+            match posed.get(i) {
+                Some(Some((_, Body::Bones(b)))) => Some(b.clone()),
+                _ => None,
+            }
+        };
+    }
+    for (holder, mut skin) in &mut weapon_roots {
+        if let Ok(member) = members.get(holder.parent())
+            && let Some(Some(bones)) = weapon_bones.get(member.0)
+            && skin.matrices.len() == bones.len()
+            && skin.matrices != *bones
+        {
+            skin.matrices.copy_from_slice(bones);
         }
     }
     // The animation tour logs a shown pose that jumps in one tick.
@@ -330,7 +455,7 @@ pub fn present(
             game.event(j);
         }
     }
-    for (part, handle, mut visibility, material) in &mut parts {
+    for (entity, part, handle, mut visibility, material) in &mut parts {
         let Some(m) = game.party.get(part.member) else {
             continue;
         };
@@ -362,6 +487,25 @@ pub fn present(
                 };
             }
         }
+        // Skinned on the GPU from its weapon root; while it fades in, it
+        // sorts by its posed bounds, as the vertices written below would.
+        if part.weapon && weapon_skinned(&m.kind) {
+            if m.weapon_draw.alpha < 1.
+                && m.shield.is_none()
+                && let (Some(Some(bones)), Some(rigid), Some(weapon)) = (
+                    weapon_bones.get(part.member),
+                    &m.kind.weapon_rigid,
+                    &m.kind.weapon,
+                )
+            {
+                visual::mesh_upload::centre(
+                    handle.0.id(),
+                    entity,
+                    visual::skin::posed_centre(&weapon.parts[part.ordinal].indices, rigid, bones),
+                );
+            }
+            continue;
+        }
         // A thrown shield flies as an object of its own: its vertices in its
         // own space, placed in the world by the script and brought back into
         // the member's space for the mesh.
@@ -385,7 +529,7 @@ pub fn present(
             continue;
         };
         let (frame, model) = if part.weapon {
-            let Some(model) = &m.kind.weapon else {
+            let (Some(model), Body::Vertices(weapon)) = (&m.kind.weapon, weapon) else {
                 continue;
             };
             (weapon, model)

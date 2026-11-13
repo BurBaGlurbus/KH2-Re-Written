@@ -199,6 +199,41 @@ impl MotionData {
         Some((unbits(&pose.position_bits), joints, evaluated.chains))
     }
 
+    /// Tick `f`'s weapon bone matrices in the weapon's own space (the ones
+    /// `weapon_local` skins its vertices with), for a weapon skinned on the
+    /// GPU, with the evaluation's joints and IK chains.
+    #[allow(clippy::type_complexity)]
+    pub fn weapon_bones_with_chains(
+        &self,
+        weapon: Option<&model_inspection::InspectionModel>,
+        f: usize,
+    ) -> Option<(Vec<Mat4>, Vec<Joint>, Vec<ChainTop>)> {
+        let (weapon, motion) = (weapon?, self.weapon_motion.as_ref()?);
+        let key = (self.key_start as usize + f) as f32;
+        let (matrices, evaluated) = weapon.skinning.evaluated_matrices(motion, key).ok()?;
+        let joints = evaluated
+            .joints
+            .get(..weapon.skinning.bones.len())
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        Some((
+            matrices.iter().map(Mat4::from_cols_array_2d).collect(),
+            joints,
+            evaluated.chains,
+        ))
+    }
+
+    /// [`Self::weapon_vertices`]' bone matrices (member space).
+    pub fn weapon_bones(
+        &self,
+        weapon: Option<&model_inspection::InspectionModel>,
+        f: usize,
+    ) -> Option<Vec<Mat4>> {
+        let (bones, _, _) = self.weapon_bones_with_chains(weapon, f)?;
+        let hand = *self.hand.get(f)?;
+        Some(bones.into_iter().map(|b| hand * b).collect())
+    }
+
     pub fn frame_of(&self, tick: u32) -> usize {
         let end = self.end();
         let t = if tick <= end || self.loop_start >= end {
@@ -217,6 +252,8 @@ pub struct PartyKind {
     /// `Skinning::rigid` of the body: when every vertex follows one bone it
     /// is skinned on the GPU (visual::skin).
     pub rigid: Option<Vec<(u16, [f32; 3])>>,
+    /// `Skinning::rigid` of the weapon, for skinning it on the GPU.
+    pub weapon_rigid: Option<Vec<(u16, [f32; 3])>>,
     pub weapon: Option<model_inspection::InspectionModel>,
     pub motions: HashMap<u16, MotionData>,
     /// The weapon's attack spheres by group: offset and radius (bone 2).
@@ -1273,6 +1310,7 @@ pub fn load(
     Ok(PartyKind {
         name,
         rigid: model.skinning.rigid(),
+        weapon_rigid: weapon.as_ref().and_then(|w| w.skinning.rigid()),
         model,
         weapon,
         motions,

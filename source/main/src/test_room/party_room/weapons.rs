@@ -112,6 +112,7 @@ pub fn swap_weapons(
     mut game: ResMut<Game>,
     roots: Query<(Entity, &PartyRoot)>,
     parts: Query<(Entity, &PartyPart)>,
+    weapon_roots: Query<(Entity, &ChildOf), With<PartyWeaponRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -165,12 +166,18 @@ pub fn swap_weapons(
         m.weapon_item = item;
         // FUN_1403d7c70: a new weapon object starts hidden (FUN_1403ef750).
         m.weapon_draw = Default::default();
+        let root = roots.iter().find(|(_, r)| r.0 == i).map(|(e, _)| e);
         for (e, part) in &parts {
             if part.member == i && (part.weapon || rebody) {
-                commands.entity(e).despawn();
+                commands.entity(e).try_despawn();
             }
         }
-        let root = roots.iter().find(|(_, r)| r.0 == i).map(|(e, _)| e);
+        // A weapon skinned on the GPU leaves with its root (and its joints).
+        for (e, holder) in &weapon_roots {
+            if Some(holder.parent()) == root {
+                commands.entity(e).try_despawn();
+            }
+        }
         if rebody {
             // The old body's motion may not be in the new kind.
             m.follower.attack = None;
@@ -190,29 +197,17 @@ pub fn swap_weapons(
             events.push(serde_json::json!({"event":"party_body","tick":tick,
                 "member":m.kind.name,"parts":m.kind.model.parts.len()}));
         }
-        let pose = m
-            .kind
-            .motions
-            .get(&0)
-            .and_then(|idle| idle.weapon_vertices(m.kind.weapon.as_ref(), 0));
-        if let (Some(root), Some(weapon), Some(pose)) = (root, &m.kind.weapon, pose) {
-            for (ordinal, entity) in spawn_model(
+        if let (Some(root), Some(idle)) = (root, m.kind.motions.get(&0)) {
+            spawn_weapon(
                 &mut commands,
-                weapon,
-                &pose,
+                &m.kind,
+                idle,
                 root,
+                i,
                 &mut meshes,
                 &mut materials,
                 &mut images,
-            ) {
-                if let Some(entity) = entity {
-                    commands.entity(entity).insert(PartyPart {
-                        member: i,
-                        ordinal,
-                        weapon: true,
-                    });
-                }
-            }
+            );
         }
         events.push(serde_json::json!({"event":"party_weapon","tick":tick,
             "member":m.kind.name,"item":item,
