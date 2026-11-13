@@ -1,0 +1,930 @@
+//! The characters' shadows on the map, as the PC executable (Steam build
+//! 15194255) draws them: a silhouette seen from straight above, laid on the
+//! map's own triangles.
+//!
+//! - Which models: each visible model whose shadow bit is on (model +0x118
+//!   bit 3, set by FUN_1403cc3d0 unless FUN_1403ba890 hides it: entity +0x124
+//!   bits 7/9, the world's hide-shadow status). FUN_140188770 walks them
+//!   after the map's own draw.
+//! - Its darkness: the alpha byte model +0x138 = object alpha / 128 ×
+//!   entity +0xb8c (64 at spawn, FUN_1403b3200) × fade, and while the object
+//!   stands on the map (FUN_1403ba940: +0x9b8 bit 0, map collision on)
+//!   × (1 − height over the ground / +0x8e0), 0 at or past 300 (FUN_1403cc3d0).
+//!   Past view depth +0x134 − 400 it fades out, gone at +0x134 = 2000
+//!   (FUN_140188770 with FUN_1401879a0's view z). A byte of 0 draws nothing.
+//! - Its box: the model's bounds (with attached models that carry their own
+//!   shadow) stretched down by its height and 300 more (FUN_14018f7f0).
+//! - The silhouette: the model's linked shadow model
+//!   (`data::model_shadow`, FUN_1401d13b0) drawn black at that alpha into a
+//!   cleared texture by an overhead camera (light at y = -1e7, DAT_14071d480)
+//!   fitted to the box: the box spans N − 2 texels, N = 64, 128 or 256 by the
+//!   shadow type (entity +0xb90 = objentry +0x56, FUN_1403cd500 and
+//!   FUN_1401ac690), scissored 2 texels in (FUN_1401a1cc0). It is then
+//!   softened by four offset copies of itself (FUN_1401a1ee0).
+//! - On the map: the map triangles inside the box are drawn again with the
+//!   texture projected straight down, alpha-blended (ALPHA 0x44), depth
+//!   tested, not written (FUN_1401af5c0, FUN_14018faf0).
+//!
+//! Here the silhouettes share one 1024² atlas (16 cells of 256), the nearest
+//! 16 shadows drawing; the map triangles are taken from the room's opaque
+//! chunks; the softening is four bilinear taps at the copies' offsets.
+use crate::glow::{Glow, keep_alpha};
+use crate::skin::SkinPose;
+use bevy::{
+    asset::{AssetPath, embedded_asset, embedded_path},
+    core_pipeline::{
+        core_3d::{CORE_3D_DEPTH_FORMAT, main_opaque_pass_3d, main_transparent_pass_3d},
+        schedule::{Core3d, Core3dSystems},
+    },
+    mesh::VertexBufferLayout,
+    prelude::*,
+    render::{
+        ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
+        camera::ExtractedCamera,
+        render_resource::{
+            AddressMode, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+            BlendComponent, BlendFactor, BlendOperation, BlendState, BufferInitDescriptor,
+            BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
+            DepthBiasState, DepthStencilState, Extent3d, FilterMode, FragmentState,
+            MultisampleState, Operations, PipelineCache, RenderPassColorAttachment,
+            RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+            SamplerDescriptor, ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines,
+            StoreOp, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
+            TextureUsages, VertexFormat, VertexState, VertexStepMode,
+            binding_types::{sampler, texture_2d},
+        },
+        renderer::{RenderContext, RenderDevice, ViewQuery},
+        texture::{CachedTexture, TextureCache},
+        view::{ExtractedView, ViewDepthTexture, ViewTarget},
+    },
+    shader::Shader,
+};
+use data::model_shadow::ShadowModel;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// Model +0x130 (entity +0x8e0, FUN_1403b3200): the height over the ground
+/// at which the shadow is gone; also how far its box reaches below the body.
+pub const FADE_HEIGHT: f32 = 300.;
+/// Model +0x134 (entity +0x8e4): the view depth at which the shadow is gone.
+pub const FAR: f32 = 2000.;
+/// DAT_140585f00: the depth over which it fades out before `FAR`.
+const FAR_SPAN: f32 = 400.;
+/// Entity +0xb8c at spawn (FUN_1403b3200).
+pub const SPAWN_ALPHA: f32 = 64.;
+/// FUN_1403b87e0's ground ray starts this far above the object (DAT_140585efc).
+const GROUND_RAY_ABOVE: f32 = 200.;
+
+const ATLAS: u32 = 1024;
+const CELL: u32 = 256;
+const CELLS: usize = ((ATLAS / CELL) * (ATLAS / CELL)) as usize;
+/// Receiver grid cell (scene units).
+const GRID: f32 = 256.;
+
+/// The objentry shadow type (+0x56) of each model file, by name hash: the
+/// first entry naming the model, as the loaders that read the table set it.
+static KINDS: Mutex<Option<HashMap<[u8; 16], u8>>> = Mutex::new(None);
+
+/// Records the shadow type of the models an object table names, keyed by
+/// `md5("obj/<model>.mdlx")`; an earlier entry for the same model stays.
+pub fn register_kinds(kinds: impl IntoIterator<Item = ([u8; 16], u8)>) {
+    if let Ok(mut table) = KINDS.lock() {
+        let table = table.get_or_insert_with(HashMap::new);
+        for (hash, kind) in kinds {
+            table.entry(hash).or_insert(kind);
+        }
+    }
+}
+
+/// `register_kinds` for an object table (00objentry): every model has one
+/// shadow type across its entries in the installed table.
+pub fn register_objects(objects: &[data::objentry::ObjectEntry]) {
+    register_kinds(objects.iter().map(|o| {
+        let name = format!("obj/{}.mdlx", String::from_utf8_lossy(&o.model_name));
+        (data::path_lookup::md5(name.as_bytes()), o.shadow)
+    }));
+}
+
+fn registered_kind(hash: Option<[u8; 16]>) -> Option<u8> {
+    let hash = hash?;
+    KINDS.lock().ok()?.as_ref()?.get(&hash).copied()
+}
+
+/// A model root's shadow (the exe's entity +0x124 bit 9, +0xb8c, +0xb90 and
+/// +0x120 bit 0 for it).
+#[derive(Component, Clone)]
+pub struct ShadowCaster {
+    pub model: Arc<ShadowModel>,
+    /// Each bone's matrix in the root's space (`SkinPose`'s layout). Taken
+    /// from the root's `SkinPose` every frame when it has one.
+    pub matrices: Vec<Mat4>,
+    /// The shadow type (objentry +0x56).
+    pub kind: u8,
+    /// Not hidden (entity +0x124 bit 9 clear).
+    pub on: bool,
+    /// Entity +0xb8c.
+    pub alpha: f32,
+    /// The height fade applies (FUN_1403ba940: an object on the map, its
+    /// map collision on).
+    pub falloff: bool,
+}
+
+impl ShadowCaster {
+    /// A caster with the type registered for its model (1 when the model's
+    /// object entry is not known), on, at the spawn alpha, fading with height.
+    pub fn new(model: Arc<ShadowModel>) -> Self {
+        let kind = registered_kind(model.name_hash).unwrap_or(1);
+        ShadowCaster {
+            model,
+            matrices: Vec::new(),
+            kind,
+            on: true,
+            alpha: SPAWN_ALPHA,
+            falloff: true,
+        }
+    }
+
+    /// FUN_1403cd820: types 1..=3 draw; 0 and 4..=6 keep the shadow hidden.
+    pub fn draws(&self) -> bool {
+        self.on && (1..=3).contains(&self.kind)
+    }
+
+    /// The silhouette's texels across its box (FUN_1401ac690's size by the
+    /// model flags FUN_1403cd500 sets from the type).
+    pub fn texels(&self) -> u32 {
+        match self.kind {
+            1 | 4 => 64,
+            2 | 5 => 128,
+            _ => 256,
+        }
+    }
+}
+
+/// The alpha byte of a shadow (model +0x138) before its view-depth fade:
+/// +0xb8c, with the height fade over `ground` when it applies. `None` (no
+/// ground found) draws nothing while the fade applies.
+pub fn alpha_byte(alpha: f32, falloff: bool, height: Option<f32>) -> f32 {
+    if !falloff {
+        return alpha;
+    }
+    match height {
+        Some(h) if h < FADE_HEIGHT => alpha * (1. - h / FADE_HEIGHT),
+        _ => 0.,
+    }
+}
+
+/// FUN_140188770's fade toward `FAR` by view depth.
+pub fn depth_fade(depth: f32) -> f32 {
+    if depth > FAR {
+        0.
+    } else if depth > FAR - FAR_SPAN {
+        1. - (depth - (FAR - FAR_SPAN)) / FAR_SPAN
+    } else {
+        1.
+    }
+}
+
+/// Triangles binned on a square grid over x and z.
+#[derive(Default)]
+struct Grid {
+    triangles: Vec<[Vec3; 3]>,
+    cells: HashMap<(i32, i32), Vec<u32>>,
+}
+
+fn cell_of(v: f32) -> i32 {
+    (v / GRID).floor() as i32
+}
+
+impl Grid {
+    fn add(&mut self, t: [Vec3; 3]) {
+        let index = self.triangles.len() as u32;
+        let min = t[0].min(t[1]).min(t[2]);
+        let max = t[0].max(t[1]).max(t[2]);
+        for x in cell_of(min.x)..=cell_of(max.x) {
+            for z in cell_of(min.z)..=cell_of(max.z) {
+                self.cells.entry((x, z)).or_default().push(index);
+            }
+        }
+        self.triangles.push(t);
+    }
+
+    /// Each triangle whose bounds meet `[min, max]`, once.
+    fn within(&self, min: Vec3, max: Vec3, out: &mut Vec<u32>) {
+        out.clear();
+        for x in cell_of(min.x)..=cell_of(max.x) {
+            for z in cell_of(min.z)..=cell_of(max.z) {
+                if let Some(list) = self.cells.get(&(x, z)) {
+                    out.extend(list.iter().copied().filter(|&i| {
+                        let t = &self.triangles[i as usize];
+                        let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+                        a.cmple(max).all() && b.cmpge(min).all()
+                    }));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+}
+
+/// The map triangles shadows fall on and the floors they measure the
+/// height from, as the room spawn records them.
+#[derive(Resource, Default)]
+pub struct ShadowReceivers {
+    /// Each drawn chunk: its entity (for its visibility and place) and its
+    /// triangles in the chunk's space.
+    chunks: Vec<(Entity, Grid)>,
+    floors: Grid,
+}
+
+impl ShadowReceivers {
+    /// A map chunk's triangle list (three corners each).
+    pub fn add_chunk(&mut self, entity: Entity, positions: &[[f32; 3]]) {
+        let mut grid = Grid::default();
+        for t in positions.as_chunks::<3>().0 {
+            grid.add(t.map(Vec3::from_array));
+        }
+        self.chunks.push((entity, grid));
+    }
+
+    /// A floor the ground ray can hit (scene space).
+    pub fn add_floor(&mut self, corners: [Vec3; 3]) {
+        self.floors.add(corners);
+    }
+
+    /// FUN_1403b87e0: the ground under `at`, the highest floor below a
+    /// point `GROUND_RAY_ABOVE` over it.
+    pub fn ground_below(&self, at: Vec3) -> Option<f32> {
+        let top = at.y + GROUND_RAY_ABOVE;
+        let list = self.floors.cells.get(&(cell_of(at.x), cell_of(at.z)))?;
+        let mut best: Option<f32> = None;
+        for &i in list {
+            let [a, b, c] = self.floors.triangles[i as usize];
+            let Some(y) = height_at(a, b, c, at.x, at.z) else {
+                continue;
+            };
+            if y <= top && best.is_none_or(|h| y > h) {
+                best = Some(y);
+            }
+        }
+        best
+    }
+}
+
+/// The height of triangle (a, b, c) at (x, z), if the point is over it.
+fn height_at(a: Vec3, b: Vec3, c: Vec3, x: f32, z: f32) -> Option<f32> {
+    let d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / d;
+    let v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / d;
+    (u >= -1e-4 && v >= -1e-4 && u + v <= 1. + 1e-4)
+        .then_some(a.y + u * (b.y - a.y) + v * (c.y - a.y))
+}
+
+/// A silhouette vertex: atlas clip x, y and the alpha (byte / 128).
+type Silhouette = [f32; 3];
+/// A receiving corner: scene position, atlas UV, its cell's UV rectangle.
+type Receiver = ([f32; 3], [f32; 2], [f32; 4]);
+
+#[derive(Clone, Default)]
+struct Frame {
+    silhouettes: Vec<Silhouette>,
+    /// (first vertex, vertex count, scissor x, y, width, height).
+    draws: Vec<[u32; 6]>,
+    receivers: Vec<Receiver>,
+}
+
+impl Frame {
+    const fn new() -> Self {
+        Self {
+            silhouettes: Vec::new(),
+            draws: Vec::new(),
+            receivers: Vec::new(),
+        }
+    }
+}
+
+static LATEST: Mutex<Frame> = Mutex::new(Frame::new());
+
+/// One shadow this frame.
+struct Shadow {
+    depth: f32,
+    texels: u32,
+    alpha: f32,
+    points: Vec<Vec3>,
+    triangles: Arc<ShadowModel>,
+    min: Vec3,
+    max: Vec3,
+}
+
+/// The box (FUN_14018f7f0): the points' bounds, reaching down by their
+/// height and `FADE_HEIGHT` more.
+fn shadow_box(points: &[Vec3]) -> Option<(Vec3, Vec3)> {
+    let first = *points.first()?;
+    let (mut min, max) = points
+        .iter()
+        .fold((first, first), |(a, b), p| (a.min(*p), b.max(*p)));
+    min.y -= (max.y - min.y) + FADE_HEIGHT;
+    Some((min, max))
+}
+
+/// Where a point falls in its cell's texels: the box spans N − 2 texels.
+fn texel(cell: [u32; 2], texels: u32, min: Vec3, max: Vec3, p: Vec3) -> [f32; 2] {
+    let span = (texels - 2) as f32;
+    let w = (max.x - min.x).max(1e-3);
+    let d = (max.z - min.z).max(1e-3);
+    [
+        cell[0] as f32 + 1. + (p.x - min.x) / w * span,
+        cell[1] as f32 + 1. + (p.z - min.z) / d * span,
+    ]
+}
+
+#[allow(clippy::type_complexity)]
+fn gather(
+    mut casters: Query<(
+        &mut ShadowCaster,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Option<&SkinPose>,
+    )>,
+    receivers: Option<Res<ShadowReceivers>>,
+    chunks: Query<(&InheritedVisibility, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Glow>>,
+) {
+    // `KH2RW_NO_SHADOWS` leaves them out (a comparison aid).
+    static OFF: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("KH2RW_NO_SHADOWS").is_some());
+    let frame = if *OFF {
+        Frame::new()
+    } else {
+        build(&mut casters, receivers.as_deref(), &chunks, &cameras)
+    };
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = frame;
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn build(
+    casters: &mut Query<(
+        &mut ShadowCaster,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Option<&SkinPose>,
+    )>,
+    receivers: Option<&ShadowReceivers>,
+    chunks: &Query<(&InheritedVisibility, &GlobalTransform)>,
+    cameras: &Query<(&Camera, &GlobalTransform), With<Glow>>,
+) -> Frame {
+    let mut frame = Frame::new();
+    let Some(receivers) = receivers else {
+        return frame;
+    };
+    let Some(eye) = cameras
+        .iter()
+        .find(|(c, _)| c.is_active)
+        .map(|(_, t)| (t.translation(), t.forward().as_vec3()))
+    else {
+        return frame;
+    };
+    let mut shadows = Vec::new();
+    for (mut caster, root, visible, pose) in casters.iter_mut() {
+        if !visible.get() || !caster.draws() {
+            continue;
+        }
+        if let Some(pose) = pose {
+            caster.matrices.clone_from(&pose.matrices);
+        }
+        let root = root.affine();
+        let points: Option<Vec<Vec3>> = caster
+            .model
+            .vertices
+            .iter()
+            .map(|(bone, p)| {
+                let m = caster.matrices.get(usize::from(*bone))?;
+                Some(root.transform_point3(m.transform_point3(Vec3::from_array(*p))))
+            })
+            .collect();
+        let Some(points) = points else {
+            continue;
+        };
+        let Some((min, max)) = shadow_box(&points) else {
+            continue;
+        };
+        let origin = root.translation.into();
+        let height = receivers.ground_below(origin).map(|g| origin.y - g);
+        let centre = (min + max) / 2.;
+        let depth = (centre - eye.0).dot(eye.1);
+        let alpha = alpha_byte(caster.alpha, caster.falloff, height) * depth_fade(depth);
+        if alpha.trunc() < 1. {
+            continue;
+        }
+        shadows.push(Shadow {
+            depth,
+            texels: caster.texels(),
+            alpha: alpha.trunc(),
+            points,
+            triangles: caster.model.clone(),
+            min,
+            max,
+        });
+    }
+    shadows.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    shadows.truncate(CELLS);
+    let mut found = Vec::new();
+    let per_row = ATLAS / CELL;
+    let to_clip = |t: [f32; 2]| [t[0] / ATLAS as f32 * 2. - 1., 1. - t[1] / ATLAS as f32 * 2.];
+    for (i, s) in shadows.iter().enumerate() {
+        let cell = [(i as u32 % per_row) * CELL, (i as u32 / per_row) * CELL];
+        let value = (s.alpha / 128.).min(1.);
+        let first = frame.silhouettes.len() as u32;
+        for t in &s.triangles.triangles {
+            for &v in t {
+                let Some(p) = s.points.get(v as usize) else {
+                    continue;
+                };
+                let [x, y] = to_clip(texel(cell, s.texels, s.min, s.max, *p));
+                frame.silhouettes.push([x, y, value]);
+            }
+        }
+        let count = frame.silhouettes.len() as u32 - first;
+        let count = count - count % 3;
+        frame.draws.push([
+            first,
+            count,
+            cell[0] + 2,
+            cell[1] + 2,
+            s.texels - 4,
+            s.texels - 4,
+        ]);
+        let a = ATLAS as f32;
+        let rect = [
+            (cell[0] + 1) as f32 / a,
+            (cell[1] + 1) as f32 / a,
+            (cell[0] + s.texels - 1) as f32 / a,
+            (cell[1] + s.texels - 1) as f32 / a,
+        ];
+        for (entity, grid) in &receivers.chunks {
+            let Ok((shown, place)) = chunks.get(*entity) else {
+                continue;
+            };
+            if !shown.get() {
+                continue;
+            }
+            let place = place.affine();
+            let identity = place == bevy::math::Affine3A::IDENTITY;
+            let inverse = place.inverse();
+            let (lmin, lmax) = if identity {
+                (s.min, s.max)
+            } else {
+                let (a, b) = (
+                    inverse.transform_point3(s.min),
+                    inverse.transform_point3(s.max),
+                );
+                (a.min(b), a.max(b))
+            };
+            grid.within(lmin, lmax, &mut found);
+            for &index in &found {
+                for corner in grid.triangles[index as usize] {
+                    let p = if identity {
+                        corner
+                    } else {
+                        place.transform_point3(corner)
+                    };
+                    let t = texel(cell, s.texels, s.min, s.max, p);
+                    frame
+                        .receivers
+                        .push((p.to_array(), [t[0] / a, t[1] / a], rect));
+                }
+            }
+        }
+    }
+    frame
+}
+
+#[derive(Resource, Default)]
+struct Current(Frame);
+
+fn extract(mut current: ResMut<Current>) {
+    if let Ok(latest) = LATEST.lock() {
+        current.0.clone_from(&latest);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    Silhouette,
+    Receive { format: TextureFormat, samples: u32 },
+}
+
+#[derive(Resource)]
+struct ShadowPipeline {
+    layout: BindGroupLayoutDescriptor,
+    sampler: Sampler,
+    shader: Handle<Shader>,
+}
+
+fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>, server: Res<AssetServer>) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "actor shadow layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
+    let sampler = device.create_sampler(&SamplerDescriptor {
+        min_filter: FilterMode::Linear,
+        mag_filter: FilterMode::Linear,
+        address_mode_u: AddressMode::ClampToEdge,
+        address_mode_v: AddressMode::ClampToEdge,
+        ..default()
+    });
+    commands.insert_resource(ShadowPipeline {
+        layout,
+        sampler,
+        shader: server.load(
+            AssetPath::from_path_buf(embedded_path!("actor_shadow.wgsl")).with_source("embedded"),
+        ),
+    });
+}
+
+impl SpecializedRenderPipeline for ShadowPipeline {
+    type Key = Key;
+
+    fn specialize(&self, key: Key) -> RenderPipelineDescriptor {
+        match key {
+            Key::Silhouette => RenderPipelineDescriptor {
+                label: Some("actor shadow silhouette".into()),
+                layout: vec![],
+                vertex: VertexState {
+                    shader: self.shader.clone(),
+                    entry_point: Some("silhouette_vertex".into()),
+                    buffers: vec![VertexBufferLayout::from_vertex_formats(
+                        VertexStepMode::Vertex,
+                        [VertexFormat::Float32x2, VertexFormat::Float32],
+                    )],
+                    ..default()
+                },
+                fragment: Some(FragmentState {
+                    shader: self.shader.clone(),
+                    entry_point: Some("silhouette_fragment".into()),
+                    // The GS keeps the source alpha: overlapping triangles
+                    // do not darken twice.
+                    targets: vec![Some(ColorTargetState {
+                        format: TextureFormat::R8Unorm,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    ..default()
+                }),
+                ..default()
+            },
+            Key::Receive { format, samples } => {
+                let mut descriptor = RenderPipelineDescriptor {
+                    label: Some("actor shadow".into()),
+                    layout: vec![self.layout.clone()],
+                    vertex: VertexState {
+                        shader: self.shader.clone(),
+                        entry_point: Some("receive_vertex".into()),
+                        buffers: vec![VertexBufferLayout::from_vertex_formats(
+                            VertexStepMode::Vertex,
+                            [
+                                VertexFormat::Float32x4,
+                                VertexFormat::Float32x2,
+                                VertexFormat::Float32x4,
+                            ],
+                        )],
+                        ..default()
+                    },
+                    depth_stencil: Some(DepthStencilState {
+                        format: CORE_3D_DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        // Reversed z; the same triangles as the map's draw,
+                        // pulled a little toward the eye.
+                        depth_compare: Some(CompareFunction::GreaterEqual),
+                        stencil: default(),
+                        bias: DepthBiasState {
+                            constant: 4,
+                            slope_scale: 1.,
+                            clamp: 0.,
+                        },
+                    }),
+                    multisample: MultisampleState {
+                        count: samples,
+                        ..default()
+                    },
+                    fragment: Some(FragmentState {
+                        shader: self.shader.clone(),
+                        entry_point: Some("receive_fragment".into()),
+                        // ALPHA_1 0x44 over the map: (Cs - Cd) · As + Cd.
+                        targets: vec![Some(ColorTargetState {
+                            format,
+                            blend: Some(BlendState {
+                                color: BlendComponent {
+                                    src_factor: BlendFactor::SrcAlpha,
+                                    dst_factor: BlendFactor::OneMinusSrcAlpha,
+                                    operation: BlendOperation::Add,
+                                },
+                                alpha: BlendComponent::OVER,
+                            }),
+                            write_mask: ColorWrites::ALL,
+                        })],
+                        ..default()
+                    }),
+                    ..default()
+                };
+                // The scene's alpha holds the glow's stencil.
+                keep_alpha(&mut descriptor);
+                descriptor
+            }
+        }
+    }
+}
+
+#[derive(Component)]
+struct ShadowView {
+    atlas: CachedTexture,
+    silhouette: CachedRenderPipelineId,
+    receive: CachedRenderPipelineId,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare(
+    mut commands: Commands,
+    views: Query<(Entity, &ExtractedCamera, &ViewTarget, &Msaa), With<Glow>>,
+    current: Res<Current>,
+    mut cache: ResMut<TextureCache>,
+    device: Res<RenderDevice>,
+    pipeline_cache: Res<PipelineCache>,
+    pipeline: Res<ShadowPipeline>,
+    mut pipelines: ResMut<SpecializedRenderPipelines<ShadowPipeline>>,
+) {
+    let active = !current.0.receivers.is_empty();
+    for (entity, camera, target, msaa) in &views {
+        let size = camera.physical_target_size.unwrap_or_default();
+        if !active || size.x == 0 || size.y == 0 {
+            commands.entity(entity).remove::<ShadowView>();
+            continue;
+        }
+        let silhouette = pipelines.specialize(&pipeline_cache, &pipeline, Key::Silhouette);
+        let receive = pipelines.specialize(
+            &pipeline_cache,
+            &pipeline,
+            Key::Receive {
+                format: target.main_texture_format(),
+                samples: msaa.samples(),
+            },
+        );
+        let atlas = cache.get(
+            &device,
+            TextureDescriptor {
+                label: Some("actor shadow atlas"),
+                size: Extent3d {
+                    width: ATLAS,
+                    height: ATLAS,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R8Unorm,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        );
+        commands.entity(entity).insert(ShadowView {
+            atlas,
+            silhouette,
+            receive,
+        });
+    }
+}
+
+/// A receiving corner's vertex data: 10 floats.
+const RECEIVER_BYTES: usize = 40;
+
+/// The receiving triangles as vertex data, each corner through the view;
+/// a triangle with a corner behind the eye is left out.
+fn receiver_vertices(list: &[Receiver], clip_from_world: Mat4) -> Vec<u8> {
+    let mut out = Vec::with_capacity(list.len() * RECEIVER_BYTES);
+    for triangle in list.as_chunks::<3>().0 {
+        let clips = triangle.map(|(p, ..)| clip_from_world * Vec3::from(p).extend(1.));
+        if clips.iter().any(|c| c.w <= 0.) {
+            continue;
+        }
+        for (clip, (_, uv, rect)) in clips.iter().zip(triangle) {
+            for f in clip.to_array().iter().chain(uv).chain(rect) {
+                out.extend(f.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+fn draw_shadows(
+    view: ViewQuery<(&ViewTarget, &ViewDepthTexture, &ExtractedView, &ShadowView)>,
+    current: Res<Current>,
+    cache: Res<PipelineCache>,
+    pipeline: Res<ShadowPipeline>,
+    device: Res<RenderDevice>,
+    mut ctx: RenderContext,
+) {
+    let (target, depth, extracted, shadow) = view.into_inner();
+    let (Some(silhouette), Some(receive)) = (
+        cache.get_render_pipeline(shadow.silhouette),
+        cache.get_render_pipeline(shadow.receive),
+    ) else {
+        return;
+    };
+    let clip_from_world =
+        extracted.clip_from_view * extracted.world_from_view.to_matrix().inverse();
+    let receivers = receiver_vertices(&current.0.receivers, clip_from_world);
+    if receivers.is_empty() || current.0.silhouettes.is_empty() {
+        return;
+    }
+    let silhouettes: Vec<u8> = current
+        .0
+        .silhouettes
+        .iter()
+        .flatten()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+    let upload = |label, bytes: &[u8]| {
+        device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: BufferUsages::VERTEX,
+        })
+    };
+    let silhouette_buffer = upload("actor shadow silhouettes", &silhouettes);
+    let receiver_buffer = upload("actor shadow receivers", &receivers);
+    {
+        let descriptor = RenderPassDescriptor {
+            label: Some("actor shadow silhouettes"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &shadow.atlas.default_view,
+                depth_slice: None,
+                resolve_target: None,
+                // Cleared to 0 (FUN_1401a1cc0's sprite of colour 0).
+                ops: Operations::default(),
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        };
+        let mut pass = ctx.begin_tracked_render_pass(descriptor);
+        pass.set_render_pipeline(silhouette);
+        pass.set_vertex_buffer(0, silhouette_buffer.slice(..));
+        for &[first, count, x, y, w, h] in &current.0.draws {
+            if count == 0 {
+                continue;
+            }
+            pass.set_scissor_rect(x, y, w, h);
+            pass.draw(first..first + count, 0..1);
+        }
+    }
+    let group = device.create_bind_group(
+        Some("actor shadow group"),
+        &cache.get_bind_group_layout(&pipeline.layout),
+        &BindGroupEntries::sequential((&shadow.atlas.default_view, &pipeline.sampler)),
+    );
+    let descriptor = RenderPassDescriptor {
+        label: Some("actor shadows"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    };
+    let mut pass = ctx.begin_tracked_render_pass(descriptor);
+    pass.set_render_pipeline(receive);
+    pass.set_bind_group(0, &group, &[]);
+    pass.set_vertex_buffer(0, receiver_buffer.slice(..));
+    pass.draw(0..(receivers.len() / RECEIVER_BYTES) as u32, 0..1);
+}
+
+pub struct ActorShadowPlugin;
+
+impl Plugin for ActorShadowPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "actor_shadow.wgsl");
+        app.add_systems(
+            PostUpdate,
+            gather.after(bevy::transform::TransformSystems::Propagate),
+        );
+        let Some(render) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render
+            .init_resource::<Current>()
+            .init_resource::<SpecializedRenderPipelines<ShadowPipeline>>()
+            .add_systems(RenderStartup, init_pipeline)
+            .add_systems(ExtractSchedule, extract)
+            .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
+            .add_systems(
+                Core3d,
+                draw_shadows
+                    .in_set(Core3dSystems::MainPass)
+                    .after(main_opaque_pass_3d)
+                    .before(main_transparent_pass_3d),
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_alpha_fades_with_height_and_view_depth() {
+        assert_eq!(alpha_byte(64., false, None), 64.);
+        assert_eq!(alpha_byte(64., true, None), 0.);
+        assert_eq!(alpha_byte(64., true, Some(0.)), 64.);
+        assert_eq!(alpha_byte(64., true, Some(150.)), 32.);
+        assert_eq!(alpha_byte(64., true, Some(300.)), 0.);
+        assert_eq!(depth_fade(1000.), 1.);
+        assert_eq!(depth_fade(1800.), 0.5);
+        assert_eq!(depth_fade(2001.), 0.);
+    }
+
+    #[test]
+    fn the_box_reaches_below_by_its_height_and_300() {
+        let (min, max) = shadow_box(&[Vec3::new(0., 0., 0.), Vec3::new(10., 150., 20.)]).unwrap();
+        assert_eq!(min, Vec3::new(0., -450., 0.));
+        assert_eq!(max, Vec3::new(10., 150., 20.));
+        // The box spans N - 2 texels from texel 1 of the cell.
+        let at = |p| texel([256, 0], 64, min, max, p);
+        assert_eq!(at(min), [257., 1.]);
+        assert_eq!(at(max), [256. + 63., 63.]);
+    }
+
+    #[test]
+    fn the_types_draw_and_size_as_the_exe_reads_them() {
+        let caster = |kind| ShadowCaster {
+            kind,
+            ..ShadowCaster::new(Arc::new(ShadowModel::default()))
+        };
+        assert!(!caster(0).draws());
+        assert!(caster(1).draws() && caster(3).draws());
+        assert!(!caster(4).draws());
+        assert_eq!(caster(1).texels(), 64);
+        assert_eq!(caster(2).texels(), 128);
+        assert_eq!(caster(3).texels(), 256);
+    }
+
+    #[test]
+    fn the_ground_is_the_highest_floor_below_the_ray_start() {
+        let mut r = ShadowReceivers::default();
+        let floor = |y: f32| {
+            [
+                Vec3::new(-100., y, -100.),
+                Vec3::new(100., y, -100.),
+                Vec3::new(0., y, 100.),
+            ]
+        };
+        r.add_floor(floor(0.));
+        r.add_floor(floor(50.));
+        r.add_floor(floor(500.));
+        assert_eq!(r.ground_below(Vec3::new(0., 100., 0.)), Some(50.));
+        assert_eq!(r.ground_below(Vec3::new(0., 20., 0.)), Some(50.));
+        assert_eq!(r.ground_below(Vec3::new(0., -300., 0.)), None);
+        assert_eq!(r.ground_below(Vec3::new(900., 100., 0.)), None);
+    }
+
+    #[test]
+    fn receivers_are_the_triangles_meeting_the_box_once() {
+        let mut grid = Grid::default();
+        // One triangle across several cells, one far away.
+        grid.add([
+            Vec3::new(-300., 0., -300.),
+            Vec3::new(300., 0., -300.),
+            Vec3::new(0., 0., 300.),
+        ]);
+        grid.add([
+            Vec3::new(5000., 0., 5000.),
+            Vec3::new(5010., 0., 5000.),
+            Vec3::new(5000., 0., 5010.),
+        ]);
+        let mut found = Vec::new();
+        grid.within(
+            Vec3::new(-10., -50., -10.),
+            Vec3::new(10., 50., 10.),
+            &mut found,
+        );
+        assert_eq!(found, [0]);
+        grid.within(
+            Vec3::new(-10., 10., -10.),
+            Vec3::new(10., 50., 10.),
+            &mut found,
+        );
+        assert!(found.is_empty());
+    }
+}

@@ -321,6 +321,12 @@ impl Text {
         false
     }
 
+    /// The current page's extent (width, height), which FUN_1403afd90's
+    /// alignments place by.
+    pub fn page_size(&self) -> (i32, i32) {
+        self.page_size
+    }
+
     /// FUN_1403afd90 / FUN_1403b0280: lays out this frame's glyphs at
     /// (`x`, `y`) with alignment 3 (centred on the page extent). The budget
     /// grows by one frame; each glyph costs ``cost``. Sets ``complete`` when

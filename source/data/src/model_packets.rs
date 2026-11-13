@@ -127,7 +127,10 @@ pub fn read_packet_groups(bytes: &[u8]) -> io::Result<Vec<PacketGroup>> {
                         .words[3] as i32
                 };
                 let unpacked = vif::unpack_first_run(code)?;
-                let vpu_data = crate::vpu::read_type1_data(&unpacked.memory)?;
+                let vpu_data = match crate::vpu::read_type1_data(&unpacked.memory)? {
+                    Some(data) => Some(data),
+                    None => crate::vpu::read_type2_data(&unpacked.memory)?,
+                };
                 packets.push(Packet {
                     offset,
                     code_offset,

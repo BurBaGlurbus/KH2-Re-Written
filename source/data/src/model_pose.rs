@@ -195,6 +195,9 @@ pub struct Skinning {
     pub bones: Vec<BoneRecord>,
     influences: Vec<Influence>,
     ends: Vec<u32>,
+    /// The linked shadow model (`model_shadow`), following these bones;
+    /// set by the loaders that read one.
+    pub shadow: Option<std::sync::Arc<crate::model_shadow::ShadowModel>>,
 }
 impl Serialize for Skinning {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -211,6 +214,16 @@ impl Skinning {
         let structure = crate::model_skeleton::read_model_structure(bytes)?;
         let geometry = crate::model_geometry::read_geometry(bytes)?;
         let groups = crate::model_packets::read_packet_groups(bytes)?;
+        // A shadow model that does not read leaves the body without one.
+        let shadow = crate::model_shadow::from_parsed(&structure, &groups, None)
+            .ok()
+            .flatten()
+            .filter(|s| {
+                s.vertices
+                    .iter()
+                    .all(|v| usize::from(v.0) < structure.blocks[0].bones.len())
+            })
+            .map(std::sync::Arc::new);
         let bones = structure
             .blocks
             .into_iter()
@@ -262,6 +275,7 @@ impl Skinning {
             bones,
             influences,
             ends,
+            shadow,
         })
     }
     /// Each vertex's influences.
@@ -825,6 +839,7 @@ mod tests {
             bones,
             influences,
             ends,
+            shadow: None,
         }
     }
     #[test]

@@ -6,7 +6,9 @@ pub mod event_camera;
 pub mod layouts;
 pub mod look_at;
 pub mod musical;
+pub mod project;
 pub mod screen_effects;
+pub mod shadow;
 pub mod timeline;
 
 pub use timeline::Timeline;

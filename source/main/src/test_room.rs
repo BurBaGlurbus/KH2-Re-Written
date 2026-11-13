@@ -4581,6 +4581,7 @@ pub fn load(
     weapon.merge_parts_by_texture();
     timer.mark("models");
     let objects = objentry::read(&read_archive(source, &config.objentry)?)?;
+    visual::actor_shadow::register_objects(&objects);
     // Sora's weight (FUN_1403b5e00: his own objentry's +0x50, P_EX100's
     // 100), which vacuums scale with and bodies push by. Entry 0x236 is
     // only the scripts' alias for the player (FUN_1403b4110); its weight
@@ -6232,6 +6233,12 @@ pub fn spawn_skinned_model(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Vec<(usize, Option<Entity>)> {
+    // The field draws its shadow model under it (visual::actor_shadow).
+    if let Some(shadow) = &model.skinning.shadow {
+        commands
+            .entity(parent)
+            .insert(visual::actor_shadow::ShadowCaster::new(shadow.clone()));
+    }
     spawn_parts(
         commands,
         model,
@@ -7587,6 +7594,8 @@ pub fn spawn_room(
     bg_mask: u64,
 ) {
     let mut texa_workers = Vec::new();
+    // The map's opaque triangles take the characters' shadows.
+    let mut shadow_receivers = visual::actor_shadow::ShadowReceivers::default();
     // The area's type-14 record: screen clear colour and fog (draw-01 §8.1).
     visual::area_fog::set_current(room.environment.map(|e| e.fog));
     if let Some(e) = &room.environment {
@@ -7819,6 +7828,7 @@ pub fn spawn_room(
             });
         }
         for m in merged {
+            let receives = (m.key.1 == 0 && part.name[..2] != *b"SK").then(|| m.positions.clone());
             let mut entity = commands.spawn((
                 ChildOf(parent),
                 RoomPart,
@@ -7859,8 +7869,17 @@ pub fn spawn_room(
             if part.name[..2] == *b"SK" {
                 entity.insert(room_planes::SkyChunk);
             }
+            if let Some(positions) = receives {
+                shadow_receivers.add_chunk(entity.id(), &positions);
+            }
         }
     }
+    for triangle in &room.collision_triangles {
+        if triangle.surface_flags & PARTY_STAND != 0 {
+            shadow_receivers.add_floor(triangle.corners);
+        }
+    }
+    commands.insert_resource(shadow_receivers);
     // Collision overlay (F1): walkable floors green, walls red.
     let mut positions = Vec::new();
     let mut colors = Vec::new();

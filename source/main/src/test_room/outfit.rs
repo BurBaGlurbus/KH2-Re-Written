@@ -688,6 +688,7 @@ mod tests {
             form: 0,
             weight_bits: 0,
             spawn_limit: 0,
+            shadow: 0,
         }
     }
 

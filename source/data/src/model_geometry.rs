@@ -107,6 +107,30 @@ pub fn read_geometry(bytes: &[u8]) -> io::Result<Geometry> {
     let groups = crate::model_packets::read_packet_groups(bytes)?;
     assemble(&structure, &groups)
 }
+/// The model's shadow model: the linked type-4 block the body's header
+/// points to at +0xc (FUN_1401c2680), which the field's shadow pass draws
+/// in place of the body when there is one (FUN_1401d13b0). Its vertices
+/// follow the body's bones. `None` when the model links none.
+pub fn read_shadow_geometry(bytes: &[u8]) -> io::Result<Option<Geometry>> {
+    let structure = crate::model_skeleton::read_model_structure(bytes)?;
+    let groups = crate::model_packets::read_packet_groups(bytes)?;
+    shadow_geometry(&structure, &groups)
+}
+/// `read_shadow_geometry` on an already read structure and packet groups.
+pub fn shadow_geometry(
+    structure: &ModelStructure,
+    groups: &[PacketGroup],
+) -> io::Result<Option<Geometry>> {
+    let Some(shadow) = structure
+        .blocks
+        .iter()
+        .skip(1)
+        .find(|b| b.header_words[0] == 4)
+    else {
+        return Ok(None);
+    };
+    assemble_block(shadow, groups).map(Some)
+}
 fn assemble(structure: &ModelStructure, groups: &[PacketGroup]) -> io::Result<Geometry> {
     let root = structure
         .blocks
@@ -115,6 +139,12 @@ fn assemble(structure: &ModelStructure, groups: &[PacketGroup]) -> io::Result<Ge
     if root.offset != 0x90 || root.header_words[0] != 3 {
         return Err(invalid("unsupported topology root"));
     }
+    assemble_block(root, groups)
+}
+fn assemble_block(
+    root: &crate::model_skeleton::ModelBlock,
+    groups: &[PacketGroup],
+) -> io::Result<Geometry> {
     let root_groups: Vec<_> = groups
         .iter()
         .filter(|g| g.block_offset == root.offset)
@@ -147,7 +177,9 @@ fn assemble(structure: &ModelStructure, groups: &[PacketGroup]) -> io::Result<Ge
         for (packet_ordinal, (packet, matrices)) in
             group.packets.iter().zip(matrix_lists).enumerate()
         {
-            if packet.vpu_header_words[0] != 1 {
+            // A shadow model (block type 4) holds type-2 packets.
+            let packet_type = if root.header_words[0] == 4 { 2 } else { 1 };
+            if packet.vpu_header_words[0] != packet_type {
                 return Err(invalid("root packet is outside type-1 topology"));
             }
             let data = packet

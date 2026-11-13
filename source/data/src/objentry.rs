@@ -30,6 +30,10 @@ pub struct ObjectEntry {
     /// +0x54: what one living object of this entry counts toward a spawn
     /// point's limit before its next wave comes (FUN_1403feb50).
     pub spawn_limit: u8,
+    /// +0x56: the shadow type (FUN_1403b3200 copies it to entity +0xb90;
+    /// FUN_1403cd820): 0 none, 1..=3 drawn at 64/128/256 texels across,
+    /// 4..=6 the same sizes kept but not drawn.
+    pub shadow: u8,
 }
 
 impl ObjectEntry {
@@ -76,6 +80,7 @@ pub fn read(bytes: &[u8]) -> io::Result<Vec<ObjectEntry>> {
             form: e[0x57],
             weight_bits: u32::from_le_bytes(e[0x50..0x54].try_into().unwrap()),
             spawn_limit: e[0x54],
+            shadow: e[0x56],
         })
         .collect())
 }

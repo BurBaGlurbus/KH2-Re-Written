@@ -505,7 +505,10 @@ fn read_models_profile(
                 let start = entry.offset as usize;
                 let payload = &original.bytes[start..start + entry.size as usize];
                 let geometry = crate::model_geometry::read_geometry(payload)?;
-                let skinning = crate::model_pose::Skinning::read(payload)?;
+                let mut skinning = crate::model_pose::Skinning::read(payload)?;
+                if let Some(shadow) = skinning.shadow.as_mut() {
+                    Arc::make_mut(shadow).name_hash = Some(item.name_hash);
+                }
                 let poses: Vec<_> = options
                     .pose_profiles
                     .iter()

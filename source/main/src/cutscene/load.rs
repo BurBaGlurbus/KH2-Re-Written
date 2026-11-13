@@ -325,6 +325,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     // The model is the object entry's (e.g. 0x68 is W_EX010_10, Oathkeeper);
     // the script's actor name selects the motion directory.
     let objects = objentry::read(&library.read("00objentry.bin")?)?;
+    visual::actor_shadow::register_objects(&objects);
     let mut ids: Vec<_> = actor_names.keys().copied().collect();
     ids.sort_unstable();
     let mut actors = Vec::new();

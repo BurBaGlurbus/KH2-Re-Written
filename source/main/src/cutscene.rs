@@ -424,6 +424,13 @@ fn setup(
             ))
             .id();
         let model = &actor.model;
+        // Its shadow on the map (visual::actor_shadow); event actors spawn
+        // with map collision off (+0x120 |= 0x40000003), so no height fade.
+        if let Some(shadow) = &model.skinning.shadow {
+            let mut caster = visual::actor_shadow::ShadowCaster::new(shadow.clone());
+            caster.falloff = false;
+            commands.entity(root).insert(caster);
+        }
         let pose = &model.poses[0];
         eprintln!(
             "actor {} {}: mesh groups {:?}, texture patches {}",
@@ -823,6 +830,8 @@ fn present(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<EventCamera>, Without<ActorRoot>)>,
     mut look_logged: Local<std::collections::HashSet<(i16, i32)>>,
+    mut shadows: Query<(&ActorRoot, &mut visual::actor_shadow::ShadowCaster)>,
+    mut shadow_logged: Local<HashMap<i16, (bool, i32, bool)>>,
 ) {
     let frame = event.frame + fixed.overstep_fraction() * (EVENT_FPS / TICK_HZ as f32);
     let frame = frame.min(event.timeline.end_frame.max(1) as f32);
@@ -1021,6 +1030,27 @@ fn present(
             *transform = *base * Transform::from_matrix(*m);
         }
     }
+    // SeqKage (0x0B), ShadowAlpha (0x37) and SeqBgcol (0x0C) on the shadows.
+    for (root, mut caster) in &mut shadows {
+        let id = event.actors[root.0].id;
+        let state = event::shadow::state(&event.timeline.other, id, caster.kind, frame);
+        caster.on = state.on;
+        caster.alpha = state.alpha;
+        caster.falloff = state.map_collision;
+        // A line per change (alpha in steps of 8), for the test logs.
+        let seen = (state.on, state.alpha as i32 / 8, state.map_collision);
+        if shadow_logged.insert(id, seen) != Some(seen) {
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"event_shadow","actor":id,"frame":frame.floor() as i32,
+                    "kind":caster.kind,"on":state.on,"alpha":state.alpha,
+                    "map_collision":state.map_collision})
+            );
+        }
+        if let Some(b) = bones.get(&root.0) {
+            caster.matrices.clone_from(b);
+        }
+    }
     for (part, handle, material, mut visibility) in &mut parts {
         // Entity +0x4db, 0x80 opaque: a fading actor draws blended.
         let alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
@@ -1162,6 +1192,18 @@ fn compose(
     layout::compose(&layouts, &mut frame);
     layer(&mut frame, 1);
     layer(&mut frame, 0);
+    // The project name's mode: a recap's subtitles stand lower, larger and
+    // unscaled (event::project).
+    let mode = event
+        .timeline
+        .other
+        .iter()
+        .find_map(|c| match c {
+            data::event_script::Command::Project { name, .. } => Some(event::project::mode(name)),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let (scale, line) = event::project::subtitle_scale_and_line(mode);
     for (_slot, message) in event.timeline.subtitles_at(f) {
         let Some(bytes) = overlay.messages.get(&message) else {
             continue;
@@ -1169,17 +1211,20 @@ fn compose(
         let mut text = dialogue::Text::new(bytes.clone(), 0x80f0_f0f0, &overlay.font.widths);
         let mut glyphs = Vec::new();
         for _ in 0..4096 {
-            glyphs = text.draw(256, 384, &overlay.font.widths);
+            // WINDOW_CREDIT's alignment 4: the page's bottom on the line
+            // (FUN_1403afd90), here drawn centred half a page above it.
+            let half = text.page_size().1 / 2;
+            glyphs = text.draw(256, line as i32 - half, &overlay.font.widths);
             if text.complete {
                 break;
             }
         }
         for g in &mut glyphs {
             g.rect = [
-                256. + (g.rect[0] - 256.) * 0.8,
-                400. + (g.rect[1] - 400.) * 0.8,
-                256. + (g.rect[2] - 256.) * 0.8,
-                400. + (g.rect[3] - 400.) * 0.8,
+                256. + (g.rect[0] - 256.) * scale,
+                line + (g.rect[1] - line) * scale,
+                256. + (g.rect[2] - 256.) * scale,
+                line + (g.rect[3] - line) * scale,
             ];
         }
         frame

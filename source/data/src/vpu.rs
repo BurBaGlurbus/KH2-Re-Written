@@ -1,5 +1,7 @@
-//! Lossless type-1 VU data views following the pinned public VpuPacket reader.
-//! No bind transform, vertex skinning, triangles or type-2 shadow layout inferred.
+//! Lossless type-1 VU data views following the pinned public VpuPacket reader,
+//! and the type-2 shadow-model packet (`read_type2_data`, read from the
+//! installed models' packets). No bind transform, vertex skinning or
+//! triangles inferred here.
 use serde::Serialize;
 use std::io;
 
@@ -52,6 +54,33 @@ fn bits(words: Vec<i32>) -> Vec<[u32; 4]> {
 }
 pub fn read_type1_data(memory: &[u8]) -> io::Result<Option<VpuData>> {
     read_data(memory, false)
+}
+
+/// A shadow model's packet (type 2; the linked type-4 model block, drawn by
+/// the exe's shadow pass FUN_1401d13b0). Its header, as the installed models
+/// hold it: words 4/5 the strip count and offset (quadwords), 6 the
+/// per-matrix vertex counts' offset, 8/9 the vertex count and offset, 11
+/// the matrix count. Strips are (0, 0, vertex, flag) like type 1's without
+/// UVs; vertices are bone-space points with w = 0, one bone each. No
+/// colours, normals or weights.
+pub fn read_type2_data(memory: &[u8]) -> io::Result<Option<VpuData>> {
+    if memory.len() > crate::vif::MEMORY_BYTES {
+        return Err(invalid("VU input exceeds 16 KiB"));
+    }
+    let header = scalar_words(memory, 0, 16)?;
+    if header[0] != 2 {
+        return Ok(None);
+    }
+    Ok(Some(VpuData {
+        normal_words: None,
+        matrix_counts: area(memory, header[6], header[11], 1)?,
+        strips: records(area(memory, header[5], header[4], 4)?),
+        vertex_bits: bits(area(memory, header[9], header[8], 4)?),
+        colors: Vec::new(),
+        normal_bits: Vec::new(),
+        weight_group_counts: Vec::new(),
+        weighted_indices: Vec::new(),
+    }))
 }
 
 /// Includes the pinned map packet layout (type zero) when explicitly requested.
@@ -193,6 +222,37 @@ mod tests {
         assert_eq!(data.strips.len(), 1);
         put(&mut bytes, 64, -1);
         assert!(read_type1_data(&bytes).is_err());
+    }
+    #[test]
+    fn reads_a_shadow_packet_strips_vertices_and_matrix_counts() {
+        // Header: 2 strips at qw 3, counts at qw 7, 2 vertices at qw 5, 1 matrix.
+        let mut bytes = vec![0; 8 * 16];
+        for (offset, value) in [
+            (0, 2),
+            (16, 2),
+            (20, 3),
+            (24, 7),
+            (32, 2),
+            (36, 5),
+            (44, 1),
+            (56, 1),
+            (60, 0x10),
+            (72, 0),
+            (76, 0x20),
+            (80, 0x3f80_0000),
+            (100, 0x4000_0000),
+            (112, 2),
+        ] {
+            put(&mut bytes, offset, value);
+        }
+        let data = read_type2_data(&bytes).unwrap().unwrap();
+        assert_eq!(data.strips, [[0, 0, 1, 0x10], [0, 0, 0, 0x20]]);
+        assert_eq!(data.vertex_bits[0][0], 0x3f80_0000);
+        assert_eq!(data.vertex_bits[1][1], 0x4000_0000);
+        assert_eq!(data.matrix_counts, [2]);
+        assert!(data.colors.is_empty() && data.weighted_indices.is_empty());
+        put(&mut bytes, 0, 1);
+        assert!(read_type2_data(&bytes).unwrap().is_none());
     }
     #[test]
     fn rejects_negative_truncated_and_overlong_weight_ranges() {

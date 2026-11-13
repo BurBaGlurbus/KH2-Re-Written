@@ -1,4 +1,5 @@
 //! Shared source-bound scene helpers for the developer binaries.
+pub mod actor_shadow;
 pub mod area_fog;
 pub mod controller;
 pub mod cycle_prompt;
