@@ -3610,11 +3610,13 @@ pub fn tick(game: &mut Game, tick: u64) {
         };
         let range = |id: u16| kind.motions.get(&id).and_then(|d| d.range16);
         let actionable = |id: u16| kind.motions.get(&id).and_then(|d| d.actionable);
+        // The members' floor test also finds the objects' meshes.
+        let member_world = super::member_floor::MemberWorld(&*world);
         let scene = party_members::Scene {
             leader: player.position,
             leader_yaw: player.yaw,
             target,
-            world: &*world,
+            world: &member_world,
             body,
             length: &length,
             root: &root,
@@ -3649,8 +3651,23 @@ pub fn tick(game: &mut Game, tick: u64) {
             if m.limit.is_none()
                 && let Some((feet, turn)) = map.ride_body(m.follower.position)
             {
+                // [Log] Each carry: the feet before and after, the turn, and
+                // CB+0x84's snap (DAT_14074b064) the carry solve used.
+                log_event(
+                    log,
+                    serde_json::json!({"event":"member_carried","tick":tick,"member":kind.name,
+                    "on":m.riding,"from":m.follower.position,"to":feet,"turn":turn,
+                    "snap":enemy::env::RIDE_SNAP}),
+                );
                 m.follower.position = feet;
                 m.follower.yaw += turn;
+            } else if m.limit.is_none()
+                && super::member_floor::stands_on_mesh(map, m.follower.position)
+            {
+                // FUN_1403b89a0 solves every object every tick: a member
+                // standing on a mesh with no move of its own (just landed,
+                // or still) names it ridden, as T641 does for Sora.
+                m.follower.position = map.stand_body(m.follower.position);
             }
         }
         let was = m.follower.attack.is_some();

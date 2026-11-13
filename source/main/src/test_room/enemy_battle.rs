@@ -1983,6 +1983,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
         }
     }
     game.enemy.as_mut().expect("combat session retained").rng = rng;
+    super::ride_tour::drop(&mut game, &mut gallery.actors, tick);
     pass_shouts(&mut game, &mut gallery.actors, tick);
     super::enemy_battle_hits::tick(&mut game, &mut gallery.actors, tick);
     super::struggle_orbs::step(&mut game, &gallery.actors, tick);

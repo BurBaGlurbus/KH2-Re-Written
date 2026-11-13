@@ -2108,6 +2108,47 @@ fn engine(v: [f32; 3]) -> [f32; 3] {
 }
 
 impl MapWorld {
+    /// The floor straight down from `top` at (x, z) (scene): the map's
+    /// floor ray (FUN_140173b30) and the same ray on every object mesh that
+    /// is switched on, the highest winning as FUN_14016fec0's mesh probe
+    /// (FUN_140163750) does. For the party members' "on the floor" test.
+    /// [I] The meshes' rays start 1 higher: a body carried onto a moving
+    /// mesh can sit a hair under its surface, which a ray from the feet
+    /// would miss (the exe's own floor probe starts the body's offset above
+    /// the feet).
+    pub fn floor_with_meshes(&self, x: f32, z: f32, top: f32) -> Option<f32> {
+        let p0 = [x, -top, -z];
+        let p1 = [x, -top + 100_000., -z];
+        let map = self.world.ray(p0, p1, SORA_BODY.class).map(|(p, _)| -p[1]);
+        let m0 = [x, -top - 1., -z];
+        let mesh = self.with_colliders(|colliders, _| {
+            colliders
+                .iter()
+                .filter(|c| !c.world.degenerate())
+                .filter_map(|c| c.world.ray(m0, p1, SORA_BODY.class))
+                .map(|(p, _)| -p[1])
+                .reduce(f32::max)
+        });
+        match (map, mesh) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// FUN_1403b89a0's solve for a party member that has no move and no
+    /// ride this tick: one grounded solve of nothing from the feet at `at`
+    /// (scene), so that an object's mesh under them is named ridden
+    /// (FUN_140409f30 then FUN_140409e70), as the executable's solve every
+    /// tick does. Returns the feet.
+    pub fn stand_body(&self, at: [f32; 3]) -> [f32; 3] {
+        let normal = *self.floor_normal.lock().expect("floor normal");
+        let m = self.body_move_riding(&SORA_BODY, at, [0.; 3], false, normal, None, ([0.; 3], 0.));
+        self.set_riding(m.floor_mesh);
+        m.position
+    }
+}
+
+impl MapWorld {
     /// The first point where the map crosses the segment (scene
     /// coordinates in and out), Sora's collision class.
     pub fn line_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
