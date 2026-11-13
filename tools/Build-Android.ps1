@@ -57,6 +57,31 @@ $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else {
     ($settings | Select-String '^\s*java\.home = (.+)$' | Select-Object -First 1).Matches[0].Groups[1].Value.Trim()
 }
 $keytool = Join-Path $javaHome 'bin\keytool.exe'
+# Also refuse an APK whose library is not stored and 16 KB aligned: Android
+# will not install it, and apksigner does not notice.
+function Assert-StoredLibrary([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path $path))
+    # The central directory, found from the end-of-directory record.
+    $end = $bytes.Length - 22
+    while ($end -ge 0 -and [BitConverter]::ToUInt32($bytes, $end) -ne 0x06054b50) { $end-- }
+    if ($end -lt 0) { throw "$path is not a zip file." }
+    $count = [BitConverter]::ToUInt16($bytes, $end + 10)
+    $at = [int][BitConverter]::ToUInt32($bytes, $end + 16)
+    for ($i = 0; $i -lt $count; $i++) {
+        $method = [BitConverter]::ToUInt16($bytes, $at + 10)
+        $nameLength = [BitConverter]::ToUInt16($bytes, $at + 28)
+        $skip = 46 + $nameLength + [BitConverter]::ToUInt16($bytes, $at + 30) + [BitConverter]::ToUInt16($bytes, $at + 32)
+        $local = [int][BitConverter]::ToUInt32($bytes, $at + 42)
+        if ([Text.Encoding]::ASCII.GetString($bytes, $at + 46, $nameLength) -eq 'lib/arm64-v8a/libkh2rw_android.so') {
+            $data = $local + 30 + [BitConverter]::ToUInt16($bytes, $local + 26) + [BitConverter]::ToUInt16($bytes, $local + 28)
+            if ($method -ne 0) { throw "The library is compressed (zip method $method); Android will not install the APK." }
+            if ($data % 16384 -ne 0) { throw "The library starts at byte $data, not on a 16 KB page." }
+            return
+        }
+        $at += $skip
+    }
+    throw 'The APK has no lib/arm64-v8a/libkh2rw_android.so.'
+}
 if (-not (Test-Path -LiteralPath $keytool)) { throw "No keytool in $javaHome\bin; install a JDK, not only a Java runtime." }
 
 $llvm = Join-Path $ndk.FullName 'toolchains\llvm\prebuilt\windows-x86_64\bin'
@@ -108,14 +133,14 @@ try {
         --version-code $versionCode --version-name $versionName
     if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed.' }
 
-    # The library goes in uncompressed, so Android maps it straight from the
-    # APK (extractNativeLibs="false") instead of unpacking a second copy.
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::Open((Resolve-Path $unsigned), 'Update')
-    try {
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Resolve-Path $stripped),
-            'lib/arm64-v8a/libkh2rw_android.so', [IO.Compression.CompressionLevel]::NoCompression)
-    } finally { $zip.Dispose() }
+    # The library goes in stored (zip method 0), so Android maps it straight
+    # from the APK (extractNativeLibs="false") instead of unpacking a second
+    # copy. Android refuses to install the APK ("App not installed") if it is
+    # deflated, even at level 0, which is what .NET's ZipArchive writes, and
+    # `aapt add` ignores -0. The JDK's jar stores it.
+    & (Join-Path $javaHome 'bin\jar.exe') --update --no-compress --no-manifest --file $unsigned `
+        -C $stage 'lib/arm64-v8a/libkh2rw_android.so'
+    if ($LASTEXITCODE -ne 0) { throw 'jar could not add the library.' }
 
     $aligned = Join-Path $stage 'aligned.apk'
     & (Join-Path $buildTools.FullName 'zipalign.exe') -f -P 16 4 $unsigned $aligned
@@ -137,6 +162,7 @@ try {
     & $apksigner verify $apk
     if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed.' }
     Remove-Item -LiteralPath "$apk.idsig" -ErrorAction SilentlyContinue
+    Assert-StoredLibrary $apk
 
     $size = (Get-Item -LiteralPath $apk).Length
     Write-Output ('{0} ({1:N1} MiB, version {2} code {3})' -f (Resolve-Path $apk), ($size / 1MB), $versionName, $versionCode)

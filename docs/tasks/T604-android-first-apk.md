@@ -64,9 +64,10 @@ the launcher, the engine crates, the smoke program.
 
 | Check | Result |
 | --- | --- |
-| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 48,394,665 bytes (46.2 MiB), version 0.1.2 code 102 |
+| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 48,402,864 bytes (46.2 MiB) after the fix, version 0.1.2 code 102 |
+| Install on burba's A36 (My Files) | FAIL with the first APK: "App not installed" (cause and fix below); the fixed APK is not yet tried |
 | `aapt2 dump badging` | PASS: package `io.github.kh2rewritten`, minSdk 26, target 35, launchable `android.app.NativeActivity`, native code `arm64-v8a` only, GLES 3 required, Vulkan optional |
-| APK listing | PASS: `AndroidManifest.xml`, `resources.arsc`, `lib/arm64-v8a/libkh2rw_android.so` (48,377,608 bytes, stored), signature files; nothing else |
+| APK listing | FAIL at first: the library was deflated, not stored (see the fix below). Now PASS: `AndroidManifest.xml`, `resources.arsc`, `lib/arm64-v8a/libkh2rw_android.so` (48,377,608 bytes, stored), signature files; nothing else |
 | `zipalign -c -P 16 4` | PASS |
 | `apksigner verify -v` | PASS: v2 and v3 schemes, one signer, the debug key |
 | `llvm-readelf` on the library | PASS: ELF64 AArch64 shared object; four LOAD segments aligned 0x4000 (16 KB pages); exports `android_main` and `ANativeActivity_onCreate`; needs only `libdl`, `liblog`, `libandroid`, `libm`, `libc` |
@@ -81,6 +82,35 @@ the launcher, the engine crates, the smoke program.
 | `--workspace --features main/skate3` clippy and test | NOT RUN: Skate 3 files are untouched; the new member's Bevy features are a subset of the launcher's |
 | Install and run on a phone | NOT RUN: no phone connected |
 | Emulator | NOT RUN |
+
+### Fix after burba's first install: "App not installed"
+
+burba sideloaded the first APK through My Files on the A36 and got "App not installed". The cause was the packing
+step. .NET's `ZipArchive` at `CompressionLevel.NoCompression` still writes zip method 8 (deflate), so the library was
+compressed: 48,377,608 bytes stored as 48,384,993, starting at byte 1359. With `extractNativeLibs="false"`, Android
+installs an APK only if its native libraries are stored (method 0) and page-aligned. `zipalign -c -P 16` and
+`apksigner verify` both passed it anyway, because they check alignment only for libraries that are already stored.
+`aapt add -0 so` was tried and also compresses. The script now adds the library with the JDK's
+`jar --update --no-compress --no-manifest`. After signing, it checks from the zip's central directory that the
+library is stored and starts on a 16 KB boundary, and stops if not.
+
+| Check | Before | After |
+| --- | --- | --- |
+| Library entry | method 8, data at byte 1359 | method 0, data at byte 16384 (16384 mod 16384 = 0) |
+| APK size | 48,394,665 bytes | 48,402,864 bytes (46.2 MiB) |
+| `aapt2 dump badging` | same package, versions, NativeActivity, arm64-v8a, no `testOnly` | unchanged |
+| `apksigner verify -v` | v2 + v3, one signer | v2 + v3, one signer |
+| `zipalign -c -P 16 4` | passed (did not see the problem) | passes |
+
+The other suspects were ruled out by the badging and the manifest:
+- no `android:testOnly`;
+- `hasCode="false"` is set;
+- minSdk 26 and targetSdk 35;
+- `android.app.lib_name` is `kh2rw_android`, which matches the library;
+- the app was never installed before, so no old signature conflicts.
+
+The fixed APK's SHA-256 is `21D0CA678D6A11E8BAEEA13D8A3CB36F6ADA592BF1A40F13E11917C49C5D164A`. It has still not been
+installed on a device.
 
 ## Uncertainty
 

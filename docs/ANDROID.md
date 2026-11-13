@@ -115,7 +115,10 @@ Skate 3 stays off on Android: its sound decoder is a downloaded desktop program,
 2. Connect it by USB and accept the prompt on the phone.
 3. `adb install -r target\android\KH2RW-debug.apk`, or run `tools/Build-Android.ps1 -Install`.
 
-Without adb: copy the APK to the phone, open it in My Files, and allow that app to install unknown apps when asked.
+Without adb: copy the APK to the phone, open it in My Files, and allow that app to install unknown apps when asked. On
+a Samsung phone, Auto Blocker (Settings > Security and privacy > Auto Blocker) must be off for this. If "App not
+installed" appears after an earlier copy was installed, uninstall that one first, because a debug key from another PC
+does not match. The first APK (before the T604 fix) always failed this way: its library was compressed.
 
 To read its log while it runs (PowerShell): `adb logcat --pid=(adb shell pidof -s io.github.kh2rewritten)`. Bevy
 tags each line with the source line that wrote it.
