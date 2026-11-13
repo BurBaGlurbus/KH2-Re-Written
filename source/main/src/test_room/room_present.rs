@@ -91,7 +91,6 @@ pub fn present(
     parts: Query<(&SoraPart, &Mesh3d)>,
     weapon_parts: Query<(&WeaponPart, &Mesh3d)>,
     mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
-    mut weapon_skins: Query<&mut visual::skin::SkinPose, WeaponOnly>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown_target: Local<ShownTarget>,
 ) {
@@ -336,17 +335,8 @@ pub fn present(
     game.display = display;
     game.display_bones = bones;
     game.display_frame = frame;
-    // The Keyblade's own motion (key chain and blade) at the same frame:
-    // its bones' matrices when it is skinned on the GPU, else its vertices.
-    if game.weapon_skinned {
-        if let Some(bones) = keyblade_bones(&game, clip, frame)
-            && let Ok(mut pose) = weapon_skins.single_mut()
-            && pose.matrices.len() == bones.len()
-            && pose.matrices != bones
-        {
-            pose.matrices = bones;
-        }
-    } else if let Some(pose) = keyblade_pose(&game, clip, frame) {
+    // The Keyblade's own motion (key chain and blade) at the same frame.
+    if let Some(pose) = keyblade_pose(&game, clip, frame) {
         for (part, handle) in &weapon_parts {
             let positions = game.weapon_indices[part.0]
                 .iter()

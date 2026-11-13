@@ -181,8 +181,7 @@ pub use camp_menu::{
 };
 mod clip_poses;
 pub use clip_poses::{
-    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keep_weapon_pose, keyblade_bones,
-    keyblade_pose,
+    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keep_weapon_pose, keyblade_pose,
 };
 mod field_npcs;
 pub use field_npcs::{
@@ -265,8 +264,7 @@ pub use room_sound::{
 mod room_spawn;
 pub use room_spawn::{
     MODEL_TEXTURES, MergedChunk, ModelTextureCache, Startup, model_texture, setup, spawn_model,
-    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_sora_body, spawn_weapon,
-    weapon_bind_bones, world_matrices,
+    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_sora_body, world_matrices,
 };
 use room_spawn::{Parts, spawn_parts};
 mod room_state;

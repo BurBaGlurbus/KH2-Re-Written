@@ -68,52 +68,6 @@ pub fn spawn_sora_body(
     (skinned, part_indices)
 }
 
-/// Spawns a Keyblade's parts under its hand: skinned on the GPU from the
-/// hand's `SkinPose` when the model has one bone per vertex and `bones` (its
-/// first pose) fits its skeleton, else posed on the CPU at `pose`. Returns
-/// whether it is skinned, and each spawned part's (ordinal, entity).
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_weapon(
-    commands: &mut Commands,
-    weapon: &model_inspection::InspectionModel,
-    pose: &[Vec3],
-    bones: Option<Vec<Mat4>>,
-    hand: Entity,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<FogMaterial>,
-    images: &mut Assets<Image>,
-) -> (bool, Vec<(usize, Option<Entity>)>) {
-    let rigid = weapon.skinning.rigid().filter(|_| visual::skin::enabled());
-    if let (Some(rigid), Some(bones)) = (rigid, bones)
-        && bones.len() == weapon.skinning.bones.len()
-    {
-        commands
-            .entity(hand)
-            .insert(visual::skin::SkinPose::new(bones));
-        let parts = spawn_skinned_model(commands, weapon, &rigid, hand, meshes, materials, images);
-        return (true, parts);
-    }
-    commands.entity(hand).remove::<visual::skin::SkinPose>();
-    (
-        false,
-        spawn_model(commands, weapon, pose, hand, meshes, materials, images),
-    )
-}
-
-/// A weapon model's bind pose as bone matrices in its root joint's space
-/// (`weapon_root` inverted), as the CPU path places its vertices without a
-/// motion of its own.
-pub fn weapon_bind_bones(weapon: &model_inspection::InspectionModel) -> Option<Vec<Mat4>> {
-    let pose = weapon.poses.first()?;
-    let root = Mat4::from_cols_array(&pose.matrix_bits.first()?.map(f32::from_bits)).inverse();
-    Some(
-        pose.matrix_bits
-            .iter()
-            .map(|m| root * Mat4::from_cols_array(&m.map(f32::from_bits)))
-            .collect(),
-    )
-}
-
 /// Spawns one textured mesh per model part under `parent`, in part order.
 /// Model textures uploaded once per (texture set, image) and shared by every
 /// part and every spawn of the model. `Weak` keeps a dropped set's address
@@ -1117,23 +1071,17 @@ pub fn setup(
     // With the weapon's own motion, its posed vertices are already in the
     // hand joint's space; otherwise fall back to the bind pose above.
     let battle_idle = &game.clip_poses[game.poses[&(Action::Idle, true)]];
-    let weapon_bones = battle_idle
-        .weapon_bones(0, 0)
-        .or_else(|| weapon_bind_bones(&weapon));
     let weapon_pose = battle_idle.weapon_frame(0, 0).unwrap_or(weapon_pose);
     let mut weapon_indices = Vec::new();
-    let (weapon_skinned, weapon_parts) = spawn_weapon(
+    for (ordinal, entity) in spawn_model(
         &mut commands,
         &weapon,
         &weapon_pose,
-        weapon_bones,
         hand,
         &mut meshes,
         &mut materials,
         &mut images,
-    );
-    game.weapon_skinned = weapon_skinned;
-    for (ordinal, entity) in weapon_parts {
+    ) {
         weapon_indices.push(weapon.parts[ordinal].indices.clone());
         if let Some(entity) = entity {
             commands.entity(entity).insert(WeaponPart(ordinal));

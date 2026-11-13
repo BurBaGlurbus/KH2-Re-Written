@@ -220,18 +220,6 @@ impl ClipPoses {
         self.posed(f).0
     }
 
-    /// Weapon `slot`'s bone matrices at frame `f`, for a weapon skinned on
-    /// the GPU: the matrices `weapon_frame` skins its vertices with.
-    pub fn weapon_bones(&self, slot: usize, f: usize) -> Option<Vec<Mat4>> {
-        let own = self.weapon_motions[slot].as_ref()?;
-        let f = f.min(self.root.len().saturating_sub(1));
-        let (matrices, _) = own
-            .skinning
-            .evaluated_matrices(&own.motion, (self.key_start as usize + f) as f32)
-            .ok()?;
-        Some(matrices.iter().map(Mat4::from_cols_array_2d).collect())
-    }
-
     /// Weapon `slot`'s vertices in hand-joint space at frame `f` (clamped
     /// to the clip; None when it has no motion here).
     pub fn weapon_frame(&self, slot: usize, f: usize) -> Option<Vec<Vec3>> {
@@ -409,20 +397,6 @@ pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>
         return t.frame(tick);
     }
     game.clip_poses[clip].weapon_frame(0, frame)
-}
-
-/// `keyblade_pose`'s bone matrices, for a Keyblade skinned on the GPU.
-pub fn keyblade_bones(game: &Game, clip: usize, frame: usize) -> Option<Vec<Mat4>> {
-    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
-        && slot == usize::from(character_kit::THROWN_MOTION)
-        && let Some(t) = game
-            .drive
-            .as_ref()
-            .and_then(|d| d.thrown.get(&player::forms::LIMIT))
-    {
-        return t.bones(tick);
-    }
-    game.clip_poses[clip].weapon_bones(0, frame)
 }
 
 /// The Keyblade's own pose at the end of this tick, which the next tick's
