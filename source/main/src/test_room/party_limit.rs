@@ -1368,6 +1368,20 @@ pub fn tick(
                 vector: Some(v),
                 ..
             } => run.weapon_axes = Some(axes_of([v[0], -v[1], -v[2]])),
+            // 2:50's camera (FUN_1403d8cf0): the current event while it runs
+            // (current_event.rs). [Not built] the camera itself.
+            Event::Service {
+                name: "limit_camera_start",
+                words,
+                ..
+            } => {
+                let ticks = super::current_event::limit_camera(&l.file.cameras, words[0]);
+                if let Some(t) = ticks {
+                    game.current_event.start_limit_camera(t);
+                }
+                game.event(serde_json::json!({"event":"limit_camera_event","tick":tick,
+                    "name":String::from_utf8_lossy(&words[0].to_le_bytes()),"ticks":ticks}));
+            }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
                 game.event(
                     serde_json::json!({"event":"party_limit_service","tick":tick,

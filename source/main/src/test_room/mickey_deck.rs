@@ -58,6 +58,41 @@ pub fn skin(game: &Game, listed: bool) -> Option<(u32, Arc<Sheet>)> {
     Some((u32::from(m.object), Arc::clone(m.comd.as_ref()?)))
 }
 
+/// FUN_1403b19b0's override of a row: a command whose byte +7 (the row
+/// icon) is 1, the Attack kind, takes record 0 (FUN_1403b2660(deck, 0));
+/// otherwise command 0x51 (Limit) takes record 2. A record that holds a
+/// command puts it in the row (with the record's own target, +0xc, and its
+/// +4 byte) and marks the row overridden (+0x14 |= 1).
+pub fn override_record(command: u16, icon: u8) -> Option<usize> {
+    if icon == 1 {
+        Some(0)
+    } else if command == 0x51 {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// His rows the records override this frame: (row, record, its command).
+/// `offers` are the records 0..8 as the main deck reads them (a party
+/// limit's, a summon's, or an enemy script's records 0 and 2).
+pub fn overrides(
+    rows: &[(u16, u16)],
+    icon: impl Fn(u16) -> Option<u8>,
+    offers: Option<[Option<u16>; 8]>,
+) -> Vec<(usize, usize, u16)> {
+    let Some(offers) = offers else {
+        return Vec::new();
+    };
+    rows.iter()
+        .enumerate()
+        .filter_map(|(k, &(cmd, _))| {
+            let r = override_record(cmd, icon(cmd)?)?;
+            Some((k, r, offers[r]?))
+        })
+        .collect()
+}
+
 /// A row's label when the deck's own names lack it: the command's name
 /// message from 03system `cmd`, as the reaction search reads it.
 pub fn name(game: &Game, command: u16) -> Option<Vec<u8>> {
@@ -115,5 +150,37 @@ pub fn take(game: &mut Game, record: usize) -> bool {
             false
         }
         _ => command == 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attack_kind_row_takes_record_0_and_limit_record_2() {
+        assert_eq!(override_record(1, 1), Some(0));
+        assert_eq!(override_record(0x51, 9), Some(2));
+        // The icon test comes first: 0x51 with icon 1 is record 0's.
+        assert_eq!(override_record(0x51, 1), Some(0));
+        assert_eq!(override_record(mickey::command::PEARL, 4), None);
+    }
+
+    #[test]
+    fn his_rows_take_only_the_records_that_hold_a_command() {
+        let icon = |c: u16| Some(if c == 1 { 1 } else { 7 });
+        let rows = mickey::DECK.to_vec();
+        assert!(overrides(&rows, icon, None).is_empty());
+        let mut offers = [None; 8];
+        assert!(overrides(&rows, icon, Some(offers)).is_empty());
+        offers[0] = Some(0x2c3);
+        offers[2] = Some(0x99);
+        let attack = rows.iter().position(|r| r.0 == 1).unwrap();
+        assert_eq!(
+            overrides(&rows, icon, Some(offers)),
+            vec![(attack, 0, 0x2c3)]
+        );
+        // A command the table lacks keeps its row.
+        assert!(overrides(&rows, |_| None, Some(offers)).is_empty());
     }
 }

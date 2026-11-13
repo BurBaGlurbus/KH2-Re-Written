@@ -442,6 +442,9 @@ pub fn tick(
         return;
     }
     let res = &mut *res;
+    // The death event (FUN_1403fc7a0 -> FUN_1403ad2d0, kind 0xf) is the
+    // current event while it plays (current_event.rs).
+    game.current_event.game_over = res.rt.as_ref().is_some_and(Rt::event_running);
     // The capture clock runs from the fall on, past the reload.
     if res.rt.is_some() || res.real > 0 {
         res.real += 1;

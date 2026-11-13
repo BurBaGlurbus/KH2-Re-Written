@@ -360,15 +360,13 @@ fn event_tick(game: &mut Game) {
     }
 }
 
-/// FUN_1403ac220 (DAT_142a11478 != 0): an event of Mickey's is current
-/// (FUN_1403db2f0 -> FUN_1403ad2d0 made it so). His update, his messages
-/// and the scripts' `event_is_exec` (1:34, FUN_140430630) all read it.
-/// [Not built] The other makers of the current event (the game over's,
-/// FUN_1403fc7a0; FUN_1403fb000; FUN_1403d8cf0) are not counted here.
+/// FUN_1403ac220 (DAT_142a11478 != 0): an event is current, his own
+/// (FUN_1403db2f0 -> FUN_1403ad2d0) or another maker's (current_event.rs:
+/// a mission's overlay, the game over's, a limit's camera, a big chest's).
+/// His update, his messages and the scripts' `event_is_exec` (1:34,
+/// FUN_140430630) all read it.
 pub fn event_current(game: &Game) -> bool {
-    game.mickey_event
-        .as_ref()
-        .is_some_and(|(o, _)| o.is_running())
+    super::current_event::is_current(game)
 }
 
 /// Sora's body for slot 0xfc: base Sora's model and the capture's clip in

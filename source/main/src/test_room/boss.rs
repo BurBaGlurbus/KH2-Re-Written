@@ -1304,6 +1304,20 @@ impl Mission {
         Some((b.sheet.clone(), quads))
     }
 
+    /// One of its overlays plays (FUN_1403fb000 made it the current event,
+    /// current_event.rs).
+    pub fn overlay_running(&self) -> bool {
+        [
+            &self.start_event,
+            &self.boss_event,
+            &self.clear_event,
+            &self.complete_event,
+        ]
+        .into_iter()
+        .flatten()
+        .any(Overlay::running)
+    }
+
     /// The fade the running overlays draw (at their own event frames).
     pub fn fade(&self) -> Option<[f32; 4]> {
         let mut out = None;
@@ -1319,32 +1333,47 @@ impl Mission {
     }
 }
 
-/// FUN_1403ad9a0 for a mission's message: `id & 0x7fff` in the world's
-/// message table, then sys.bar.
+/// The message every slot misses gives way to (FUN_1403ad9a0's last
+/// search, in slot 1).
+pub const MESSAGE_FALLBACK: u32 = 0xadc;
+
+/// FUN_1403ad9a0's slots in the field, in its search order (DAT_142a11668,
+/// 0x10 apart): slot 0 is jm.bar only while the journal has loaded it
+/// (FUN_1403adbc0(0x65, 0), not in the room); slot 1 sys.bar, loaded at
+/// boot (FUN_1403ade10, "msg/%s/sys.bar"); slot 2 the world's file
+/// (FUN_14039ca10 -> FUN_1403adbc0(world, 2); gumi or title in their modes).
+pub fn message_files(world: u8) -> Vec<String> {
+    let mut files = vec!["msg/us/sys.bar".to_owned()];
+    if let Some(code) = crate::area::world_code(world) {
+        files.push(format!("msg/us/{code}.bar"));
+    }
+    files
+}
+
+/// FUN_1403ad9a0 for a field message: `id & 0x7fff` in sys.bar, then the
+/// world's file; found in neither, sys.bar's [`MESSAGE_FALLBACK`].
 pub fn mission_text(
     source: &data::probe_source::ProbeSource,
     world: u8,
     id: u16,
 ) -> Option<Vec<u8>> {
     let library = data::path_lookup::Library::open(source).ok()?;
-    let mut files = Vec::new();
-    if let Some(code) = crate::area::world_code(world) {
-        files.push(format!("msg/us/{code}.bar"));
-    }
-    files.push("msg/us/sys.bar".to_owned());
-    files.iter().find_map(|f| {
+    let lookup = |f: &str, ids: &[u32]| {
         let found = library.find(f)?;
         visual::hud::load_messages_optional(
             source,
             found.index,
             found.ordinal,
             found.name_hash,
-            &[u32::from(id & 0x7fff)],
+            ids,
         )
-        .ok()?
-        .into_iter()
-        .next()?
-    })
+        .ok()
+    };
+    let files = message_files(world);
+    files
+        .iter()
+        .find_map(|f| lookup(f, &[u32::from(id & 0x7fff)])?.into_iter().next()?)
+        .or_else(|| lookup(&files[0], &[MESSAGE_FALLBACK])?.into_iter().next()?)
 }
 
 /// The mission's per-frame task (FUN_1403a35c0), run every fixed step even
@@ -2097,5 +2126,23 @@ mod overlay_tag_tests {
         assert!(matches!(o.tag_base, Some(Anchor::Sora)));
         o.frame = Some(30.);
         assert!(o.pass_tags().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod message_order_tests {
+    use super::*;
+
+    #[test]
+    fn a_field_message_is_looked_for_in_sys_bar_before_the_worlds_file() {
+        let al = message_files(4);
+        assert_eq!(al[0], "msg/us/sys.bar");
+        assert_eq!(
+            al.get(1).map(String::as_str),
+            crate::area::world_code(4)
+                .map(|c| format!("msg/us/{c}.bar"))
+                .as_deref()
+        );
+        assert_eq!(message_files(0xff), vec!["msg/us/sys.bar".to_owned()]);
     }
 }

@@ -72,6 +72,7 @@ pub mod chest;
 pub mod cleanup;
 pub mod command_layout;
 pub mod crowd;
+pub mod current_event;
 pub mod debug_menu;
 pub mod field_tutorial;
 pub mod light_cycle_race;
@@ -1849,6 +1850,8 @@ pub struct Game {
     /// the revive's "10"), the object its base follows, and its camera.
     pub mickey_event: Option<(boss::Overlay, mickey::EventBase)>,
     pub mickey_camera: Option<boss::OverlayView>,
+    /// The current events held apart from their objects (current_event.rs).
+    pub current_event: current_event::Holds,
     /// Sora's body lying in Mickey's motion slot 0xfc while Mickey plays.
     pub mickey_lying: Option<mickey::Lying>,
     /// The friends made anew after Mickey's revive, fading in (party index,
@@ -9677,6 +9680,36 @@ pub fn simulate(
             for (k, r) in records.iter_mut().take(n).enumerate() {
                 *r = Some(base + k);
             }
+            // FUN_1403b19b0's overrides on his rows (mickey_deck.rs): an
+            // Attack-kind row takes record 0's command, Limit record 2's.
+            if base == mickey_deck::RECORD {
+                let icon = |cmd: u16| deck.and_then(|d| d.commands.get(&cmd)).map(|c| c.icon);
+                for (k, record, cmd) in mickey_deck::overrides(&rows, icon, offers.or(enemy_rows)) {
+                    let label = deck
+                        .and_then(|d| d.names.get(&cmd).cloned())
+                        .or_else(|| mickey_deck::name(&game, cmd))
+                        .unwrap_or_default();
+                    let item = Item {
+                        label,
+                        icon: icon(cmd).unwrap_or(1),
+                        colour: 0,
+                    };
+                    let list = if m.menu.kind == field_command_menu::SECOND_DECK {
+                        &mut m.menu.second
+                    } else {
+                        &mut m.menu.items
+                    };
+                    if let Some(row) = list.get_mut(k) {
+                        *row = item;
+                        m.menu.overridden[k] = true;
+                        records[k] = Some(if enemy_rows.is_some() {
+                            reaction_command::ENEMY_DECK + reaction_command::ENEMY_RECORD + record
+                        } else {
+                            record
+                        });
+                    }
+                }
+            }
             // Deck mode 0xE (FUN_1403b1780) with the limit file's `comd`
             // art: the list path, rows taken by their selector's button.
             let limit = game
@@ -10417,6 +10450,7 @@ pub fn simulate(
     };
     // A captor's land motion on touching down (sora_capture.rs).
     sora_capture::after_tick(&mut game, step.landed);
+    current_event::tick(&mut game);
     keyblade_tick(&mut game, tick);
     if game.magic_tour && magic_tour::probing(tick, game.magic_shift) {
         let p = &game.sora.player;
@@ -19117,6 +19151,7 @@ fn prepare_with(
         mickey_stand_up: None,
         mickey_event: None,
         mickey_camera: None,
+        current_event: Default::default(),
         mickey_lying: None,
         mickey_friends_fade: Vec::new(),
         mission_tried: false,
