@@ -1834,6 +1834,7 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
         .ok_or("no change")?;
     let f = change.target;
     swap_kit(game, f)?;
+    rebuild_met_by_change(game, f);
     let airborne = change.airborne && game.sora.player.in_air();
     let action = game.sora.player.arrive(f, airborne, &game.clips);
     game.action_started = game.tick;
@@ -1887,6 +1888,32 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
         "bars":gauge.bars,"time":gauge.time,"drive_level":gauge.level}),
     );
     Ok(())
+}
+
+/// A change put form `form`'s kit on screen while a rebuild of the kit it
+/// replaced was still asked for (a Keyblade change, an area's captures, a
+/// place's body: `rebuild_shown`, `base_kit_changed`). Those requests drop
+/// every kit built before them, so the incoming kit already holds the new
+/// Keyblades, captures and body, and the request is met; the outgoing kit the
+/// swap stashed holds the old ones and is dropped. Left pending, the request
+/// swapped that stale kit back in after the change (T626: base Sora's tables
+/// under Limit Form's drive-in, a pose key with no clip). [Rewrite
+/// bookkeeping: the exe makes the new player object from the equipment and
+/// area of the moment (FUN_14040d000), with no kit to rebuild.]
+fn rebuild_met_by_change(game: &mut Game, form: u8) {
+    let Some(d) = game.drive.as_mut() else { return };
+    let Some(asked) = d.reweapon.take() else {
+        return;
+    };
+    let outgoing = d.previous_shown;
+    d.stash.remove(&outgoing);
+    let worn = std::mem::take(&mut d.outfit_pending);
+    if worn && !d.outfit_quiet {
+        d.outfit_result = Some("Outfit on".into());
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"kit_rebuild_met","tick":tick,
+        "asked":asked,"form":form,"dropped":outgoing,"outfit":worn}));
 }
 
 /// FUN_140400440: the absorbed members come back around Sora.
