@@ -737,6 +737,7 @@ impl FormSources {
                 weapon_pax,
                 weapon2_pax,
                 weapon_bank: weapon_banks[0],
+                weapon2_bank: weapon_banks[1],
                 weapon_joint: joints.0,
                 second_joint,
                 motion_set,
@@ -2933,6 +2934,11 @@ pub struct Voices {
     /// apart here]).
     seed: u32,
     pub scan: Option<(u64, Action, u32)>,
+    /// The speaker's partner for a -3 sound (`voice_partner`): the
+    /// character of its target struct's object, 0 for none or itself.
+    pub partner: u8,
+    /// Any of `voice_partner::STORY_FLAGS` is set.
+    pub story: bool,
 }
 
 impl Voices {
@@ -2949,6 +2955,8 @@ impl Voices {
             bank,
             seed: 1,
             scan: None,
+            partner: 0,
+            story: false,
         })
     }
 
@@ -2961,9 +2969,9 @@ impl Voices {
 
     /// [`Self::pick`] with the row's priority (byte 2: FUN_1403cdb60's
     /// `*param_4`), which FUN_1403d69b0 / FUN_1403d5180 hand the speaker's
-    /// YS::VOICE through FUN_1403dad90 (FUN_1403ce580). [U] A sound index of
-    /// -3 (the partner's character, obj+0xbf8, under story flags 0x184c /
-    /// 0x180c / 0x182e) is skipped here like any negative index.
+    /// YS::VOICE through FUN_1403dad90 (FUN_1403ce580). A sound index of -3
+    /// names [`Self::partner`] (`voice_partner::sound`); a rejected one is
+    /// skipped like any other negative index.
     pub fn pick_line(&mut self, character: u8, n: i16) -> Option<(u32, i32)> {
         let row = *self
             .rows
@@ -2977,9 +2985,14 @@ impl Voices {
         let mut cand = Vec::new();
         for k in 0..5 {
             let (idx, weight) = (row[4 + k * 2] as i8, row[5 + k * 2] as i8);
-            if idx < 0 {
-                continue;
-            }
+            let idx = match idx {
+                -3 => match super::voice_partner::sound(character, self.partner, self.story) {
+                    Some(i) => i,
+                    None => continue,
+                },
+                i if i < 0 => continue,
+                i => i,
+            };
             if weight < 1 {
                 cand.push(idx);
             } else {

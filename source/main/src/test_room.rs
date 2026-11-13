@@ -112,6 +112,7 @@ pub use fighter::{Fighter, Vitals};
 pub mod area_reset;
 pub mod boss_fight;
 pub mod carpet_room;
+pub mod form_blade_sound;
 pub mod game_over;
 pub mod game_save;
 pub mod gear;
@@ -159,6 +160,7 @@ pub mod story_events;
 pub mod summon;
 pub mod summon_tour;
 pub mod victim_hit;
+pub mod voice_partner;
 pub mod voice_slot;
 pub mod wall_hit;
 pub mod weapon_trail;
@@ -832,6 +834,9 @@ pub struct ClipPoses {
     pub body: Vec<BoneMatrices>,
     /// Weapon motion frame trigger 8 ("play SE"): (clip tick, sound id).
     pub sounds: Vec<(u32, u32)>,
+    /// The same for slot 1's Keyblade (a form's second), gated by its own
+    /// bank (`form_blade_sound`).
+    pub sounds2: Vec<(u32, u32)>,
 }
 
 impl ClipPoses {
@@ -2775,9 +2780,16 @@ pub fn clip_for(
                 }
             }
             // Play SE (FUN_14040dd70 case 8): id = p0 * 1000 + p1; with more
-            // than three parameters and p3 set, only for the equipped
-            // weapon's bank. The gate on the actor's flag bit 0 is not
-            // modelled (its meaning is unresolved).
+            // than three parameters and p3 set, only when p0 is the bank of
+            // the object's own sound record (obj+0xbb0, which FUN_1403da940
+            // takes from its archive's resource entry, FUN_14039da60). Sora's
+            // archive registers none, so for him the gate never passes; none
+            // of his body motion sets (base, the five forms, the KH1 outfit)
+            // carries a gated trigger 8 (T634), so the WEAPON_BANK compare
+            // here never decides one of his. [U] Other users' own banks are
+            // not read here. The gate on obj+0x6c8 bit 0 is taken as passing:
+            // the same FUN_1403da940 sets it on every standard object [I: no
+            // clear of it was searched].
             8 => {
                 if let &[p0, p1, ref rest @ ..] = record.parameters.as_slice()
                     && p0 >= 0
@@ -5088,6 +5100,7 @@ pub fn load(
             weapon_pax: None,
             weapon2_pax: None,
             weapon_bank: None,
+            weapon2_bank: None,
             weapon_joint,
             second_joint: None,
             motion_set: selection.clone(),
@@ -12021,6 +12034,7 @@ pub fn sora_sounds(game: &mut Game) {
     if game.move_se_scan.is_some_and(|(s, a, _)| (s, a) != key) {
         game.clear_slot_sounds(Owner::Sora);
         game.clear_slot_sounds(Owner::Keyblade(0));
+        game.clear_slot_sounds(Owner::Keyblade(1));
     }
     let from = match game.sound_frame {
         Some((s, f)) if s == started && f <= frame => Some(f),
@@ -12045,6 +12059,7 @@ pub fn sora_sounds(game: &mut Game) {
         let (played, at) = object_sound(id, blade, Some(weapon));
         game.play_slot_sound_as(id, played, "swing", Owner::Keyblade(0), at);
     }
+    form_blade_sound::play(game, clip, from, frame);
     game.sound_frame = Some((started, frame));
     // Frame trigger 14 (FUN_140404d00 → FUN_1403d69b0): a battle voice,
     // none in Antiform.
@@ -19781,6 +19796,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             piece::tick,
                             chest::count_journal,
                             chest::sync_holdings,
+                            voice_partner::story_flags,
                             story_events::tick,
                             field_tutorial::tick,
                             area_reset::tick,

@@ -3445,6 +3445,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             || super::magic_tour::free_party(tick, *magic_shift));
     // Heals the acts land this tick: party slot, ATKP id, healer index.
     let mut heals: Vec<(usize, u16, usize)> = Vec::new();
+    // Each party slot's character, the partner a -3 voice sound names.
+    let slot_chars = super::voice_partner::slot_characters(party);
     for (index, m) in party.iter_mut().enumerate() {
         if m.stored {
             continue;
@@ -3745,6 +3747,16 @@ pub fn tick(game: &mut Game, tick: u64) {
             let moved = world.collide(m.follower.position, [pull[0], 0., pull[2]], false, &body);
             m.follower.position = moved.position;
         }
+        let partner = m.voices.as_ref().map(|v| v.partner);
+        super::voice_partner::aim_member(m, index, &slot_chars);
+        if m.voices.as_ref().map(|v| v.partner) != partner {
+            log_event(
+                log,
+                serde_json::json!({"event":"voice_partner","tick":tick,"member":kind.name,
+                "partner":m.voices.as_ref().map(|v| v.partner),
+                "attack":m.follower.attack.map(|a| (format!("{:?}", a.spell), a.heal, a.item))}),
+            );
+        }
         m.motion_voices();
         super::member_sound::scan(m);
         // Frame trigger 1 of the motion playing (FUN_14040dd70 case 1): an
@@ -3899,7 +3911,9 @@ pub fn tick(game: &mut Game, tick: u64) {
             m.cast_motion = a.motion;
             m.reflected = false;
             // The act first call, trap (1,262): 6 for Donald attack spells,
-            // 21 when Cure heals himself and 3 for another member.
+            // 21 when Cure heals himself and 3 for another member, whom
+            // the act's target struct names (FUN_1401b7e50, `voice_partner`).
+            super::voice_partner::aim_member(m, index, &slot_chars);
             match spell {
                 party_members::Spell::Cure => {
                     m.say(if a.heal as usize == index + 1 { 21 } else { 3 })
@@ -3914,7 +3928,8 @@ pub fn tick(game: &mut Game, tick: u64) {
                 serde_json::json!({"event":"party_cast","tick":tick,"member":kind.name,
                 "spell":format!("{spell:?}"),"motion":a.motion,"release":release,
                 "motion_end":kind.motions.get(&a.motion).map(|d| d.end()),
-                "heal":a.heal,"mp":m.mp.cur,"charging":m.mp.charging()}),
+                "heal":a.heal,"mp":m.mp.cur,"charging":m.mp.charging(),
+                "voice_partner":m.voices.as_ref().map(|v| v.partner)}),
             );
         }
         if let Some(a) = m.follower.attack

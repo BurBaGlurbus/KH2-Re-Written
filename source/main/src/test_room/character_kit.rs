@@ -37,6 +37,8 @@ pub struct KitInputs<'a> {
     /// motion's trigger-8 bank gate compares with (FUN_14040dd70 case 8);
     /// None: the Kingdom Key's [`WEAPON_BANK`].
     pub weapon_bank: Option<u16>,
+    /// The same for slot 1's Keyblade (a form's second).
+    pub weapon2_bank: Option<u16>,
     /// Actor joints carrying weapon slots 0 and 1 (SKLT primary and
     /// secondary bone); slot 1 only for forms with a second Keyblade.
     pub weapon_joint: usize,
@@ -370,6 +372,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         weapon_pax,
         weapon2_pax,
         weapon_bank,
+        weapon2_bank,
         weapon_joint,
         second_joint,
         motion_set,
@@ -962,6 +965,12 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
                 sounds: weapon_motions[0]
                     .get(&selected.slot)
                     .map(|own| sound_triggers(own, weapon_bank.map_or(WEAPON_BANK, |b| b as i16)))
+                    .unwrap_or_default(),
+                // Slot 1's Keyblade plays the same slot (FUN_1403c8cd0); a
+                // Keyblade with no bank record passes no gated trigger.
+                sounds2: weapon_motions[1]
+                    .get(&selected.slot)
+                    .map(|own| sound_triggers(own, weapon2_bank.map_or(-1, |b| b as i16)))
                     .unwrap_or_default(),
             },
             stats,
