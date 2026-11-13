@@ -1035,6 +1035,7 @@ impl Sysobj {
         m.flags.word &= !(1 << 14);
         let unblended = m.blend_duration == 0.;
         self.capture = None;
+        self.ranges_at_start(clips);
         // FUN_1403c8a40 without a blend: FUN_14040e960(start, -1.0) fires
         // the frame events at the start frame now (a take-off at frame 0,
         // which the clock's first step past 0 would never reach); with a
@@ -1044,6 +1045,42 @@ impl Sysobj {
             self.dispatch_frame_events(clips);
         }
         true
+    }
+
+    /// FUN_1403c8a40 -> FUN_14040e5c0 / FUN_14040e740, blended or not: the
+    /// range flags are reset and the new motion's ranges that hold at its
+    /// start frame are applied at once, so the rest of the frame (the
+    /// movement, the reaction offers, the hits) sees the new motion's
+    /// ranges, not the last one's. What FUN_14040d810 does to the object
+    /// itself (the flag words, the reaction groups, the pattern bits, the
+    /// speed and parameter) is done now; its other kinds are carried out
+    /// with the next tick's effects [I].
+    fn ranges_at_start(&mut self, clips: &dyn Clips) {
+        let from = self.effects.len();
+        self.dispatch_ranges(clips);
+        let pushed: Vec<Effect> = self.effects.drain(from..).collect();
+        for effect in pushed {
+            match effect {
+                Effect::ReactionGroup { kind, p0, p1 } => {
+                    self.reaction_groups.range_event(kind, p0, p1)
+                }
+                Effect::PatternBit { word, bit } => {
+                    if word == 0 {
+                        self.pattern_a |= 1 << bit;
+                    } else {
+                        self.pattern_b |= 1 << bit;
+                    }
+                }
+                Effect::SetSpeed { value } => {
+                    self.event_speed = f32::from(value) * 0.01;
+                    if let Some(steer) = self.steer.as_mut() {
+                        steer.inertia = self.event_speed;
+                    }
+                }
+                Effect::SetParameter { value } => self.event_parameter = u32::from(value),
+                other => self.effects.push(other),
+            }
+        }
     }
 
     /// FUN_1403c7300 / FUN_14040e5c0 as FUN_1403c65e0 calls them when a

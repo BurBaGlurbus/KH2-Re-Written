@@ -722,6 +722,49 @@ fn an_unblended_start_fires_the_frame_events_at_frame_0() {
     assert!(!s.effects.contains(&crate::motion::Effect::Takeoff));
 }
 #[test]
+fn a_new_motions_ranges_hold_from_its_start() {
+    // FUN_1403c8a40 -> FUN_14040e5c0 / FUN_14040e740: the ranges at the
+    // start frame apply as the motion starts, blended or not; the last
+    // motion's are gone. Range 0x1d (edge refusal), 4 (group 3 on) and 0x24
+    // (pattern bit 5); one from frame 4 waits for its frame.
+    let range = |start, end, kind, params: Vec<u16>| crate::motion::RangeEvent {
+        start,
+        end,
+        kind,
+        params,
+    };
+    let clips = TakeoffAtZero(crate::motion::MotionEvents {
+        ranges: vec![
+            range(0, 10, 0x1d, vec![]),
+            range(0, 0xffff, 4, vec![3]),
+            range(0, 10, 0x24, vec![5]),
+            range(4, 10, 0x1b, vec![]),
+        ],
+        frames: vec![],
+    });
+    for blend in [0., 8.] {
+        let mut s = Sysobj::bare();
+        s.class_flags |= class_flag::BATTLE;
+        // The last motion's range 0x26.
+        s.motion.flags.word |= 0x1000_0000;
+        s.motion_start(155, blend, &clips);
+        let w = s.motion.flags.word;
+        assert_ne!(w & 0x80_0000, 0, "blend {blend}");
+        assert_eq!(w & 0x1000_0000, 0, "blend {blend}");
+        assert_eq!(w & 0x40_0000, 0, "blend {blend}");
+        assert_eq!(s.reaction_groups.motion_bits[0], 1 << 3);
+        assert_eq!(s.pattern_a, 1 << 5);
+        assert!(s.refuses_edges());
+        assert!(
+            !s.effects
+                .iter()
+                .any(|e| matches!(e, crate::motion::Effect::ReactionGroup { .. })),
+            "done at once, not queued"
+        );
+    }
+}
+
+#[test]
 fn turning_takes_over_the_wish_and_lands_on_the_heading() {
     // FUN_1403b9f70 -> FUN_1403b6560: an older wish does not pull against the
     // turn, and within reach the heading is the target's.
