@@ -170,6 +170,8 @@ pub struct Kit {
     pub attack: HashMap<u8, Vec<AttackShape>>,
     pub target_radius: f32,
     pub target_shape: Option<object_collision::Entry>,
+    /// The HEAD shape (kind 0x11) camera mode 6 anchors on (FUN_1403b58c0).
+    pub head_shape: Option<object_collision::Entry>,
     /// Push shapes (object collision kind 4; FUN_1403b4f10(obj, 4)).
     pub push_shapes: Vec<object_collision::Entry>,
     /// Body shapes (kind 1, groups on by default): obj+0xa00, the shapes
@@ -360,6 +362,22 @@ impl AttackShape {
 /// A clip's frames and its evaluation statistics (constraints, IK chains,
 /// expressions, unsupported constraints).
 type BuiltClip = std::io::Result<(ClipPoses, [usize; 4])>;
+
+/// FUN_1403b58c0's entry: the first HEAD shape (kind 0x11) whose group is
+/// on (FUN_1403c9b80, FUN_1403ba550; here the groups on by default).
+fn first_head(shapes: &[object_collision::Entry], groups: u32) -> Option<object_collision::Entry> {
+    shapes
+        .iter()
+        .find(|c| c.kind == object_collision::HEAD && groups >> (c.group & 31) & 1 != 0)
+        .copied()
+}
+
+/// [`first_head`] of a model archive's collision list (entry type 23).
+pub fn head_shape(archive: &[u8]) -> Option<object_collision::Entry> {
+    let table = super::bar_entry_typed(archive, 23).ok()?;
+    let shapes = object_collision::read(table).ok()?;
+    first_head(&shapes, object_collision::default_groups(table).ok()?)
+}
 
 pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::error::Error>> {
     let KitInputs {
@@ -604,6 +622,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
     let mut target_shape = None;
     let mut push_shapes = Vec::new();
     let mut obj_shapes = Vec::new();
+    let mut head_shape = None;
     let mut target_lift = 70f32;
     // Bone codes 0x4001 and 0x4009 (FUN_1403b50f0): the first type-1 and
     // type-9 collision entries' centres, here above the object's origin.
@@ -618,6 +637,9 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
                 .filter(|c| c.kind == 1 && groups >> (c.group & 31) & 1 != 0)
                 .copied()
                 .collect();
+            // FUN_1403b58c0: the first HEAD entry (kind 0x11) whose group is
+            // on (FUN_1403c9b80, FUN_1403ba550; here the groups on by default).
+            head_shape = first_head(&shapes, groups);
             // FUN_1403d7520 reads the attacker's TARGET shape (kind 3) via
             // FUN_1403b5650(obj, 3, -1) / FUN_1403c9c00.
             if let Some(c) = shapes
@@ -1268,6 +1290,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         attack,
         target_radius,
         target_shape,
+        head_shape,
         push_shapes,
         obj_shapes,
         target_lift,

@@ -1448,6 +1448,8 @@ pub struct Game {
     pub selected_target: Option<[f32; 3]>,
     pub target_locked: bool,
     pub player_target_shape: Option<object_collision::Entry>,
+    /// Sora's HEAD shape (kind 0x11), the shown kit's: camera mode 6's anchor.
+    pub player_head_shape: Option<object_collision::Entry>,
     /// Sora's push shapes (object collision kind 4).
     pub player_push_shapes: Vec<object_collision::Entry>,
     /// Sora's body shapes (kind 1, the shown kit's): what battle objects
@@ -2278,7 +2280,7 @@ fn tour_hang() -> Option<TourHang> {
 /// `KH2RW_TOUR_RIDE=<tick>,<actor>[,<stick from>]` [tour aid]: when the
 /// ride tour drops Sora onto an actor's meshes, which actor, and from when
 /// the stick pushes forward.
-fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
+pub(crate) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
     static RIDE: std::sync::OnceLock<Option<(u64, u64, Option<u64>)>> = std::sync::OnceLock::new();
     *RIDE.get_or_init(|| {
         let v = std::env::var("KH2RW_TOUR_RIDE").ok()?;
@@ -2297,14 +2299,48 @@ fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
 /// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
 /// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
 /// each change.
+/// FUN_1403b58c0 for Sora: the centre of the first live HEAD entry (kind
+/// 0x11) of his collision list, else that of his TARGET entry
+/// (FUN_1403bdde0), scene side. FUN_1403c9c00 places an entry on a
+/// skeleton bone through the bone's matrix: the object's +0x9b8 bit 10,
+/// which it needs, is set by the motion calculation (FUN_1403beec0 /
+/// FUN_1403bfab0) for every posed object. An entry on the origin (bone code
+/// 0x4000) is turned with Sora. Both are lifted by the entry's height
+/// offset. Only asked for while Sora hangs.
+fn hang_point(game: &Game) -> Option<Vec3> {
+    if !game.sora.player.hang_camera() {
+        return None;
+    }
+    let centre = |e: &object_collision::Entry| -> Option<Vec3> {
+        let offset = Vec3::from_array(e.position.map(f32::from));
+        let lift = Vec3::Y * f32::from(e.position_height);
+        if e.bone as u16 & 0x4000 != 0 {
+            let p = Vec3::from_array(game.sora.player.position);
+            let turn = Quat::from_rotation_y(game.sora.player.yaw);
+            Some(p + turn * enemy_combat::origin_offset(offset) + lift)
+        } else {
+            drive_fx::sora_bone_point(game, e.bone as usize, offset).map(|p| p + lift)
+        }
+    };
+    game.player_head_shape
+        .as_ref()
+        .and_then(centre)
+        .or_else(|| game.player_target_shape.as_ref().and_then(centre))
+        .filter(|p| p.is_finite())
+}
+
 fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
     let hanging = game.sora.player.hang_camera();
     let was = matches!(camera.special, follow_camera::Special::Hang { .. });
     if hanging == was {
         if was && game.tick.is_multiple_of(30) {
+            let anchor = match camera.special {
+                follow_camera::Special::Hang { anchor, .. } => Some(anchor),
+                _ => None,
+            };
             let record = serde_json::json!({"event":"camera_mode","tick":game.tick,
                 "mode":camera.mode_number(),"eye":camera.eye,"look_at":camera.look_at,
-                "radius":camera.radius,"yaw":camera.yaw});
+                "radius":camera.radius,"yaw":camera.yaw,"anchor":anchor});
             game.event(record);
         }
         return;
@@ -2314,11 +2350,12 @@ fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
     } else {
         camera.leave_hang();
     }
+    let point = hang_point(game).map(|v| v.to_array());
     let p = &game.sora.player;
     let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
         "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
         "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
-        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number()});
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number(),"point":point,"head_bone":game.player_head_shape.map(|e| e.bone)});
     game.event(record);
 }
 
@@ -5137,7 +5174,7 @@ pub fn load(
         ));
         m
     };
-    let kit = character_kit::load_kit(
+    let mut kit = character_kit::load_kit(
         source,
         character_kit::KitInputs {
             form: 0,
@@ -5176,6 +5213,17 @@ pub fn load(
             external: base_external.clone(),
         },
     )?;
+    // FUN_1403b58c0's HEAD entry in a room with no enemy, whose kit reads no
+    // collision list: from Sora's own model.
+    if kit.head_shape.is_none() && config.enemy.is_none() {
+        kit.head_shape = data::path_lookup::Library::open(source)
+            .ok()
+            .and_then(|mut l| {
+                l.read(&format!("obj/{}.mdlx", config.player_object_name))
+                    .ok()
+            })
+            .and_then(|bytes| character_kit::head_shape(&bytes));
+    }
     timer.mark("Sora's kit");
     let sora_body = kit.body.clone();
     let (sora_target_radius, sora_target_lift) = (kit.target_radius, kit.target_lift);
@@ -9365,7 +9413,14 @@ pub fn simulate(
         game.event(record);
     }
     let stick = match tour_ride {
-        Some((_, _, Some(from))) if tick >= from => Vec2::Y,
+        // `KH2RW_TOUR_RIDE_STICK=<x>,<y>`: another stick than straight up.
+        Some((_, _, Some(from))) if tick >= from => std::env::var("KH2RW_TOUR_RIDE_STICK")
+            .ok()
+            .and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+            })
+            .unwrap_or(Vec2::Y),
         _ => stick,
     };
     let stick = match tour_hang {
@@ -10961,6 +11016,9 @@ pub fn simulate(
         camera.aim = Some(to_world(aim));
         camera.aim_recenter = recenter;
     }
+    // FUN_1403b58c0: mode 6 casts its first frame's anchor ray to Sora's
+    // HEAD shape, else his TARGET point.
+    camera.hang_point = hang_point(&game).map(|p| to_world(p.to_array()));
     follow_hang(&mut game, &mut rig.camera);
     let CameraRig {
         camera: follow,
@@ -18936,6 +18994,7 @@ fn prepare_with(
         selected_target: None,
         target_locked: false,
         player_target_shape: loaded.kit.target_shape,
+        player_head_shape: loaded.kit.head_shape,
         player_push_shapes: loaded.kit.push_shapes.clone(),
         sora_obj_shapes: loaded.kit.obj_shapes.clone(),
         params: loaded.params,

@@ -142,6 +142,22 @@ pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
     Some(pose.root.transform_point3(m.w_axis.truncate()))
 }
 
+/// A point `offset` along Sora's bone `bone` (its own axes, as an object
+/// collision entry's offset is: FUN_1403c9c00 puts it through the bone's
+/// matrix from FUN_1403b50f0), in scene coordinates this frame. [I] The
+/// offset is taken in the bone's axes as the rewrite holds them, as
+/// [`blade_tip`] does with the blade's reach.
+pub fn sora_bone_point(game: &Game, bone: usize, offset: Vec3) -> Option<Vec3> {
+    let pose = sora_pose(game);
+    let clip = game.poses.get(&game.sora.player.pose_key());
+    let frame = game.sora.player.motion_frame(&game.clips) as usize;
+    let all = clip
+        .and_then(|&c| game.clip_poses.get(c))
+        .and_then(|c| c.frame_bones(frame).get(bone).copied());
+    let m = all.or_else(|| pose.bones.as_ref()?.get(&bone).copied())?;
+    Some(pose.root.transform_point3(m.transform_point3(offset)))
+}
+
 /// [`sora_bone`] only when it is a finite point (a blend can leave a bone
 /// undefined for a frame).
 pub fn sora_bone_finite(game: &Game, bone: usize) -> Result<Option<Vec3>, Vec3> {

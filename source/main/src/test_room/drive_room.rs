@@ -896,6 +896,7 @@ pub struct Change {
 /// One kit's pieces as the room keeps them while another is active.
 struct Stash {
     target_shape: Option<object_collision::Entry>,
+    head_shape: Option<object_collision::Entry>,
     params: Params,
     clips: Clips,
     poses: HashMap<(Action, bool), usize>,
@@ -1744,6 +1745,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 weapon_pax: kit.weapon_pax.map(Arc::new),
                 weapon2_pax: kit.weapon2_pax.map(Arc::new),
                 target_shape: kit.target_shape,
+                head_shape: kit.head_shape,
                 params: kit.params,
                 clips: kit.clips,
                 poses: kit.actions.into_iter().collect(),
@@ -1773,8 +1775,14 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         .as_mut()
         .map(|rt| std::mem::replace(&mut rt.sora_body, incoming.body.clone()))
         .unwrap_or_default();
+    // A kit read without a collision list (no enemy to be hurt by) keeps
+    // the HEAD entry the room read from Sora's model.
+    let head_shape = incoming.head_shape.or(game.player_head_shape);
     let outgoing = Stash {
         target_shape: std::mem::replace(&mut game.player_target_shape, incoming.target_shape),
+        // A kit read without a collision list (no enemy to be hurt by) keeps
+        // the HEAD entry the room read from Sora's model.
+        head_shape: std::mem::replace(&mut game.player_head_shape, head_shape),
         params: std::mem::replace(&mut game.params, incoming.params),
         clips: std::mem::replace(&mut game.clips, incoming.clips),
         poses: std::mem::replace(&mut game.poses, incoming.poses),

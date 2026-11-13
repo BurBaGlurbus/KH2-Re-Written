@@ -9,6 +9,9 @@ pub const TARGET: u8 = 3;
 /// Reaction-command shape (FUN_140407de0).
 pub const REACTION: u8 = 5;
 pub const ATTACK: u8 = 6;
+/// Head shape (kind 0x11): camera mode 6's anchor and a script's head
+/// position (FUN_1403b58c0).
+pub const HEAD: u8 = 0x11;
 pub const SPHERE: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
