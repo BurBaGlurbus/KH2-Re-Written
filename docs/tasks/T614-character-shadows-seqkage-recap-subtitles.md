@@ -53,7 +53,7 @@ string tables `out\lists.txt`, searches `out\find-*.txt`, `out\refs1-2.txt`, sym
   fade; bones from its `SkinPose` or set by the owner), `ShadowReceivers` (the room's opaque map triangles and floor
   collision), the per-frame box / alpha / fades, a 1024² atlas of 16 cells (the nearest 16 shadows), the silhouette
   pass and the receiving pass after the opaque pass. `register_objects` keys the objentry types by model name hash.
-  `KH2RW_NO_SHADOWS=1` leaves them out (comparison aid).
+  `KH2RW_NO_SHADOWS=1` leaves them out (comparison aid); with `KH2RW_GPU_PASSES=1` the two passes are timed (`actor_shadow_silhouettes`, `actor_shadow_receivers`) and the shadows' CPU time is printed (`actor_shadow_cost`).
 - Hooks: `test_room::spawn_room` records the receivers; `spawn_skinned_model` adds the caster (Sora, Drive forms,
   party, enemies, Mickey); the room and event loaders register the object types; the event player gives each actor a
   caster without the height fade and sets it every frame from `event::shadow::state` (0x0B, 0x37, 0x0C) and its bones,
@@ -75,7 +75,31 @@ string tables `out\lists.txt`, searches `out\find-*.txt`, `out\refs1-2.txt`, sym
 | mu10 event 292 (`mu292`, frames 150–300) | PASS: Goofy's silhouette on the floor under his jump at 235 as his 0x37 ramp (217, 0 → 64 over 22) runs; Sora, Donald, Goofy and Mulan each with a shadow at 300 |
 | tt10 event 524 (`tt524.err`) | PASS for the wiring: `event_shadow` actor 2 off at frame 65 (its 0x0B); the event's camera shows no actor in the captures (an older event-player matter) |
 | tt01 event 100s (`rec100s-b`) | PASS for the placement: the recap text at size 28/32 stands on its page's bottom at 397 and stays on screen at frames 200 and 700 (`rec100s-b`, `rec100s-c`); before, centred at 384, its last lines ran off the bottom (T601's `rec100s`). The page ends in blank lines, so its visible text sits higher than the line [I] |
-| The shadows or the subtitles side by side with the game; frame cost | NOT RUN |
+| The shadows or the subtitles side by side with the game | NOT RUN |
+
+## Frame cost (follow-up)
+
+Measured 2026-11-12 on the same PC (RTX 2070 SUPER, i7-9700F), release builds, unattended 1280×720 windows at the 60
+FPS cap, with other sessions' work running. GPU times are Bevy's render diagnostics (`KH2RW_GPU_PASSES=1`, which now
+also times the two shadow passes and prints the shadows' CPU time every 300 frames); CPU and private memory are the
+process's, sampled with `Get-Process`; `nvidia-smi` each second. Shadows on against `KH2RW_NO_SHADOWS=1`, one run each.
+Runs: `perf-mu-on` / `-off` (mu00 party room, autoplay, 60 s after a 30 s start), `perf-ev-on` / `-off` (mu10 event
+292, 8 s), with their `.err` and `-smi.txt`.
+
+| Measure | mu00 room (1 shadow) | mu10 292 (up to 4 shadows) |
+| --- | --- | --- |
+| GPU, silhouettes + receivers | 0.011 + 0.016 ms | 0.019 + 0.026 ms |
+| GPU, whole frame's passes (on / off) | 2.77 / 2.79 ms | 2.18 / 2.13 ms |
+| CPU, gather (main world) + vertices (render world) | 0.08 + 0.05 ms | 0.07–0.10 + 0.05–0.10 ms |
+| Process CPU, cores busy (on / off) | 0.40 / 0.31 | 0.51 / 0.46 |
+| Private memory (on / off) | 1222 / 1249 MiB | 718 / 715 MiB |
+| `nvidia-smi` utilisation, power (on / off) | 28.4% 24.6 W / 28.0% 24.5 W | not sampled |
+
+The shadow passes cost under 0.05 ms of GPU a frame at 720p; their fragment work (about 0.06–0.27 million pixels)
+scales with the window, so 1080p stays near 0.1 ms. Their own CPU time is about 0.1–0.2 ms a frame. The process-CPU
+and memory differences are within the run-to-run noise of a busy machine (the off runs were not faster in GPU time,
+and memory moved both ways); the atlas is 1 MiB. Nothing was changed for cost. The receiving pass rasterizes every map
+triangle meeting a box whole and discards outside the cell, which is where most receiver pixels go.
 
 ## Uncertainty
 
@@ -96,7 +120,7 @@ string tables `out\lists.txt`, searches `out\find-*.txt`, `out\refs1-2.txt`, sym
 
 ## Verdict
 
-PASS for the change: the characters cast the exe's silhouette shadow on the map in the field (Sora, Drive forms, party, enemies) and in events, with its darkness, height and depth fades and the type sizes; SeqKage, ShadowAlpha and SeqBgcol drive it in events; the recap subtitles follow the project name and every subtitle stands on its line by the page's bottom. Nothing compared with the game side by side; frame cost not measured.
+PASS for the change: the characters cast the exe's silhouette shadow on the map in the field (Sora, Drive forms, party, enemies) and in events, with its darkness, height and depth fades and the type sizes; SeqKage, ShadowAlpha and SeqBgcol drive it in events; the recap subtitles follow the project name and every subtitle stands on its line by the page's bottom. Nothing compared with the game side by side. Frame cost: under 0.05 ms GPU and about 0.1–0.2 ms CPU a frame (see above).
 
 ## What #177 still has
 

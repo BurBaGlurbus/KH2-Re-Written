@@ -41,6 +41,7 @@ use bevy::{
     render::{
         ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
+        diagnostic::RecordDiagnostics,
         render_resource::{
             AddressMode, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
             BlendComponent, BlendFactor, BlendOperation, BlendState, BufferInitDescriptor,
@@ -358,13 +359,65 @@ fn gather(
     // `KH2RW_NO_SHADOWS` leaves them out (a comparison aid).
     static OFF: std::sync::LazyLock<bool> =
         std::sync::LazyLock::new(|| std::env::var_os("KH2RW_NO_SHADOWS").is_some());
+    let started = std::time::Instant::now();
     let frame = if *OFF {
         Frame::new()
     } else {
         build(&mut casters, receivers.as_deref(), &chunks, &cameras)
     };
+    COST.note(
+        Cost::Gather,
+        started.elapsed(),
+        frame.draws.len(),
+        frame.receivers.len() / 3,
+    );
     if let Ok(mut latest) = LATEST.lock() {
         *latest = frame;
+    }
+}
+
+/// `KH2RW_GPU_PASSES=1` also prints the shadows' CPU time every 300 frames:
+/// the main world's gather and the render world's vertex work (a measuring
+/// aid; the GPU time is in the pass list as `actor_shadow_*`).
+struct CostLog {
+    on: std::sync::LazyLock<bool>,
+    sums: Mutex<[(f64, u64, usize, usize); 2]>,
+}
+
+#[derive(Clone, Copy)]
+enum Cost {
+    Gather,
+    Vertices,
+}
+
+static COST: CostLog = CostLog {
+    on: std::sync::LazyLock::new(|| std::env::var_os("KH2RW_GPU_PASSES").is_some()),
+    sums: Mutex::new([(0., 0, 0, 0); 2]),
+};
+
+impl CostLog {
+    fn note(&self, which: Cost, spent: std::time::Duration, shadows: usize, triangles: usize) {
+        if !*self.on {
+            return;
+        }
+        let Ok(mut sums) = self.sums.lock() else {
+            return;
+        };
+        let s = &mut sums[which as usize];
+        s.0 += spent.as_secs_f64() * 1000.;
+        s.1 += 1;
+        s.2 += shadows;
+        s.3 += triangles;
+        if s.1 == 300 {
+            let n = s.1 as f64;
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"actor_shadow_cost","part":match which {
+                    Cost::Gather => "gather", Cost::Vertices => "render vertices" },
+                    "cpu_ms":s.0 / n,"shadows":s.2 as f64 / n,"receiver_triangles":s.3 as f64 / n})
+            );
+            *s = (0., 0, 0, 0);
+        }
     }
 }
 
@@ -743,6 +796,7 @@ fn draw_shadows(
     ) else {
         return;
     };
+    let started = std::time::Instant::now();
     let clip_from_world =
         extracted.clip_from_view * extracted.world_from_view.to_matrix().inverse();
     let receivers = receiver_vertices(&current.0.receivers, clip_from_world);
@@ -765,6 +819,14 @@ fn draw_shadows(
     };
     let silhouette_buffer = upload("actor shadow silhouettes", &silhouettes);
     let receiver_buffer = upload("actor shadow receivers", &receivers);
+    COST.note(
+        Cost::Vertices,
+        started.elapsed(),
+        current.0.draws.len(),
+        receivers.len() / RECEIVER_BYTES / 3,
+    );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     {
         let descriptor = RenderPassDescriptor {
             label: Some("actor shadow silhouettes"),
@@ -781,6 +843,7 @@ fn draw_shadows(
             multiview_mask: None,
         };
         let mut pass = ctx.begin_tracked_render_pass(descriptor);
+        let span = diagnostics.pass_span(&mut pass, "actor_shadow_silhouettes");
         pass.set_render_pipeline(silhouette);
         pass.set_vertex_buffer(0, silhouette_buffer.slice(..));
         for &[first, count, x, y, w, h] in &current.0.draws {
@@ -790,6 +853,7 @@ fn draw_shadows(
             pass.set_scissor_rect(x, y, w, h);
             pass.draw(first..first + count, 0..1);
         }
+        span.end(&mut pass);
     }
     let group = device.create_bind_group(
         Some("actor shadow group"),
@@ -805,10 +869,12 @@ fn draw_shadows(
         multiview_mask: None,
     };
     let mut pass = ctx.begin_tracked_render_pass(descriptor);
+    let span = diagnostics.pass_span(&mut pass, "actor_shadow_receivers");
     pass.set_render_pipeline(receive);
     pass.set_bind_group(0, &group, &[]);
     pass.set_vertex_buffer(0, receiver_buffer.slice(..));
     pass.draw(0..(receivers.len() / RECEIVER_BYTES) as u32, 0..1);
+    span.end(&mut pass);
 }
 
 pub struct ActorShadowPlugin;
