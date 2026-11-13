@@ -205,15 +205,32 @@ pub struct ThrownMotion {
 }
 
 impl ThrownMotion {
-    /// The weapon's vertices in its own space at motion tick `tick`
-    /// (looping from the motion's return frame).
-    pub fn frame(&self, tick: u32) -> Option<Vec<Vec3>> {
-        let f = if self.end == 0 || tick < self.end {
+    /// The motion frame at tick `tick` (looping from the return frame).
+    fn frame_at(&self, tick: u32) -> u32 {
+        if self.end == 0 || tick < self.end {
             tick
         } else {
             let span = (self.end - self.loop_start).max(1);
             self.loop_start + (tick - self.end) % span
-        };
+        }
+    }
+
+    /// `frame`'s bone matrices, for a Keyblade skinned on the GPU: the
+    /// matrices `frame` skins its vertices with.
+    pub fn bones(&self, tick: u32) -> Option<Vec<Mat4>> {
+        let f = self.frame_at(tick);
+        let (matrices, _) = self
+            .weapon
+            .skinning
+            .evaluated_matrices(&self.weapon.motion, (self.key_start + f) as f32)
+            .ok()?;
+        Some(matrices.iter().map(Mat4::from_cols_array_2d).collect())
+    }
+
+    /// The weapon's vertices in its own space at motion tick `tick`
+    /// (looping from the motion's return frame).
+    pub fn frame(&self, tick: u32) -> Option<Vec<Vec3>> {
+        let f = self.frame_at(tick);
         let (pose, _) = self
             .weapon
             .skinning

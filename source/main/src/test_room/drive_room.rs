@@ -2473,6 +2473,7 @@ pub fn present(
     parts: Query<Entity, ModelParts>,
     mut seconds: Query<(Entity, &mut Transform, &mut Visibility), With<SecondHand>>,
     second_parts: Query<(&SecondPart, &Mesh3d)>,
+    mut second_skins: Query<&mut visual::skin::SkinPose, (With<SecondHand>, Without<SoraRoot>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -2483,7 +2484,15 @@ pub fn present(
         let frame = game.sora.player.motion_frame(&game.clips) as usize;
         let cp = &game.clip_poses[clip];
         let hands = &cp.weapon2;
-        if !second_parts.is_empty()
+        if game.weapon2_skinned {
+            if let Some(bones) = cp.weapon_bones(1, frame)
+                && let Ok(mut pose) = second_skins.single_mut()
+                && pose.matrices.len() == bones.len()
+                && pose.matrices != bones
+            {
+                pose.matrices = bones;
+            }
+        } else if !second_parts.is_empty()
             && let Some(pose) = cp.weapon_frame(1, frame)
         {
             for (part, handle) in &second_parts {
@@ -2570,21 +2579,48 @@ pub fn present(
     }
     let mut weapon_indices = Vec::new();
     let mut weapon2_indices = Vec::new();
+    let (mut weapon_skinned, mut weapon2_skinned) = (false, false);
     for (k, &h) in hands_to_fill.iter().enumerate() {
         let (model, pose) = if k == 0 {
             (weapon, &weapon_pose)
         } else {
             (weapon2.as_ref().unwrap_or(weapon), &weapon2_pose)
         };
-        for (ordinal, entity) in spawn_model(
+        // The first pose's bones, as the vertices above: slot 0's own motion
+        // or its bind pose; slot 1's own motion, else slot 0's pose (which
+        // only fits when slot 1 holds the same model).
+        let bones = if k == 0 {
+            battle_idle
+                .weapon_bones(0, 0)
+                .or_else(|| super::weapon_bind_bones(model))
+        } else {
+            battle_idle.weapon_bones(1, 0).or_else(|| {
+                weapon2
+                    .is_none()
+                    .then(|| {
+                        battle_idle
+                            .weapon_bones(0, 0)
+                            .or_else(|| super::weapon_bind_bones(weapon))
+                    })
+                    .flatten()
+            })
+        };
+        let (skinned, spawned) = super::spawn_weapon(
             &mut commands,
             model,
             pose,
+            bones,
             h,
             &mut meshes,
             &mut materials,
             &mut images,
-        ) {
+        );
+        if k == 0 {
+            weapon_skinned = skinned;
+        } else {
+            weapon2_skinned = skinned;
+        }
+        for (ordinal, entity) in spawned {
             if k == 0 {
                 weapon_indices.push(model.parts[ordinal].indices.clone());
             } else {
@@ -2603,6 +2639,8 @@ pub fn present(
     g.sora_skinned = skinned;
     g.weapon_indices = weapon_indices;
     g.weapon2_indices = weapon2_indices;
+    g.weapon_skinned = weapon_skinned;
+    g.weapon2_skinned = weapon2_skinned;
     g.display = pose;
     g.display_bones.clear();
     g.blend_from_bones.clear();

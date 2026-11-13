@@ -1314,6 +1314,8 @@ pub(super) fn prepare_with(
         enemy: None,
         display: Vec::new(),
         sora_skinned: false,
+        weapon_skinned: false,
+        weapon2_skinned: false,
         display_bones: Vec::new(),
         blend_from_bones: Vec::new(),
         blend_from: None,
