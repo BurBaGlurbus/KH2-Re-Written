@@ -1,0 +1,121 @@
+# Android port plan
+
+Goal: play KH2 Re:Written on an Android phone, first a Samsung Galaxy A36 (Snapdragon 6 Gen 3, Adreno 710, Vulkan,
+6-8 GB RAM), reading the player's own copy of the game. [T604](tasks/T604-android-first-apk.md) records the survey
+and the first build. **Nothing has run on a phone or an emulator yet.**
+
+No game files go into the APK or into Git. The app reads the player's copy at runtime, as on Windows and Linux.
+
+## Route
+
+`source/android` is a `cdylib` package: the app's native library, `libkh2rw_android.so`. It uses Android's
+**NativeActivity** through Bevy's `android-native-activity` feature, so the APK has no Java code.
+`tools/Build-Android.ps1` builds it with plain `cargo build --target aarch64-linux-android`, linking with the NDK's
+clang. It then links the manifest with `aapt2`, adds the library uncompressed, runs `zipalign -P 16` (16 KB pages),
+and signs with the usual Android debug key. The output is `target\android\KH2RW-debug.apk`.
+
+Why this route:
+
+- **No Gradle and no Java.** Bevy's default GameActivity needs AndroidX Java classes, which means Gradle, the Android
+  Gradle Plugin and Maven downloads, and a JDK version that plugin supports. NativeActivity needs only SDK command-line
+  tools, so the build stays one PowerShell script like `Build-Launcher.ps1`.
+- **No cargo-ndk or xbuild.** Four environment variables do what cargo-ndk does, and they apply only to the Android
+  target. Desktop build scripts and proc macros keep their cached builds.
+- **No desktop change.** The package is a workspace member but not a default member, its dependencies are under
+  `cfg(target_os = "android")`, and on other targets the library is empty. Plain `cargo build`/`test`/`clippy` never
+  build it.
+
+We may move to GameActivity later if NativeActivity's input is not enough. GameActivity gives better text input and
+the Paddleboat controller library, but it needs a Gradle project.
+
+Tools needed, outside the checkout (`Build-Android.ps1` lists them): `rustup target add aarch64-linux-android`, an SDK
+folder with `ndk\<version>` (r28c used), `build-tools\<version>` (36.0.0 used) and `platforms\android-35`, and a JDK.
+The toolchain file is unchanged, so desktop installs do not download the Android standard library.
+
+## Where the game files go on the phone
+
+Copy the whole `KINGDOM HEARTS -HD 1.5+2.5 ReMIX-` folder from the PC over USB into the app's external files folder:
+
+`Internal storage/Android/data/io.github.kh2rewritten/files/`
+
+Only `KINGDOM HEARTS II FINAL MIX.exe` and `Image/dt/kh2_*.hed` / `.pkg` are needed (see [LINUX.md](LINUX.md)). This
+folder needs no storage permission, and Android removes it when the app is uninstalled. Since Android 11, file
+managers on the phone hide `Android/data`, but Windows Explorer shows it over a USB file-transfer connection. `adb push`
+works too. The test build shows this path on screen.
+
+Later, a picker using Android's Storage Access Framework could choose another folder. It hands out `content://` URIs
+rather than file paths, so the readers would need a file-descriptor route. Copying is simpler and faster, so it comes
+first.
+
+**Validation stays on.** Copying changes file times, so the first launch runs one full SHA-256 scan of the executable
+and the twelve packages (several GB). Expect tens of seconds on phone storage; it has not been measured. Later
+sessions use the manifest's quick check and the per-chunk checks as on Windows.
+
+## Controls
+
+- **Bluetooth controller.** gilrs has no Android backend, so Bevy sees no gamepads. winit's Android code passes pad
+  buttons on as key events and drops stick and trigger axes. We need our own route from Android's input events,
+  through android-activity's input queue, or Paddleboat with GameActivity, into PADDATA (`source/visual/src/input.rs`).
+  The test build logs every key event, to show what a pad sends.
+- **Touch.** A virtual stick, buttons and a camera drag drawn by the GPU HUD canvas, feeding the same PADDATA. Bevy
+  already delivers touches; the test build logs them.
+
+## Sound
+
+`source/audio` already uses cpal outside Windows. cpal 0.18 uses AAudio on Android (API 26+, so minSdk is 26), needs
+no shared libc++, and gets the activity's context from android-activity. Its 512-frame period may need raising on
+phones.
+
+## Launcher
+
+Android cannot start a program again with a program name, so the app goes straight into the one-window host
+(`source/main/src/host.rs`). The launcher's checks (find the folder, validate, settings) become a first screen inside
+the app. The developer test list and the viewers, which relaunch the executable, stay desktop-only. The Windows-only
+parts (Media Foundation movies, the folder dialog, the working-set trim) already have non-Windows stubs. Movies would
+need Android's `AMediaCodec`.
+
+## Performance budget for the A36
+
+Measured on Windows (T384, T420, T431): about 1.0-1.3 GiB committed, a heap of 350-420 MiB after a load, a field
+working set of about 94-141 MiB, and 10-12 s of CPU time for a load. A phone has far less CPU and GPU headroom, and
+Android stops apps that use too much memory.
+
+| Item | Start with |
+| --- | --- |
+| Frame rate | 30 FPS by default, with a 60 FPS option; menus redraw only when something changes |
+| Render scale | 0.67 of the panel's 1080p height, upscaled; the HUD stays at full resolution |
+| Skinning | GPU skinning (already the default, T427) |
+| Passes | MSAA, glow and refraction off by default; tile GPUs pay for every extra pass and full-screen copy |
+| Textures | The game's BC3 pages are decoded to RGBA8 on the CPU, which is 4x their size; later, recompress to ETC2/ASTC or keep BC where the driver offers it |
+| Memory | Under 1.5 GiB for the whole app; the preload budget (RAM minus 6 GiB) must get a fixed Android limit |
+| Loads | One worker thread is already used; keep reads sequential; cache decoded pages on the phone |
+| Battery and heat | 30 FPS cap, no busy waits, stop drawing when in the background |
+
+## Milestones
+
+1. **Test APK (built, not run).** Full-screen window, version, the folder it would read, touch and key logging, closes
+   when sent to the background or on Back. No game data.
+2. **The engine runs inside the app.** `main`'s library already type-checks for Android with no source change
+   (`cargo check -p main -p android --lib --target aarch64-linux-android`); it has not been linked or run. Still to do:
+   data folders from the activity (not `HOME`), `/system/fonts`, no relaunching, and the host started from
+   `android_main`.
+3. **Title screen on the phone** from the copied folder, after validation; time the first scan.
+4. **Controls:** Bluetooth pad axes and buttons, then the touch overlay.
+5. **Field play** in the test room with sound; measure FPS, memory and heat; tune the budget above.
+6. **Life cycle:** pause instead of closing in the background, recreate the window surface on return, save safely.
+7. **The rest:** movies through `AMediaCodec`, a first-run screen in place of the launcher, a Storage Access Framework
+   picker.
+
+Skate 3 stays off on Android: its sound decoder is a downloaded desktop program, which Android cannot run.
+
+## Installing the test APK
+
+1. On the phone: Settings > About phone > Software information, tap Build number seven times. Then Settings >
+   Developer options > USB debugging on.
+2. Connect it by USB and accept the prompt on the phone.
+3. `adb install -r target\android\KH2RW-debug.apk`, or run `tools/Build-Android.ps1 -Install`.
+
+Without adb: copy the APK to the phone, open it in My Files, and allow that app to install unknown apps when asked.
+
+To read its log while it runs (PowerShell): `adb logcat --pid=(adb shell pidof -s io.github.kh2rewritten)`. Bevy
+tags each line with the source line that wrote it.

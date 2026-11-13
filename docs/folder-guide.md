@@ -33,6 +33,7 @@ established.
 | Supported-source checks | [validation/src/lib.rs](../validation/src/lib.rs) |
 | Model/image viewers | [source/main/src/model_inspector.rs](../source/main/src/model_inspector.rs), [image_inspector.rs](../source/main/src/image_inspector.rs) (run inside the launcher) |
 | Motion probes | [source/main/src/bin/](../source/main/src/bin/) |
+| The Android app (test build so far) | [source/android/](../source/android/), [ANDROID.md](ANDROID.md) |
 | Build/research scripts | [tools/README.md](../tools/README.md) |
 | What has been verified | [tasks/README.md](tasks/README.md), [progress/README.md](progress/README.md) |
 

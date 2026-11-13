@@ -10,7 +10,7 @@ This repository rewrites Kingdom Hearts II Final Mix for Windows, reading the ow
 
 ## Local builds and disk use
 
-On Linux, `./build.sh` does what `build.bat` does; see [docs/LINUX.md](docs/LINUX.md). The rest of this section describes Windows.
+On Linux, `./build.sh` does what `build.bat` does; see [docs/LINUX.md](docs/LINUX.md). The Android test app has its own script, `tools/Build-Android.ps1`; see [docs/ANDROID.md](docs/ANDROID.md). The rest of this section describes Windows.
 
 Use `build.bat` for the optimized launcher with the optional `skate3` feature;
 it runs `powershell -NoProfile -File tools/Build-Launcher.ps1 -Skate3`. Without

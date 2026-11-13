@@ -19,12 +19,14 @@ members = [
     "source/extras/skateboard/source",
     "source/extras/skateboard/engine/skate-disc",
     "source/extras/skateboard/engine/skate-sim",
+    "source/android",
 ]
 # Plain `cargo build`, `cargo test` and `cargo clippy` leave out the optional
 # Skate 3 crates. Their dependencies turn on extra features in crates Bevy
 # shares (profiling, downcast-rs, approx, ...), so building them beside the
 # launcher compiles a second Bevy stack. `--features main/skate3` (or
-# `--workspace`) brings them back.
+# `--workspace`) brings them back. The Android app (`source/android`) is
+# built only by `tools/Build-Android.ps1`; on desktop targets it is empty.
 default-members = [
     "source/main",
     "source/visual",

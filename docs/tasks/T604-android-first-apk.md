@@ -1,0 +1,104 @@
+# T604 — Android: survey, plan and a first test APK (built, not run)
+
+Owner Claude, 2026-11-12, briefed by the coordinator for burba's Android port (Samsung Galaxy A36). Gate: none; this is
+platform work outside the gameplay gates, and no gate moves. Prerequisites: T333 (Linux port, the precedent), T313,
+T384, T420, T427, T431 (the memory, CPU and load numbers the plan uses). Build identity: local `main` from `f13e3443`,
+package 0.1.2, Rust 1.99.0 with the `aarch64-linux-android` target. Source: none. The test app reads no game data, and
+no install was opened.
+
+Private evidence (outside the checkout): `.local\android-port\report.md` (ignored), the build output
+`target\android\` (ignored). Android tools in `%USERPROFILE%\Android\Sdk` (outside the checkout and OneDrive): NDK
+r28c (28.2.13676358), build-tools 36.0.0 and platform 35 from Google's SDK repository, SHA-1s checked against its
+index; JDK 26 already installed.
+
+## What blocks Android
+
+Read-only survey of the code; the plan in [docs/ANDROID.md](../ANDROID.md) answers each one.
+
+1. **No entry point.** The launcher is a command-line `main`; Android loads a shared library and calls
+   `android_main`. winit refuses to build for Android unless one of Bevy's activity features is on.
+2. **No data folders.** `validation::host::local_data_root`, `steam_roots` and `install::game_documents` use XDG or
+   `home_dir()` off Windows. Android sets no usable `HOME`, so saves, manifests and logs have nowhere to go, and the
+   desktop smoke program panics on its `expect`.
+3. **No way to reach the game folder.** No folder dialog off Windows, the browser lists Linux mount points, and scoped
+   storage closes most of the phone to apps.
+4. **One full scan on the phone.** Copied files have new times, so the first session hashes the executable and the
+   twelve packages in full.
+5. **Launcher fonts.** `launcher/paint.rs` searches Windows and Linux font folders only; Android's are in
+   `/system/fonts`.
+6. **Input.** No touch handling; gilrs has only a stub on Android, and winit passes pad buttons as keys and drops axes.
+7. **Movies.** Media Foundation only (the non-Windows stub returns "unsupported").
+8. **Relaunching.** The developer test list, the viewers, the Sephiroth child runs and the out-of-host hand-over start
+   `current_exe` again with a program name. The normal game path already stays in one process (`host::run`).
+9. **Skate 3 sound.** A downloaded desktop vgmstream program; Android cannot run it. Left out.
+10. **Memory.** About 1.0-1.3 GiB committed on Windows; the working-set trim is Windows-only; the preload budget is
+    RAM minus 6 GiB.
+
+Already fine: no code selects DX12, so wgpu uses Vulkan; `source/audio` uses cpal off Windows, and cpal 0.18 uses
+AAudio through the `ndk` crate with no shared libc++; every `cfg` pair in our code is `windows`/`not(windows)`, so
+Android takes the Linux branches; there are no `build.rs` files; BC3 pages are decoded on the CPU, so no BC texture
+support is needed.
+
+## Changes
+
+- `source/android` (new package `android`, library `kh2rw_android`, `cdylib`): Bevy with `android-native-activity`
+  and wgpu's GLES backend beside Vulkan. `android_main` reads the activity's external and internal files folders,
+  then runs a full-screen window that shows the version, the folder the install would be read from (and whether the
+  game's executable is there; nothing is opened), where saves would go, the GPU and backend, the last touch and the
+  last key. It logs touches, keys and life-cycle changes to logcat, uses Android's own font from `/system/fonts`,
+  redraws only on input or once a second, and closes on Back or when sent to the background, then leaves the process.
+  The workspace forbids unsafe code; this package denies it instead, so the one exported `android_main` can opt out.
+- `source/android/AndroidManifest.xml`: NativeActivity, no Java code, minSdk 26 (AAudio), target 35, landscape,
+  libraries mapped from the APK (`extractNativeLibs="false"`), Vulkan optional, GLES 3 required.
+- `tools/Build-Android.ps1`: finds the SDK, NDK, build-tools, platform and JDK; links with the NDK's clang through
+  target-only environment variables; strips the library; `aapt2 link`; adds the library uncompressed; `zipalign -P 16`;
+  signs with the standard debug key (made once in `~\.android`). `-Install` runs `adb install -r`.
+- Workspace: `source/android` is a member, not a default member, so plain desktop builds never build it. On desktop
+  targets its library is empty. `Cargo.lock` gains the package and wgpu's GLES crates (additions only).
+- `.gitignore`, `docs/ANDROID.md`, `docs/folder-guide.md`, `tools/README.md`, `CONTRIBUTING.md`.
+
+Not changed: `rust-toolchain.toml` (the Android target is added with rustup, so desktop installs do not download it),
+the launcher, the engine crates, the smoke program.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 48,394,665 bytes (46.2 MiB), version 0.1.2 code 102 |
+| `aapt2 dump badging` | PASS: package `io.github.kh2rewritten`, minSdk 26, target 35, launchable `android.app.NativeActivity`, native code `arm64-v8a` only, GLES 3 required, Vulkan optional |
+| APK listing | PASS: `AndroidManifest.xml`, `resources.arsc`, `lib/arm64-v8a/libkh2rw_android.so` (48,377,608 bytes, stored), signature files; nothing else |
+| `zipalign -c -P 16 4` | PASS |
+| `apksigner verify -v` | PASS: v2 and v3 schemes, one signer, the debug key |
+| `llvm-readelf` on the library | PASS: ELF64 AArch64 shared object; four LOAD segments aligned 0x4000 (16 KB pages); exports `android_main` and `ANativeActivity_onCreate`; needs only `libdl`, `liblog`, `libandroid`, `libm`, `libc` |
+| `cargo clippy -p android --target aarch64-linux-android --release --locked -- -D warnings` | PASS |
+| `cargo clippy -p android --all-targets --locked -- -D warnings` (Windows host, empty library) | PASS |
+| `cargo check -p main -p android --lib --target aarch64-linux-android --release --locked` | PASS: the engine's library type-checks for Android with no source change. Not linked, not run |
+| `cargo fmt --all --check` | PASS |
+| `cargo clippy --all-targets --locked -- -D warnings` | PASS |
+| `cargo test --locked` | PASS: 1682 passed, 0 failed, 1 ignored |
+| `cargo build --locked` | PASS |
+| `cargo run -p main --locked -- --frames 180` | PASS (exit 0) |
+| `--workspace --features main/skate3` clippy and test | NOT RUN: Skate 3 files are untouched; the new member's Bevy features are a subset of the launcher's |
+| Install and run on a phone | NOT RUN: no phone connected |
+| Emulator | NOT RUN |
+
+## Uncertainty
+
+- Nothing has run on a phone or an emulator. An emulator was not tried: on this x86_64 PC it runs x86_64 system
+  images, which would run the arm64 library through Android's ARM translation, so a pass there would say little about
+  the A36.
+- Whether Bevy 0.19's NativeActivity path draws on the Adreno 710, which backend wgpu picks, how touch coordinates map,
+  and whether leaving the process on suspend is clean are all unverified.
+- The library is 46 MiB stripped at `opt-level = 3`; size options are untried.
+
+## Verdict
+
+PASS for the build: the APK builds, is aligned and signed, and holds the arm64 library with the exported entry point
+and no non-system libraries; desktop checks pass. NOT RUN on a device: the window, text, touch, keys and closing are
+untested.
+
+## Next
+
+On burba's phone: install, open, touch, press Back, send to the background; send `adb logcat` output. Then milestone 2
+of `docs/ANDROID.md`: start the host from `android_main`, with folders from the activity, `/system/fonts`, and no
+relaunching.

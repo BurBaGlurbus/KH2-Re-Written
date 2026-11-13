@@ -38,6 +38,10 @@
 !/source/extras/skateboard/source/src/**/*.rs
 !/source/extras/skateboard/engine/*/Cargo.toml
 !/source/extras/skateboard/engine/*/src/**/*.rs
+# The Android app: its native library and the manifest the APK is linked from.
+!/source/android/Cargo.toml
+!/source/android/AndroidManifest.xml
+!/source/android/src/**/*.rs
 !/source/main/examples/*.rs
 !/source/main/src/**/*.wgsl
 !/source/data/examples/*.rs

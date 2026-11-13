@@ -95,6 +95,7 @@ actions. It previews their animations without executing the combat callbacks.
 |---|---|---|
 | `Compare-CandidateNames.ps1` | Candidate-only name metadata, following pinned OpenKH name generation | T006 |
 | `Build-Launcher.ps1` | Builds `KH2RW Launcher.exe` (viewers inside) and removes other top-level executables; `-Debug`, `-Skate3`, `-Timings` | T126 |
+| `Build-Android.ps1` | Builds the Android test app into `target\android\KH2RW-debug.apk` (debug-signed, arm64); `-Sdk`, `-Dev`, `-Install`; see [docs/ANDROID.md](../docs/ANDROID.md) | T604 |
 | `New-TaskIndex.ps1` | Regenerates `docs/tasks/README.md` from the task records | none (documentation tool) |
 
 ## Fixtures
