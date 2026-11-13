@@ -1640,6 +1640,18 @@ impl Player {
             .map(|w| w.3 as u16)
     }
 
+    /// Motion range 20 (FUN_14040d810 case 0x14): a command offered on the
+    /// manager's record 1 each tick the range holds (M_EX770's capture 254
+    /// holds Sparkle Ray, command 28).
+    pub fn offered_command(&self, clips: &Clips) -> Option<u16> {
+        let frame = self.motion_frame(clips);
+        self.clip(clips)
+            .windows
+            .iter()
+            .find(|w| w.2 == 20 && (w.0..=w.1).contains(&frame))
+            .map(|w| w.3 as u16)
+    }
+
     /// Whether range 46 covers the current motion frame.
     pub fn first_person_blocked(&self, clips: &Clips) -> bool {
         Clip::within(&self.clip(clips).no_first_person, self.motion_frame(clips))

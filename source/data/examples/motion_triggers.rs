@@ -35,19 +35,37 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("slot {slot}: empty");
             continue;
         };
-        for t in motion_trigger::inspect_anb(anb)? {
-            for r in &t.records.ranges {
-                println!(
-                    "slot {slot} range {}..{} kind {} {:?}",
-                    r.start_frame, r.end_frame, r.trigger, r.parameters
-                );
-            }
-            for f in &t.records.frames {
-                println!(
-                    "slot {slot} frame {} kind {} {:?}",
-                    f.frame, f.trigger, f.parameters
-                );
-            }
+        print_triggers(&format!("slot {slot}"), anb)?;
+        // A capture slot holds one motion per victim rig, each a BAR of its
+        // own named by the rig.
+        for e in &bar::read_bar(anb)?.entries {
+            let Some(inner) = usize::try_from(e.offset)
+                .ok()
+                .and_then(|at| anb.get(at..at + e.size as usize))
+                .filter(|b| b.starts_with(b"BAR"))
+            else {
+                continue;
+            };
+            let rig = String::from_utf8_lossy(&e.name_bytes).into_owned();
+            print_triggers(&format!("slot {slot} rig {rig}"), inner)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_triggers(label: &str, anb: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    for t in motion_trigger::inspect_anb(anb)? {
+        for r in &t.records.ranges {
+            println!(
+                "{label} range {}..{} kind {} {:?}",
+                r.start_frame, r.end_frame, r.trigger, r.parameters
+            );
+        }
+        for f in &t.records.frames {
+            println!(
+                "{label} frame {} kind {} {:?}",
+                f.frame, f.trigger, f.parameters
+            );
         }
     }
     Ok(())

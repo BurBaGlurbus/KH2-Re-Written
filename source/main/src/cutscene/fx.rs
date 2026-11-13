@@ -523,6 +523,16 @@ impl Fx {
             }
         }
         self.spawned_effects = alive;
+        // Each crowd stands from its SeqMob to the SeqLeave on its actor; a
+        // crowd made again starts with its members' first look
+        // (crowd_shots.rs).
+        for c in &mut self.crowds {
+            let standing = super::crowd_shots::standing(&c.spans, frame);
+            if standing && !c.standing && c.shown {
+                super::crowd_shots::renew(&mut c.members);
+            }
+            c.standing = standing;
+        }
         // The event crowds' pools (FUN_140412b90): each record follows its
         // object (FUN_14041f100) and is a point of the object's own program
         // 203 groups (FUN_140412450 → FUN_1404d7ed0), as the field's crowds.
@@ -532,7 +542,7 @@ impl Fx {
             for c in self
                 .crowds
                 .iter_mut()
-                .filter(|c| c.object == enemy::crowd::N_MU060_OBJECT && (c.frame as f32) <= frame)
+                .filter(|c| c.object == enemy::crowd::N_MU060_OBJECT && c.standing)
             {
                 enemy::crowd::wave(&mut c.members, *z);
             }
@@ -556,7 +566,7 @@ impl Fx {
         }
         self.waves.retain(|w| w.1 >= 0.);
         for c in &mut self.crowds {
-            if (c.frame as f32) > frame {
+            if !c.standing {
                 continue;
             }
             let mut list = Vec::new();
@@ -583,7 +593,7 @@ impl Fx {
                 c.shown = true;
                 self.log
                     .push(serde_json::json!({"event":"event_crowd","actor":c.actor,
-                    "frame":frame,"members":c.members.len(),"quads":list.len(),
+                    "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len(),
                     "at":c.at,"first":c.members.first().map(|m| m.position)}));
             }
             if !list.is_empty() {

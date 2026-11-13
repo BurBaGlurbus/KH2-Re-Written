@@ -3,6 +3,7 @@
 //! Axel fight in Betwixt and Between — from the event script's own cameras,
 //! actors, motions, voices, music and subtitles.
 pub(crate) mod blur;
+mod crowd_shots;
 mod fx;
 mod layout;
 mod load;

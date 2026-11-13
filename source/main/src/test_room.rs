@@ -83,6 +83,7 @@ pub mod mission_readout;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
+pub mod sora_capture;
 pub mod spot_sounds;
 pub mod struggle_orbs;
 pub mod tutorial_pause;
@@ -10396,6 +10397,8 @@ pub fn simulate(
             step
         }
     };
+    // A captor's land motion on touching down (sora_capture.rs).
+    sora_capture::after_tick(&mut game, step.landed);
     keyblade_tick(&mut game, tick);
     if game.magic_tour && magic_tour::probing(tick, game.magic_shift) {
         let p = &game.sora.player;

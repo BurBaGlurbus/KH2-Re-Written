@@ -371,11 +371,14 @@ impl rc::Env for World<'_> {
 /// reaction's tail for the window, range 26 for the state, also of the
 /// motions a summon's limit captures him in (Genie's 543 chains to the 535
 /// of capture 253, Stitch's 527 to the 600 of his).
-fn sora_actor(game: &Game) -> rc::Actor {
+fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
     rc::Actor {
         no_control: game.sora.player.no_control(&game.clips),
         state: game.sora.player.reaction_state(&game.clips),
         window: game.sora.player.can_command(&game.clips),
+        // +0x18c bit 17 with +0x638: range 20 of a captured motion
+        // (FUN_14040d810 case 0x14, sora_capture.rs).
+        takes: super::sora_capture::offer(game, captor).map(|(c, _)| c),
         ..Default::default()
     }
 }
@@ -613,9 +616,12 @@ pub fn tick(
     }));
     let triangle = std::mem::take(&mut game.rc_queued) || tour_press(&game, shown, tick);
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
-    let sora = sora_actor(&game);
+    let sora = sora_actor(&game, state.captor);
     let battle = inputs.sora.battle;
-    let mut press = rc::press(
+    // The partner's mode 7 command (capture 253's Sparkle Ray) is only
+    // shown; the press takes it from record 1 once Sora lands
+    // (sora_capture.rs).
+    let press = rc::press(
         &mut state.slot,
         rc::Manager::default(),
         triangle,
@@ -630,25 +636,6 @@ pub fn tick(
             rc::usable(row, &sora, Some(&target), battle)
         },
     );
-    // [Tour aid] The crowd sweep aid sends the partner's mode 7 command on,
-    // which FUN_1403b2340 itself does not take (`crowd::sweep_aid`).
-    if press == Some(rc::Press::Ignored)
-        && game.crowd_tour
-        && super::crowd::sweep_aid()
-        && let (Some(c), Some(r)) = (shown, row)
-        && c.source == rc::Source::Partner
-        && c.target.owner < SORA
-    {
-        game.event(
-            serde_json::json!({"event":"reaction_partner_forced","tick":tick,
-            "command":c.command,"owner":c.target.owner,"mode":c.mode}),
-        );
-        press = Some(rc::Press::Taken {
-            command: r.id,
-            argument: r.argument,
-            cost: r.cost,
-        });
-    }
     match press {
         Some(rc::Press::Taken { command, .. }) => {
             if game.crowd_tour && super::crowd::sweep_aid() {
@@ -860,7 +847,7 @@ fn inputs(
         yaw: game.sora.player.yaw,
         battle,
         no_control: game.sora.player.no_control(&game.clips),
-        state: sora_actor(game).state,
+        state: sora_actor(game, state.captor).state,
         form: drive.filter(|d| d.active).map_or(0, |d| d.form),
         // FUN_1403b6a10 refuses everything for +0xde0 == 0xc, a state the
         // room's forms never take [U: which]; Antiform (6) only dims the
@@ -946,7 +933,11 @@ fn inputs(
                     },
                 )
             })
-        });
+        })
+        // Range 20 of the motion a captor plays on Sora (sora_capture.rs).
+        // [I] Which of several writers of record 1 in one tick wins is not
+        // traced; this one is taken when no other offers.
+        .or_else(|| super::sora_capture::offer(game, state.captor));
     // Mickey's record 1 (FUN_140414eb0) while his turn runs.
     let offered = super::mickey::offer(game)
         .map(|c| {

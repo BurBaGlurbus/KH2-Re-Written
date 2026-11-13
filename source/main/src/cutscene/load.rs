@@ -88,6 +88,10 @@ pub struct EventCrowd {
     pub members: Vec<enemy::crowd::Member>,
     /// Its first frame was reported.
     pub shown: bool,
+    /// The frames it stands (`crowd_shots::spans`), and whether it stood
+    /// last frame.
+    pub spans: Vec<(f32, f32)>,
+    pub standing: bool,
 }
 
 pub struct Loaded {
@@ -231,6 +235,8 @@ fn event_crowds(
             sprites,
             members,
             shown: false,
+            spans: super::crowd_shots::spans(commands, *actor),
+            standing: false,
         });
     }
     out

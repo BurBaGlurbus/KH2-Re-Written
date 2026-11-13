@@ -26,11 +26,10 @@ pub fn end() -> u64 {
 }
 /// `KH2RW_TOUR_CROWD_SWEEP=1` [tour aid]: the tour takes the reaction
 /// commands the crowd's enemies offer (Triangle every 2 ticks), leaves Sora
-/// free from the first one on (so a script's jump and capture move him), and
-/// sends the partner's command (M_EX770's Sparkle Ray, 28, in mode 7) to the
-/// partner as a taken command would be. The executable's press
-/// (FUN_1403b2340) takes only modes below 4; what takes mode 7 there was
-/// not found [U], so this last step is the tour's, not the game's.
+/// free from the first one on (so a script's jump and capture move him).
+/// M_EX770's Sparkle Ray (28) is pressed the game's way: once Sora lands in
+/// the robot's capture 254, its range 20 offers it on record 1
+/// (`sora_capture`).
 pub fn sweep_aid() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KH2RW_TOUR_CROWD_SWEEP").is_some())

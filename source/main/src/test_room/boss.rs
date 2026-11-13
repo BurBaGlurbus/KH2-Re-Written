@@ -467,6 +467,8 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             if played {
                 game.action_started = tick;
             }
+            // A land motion from this captor's set (sora_capture.rs).
+            super::sora_capture::set_land(object, land);
             game.event(serde_json::json!({"event":"boss_sora_fall","tick":tick,
                 "fall":fall,"land":land,"played":played}));
         }
