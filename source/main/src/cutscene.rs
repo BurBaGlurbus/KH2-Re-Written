@@ -337,7 +337,10 @@ fn room_animation(
         // keep theirs) [I: an area without fog gets none from the event].
         for (_, m) in materials.iter_mut() {
             if m.extension.colour.w > 0. {
-                m.extension = ext.clone();
+                m.extension = visual::area_fog::FogExt {
+                    unlit: m.extension.unlit,
+                    ..ext.clone()
+                };
             }
         }
     }

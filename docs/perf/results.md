@@ -294,3 +294,18 @@ Final figures, 2026-11-13: `main` `d3937e2d` (with the perf-record patch) agains
 Only the world map's CPU change stands above the spread. A cold start was not measured (it needs an administrator's file-cache purge).
 
 Moved code costs the same. A `perf-trace` run puts the rewrite's own systems under 1 ms of a frame (mesh uploads 0.18 ms, the party's `present` 0.17 ms, Sora's `present` 0.13 ms); the main thread is busy about 3.1 ms and the render app about 3.8 ms, almost all of it Bevy's pipeline. See [the task record](../tasks/T650-readability-refactor.md).
+
+## Lighter GPU frame (T713)
+
+Measured 2026-11-14 on burba's settings (2560x1440 Borderless, Resolution 200% so a 5120x2880 scene, cap 240,
+Motion Smoothing on; RTX 2070 SUPER), release `perf-diag` builds of `120f691a` with GPU timers added (before) and
+T713 (after), two alternating unattended runs each, `KH2RW_GPU_PASSES=1`. Sum of the GPU passes per frame:
+
+| Scene | Before (ms) | After (ms) | Opaque pass (ms) |
+|---|---|---|---|
+| Arena field | 1.31, 1.44 | 0.90, 0.86 | 0.46, 0.49 → 0.21, 0.21 |
+| Twilight Town | 1.93, 2.02 | 1.68, 1.68 | 0.89, 1.02 → 0.87, 0.81 |
+
+The glow's alpha reset (0.14 to 0.28 ms) is gone, and unlit room materials skip Bevy's lighting code. At 240 FPS
+the field used under one core before and after. Captures match within the run-to-run noise of the old build.
+See [the task record](../tasks/T713-lighter-gpu-frame.md).

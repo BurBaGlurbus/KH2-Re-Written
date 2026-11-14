@@ -65,6 +65,7 @@ pub fn tinted_colour(tint: [u8; 3]) -> Option<Vec4> {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(FogKey)]
 pub struct FogExt {
     /// (-1/(far-near), far/(far-near), min/255, max/255); enabled flag in w
     /// of `colour`.
@@ -72,6 +73,23 @@ pub struct FogExt {
     pub param: Vec4,
     #[uniform(100)]
     pub colour: Vec4,
+    /// The base material is unlit (copied from it by [`material`]): its
+    /// pipeline is built without Bevy's lighting code, which an unlit draw
+    /// never runs but whose registers slowed every fragment (T713: the
+    /// opaque pass about 30% faster, the same colours).
+    pub unlit: bool,
+}
+
+/// [`FogExt`]'s part of the pipeline key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FogKey {
+    unlit: bool,
+}
+
+impl From<&FogExt> for FogKey {
+    fn from(ext: &FogExt) -> Self {
+        FogKey { unlit: ext.unlit }
+    }
 }
 
 impl MaterialExtension for FogExt {
@@ -98,6 +116,11 @@ impl MaterialExtension for FogExt {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.unlit
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("FOG_UNLIT".into());
+        }
         if crate::glow::keeps_alpha(key.mesh_key) {
             let blend = key.mesh_key & MeshPipelineKey::BLEND_RESERVED_BITS;
             if blend == MeshPipelineKey::BLEND_OPAQUE {
@@ -127,6 +150,7 @@ impl FogExt {
                         p.colour[2] as f32 / 255.,
                         1.,
                     ),
+                    unlit: false,
                 }
             }
             None => FogExt::default(),
@@ -135,10 +159,11 @@ impl FogExt {
 }
 
 pub fn material(base: StandardMaterial, fogged: bool) -> FogMaterial {
-    ExtendedMaterial {
-        base,
-        extension: FogExt::from_params(if fogged { current() } else { None }),
-    }
+    let extension = FogExt {
+        unlit: base.unlit,
+        ..FogExt::from_params(if fogged { current() } else { None })
+    };
+    ExtendedMaterial { base, extension }
 }
 
 /// `Assets<FogMaterial>::add` for a plain base material, fogged with the

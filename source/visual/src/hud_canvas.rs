@@ -22,6 +22,7 @@ use bevy::{
     prelude::*,
     render::{
         ExtractSchedule, MainWorld, Render, RenderApp, RenderStartup, RenderSystems,
+        diagnostic::RecordDiagnostics,
         render_asset::RenderAssets,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
@@ -712,6 +713,8 @@ fn draw(
         };
         steps.push((pipeline, group, b.indices.clone()));
     }
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let target = image.texture.create_view(&TextureViewDescriptor {
         label: Some("hud canvas target"),
         format: Some(DRAWN),
@@ -738,6 +741,7 @@ fn draw(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let span = diagnostics.pass_span(&mut pass, "hud_canvas");
         pass.set_vertex_buffer(0, vertex.slice(..));
         pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
         for (pipeline, group, indices) in steps {
@@ -745,6 +749,7 @@ fn draw(
             pass.set_bind_group(0, group, &[]);
             pass.draw_indexed(indices, 0, 0..1);
         }
+        span.end(&mut pass);
     }
     {
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -763,9 +768,11 @@ fn draw(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let span = diagnostics.pass_span(&mut pass, "hud_canvas_resolve");
         pass.set_render_pipeline(resolve);
         pass.set_bind_group(0, &targets.drawn_group, &[]);
         pass.draw(0..3, 0..1);
+        span.end(&mut pass);
     }
     gpu.pending = None;
 }

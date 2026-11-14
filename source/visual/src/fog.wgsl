@@ -26,11 +26,17 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     var pbr_input = pbr_input_from_standard_material(vertex_output, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
+#ifdef FOG_UNLIT
+    // An unlit material's pipeline (`FogExt::unlit`): the branch below
+    // without its lit side.
+    out.color = pbr_input.material.base_color;
+#else
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
     } else {
         out.color = pbr_input.material.base_color;
     }
+#endif
     if fog.colour.w > 0.5 {
         let w = -(view.view_from_world * vec4<f32>(vertex_output.world_position.xyz, 1.0)).z;
         let f = clamp(fog.param.x * w + fog.param.y, fog.param.z, fog.param.w);

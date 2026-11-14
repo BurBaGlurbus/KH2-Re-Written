@@ -17,6 +17,7 @@ use bevy::{
     render::{
         ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
+        diagnostic::RecordDiagnostics,
         render_resource::{
             BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent,
             BlendFactor, BlendOperation, BlendState, BufferInitDescriptor, BufferUsages,
@@ -397,7 +398,10 @@ fn refract(
         occlusion_query_set: None,
         multiview_mask: None,
     };
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = ctx.begin_tracked_render_pass(descriptor);
+    let span = diagnostics.pass_span(&mut pass, "refraction");
     pass.set_bind_group(0, &group, &[]);
     for (pipeline, list) in &lists {
         if let Some((buffer, count)) = list {
@@ -406,6 +410,7 @@ fn refract(
             pass.draw(0..*count, 0..1);
         }
     }
+    span.end(&mut pass);
 }
 
 pub struct RefractionPlugin;

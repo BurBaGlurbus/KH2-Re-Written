@@ -15,6 +15,7 @@
 //! back to 1 when it is done.
 use bevy::{
     asset::{AssetPath, embedded_asset, embedded_path},
+    camera::CameraOutputMode,
     color::LinearRgba,
     core_pipeline::{
         FullscreenShader,
@@ -27,6 +28,7 @@ use bevy::{
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
+        diagnostic::RecordDiagnostics,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
@@ -376,8 +378,61 @@ struct GlowView {
     vertices: Buffer,
 }
 
+/// The alpha reset's pipeline, on a view whose output still needs it.
 #[derive(Component)]
 struct GlowReset(CachedRenderPipelineId);
+
+/// The scene's alpha is only the stencil, and nothing after the glow reads
+/// it but the copy into the camera's target. A [`Glow`] camera that is the
+/// first to write its target (Bevy's plain copy) instead copies the colour
+/// and keeps the target's cleared alpha of 1: the same picture without a
+/// full-screen pass that rewrote every pixel's alpha each frame (0.14 ms at
+/// 5120x2880, T713). Others keep the reset.
+const KEEP_CLEARED_ALPHA: BlendState = BlendState {
+    color: BlendComponent::REPLACE,
+    alpha: BlendComponent {
+        src_factor: BlendFactor::Zero,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
+
+/// Gives each [`Glow`] view it can the opaque copy of [`KEEP_CLEARED_ALPHA`]
+/// (before Bevy picks the copy's pipeline), with its clear's alpha at 1.
+fn opaque_output(global: Res<ClearColor>, mut views: Query<&mut ExtractedCamera, With<Glow>>) {
+    for mut camera in &mut views {
+        if camera.sorted_camera_index_for_target != 0 {
+            continue;
+        }
+        let CameraOutputMode::Write {
+            blend_state: None,
+            clear_color,
+        } = camera.output_mode
+        else {
+            continue;
+        };
+        let colour = match clear_color {
+            ClearColorConfig::Default => global.0,
+            ClearColorConfig::Custom(c) => c,
+            ClearColorConfig::None => continue,
+        };
+        camera.output_mode = CameraOutputMode::Write {
+            blend_state: Some(KEEP_CLEARED_ALPHA),
+            clear_color: ClearColorConfig::Custom(colour.with_alpha(1.)),
+        };
+    }
+}
+
+/// Whether a view's copy leaves an opaque alpha without the reset.
+fn copies_opaque(camera: &ExtractedCamera) -> bool {
+    matches!(
+        camera.output_mode,
+        CameraOutputMode::Write {
+            blend_state: Some(KEEP_CLEARED_ALPHA),
+            ..
+        }
+    )
+}
 
 /// The vertices of the last size seen.
 #[derive(Resource, Default)]
@@ -398,8 +453,12 @@ fn prepare(
         let format = target.main_texture_format();
         let mut id =
             |kind, format| pipelines.specialize(&pipeline_cache, &pipeline, Key { kind, format });
-        let reset = id(Kind::Reset, format);
-        commands.entity(entity).insert(GlowReset(reset));
+        if copies_opaque(camera) {
+            commands.entity(entity).remove::<GlowReset>();
+        } else {
+            let reset = id(Kind::Reset, format);
+            commands.entity(entity).insert(GlowReset(reset));
+        }
         let size = camera.physical_target_size.unwrap_or_default();
         if !glow.on || size.x < 4 || size.y < 4 {
             commands.entity(entity).remove::<GlowView>();
@@ -469,6 +528,7 @@ fn prepare(
 /// One pass: its quads, each with its pipeline, from one source.
 fn run(
     ctx: &mut RenderContext,
+    span: &'static str,
     target: &TextureView,
     keep: bool,
     vertices: &Buffer,
@@ -494,7 +554,10 @@ fn run(
         occlusion_query_set: None,
         multiview_mask: None,
     };
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = ctx.begin_tracked_render_pass(descriptor);
+    let span = diagnostics.pass_span(&mut pass, span);
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.set_blend_constant(LinearRgba::new(0.5, 0.5, 0.5, 0.5));
     for (pipeline, group, quad) in draws {
@@ -504,6 +567,7 @@ fn run(
         }
         pass.draw(quad * QUAD_VERTICES..(quad + 1) * QUAD_VERTICES, 0..1);
     }
+    span.end(&mut pass);
 }
 
 /// The pass's bind groups by the texture view each samples: the views live
@@ -516,7 +580,7 @@ const KEPT_GLOW_GROUPS: usize = 8;
 
 /// FUN_140169bd0.
 fn glow(
-    view: ViewQuery<(&ViewTarget, &GlowReset, Option<&GlowView>)>,
+    view: ViewQuery<(&ViewTarget, Option<&GlowReset>, Option<&GlowView>)>,
     cache: Res<PipelineCache>,
     pipeline: Res<GlowPipeline>,
     mut kept: Local<GlowGroups>,
@@ -558,6 +622,7 @@ fn glow(
             let v = &g.vertices;
             run(
                 &mut ctx,
+                "glow_mask",
                 &g.full.default_view,
                 false,
                 v,
@@ -565,6 +630,7 @@ fn glow(
             );
             run(
                 &mut ctx,
+                "glow_quarter",
                 &g.b.default_view,
                 false,
                 v,
@@ -575,6 +641,7 @@ fn glow(
                 for (to, from) in [(&g.a, &from_b), (&g.b, &from_a)] {
                     run(
                         &mut ctx,
+                        "glow_blur",
                         &to.default_view,
                         false,
                         v,
@@ -583,11 +650,19 @@ fn glow(
                     quad += 2;
                 }
             }
-            run(&mut ctx, scene, true, v, &[(add, Some(&from_b), quad)]);
+            run(
+                &mut ctx,
+                "glow_add",
+                scene,
+                true,
+                v,
+                &[(add, Some(&from_b), quad)],
+            );
         }
     }
-    // The stencil is done with; the frame goes on with an opaque alpha.
-    if let Some(pipeline) = cache.get_render_pipeline(reset.0) {
+    // The stencil is done with; the frame goes on with an opaque alpha
+    // (unless the copy into the target makes it opaque: `opaque_output`).
+    if let Some(pipeline) = reset.and_then(|r| cache.get_render_pipeline(r.0)) {
         let descriptor = RenderPassDescriptor {
             label: Some("glow reset"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -604,9 +679,13 @@ fn glow(
             occlusion_query_set: None,
             multiview_mask: None,
         };
+        let diagnostics = ctx.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let mut pass = ctx.begin_tracked_render_pass(descriptor);
+        let span = diagnostics.pass_span(&mut pass, "glow_reset");
         pass.set_render_pipeline(pipeline);
         pass.draw(0..3, 0..1);
+        span.end(&mut pass);
     }
 }
 
@@ -633,6 +712,7 @@ impl Plugin for GlowPlugin {
             .init_resource::<SpecializedRenderPipelines<GlowPipeline>>()
             .init_resource::<GlowGeometry>()
             .add_systems(RenderStartup, init_pipeline)
+            .add_systems(Render, opaque_output.in_set(RenderSystems::PrepareViews))
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
