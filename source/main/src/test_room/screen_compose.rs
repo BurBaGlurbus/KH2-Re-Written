@@ -98,7 +98,7 @@ pub fn afterimage(
     after.blur.feed(weight, advance, &mut cameras, &mut meshes);
 }
 
-/// The HUD canvas follows the window's size: one canvas pixel per window
+/// The HUD canvas follows the picture's size: one canvas pixel per screen
 /// pixel, so the HD sheets are sampled at the screen's density (the
 /// installed game's HUD is sharp at the window's resolution, owner
 /// report). A canvas at the sheets' own texel scale came out soft once
@@ -115,10 +115,15 @@ pub fn resize_hud(
         return;
     };
     let Some(sheet) = c.hud_sheet else { return };
-    if hud.compare.is_some() || w.physical_width() == 0 || w.physical_height() == 0 {
+    if hud.compare.is_some() {
         return;
     }
-    let scale = hud_scale([w.physical_width(), w.physical_height()]);
+    // The 16:9 picture's pixels, not the window's (a window of another
+    // shape has bars beside the picture).
+    let Some(picture) = visual::overlay::picture_size(w) else {
+        return;
+    };
+    let scale = hud_scale(picture);
     if scale == hud.scale {
         return;
     }
@@ -144,7 +149,10 @@ pub fn hud_scale(window: [u32; 2]) -> [f32; 2] {
     [0, 1].map(|i| window[i].clamp(1, 8192) as f32 / canvas[i])
 }
 
-/// The scene image (and the afterimage's pictures) follow the window's size.
+/// The scene image (and the afterimage's pictures) follow the view in the
+/// window (`visual::overlay::view_rect`: wider than 16:9 on an ultrawide
+/// window); the talk dissolve's snapshot follows it too, at the view's own
+/// size.
 pub fn resize_scene(
     compose: Option<ResMut<Compose>>,
     after: Option<Res<Afterimage>>,
@@ -156,31 +164,39 @@ pub fn resize_scene(
     let (Some(mut c), Ok(w)) = (compose, windows.single()) else {
         return;
     };
-    // The Resolution setting scales the scene against the window.
-    let scale = settings.current.scale();
     c.stable_frames += 1;
     // A minimized window reports no size; keep the target for the restore.
-    if w.physical_width() == 0 || w.physical_height() == 0 {
+    let Some(view) = visual::overlay::view_size(w) else {
         return;
+    };
+    // The Resolution setting scales the scene against the view.
+    let size = visual::overlay::scaled_target(view, settings.current.scale());
+    if let Some(s) = c.snapshot_sheet
+        && frame.sheets[s].size != view
+    {
+        resize_image(&frame.sheets[s].image, view, &mut images);
+        frame.sheets[s].size = view;
     }
-    let size = [w.physical_width(), w.physical_height()]
-        .map(|v| ((v as f32 * scale).round() as u32).clamp(1, 8192));
     if frame.sheets[c.scene_sheet].size == size {
         return;
     }
     c.stable_frames = 0;
-    if let Some(mut image) = images.get_mut(&c.scene) {
-        image.resize(Extent3d {
-            width: size[0],
-            height: size[1],
-            depth_or_array_layers: 1,
-        });
-    }
+    resize_image(&c.scene, size, &mut images);
     frame.sheets[c.scene_sheet].size = size;
     if let Some(after) = after {
         after.blur.resize(size, &mut images, &mut frame);
     }
     info!("scene target resized to {}x{}", size[0], size[1]);
+}
+
+fn resize_image(image: &Handle<Image>, [width, height]: [u32; 2], images: &mut Assets<Image>) {
+    if let Some(mut image) = images.get_mut(image) {
+        image.resize(Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        });
+    }
 }
 
 /// The scene, then the dissolve snapshot fading out over it, then the HUD
@@ -207,11 +223,11 @@ pub fn compose_2d(
         .as_ref()
         .filter(|a| a.on)
         .map_or(c.scene_sheet, |a| a.blur.sheet());
-    frame.full_screen(scene, [b, b, b, 1.]);
+    frame.full_view(scene, [b, b, b, 1.]);
     if let (Some(s), Some(t)) = (c.snapshot_sheet, &talk)
         && t.dissolve > 0
     {
-        frame.full_screen(s, [1., 1., 1., t.dissolve as f32 / DISSOLVE_FRAMES as f32]);
+        frame.full_view(s, [1., 1., 1., t.dissolve as f32 / DISSOLVE_FRAMES as f32]);
     }
     let camp_open = camp.is_some_and(|c| c.menu_up()) || game_over.is_some_and(|g| g.hides_hud());
     if let Some(h) = c.hud_sheet

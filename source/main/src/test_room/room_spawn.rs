@@ -1368,9 +1368,11 @@ pub fn setup(
     }
     // The 3D scene renders into an image the 2D pass composes first, so
     // every 2D layer blends in gamma space as the exe's framebuffer does.
+    // (`resize_scene` sizes it to the view each frame after.)
     let size = windows
         .single()
-        .map(|w| [w.physical_width().max(1), w.physical_height().max(1)])
+        .ok()
+        .and_then(visual::overlay::view_size)
         .unwrap_or([1280, 720]);
     compose.scene = images.add(visual::room::render_target(
         size[0],

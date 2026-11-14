@@ -605,6 +605,8 @@ struct Look {
 fn spawn_drawing(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.spawn((
         TouchCamera,
+        // Laid out in window pixels, over the bars too.
+        visual::overlay::FullWindow,
         Camera2d,
         Camera {
             order: 1000,

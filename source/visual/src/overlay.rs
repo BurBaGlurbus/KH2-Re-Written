@@ -148,8 +148,130 @@ impl Plugin for Ui2dPlugin {
                 (
                     present.before(AssetEventSystems),
                     rebind_resized.after(AssetEventSystems),
+                    letterbox.before(bevy::camera::CameraUpdateSystems),
                 ),
             );
+    }
+}
+
+/// A camera drawing to the window that keeps the whole window rather than
+/// the view (the touch controls, laid out in window pixels).
+#[derive(Component)]
+pub struct FullWindow;
+
+/// Where the 16:9 picture sits in a window `size` physical pixels: the
+/// whole window when it is 16:9 to within a pixel, else the largest 16:9
+/// rectangle centred in it. The 2D layout (HUD, menus, the launcher) is
+/// made for 16:9 and stays in this rectangle, never stretched.
+pub fn picture_rect(size: UVec2) -> Option<URect> {
+    let (w, h) = (u64::from(size.x), u64::from(size.y));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // The width a 16:9 picture of this height takes, rounded.
+    let wide = (h * 32 + 9) / 18;
+    let (pw, ph) = if wide.abs_diff(w) <= 1 {
+        (w, h)
+    } else if wide < w {
+        (wide, h)
+    } else {
+        (w, ((w * 18 + 16) / 32).clamp(1, h))
+    };
+    let at = UVec2::new(((w - pw) / 2) as u32, ((h - ph) / 2) as u32);
+    Some(URect::from_corners(
+        at,
+        at + UVec2::new(pw as u32, ph as u32),
+    ))
+}
+
+/// The picture's size in physical pixels for a window (none while it is
+/// minimized).
+pub fn picture_size(window: &Window) -> Option<[u32; 2]> {
+    picture_rect(window.physical_size()).map(|r| r.size().to_array())
+}
+
+/// Where the view (the 3D scene and the cameras drawing to the window)
+/// sits in a window `size` physical pixels. A window wider than 16:9
+/// (ultrawide, 21:9 or 32:9) is filled: the scene keeps its height and
+/// field of view and shows more at the sides, with the 2D layout in the
+/// centred 16:9 picture. A taller one (16:10, 4:3) shows the 16:9 picture
+/// with black bars above and below, so nothing is cropped or stretched.
+pub fn view_rect(size: UVec2) -> Option<URect> {
+    let picture = picture_rect(size)?;
+    Some(if picture.height() == size.y {
+        URect::from_corners(UVec2::ZERO, size)
+    } else {
+        picture
+    })
+}
+
+/// The view's size in physical pixels for a window (none while it is
+/// minimized).
+pub fn view_size(window: &Window) -> Option<[u32; 2]> {
+    view_rect(window.physical_size()).map(|r| r.size().to_array())
+}
+
+/// A render target for `picture` drawn at `scale` (the Resolution
+/// setting): both sides scaled alike, so the picture keeps its shape when
+/// the 8192-texel side limit wgpu promises cuts the scale.
+pub fn scaled_target(picture: [u32; 2], scale: f32) -> [u32; 2] {
+    let long = picture[0].max(picture[1]).max(1) as f32;
+    let scale = scale.min(8192. / long);
+    picture.map(|v| ((v as f32 * scale).round() as u32).clamp(1, 8192))
+}
+
+/// Puts every camera drawing to the window inside the view (`view_rect`;
+/// the rest of the window stays black) and widens the 2D layer's layout
+/// across a view wider than 16:9, so the layout keeps its 16:9 picture in
+/// the centre at its own proportions.
+fn letterbox(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut cameras: Query<(&mut Camera, &bevy::camera::RenderTarget), Without<FullWindow>>,
+    mut layouts: Query<&mut Projection, With<Ui2dCamera>>,
+    mut frame: ResMut<Ui2dFrame>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let size = window.physical_size();
+    let Some(view) = view_rect(size) else { return };
+    let picture = picture_rect(size).unwrap_or(view);
+    let widen = view.width() as f32 / picture.width().max(1) as f32;
+    if frame.widen != widen {
+        frame.widen = widen;
+    }
+    let layout = ScalingMode::Fixed {
+        width: WIDE_WIDTH * widen,
+        height: HEIGHT,
+    };
+    for mut projection in &mut layouts {
+        if let Projection::Orthographic(o) = projection.as_ref()
+            && !matches!(o.scaling_mode, ScalingMode::Fixed { width, height }
+                if width == WIDE_WIDTH * widen && height == HEIGHT)
+            && let Projection::Orthographic(o) = projection.as_mut()
+        {
+            o.scaling_mode = layout;
+        }
+    }
+    let want = Some(view)
+        .filter(|r| r.size() != size)
+        .map(|r| (r.min, r.size()));
+    for (mut camera, target) in &mut cameras {
+        if !matches!(
+            target,
+            bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Primary)
+        ) {
+            continue;
+        }
+        let now = camera
+            .viewport
+            .as_ref()
+            .map(|v| (v.physical_position, v.physical_size));
+        if now != want {
+            camera.viewport = want.map(|(at, size)| bevy::camera::Viewport {
+                physical_position: at,
+                physical_size: size,
+                ..default()
+            });
+        }
     }
 }
 
@@ -221,6 +343,9 @@ pub struct Sheet {
 #[derive(Resource, Default)]
 pub struct Ui2dFrame {
     pub sheets: Vec<Sheet>,
+    /// The view's width over the 16:9 picture's (above 1 on an ultrawide
+    /// window; 0 until the first frame sets it).
+    pub widen: f32,
     pub draws: Vec<(usize, Vec<Quad>)>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
@@ -273,11 +398,26 @@ impl Ui2dFrame {
         self.sheets.len() - 1
     }
 
-    /// A whole-window quad of `sheet` (its full texel extent) tinted by
-    /// `rgba`.
+    /// A quad of `sheet` (its full texel extent) over the 16:9 picture,
+    /// tinted by `rgba`.
     pub fn full_screen(&mut self, sheet: usize, rgba: [f32; 4]) {
+        self.quad_across(sheet, rgba, WIDE_WIDTH);
+    }
+
+    /// A quad of `sheet` over the whole view (the 3D scene's picture, wider
+    /// than the 16:9 picture on an ultrawide window).
+    pub fn full_view(&mut self, sheet: usize, rgba: [f32; 4]) {
+        self.quad_across(sheet, rgba, self.view_width());
+    }
+
+    /// The view's width in layout units.
+    pub fn view_width(&self) -> f32 {
+        WIDE_WIDTH * self.widen.max(1.)
+    }
+
+    fn quad_across(&mut self, sheet: usize, rgba: [f32; 4], width: f32) {
         let [w, h] = self.sheets[sheet].size;
-        let (l, r) = (CENTRE_X - WIDE_WIDTH / 2., CENTRE_X + WIDE_WIDTH / 2.);
+        let (l, r) = (CENTRE_X - width / 2., CENTRE_X + width / 2.);
         self.draws.push((
             sheet,
             vec![Quad {
@@ -297,7 +437,8 @@ impl Ui2dFrame {
 
     /// A full-screen solid rectangle (screen fades); needs a white sheet.
     pub fn fill(&mut self, white: usize, rgba: [f32; 4]) {
-        let (l, r) = (CENTRE_X - WIDE_WIDTH, CENTRE_X + WIDE_WIDTH);
+        let half = self.view_width();
+        let (l, r) = (CENTRE_X - half, CENTRE_X + half);
         self.draws.push((
             white,
             vec![Quad {
@@ -361,8 +502,15 @@ fn camera(settings: CameraSettings) -> impl Bundle {
                 ..default()
             }
         } else {
+            // The bars beside the 16:9 picture (`letterbox`) are cleared
+            // black when the picture is written to the window, not to the
+            // app's clear colour (the field sets it to its sky).
             Camera {
                 order: settings.order,
+                output_mode: CameraOutputMode::Write {
+                    blend_state: None,
+                    clear_color: ClearColorConfig::Custom(Color::BLACK),
+                },
                 ..default()
             }
         },

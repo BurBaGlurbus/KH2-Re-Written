@@ -1633,14 +1633,16 @@ fn update(
     // Mouse: hover picks (only while it moves, so keys win otherwise),
     // click decides.
     let mut clicked = false;
-    let pos = window.cursor_position();
+    let pos = window.physical_cursor_position();
     let moved = l.mouse.is_some() && pos.is_some() && pos != l.mouse;
     l.mouse = pos;
-    if let Some(pos) = pos {
-        let (x, y) = (
-            pos.x * paint::W / window.width(),
-            pos.y * paint::H / window.height(),
-        );
+    // The 16:9 picture within the window (bars beside it on other shapes).
+    if let Some(pos) = pos
+        && let Some(picture) = visual::overlay::picture_rect(window.physical_size())
+    {
+        let at = pos - picture.min.as_vec2();
+        let size = picture.size().as_vec2();
+        let (x, y) = (at.x * paint::W / size.x, at.y * paint::H / size.y);
         let rows = visible_rows(l);
         for i in l.scroll..(l.scroll + rows).min(l.items.len()) {
             let [rx, ry, rw, rh] = row_rect(l, i);

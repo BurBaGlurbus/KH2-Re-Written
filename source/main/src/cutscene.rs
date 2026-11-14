@@ -529,7 +529,8 @@ fn setup(
     }
     let size = windows
         .single()
-        .map(|w| [w.physical_width().max(1), w.physical_height().max(1)])
+        .ok()
+        .and_then(visual::overlay::view_size)
         .unwrap_or([1280, 720]);
     overlay.scene = images.add(visual::room::render_target(
         size[0],
@@ -1146,6 +1147,35 @@ fn present(
     }
 }
 
+/// The scene image (and the blur's pictures) follow the view in the
+/// window, as the field's do (a window or mode change mid-event).
+fn resize_scene(
+    overlay: Res<Overlay>,
+    blur: Res<blur::Blur>,
+    windows: Query<&Window>,
+    mut images: ResMut<Assets<Image>>,
+    mut frame: ResMut<Ui2dFrame>,
+) {
+    let (Some(sheet), Ok(w)) = (overlay.scene_sheet, windows.single()) else {
+        return;
+    };
+    let Some(size) = visual::overlay::view_size(w) else {
+        return;
+    };
+    if frame.sheets[sheet].size == size {
+        return;
+    }
+    if let Some(mut image) = images.get_mut(&overlay.scene) {
+        image.resize(bevy::render::render_resource::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        });
+    }
+    frame.sheets[sheet].size = size;
+    blur.resize(size, &mut images, &mut frame);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compose(
     event: Res<Event>,
@@ -1166,7 +1196,8 @@ fn compose(
     if !movie_drawn {
         let sheet = blur.sheet();
         let [w, h] = frame.sheets[sheet].size;
-        let half = visual::overlay::WIDE_WIDTH / 2.;
+        // Across the whole view (wider than 16:9 on an ultrawide window).
+        let half = frame.view_width() / 2.;
         let (l, r) = (256. - half, 256. + half);
         frame.draws.push((
             sheet,
@@ -1823,6 +1854,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     glow_switch,
                     focus_switch,
                     room_animation,
+                    resize_scene,
                     compose,
                     musical::compose,
                     finish,
