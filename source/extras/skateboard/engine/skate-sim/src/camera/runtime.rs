@@ -50,9 +50,6 @@ pub(crate) struct CameraRuntime {
     reselect_shot: bool,
 }
 
-#[cfg(any())]
-#[path = "tests/runtime.rs"]
-mod tests;
 impl CameraRuntime {
     pub fn load(root: &Path) -> Result<Self, String> {
         let data = Collections::load(root)?;

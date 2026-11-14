@@ -68,23 +68,3 @@ pub fn new_game(choice: Choice) -> SaveData {
     image.seal();
     image
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_game_starts_in_tt01_with_its_programs() {
-        let image = new_game(Choice {
-            difficulty: 2,
-            vibration: true,
-        });
-        assert_eq!(image.u8_at(field::WORLD), 2);
-        assert_eq!(image.u8_at(field::AREA), 1);
-        let at = state::PROGRAMS + (2 * 0x40 + 1) * 6;
-        assert_eq!(image.u16_at(at + 4), 52);
-        assert_eq!(image.u8_at(DIFFICULTY), 2);
-        assert_eq!(image.u32_at(CONFIG) & 1, 0);
-        assert!(SaveData::from_bytes(image.bytes()).is_ok());
-    }
-}

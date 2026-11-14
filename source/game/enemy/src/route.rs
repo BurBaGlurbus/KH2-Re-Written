@@ -881,6 +881,3 @@ impl Route {
         Some(*position)
     }
 }
-
-#[cfg(test)]
-mod tests;

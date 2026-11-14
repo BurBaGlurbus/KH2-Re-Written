@@ -540,6 +540,3 @@ impl Follow {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

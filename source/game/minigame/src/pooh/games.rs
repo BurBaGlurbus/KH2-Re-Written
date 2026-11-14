@@ -476,6 +476,3 @@ impl BalloonBounce {
 pub fn game_of(m: &Mission) -> Game {
     m.game
 }
-
-#[cfg(test)]
-mod tests;

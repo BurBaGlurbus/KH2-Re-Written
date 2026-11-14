@@ -100,7 +100,3 @@ fn enough_distance(distance: f32, translation: f32) -> bool {
     //82BA7FF0 fadds;7FF4 fcmpu;7FF8 blt. Preserve unordered behavior.
     !(distance < translation + f32::from_bits(0x3e99_999a))
 }
-
-#[cfg(any())]
-#[path = "motion_stock_conditions/tests.rs"]
-mod tests;

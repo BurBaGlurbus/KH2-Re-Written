@@ -537,10 +537,3 @@ impl PlaybackService for MotionAnimation {
 
 #[path = "motion_grind/animation_owner.rs"]
 mod grind_owner;
-#[cfg(any())]
-#[path = "tests/animation_jump_into.rs"]
-mod jump_into_tests;
-
-#[cfg(any())]
-#[path = "tests/motion_air_dismounting.rs"]
-mod air_dismounting_tests;

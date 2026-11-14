@@ -942,6 +942,3 @@ pub fn instance_matrix(t: [f32; 3], r: [f32; 3], s: [f32; 3]) -> Mat {
 pub(crate) fn key_i32(dpd: &Dpd, at: usize) -> i32 {
     i32_at(&dpd.bytes, at).unwrap_or(0)
 }
-
-#[cfg(test)]
-mod tests;

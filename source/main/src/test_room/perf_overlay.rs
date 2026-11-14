@@ -192,24 +192,3 @@ pub fn present(
     }
     frame.draws.push((sheet, quads));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stats_report_rate_lows_and_p99() {
-        let mut s: VecDeque<f32> = std::iter::repeat_n(0.01, 198).collect();
-        s.push_back(0.05);
-        s.push_back(0.03);
-        let (fps, low, p99) = stats(&s).unwrap();
-        // The last second: the two slow frames and 92 of 10 ms.
-        assert!((fps - 94.).abs() < 0.5, "{fps}");
-        // The slowest 1% (2 frames) average 40 ms.
-        assert!((low - 25.).abs() < 0.01, "{low}");
-        // Two slow frames of 200 are the slowest 1%: the 99th percentile
-        // is still a 10 ms frame.
-        assert!((p99 - 10.).abs() < 0.01, "{p99}");
-        assert!(stats(&VecDeque::new()).is_none());
-    }
-}

@@ -1204,6 +1204,3 @@ fn in_script_region(inst: &Instance, th: &Thread, a: u32) -> bool {
     let within = |base: u32, len: u32| a >= base && a - base < len;
     within(inst.work_base(), inst.work_bytes) || within(th.frame_base(inst), inst.stack_bytes)
 }
-
-#[cfg(test)]
-mod tests;

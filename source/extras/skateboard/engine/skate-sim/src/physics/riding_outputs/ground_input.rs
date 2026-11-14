@@ -27,7 +27,3 @@ impl GroundPacketInputs {
         }
     }
 }
-
-#[cfg(any())]
-#[path = "ground_input_tests.rs"]
-mod tests;

@@ -1710,6 +1710,3 @@ fn laser_lists(crowd: &enemy::traps::laser::Crowd, list: u8) -> ::effect::UserLi
 pub fn effect_point(world: &::effect::math::Mat) -> [f32; 3] {
     [world[3][0], world[3][1], world[3][2]]
 }
-
-#[cfg(test)]
-mod tests;

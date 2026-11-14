@@ -222,7 +222,3 @@ fn transition(
     )?;
     Ok(())
 }
-
-#[cfg(any())]
-#[path = "body_tweak/tests.rs"]
-mod tests;

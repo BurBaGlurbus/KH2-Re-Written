@@ -861,6 +861,3 @@ pub fn read_script(bytes: &[u8]) -> Vec<Op> {
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

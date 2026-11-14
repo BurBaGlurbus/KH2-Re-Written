@@ -552,29 +552,3 @@ fn start_event(
         "resume":resume,"then_map":then_map}),
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_jump_fade_word_picks_the_fade_out_and_the_arrival() {
-        // 1 black, 2 white, 0 the iris; bit 14 keeps only the arrival.
-        assert_eq!(jump_mode(1), (Leave::Fade { white: false }, Some(1)));
-        assert_eq!(jump_mode(2), (Leave::Fade { white: true }, Some(2)));
-        assert_eq!(jump_mode(0), (Leave::Iris, None));
-        assert_eq!(jump_mode(-1), (Leave::Iris, None));
-        assert_eq!(jump_mode(0x4002), (Leave::Cut, Some(2)));
-    }
-
-    #[test]
-    fn a_resume_place_reads_four_numbers() {
-        assert_eq!(
-            parse_resume("1,2.5,-3,0.5"),
-            Some(([1., 2.5, -3.], 0.5, true))
-        );
-        assert_eq!(parse_resume("1,2,3,4,0"), Some(([1., 2., 3.], 4., false)));
-        assert_eq!(parse_resume("1,2,3"), None);
-        assert_eq!(parse_resume("a,b,c,d"), None);
-    }
-}

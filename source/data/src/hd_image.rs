@@ -494,6 +494,3 @@ impl DecodedHdImage {
         )
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

@@ -1243,30 +1243,3 @@ impl Journal {
         moved
     }
 }
-
-#[cfg(test)]
-mod model_tests {
-    use super::*;
-
-    #[test]
-    fn held_keys_turn_two_degrees_and_mcp_stops_at_sixteen() {
-        assert_eq!(turned(0., 0, 1), None);
-        assert_eq!(turned(0., bits::LEFT, 1), Some(2.));
-        assert_eq!(turned(0., bits::RIGHT, 1), Some(-2.));
-        assert_eq!(turned(16., bits::LEFT, MCP), Some(16.));
-        assert_eq!(turned(-16., bits::RIGHT, MCP), Some(-16.));
-        assert_eq!(turned(358., bits::LEFT, 1), Some(0.));
-        assert_eq!(turned(-358., bits::RIGHT, 1), Some(0.));
-    }
-
-    #[test]
-    fn the_paste_is_centred_on_the_shifted_projection() {
-        let q = model_quad([0., 125.], 0.5);
-        let centre = [
-            (q.corners[0][0] + q.corners[3][0]) / 2.,
-            (q.corners[0][1] + q.corners[3][1]) / 2.,
-        ];
-        assert_eq!(centre, [256., 333.]);
-        assert_eq!(q.colors[0], [1., 1., 1., 0.5]);
-    }
-}

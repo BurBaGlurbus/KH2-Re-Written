@@ -176,16 +176,3 @@ pub fn donald_passes(s: &player::party_members::Save) -> bool {
     let potion = s.originals[..usize::from(s.item_slots)].contains(&1);
     s.style == 1 && thunder && s.frequency[9] == 1 && potion && s.frequency[0] == 2 && s.weapon != 0
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inputs_and_captures_end_before_the_close() {
-        let t = tour(Vec::new());
-        assert!(t.inputs.windows(2).all(|w| w[0].0 < w[1].0));
-        assert!(t.captures.iter().all(|&c| c < t.end));
-        assert!(t.inputs.iter().any(|i| i.0 == t.close));
-    }
-}

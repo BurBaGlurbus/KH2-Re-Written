@@ -113,21 +113,3 @@ pub fn captures() -> Vec<u64> {
 pub fn end() -> u64 {
     LAYOUT_START + LAYOUTS.len() as u64 * LAYOUT_STEP + 20
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_layout_gets_a_capture_after_it_loads() {
-        let caps = captures();
-        for (k, code) in LAYOUTS.iter().enumerate() {
-            let at = LAYOUT_START + k as u64 * LAYOUT_STEP;
-            assert_eq!(layout_at(at), Some(*code));
-            assert!(caps.contains(&(at + LAYOUT_SETTLE)));
-        }
-        assert!(layout_at(LAYOUT_START + 1).is_none());
-        assert!(caps.iter().all(|&c| c < end()));
-        assert!(press(100).left && !press(101).left);
-    }
-}

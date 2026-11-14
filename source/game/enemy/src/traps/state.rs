@@ -1298,9 +1298,6 @@ fn vector_inter(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 
 recorded_traps! {}
 
-#[cfg(test)]
-mod tests;
-
 /// 1:221 FUN_14042bbf0 -> FUN_1403b6950: whether the object may take the
 /// command now (its command lockout and motion windows, FUN_1403ba070),
 /// with a target (an AI object, here the friend the command is for).

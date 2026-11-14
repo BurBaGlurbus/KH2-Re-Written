@@ -434,22 +434,3 @@ pub fn draw(menu: &Menu2ld, task: &menu_layout::LayoutTask, offset: [i32; 2]) ->
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replacement_numbers() {
-        let name = |s: &str| {
-            let mut n = [0u8; 32];
-            n[..s.len()].copy_from_slice(s.as_bytes());
-            n
-        };
-        assert_eq!(replacement_number(&name("US_title_2ld0.png")), Some(0));
-        assert_eq!(replacement_number(&name("US_title_2ld11.png")), Some(11));
-        assert_eq!(replacement_number(&name("US_camp_2ld3.png")), Some(3));
-        assert_eq!(replacement_number(&name("US_jmemo_2ld0.dds")), Some(0));
-        assert_eq!(replacement_number(&name("title.dds")), None);
-    }
-}

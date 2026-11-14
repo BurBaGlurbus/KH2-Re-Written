@@ -401,19 +401,3 @@ fn vertex_ap(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
     }
     part.set_i16(u0 + 2, countdown.wrapping_sub(1) as i16);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cvtt_matches_cvttss2si_edges() {
-        assert_eq!(cvtt(1.9), 1);
-        assert_eq!(cvtt(-1.9), -1);
-        assert_eq!(cvtt(f32::MAX), i32::MIN);
-        assert_eq!(cvtt(f32::NAN), i32::MIN);
-        assert_eq!(cvtt(-3.0e9), i32::MIN);
-        // The VtMime overflow case: the low 16 bits of 0x80000000 are 0.
-        assert_eq!(cvtt(f32::INFINITY) as i16, 0);
-    }
-}

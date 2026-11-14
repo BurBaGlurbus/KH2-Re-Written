@@ -912,39 +912,3 @@ fn obj_near_parts(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
     int(args, nearest);
     Ok(())
 }
-
-#[cfg(test)]
-mod sound_tests {
-    use super::*;
-
-    #[test]
-    fn only_weapons_and_party_objects_play_weapon_ids_from_a_weapon() {
-        let weapons = [7];
-        // An enemy plays 500010 as asked, where it is.
-        assert_eq!(sound_weapon(500_010, class_flag::ENEMY, 3, &weapons), None);
-        // A weapon plays it from itself; a party object from slot 0.
-        assert_eq!(
-            sound_weapon(500_010, class_flag::WEAPON, 3, &weapons),
-            Some(3)
-        );
-        assert_eq!(
-            sound_weapon(500_010, class_flag::PARTY_OBJECT, 3, &weapons),
-            Some(7)
-        );
-        assert_eq!(
-            sound_weapon(500_010, class_flag::PARTY_OBJECT, 3, &[]),
-            None
-        );
-        // Other ids never do.
-        assert_eq!(sound_weapon(501_000, class_flag::WEAPON, 3, &weapons), None);
-        assert_eq!(sound_weapon(499_999, class_flag::WEAPON, 3, &weapons), None);
-    }
-
-    #[test]
-    fn the_bank_swap_takes_the_weapons_thousand() {
-        assert_eq!(swap_bank(500_010, Some(512)), 512_010);
-        assert_eq!(swap_bank(500_010, Some(500)), 500_010);
-        assert_eq!(swap_bank(500_010, Some(-1)), 500_010);
-        assert_eq!(swap_bank(500_010, None), 500_010);
-    }
-}

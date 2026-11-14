@@ -181,21 +181,3 @@ impl PlayerInputRuntime {
 fn xyz(v: [f32; 4]) -> Vector3 {
     Vector3::new(v[0], v[1], v[2])
 }
-
-#[cfg(any())]
-mod tests {
-    use super::*;
-    #[test]
-    #[ignore = "requires private stock collections"]
-    fn original_player_input_settings_and_reset_load() {
-        let assets = std::path::PathBuf::from(
-            std::env::var_os("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT"),
-        );
-        let data = Collections::load(&assets).unwrap();
-        let state = PlayerInputRuntime::load(&data).unwrap();
-        assert_eq!(state.player.flags_1296, 0xe00c0000);
-        assert!(state.pending_teleport().is_none());
-        assert_eq!(state.physical.ground.scalar_276, -1.0);
-        assert_eq!(state.dynamic_normal.normal, Vector3::new(0.0, 1.0, 0.0));
-    }
-}

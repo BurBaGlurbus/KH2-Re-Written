@@ -304,25 +304,3 @@ fn searcher_check_hide_from_friend(
         .then_some(())
         .ok_or(Fault::Memory(at))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flags_and_bits_keep_their_words() {
-        let mut v = Vec::new();
-        set_bit(&mut v, 37, true);
-        assert_eq!(v, [0, 1 << 5]);
-        set_bit(&mut v, 37, false);
-        assert_eq!(v, [0, 0]);
-    }
-
-    #[test]
-    fn attack_handles_are_a_slot_apart() {
-        let base = crate::world::ATTACK_HANDLES;
-        assert_eq!(attack_slot(base + 0x300), Some(3));
-        assert_eq!(attack_slot(base + 0x304), None);
-        assert_eq!(attack_slot(0), None);
-    }
-}

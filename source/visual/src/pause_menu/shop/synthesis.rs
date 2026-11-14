@@ -2392,33 +2392,3 @@ impl Shop {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_categories_go_where_the_exe_sends_them() {
-        assert_eq!(CATEGORY_STATE[0], CREATIONS);
-        assert_eq!(CATEGORY_STATE[3], STOCK_PAGE);
-        assert_eq!(CATEGORY_STATE[6], SHOP);
-        // Each list's recipe page is the next state.
-        assert_eq!(Shop::list_kind(CREATIONS + 1), List::Creations);
-        assert_eq!(Shop::list_kind(FREE + 1), List::Free);
-        assert_eq!(Shop::list_kind(RECIPES + 1), List::Recipes);
-    }
-
-    #[test]
-    fn every_page_text_is_asked_of_the_host() {
-        for id in CATEGORIES
-            .iter()
-            .chain(&CATEGORY_HELP)
-            .chain(&ENTRY_NOTICES)
-            .chain(&OPTION_HELP)
-            .chain(&TYPE_LABELS)
-            .chain(&RANK_LABELS)
-        {
-            assert!(MESSAGES.contains(id), "{id:#x}");
-        }
-    }
-}

@@ -937,6 +937,3 @@ pub fn press(
 pub fn hold_after(row: &Row, by_triangle: bool) -> Option<u16> {
     (by_triangle && row.flags & 0x200 == 0).then_some(row.id)
 }
-
-#[cfg(test)]
-mod tests;

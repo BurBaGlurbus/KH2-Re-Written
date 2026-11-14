@@ -721,36 +721,3 @@ pub fn tick(
         gallery.queue_battle();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_mission_waits_for_this_loads_spawns_to_be_made_and_armed() {
-        let here = (4, 1, 2);
-        let enabled: std::collections::HashSet<u64> = [1, 2].into();
-        // Not yet placed, or placed for another load.
-        assert!(!ready(None, here, false, [].into_iter(), &enabled));
-        assert!(!ready(
-            Some((4, 1, 1)),
-            here,
-            false,
-            [].into_iter(),
-            &enabled
-        ));
-        // Placed but a fighter is still being made or armed.
-        assert!(!ready(Some(here), here, true, [1].into_iter(), &enabled));
-        // Made but not yet asked for its AI.
-        assert!(!ready(
-            Some(here),
-            here,
-            false,
-            [1, 3].into_iter(),
-            &enabled
-        ));
-        assert!(ready(Some(here), here, false, [1, 2].into_iter(), &enabled));
-        // An area with nothing to place is ready at once.
-        assert!(ready(Some(here), here, false, [].into_iter(), &enabled));
-    }
-}

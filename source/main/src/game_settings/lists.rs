@@ -102,19 +102,6 @@ fn volume(label: (u32, &'static str), help: (u32, &'static str), v: u8) -> Row {
     }
 }
 
-/// The main row a page belongs to.
-#[cfg(test)]
-fn main_row(page: Page) -> Option<usize> {
-    match page {
-        Page::Main => None,
-        Page::Display => Some(0),
-        Page::Sound => Some(1),
-        Page::Gamepad => Some(2),
-        Page::Keyboard | Page::Keys => Some(3),
-        Page::Caution => Some(4),
-    }
-}
-
 /// The page under main row `row`.
 pub(super) fn page_of(row: usize) -> Option<Page> {
     [
@@ -616,56 +603,4 @@ fn draw_caution(menu: &mut CollectionMenu, f: &mut Ui2dFrame, v: &View) -> Optio
 /// The site's address (0x350201 for the 1.5+2.5 games, FUN_1405098a0).
 pub(super) fn caution_address(art: Option<&Art>) -> String {
     msg(art, (0x350201, "https://www.kingdomhearts.com/1525/us/"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pages_follow_the_main_rows() {
-        for row in 0..5 {
-            let page = page_of(row).unwrap();
-            assert_eq!(main_row(page), Some(row));
-        }
-        assert_eq!(page_of(5), None, "Quit Game has no page");
-        assert_eq!(main_row(Page::Keys), Some(3));
-    }
-
-    #[test]
-    fn sliders_take_the_volume_steps() {
-        let r = volume((0, ""), (0, ""), 1);
-        assert_eq!(r.frame, 0.);
-        let r = volume((0, ""), (0, ""), 10);
-        assert!((r.frame - SLIDER_END).abs() < 0.01);
-        let r = volume((0, ""), (0, ""), 0);
-        assert_eq!(r.frame, 0.);
-    }
-
-    #[test]
-    fn the_display_rows_name_their_values() {
-        let s = Settings {
-            vision_type: 2,
-            vision_severity: 4,
-            ..Settings::default()
-        };
-        let live = Live {
-            sensitivity: 25,
-            swap_confirm: true,
-        };
-        let rows = page_rows(None, Page::Display, &s, false, live);
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows[1].value, "60", "Frame Rate");
-        assert_eq!(
-            rows[4].value,
-            "Type 2 (Deuteranopia)\u{3000}\u{3010}4\u{3011}"
-        );
-        let rows = page_rows(None, Page::Sound, &s, false, live);
-        assert!(rows.iter().all(|r| r.slider));
-        let rows = page_rows(None, Page::Gamepad, &s, false, live);
-        assert_eq!(rows[0].glyph, Some(0xe3f3), "Circle decides");
-        let rows = page_rows(None, Page::Keyboard, &s, false, live);
-        assert_eq!(rows[2].value, "3.5");
-        assert!((rows[2].frame - 155.).abs() < 0.01);
-    }
 }

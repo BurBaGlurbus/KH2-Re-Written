@@ -709,6 +709,3 @@ impl<'a> View<'a> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

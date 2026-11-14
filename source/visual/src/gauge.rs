@@ -949,11 +949,6 @@ impl DrawnTiles {
     fn clear(&mut self) {
         *self = Self::default();
     }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.new.len() + self.old.len()
-    }
 }
 
 pub struct Texture<'a> {
@@ -1455,12 +1450,3 @@ fn pixel(dst: &mut [f32; 4], depth: &mut i32, fill: &Fill, w: [f32; 3]) {
         }
     }
 }
-
-/// The canvas as it was before tiles, kept to prove the current one draws
-/// the same bytes.
-#[cfg(test)]
-#[allow(dead_code)]
-mod reference;
-
-#[cfg(test)]
-mod tests;

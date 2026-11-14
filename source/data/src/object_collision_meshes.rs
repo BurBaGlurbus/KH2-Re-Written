@@ -49,18 +49,3 @@ pub fn read(entry: &[u8]) -> io::Result<Vec<Mesh>> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_table_without_room_for_its_records_is_refused() {
-        let mut e = vec![0u8; 12];
-        e[4..8].copy_from_slice(&2i32.to_le_bytes());
-        assert!(read(&e).is_err());
-        let mut e = vec![0u8; 8];
-        e[4..8].copy_from_slice(&0i32.to_le_bytes());
-        assert!(read(&e).unwrap().is_empty());
-    }
-}

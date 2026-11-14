@@ -64,7 +64,3 @@ fn timer_period(frequency: i32) -> Duration {
     //Original timer setter82966910..2C: integer division in100ns units.
     Duration::from_nanos((10_000_000 / frequency) as u64 * 100)
 }
-
-#[cfg(any())]
-#[path = "tests/clock.rs"]
-mod tests;

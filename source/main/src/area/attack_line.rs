@@ -95,6 +95,3 @@ impl MapWorld {
             .flatten()
     }
 }
-
-#[cfg(test)]
-mod tests;

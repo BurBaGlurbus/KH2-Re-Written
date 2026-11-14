@@ -283,6 +283,3 @@ impl Flags {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

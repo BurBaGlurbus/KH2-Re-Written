@@ -171,7 +171,3 @@ pub(crate) struct RawInput {
     pub left: [f32; 2],
     pub right: [f32; 2],
 }
-
-#[cfg(any())]
-#[path = "tests/controllers.rs"]
-mod tests;

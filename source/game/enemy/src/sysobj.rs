@@ -1192,6 +1192,3 @@ impl Sysobj {
         self.motion.flags.word & motion::flag::NO_CONTROL != 0
     }
 }
-
-#[cfg(test)]
-mod tests;

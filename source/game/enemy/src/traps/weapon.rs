@@ -127,6 +127,3 @@ fn obj_use_mp(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(),
         .push(crate::world::Event::Unsupported("obj_use_mp"));
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

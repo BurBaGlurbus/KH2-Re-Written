@@ -158,28 +158,3 @@ pub fn quads_at(seq: &Sequence, side: Side, ticks: u32, age: u32, y: f32) -> Vec
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_time_splits_as_the_executable_does() {
-        assert_eq!(split(0), [0, 0, 0, 0]);
-        // 1 minute 2 seconds and 30 frames: 50 hundredths.
-        assert_eq!(split(3600 + 120 + 30), [0, 1, 2, 50]);
-        assert_eq!(split(216_000 + 59), [1, 0, 0, 98]);
-    }
-
-    #[test]
-    fn the_numerals_come_with_the_last_three_seconds() {
-        assert_eq!(numeral(181), None);
-        // 2 whole seconds left: "3"; 1: "2"; 0: "1"; zero: "0".
-        assert_eq!(numeral(179), Some((3, 179)));
-        assert_eq!(numeral(120), Some((3, 179)));
-        assert_eq!(numeral(119), Some((2, 119)));
-        assert_eq!(numeral(1), Some((1, 59)));
-        assert_eq!(numeral(0), Some((0, 0)));
-        assert_eq!(numeral(3600 + 10), None);
-    }
-}

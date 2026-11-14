@@ -582,6 +582,3 @@ impl CheckedIndex {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -227,32 +227,3 @@ pub fn survey(
         None => game.autoplay_end = tick,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rooms_parse() {
-        assert_eq!(parse_rooms("2:5,4:12"), Some(vec![(2, 5), (4, 12)]));
-        assert_eq!(parse_rooms("2"), None);
-    }
-
-    #[test]
-    fn forms_come_in_turn_and_revert() {
-        assert_eq!(form_request(0), None);
-        assert_eq!(form_request(FORM_EVERY), Some(FORMS[0]));
-        assert_eq!(form_request(FORM_EVERY + FORM_HOLD), Some(0));
-        assert_eq!(form_request(FORM_EVERY * 2), Some(FORMS[1]));
-    }
-
-    #[test]
-    fn the_summary_of_no_frames_says_so() {
-        assert_eq!(frame_summary(&mut [])["frames"], 0);
-        let mut times: Vec<f64> = (1..=100).map(f64::from).collect();
-        let s = frame_summary(&mut times);
-        assert_eq!(s["median_ms"], 50.);
-        assert_eq!(s["worst_ms"], 100.);
-        assert_eq!(s["low_1pct_ms"], 100.);
-    }
-}

@@ -492,6 +492,3 @@ impl Cast {
         out
     }
 }
-
-#[cfg(test)]
-mod tests;

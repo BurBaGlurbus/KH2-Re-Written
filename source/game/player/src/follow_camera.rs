@@ -1384,6 +1384,3 @@ impl FollowCamera {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

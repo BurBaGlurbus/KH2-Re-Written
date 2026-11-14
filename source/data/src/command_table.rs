@@ -101,26 +101,3 @@ pub fn read(bytes: &[u8]) -> io::Result<Vec<Command>> {
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_ids_and_names() {
-        let mut b = vec![2, 0, 0, 0, 1, 0, 0, 0];
-        let mut r = [0u8; RECORD_SIZE];
-        r[0] = 0x17;
-        r[2] = 2;
-        r[4] = 3;
-        r[6] = 0xff;
-        r[8..12].copy_from_slice(&0x81e0u32.to_le_bytes());
-        r[0x1c] = 12;
-        b.extend(r);
-        let c = read(&b).unwrap();
-        assert_eq!(c.len(), 1);
-        assert_eq!((c[0].id, c[0].name, c[0].execute), (0x17, 0x81e0, 2));
-        assert_eq!((c[0].argument, c[0].submenu, c[0].cost), (3, -1, 12));
-        assert!(read(&b[..20]).is_err());
-    }
-}

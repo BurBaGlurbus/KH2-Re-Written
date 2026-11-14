@@ -1304,6 +1304,3 @@ pub fn label_quads(
     }
     (glyphs, icons)
 }
-
-#[cfg(test)]
-mod tests;

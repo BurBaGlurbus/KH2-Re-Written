@@ -4,8 +4,6 @@ pub mod animation;
 pub mod conditions;
 mod settings;
 pub use settings::Settings;
-#[cfg(any())]
-mod tests;
 
 use animation::{Animation, endpoints, set};
 use skate_core::animation::{

@@ -31,7 +31,3 @@ impl Animation for MotionAnimation {
         self.motion_intents.get(name).copied()
     }
 }
-
-#[cfg(any())]
-#[path = "animation_owner_tests.rs"]
-mod tests;

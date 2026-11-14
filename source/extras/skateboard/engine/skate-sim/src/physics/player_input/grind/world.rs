@@ -14,10 +14,6 @@ use skate_core::{
     },
 };
 
-#[cfg(any())]
-#[path = "world_tests.rs"]
-mod tests;
-
 ///82C205D8/82C20728: descriptor5 has radius .001; the others have radius0.
 /// The descriptor supplies its radius, so both thin and swept leaves execute.
 pub(crate) fn surface_probe(

@@ -1632,9 +1632,3 @@ pub fn frontend_sounds(collections: &[Value]) -> Result<Value, Error> {
     }
     Ok(json!({"bank": FE_BANK, "sounds": sounds}))
 }
-
-#[cfg(test)]
-pub(super) mod probe {
-    //! Field readers exposed to the tests.
-    pub(crate) use super::{exact, floats, scalar_or_list, value, word_of, words};
-}

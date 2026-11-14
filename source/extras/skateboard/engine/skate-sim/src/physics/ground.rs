@@ -306,7 +306,3 @@ pub(super) fn query_settings() -> (WorldContactSettings, ContactRetentionSetting
         },
     )
 }
-
-#[cfg(any())]
-#[path = "tests/flat_ground.rs"]
-mod flat_tests;

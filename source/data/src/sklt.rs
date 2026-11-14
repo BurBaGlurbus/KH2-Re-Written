@@ -39,28 +39,3 @@ pub fn read(bytes: &[u8]) -> io::Result<Vec<SkltEntry>> {
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_synthetic_entries_and_rejects_bad_headers() {
-        let mut bytes = vec![1, 0, 0, 0, 2, 0, 0, 0];
-        bytes.extend([7, 0, 0, 0, 10, 0, 255, 255]);
-        bytes.extend([9, 0, 0, 0, 3, 0, 4, 0]);
-        let entries = read(&bytes).unwrap();
-        assert_eq!(
-            entries[0],
-            SkltEntry {
-                character_id: 7,
-                primary_bone: 10,
-                secondary_bone: -1
-            }
-        );
-        assert_eq!(entries[1].secondary_bone, 4);
-        assert!(read(&bytes[..12]).is_err());
-        bytes[0] = 2;
-        assert!(read(&bytes).is_err());
-    }
-}

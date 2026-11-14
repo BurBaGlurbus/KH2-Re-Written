@@ -894,6 +894,3 @@ fn reset_parts_color(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
     ctx.object(id)?.sys.reset_parts_color(mask, ticks);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

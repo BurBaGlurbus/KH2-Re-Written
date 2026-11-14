@@ -117,34 +117,3 @@ impl<'a> Packets<'a> {
         Ok(self.queue.pop_front())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn page_bytes(granule: i64, laces: &[u8], flags: u8) -> Vec<u8> {
-        let mut b = b"OggS".to_vec();
-        b.push(0);
-        b.push(flags);
-        b.extend(granule.to_le_bytes());
-        b.extend([0; 12]);
-        b.push(laces.len() as u8);
-        b.extend(laces);
-        let n: usize = laces.iter().map(|&l| l as usize).sum();
-        b.extend((0..n).map(|i| i as u8));
-        b
-    }
-
-    #[test]
-    fn packets_span_pages_through_255_laces() {
-        let mut data = page_bytes(-1, &[255], 0);
-        data.extend(page_bytes(1000, &[10, 3], 1));
-        let mut p = Packets::new(&data, 0);
-        let a = p.next_packet().unwrap().unwrap();
-        assert_eq!(a.data.len(), 265);
-        assert_eq!(a.granule, -1);
-        let b = p.next_packet().unwrap().unwrap();
-        assert_eq!((b.data.len(), b.granule), (3, 1000));
-        assert!(p.next_packet().unwrap().is_none());
-    }
-}

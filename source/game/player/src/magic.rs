@@ -1572,6 +1572,3 @@ impl Spell {
 /// [I] The barrier's PAX lifetime was not decoded: element 0's PDATA ends
 /// by VM frame 27 (≈ 54 ticks at the 30 Hz VM).
 pub const BARRIER_LIFE: f32 = 54.;
-
-#[cfg(test)]
-mod tests;

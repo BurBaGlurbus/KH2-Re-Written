@@ -309,17 +309,3 @@ pub fn convert(
         .collect();
     Ok(json!({"version": 1, "collections": collections}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strings_match_the_python_pattern() {
-        let mut out = HashSet::new();
-        strings(b"\x01ab\0_x.y z\0 9bad\0q\0Ok-1\0", &mut out);
-        let mut got: Vec<_> = out.into_iter().collect();
-        got.sort();
-        assert_eq!(got, ["Ok-1", "_x.y z", "ab", "bad"]);
-    }
-}

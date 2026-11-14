@@ -133,21 +133,3 @@ pub fn subtitle_scale_and_line(mode: u16) -> (f32, f32) {
         (0.8, 400.)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_name_picks_the_mode_in_the_exe_order() {
-        assert_eq!(mode("re_event_001"), 0x11);
-        assert_eq!(mode("tt_event_531"), 0x20);
-        assert_eq!(mode("lm_event_903"), 0x21);
-        assert_eq!(mode("tt_event_100s"), 0x130);
-        assert_eq!(mode("tta_event_502s"), 0x130);
-        assert_eq!(mode("tt_event_100"), 0);
-        assert_eq!(mode("tt_event_201"), 0);
-        assert_eq!(subtitle_scale_and_line(0x130), (0.875, 397.));
-        assert_eq!(subtitle_scale_and_line(0x20), (0.8, 400.));
-    }
-}

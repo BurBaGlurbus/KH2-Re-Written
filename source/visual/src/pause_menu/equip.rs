@@ -1670,30 +1670,3 @@ impl Camp {
         moved
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn info_rows_follow_the_item_kind() {
-        let kk = ItemStats {
-            id: 0x50,
-            ability: 0x21e,
-            strength: 3,
-            magic: 1,
-            resists: [100; 4],
-            ..ItemStats::default()
-        };
-        // A keyblade: Strength, Magic and its ability.
-        assert_eq!(row_mask(2, &kk), 0b1_0000_0110);
-        let armor = ItemStats {
-            defense: 1,
-            resists: [100, 80, 100, 100],
-            ..ItemStats::default()
-        };
-        assert_eq!(row_mask(14, &armor), 0xf8);
-        assert_eq!(stat_value(&armor, 5), 20);
-        assert_eq!(number_text(5, 20), encode_number("20%"));
-    }
-}

@@ -73,10 +73,6 @@ fn group_pair_allowed(a: u32, b: u32) -> bool {
             .is_some_and(|row| row & (1 << b) != 0)
 }
 
-#[cfg(any())]
-#[path = "assembly_contacts_tests.rs"]
-mod tests;
-
 pub(super) fn append_pair(
     contacts: &mut Vec<BoardCollision>,
     a: &BoardWorldVolume,

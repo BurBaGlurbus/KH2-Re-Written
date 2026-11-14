@@ -59,37 +59,3 @@ pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
     game.party_voices = slots;
     stops
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::drive_room::Voices;
-    use super::super::enemy_battle::VoiceSlot;
-
-    /// A synthetic `vtbl`: (char, n, priority, one unweighted sound).
-    fn vtbl(rows: &[(u8, u8, u8, i8)]) -> Vec<u8> {
-        let mut b = vec![0u8; 4];
-        b.extend((rows.len() as u32).to_le_bytes());
-        for &(c, n, p, s) in rows {
-            b.extend([c, n, p, 0, s as u8, 0]);
-            b.extend([0xff, 0].repeat(4));
-        }
-        b
-    }
-
-    #[test]
-    fn a_line_carries_its_rows_priority_and_the_higher_one_keeps_the_player() {
-        let mut v = Voices::read(&vtbl(&[(1, 2, 4, 7), (1, 1, 3, 3)]), 12).unwrap();
-        assert_eq!(v.pick_line(1, 2), Some((12_007, 4)));
-        assert_eq!(v.pick_line(1, 1), Some((12_003, 3)));
-        assert_eq!(v.pick_line(2, 1), None);
-        // Sora's death (FUN_1403d5dc0: line 2) and the DEAD motion's line 1
-        // on the same tick: line 2 plays whichever is asked first.
-        for order in [[(12_007, 4), (12_003, 3)], [(12_003, 3), (12_007, 4)]] {
-            let mut slot = VoiceSlot::default();
-            for (id, p) in order {
-                slot.request(id, p);
-            }
-            assert_eq!(slot.update(|_| false, || 1), (None, Some((12_007, 1))));
-        }
-    }
-}

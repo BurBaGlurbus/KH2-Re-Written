@@ -211,11 +211,3 @@ fn offboard_output(
         dropping_in_334: output.flag_334,
     }
 }
-
-#[cfg(any())]
-#[path = "camera_output_tests.rs"]
-mod tests;
-
-#[cfg(any())]
-#[path = "camera_angle_tests.rs"]
-mod angle_tests;

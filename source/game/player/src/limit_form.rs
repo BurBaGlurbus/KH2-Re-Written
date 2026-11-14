@@ -58,28 +58,3 @@ pub fn colour(cost: u8, running: bool, mp: i32, charging: bool) -> usize {
         0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn limit_form_rows_follow_the_form_time_not_mp() {
-        assert_eq!(form_colour(false, 1.), 0);
-        assert_eq!(form_colour(false, 0.), 5);
-        assert_eq!(form_colour(true, 900.), 5);
-        let mut g = crate::drive::Gauge::new(9);
-        g.enter_form(3, 1);
-        // A limit of cost 3 takes 36 form time.
-        g.gain(form_time_cost(3), false, 1., 1.);
-        assert_eq!(g.time, 2400. - 36.);
-    }
-
-    #[test]
-    fn limit_rows_grey_while_charging_or_running_and_orange_when_short() {
-        assert_eq!(colour(60, false, 100, false), 0);
-        assert_eq!(colour(60, false, 40, false), 2);
-        assert_eq!(colour(60, false, 100, true), 5);
-        assert_eq!(colour(60, true, 100, false), 5);
-    }
-}

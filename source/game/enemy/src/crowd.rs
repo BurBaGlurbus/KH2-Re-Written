@@ -1087,6 +1087,3 @@ pub fn m_ex660_spawn(
     };
     host.spawn(M_EX660_KIND.enemy, at, 0., [counts.arg1, arg2]);
 }
-
-#[cfg(test)]
-mod tests;

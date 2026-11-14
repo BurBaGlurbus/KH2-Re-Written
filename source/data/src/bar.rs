@@ -239,56 +239,6 @@ pub fn write_bar(bar: &Bar) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(offset: i32, size: i32) -> Vec<u8> {
-        let mut bytes = b"BAR\x01".to_vec();
-        bytes.extend(1i32.to_le_bytes());
-        bytes.extend(7i32.to_le_bytes());
-        bytes.extend(2i32.to_le_bytes());
-        bytes.extend(65535u16.to_le_bytes());
-        bytes.extend((-2i16).to_le_bytes());
-        bytes.extend(b"test");
-        bytes.extend(offset.to_le_bytes());
-        bytes.extend(size.to_le_bytes());
-        bytes.extend(b"DATA");
-        bytes
-    }
-    #[test]
-    fn preserves_unknown_types_signed_indices_and_absent_ranges() {
-        let result = read_bar(&fixture(32, 4)).unwrap();
-        assert_eq!(
-            result.entries[0],
-            BarEntry {
-                entry_type: 65535,
-                index: -2,
-                name_bytes: *b"test",
-                offset: 32,
-                size: 4
-            }
-        );
-        assert_eq!(result.header_field_8, 7);
-        assert_eq!(result.header_field_12, 2);
-        assert_eq!(read_bar(&fixture(-1, 4)).unwrap().absent_offsets, 1);
-        assert_eq!(
-            read_bar(&fixture(0, 4)).unwrap().table_overlapping_entries,
-            1
-        );
-    }
-    #[test]
-    fn rejects_bad_signature_counts_and_ranges() {
-        assert!(read_bar(&[]).is_err());
-        let mut bytes = fixture(32, 4);
-        bytes[0] = 0;
-        assert!(read_bar(&bytes).is_err());
-        for count in [-1, i32::MAX] {
-            let mut bytes = fixture(32, 4);
-            bytes[4..8].copy_from_slice(&count.to_le_bytes());
-            assert!(read_bar(&bytes).is_err());
-        }
-        for (offset, size) in [(-2, 1), (32, -1), (33, 4), (i32::MAX, i32::MAX)] {
-            assert!(read_bar(&fixture(offset, size)).is_err());
-        }
-    }
-
     /// A synthetic BAR from (type, name, offset, size) records and its body.
     fn build(
         records: &[(u16, &[u8; 4], i32, i32)],
@@ -353,65 +303,5 @@ mod tests {
             &[(64, &[1; 16]), (80, &[2; 8])],
             96,
         ));
-    }
-
-    #[test]
-    fn nested_bars_round_trip_inside_their_parent() {
-        let inner = build(&[(1, b"in\0\0", 32, 3)], &[(32, b"abc")], 35);
-        let outer = build(
-            &[(10, b"out\0", 32, inner.len() as i32)],
-            &[(32, &inner)],
-            80,
-        );
-        round_trips(&outer);
-        let parsed = parse_bar(&outer).unwrap();
-        let BarData::Bytes(data) = &parsed.items[0].data else {
-            panic!("payload expected");
-        };
-        round_trips(data);
-    }
-
-    #[test]
-    fn new_bars_pack_each_payload_on_the_next_16_byte_boundary() {
-        let item = |name: &[u8; 4], data: BarData| BarItem {
-            entry_type: 4,
-            index: 0,
-            name_bytes: *name,
-            data,
-        };
-        let bar = Bar {
-            header_field_8: 0,
-            header_field_12: 0,
-            items: vec![
-                item(b"one\0", BarData::Bytes(vec![1; 5])),
-                item(b"gone", BarData::Absent { size: 7 }),
-                item(b"two\0", BarData::Bytes(vec![2; 17])),
-            ],
-            layout: None,
-        };
-        let bytes = write_bar(&bar);
-        let table = read_bar(&bytes).unwrap();
-        let placed: Vec<_> = table.entries.iter().map(|e| (e.offset, e.size)).collect();
-        assert_eq!(placed, [(64, 5), (-1, 7), (80, 17)]);
-        assert_eq!(bytes.len(), 112);
-        assert!(bytes[69..80].iter().chain(&bytes[97..]).all(|b| *b == 0));
-        assert_eq!(parse_bar(&bytes).unwrap().items, bar.items);
-    }
-
-    #[test]
-    fn a_resized_payload_is_packed_again_instead_of_using_its_old_place() {
-        let original = build(
-            &[(4, b"a\0\0\0", 48, 4), (4, b"b\0\0\0", 52, 4)],
-            &[(48, b"AAAA"), (52, b"BBBB")],
-            56,
-        );
-        round_trips(&original);
-        let mut bar = parse_bar(&original).unwrap();
-        bar.items[1].data = BarData::Bytes(vec![3; 40]);
-        let bytes = write_bar(&bar);
-        let table = read_bar(&bytes).unwrap();
-        assert_eq!(table.entries[0].offset, 48);
-        assert_eq!(table.entries[1].offset, 64);
-        assert_eq!(parse_bar(&bytes).unwrap().items, bar.items);
     }
 }

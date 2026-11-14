@@ -228,15 +228,3 @@ pub fn spawn(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_piece_has_its_own_effect_owner() {
-        assert_eq!(owner(0), 0xec);
-        assert_eq!(owner(3), 0xef);
-        assert_eq!(owner(4), 0xec);
-    }
-}

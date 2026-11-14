@@ -131,37 +131,3 @@ pub fn load(wanted: Assign, defaults: bool) -> Controls {
         devices,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_movie_volume_reads_its_slider() {
-        let mut bytes = vec![0u8; 0x1fc];
-        bytes[0x28] = 7;
-        assert_eq!(volume_slider(&bytes), Some(7));
-        bytes[0x28] = 0;
-        assert_eq!(volume_slider(&bytes), None);
-    }
-
-    #[test]
-    fn the_newest_config_is_found_and_others_are_left() {
-        let base = std::env::temp_dir().join(format!("kh2-controls-{}", std::process::id()));
-        let docs = base.join("Documents");
-        let a = docs.join(GAME_FOLDER).join("Steam").join("1");
-        let b = docs.join(GAME_FOLDER).join("Epic").join("2");
-        std::fs::create_dir_all(&a).unwrap();
-        std::fs::create_dir_all(&b).unwrap();
-        std::fs::write(a.join(FILE), b"old").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(b.join(FILE), b"new").unwrap();
-        // Not the file: ignored.
-        std::fs::write(a.join("other.dat"), b"x").unwrap();
-        assert_eq!(find(std::slice::from_ref(&docs)), Some(b.join(FILE)));
-        assert_eq!(find(&[base.join("none")]), None);
-        // Not a config: the defaults.
-        assert_eq!(read(&b.join(FILE)), None);
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-}

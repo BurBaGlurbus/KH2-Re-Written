@@ -84,7 +84,3 @@ fn bounded_translation(vector: [f32; 4]) -> [f32; 4] {
         vector
     }
 }
-
-#[cfg(any())]
-#[path = "match_air_time/tests.rs"]
-mod tests;

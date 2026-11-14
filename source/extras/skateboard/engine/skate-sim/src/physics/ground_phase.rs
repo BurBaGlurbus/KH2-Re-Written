@@ -302,7 +302,3 @@ fn lanes(v: Vector3) -> [f32; 4] {
 fn xyz(v: [f32; 4]) -> Vector3 {
     Vector3::new(v[0], v[1], v[2])
 }
-
-#[cfg(any())]
-#[path = "onboard_correction_tests.rs"]
-mod correction_tests;

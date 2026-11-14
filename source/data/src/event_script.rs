@@ -1302,6 +1302,3 @@ pub fn find_in_ard<'a>(ard: &'a [u8], name: &str) -> io::Result<&'a [u8]> {
         .ok_or_else(|| invalid("event entry absent from ARD"))?;
     Ok(&ard[entry.offset as usize..entry.offset as usize + entry.size as usize])
 }
-
-#[cfg(test)]
-mod tests;

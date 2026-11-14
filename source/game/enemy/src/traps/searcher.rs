@@ -368,9 +368,6 @@ fn searcher_search_object(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
-
 /// 6:12 FUN_14053e4f0 -> FUN_1405401c0: the record names the pick `n`
 /// entries before the newest in the history ring (FUN_1403bee60); an
 /// empty entry empties it.

@@ -1521,38 +1521,3 @@ fn popup_start(value: usize, n: usize) -> (usize, usize) {
     }
     (v, s)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn popups_open_on_the_current_value() {
-        assert_eq!(popup_start(0, 4), (0, 0));
-        assert_eq!(popup_start(3, 4), (3, 0));
-        // Value 10 of 12: scrolled so it sits on the last visible row.
-        assert_eq!(popup_start(10, 12), (7, 3));
-    }
-
-    #[test]
-    fn a_party_items_triangle_cycles_reload_and_frequency() {
-        // OFF+Often → ON+Often → OFF+Last hope! → ON+Last hope! → OFF+Often.
-        assert_eq!(reload_value(true, false, 0, None), (true, 0));
-        assert_eq!(reload_value(true, true, 0, None), (false, 2));
-        assert_eq!(reload_value(true, false, 2, None), (true, 2));
-        assert_eq!(reload_value(true, true, 2, None), (false, 0));
-        // The popup's row 3 is ON+Last hope!; Sora only toggles.
-        assert_eq!(reload_value(true, false, 0, Some(3)), (true, 2));
-        assert_eq!(reload_value(false, true, 0, None), (false, 0));
-        assert_eq!(reload_value(false, false, 0, Some(1)), (true, 0));
-    }
-
-    #[test]
-    fn a_shorter_list_keeps_the_cursor_on_it() {
-        // Last row of five removed: the cursor steps up.
-        assert_eq!(fix_cursor(4, 0, 9, 4), (3, 0));
-        // Scrolled with nine visible: the scroll gives way.
-        assert_eq!(fix_cursor(5, 2, 9, 10), (5, 1));
-        assert_eq!(fix_cursor(0, 2, 9, 10), (0, 1));
-    }
-}

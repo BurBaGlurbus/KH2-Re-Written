@@ -228,7 +228,3 @@ fn publish(sink: &mut impl PushAnimationSink, name: &'static str, value: f32, no
         sequence_id: -1,
     });
 }
-
-#[cfg(any())]
-#[path = "tests/pushing.rs"]
-mod tests;

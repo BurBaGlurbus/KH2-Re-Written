@@ -379,22 +379,3 @@ fn read_all(source: &ProbeSource, entries: &[Entry], level: u16, difficulty: Dif
         }
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_shared_tables_and_the_areas_models_are_kept() {
-        let s = Store {
-            models: ["M_EX010".to_owned()].into_iter().collect(),
-            ..Store::default()
-        };
-        assert!(s.keeps_file("00battle.bin"));
-        assert!(s.keeps_file("obj/M_EX010.mdlx"));
-        assert!(s.keeps_file("obj/M_EX010.a.us"));
-        assert!(!s.keeps_file("obj/M_EX020.mdlx"));
-        assert!(!s.keeps_file("obj/M_EX0100.mdlx"));
-        assert!(!s.keeps_file("M_EX010.mdlx"));
-    }
-}

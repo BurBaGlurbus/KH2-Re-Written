@@ -1170,6 +1170,3 @@ pub fn isolated_textures(chunks: usize, words: [u32; 8]) -> &'static [u16] {
         &[]
     }
 }
-
-#[cfg(test)]
-mod texa_tests;

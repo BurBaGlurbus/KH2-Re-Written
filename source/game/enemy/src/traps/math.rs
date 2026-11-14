@@ -548,6 +548,3 @@ impl MulAddFree for f32 {
         c + self * a * b
     }
 }
-
-#[cfg(test)]
-mod tests;

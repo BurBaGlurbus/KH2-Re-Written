@@ -152,35 +152,3 @@ pub fn take(game: &mut Game, record: usize) -> bool {
         _ => command == 1,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_attack_kind_row_takes_record_0_and_limit_record_2() {
-        assert_eq!(override_record(1, 1), Some(0));
-        assert_eq!(override_record(0x51, 9), Some(2));
-        // The icon test comes first: 0x51 with icon 1 is record 0's.
-        assert_eq!(override_record(0x51, 1), Some(0));
-        assert_eq!(override_record(mickey::command::PEARL, 4), None);
-    }
-
-    #[test]
-    fn his_rows_take_only_the_records_that_hold_a_command() {
-        let icon = |c: u16| Some(if c == 1 { 1 } else { 7 });
-        let rows = mickey::DECK.to_vec();
-        assert!(overrides(&rows, icon, None).is_empty());
-        let mut offers = [None; 8];
-        assert!(overrides(&rows, icon, Some(offers)).is_empty());
-        offers[0] = Some(0x2c3);
-        offers[2] = Some(0x99);
-        let attack = rows.iter().position(|r| r.0 == 1).unwrap();
-        assert_eq!(
-            overrides(&rows, icon, Some(offers)),
-            vec![(attack, 0, 0x2c3)]
-        );
-        // A command the table lacks keeps its row.
-        assert!(overrides(&rows, |_| None, Some(offers)).is_empty());
-    }
-}

@@ -118,7 +118,3 @@ fn name_text(name: AttributeName) -> Result<String, String> {
     }
     Ok(text)
 }
-
-#[cfg(any())]
-#[path = "animation_grind_tests.rs"]
-mod tests;

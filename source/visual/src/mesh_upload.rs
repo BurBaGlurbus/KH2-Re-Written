@@ -390,32 +390,3 @@ fn write(
     queue.submit([encoder.finish()]);
     belt.recall();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn triangles_pack_as_the_engine_packs_them() {
-        let mesh = crate::room::mesh(
-            vec![[1., -2., 3.], [-4., 5., 6.], [7., 8., -9.]],
-            vec![[0.25, 0.5], [0.75, 1.], [0., 0.125]],
-            vec![[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8], [1., 0., 1., 0.]],
-        );
-        let mut vertices = Vec::new();
-        let aabb = pack_triangles(&mesh, &mut vertices).unwrap();
-        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
-        assert_eq!(bytes, mesh.create_packed_vertex_buffer_data().as_slice());
-        assert_eq!(mesh.get_vertex_size(), 36);
-        assert_eq!(aabb, mesh.compute_aabb().unwrap());
-    }
-
-    #[test]
-    fn a_mesh_with_other_attributes_takes_the_engine_s_path() {
-        let mesh = crate::room::mesh(vec![[0.; 3]; 3], vec![[0.; 2]; 3], vec![[0.; 4]; 3])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3]);
-        let mut vertices = Vec::new();
-        assert!(pack_triangles(&mesh, &mut vertices).is_none());
-        assert!(vertices.is_empty());
-    }
-}

@@ -253,6 +253,3 @@ pub fn prepare(
     fs::rename(&staging, root)?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

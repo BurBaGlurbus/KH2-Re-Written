@@ -1464,6 +1464,3 @@ pub fn camera(sora: V3, ramp: f32, t: &JumpTuning) -> (V3, V3) {
     ];
     (eye, look)
 }
-
-#[cfg(test)]
-mod tests;

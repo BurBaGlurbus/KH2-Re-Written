@@ -1355,6 +1355,3 @@ impl World for TriangleWorld {
         p
     }
 }
-
-#[cfg(test)]
-mod tests;

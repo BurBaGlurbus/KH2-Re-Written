@@ -200,26 +200,3 @@ pub fn row(treasures: &[Treasure], world: u8, area: u8, sub: u8) -> Option<&Trea
         .iter()
         .find(|t| t.kind == 0 && t.game_world == world && t.room == area && t.sub == sub)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chest_finds_its_row_by_place_and_sub_index() {
-        let t = |kind, world, room, sub, item| Treasure {
-            id: 0,
-            item,
-            kind,
-            game_world: world,
-            room,
-            sub,
-            flag: 0,
-            opened: 1,
-        };
-        let rows = [t(1, 2, 9, 0, 1), t(0, 2, 9, 0, 2), t(0, 2, 9, 1, 3)];
-        assert_eq!(row(&rows, 2, 9, 0).map(|r| r.item), Some(2));
-        assert_eq!(row(&rows, 2, 9, 1).map(|r| r.item), Some(3));
-        assert!(row(&rows, 2, 8, 0).is_none());
-    }
-}

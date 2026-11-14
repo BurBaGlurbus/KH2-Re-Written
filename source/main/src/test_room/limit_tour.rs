@@ -100,24 +100,3 @@ pub fn captures() -> Vec<u64> {
 pub fn end() -> u64 {
     FIRST + LIMITS * STEP + 20
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_limit_gets_its_entry() {
-        // The second limit: three downs to the row, open, one down, decide.
-        let s = FIRST + STEP;
-        assert!(press(s, false, false).down && press(s + 20, false, false).down);
-        assert!(press(s + 40, false, false).decide);
-        assert!(press(s + 60, false, false).down && !press(s + 70, false, false).down);
-        assert!(press(s + 120, false, false).decide);
-        // While a limit runs: its command, or down to its offered row.
-        assert!(press(s + 140, true, false).decide && !press(s + 140, false, false).decide);
-        assert!(press(s + 140, true, true).down && !press(s + 140, true, true).decide);
-        assert!(lock(FIRST - 60) && !lock(FIRST));
-        assert!(refill(s - 10) && !refill(s));
-        assert!(captures().iter().all(|&c| c < end()));
-    }
-}

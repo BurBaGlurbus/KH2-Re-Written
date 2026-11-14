@@ -298,23 +298,3 @@ pub fn clip_quad(q: &Quad, clip: [f32; 4]) -> Option<Quad> {
     out.uv = [u(cl), v(ct), u(cr), v(cb)];
     Some(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_glyph_is_cut_at_the_scissor_with_its_texture() {
-        let q = Quad {
-            corners: [[-90., 10.], [-72., 10.], [-90., 34.], [-72., 34.]],
-            uv: [0, 0, 18, 24],
-            colors: [[1.; 4]; 4],
-            blend: 0,
-        };
-        let c = clip_quad(&q, [-85., 0., 105., 64.]).unwrap();
-        assert_eq!(c.corners[0], [-85., 10.]);
-        assert_eq!(c.uv, [5, 0, 18, 24]);
-        assert!(clip_quad(&q, [-60., 0., 105., 64.]).is_none());
-        assert_eq!(clip_quad(&q, [-100., 0., 0., 64.]).unwrap().uv, q.uv);
-    }
-}

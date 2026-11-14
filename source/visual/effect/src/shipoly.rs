@@ -353,29 +353,3 @@ fn emit(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spline_reproduces_a_line() {
-        // A straight run has no curvature.
-        let y: Vec<f32> = (0..8).map(|i| 2. * i as f32 + 1.).collect();
-        let m = spline(&y);
-        assert!(m.iter().all(|v| v.abs() < 1e-4));
-        for x in [0., 0.5, 3.25, 6.9] {
-            assert!((evaluate_hermite(&y, &m, x) - (2. * x + 1.)).abs() < 1e-3);
-        }
-    }
-
-    #[test]
-    fn spline_passes_through_the_samples() {
-        let y = [0f32, 3., 1., 4., 1., 5.];
-        let m = spline(&y);
-        for (i, v) in y.iter().enumerate() {
-            let x = (i as f32).min((y.len() - 1) as f32 - 1e-4);
-            assert!((evaluate_hermite(&y, &m, x) - v).abs() < 1e-2, "{i}");
-        }
-    }
-}

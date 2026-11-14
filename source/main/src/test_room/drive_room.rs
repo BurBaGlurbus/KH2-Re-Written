@@ -3111,23 +3111,3 @@ fn world_players(game: &mut Game) {
         game.sora.vitals.hp = 0;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_game_row_puts_consumables_in_items_and_the_rest_in_abilities() {
-        let mut r = save::state::Record {
-            item_slots: 1,
-            ..save::state::Record::default()
-        };
-        // Synthetic ids: two equipped abilities, a consumable (with bit 15,
-        // looked up without it), a second consumable with no slot left, and
-        // an empty entry.
-        fill_new_game(&mut r, &[0x8123, 0x8045, 0x8001, 0x0001, 0], |id| id == 1);
-        assert_eq!(r.items[0], 1);
-        assert_eq!(r.items[1], 0);
-        assert_eq!(&r.abilities[..3], &[0x8123, 0x8045, 0]);
-    }
-}

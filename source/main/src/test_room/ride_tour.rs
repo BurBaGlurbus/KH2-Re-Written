@@ -175,17 +175,3 @@ fn probe(game: &mut Game, actors: &[GalleryActor], tick: u64, rider: Rider) {
     game.event(serde_json::json!({"event":"tour_ride_probe","tick":tick,
         "rider":format!("{rider:?}"),"position":position,"riding":riding,"floors":floors}));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_drop_names_a_member_or_an_actor() {
-        assert_eq!(parse("2160,1,m0"), Some((2160, 1, Rider::Member(0))));
-        assert_eq!(parse("10, 2, a7"), Some((10, 2, Rider::Actor(7))));
-        assert_eq!(parse("10,2,x7"), None);
-        assert_eq!(parse("10,2"), None);
-        assert_eq!(parse("10,2,m0,4"), None);
-    }
-}

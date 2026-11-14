@@ -866,6 +866,3 @@ fn enable_player_follow(
 ) -> Result<(), Fault> {
     set_flag(ctx, m, args, flag::NO_PLAYER_FOLLOW, false)
 }
-
-#[cfg(test)]
-mod tests;

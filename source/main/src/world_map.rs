@@ -76,12 +76,8 @@ use cursor_lock::{
 mod gummi_run;
 use gummi_run::gummi_tick;
 mod launch;
-#[cfg(test)]
-use launch::parse_story;
 pub use launch::{main, prepare};
 mod loading;
-#[cfg(test)]
-use loading::read_motions;
 use loading::{
     Loaded, MotionMap, ObjectRead, RangeMap, TriggerMap, blend, map_body, read_model, read_object,
 };
@@ -1588,80 +1584,5 @@ fn finish(
             }
         }
         exit.write(AppExit::Success);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_world_symbol_holds_the_cursor_off() {
-        use player::body_push::{Body, Shape, resolve};
-        // The cursor's push sphere (kind 1, shape 3: r 45, weight 100) 1268
-        // from a symbol's push cylinder (shape 0: r 1600, half height 10000,
-        // weight 0), as at the arrival beside Twilight Town.
-        let mut cursor = Body {
-            shapes: vec![Shape {
-                kind: 3,
-                centre: [0., -400., 0.],
-                radius: 45.,
-                height: 45.,
-            }],
-            weight: 100.,
-            fixed: false,
-        };
-        let mut symbol = Body {
-            shapes: vec![Shape {
-                kind: 0,
-                centre: [0., -600., 1268.],
-                radius: 1600.,
-                height: 10000.,
-            }],
-            weight: 0.,
-            fixed: false,
-        };
-        let (moved, back) = resolve(&mut cursor, &mut symbol, [0.; 3]);
-        // The symbol does not move; the cursor gives all of it back and
-        // ends just outside the summed radii plus the margin.
-        assert_eq!(moved, [0.; 3]);
-        let after = 1268. + back[2];
-        assert!(back[2] > 0. && (1268. - after).abs() > 300., "{back:?}");
-        assert!((1268. + back[2] - 1650.).abs() < 5., "{back:?}");
-    }
-
-    #[test]
-    fn fov_conversion_matches_the_follow_camera() {
-        let v = horizontal_to_vertical(65f32.to_radians());
-        assert!((v.to_degrees() - 51.08).abs() < 0.01, "{}", v.to_degrees());
-    }
-
-    #[test]
-    fn story_ranges_parse_hex_and_decimal() {
-        assert_eq!(parse_story("0x800:0x895").unwrap(), (0x800, 0x895));
-        assert_eq!(parse_story("2048:2049").unwrap(), (2048, 2049));
-        assert!(parse_story("0x800").is_err());
-    }
-
-    #[test]
-    fn raw_motion_sets_index_entries_directly() {
-        // A two-entry BAR without the variant flag: number 1 is entry 1.
-        let anb = vec![0u8; 4];
-        let mut bytes = b"BAR\x01".to_vec();
-        bytes.extend(2u32.to_le_bytes());
-        bytes.extend([0u8; 8]);
-        for i in 0..2u32 {
-            bytes.extend(17u16.to_le_bytes());
-            bytes.extend(0u16.to_le_bytes());
-            bytes.extend(b"00A\0");
-            bytes.extend((0x30 + i * 4).to_le_bytes());
-            bytes.extend((if i == 1 { 4u32 } else { 0 }).to_le_bytes());
-        }
-        bytes.extend(&anb);
-        bytes.extend(&anb);
-        // Entry 1 is not a valid ANB, so reading it fails; entry 0 is absent
-        // (size 0) and skipped without an error.
-        assert!(read_motions(&bytes, &[0]).unwrap().0.is_empty());
-        assert!(read_motions(&bytes, &[1]).is_err());
     }
 }

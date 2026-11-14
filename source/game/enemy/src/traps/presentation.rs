@@ -203,6 +203,3 @@ fn lightcycle_movement(
     args[0] = Slot::address(cell);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

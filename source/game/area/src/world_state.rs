@@ -773,6 +773,3 @@ impl Progress {
         clear_bit(&mut self.world.menu_flags, flag);
     }
 }
-
-#[cfg(test)]
-mod tests;

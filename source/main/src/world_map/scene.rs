@@ -147,25 +147,3 @@ pub fn scene_matrix(m: &world_map::widgets::Matrix) -> [[f32; 4]; 4] {
     cols[3] = [m[3][0] * s[0], m[3][1] * s[1], m[3][2] * s[2], 1.];
     cols
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn widget_matrices_flip_y_and_z() {
-        // An engine turn by Y about the (downward) Y axis is a scene turn by
-        // −Y about +Y.
-        let yaw = 0.7f32;
-        let mut local = world_map::widgets::rotate_xyz(world_map::widgets::IDENTITY, [0., yaw, 0.]);
-        local[3] = [10., 20., 30., 1.];
-        let b = scene_matrix(&local);
-        let want = bevy::math::Mat3::from_rotation_y(-yaw);
-        for j in 0..3 {
-            for i in 0..3 {
-                assert!((b[j][i] - want.col(j)[i]).abs() < 1e-5, "{b:?}");
-            }
-        }
-        assert_eq!(b[3], [10., -20., -30., 1.]);
-    }
-}

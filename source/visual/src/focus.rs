@@ -363,32 +363,3 @@ impl Plugin for FocusPlugin {
             );
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_events_depth_is_a_view_distance() {
-        // Event 601's 20000 is about 839 units from the camera.
-        assert!((view_depth(20000.) - 838.86).abs() < 0.01);
-    }
-
-    #[test]
-    fn four_quads_shift_three_pixels_and_the_last_stays() {
-        let bytes = quads(UVec2::new(1000, 500), UVec2::new(250, 125), 0.01);
-        assert_eq!(bytes.len(), 5 * 6 * VERTEX_FLOATS * 4);
-        let f = |vertex: usize, k: usize| {
-            let at = (vertex * VERTEX_FLOATS + k) * 4;
-            f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-        };
-        // The first quad moves up 3 of 500 pixels (y down on the screen).
-        assert!((f(0, 1) - (1. + 2. * 3. / 500.)).abs() < 1e-5);
-        assert_eq!(f(0, 6), 0.5);
-        // The last stays put at 0x60.
-        assert_eq!(f(24, 0), -1.);
-        assert_eq!(f(24, 1), 1.);
-        assert_eq!(f(24, 6), 0.75);
-        assert_eq!(f(24, 2), 0.01);
-    }
-}

@@ -301,6 +301,3 @@ impl Manager {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

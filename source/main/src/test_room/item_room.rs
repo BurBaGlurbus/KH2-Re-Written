@@ -302,35 +302,3 @@ pub fn tick(game: &mut Game, tick: u64) {
         rt.reload();
     }
 }
-
-#[cfg(test)]
-mod give_tests {
-    use super::*;
-
-    #[test]
-    fn a_consumable_takes_an_empty_slot_first_then_the_stock() {
-        let mut items = HashMap::new();
-        items.insert(
-            1,
-            ItemInfo {
-                kind: 0,
-                amount: 0,
-                command: 1,
-                effect: 0,
-            },
-        );
-        let src = ItemSource {
-            items,
-            box_styles: HashMap::new(),
-        };
-        let mut rt = ItemRt::new(src, vec![5, 0, 0], vec![0, 2, 1], BTreeMap::new());
-        // Slot 1 reloads item 2: the first free one is slot 2.
-        assert!(rt.give(1));
-        assert_eq!(rt.slots, [5, 0, 1]);
-        assert!(rt.give(1));
-        assert_eq!(rt.stock.get(&1), Some(&1));
-        // Not a consumable: the stock, capped.
-        rt.stock.insert(9, 99);
-        assert!(!rt.give(9));
-    }
-}

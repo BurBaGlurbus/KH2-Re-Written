@@ -2,8 +2,6 @@
 mod board;
 mod curves;
 mod metrics;
-#[cfg(any())]
-mod tests;
 use skate_core::{
     player::offboard::{air_launch, controller, movement_intent, movement_velocity},
     point_graph::PointGraph,

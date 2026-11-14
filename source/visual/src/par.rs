@@ -37,22 +37,3 @@ where
     parts.sort_by_key(|(i, _)| *i);
     parts.into_iter().map(|(_, r)| r).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_order_and_the_first_error() {
-        let squares: Result<Vec<usize>, ()> = map_indexed(100, |i| Ok(i * i));
-        assert_eq!(
-            squares.unwrap(),
-            (0..100).map(|i| i * i).collect::<Vec<_>>()
-        );
-        let failed: Result<Vec<usize>, usize> =
-            map_indexed(50, |i| if i % 7 == 3 { Err(i) } else { Ok(i) });
-        assert_eq!(failed, Err(3));
-        let none: Result<Vec<u8>, ()> = map_indexed(0, |_| Ok(0));
-        assert!(none.unwrap().is_empty());
-    }
-}

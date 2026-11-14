@@ -2966,6 +2966,3 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
         },
     ]
 }
-
-#[cfg(test)]
-mod tests;

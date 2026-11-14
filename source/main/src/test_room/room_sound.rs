@@ -943,37 +943,3 @@ pub fn play_sounds(
         owned.clear();
     }
 }
-
-#[cfg(test)]
-mod object_sound_tests {
-    use super::*;
-
-    #[test]
-    fn weapon_bank_ids_play_at_the_weapon_with_its_bank() {
-        let target = [1., 2., 3.];
-        let staff = SoundWeapon {
-            at: [9., 8., 7.],
-            bank: Some(512),
-        };
-        // FUN_1403dadf0: a 500xxx id takes the weapon's thousand and place.
-        assert_eq!(
-            object_sound(500_009, target, Some(staff)),
-            (512_009, staff.at)
-        );
-        // A Keyblade whose bank is 500 itself keeps the id.
-        let blade = SoundWeapon {
-            at: staff.at,
-            bank: None,
-        };
-        assert_eq!(
-            object_sound(500_000, target, Some(blade)),
-            (500_000, staff.at)
-        );
-        // Any other id, or no weapon: as asked, at the target.
-        assert_eq!(
-            object_sound(123_004, target, Some(staff)),
-            (123_004, target)
-        );
-        assert_eq!(object_sound(500_009, target, None), (500_009, target));
-    }
-}

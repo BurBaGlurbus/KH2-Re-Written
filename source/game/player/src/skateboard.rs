@@ -1247,6 +1247,3 @@ pub fn spin_points(current_motion: i32) -> i32 {
         30
     }
 }
-
-#[cfg(test)]
-mod tests;

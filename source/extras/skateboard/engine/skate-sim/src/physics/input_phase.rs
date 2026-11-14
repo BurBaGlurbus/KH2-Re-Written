@@ -39,10 +39,6 @@ fn transition_action(actions: &mut dyn ActionMap) -> f32 {
     actions.value(65)
 }
 
-#[cfg(any())]
-#[path = "input_transition_tests.rs"]
-mod transition_tests;
-
 pub(super) fn advance(
     physics: &mut GamePhysics,
     skater: &mut SkaterRuntime,

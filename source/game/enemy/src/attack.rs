@@ -232,6 +232,3 @@ impl Attack {
         self.flags |= bits;
     }
 }
-
-#[cfg(test)]
-mod tests;

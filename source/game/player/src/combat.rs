@@ -589,6 +589,3 @@ pub fn reaction_class(reaction: u8) -> u8 {
         r => r,
     }
 }
-
-#[cfg(test)]
-mod tests;

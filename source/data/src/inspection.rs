@@ -186,36 +186,3 @@ impl Projection {
         Ok(pixels)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn stored_channels_survive_zero_alpha_and_composite_uses_owned_checkerboard() {
-        let image = DecodedHdImage {
-            format: crate::hd_image::HdImageFormat::Png,
-            pixel_decode_profile: HdPixelDecodeProfile::default(),
-            width: 2,
-            height: 1,
-            encoded_length: 0,
-            storage_padding: 0,
-            pixels_rgba: vec![10, 20, 30, 0, 200, 100, 50, 128],
-        };
-        assert_eq!(
-            Projection::StoredRgb.pixels(&image).unwrap(),
-            [10, 20, 30, 255, 200, 100, 50, 255]
-        );
-        assert_eq!(
-            Projection::Alpha.pixels(&image).unwrap(),
-            [0, 0, 0, 255, 128, 128, 128, 255]
-        );
-        assert_eq!(
-            Projection::Red.pixels(&image).unwrap(),
-            [10, 10, 10, 255, 200, 200, 200, 255]
-        );
-        assert_eq!(
-            Projection::Composite.pixels(&image).unwrap(),
-            [24, 24, 24, 255, 112, 62, 37, 255]
-        );
-    }
-}

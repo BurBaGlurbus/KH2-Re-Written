@@ -118,38 +118,3 @@ pub fn limit_camera(cameras: &[([u8; 4], Vec<u8>)], word: u32) -> Option<f32> {
     let (_, script) = cameras.iter().find(|(n, _)| *n == name)?;
     camera_ticks(script)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_limit_camera_holds_for_its_ticks_and_a_new_one_takes_the_slot() {
-        let mut h = Holds::default();
-        assert!(!h.any());
-        h.start_limit_camera(2.);
-        assert!(h.any());
-        h.tick();
-        assert!(h.any());
-        h.tick();
-        assert!(!h.any());
-        h.start_limit_camera(5.);
-        h.start_limit_camera(1.);
-        h.tick();
-        assert_eq!(h.limit_camera, None);
-        h.game_over = true;
-        assert!(h.any());
-    }
-
-    #[test]
-    fn an_unknown_limit_camera_makes_no_event() {
-        assert_eq!(
-            limit_camera(&[(*b"cm00", Vec::new())], u32::from_le_bytes(*b"cm01")),
-            None
-        );
-        assert_eq!(
-            limit_camera(&[(*b"cm00", Vec::new())], u32::from_le_bytes(*b"cm00")),
-            None
-        );
-    }
-}

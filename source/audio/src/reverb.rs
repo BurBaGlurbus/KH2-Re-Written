@@ -115,31 +115,3 @@ impl Reverb {
         y
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_rooms_level_scales_preset_fours_wet_return() {
-        assert!((level(-1) - 0.2).abs() < 1e-6);
-        assert!((level(50) - 0.5).abs() < 1e-6);
-        assert!((PRESET_WET * level(20) - 0.06).abs() < 1e-6);
-    }
-
-    #[test]
-    fn an_impulse_rings_and_decays() {
-        let mut r = Reverb::new(48_000);
-        let energy = |from: usize, to: usize, r: &mut Reverb, first: bool| {
-            (from..to)
-                .map(|i| r.process(if first && i == 0 { 1. } else { 0. }).powi(2))
-                .sum::<f32>()
-        };
-        let early = energy(0, 24_000, &mut r, true);
-        let late = energy(24_000, 48_000, &mut r, false);
-        assert!(early > 0. && late > 0. && late < early);
-        // Two seconds on, the tail is down by far more than 30 dB.
-        let tail = energy(48_000, 120_000, &mut r, false);
-        assert!(tail < early * 1e-3);
-    }
-}

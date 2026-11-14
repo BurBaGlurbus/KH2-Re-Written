@@ -60,6 +60,3 @@ pub(super) fn prepare(
     *flags_2468 |= 0x80000;
     compose_affine(&world, retained)
 }
-#[cfg(any())]
-#[path = "frames_tests.rs"]
-mod tests;

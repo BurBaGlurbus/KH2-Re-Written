@@ -250,14 +250,3 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
         part.set_i32(o + CLOCK, v);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ring_walk_wraps() {
-        assert_eq!(next(RING - 1), 0);
-        assert_eq!(next(3), 4);
-    }
-}

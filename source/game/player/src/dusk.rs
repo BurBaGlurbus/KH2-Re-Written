@@ -1204,6 +1204,3 @@ impl Dusk {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

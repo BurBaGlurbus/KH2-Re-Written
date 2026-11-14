@@ -513,6 +513,3 @@ impl Object {
         self.apply_actions(Some((world, env)), start);
     }
 }
-
-#[cfg(test)]
-mod tests;

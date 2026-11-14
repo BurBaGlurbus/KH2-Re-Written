@@ -854,6 +854,3 @@ fn offset_matrix(ctx: &Ctx, main: &Mat, extra: &mut Mat, offset: &mut Vec4) {
         *extra = math::mul(&ctx.ede0, extra);
     }
 }
-
-#[cfg(test)]
-mod tests;

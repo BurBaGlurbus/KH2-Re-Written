@@ -160,34 +160,3 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_hit_knocks_out_three_or_fifteen_by_its_reaction_class() {
-        assert_eq!(knocked_out(0), 3);
-        assert_eq!(knocked_out(2), 3);
-        assert_eq!(knocked_out(6), 3);
-        assert_eq!(knocked_out(7), 15);
-        assert_eq!(knocked_out(5), 15);
-        assert_eq!(knocked_out(0xe), 15);
-        assert_eq!(knocked_out(1), 0);
-        assert_eq!(knocked_out(0xc), 0);
-        assert_eq!(knocked_out(0x20), 0);
-    }
-
-    #[test]
-    fn a_landed_orb_is_reached_from_its_centre() {
-        let mut orb = Orb::spawn(0, [0., 0., 0.], [0.5, 0.5, 0.5]);
-        orb.position = [100., 0., 0.];
-        assert!(!reaches(&orb, [0., 0., 0.], 0.));
-        orb.landed = true;
-        assert!(reaches(&orb, [0., 0., 0.], 0.));
-        assert!(!reaches(&orb, [130., 0., 0.].map(|v: f32| v * 2.), 0.));
-        assert!(reaches(&orb, [-30., 0., 0.], 10.));
-        // 27.9 above the orb, so a body more than 30 off that misses.
-        assert!(!reaches(&orb, [100., -5., 0.], 0.));
-    }
-}

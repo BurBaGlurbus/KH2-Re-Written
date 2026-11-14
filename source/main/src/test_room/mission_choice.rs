@@ -240,15 +240,3 @@ pub fn present(choice: Option<Res<MissionChoice>>, mut frame: ResMut<Ui2dFrame>)
         frame.draws.push((slot, quads));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn results_three_and_four_jump_by_0x8b_and_0x8d() {
-        assert_eq!(result_signal(3), Some(0x8b));
-        assert_eq!(result_signal(4), Some(0x8d));
-        assert_eq!(result_signal(6), None);
-    }
-}

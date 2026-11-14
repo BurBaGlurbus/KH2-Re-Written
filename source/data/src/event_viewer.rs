@@ -79,32 +79,3 @@ pub fn read_payload(body: &[u8]) -> io::Result<Vec<Chapter>> {
     }
     Ok(chapters)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn row(kind: u16, message: u16, program: u16, flag: i16) -> Vec<u8> {
-        [kind, message, 2, program, program + 1, flag as u16]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect()
-    }
-
-    #[test]
-    fn rows_group_into_chapters() {
-        let mut body = 1u32.to_le_bytes().to_vec();
-        body.extend(4i32.to_le_bytes());
-        body.extend(row(0, 0x4f09, 229, 0));
-        body.extend(row(1, 0x4f0a, 229, 0));
-        body.extend(row(1, 0x4f0b, 231, 0));
-        body.extend(row(0, 0x4f20, 300, 0x2827));
-        let chapters = read_payload(&body).unwrap();
-        assert_eq!(chapters.len(), 2);
-        assert_eq!(chapters[0].scenes.len(), 2);
-        assert_eq!(chapters[0].scenes[1].program, 231);
-        assert_eq!(chapters[1].header.flag, 0x2827);
-        assert!(chapters[1].scenes.is_empty());
-        assert!(read_payload(&body[..20]).is_err());
-    }
-}

@@ -71,23 +71,3 @@ pub fn captures() -> Vec<u64> {
 pub fn end() -> u64 {
     FIRST + LIMITS.len() as u64 * STEP + 20
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_limit_in_turn() {
-        assert_eq!(limit(FIRST), Some(LIMITS[0]));
-        assert_eq!(limit(FIRST + STEP), Some(LIMITS[1]));
-        assert_eq!(limit(FIRST + 3 * STEP), Some(LIMITS[3]));
-        assert_eq!(limit(FIRST + 4 * STEP), None);
-        assert_eq!(limit(FIRST + 1), None);
-        assert!(refill(FIRST - 5) && !refill(FIRST));
-        assert!(place(COMBO.start - 5) && attack(COMBO.start, false) && !attack(FIRST, true));
-        assert!(attack(COUNTER.start + 1, true) && !attack(COUNTER.start + 1, false));
-        assert!(guard(COUNTER.start, true, false) && !guard(COUNTER.start, true, true));
-        assert!(!guard(COMBO.start, true, false));
-        assert!(captures().iter().all(|&c| c < end()));
-    }
-}

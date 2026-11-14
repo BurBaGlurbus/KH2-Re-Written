@@ -655,6 +655,3 @@ fn eh22_path_play(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
     });
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

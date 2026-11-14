@@ -358,6 +358,3 @@ impl<K: Copy + Eq> StableHolder<K> {
         };
     }
 }
-
-#[cfg(test)]
-mod tests;

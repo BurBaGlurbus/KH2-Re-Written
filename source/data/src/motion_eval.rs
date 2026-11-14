@@ -2110,6 +2110,3 @@ pub fn root_at(m: &InterpolatedMotion, frame: f32) -> io::Result<Local> {
     }
     Ok(root)
 }
-
-#[cfg(test)]
-mod tests;

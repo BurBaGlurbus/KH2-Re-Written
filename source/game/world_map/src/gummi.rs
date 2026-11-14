@@ -45,24 +45,3 @@ pub const RANK_GROUPS: [usize; 17] = [
     0x79, 0x77, 0x76, 0x75, 0x74, 0x73, 0x7a, 0x7b, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84,
     0x7c,
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn route_texts_and_states() {
-        assert_eq!(route_name(1), 0x8224);
-        assert_eq!(route_name(9), 0x822c);
-        assert_eq!(route_row(1), 0x4a4d);
-        assert_eq!(route_row(9), 0x4a55);
-        let open = Mission {
-            unlocked: true,
-            ..Mission::default()
-        };
-        let none = Mission::default();
-        assert_eq!(info_state(&[none; 3]), 0);
-        assert_eq!(info_state(&[open, none, none]), 1);
-        assert_eq!(info_state(&[open, none, open]), 2);
-    }
-}

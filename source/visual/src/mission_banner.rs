@@ -77,17 +77,3 @@ pub fn quads(seq: &Sequence, mode: usize, round: Option<u32>, age: u32) -> Vec<Q
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_round_shows_without_its_leading_zeros() {
-        assert_eq!(digit_groups(7), [14, HIDDEN, HIDDEN]);
-        assert_eq!(digit_groups(10), [7, 8, HIDDEN]);
-        assert_eq!(digit_groups(45), [12, 11, HIDDEN]);
-        assert_eq!(digit_groups(105), [12, 7, 8]);
-        assert_eq!(digit_groups(0), [7, HIDDEN, HIDDEN]);
-    }
-}

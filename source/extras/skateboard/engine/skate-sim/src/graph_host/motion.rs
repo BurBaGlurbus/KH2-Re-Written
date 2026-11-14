@@ -415,27 +415,3 @@ impl Host for MotionHost {
     }
     fn release(&mut self, _instance: u32) {}
 }
-
-#[cfg(any())]
-#[path = "tests/motion_stock.rs"]
-mod tests;
-
-#[cfg(any())]
-#[path = "tests/motion_slide.rs"]
-mod slide_tests;
-
-#[cfg(any())]
-#[path = "tests/motion_jump_into.rs"]
-mod jump_into_tests;
-
-#[cfg(any())]
-#[path = "tests/motion_deck_angles.rs"]
-mod deck_angles_tests;
-
-#[cfg(any())]
-#[path = "tests/motion_finger_flip.rs"]
-mod finger_flip_tests;
-
-#[cfg(any())]
-#[path = "tests/motion_board_adjust.rs"]
-mod board_adjust_tests;

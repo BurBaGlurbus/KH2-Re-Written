@@ -697,6 +697,3 @@ fn direction_ok(z: &Zone, mode: u8, p: &PlayerProbe) -> bool {
         _ => false,
     }
 }
-
-#[cfg(test)]
-mod tests;

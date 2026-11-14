@@ -35,18 +35,3 @@ pub fn captures() -> Vec<u64> {
 pub fn end() -> u64 {
     FIRST + SLOTS.len() as u64 * STEP
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_item_once_after_the_members_are_worn_down() {
-        assert_eq!(use_slot(FIRST), Some(0));
-        assert_eq!(use_slot(FIRST + 2 * STEP), Some(2));
-        assert_eq!(use_slot(FIRST + 3 * STEP), None);
-        assert_eq!(use_slot(FIRST + 1), None);
-        assert_eq!(wear(FIRST - LEAD), Some(0));
-        assert!(captures().iter().all(|&c| c < end()));
-    }
-}

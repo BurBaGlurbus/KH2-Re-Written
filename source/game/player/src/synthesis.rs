@@ -757,6 +757,3 @@ impl Pending {
         changed
     }
 }
-
-#[cfg(test)]
-mod tests;

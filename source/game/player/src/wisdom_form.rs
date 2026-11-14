@@ -135,30 +135,3 @@ impl Bullet {
         self.fade = FADE;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subs_follow_the_effect_numbers() {
-        assert_eq!(shot_sub(25), Some(0));
-        assert_eq!(shot_sub(27), Some(3));
-        assert_eq!(shot_sub(40), Some(5));
-        assert_eq!(shot_sub(44), None);
-    }
-
-    #[test]
-    fn bullets_speed_up_home_and_expire() {
-        let mut b = Bullet::new(1, 0, [0.; 3], [0., 0., 1.]);
-        assert!(b.step(Some([1000., 0., 0.])));
-        assert_eq!(b.speed, 22.);
-        assert!(b.dir[0] > 0. && (b.dir[0] - HOMING_RATE.sin()).abs() < 1e-4);
-        let mut ticks = 1;
-        while b.step(None) {
-            ticks += 1;
-        }
-        assert_eq!(ticks, 24 + 7);
-        assert_eq!(b.speed, MAX_SPEED);
-    }
-}

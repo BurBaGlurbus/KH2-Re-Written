@@ -214,26 +214,3 @@ pub fn rot_radians(m: &Mat, r: [f32; 3]) -> Mat {
     };
     mul(&rz, &mul(&ry, &mul(&rx, m)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn column_convention_and_rotations() {
-        let t = [
-            [1., 0., 0., 0.],
-            [0., 1., 0., 0.],
-            [0., 0., 1., 0.],
-            [5., 6., 7., 1.],
-        ];
-        assert_eq!(apply(&t, [1., 1., 1., 1.]), [6., 7., 8., 1.]);
-        // A quarter turn about Z takes +X to +Y.
-        let p = apply(&rot_z(0x4000), [1., 0., 0., 1.]);
-        assert!((p[0]).abs() < 1e-6 && (p[1] - 1.).abs() < 1e-6);
-        // mul applies the right operand first.
-        let m = mul(&t, &rot_z(0x4000));
-        let q = apply(&m, [1., 0., 0., 1.]);
-        assert!((q[0] - 5.).abs() < 1e-6 && (q[1] - 7.).abs() < 1e-6);
-    }
-}

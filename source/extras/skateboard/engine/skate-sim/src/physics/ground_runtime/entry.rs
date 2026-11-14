@@ -141,10 +141,6 @@ fn restore_standard_board_fields(board: &mut BoardRuntime, flags: &mut u8, drag:
     board.set_collision_group(4);
 }
 
-#[cfg(any())]
-#[path = "entry_restoration_tests.rs"]
-mod restoration_tests;
-
 struct ManualBodies<'a>(&'a mut BoardRuntime);
 impl ManualGroundBodies for ManualBodies<'_> {
     fn linear_velocity(&mut self, part: usize) -> [f32; 4] {

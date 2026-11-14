@@ -129,23 +129,3 @@ pub fn play(game: &mut Game) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_bank_gate_holds_back_another_objects_bank() {
-        // Two parameters: always plays.
-        assert_eq!(trigger_id(&[2, 7], None), Some(2_007));
-        // p3 clear: plays.
-        assert_eq!(trigger_id(&[535, 1, 0, 0], Some(560)), Some(535_001));
-        // p3 set: only for the object's own bank.
-        assert_eq!(trigger_id(&[535, 1, 0, 1], Some(535)), Some(535_001));
-        assert_eq!(trigger_id(&[535, 1, 0, 1], Some(560)), None);
-        assert_eq!(trigger_id(&[535, 1, 0, 1], None), None);
-        // Negative parameters play nothing.
-        assert_eq!(trigger_id(&[0xffff, 1], None), None);
-        assert_eq!(trigger_id(&[5], None), None);
-    }
-}

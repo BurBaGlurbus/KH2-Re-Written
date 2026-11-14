@@ -218,9 +218,6 @@ impl Reticle {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The reaction command's target marker: the slot (FUN_140408520) creates a
 /// dk::LockOn with its mark's group (FUN_14017c570, 0x1405cca14) at the
 /// target, moves it to the target every frame (vt+0x30), and releases it

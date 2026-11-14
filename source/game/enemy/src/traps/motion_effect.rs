@@ -66,6 +66,3 @@ fn enable(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
     remove(&mut ctx.object(id)?.sys.motion_effect_off, effect);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

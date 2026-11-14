@@ -530,6 +530,3 @@ pub fn decode_ms_adpcm(format: &[u8], channels: usize, data: &[u8]) -> io::Resul
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1205,6 +1205,3 @@ impl Shadow {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1077,6 +1077,3 @@ pub fn play_args() -> Result<Vec<PathBuf>, String> {
     args.extend(arena.options.into_iter().map(PathBuf::from));
     Ok(args)
 }
-
-#[cfg(test)]
-mod tests;

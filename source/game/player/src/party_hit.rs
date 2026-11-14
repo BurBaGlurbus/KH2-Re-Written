@@ -476,6 +476,3 @@ pub fn slide_distance(strength: f32) -> f32 {
     }
     total
 }
-
-#[cfg(test)]
-mod tests;

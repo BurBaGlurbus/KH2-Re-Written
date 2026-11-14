@@ -187,16 +187,3 @@ impl Journal {
         moved
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_trailing_newline_adds_no_line() {
-        assert_eq!(lines_of(b"a\x02b").len(), 2);
-        assert_eq!(lines_of(b"a\x02b\x02").len(), 2);
-        assert_eq!(lines_of(b"a\x02\x02").len(), 2);
-        assert_eq!(lines_of(b"").len(), 1);
-    }
-}

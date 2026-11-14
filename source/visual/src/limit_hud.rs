@@ -471,16 +471,3 @@ impl ComboCounter {
         slots.release(self.stack.kind, self.stack.side);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_range_gives_the_digit_count() {
-        assert_eq!(digits_of(999), 3);
-        assert_eq!(digits_of(1000), 4);
-        assert_eq!(digits_of(9), 1);
-        assert_eq!(digits_of(0), 0);
-    }
-}

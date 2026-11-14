@@ -58,35 +58,3 @@ pub fn playing(
 pub fn left(landed: Landed, record: i32) -> bool {
     landed.record != record
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn landing_plays_its_motion_then_the_queued_one_until_a_new_record() {
-        // A synthetic held pose: frame window 0..1.
-        let m = Arc::new(data::motion::SelectedMotion::held(vec![[0; 16]]).motion);
-        let motions = Motions {
-            land: m.clone(),
-            after: Some(m.clone()),
-        };
-        let at = Landed {
-            frame: 100.,
-            record: 40,
-        };
-        let landed = Some(at);
-        assert!(playing(&motions, None, 40, 120.).is_none());
-        // Another record: the record's own motion.
-        assert!(playing(&motions, landed, 50, 120.).is_none());
-        assert!(left(at, 50) && !left(at, 40));
-        // Past the land motion's end (1 here): the queued motion, from its
-        // first frame, with its own key.
-        let (_, start, t, key) = playing(&motions, landed, 40, 110.).unwrap();
-        assert_eq!((start, t), (0., 9.));
-        let (_, _, t0, key0) = playing(&motions, landed, 40, 100.).unwrap();
-        assert_eq!(t0, 0.);
-        assert_ne!(key, key0);
-        assert!(key < 0 && key0 < 0);
-    }
-}

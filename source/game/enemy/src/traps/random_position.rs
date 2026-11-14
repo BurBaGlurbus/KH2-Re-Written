@@ -224,6 +224,3 @@ fn bg_random_pos_air(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
     );
     finish(ctx, m, args, v)
 }
-
-#[cfg(test)]
-mod tests;

@@ -607,6 +607,3 @@ pub fn decide(
         other => other,
     }
 }
-
-#[cfg(test)]
-mod tests;

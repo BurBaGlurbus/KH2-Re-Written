@@ -541,6 +541,3 @@ impl Gopher {
         false
     }
 }
-
-#[cfg(test)]
-mod tests;

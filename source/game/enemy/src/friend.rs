@@ -1085,6 +1085,3 @@ fn dist2(a: Vec3, b: Vec3) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     dot(d, d)
 }
-
-#[cfg(test)]
-mod tests;

@@ -182,7 +182,3 @@ fn attributes(trees: &mut impl PushTreeSource, names: [&str; 4]) -> Result<PushA
     }
     Ok(PushAttributes::from_clips(metrics.try_into().unwrap()))
 }
-
-#[cfg(any())]
-#[path = "tests/pushing_metadata.rs"]
-mod metadata_tests;

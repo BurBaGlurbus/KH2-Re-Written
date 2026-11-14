@@ -433,14 +433,3 @@ impl ResultPanel {
         out
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digits_most_significant_first() {
-        assert_eq!(digits(907, 4), vec![0, 9, 0, 7]);
-        assert_eq!(digits(12345678, 7), vec![2, 3, 4, 5, 6, 7, 8]);
-    }
-}

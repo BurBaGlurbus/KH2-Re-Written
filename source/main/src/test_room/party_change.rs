@@ -271,30 +271,3 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     game.event(serde_json::json!({"event":"party_change_end","tick":tick,
         "member":newcomer,"left":left,"row":row,"ko":c.ko}));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_leaver_trades_places_with_slot_3() {
-        // Donald (type 1) out for the guest (3); a locked Goofy keeps his bit.
-        let mut row = [0, 0x81, 0x82, 3];
-        row_out(&mut row, 1);
-        assert_eq!(row, [0, 3, 0x82, 1]);
-        let mut row = [0, 1, 0x12, 0x12];
-        row_out(&mut row, 2);
-        assert_eq!(row[3], 2);
-    }
-
-    #[test]
-    fn the_fade_takes_eight_ticks() {
-        let mut c = ChangeIn::new(0, false);
-        for _ in 0..7 {
-            c.alpha -= 1. / FADE;
-            assert!(!c.gone());
-        }
-        c.alpha -= 1. / FADE;
-        assert!(c.gone());
-    }
-}

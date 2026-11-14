@@ -412,6 +412,3 @@ pub fn select(
     marks[i] = true;
     pick(records, &marks, scene.current_motion)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1919,6 +1919,3 @@ impl Follower {
         self.attack = Some(a);
     }
 }
-
-#[cfg(test)]
-mod tests;

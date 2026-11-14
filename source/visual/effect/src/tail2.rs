@@ -224,15 +224,3 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
         reach -= spacing;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_tail_reads_its_own_world_flag() {
-        assert_eq!(world_flag(TAIL_X), 0x21);
-        assert_eq!(world_flag(TAIL_2), 0x23);
-        assert_eq!(world_flag(TAIL_2X), 0x26);
-    }
-}

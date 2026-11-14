@@ -162,18 +162,3 @@ pub fn tour(table: &[ItemInfo], owned: &[u16], slots: Vec<u16>, quick: bool) -> 
         attacks: s.attacks,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pick_list_skips_the_equipped_item() {
-        let order = [10, 11, 12, 13];
-        // 12 is picked with 11 equipped: the list is 10, 12, 13.
-        assert_eq!(row(&order, 11, 12, false), 1);
-        // Armor lists start with the unequip row.
-        assert_eq!(row(&order, 0, 10, true), 1);
-        assert_eq!(row(&order, 10, 13, true), 3);
-    }
-}

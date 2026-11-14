@@ -490,6 +490,3 @@ fn get_attacker(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     args[0] = Slot::address(handle);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

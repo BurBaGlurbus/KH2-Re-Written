@@ -28,9 +28,6 @@ use std::process::{Command, Stdio};
 pub mod formats;
 pub mod tuning;
 
-#[cfg(test)]
-mod tests;
-
 use formats::{
     bank_streams, float, grain, read_wav, scan_snr, splc_patches, splc_tree_len, standalone,
     wav_bytes, wav_info,

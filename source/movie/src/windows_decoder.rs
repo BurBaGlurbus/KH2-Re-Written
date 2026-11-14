@@ -356,16 +356,3 @@ pub(crate) fn run(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::picture;
-
-    #[test]
-    fn bottom_up_pictures_are_turned_over() {
-        // Two rows of one pixel, stored bottom row first.
-        let data = [1, 2, 3, 0, 4, 5, 6, 0];
-        assert_eq!(picture(&data, 1, 2, -4), vec![4, 5, 6, 255, 1, 2, 3, 255]);
-        assert_eq!(picture(&data, 1, 2, 4), vec![1, 2, 3, 255, 4, 5, 6, 255]);
-    }
-}

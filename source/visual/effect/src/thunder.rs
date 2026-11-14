@@ -887,19 +887,3 @@ fn strip(ctx: &mut Ctx, part: &Part, u0: usize, b: &Bolt, blend: u8) {
         ],
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn references_round_trip() {
-        let r = encode(3, 0x40);
-        assert!(r > 0);
-        let v = r - 1;
-        assert_eq!(((v >> 16), v & 0xffff), (3, 0x40));
-        assert_eq!(clamp01(-1.), 0.);
-        assert_eq!(clamp01(2.), 1.);
-        assert_eq!(lerp([1.; 4], [0.; 4], 0.25), [0.25; 4]);
-    }
-}

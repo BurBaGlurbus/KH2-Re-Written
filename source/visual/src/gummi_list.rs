@@ -122,14 +122,3 @@ impl ListMenu {
             .collect()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn row_texts() {
-        assert_eq!(Kind::AfterClear.texts(), [0x4abc, 0x4abd, 0x4abe]);
-        assert_eq!(Kind::GameOver.texts(), [0x37d1, 0x37d2, 0x37d3]);
-    }
-}

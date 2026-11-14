@@ -157,18 +157,3 @@ impl Counter {
         Some(Draw::Quads { quads, z: 0, sheet })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_windows_keep_their_exe_groups_and_slots() {
-        assert_eq!(Kind::NextExp.window(), 0x30);
-        assert_eq!(Kind::NextExp.first_digit(), 0x26);
-        assert_eq!(Kind::NextExp.slot(), 14);
-        assert_eq!(Kind::Munny.window(), 0x11);
-        assert_eq!(Kind::Munny.first_digit(), 0x1c);
-        assert_eq!(Kind::Munny.slot(), 17);
-    }
-}

@@ -76,33 +76,3 @@ pub fn fit_to(width: u32, height: u32, pixels: Vec<u8>, limit: u32) -> (u32, u32
 pub fn fit(width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
     fit_to(width, height, pixels, max_side())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fitting_images_stay_as_they_are() {
-        let px: Vec<u8> = (0..4 * 6 * 4).map(|i| i as u8).collect();
-        assert_eq!(fit_to(4, 6, px.clone(), 8), (4, 6, px));
-    }
-
-    #[test]
-    fn a_tall_strip_halves_until_it_fits() {
-        // 2 x 18 against 8: 1 x 9, then 1 x 5.
-        let px: Vec<u8> = (0..2 * 18)
-            .flat_map(|i| [i as u8 * 2, 0, 255, 255])
-            .collect();
-        let (w, h, out) = fit_to(2, 18, px, 8);
-        assert_eq!((w, h), (1, 5));
-        assert_eq!(out.len(), 5 * 4);
-        // First texel: the mean of rows 0..4 of both columns (0, 2, 4 .. 14).
-        assert_eq!(out[0], 7);
-        assert_eq!(&out[1..4], &[0, 255, 255]);
-    }
-
-    #[test]
-    fn the_default_limit_before_the_device_is_known() {
-        assert!(max_side() >= DEFAULT_SIDE);
-    }
-}

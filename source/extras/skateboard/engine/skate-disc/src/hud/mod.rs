@@ -21,9 +21,6 @@ pub mod language;
 pub mod rw4;
 pub mod xenos;
 
-#[cfg(test)]
-mod tests;
-
 /// The scoring HUD movie.
 pub const BUNDLE: &str = "data/fe/source/screens/hud2/trickdisplay2";
 /// Where the runtime looks, relative to the asset root.

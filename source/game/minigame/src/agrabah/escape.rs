@@ -369,6 +369,3 @@ impl Escape {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

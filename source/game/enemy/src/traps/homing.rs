@@ -146,6 +146,3 @@ fn wrap_pi(a: f32) -> f32 {
         PI - (PI - a) % (2.0 * PI)
     }
 }
-
-#[cfg(test)]
-mod tests;

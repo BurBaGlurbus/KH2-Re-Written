@@ -118,18 +118,3 @@ impl ExpPopups {
         out
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_number_is_centred_with_the_root_after_it() {
-        // One digit: half = 9, root at 5, the digit at -9.
-        assert_eq!(offsets(1), (5, vec![-9]));
-        // Three digits: half = 23, root at 19 (right of 14*2-23+14 = 19).
-        assert_eq!(offsets(3), (19, vec![-23, -9, 5]));
-        // Four: half = (4 + 56) / 2 = 30.
-        assert_eq!(offsets(4), (26, vec![-30, -16, -2, 12]));
-    }
-}

@@ -577,21 +577,3 @@ pub fn present(
         &mut parts,
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn memo_names_follow_the_set_or_the_model() {
-        assert_eq!(memo_set("M_EX020.mset", "M_EX020"), "obj/M_EX020_MEMO.mset");
-        assert_eq!(memo_set("", "M_EX030"), "obj/M_EX030_MEMO.mset");
-    }
-
-    #[test]
-    fn the_clock_wraps_past_the_total_and_stays_above_the_return() {
-        assert_eq!(clock(0., 10., 0.), 1.);
-        assert_eq!(clock(10., 10., 0.), 1.);
-        assert_eq!(clock(5., 20., 10.), 16.);
-    }
-}

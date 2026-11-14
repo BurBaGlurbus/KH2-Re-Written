@@ -3,9 +3,6 @@
 //! is removed): the host supplies one XInput-convention pad packet per slot.
 use bevy::prelude::*;
 
-#[cfg(any())]
-#[path = "input/tests/action_docs.rs"]
-mod action_docs;
 mod controllers;
 pub(crate) mod gesture_catalog;
 pub(crate) mod gesture_input;

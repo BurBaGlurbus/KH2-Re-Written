@@ -825,10 +825,6 @@ impl Runtime {
     }
 }
 
-#[cfg(any())]
-#[path = "scoring_runtime/tests.rs"]
-mod tests;
-
 impl Runtime {
     pub(crate) fn mod_catalog(&self) -> serde_json::Value {
         serde_json::json!(self.data.definitions.iter().map(|d|serde_json::json!({"id":d.metadata.id,"identifier":d.identifier,

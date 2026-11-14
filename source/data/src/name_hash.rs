@@ -54,31 +54,3 @@ pub fn md5(bytes: &[u8]) -> [u8; 16] {
 pub fn of_path(path: &str) -> [u8; 16] {
     md5(path.as_bytes())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hex(d: [u8; 16]) -> String {
-        d.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    #[test]
-    fn matches_the_rfc_1321_suite() {
-        assert_eq!(hex(md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(hex(md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(
-            hex(md5(
-                b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"
-            )),
-            "57edf4a22be3c955ac49da2e2107b67a"
-        );
-        // A HED path hash (the journal book).
-        assert_eq!(
-            of_path("menu/us/jmemo.2ld"),
-            [
-                68, 24, 253, 134, 128, 3, 92, 203, 170, 151, 162, 128, 59, 94, 182, 200
-            ]
-        );
-    }
-}

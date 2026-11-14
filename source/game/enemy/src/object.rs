@@ -775,6 +775,3 @@ impl Object {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

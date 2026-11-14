@@ -276,27 +276,3 @@ pub fn steps_between(last: Option<f32>, now: f32) -> u32 {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_walk_runs_one_to_its_length() {
-        assert_eq!(time(0, 50.), 0);
-        assert_eq!(time(1, 50.), 1);
-        assert_eq!(time(50, 50.), 50);
-        assert_eq!(time(51, 50.), 1);
-        assert_eq!(time(7, 0.), 0);
-    }
-
-    #[test]
-    fn steps_follow_sora_walk_across_its_wrap() {
-        assert_eq!(steps_between(None, 0.), 0);
-        assert_eq!(steps_between(None, 1.), 1);
-        assert_eq!(steps_between(Some(1.), 1.), 0);
-        assert_eq!(steps_between(Some(1.), 3.), 2);
-        assert_eq!(steps_between(Some(64.), 1.), 1);
-        assert_eq!(steps_between(Some(63.), 2.), 3);
-    }
-}

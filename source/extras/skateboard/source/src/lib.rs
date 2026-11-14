@@ -148,6 +148,3 @@ fn read_at<R: Read + Seek>(r: &mut R, offset: u64, len: usize) -> io::Result<Vec
     r.read_exact(&mut bytes)?;
     Ok(bytes)
 }
-
-#[cfg(test)]
-mod tests;

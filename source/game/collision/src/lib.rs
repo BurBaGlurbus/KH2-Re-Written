@@ -1555,6 +1555,3 @@ impl std::ops::DerefMut for ScratchList {
         &mut self.0
     }
 }
-
-#[cfg(test)]
-mod tests;

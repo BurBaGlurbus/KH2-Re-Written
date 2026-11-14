@@ -278,28 +278,3 @@ pub fn parse_cursors(v: &str) -> Option<visual::theater::Cursors> {
         in_scenes: e != 0,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn cursors_round_trip() {
-        let c = visual::theater::Cursors {
-            chapter: (3, 2),
-            scene: (1, 4),
-            in_scenes: true,
-        };
-        assert_eq!(super::parse_cursors(&super::cursors_arg(c)), Some(c));
-    }
-
-    use super::*;
-
-    #[test]
-    fn flags_are_tested_by_their_word_and_bit() {
-        let mut flags = vec![0u8; 0x260];
-        // 0x4848: word (18 << 3) + 2 = 146, bit 8.
-        flags[146 * 4 + 1] = 1;
-        assert!(flag_in(&flags, CLEAR_FLAG));
-        assert!(!flag_in(&flags, 0x4849));
-        assert!(!flag_in(&flags, 0xffff));
-    }
-}

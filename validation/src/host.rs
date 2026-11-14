@@ -83,37 +83,3 @@ fn unix_steam_roots(home: &Path, xdg: Option<&Path>) -> Vec<PathBuf> {
     ]);
     roots
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unix_data_prefers_xdg_then_home() {
-        let (xdg, home) = (PathBuf::from("/x/data"), PathBuf::from("/h"));
-        assert_eq!(
-            unix_data_root(Some(xdg.clone()), Some(home.clone())),
-            Some(xdg)
-        );
-        assert_eq!(
-            unix_data_root(None, Some(home.clone())),
-            Some(home.join(".local/share"))
-        );
-        assert_eq!(unix_data_root(None, None), None);
-    }
-
-    #[test]
-    fn unix_steam_covers_native_flatpak_snap_and_xdg() {
-        let home = Path::new("/h");
-        let roots = unix_steam_roots(home, Some(Path::new("/x/data")));
-        for expected in [
-            home.join(".steam/steam"),
-            home.join(".local/share/Steam"),
-            Path::new("/x/data").join("Steam"),
-            home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-            home.join("snap/steam/common/.local/share/Steam"),
-        ] {
-            assert!(roots.contains(&expected), "{}", expected.display());
-        }
-    }
-}

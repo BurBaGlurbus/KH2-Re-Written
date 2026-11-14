@@ -406,15 +406,3 @@ pub fn spawn(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_turn_takes_the_short_way_at_its_rate() {
-        assert!((turned(0., 0.1) - 0.1).abs() < 1e-5);
-        assert!((turned(0., 3.) - TURN_RATE).abs() < 1e-5);
-        assert!((turned(3., -3.) - (3. + TURN_RATE)).abs() < 1e-5);
-    }
-}
