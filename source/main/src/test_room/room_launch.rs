@@ -1475,6 +1475,7 @@ pub(super) fn prepare_with(
         fx_clear_map: Vec::new(),
         map_fx_pending: true,
         sound_stops: Vec::new(),
+        loop_stops: Vec::new(),
         enemy_voice_slots: HashMap::new(),
         party_voices: HashMap::new(),
         keyblade_banks: [None; 2],

@@ -70,6 +70,10 @@ struct Voice {
     /// stops (or pauses) the voice.
     fade: Option<(f32, f32, FadeEnd)>,
     paused: bool,
+    /// Paused by a fade's end (`FadeEnd::Pause`), not held: a paused voice
+    /// does not advance, so a later fade that would stop it could never
+    /// finish (see `fade`).
+    parked: bool,
     /// Plays on silent (a placed request muted for the frame, request
     /// +0x28 bit 3 of FUN_1401df020; the next move clears it).
     muted: bool,
@@ -83,6 +87,18 @@ pub enum FadeEnd {
     Hold,
     Stop,
     Pause,
+}
+
+/// The mixer's voices by state (`Mixer::census`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceCensus {
+    pub voices: usize,
+    pub loops: usize,
+    pub paused: usize,
+    pub muted: usize,
+    pub silent: usize,
+    /// The keys of the looping voices, once each.
+    pub loop_keys: Vec<u32>,
 }
 
 /// A source that renders its own interleaved stereo at `RATE` (-1..1).
@@ -186,6 +202,7 @@ impl Mixer {
             pan,
             fade: None,
             paused: false,
+            parked: false,
             muted: false,
             send,
         });
@@ -206,8 +223,15 @@ impl Mixer {
         }
     }
 
-    /// Ramps the voices of `key` linearly to `target` over `seconds`.
+    /// Ramps the voices of `key` linearly to `target` over `seconds`. A
+    /// voice a fade paused (the field track under battle music) is silent
+    /// and does not advance, so a fade that stops it ends it at once:
+    /// otherwise it would wait for good and a later `resume` of its key
+    /// would bring it back over the voice that replaced it.
     pub fn fade(&mut self, key: u32, target: f32, seconds: f32, end: FadeEnd) {
+        if end == FadeEnd::Stop {
+            self.voices.retain(|v| !(v.key == key && v.parked));
+        }
         let frames = (seconds * RATE as f32).max(1.);
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.fade = Some(((target - v.gain) / frames, target, end));
@@ -218,6 +242,7 @@ impl Mixer {
     pub fn resume(&mut self, key: u32, target: f32, seconds: f32) {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.paused = false;
+            v.parked = false;
         }
         self.fade(key, target, seconds, FadeEnd::Hold);
     }
@@ -227,6 +252,7 @@ impl Mixer {
     pub fn hold(&mut self, key: u32, held: bool) {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.paused = held;
+            v.parked = false;
         }
     }
 
@@ -246,11 +272,33 @@ impl Mixer {
     /// Returns how many.
     pub fn stop_loops(&mut self, seconds: f32, keep: impl Fn(u32) -> bool) -> usize {
         let frames = (seconds * RATE as f32).max(1.);
-        let mut n = 0;
+        let before = self.voices.len();
+        self.voices
+            .retain(|v| !(v.parked && v.clip.loop_frames.is_some() && !keep(v.key)));
+        let mut n = before - self.voices.len();
         for v in self
             .voices
             .iter_mut()
             .filter(|v| v.clip.loop_frames.is_some() && !keep(v.key))
+        {
+            v.fade = Some((-v.gain / frames, 0., FadeEnd::Stop));
+            n += 1;
+        }
+        n
+    }
+
+    /// Fades out the looping voices of `key` over `seconds` and stops them;
+    /// its one-shots play on. Returns how many.
+    pub fn end_loops(&mut self, key: u32, seconds: f32) -> usize {
+        let frames = (seconds * RATE as f32).max(1.);
+        let before = self.voices.len();
+        self.voices
+            .retain(|v| !(v.key == key && v.parked && v.clip.loop_frames.is_some()));
+        let mut n = before - self.voices.len();
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == key && v.clip.loop_frames.is_some())
         {
             v.fade = Some((-v.gain / frames, 0., FadeEnd::Stop));
             n += 1;
@@ -268,6 +316,27 @@ impl Mixer {
 
     pub fn voices(&self) -> usize {
         self.voices.len()
+    }
+
+    /// What the voices are doing, for a census: looping, paused, muted, or
+    /// held at no gain with no fade to end them.
+    pub fn census(&self) -> VoiceCensus {
+        let mut c = VoiceCensus {
+            voices: self.voices.len(),
+            ..VoiceCensus::default()
+        };
+        for v in &self.voices {
+            if v.clip.loop_frames.is_some() {
+                c.loops += 1;
+                c.loop_keys.push(v.key);
+            }
+            c.paused += usize::from(v.paused);
+            c.muted += usize::from(v.muted);
+            c.silent += usize::from(v.gain <= 0. && v.fade.is_none());
+        }
+        c.loop_keys.sort_unstable();
+        c.loop_keys.dedup();
+        c
     }
 
     /// Adds (or with None removes) a stream mixed over the voices.
@@ -359,6 +428,7 @@ impl Mixer {
                     Some(FadeEnd::Stop) => return false,
                     Some(FadeEnd::Pause) => {
                         v.paused = true;
+                        v.parked = true;
                         return true;
                     }
                     _ => {}
@@ -405,5 +475,47 @@ impl Output {
             mixer,
             _device: device,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn looped(frames: usize) -> Clip {
+        Clip {
+            channels: 1,
+            rate: RATE,
+            samples: vec![1000i16; frames].into(),
+            loop_frames: Some((0, frames as u32 - 1)),
+        }
+    }
+
+    /// A field track paused under battle music and stopped by a room change
+    /// does not come back over the new room's track; an element's loop ends
+    /// while a one-shot under its key plays on.
+    #[test]
+    fn stopped_pauses_and_element_loops_end() {
+        let mut m = Mixer::default();
+        let mut out = vec![0i16; 2 * 480];
+        m.play(looped(4800), 1, 1., 1.);
+        m.fade(1, 0., 0.001, FadeEnd::Pause);
+        m.mix(&mut out);
+        assert!(m.paused(1));
+        m.fade(1, 0., 1., FadeEnd::Stop);
+        m.play(looped(4800), 1, 1., 1.);
+        m.resume(1, 1., 0.001);
+        m.mix(&mut out);
+        assert_eq!(m.census().voices, 1);
+        let one_shot = Clip {
+            loop_frames: None,
+            ..looped(48_000)
+        };
+        m.play(looped(4800), 7, 1., 1.);
+        m.play(one_shot, 7, 1., 1.);
+        assert_eq!(m.end_loops(7, 0.001), 1);
+        m.mix(&mut out);
+        let c = m.census();
+        assert_eq!((c.voices, c.loops), (2, 1));
     }
 }

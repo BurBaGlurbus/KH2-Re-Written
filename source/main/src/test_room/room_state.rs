@@ -423,6 +423,10 @@ pub struct Game {
     pub map_fx_pending: bool,
     /// Looping sound requests to stop (a map effect that ended).
     pub sound_stops: Vec<u32>,
+    /// The sounds of spell and Drive elements that finished this tick and
+    /// that no running element still follows: their looping voices fade
+    /// out (`Mixer::end_loops`); a one-shot plays to its end.
+    pub loop_stops: Vec<u32>,
     /// Each battle actor's voice slot (enemy_battle::VoiceSlot).
     pub enemy_voice_slots: HashMap<u64, enemy_battle::VoiceSlot>,
     /// Sora's and each party member's own YS::VOICE (obj+0xbb4), by owner:

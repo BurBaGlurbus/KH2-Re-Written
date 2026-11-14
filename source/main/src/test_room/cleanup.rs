@@ -82,11 +82,12 @@ pub fn census(
     }
     *next = now + CENSUS_EVERY;
     let (banks, bank_bytes, clips, clip_bytes) = census.audio.banks.census();
-    let voices = census
+    let mixer = census
         .audio
         .output
         .as_ref()
-        .and_then(|o| o.mixer.lock().ok().map(|m| m.voices()));
+        .and_then(|o| o.mixer.lock().ok().map(|m| m.census()));
+    let voices = mixer.as_ref().map(|m| m.voices);
     let mut soras = vec![sora_line(game.local_slot, game.drive.as_ref())];
     soras.extend(
         game.rivals
@@ -103,7 +104,12 @@ pub fn census(
         "enemy_banks":census.effects.enemy_banks.len(),
         "memory":effect_memory(&census)});
     let sound = serde_json::json!({"banks":banks,"bank_bytes":bank_bytes,"clips":clips,
-        "clip_bytes":clip_bytes,"voices":voices});
+        "clip_bytes":clip_bytes,"voices":voices,
+        "loops":mixer.as_ref().map(|m| m.loops),"paused":mixer.as_ref().map(|m| m.paused),
+        "muted":mixer.as_ref().map(|m| m.muted),"silent":mixer.as_ref().map(|m| m.silent),
+        "loop_keys":mixer.as_ref().map(|m| m.loop_keys.clone()),
+        "placed":census.audio.placed.len(),"owned":census.audio.owned.len(),
+        "ambient":census.audio.ambient});
     let place = serde_json::json!({"actors":census.gallery.actors.len(),
         "actor_garbage":census.gallery.garbage_len(),
         "npc_kinds":census.area.as_ref().map(|a| a.source.kinds.len()),
@@ -113,13 +119,17 @@ pub fn census(
     let maps = serde_json::json!({"victim_hits":game.victim_hits.len(),
         "actor_poses":game.actor_poses.len(),"actor_bones":game.actor_bones.len(),
         "actor_scan":game.actor_scan.len(),"voice_slots":game.enemy_voice_slots.len(),
-        "fx_live":game.fx_live.len(),
+        "fx_live":game.fx_live.len(),"motion_sounds":game.motion_sounds.len(),
+        "actor_held":game.actor_held.len(),"actor_centres":game.actor_centres.len(),
+        "actor_stopped":game.actor_stopped.len(),"party_voices":game.party_voices.len(),
+        "mission_damage_seen":game.mission_damage_seen.len(),
+        "voice_banks":game.enemy_voice_banks.len(),
         "reflected":game.magic.as_ref().map(|m| m.reflected.len()),
         "spells":game.magic.as_ref().map(|m| m.spells.len()),
         "enemy_seen":game.enemy.as_ref().map(|r| r.instance_seen.len()),
         "enemy_previous":game.enemy.as_ref().map(|r| r.previous.len() + r.claw_previous.len())});
     let queues = serde_json::json!({"sound":game.sound_queue.len(),
-        "sound_stops":game.sound_stops.len(),"fx":game.fx_queue.len(),
+        "sound_stops":game.sound_stops.len(),"loop_stops":game.loop_stops.len(),"fx":game.fx_queue.len(),
         "styled":game.fx_styled.len(),"calls":game.fx_calls.len(),
         "release":game.fx_release.len(),"effects":game.effect_queue.len(),
         "party_items":game.party_items.len()});
@@ -140,12 +150,19 @@ pub enum Scope {
     MatchEnd,
     /// A new area was loaded.
     RoomChange,
+    /// Every `SWEEP_TICKS` of field time: caches let go of what nothing
+    /// holds and the ceilings are applied, with nothing that plays or shows
+    /// ended (a room left for long has no door to clean up at).
+    Sweep,
 }
 
 /// What each scope ends; all of it data, so the table says what a round's
 /// end does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Policy {
+    /// The Soras' effects and spells end and loops nothing holds fade; off,
+    /// nothing running is touched.
+    ends: bool,
     /// The Soras' elements end over this many event frames (0: at once).
     fade: f32,
     /// Forms end on the instance that simulates them; off, a form's own
@@ -162,6 +179,7 @@ struct Policy {
 const fn policy(scope: Scope) -> Policy {
     match scope {
         Scope::RoundEnd => Policy {
+            ends: true,
             fade: FIGHTER_FADE,
             forms: true,
             queues: false,
@@ -169,6 +187,7 @@ const fn policy(scope: Scope) -> Policy {
             caches: false,
         },
         Scope::RoundStart => Policy {
+            ends: true,
             fade: 0.,
             forms: true,
             queues: true,
@@ -176,6 +195,7 @@ const fn policy(scope: Scope) -> Policy {
             caches: true,
         },
         Scope::MatchEnd => Policy {
+            ends: true,
             fade: FIGHTER_FADE,
             forms: true,
             queues: false,
@@ -185,14 +205,26 @@ const fn policy(scope: Scope) -> Policy {
         // A form stays through a door (the owner's rule, 2026-10-30); what it
         // left in the old room does not.
         Scope::RoomChange => Policy {
+            ends: true,
             fade: 0.,
             forms: false,
             queues: true,
             actors: true,
             caches: true,
         },
+        Scope::Sweep => Policy {
+            ends: false,
+            fade: 0.,
+            forms: false,
+            queues: false,
+            actors: false,
+            caches: true,
+        },
     }
 }
+
+/// Field ticks between sweeps (one minute).
+pub const SWEEP_TICKS: u64 = 3600;
 
 /// A round's leftovers fade quickly (event frames: two ticks each).
 const FIGHTER_FADE: f32 = 8.;
@@ -233,6 +265,17 @@ pub fn stale_dpds(dpds: &mut Vec<Arc<data::object_effect::Dpd>>) -> Vec<usize> {
     stale
 }
 
+/// The sounds of the elements that just finished (`ended`) that no running
+/// element still follows (`followed`) go on `stops`, once each: their loops
+/// end with them.
+pub fn end_element_loops(ended: Vec<u32>, followed: impl Fn(u32) -> bool, stops: &mut Vec<u32>) {
+    for id in ended {
+        if !followed(id) && !stops.contains(&id) {
+            stops.push(id);
+        }
+    }
+}
+
 /// Past `max` the oldest entries go; returns how many.
 pub fn cap<T>(queue: &mut Vec<T>, max: usize) -> usize {
     let over = queue.len().saturating_sub(max);
@@ -256,6 +299,7 @@ pub fn each_sora(game: &mut Game, mut f: impl FnMut(&mut Game)) {
 fn cap_queues(game: &mut Game) -> usize {
     let over = cap(&mut game.sound_queue, MAX_QUEUE)
         + cap(&mut game.sound_stops, MAX_QUEUE)
+        + cap(&mut game.loop_stops, MAX_QUEUE)
         + cap(&mut game.fx_queue, MAX_QUEUE)
         + cap(&mut game.fx_styled, MAX_QUEUE)
         + cap(&mut game.fx_calls, MAX_QUEUE)
@@ -285,10 +329,20 @@ pub fn run(
     mut legacy: ResMut<Effects>,
     mut audio: ResMut<Audio>,
     mut evicted: Local<usize>,
+    mut swept: Local<u64>,
 ) {
     let game = &mut *game;
     *evicted += cap_queues(game);
     *evicted += cap(&mut legacy.running, MAX_RUNNING);
+    // A door's cleanup restarts the clock.
+    if game.cleanups.contains(&Scope::RoomChange) || game.tick < *swept {
+        *swept = game.tick;
+    } else if game.tick >= *swept + SWEEP_TICKS {
+        *swept = game.tick;
+        if game.cleanups.is_empty() {
+            game.cleanups.push(Scope::Sweep);
+        }
+    }
     if game.cleanups.is_empty() {
         return;
     }
@@ -296,7 +350,7 @@ pub fn run(
         let started = std::time::Instant::now();
         let plan = policy(scope);
         let mut forms = 0;
-        if !game.replica {
+        if !game.replica && plan.ends {
             each_sora(game, |g| {
                 if plan.forms {
                     forms +=
@@ -315,26 +369,29 @@ pub fn run(
             .then(|| game.drive.as_ref().map(|d| d.shown))
             .flatten()
             .filter(|&shown| shown != 0);
-        let mut stops = std::mem::take(&mut game.sound_stops);
-        let drive_fx = drive.end_fighters(plan.fade, &mut stops, kept);
-        game.sound_stops = stops;
-        let spell_fx = spell.end_all(plan.fade);
-        let legacy_fx = legacy.running.len();
-        for r in &mut legacy.running {
-            r.instance.fade_out(plan.fade);
-        }
-        let held = drive.held_sounds();
-        let loops = audio.output.as_ref().map_or(0, |o| {
-            o.mixer.lock().map_or(0, |mut m| {
-                m.stop_loops(LOOP_FADE, |key| {
-                    MUSIC_KEYS.contains(&key)
-                        || (hooks().keeps_loop)(key)
-                        || key & AMBIENT_KEY != 0
-                        || key == SE_LOW_HP
-                        || held.contains(&key)
+        let (mut drive_fx, mut spell_fx, mut legacy_fx, mut loops) = (0, 0, 0, 0);
+        if plan.ends {
+            let mut stops = std::mem::take(&mut game.sound_stops);
+            drive_fx = drive.end_fighters(plan.fade, &mut stops, kept);
+            game.sound_stops = stops;
+            spell_fx = spell.end_all(plan.fade);
+            legacy_fx = legacy.running.len();
+            for r in &mut legacy.running {
+                r.instance.fade_out(plan.fade);
+            }
+            let held = drive.held_sounds();
+            loops = audio.output.as_ref().map_or(0, |o| {
+                o.mixer.lock().map_or(0, |mut m| {
+                    m.stop_loops(LOOP_FADE, |key| {
+                        MUSIC_KEYS.contains(&key)
+                            || (hooks().keeps_loop)(key)
+                            || key & AMBIENT_KEY != 0
+                            || key == SE_LOW_HP
+                            || held.contains(&key)
+                    })
                 })
-            })
-        });
+            });
+        }
         let mut dropped = 0;
         if plan.queues {
             dropped += game.fx_queue.len()

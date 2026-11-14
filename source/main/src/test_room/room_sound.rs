@@ -589,6 +589,24 @@ pub fn play_sounds(
             mixer.fade(id, 0., 0.5, audio::FadeEnd::Stop);
         }
     }
+    // A spell or Drive element that finished ends its looping sound the way
+    // a map effect's does (Magnet's hum went on for good, and each cast
+    // added another).
+    let loop_stops = std::mem::take(&mut game.loop_stops);
+    if !loop_stops.is_empty()
+        && let Some(output) = &audio.output
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        let mut ended = Vec::new();
+        for id in loop_stops {
+            if mixer.end_loops(id, 0.5) > 0 {
+                ended.push(id);
+            }
+        }
+        if !ended.is_empty() {
+            game.event(serde_json::json!({"event":"element_loop_end","tick":tick,"ids":ended}));
+        }
+    }
     if let Some(hud) = hud {
         let s = hud.stats;
         let low = s.hp > 0 && s.hp <= s.max_hp / 4;

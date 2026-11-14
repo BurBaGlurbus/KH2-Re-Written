@@ -756,7 +756,18 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             },
         );
     }
+    let ended: Vec<u32> = fx
+        .running
+        .iter()
+        .filter(|r| r.instance.finished())
+        .filter_map(|r| r.followed)
+        .collect();
     fx.running.retain(|r| !r.instance.finished());
+    super::cleanup::end_element_loops(
+        ended,
+        |id| fx.running.iter().any(|r| r.followed == Some(id)),
+        &mut game.loop_stops,
+    );
     // A finished effect stays known as dead for one tick so the loops see it.
     game.fx_live = live;
     visual::refraction::publish(

@@ -1322,7 +1322,18 @@ pub fn tick(
             serde_json::json!({"event":"look_layer_end","tick":tick,"owner":owner,"age":age}),
         );
     }
+    let ended: Vec<u32> = fx
+        .running
+        .iter()
+        .filter(|r| r.instance.finished())
+        .filter_map(|r| r.followed)
+        .collect();
     fx.running.retain(|r| !r.instance.finished());
+    super::cleanup::end_element_loops(
+        ended,
+        |id| fx.running.iter().any(|r| r.followed == Some(id)),
+        &mut game.loop_stops,
+    );
     for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
         game.trail_live[slot] = fx
             .running
