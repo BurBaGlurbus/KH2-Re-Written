@@ -172,13 +172,22 @@ impl Gauge {
     }
 
     /// FUN_1403a85f0: damage taken in mode 1 gives `damage / MaxHP × Damage
-    /// Drive`.
-    pub fn damaged(&mut self, damage: i32, max_hp: i32, damage_drive: f32) {
+    /// Drive`. It goes through the same gain FUN_1403a9cf0 as a hit, so
+    /// during an MP charge (FUN_1403c1d10: stats +0x1c0 > 0) it is also
+    /// ×2 × Drive Boost.
+    pub fn damaged(
+        &mut self,
+        damage: i32,
+        max_hp: i32,
+        damage_drive: f32,
+        mp_charging: bool,
+        drive_boost: f32,
+    ) {
         if self.mode == mode::DRIVE && damage > 0 && max_hp > 0 && damage_drive > 0. {
             self.gain(
                 damage as f32 / max_hp as f32 * damage_drive,
-                false,
-                1.,
+                mp_charging,
+                drive_boost,
                 self.rate,
             );
         }
@@ -332,8 +341,11 @@ mod tests {
         assert_eq!(g.partial, 6 + 24);
         g.hit(0, true, false, 1.);
         assert_eq!(g.partial, 30);
-        g.damaged(10, 20, 20.);
+        g.damaged(10, 20, 20., false, 1.);
         assert_eq!(g.partial, 40);
+        // During an MP charge the damage gain is ×2 × Drive Boost too.
+        g.damaged(10, 20, 4., true, 1.5);
+        assert_eq!(g.partial, 46);
     }
 
     #[test]
@@ -359,7 +371,7 @@ mod tests {
         assert_eq!(g.time, 2254.6);
         // Drive points stay as they were while in a form.
         assert_eq!((g.level, g.partial), (1, 0));
-        g.damaged(50, 100, 50.);
+        g.damaged(50, 100, 50., false, 1.);
         assert_eq!((g.level, g.partial), (1, 0));
         g.add_time(-5000.);
         assert_eq!(g.time, 0.);

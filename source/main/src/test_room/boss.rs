@@ -650,10 +650,14 @@ pub fn sora_hp_change(game: &mut Game, delta: i32) {
     let max = game.sora.vitals.target.max_hp;
     if delta < 0 {
         let loss = -delta;
-        game.sora
-            .player
-            .drive
-            .damaged(loss, max, game.sora.player.abilities.damage_drive);
+        let p = &mut game.sora.player;
+        p.drive.damaged(
+            loss,
+            max,
+            p.abilities.damage_drive,
+            p.mp.charging(),
+            p.abilities.drive_boost,
+        );
         if !game.sora.player.mp.charging() && game.sora.player.abilities.mp_rage > 0. {
             let gain = (loss as f32 / max as f32 * game.sora.player.abilities.mp_rage) as i32;
             if gain > 0 {

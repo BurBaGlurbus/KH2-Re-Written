@@ -1268,9 +1268,13 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             if counted && player.react(&hit, &battle.assets.sstm, clips).is_some() {
                 *action_started = tick;
             }
-            player
-                .drive
-                .damaged(damage, vitals.target.max_hp, player.abilities.damage_drive);
+            player.drive.damaged(
+                damage,
+                vitals.target.max_hp,
+                player.abilities.damage_drive,
+                player.mp.charging(),
+                player.abilities.drive_boost,
+            );
             if damage > 0 && !player.mp.charging() && player.abilities.mp_rage > 0. {
                 let gain =
                     (damage as f32 / vitals.target.max_hp as f32 * player.abilities.mp_rage) as i32;

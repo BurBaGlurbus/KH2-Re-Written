@@ -76,12 +76,13 @@ impl Default for FormRecord {
 }
 
 impl FormRecord {
-    /// FUN_1403a1680: the first empty slot takes `id` (equipped when its
-    /// bit 15 is set). Returns false when all 24 are used.
+    /// FUN_1403a1680: the first slot whose low 15 bits are 0 takes `id`,
+    /// always equipped (bit 15 set whatever `id` carries). Returns false
+    /// when all 24 are used.
     pub fn add_ability(&mut self, id: u16) -> bool {
-        match self.abilities.iter_mut().find(|s| **s == 0) {
+        match self.abilities.iter_mut().find(|s| **s & 0x7fff == 0) {
             Some(s) => {
-                *s = id;
+                *s = id | 0x8000;
                 true
             }
             None => false,
@@ -551,6 +552,17 @@ mod tests {
         assert!(c.selectable());
         c.busy = true;
         assert!(!c.selectable());
+    }
+
+    #[test]
+    fn an_added_form_ability_is_equipped_in_the_first_free_slot() {
+        let mut r = FormRecord::default();
+        r.abilities[0] = 0x8000;
+        r.abilities[1] = 0x0062;
+        assert!(r.add_ability(0x5e));
+        assert_eq!(&r.abilities[..3], &[0x805e, 0x0062, 0]);
+        r.abilities = [1; 24];
+        assert!(!r.add_ability(0x5e));
     }
 
     #[test]

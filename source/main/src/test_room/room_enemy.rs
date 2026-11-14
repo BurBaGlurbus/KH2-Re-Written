@@ -1236,9 +1236,13 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         }
         // Damage Drive (FUN_1403a85f0): damage taken fills the gauge.
         let damage_drive = player.abilities.damage_drive;
-        player
-            .drive
-            .damaged(damage, vitals.target.max_hp, damage_drive);
+        player.drive.damaged(
+            damage,
+            vitals.target.max_hp,
+            damage_drive,
+            player.mp.charging(),
+            player.abilities.drive_boost,
+        );
         // MP Rage (FUN_1403d5e50): damage taken outside MP Charge gives
         // MP by its share of max HP × the ability's value.
         if damage > 0 && !player.mp.charging() && player.abilities.mp_rage > 0. {
