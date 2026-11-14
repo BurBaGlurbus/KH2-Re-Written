@@ -82,6 +82,9 @@ pub struct MemberRt {
     /// effect (00effect element 14) while it lies down.
     pub record: combat::HitRecord,
     pub ko_fx: bool,
+    /// This KO asks for the party change of the member's own Auto Change
+    /// (FUN_1403c33d0); `party_change` takes it.
+    pub auto_change: bool,
     /// Ticks left of a prize's heal effect (+0xd40, FUN_1403d68b0).
     pub heal_ticks: f32,
     /// The motion the running act started (`sysobj_motion_id == m` in its
@@ -697,7 +700,11 @@ impl MemberRt {
     /// FUN_1403c33d0 (FRIEND vt+0xb0) at HP 0: the dead bit and the revive
     /// timer `obj+0xdc0` = PRTY word 6 times the member's Hyper Healing factor
     /// (abilities +0x60: 1, or SSTM +0x154 per Hyper Healing).
+    /// FUN_1403c33d0: the dead bit and the revive timer (PRTY word 6 × the
+    /// Hyper Healing factor); before them, the member's own ability 130
+    /// asks for the party change (`party_change`).
     pub fn knock_out(&mut self) {
+        self.auto_change = self.abilities.has(player::abilities::bit::AUTO_CHANGE);
         self.follower
             .ko(self.kind.ko_time * self.abilities.hyper_healing);
     }

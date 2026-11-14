@@ -767,6 +767,7 @@ impl FormSources {
                     vec![
                         player::WALL_RECOIL_AIR,
                         summon::CALL_MOTION,
+                        super::party_change::CALL_MOTION,
                         summon::APPEAR_MOTION,
                         player::ledge_hang::HANG_MOTION,
                         player::ledge_hang::CLIMB_MOTION,
@@ -2999,6 +3000,12 @@ impl Voices {
             partner: 0,
             story: false,
         })
+    }
+
+    /// The request id of sound `index` of the bank (FUN_1403dad90 with a
+    /// sound picked by its caller, as FUN_1403d7ec0 does).
+    pub fn line(&self, index: i8) -> u32 {
+        u32::from(self.bank) * 1000 + index as u32
     }
 
     /// voice_pick(char, n): a weighted roll over the row's sounds (0..99),

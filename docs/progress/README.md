@@ -4,7 +4,7 @@ Baseline: Steam app 2552430 build 15194255 candidate - supported profile unquali
 
 | Measure | Accepted / tracked | Percentage |
 |---|---:|---:|
-| Complete functions decompiled and checked | 0 / 245 (inventory incomplete) | Unmeasured |
+| Complete functions decompiled and checked | 0 / 247 (inventory incomplete) | Unmeasured |
 | Required behavior scenarios verified 1:1 | 0 / 9 (inventory incomplete) | Unmeasured |
 | Final roadmap gates accepted | 0 / 32 | 0.00% |
 
@@ -296,6 +296,8 @@ A PASS counts one reviewed unit. All other statuses count zero. Unknown required
 | NATIVE-T700-01 | Route traps reach the walk paths of the object's spawn unit and of the area's units - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T700-enemy-script-services.md) |
 | NATIVE-T700-02 | Target searcher candidate test and posed TARGET shapes with their radii - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T700-enemy-script-services.md) |
 | NATIVE-T701-01 | Mission widget natives (warnings and sounds, widgets down and up, timer restart, combo counter, count digits, information, return) - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T701-mission-widgets-natives.md) |
+| NATIVE-T702-01 | Field party change (the CHANGEIN task): Party-list entry and Auto Change KO, gates, fade, reserve swap and row - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T702-party-change-auto-change-limit-abilities.md) |
+| NATIVE-T702-02 | Limit list tests each limit's ability on its first participant; Sora names the partner at a party limit's start - translation, equivalence unproved | PARTIAL | [record](../../docs/tasks/T702-party-change-auto-change-limit-abilities.md) |
 
 Accepted share of the tracked subset: 0.00%. This is not a whole-game percentage.
 

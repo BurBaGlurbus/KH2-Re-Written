@@ -1124,6 +1124,7 @@ pub fn load(
             scripted: vec![
                 player::WALL_RECOIL_AIR,
                 summon::CALL_MOTION,
+                party_change::CALL_MOTION,
                 summon::APPEAR_MOTION,
                 player::ledge_hang::HANG_MOTION,
                 player::ledge_hang::CLIMB_MOTION,

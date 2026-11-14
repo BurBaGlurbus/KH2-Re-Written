@@ -949,6 +949,20 @@ pub fn simulate(
         {
             game.sora.player.abilities.set(bit);
         }
+        // [Tour setup] Donald and Goofy hold their limits' abilities: the
+        // Limit list tests each row on its first participant's own block.
+        if tick == 1
+            && let Some(d) = game.second_deck.as_ref()
+        {
+            let held = d.limit_bits();
+            for m in &mut game.party {
+                for &(character, bit) in &held {
+                    if character == m.kind.character {
+                        m.abilities.set(bit);
+                    }
+                }
+            }
+        }
     }
     // The deck and summon tours own the summon charms.
     if (game.deck_tour || game.summon_tour)

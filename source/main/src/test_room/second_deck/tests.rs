@@ -114,7 +114,7 @@ fn field() -> Room {
         battle: true,
         mp: 300,
         drive_level: 3,
-        sora_bits: vec![40],
+        held_bits: vec![(1, 40), (3, 41)],
         ..Room::default()
     }
 }
@@ -193,6 +193,25 @@ fn the_party_list_follows_the_slots() {
     assert_eq!(d.party_list(&room), [(0x5c, 0), (0x5d, 5)]);
     room.limit_running = true;
     assert_eq!(d.party_list(&room), [(0x5c, 5), (0x5d, 5)]);
+    // FUN_1403e8f30 without a reserve; FUN_1403c38f0 with Donald locked.
+    let mut room = field();
+    room.change_blocked = true;
+    assert_eq!(d.party_list(&room), [(0x5c, 5), (0x5d, 5)]);
+    room.change_blocked = false;
+    room.change_locked = vec![2];
+    assert_eq!(d.party_list(&room), [(0x5c, 5), (0x5d, 0)]);
+}
+
+#[test]
+fn a_members_limit_needs_its_own_ability() {
+    let d = deck();
+    let mut room = field();
+    // Goofy without his limit's ability keeps Trinity only.
+    room.held_bits = vec![(1, 40)];
+    assert_eq!(d.limit_list(&room), [(0x1e4, 0)]);
+    // Sora holding Goofy's bit does not stand in for him.
+    room.held_bits = vec![(1, 40), (1, 41)];
+    assert_eq!(d.limit_list(&room), [(0x1e4, 0)]);
 }
 
 #[test]
@@ -209,7 +228,7 @@ fn limits_need_their_members_world_and_ability() {
     room.members.clear();
     room.world = None;
     assert_eq!(d.limit_list(&room), [(0x26c, 0)]);
-    room.sora_bits.clear();
+    room.held_bits.clear();
     assert!(d.limit_list(&room).is_empty());
     // Outside a battle the entries are greyed and the row reads 1;
     // short MP is orange (2).

@@ -2,8 +2,9 @@
 //! Sora still, the Shadow frozen nearby, so the battle flag is on): left to
 //! the second deck, then each entry of the Limit list in turn, the reaction
 //! button pressed while a follow-up is offered. Before each limit Sora's MP
-//! is full and not charging, and he holds Trinity Limit's ability
-//! [test-room values: the room's Sora has no MP to spare between limits].
+//! is full and not charging, he holds Trinity Limit's ability and Donald and
+//! Goofy hold theirs [test-room values: the room's Sora has no MP to spare
+//! between limits, and new-game records hold no limit ability].
 use visual::field_command_menu::Buttons;
 
 /// The Limit list's entries the tour runs (the list's order: Whirli-Goof,

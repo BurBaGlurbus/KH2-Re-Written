@@ -1085,6 +1085,11 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
             .change(-i32::from(cost), player::magic::CHARGE_LENGTH);
         game.sora.player.mp_charging = game.sora.player.mp.charging();
     }
+    // FUN_1403d8b40: a limit whose first participant is not Sora has him
+    // call that member by name (FUN_1403d7ec0).
+    if l.row.members[0] != SORA {
+        super::party_change::sora_calls(game, l.row.members[0]);
+    }
     // The limit's first motion takes over from a damage motion whose
     // window let the command through, so only a hit taken during the limit
     // ends it (the `limitform` motion test, trigger 22). [I: the start's

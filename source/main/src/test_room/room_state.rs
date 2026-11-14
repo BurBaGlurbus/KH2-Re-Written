@@ -149,6 +149,10 @@ pub struct Game {
     pub party_reload: Option<Arc<party_room::ReloadSource>>,
     pub party_limit: Option<party_limit::Running>,
     pub limit_request: Option<u16>,
+    /// The field's party change running (YS::CHANGEIN, DAT_142ae5758) and
+    /// the member (character) a Party-list entry asked to change.
+    pub change_in: Option<party_change::ChangeIn>,
+    pub party_change_request: Option<u8>,
     /// The summons' tables, the summon out, and what the menu asked for.
     pub summons: Option<summon::Source>,
     pub summon: Option<summon::Summoned>,

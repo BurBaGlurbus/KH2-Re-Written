@@ -108,6 +108,10 @@ pub mod bit {
     /// pattern (item − 0x120: Second Chance 127, Once More 128, Auto Limit
     /// 129, No Experience 116); the item table's row was not dumped.
     pub const HYPER_HEALING: u16 = 131;
+    /// Stats +0x1e0 bit 2: a KO hands the member's place to the reserve
+    /// (FUN_1403c33d0 / FUN_1403c2a70 -> FUN_1403e8f80). [I] Item 0x1a2
+    /// "Auto Change" by the same item − 0x120 pattern.
+    pub const AUTO_CHANGE: u16 = 130;
     /// Item 0x193 "Magic Lock-On" (FUN_1403c5170 tests ability 115):
     /// Fire, Blizzard, Thunder and Magnet lock a target when there is none.
     pub const MAGIC_LOCK_ON: u16 = 0x73;

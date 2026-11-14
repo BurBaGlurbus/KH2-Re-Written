@@ -5,9 +5,9 @@
 //! FUN_1403e7b30). Row colours follow FUN_140401d60 and FUN_1403b0f20's
 //! submenu rule (5 when the list is empty, 1 when no entry is usable).
 //!
-//! Summons, the party commands and the party limits do not run yet: an
-//! entry executed from a list closes the menu (as the original queues the
-//! command) and is logged.
+//! An entry executed from a list closes the menu (as the original queues the
+//! command) and is logged; a limit, a summon, a Genie form and a member's
+//! party change (`party_change`) then run.
 use super::*;
 use data::{command_table::Command, item_table};
 use visual::field_command_menu::{Decision, Item, SECOND_DECK};
@@ -137,8 +137,16 @@ pub struct Room {
     pub world: Option<u8>,
     /// Owned charm items.
     pub charms: Vec<u16>,
-    /// Ability bits Sora holds (of those the limits ask for).
-    pub sora_bits: Vec<u16>,
+    /// The limit abilities each participant's own ability block holds
+    /// (FUN_1403e81a0 -> FUN_1403d7470): character, bit.
+    pub held_bits: Vec<(u8, u16)>,
+    /// FUN_1403e8f30 refuses a party change (no reserve in the world's row,
+    /// or a change or summon holds the flags); a running limit is
+    /// `limit_running`.
+    pub change_blocked: bool,
+    /// The members FUN_1403c3950 / FUN_1403e37f0 hold back from a change
+    /// (in a limit's motion, rebuilt, or locked in the row), by character.
+    pub change_locked: Vec<u8>,
     /// Commands the current form disables (FUN_1403b6cb0).
     pub masked: Vec<u16>,
     /// The summon state (DAT_142a24edc: 0 none, 1 appearing, 2 out, 3
@@ -206,12 +214,12 @@ impl SecondDeck {
             .collect()
     }
 
-    /// The ability bits the limits ask of Sora (character 1).
-    pub fn sora_limit_bits(&self) -> Vec<u16> {
+    /// The ability bits the limits ask of their first participants
+    /// (character, bit).
+    pub fn limit_bits(&self) -> Vec<(u8, u16)> {
         self.limits
             .iter()
-            .filter(|l| l.members[0] == 1)
-            .filter_map(|l| self.ability_bits.get(&l.ability).copied())
+            .filter_map(|l| Some((l.members[0], *self.ability_bits.get(&l.ability)?)))
             .collect()
     }
 
@@ -261,9 +269,10 @@ impl SecondDeck {
             .collect()
     }
 
-    /// Menu 8: the two party slots' members (FUN_1403e3680) with their
-    /// command from 0x1405c8fa0; 5 while a limit runs (FUN_1403e8f30) or
-    /// the member is down (FUN_1403c38f0).
+    /// Menu 8 (FUN_1403f3000): the two party slots' members (FUN_1403e3680)
+    /// with their command from 0x1405c8fa0; 5 unless FUN_1403e8f30 (no limit
+    /// running, a reserve, no change) and FUN_1403c38f0 (the member up and
+    /// free to leave) allow the change.
     pub fn party_list(&self, room: &Room) -> Vec<(u16, usize)> {
         room.members
             .iter()
@@ -271,7 +280,15 @@ impl SecondDeck {
             .filter_map(|&(character, up)| {
                 let command = *MEMBER_COMMANDS.get(character as usize)?;
                 (command != 0).then(|| {
-                    let colour = if room.limit_running || !up { 5 } else { 0 };
+                    let colour = if room.limit_running
+                        || room.change_blocked
+                        || !up
+                        || room.change_locked.contains(&character)
+                    {
+                        5
+                    } else {
+                        0
+                    };
                     (command, self.with_mask(room, command, colour))
                 })
             })
@@ -284,8 +301,9 @@ impl SecondDeck {
     /// summon's; the first row of each id wins. Colour from FUN_1403d88e0
     /// (all-MP cost: 2 while MP is short), then 5 outside a battle, while
     /// MP charges or a limit runs (FUN_1403e75d0) or with a participant
-    /// down (FUN_1403e7e10). The room's members carry no ability record,
-    /// so their limit abilities count as held [test-room choice].
+    /// down (FUN_1403e7e10). The ability (+0x2a, an item of kind 0x13) is
+    /// tested on the first participant's own block: Sora's for Trinity
+    /// Limit, Donald's or Goofy's for theirs (their character records).
     pub fn limit_list(&self, room: &Room) -> Vec<(u16, usize)> {
         let present = |m: u8| m == 0 || m == 1 || room.members.iter().any(|&(c, _)| c == m);
         let up = |m: u8| m <= 1 || room.members.iter().any(|&(c, up)| c == m && up);
@@ -300,9 +318,8 @@ impl SecondDeck {
             {
                 continue;
             }
-            if l.members[0] == 1
-                && let Some(bit) = self.ability_bits.get(&l.ability)
-                && !room.sora_bits.contains(bit)
+            if let Some(&bit) = self.ability_bits.get(&l.ability)
+                && !room.held_bits.contains(&(l.members[0], bit))
             {
                 continue;
             }
@@ -431,10 +448,24 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
                 .is_some_and(|it| it.stock.get(c).is_some_and(|&n| n > 0))
         })
         .collect();
-    let sora_bits = sd
-        .sora_limit_bits()
+    let held_bits = sd
+        .limit_bits()
         .into_iter()
-        .filter(|&b| game.sora.player.abilities.has(b))
+        .filter(|&(character, bit)| {
+            if character == 1 {
+                return game.sora.player.abilities.has(bit);
+            }
+            game.party
+                .iter()
+                .any(|m| m.kind.character == character && m.abilities.has(bit))
+        })
+        .collect();
+    let w = world.unwrap_or(0);
+    let change_blocked =
+        !super::party_change::can_start(game, w) && !super::party_change::limit_running(game);
+    let change_locked = (0..game.party.len())
+        .filter(|&i| !super::party_change::member_free(game, i, w))
+        .map(|i| game.party[i].kind.character)
         .collect();
     let mut commands = vec![SUMMON, PARTY, LIMIT, DISMISS];
     commands.extend(sd.summons.iter().map(|s| s.command));
@@ -456,7 +487,9 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
         in_form: game.drive.as_ref().is_some_and(|d| d.active),
         world,
         charms,
-        sora_bits,
+        held_bits,
+        change_blocked,
+        change_locked,
         masked,
         summon_state: super::summon::state_of(game),
         genie: game
@@ -530,10 +563,19 @@ pub fn decide(
             let limit = sd.list_kind == LIMIT_LIST;
             let summon = sd.list_kind == SUMMON_LIST;
             let genie = sd.list_kind == GENIE_LIST;
+            // A Party entry (execute 73) changes its member for the reserve.
+            let member = (sd.list_kind == PARTY_LIST)
+                .then(|| command.and_then(|c| MEMBER_COMMANDS.iter().position(|&m| m == c)))
+                .flatten()
+                .map(|character| character as u8);
             game.event(
                 serde_json::json!({"event":"second_deck_command","tick":tick,
-                "row":row,"command":command,"built":limit || summon || genie}),
+                "row":row,"command":command,
+                "built":limit || summon || genie || member.is_some()}),
             );
+            if member.is_some() {
+                game.party_change_request = member;
+            }
             // A party limit starts with the tick's Sora update (party_limit);
             // a summon with the summon tick (summon.rs).
             if limit {

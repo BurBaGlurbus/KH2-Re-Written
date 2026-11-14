@@ -1901,6 +1901,22 @@
           ]
         },
         {
+            "id": "NATIVE-T702-01",
+            "label": "Field party change (the CHANGEIN task): Party-list entry and Auto Change KO, gates, fade, reserve swap and row - translation, equivalence unproved",
+            "status": "PARTIAL",
+            "evidence": [
+              "docs/tasks/T702-party-change-auto-change-limit-abilities.md"
+            ]
+        },
+        {
+            "id": "NATIVE-T702-02",
+            "label": "Limit list tests each limit's ability on its first participant; Sora names the partner at a party limit's start - translation, equivalence unproved",
+            "status": "PARTIAL",
+            "evidence": [
+              "docs/tasks/T702-party-change-auto-change-limit-abilities.md"
+            ]
+        },
+        {
           "id": "NATIVE-T447-01",
           "label": "Made boss parts play their own motion sets in their maker's world - translation, equivalence unproved",
           "status": "PARTIAL",
