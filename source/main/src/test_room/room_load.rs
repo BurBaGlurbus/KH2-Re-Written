@@ -529,19 +529,26 @@ fn menu_forms(
     })
 }
 
-/// What the party's load thread hands back: each member's kind (or why it
-/// failed) and each party slot's camp model.
-type PartyLoad = (
-    Vec<Result<(party_room::PartyKind, &'static player::party_roster::Member), String>>,
-    Vec<Option<menu_friend::MenuFriend>>,
-);
+/// What the party's load thread hands back: each member's kind with its
+/// camp walk (or why it failed).
+type PartyLoad = Vec<
+    Result<
+        (
+            party_room::PartyKind,
+            &'static player::party_roster::Member,
+            Option<menu_friend::Walk>,
+        ),
+        String,
+    >,
+>;
 
 /// A member's limit motions: (motion id, its motion, its weapon's).
 type LimitMotions = Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)>;
 
 /// Starts the party's load (rooms with a fight to join) on a thread of its
 /// own: Donald and Goofy with their limit motions, each on a thread with its
-/// own library, and the camp's model of each party slot.
+/// own library, and each body's camp walk (the camp shows the field's body:
+/// `menu_friend`).
 fn start_party_load(
     source: &Arc<ProbeSource>,
     config: &Config,
@@ -572,14 +579,6 @@ fn start_party_load(
             .collect();
         let source = source.clone();
         let (system, battle, objects) = (system.to_vec(), battle.to_vec(), objects.to_vec());
-        // The camp's model of each party slot (MENU_FRIEND_n). [I] Only
-        // Donald and Goofy in their own slots: what object a world guest's
-        // slot resolves to (FUN_1403dfeb0) is not traced.
-        let friend_slots: Vec<bool> = jobs
-            .iter()
-            .enumerate()
-            .map(|(i, (name, ..))| ["P_EX020", "P_EX030"].get(i) == Some(name))
-            .collect();
         std::thread::spawn(move || {
             // The members load on their own threads, each with its own
             // library; the results keep the roster order.
@@ -587,28 +586,13 @@ fn start_party_load(
             let lvup = bar_entry(&battle, b"lvup").unwrap_or(&[]);
             let plrp = bar_entry(&battle, b"plrp").unwrap_or(&[]);
             std::thread::scope(|s| {
-                let friends: Vec<_> = friend_slots
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &wanted)| {
-                        s.spawn(move || {
-                            if !wanted {
-                                return None;
-                            }
-                            let mut library = data::path_lookup::Library::open(source).ok()?;
-                            menu_friend::load(source, &mut library, objects, i + 1)
-                                .map_err(|e| eprintln!("camp model of party slot {}: {e}", i + 1))
-                                .ok()
-                        })
-                    })
-                    .collect();
                 let threads: Vec<_> = jobs
                     .into_iter()
                     .map(|(name, member, motions)| {
                         s.spawn(move || {
                             let mut library = data::path_lookup::Library::open(source)
                                 .map_err(|e| format!("party member {name}: {e}"))?;
-                            party_room::load(
+                            let kind = party_room::load(
                                 source,
                                 &mut library,
                                 system,
@@ -620,20 +604,25 @@ fn start_party_load(
                                 motions,
                                 None,
                             )
-                            .map(|k| (k, member))
-                            .map_err(|e| format!("party member {name}: {e}"))
+                            .map_err(|e| format!("party member {name}: {e}"))?;
+                            // The camp's walk of the same body (MENU_FRIEND_n
+                            // resolves to the member's object).
+                            let walk = menu_friend::set_of(objects, name)
+                                .ok_or_else(|| "no object".to_owned())
+                                .and_then(|set| {
+                                    menu_friend::walk(source, &mut library, &kind.model, &set)
+                                        .map_err(|e| e.to_string())
+                                })
+                                .map_err(|e| eprintln!("camp walk of {name}: {e}"))
+                                .ok();
+                            Ok((kind, member, walk))
                         })
                     })
                     .collect();
-                let members: Vec<Result<_, String>> = threads
+                threads
                     .into_iter()
                     .map(|t| t.join().expect("party member thread"))
-                    .collect();
-                let friends: Vec<_> = friends
-                    .into_iter()
-                    .map(|t| t.join().expect("camp model thread"))
-                    .collect();
-                (members, friends)
+                    .collect()
             })
         })
     })
@@ -652,11 +641,11 @@ fn finish_party_load(
 ) -> Vec<Arc<party_room::PartyKind>> {
     match party_thread {
         Some(thread) => {
-            let (loaded, friends) = thread.join().expect("party thread");
+            let loaded = thread.join().expect("party thread");
             let mut kinds = Vec::new();
             if let Ok(mut library) = data::path_lookup::Library::open(source) {
-                for (result, friend) in loaded.into_iter().zip(friends) {
-                    let (mut k, member) = match result {
+                for result in loaded {
+                    let (mut k, member, walk) = match result {
                         Ok(v) => v,
                         Err(e) => {
                             eprintln!("{e}");
@@ -701,9 +690,17 @@ fn finish_party_load(
                         .and_then(|bank| {
                             drive_room::Voices::read(bar_entry(battle, b"vtbl").ok()?, bank)
                         });
-                    kinds.push(std::sync::Arc::new(k));
-                    // The camp model goes with the member it was read for.
-                    menu_friends.push(friend);
+                    let k = std::sync::Arc::new(k);
+                    // The camp model of the first two (the field's), on the
+                    // member's own body.
+                    if kinds.len() < 2 {
+                        menu_friends.push(walk.map(|walk| menu_friend::MenuFriend {
+                            body: k.name.to_owned(),
+                            model: menu_friend::Body::Field(k.clone()),
+                            walk,
+                        }));
+                    }
+                    kinds.push(k);
                 }
             }
             kinds

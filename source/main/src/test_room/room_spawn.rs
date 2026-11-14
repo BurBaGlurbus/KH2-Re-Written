@@ -1113,35 +1113,40 @@ pub fn setup(
         .enumerate()
         .map(|(i, friend)| {
             let f = friend?;
+            let model = f.model.model();
             let sheet = spawn_menu_slot(
                 &mut commands,
                 i + 1,
-                &f.model,
-                f.frames.at(0),
+                model,
+                f.walk.frames.at(0),
                 &mut meshes,
                 &mut materials,
                 &mut images,
                 &mut frame,
             );
             Some(MenuFriendView {
-                character: game.party.get(i).map_or(0, |m| m.kind.character),
+                body: f.body,
                 sheet,
-                indices: f.model.parts.iter().map(|p| p.indices.clone()).collect(),
-                frames: f.frames,
-                length: f.length,
+                indices: model.parts.iter().map(|p| p.indices.clone()).collect(),
+                frames: f.walk.frames,
+                length: f.walk.length,
             })
         })
         .collect();
     commands.insert_resource(journal_model::JournalModelSlot::default());
     commands.insert_resource(shop_room::ShopPoints::default());
-    commands.insert_resource(MenuModel {
+    let menu_indices: Vec<Vec<u32>> = actor.parts.iter().map(|p| p.indices.clone()).collect();
+    let mut menu_model = MenuModel {
         sheet,
         clip: walk,
-        indices: actor.parts.iter().map(|p| p.indices.clone()).collect(),
+        body: 0,
+        skinned,
+        vertices: menu_friend::vertex_count(&menu_indices),
+        indices: menu_indices,
         friends,
         last_time: None,
         steps: 0,
-    });
+    };
     // Sora's skeleton for the skateboard's rider retarget.
     let skinning = std::mem::take(&mut actor.skinning);
     let rig = skinning
@@ -1335,10 +1340,14 @@ pub fn setup(
     game.weapon_display = weapon_pose;
     game.part_indices = part_indices;
     game.display = pose;
-    // Base Sora's model and Keyblade, respawned on a revert.
+    // Base Sora's model and Keyblade, respawned on a revert; the camp's Sora
+    // is this body until the field's changes (`menu_friend::sync`).
     if let Some(d) = game.drive.as_mut() {
-        d.models.insert(0, (Arc::new(actor), weapon, None));
+        let actor = Arc::new(actor);
+        menu_model.body = Arc::as_ptr(&actor) as usize;
+        d.models.insert(0, (actor, weapon, None));
     }
+    commands.insert_resource(menu_model);
     // Effect quads: one mesh per blend (GS ALPHA 0x44 blend, 0x48 add).
     if let Some(atlas) = startup.effect_atlas.take() {
         let image = rgba_image(atlas.size[0], atlas.size[1], atlas.rgba, &mut images);

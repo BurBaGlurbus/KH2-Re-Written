@@ -6,6 +6,8 @@ use super::*;
 /// The camp menu's member model (Tz::MenuObj) and its off-screen target.
 pub const MENU_LAYER: usize = 3;
 
+/// A menu target's size when made; while a menu shows it, it is the
+/// picture's own size at the Resolution setting (`MenuTargets`).
 pub const MENU_TARGET: [u32; 2] = [1280, 720];
 
 #[derive(Component)]
@@ -26,7 +28,13 @@ pub struct MenuCamera(pub usize);
 pub struct MenuModel {
     pub sheet: usize,
     pub clip: usize,
+    /// Sora's body in the camp: the address of the field kit's model it was
+    /// built from (`drive_room`'s models), whether it is skinned on the GPU,
+    /// its parts' vertex lists and the vertices they reach.
+    pub body: usize,
+    pub skinned: bool,
     pub indices: Vec<Vec<u32>>,
+    pub vertices: usize,
     /// Members 1.. (`None`: not rendered).
     pub friends: Vec<Option<MenuFriendView>>,
     /// Sora's walk time when last presented, and the camp updates since
@@ -36,8 +44,8 @@ pub struct MenuModel {
 }
 
 pub struct MenuFriendView {
-    /// Whose model it shows.
-    pub character: u8,
+    /// Whose model it shows (the object's model name).
+    pub body: String,
     pub sheet: usize,
     pub indices: Vec<Vec<u32>>,
     pub frames: MenuFrames,
@@ -202,6 +210,7 @@ pub fn menu_model_present(
     mut skins: Query<(&MenuSlot, &mut visual::skin::SkinPose), With<MenuModelRoot>>,
     parts: Query<(&MenuModelPart, &Mesh3d), Without<visual::skin::SkinnedPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut targets: MenuTargets,
 ) {
     // A model skinned on the GPU takes its pose as bone matrices (its parts
     // are left out of `parts`).
@@ -215,8 +224,13 @@ pub fn menu_model_present(
     let Some(mut model) = model else { return };
     // The game-over list shows Sora on the GAMEOVER set's motion.
     let over = game_over.as_ref().and_then(|g| g.model_time());
-    let camp_time = camp.and_then(|c| c.open.as_ref().and_then(|m| m.model_time));
+    let camp_time = camp
+        .as_ref()
+        .and_then(|c| c.open.as_ref().and_then(|m| m.model_time));
     let time = camp_time.or(over);
+    // Each target is the picture's size while a menu can show it.
+    let open = camp.as_ref().is_some_and(|c| c.open.is_some());
+    targets.resize(&model, open, game_over.is_some());
     // The game-over list shows Sora alone.
     for (mut camera, slot) in &mut cameras {
         let active = if slot.0 == 0 {
@@ -253,11 +267,13 @@ pub fn menu_model_present(
     }
     let Some(t) = time else { return };
     if let (Some(t), Some(g), Some(rig)) = (over, game_over.as_ref(), sora_rig.as_ref()) {
-        if game.sora_skinned {
+        if model.skinned {
             if let Some(bones) = game_over::bones(g, rig, t) {
                 set_bones(0, &bones);
             }
-        } else if let Some(positions) = game_over::pose(g, rig, t) {
+        } else if let Some(positions) = game_over::pose(g, rig, t)
+            && positions.len() >= model.vertices
+        {
             for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
                 let positions = model.indices[part.ordinal]
                     .iter()
@@ -289,30 +305,80 @@ pub fn menu_model_present(
             set_bones(i + 1, &frames[k]);
         }
     }
-    // The member model is base Sora's walk; in a Drive form the room's
-    // clips are the form's, and while a body change is still loading they
-    // are the old body's (Mickey's, just after he hands back).
-    if game
-        .drive
-        .as_ref()
-        .is_some_and(|d| d.shown != 0 || d.outfit.is_some() || d.outfit_pending)
-    {
+    // Sora's camp body is the field kit's (`menu_friend::sync`), on that
+    // kit's walk; until a changed body is rebuilt the clips may be another's.
+    if game.drive.as_ref().is_some_and(|d| d.respawn.is_some()) {
         return;
     }
-    let c = &game.clip_poses[model.clip];
+    let Some(c) = game.clip_poses.get(model.clip) else {
+        return;
+    };
     let f = (t as usize).min(c.len() - 1);
     let root = c.root[f.min(c.root.len() - 1)];
-    if game.sora_skinned {
+    if model.skinned {
         let lift = Mat4::from_translation(root);
         let bones: Vec<Mat4> = c.frame_bones(f).into_iter().map(|b| lift * b).collect();
         set_bones(0, &bones);
         return;
     }
     let pose = c.frame(f);
+    if pose.len() < model.vertices {
+        return;
+    }
     for (part, handle) in parts.iter().filter(|(p, _)| p.member == 0) {
         let positions = model.indices[part.ordinal]
             .iter()
             .map(|&i| (pose[i as usize] + root).to_array());
         visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}
+
+/// The menu targets' sizes (camp-03 §1.4: the model is drawn into render
+/// target 1 at the full render resolution and pasted 1:1): the 16:9
+/// picture's pixels at the Resolution setting, as the scene, while a menu can
+/// paste it; 1x1 otherwise (the camera is off and nothing samples it).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct MenuTargets<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    settings: Res<'w, settings_room::SettingsRes>,
+    images: ResMut<'w, Assets<Image>>,
+    frame: ResMut<'w, Ui2dFrame>,
+}
+
+impl MenuTargets<'_, '_> {
+    /// Sizes every member's target: all while the camp is open, Sora's
+    /// alone for the game-over list.
+    fn resize(&mut self, model: &MenuModel, camp_open: bool, game_over: bool) {
+        let full = self
+            .windows
+            .single()
+            .ok()
+            .and_then(visual::overlay::picture_size)
+            .map(|p| visual::overlay::scaled_target(p, self.settings.current.scale()));
+        let sheets = std::iter::once(Some(model.sheet))
+            .chain(model.friends.iter().map(|f| f.as_ref().map(|f| f.sheet)))
+            .enumerate();
+        for (member, sheet) in sheets {
+            let Some(sheet) = sheet else { continue };
+            let shown = camp_open || (member == 0 && game_over);
+            // (A minimised window has no picture: the size stays.)
+            let want = match (shown, full) {
+                (true, Some(size)) => size,
+                (true, None) => continue,
+                (false, _) => [1, 1],
+            };
+            let s = &mut self.frame.sheets[sheet];
+            if s.size == want {
+                continue;
+            }
+            s.size = want;
+            if let Some(mut image) = self.images.get_mut(&s.image) {
+                image.resize(Extent3d {
+                    width: want[0],
+                    height: want[1],
+                    depth_or_array_layers: 1,
+                });
+            }
+        }
     }
 }

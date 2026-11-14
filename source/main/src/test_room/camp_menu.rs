@@ -1945,8 +1945,10 @@ pub fn camp_present(
                     let Some(sheet) = sheet else {
                         continue;
                     };
+                    // (The target follows the picture's size.)
+                    let [w, h] = frame.sheets[sheet].size;
                     for q in &mut quads {
-                        q.uv = [0, 0, MENU_TARGET[0] as i32, MENU_TARGET[1] as i32];
+                        q.uv = [0, 0, w as i32, h as i32];
                     }
                     sheet
                 }

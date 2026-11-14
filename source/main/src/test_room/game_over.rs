@@ -749,8 +749,9 @@ pub fn present(
         }
         if let Some(m) = model.as_ref() {
             let mut quads = list::model_quad(MODEL_OFFSET, pause_menu::MODEL_TINT, 1.);
+            let [w, h] = frame.sheets[m.sheet].size;
             for q in &mut quads {
-                q.uv = [0, 0, MENU_TARGET[0] as i32, MENU_TARGET[1] as i32];
+                q.uv = [0, 0, w as i32, h as i32];
             }
             frame.draws.push((m.sheet, quads));
         }
