@@ -2282,7 +2282,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         present_effects,
                         (drive_fx::present, spell_fx::present).chain(),
                         item_drop_view::present,
-                        hud_present,
+                        (resize_hud, hud_present).chain(),
                         resize_scene,
                         afterimage.run_if(resource_exists::<Afterimage>),
                         compose_2d,

@@ -63,12 +63,12 @@ pub fn prepare_target(image: &mut Image) {
     image.texture_descriptor.view_formats = &[DRAWN];
 }
 
-/// The canvas's pixel size at `scale` pixels per layout unit (the software
-/// canvas's).
-pub fn canvas_size(scale: f32) -> [u32; 2] {
+/// The canvas's pixel size at `scale` pixels per layout unit across and
+/// down (the software canvas's when the two are equal).
+pub fn canvas_size(scale: [f32; 2]) -> [u32; 2] {
     [
-        (CANVAS_WIDTH * scale).ceil() as u32,
-        (CANVAS_HEIGHT * scale).ceil() as u32,
+        (CANVAS_WIDTH * scale[0]).ceil() as u32,
+        (CANVAS_HEIGHT * scale[1]).ceil() as u32,
     ]
 }
 
@@ -115,7 +115,7 @@ impl Frame {
     /// space; uvs in sequence texels to the texture's 0..1.
     fn build(
         target: AssetId<Image>,
-        scale: f32,
+        scale: [f32; 2],
         draws: &[Draw],
         textures: &[Texture],
         keys: &[u64],
@@ -131,7 +131,7 @@ impl Frame {
         };
         let [w, h] = size.map(|v| v as f32);
         let clip = |[x, y]: [f32; 2]| {
-            let (px, py) = ((x + CANVAS_PAD) * scale, y * scale);
+            let (px, py) = ((x + CANVAS_PAD) * scale[0], y * scale[1]);
             [px / w * 2. - 1., 1. - py / h * 2.]
         };
         for draw in draws {
@@ -229,12 +229,12 @@ pub struct HudCanvas {
 
 impl HudCanvas {
     /// Draws `draws` into `target` this frame, a canvas at `scale` pixels
-    /// per layout unit. A sheet is copied the first time it is seen and
+    /// per layout unit across and down. A sheet is copied the first time it is seen and
     /// kept while the HUD uses it.
     pub fn draw(
         &mut self,
         target: AssetId<Image>,
-        scale: f32,
+        scale: [f32; 2],
         draws: &[Draw],
         textures: &[Texture],
     ) {
@@ -684,7 +684,12 @@ fn draw(
     let (Some((frame, vertex, index)), Some(targets)) = (&gpu.pending, &gpu.targets) else {
         return;
     };
-    let Some(image) = images.get(frame.target) else {
+    // The image is resized with the window a frame apart from the draws
+    // made for its new size; keep the last picture until the two agree.
+    let Some(image) = images
+        .get(frame.target)
+        .filter(|i| [i.texture.width(), i.texture.height()] == frame.size)
+    else {
         return;
     };
     let Some(resolve) = cache.get_render_pipeline(pipelines.resolve) else {

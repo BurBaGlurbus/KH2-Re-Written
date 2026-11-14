@@ -862,7 +862,9 @@ pub fn setup(
             form_time: 0.,
             form_max_time: 0.,
         };
-        let scale = sheets[0].texel_scale as f32;
+        // The sheets' own scale until the first frame sizes it to the window
+        // (`resize_hud`).
+        let scale = [sheets[0].texel_scale as f32; 2];
         let [width, height] = visual::hud_canvas::canvas_size(scale);
         let mut image = Image::new(
             Extent3d {
@@ -955,7 +957,7 @@ pub fn setup(
             scale,
             updated: true,
             forget: false,
-            compare: hud_compare::HudCompare::from_env(scale),
+            compare: hud_compare::HudCompare::from_env(scale[0]),
         });
     }
     // Scene data stays in source coordinates under one root. The exe maps

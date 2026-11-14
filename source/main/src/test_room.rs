@@ -278,7 +278,9 @@ pub use room_state::{
     SoraOrWeapon, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,
 };
 mod screen_compose;
-pub use screen_compose::{ActiveVolume, Afterimage, Compose, afterimage, compose_2d, resize_scene};
+pub use screen_compose::{
+    ActiveVolume, Afterimage, Compose, afterimage, compose_2d, resize_hud, resize_scene,
+};
 mod skate_view;
 pub use skate_view::{
     BOARD_BONE, BoardModel, BoardModels, BoardOnly, BoardPart, SkateBoard, SkatePlugins, SoraRig,

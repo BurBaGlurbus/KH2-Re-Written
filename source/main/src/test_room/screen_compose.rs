@@ -98,6 +98,52 @@ pub fn afterimage(
     after.blur.feed(weight, advance, &mut cameras, &mut meshes);
 }
 
+/// The HUD canvas follows the window's size: one canvas pixel per window
+/// pixel, so the HD sheets are sampled at the screen's density (the
+/// installed game's HUD is sharp at the window's resolution, owner
+/// report). A canvas at the sheets' own texel scale came out soft once
+/// stretched over a larger window. The software-canvas comparison keeps
+/// its fixed scale.
+pub fn resize_hud(
+    compose: Option<Res<Compose>>,
+    hud: Option<ResMut<Hud>>,
+    windows: Query<&Window>,
+    mut images: ResMut<Assets<Image>>,
+    mut frame: ResMut<Ui2dFrame>,
+) {
+    let (Some(c), Some(mut hud), Ok(w)) = (compose, hud, windows.single()) else {
+        return;
+    };
+    let Some(sheet) = c.hud_sheet else { return };
+    if hud.compare.is_some() || w.physical_width() == 0 || w.physical_height() == 0 {
+        return;
+    }
+    let scale = hud_scale([w.physical_width(), w.physical_height()]);
+    if scale == hud.scale {
+        return;
+    }
+    let size = visual::hud_canvas::canvas_size(scale);
+    if let Some(mut image) = images.get_mut(&hud.image) {
+        image.resize(Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        });
+    }
+    frame.sheets[sheet].size = size;
+    hud.scale = scale;
+    hud.updated = true;
+    info!("HUD canvas resized to {}x{}", size[0], size[1]);
+}
+
+/// Canvas pixels per layout unit across and down for a window: the canvas
+/// is the window's size, stretched over it one to one.
+pub fn hud_scale(window: [u32; 2]) -> [f32; 2] {
+    let canvas = [visual::gauge::CANVAS_WIDTH, visual::gauge::CANVAS_HEIGHT];
+    // 8192 is the largest texture side wgpu promises.
+    [0, 1].map(|i| window[i].clamp(1, 8192) as f32 / canvas[i])
+}
+
 /// The scene image (and the afterimage's pictures) follow the window's size.
 pub fn resize_scene(
     compose: Option<ResMut<Compose>>,

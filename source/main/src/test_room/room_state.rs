@@ -598,9 +598,9 @@ pub struct Hud {
     /// target), bound to his aim point.
     pub limit_reticle: Option<visual::lock_on::LockOn>,
     pub stats: GaugeStats,
-    /// The canvas image and its pixels per layout unit.
+    /// The canvas image and its pixels per layout unit across and down.
     pub image: Handle<Image>,
-    pub scale: f32,
+    pub scale: [f32; 2],
     pub updated: bool,
     /// The next draw sends every sheet again (one was replaced in place).
     pub forget: bool,
