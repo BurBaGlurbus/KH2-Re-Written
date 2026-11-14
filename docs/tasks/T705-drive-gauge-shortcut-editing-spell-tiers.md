@@ -74,7 +74,7 @@ rewrites the shortcuts. `KH2RW_SPELL_TIERS=f,b,t,c,m,r` [test aid] sets the same
 | `cargo clippy --all-targets --locked -- -D warnings` | PASS |
 | `cargo test --locked` | PASS: 1817 passed, 0 failed |
 | `cargo build --locked`, smoke `cargo run -p main --locked -- --frames 180` | PASS |
-| `tools\Build-Launcher.ps1 -Skate3` (release, `skate3` feature) | PASS: `targetelease\KH2RW Launcher.exe` |
+| `tools\Build-Launcher.ps1 -Skate3` (release, `skate3` feature) | PASS: `target\release\KH2RW Launcher.exe` |
 | Each of the three commits' trees, `cargo check -p main --all-targets` on a private export | PASS |
 | Owner's own hand-over image (`saves\handoff.sav`, Drive `[0, 0, 0]`, HP 20), copied and loaded with `--sandbox` | PASS: `loaded_drive` level 9 / max 9, forms 1–5 owned (before the form fix: none owned) |
 | Same image moved to bb05 (Dark Thorn, `--boss-fight`), `KH2RW_TOUR_DRIVE=1`, no refill aid | PASS: the tour walked the deck to Drive and took Valor (9 → 6 bars, 4 form bars) |
