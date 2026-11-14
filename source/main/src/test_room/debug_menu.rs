@@ -129,6 +129,9 @@ const MAX_SEARCH: usize = 24;
 /// A second of preview playback is this many field ticks.
 const TICKS_PER_SECOND: f32 = 60.;
 
+/// The first tier of each magic type, for a spell with no name in the text.
+const SPELLS: [&str; 6] = ["Fire", "Blizzard", "Thunder", "Cure", "Magnet", "Reflect"];
+
 const FORMS: [(u8, &str); 6] = [
     (forms::VALOR, "Valor Form"),
     (forms::WISDOM, "Wisdom Form"),
@@ -217,6 +220,8 @@ enum Page {
     /// One of the menu's own tabs.
     Home(HomeTab),
     Items,
+    /// Each spell's tier (its element item's level).
+    Magic,
     Forms,
     Growth,
     /// Every body of Sora and Roxas.
@@ -307,9 +312,12 @@ impl Page {
     fn parent(self) -> Option<Self> {
         match self {
             Self::Home(_) => None,
-            Self::Items | Self::Forms | Self::Growth | Self::Outfits | Self::Crown => {
-                Some(Self::Home(HomeTab::Sora))
-            }
+            Self::Items
+            | Self::Magic
+            | Self::Forms
+            | Self::Growth
+            | Self::Outfits
+            | Self::Crown => Some(Self::Home(HomeTab::Sora)),
             Self::Roster(_) | Self::Actors => Some(Self::Home(HomeTab::Enemies)),
             Self::Preview(_) => Some(Self::Actors),
             Self::Rooms(_) | Self::Bosses => Some(Self::Home(HomeTab::Warp)),
@@ -320,6 +328,7 @@ impl Page {
         match self {
             Self::Home(_) => "Debug Menu".into(),
             Self::Items => "Items".into(),
+            Self::Magic => "Magic".into(),
             Self::Forms => "Drive Form".into(),
             Self::Growth => "Growth Abilities".into(),
             Self::Outfits => "Outfits".into(),
@@ -336,9 +345,12 @@ impl Page {
     fn path(self) -> String {
         match self {
             Self::Home(_) | Self::Preview(_) => String::new(),
-            Self::Items | Self::Forms | Self::Growth | Self::Outfits | Self::Crown => {
-                format!("Sora / {}", self.title())
-            }
+            Self::Items
+            | Self::Magic
+            | Self::Forms
+            | Self::Growth
+            | Self::Outfits
+            | Self::Crown => format!("Sora / {}", self.title()),
             Self::Roster(_) => "Enemies / Summon".into(),
             Self::Actors => "Enemies / Summoned".into(),
             Self::Rooms(world) => format!("Warp / {}", area::world_name(world)),
@@ -355,6 +367,7 @@ impl Page {
             }
             Self::Home(_) => "Enter/A select   Tab, LB/RB tabs   Esc/B close   F2 help",
             Self::Items => "Left/Right change   type to search   Esc/B back",
+            Self::Magic => "Left/Right change tier   Esc/B back",
             Self::Forms => "Enter/A change form   Esc/B back",
             Self::Growth => "Left/Right change level   Esc/B back",
             Self::Outfits => "Enter/A wear   type to search   Esc/B back",
@@ -392,6 +405,8 @@ enum Action {
     ToggleFreezeBattleTarget,
     FillItems,
     Item(u16),
+    /// A spell's tier, by magic type (its element item's level).
+    Spell(u8),
     Form(u8),
     Growth(usize),
     /// Wears this object; none is base Sora again.
@@ -441,6 +456,7 @@ impl Action {
         matches!(
             self,
             Self::Item(_)
+                | Self::Spell(_)
                 | Self::Growth(_)
                 | Self::PlaybackSpeed
                 | Self::GoToFrame
@@ -460,6 +476,7 @@ impl Action {
             Self::Section | Self::Info => "",
             Self::Page(page) => match page {
                 Page::Items => "Change item stock and spell levels.",
+                Page::Magic => "Pick each spell's tier, such as Thunder, Thundara or Thundaga.",
                 Page::Forms => "Change into a Drive form, or revert.",
                 Page::Growth => "Change the levels of Sora's growth abilities.",
                 Page::Outfits => "Wear any Sora, Roxas, Donald or Goofy model the install has.",
@@ -487,6 +504,7 @@ impl Action {
             Self::ToggleFreezeBattleTarget => "The room's battle enemy stands still.",
             Self::FillItems => "Every item to 99 and every spell to level 3.",
             Self::Item(_) => "Left/Right change the count. Spells hold a level, 0 to 3.",
+            Self::Spell(_) => "Left/Right change the tier Sora casts. Tier 0 takes the spell away.",
             Self::Form(0) => "Leave the current form.",
             Self::Form(_) => "Change into this form with a full gauge.",
             Self::Growth(_) => "Left/Right change the level. Equip it in the pause menu.",
@@ -958,6 +976,31 @@ fn set_stock(game: &mut Game, mut camp: Option<&mut CampRes>, id: u16, count: u8
     }
 }
 
+/// Sets spell `magic_type` to `level` (0 takes it away): its element item's
+/// count, which FUN_1403c5dc0 picks the cast record by.
+pub fn set_spell_tier(game: &mut Game, camp: Option<&mut CampRes>, magic_type: u8, level: u8) {
+    if let Some(&id) = ELEMENT_ITEMS.get(magic_type as usize) {
+        set_stock(game, camp, id, level.min(MAX_SPELL));
+    }
+}
+
+/// [Test aid] `KH2RW_SPELL_TIERS=<fire>,<blizzard>,<thunder>,<cure>,<magnet>,<reflect>`:
+/// an unattended run starts with these tiers, set as the Magic page sets
+/// them.
+pub fn tour_spell_tiers(game: &mut Game) {
+    if game.autoplay.is_none() {
+        return;
+    }
+    let Ok(tiers) = std::env::var("KH2RW_SPELL_TIERS") else {
+        return;
+    };
+    for (t, level) in tiers.split(',').enumerate().take(ELEMENT_ITEMS.len()) {
+        if let Ok(level) = level.trim().parse() {
+            set_spell_tier(game, None, t as u8, level);
+        }
+    }
+}
+
 /// The next bonus level Sora has a row in and has not taken.
 fn next_bonus(game: &Game) -> Option<u8> {
     let battle = game.enemy.as_ref()?;
@@ -1235,6 +1278,7 @@ fn rows(
                         Action::Page(Page::Items),
                         game.items.is_some() || camp.is_some(),
                     ),
+                    row("Magic", Action::Page(Page::Magic), game.magic.is_some()),
                     Row {
                         value: if drive.is_some() {
                             text(form)
@@ -1409,6 +1453,34 @@ fn rows(
                     label: name,
                     value: text(&stock_of(game, camp, id).to_string()),
                     action: Action::Item(id),
+                    enabled: true,
+                });
+            }
+            list
+        }
+        Page::Magic => {
+            let mut list = vec![section("Spells")];
+            let Some(mg) = game.magic.as_ref() else {
+                return list;
+            };
+            for (t, name) in SPELLS.iter().enumerate() {
+                let level = mg.levels[t];
+                // The tier's own name, as the command menu shows it; a spell
+                // Sora lacks is named by its first tier.
+                let label = mg
+                    .command_at(t as u8, level.max(1))
+                    .and_then(|c| mg.src.names.get(&c))
+                    .filter(|n| n.iter().any(|&b| b >= 0x20))
+                    .cloned()
+                    .unwrap_or_else(|| text(name));
+                list.push(Row {
+                    label,
+                    value: text(&if level == 0 {
+                        "Not owned".to_owned()
+                    } else {
+                        format!("Tier {level} / {MAX_SPELL}")
+                    }),
+                    action: Action::Spell(t as u8),
                     enabled: true,
                 });
             }
@@ -1976,6 +2048,14 @@ fn act(
         Action::Item(id) => {
             let count = stock_of(game, camp.as_deref(), id) as i32 + step;
             set_stock(game, camp, id, count.clamp(0, cap_of(id) as i32) as u8);
+            None
+        }
+        // The tier is the element item's count (FUN_1403c5dc0 picks the
+        // record by it), so the stock, the camp and the cast all follow.
+        Action::Spell(t) => {
+            let level = game.magic.as_ref()?.levels.get(t as usize)?;
+            let level = (i32::from(*level) + step).clamp(0, i32::from(MAX_SPELL)) as u8;
+            set_spell_tier(game, camp, t, level);
             None
         }
         Action::Form(form) => {

@@ -241,6 +241,12 @@ impl MagicRt {
         )
     }
 
+    /// The command of the record `magic_type` would cast at `level`
+    /// (FUN_1403c5dc0 with that count), whose name is the tier's.
+    pub fn command_at(&self, magic_type: u8, level: u8) -> Option<u16> {
+        magic::Record::current(&self.src.records, magic_type, level, WORLD).map(|r| r.command)
+    }
+
     /// FUN_1403f2290 after the slots' rebuild: a shortcut whose command casts
     /// a spell (Execute 2; FUN_1403b68b0 leaves command 2 alone) becomes that
     /// spell's current tier, FUN_1403c5900 of the command's argument (0 when

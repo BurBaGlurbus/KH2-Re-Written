@@ -1884,6 +1884,7 @@ pub(super) fn prepare_with(
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }
+    debug_menu::tour_spell_tiers(&mut game);
     // FUN_1403f2290 after the magic slots are built: the shortcut slots hold
     // their spells' current tiers.
     if let Some(m) = &game.magic {
