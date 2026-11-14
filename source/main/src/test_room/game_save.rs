@@ -1154,6 +1154,22 @@ fn read_ability_marks(d: &SaveData, character: u8) -> Option<(Vec<u16>, Vec<bool
     Some((order, seen))
 }
 
+/// The sandbox's Drive gauge. The sandbox stands at the story's end with no
+/// story flag, so no bonus level ever raises the maximum (a new game's is 0,
+/// FUN_1403edf90 adds each bonus row's bars), and the world map's camp writes
+/// Sora's record with no bars at all: such a gauge gets the maximum of every
+/// bonus taken, full [test-room choice, as a fresh room's gauge]. A gauge
+/// already at that maximum keeps its bars from room to room, as the save
+/// carries them.
+fn sandbox_drive(gauge: &mut player::drive::Gauge, story_max: Option<u8>) {
+    if let Some(max) = story_max
+        && gauge.max < max
+    {
+        gauge.max = max;
+        gauge.refill();
+    }
+}
+
 /// FUN_1402ed0e0 for what the field keeps: Sora, the party, the forms, the
 /// item slots and the magic. The room's own Shadow stays out of a loaded game.
 pub fn apply_game(game: &mut Game, data: &SaveData) {
@@ -1205,6 +1221,11 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         v.target.max_hp = i32::from(r.max_hp);
         v.hp = i32::from(r.hp.min(r.max_hp));
     }
+    let sandbox = crate::sandbox::on();
+    let story_max = sandbox
+        .then_some(g.drive.as_ref())
+        .flatten()
+        .map(|d| super::level_growth::story_drive_max(&d.src.growth.bons));
     let player = &mut g.sora.player;
     player.mp.max = i32::from(r.max_mp);
     player.mp.cur = i32::from(r.mp.min(r.max_mp));
@@ -1212,15 +1233,21 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     player.drive.partial = partial;
     player.drive.level = level;
     player.drive.max = max;
+    sandbox_drive(&mut player.drive, story_max);
     // The numbers above stand without the equipment: `refresh_gear` adds it.
     g.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
     g.equipment = equipment.clone();
     if let Some(d) = g.drive.as_mut() {
         for f in 1..=6u8 {
             let saved = p.forms[f as usize - 1];
-            d.forms.owned[f as usize] = stock
-                .get(&player::forms::FORM_ITEMS[f as usize])
-                .is_some_and(|&n| n > 0);
+            // The sandbox stands at the story's end, where Sora has every
+            // form: the room's grant stays even when the image's stock (the
+            // world map camp's) holds no form item.
+            let granted = sandbox && d.forms.owned[f as usize];
+            d.forms.owned[f as usize] = granted
+                || stock
+                    .get(&player::forms::FORM_ITEMS[f as usize])
+                    .is_some_and(|&n| n > 0);
             if let Some(to) = d.forms.record_mut(f) {
                 to.keyblade = saved.weapon;
                 to.level = saved.level.max(1);
@@ -1230,6 +1257,11 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         }
         d.keyblades_changed(equipment.weapon);
     }
+    let gauge = &g.sora.player.drive;
+    let owned = g.drive.as_ref().map(|d| d.forms.owned);
+    let loaded = serde_json::json!({"event":"loaded_drive","partial":gauge.partial,
+        "level":gauge.level,"max":gauge.max,"saved":p.drive,"forms_owned":owned});
+    g.event(loaded);
     if let Some(it) = g.items.as_mut() {
         it.slots.clone_from(&equipment.items);
         it.originals.clone_from(&equipment.originals);
@@ -1519,6 +1551,22 @@ mod party_swap_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_gauge_with_no_bars_gets_the_story_maximum_full() {
+        let mut g = player::drive::Gauge::new(0);
+        sandbox_drive(&mut g, Some(9));
+        assert_eq!((g.level, g.max, g.partial), (9, 9, 100));
+        // A gauge at the maximum keeps what the save carried.
+        let mut g = player::drive::Gauge::new(9);
+        g.level = 2;
+        sandbox_drive(&mut g, Some(9));
+        assert_eq!((g.level, g.max), (2, 9));
+        // Outside the sandbox a save's gauge stands as it is.
+        let mut g = player::drive::Gauge::new(0);
+        sandbox_drive(&mut g, None);
+        assert_eq!((g.level, g.max), (0, 0));
+    }
 
     #[test]
     fn held_ticks_do_not_count_as_play_time() {

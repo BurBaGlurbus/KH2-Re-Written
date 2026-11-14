@@ -200,6 +200,22 @@ pub fn apply_bonus(
     Ok(true)
 }
 
+/// Sora's Drive maximum once every bonus level of the `bons` table is taken:
+/// a new game's record has no bars (plrp key 0) and only the Drive rows of
+/// the bonus levels raise it, each capped at nine (`FUN_1403edf90`).
+pub fn story_drive_max(bons: &[u8]) -> u8 {
+    let Some(count) = bons
+        .get(4..8)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    else {
+        return 0;
+    };
+    (0..count)
+        .filter_map(|k| bons.get(8 + k * 0x10..8 + k * 0x10 + 0x10))
+        .filter(|rec| rec[1] == 1)
+        .fold(0u8, |max, rec| max.saturating_add(rec[4]).min(MAX_DRIVE))
+}
+
 /// The tour's scripted gains.
 pub fn tour(game: &mut Game) {
     let tick = game.tick;
@@ -235,6 +251,20 @@ pub fn tour(game: &mut Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_story_drive_maximum_sums_soras_bonus_rows_up_to_nine() {
+        let mut bons = vec![b'B', b'O', b'N', b'S', 4, 0, 0, 0];
+        for (id, character, drive) in [(1u8, 1u8, 1u8), (2, 2, 5), (3, 1, 6), (4, 1, 4)] {
+            let mut rec = [0u8; 0x10];
+            (rec[0], rec[1], rec[4]) = (id, character, drive);
+            bons.extend(rec);
+        }
+        assert_eq!(story_drive_max(&bons), 9);
+        bons[4] = 2;
+        assert_eq!(story_drive_max(&bons), 1);
+        assert_eq!(story_drive_max(&[]), 0);
+    }
 
     fn row(strength: u8, magic: u8, defense: u8, ap: u8, ability: u16) -> PlayerLevel {
         PlayerLevel {
