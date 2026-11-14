@@ -473,9 +473,20 @@ pub fn tick(
     mut controls: ResMut<Controls>,
     mut filter: ResMut<ScreenFilterSettings>,
     mut game: ResMut<crate::test_room::Game>,
-    camp: Option<Res<crate::test_room::CampRes>>,
+    mut camp: Option<ResMut<crate::test_room::CampRes>>,
 ) {
     let Some(mut settings) = settings else { return };
+    // The camp's Settings screen asked for the Keyboard page (its Keyboard
+    // Setup row): the overlay opens straight on it [rewrite].
+    let keyboard = camp
+        .as_mut()
+        .and_then(|c| c.open.as_mut())
+        .is_some_and(|m| std::mem::take(&mut m.keyboard_request));
+    if keyboard && !gs.open {
+        open(&mut gs, &settings, &mut *game);
+        gs.main_cursor = MAIN_KEYBOARD;
+        to_page(&mut gs, Page::Keyboard, 0);
+    }
     // FUN_14014eb70: Esc or Square, where DAT_14079cee0 allows it.
     let allowed = camp.as_ref().is_some_and(|c| {
         c.open.as_ref().is_some_and(|m| m.top_page_up())
@@ -520,6 +531,7 @@ pub(crate) fn run(
     allowed: bool,
 ) -> bool {
     sync(settings, filter);
+    sync_controls(settings, controls);
     // An unattended run reads its script once a frame on the part's tick
     // (the part under the overlay keeps counting).
     let p = if game.unattended() {
@@ -777,6 +789,33 @@ fn sync(settings: &SettingsRes, filter: &mut ScreenFilterSettings) {
     let f = settings.current.screen_filter();
     if filter.0 != f {
         filter.0 = f;
+    }
+}
+
+/// The main list's Keyboard row.
+const MAIN_KEYBOARD: usize = 3;
+
+/// The camp's Settings screen changes Confirm and Mouse Sensitivity in the
+/// saved key table; the controls follow it, and the settings learn the
+/// controls' table (`Settings::bound`) to start such a change from.
+fn sync_controls(settings: &mut SettingsRes, controls: &mut Controls) {
+    if let Some(k) = &settings.current.keys {
+        let b = &controls.bindings;
+        let swap = k.swap_confirm.filter(|&v| v != b.swap_confirm);
+        let sensitivity = k
+            .sensitivity
+            .map(|v| v.min(40))
+            .filter(|&v| v != b.sensitivity);
+        if let Some(v) = swap {
+            controls.bindings.swap_confirm = v;
+        }
+        if let Some(v) = sensitivity {
+            controls.bindings.sensitivity = v;
+        }
+    }
+    let bound = SavedKeys::of(&controls.bindings);
+    if settings.current.bound.as_ref() != Some(&bound) {
+        settings.current.bound = Some(bound);
     }
 }
 

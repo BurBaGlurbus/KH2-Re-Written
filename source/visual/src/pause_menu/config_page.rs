@@ -3,16 +3,30 @@
 
 use super::*;
 
+/// The camp entry id of the Settings screen (the rewrite's, under Config).
+pub const SETTINGS_ENTRY: u8 = 8;
+
 impl Camp {
-    /// The exe's page, then the settings pages when the caller offers them.
+    /// The pages the Config screen turns through: the caller's, the
+    /// settings pages on the Settings screen, else the exe's page alone.
     pub(super) fn config_pages(&self) -> usize {
         if let Some(d) = &self.data.duel {
             d.names.len().max(1)
-        } else if self.data.settings.is_some() {
-            crate::settings::PAGES.len()
+        } else if self.settings_pages() {
+            crate::settings::PAGES.len() - 1
         } else {
             1
         }
+    }
+
+    /// The Settings screen is up (its pages are 1.., after the exe's).
+    fn settings_pages(&self) -> bool {
+        self.settings_open && self.data.duel.is_none() && self.data.settings.is_some()
+    }
+
+    /// The first page index the screen turns through.
+    fn first_page(&self) -> usize {
+        usize::from(self.settings_pages())
     }
 
     pub(super) fn page_name(&self) -> Vec<u8> {
@@ -108,7 +122,15 @@ impl Camp {
         );
         self.closers.push((panel, CONFIG_PANEL[2]));
         self.panel = Some(panel);
-        self.config_page = self.memory.config_page.min(self.config_pages() - 1);
+        self.config_page = if self.settings_pages() {
+            self.memory
+                .config_page
+                .clamp(1, crate::settings::PAGES.len() - 1)
+        } else if self.data.duel.is_some() {
+            self.memory.config_page.min(self.config_pages() - 1)
+        } else {
+            0
+        };
         if self.config_pages() > 1 {
             let name = self.page_name();
             self.tab_text(1, name);
@@ -255,8 +277,12 @@ impl Camp {
                 0xc_0000
             };
         let pages = if self.config_pages() > 1 { 0xc000 } else { 0 };
-        // The caller's rows also take Decide.
-        let decide = if self.data.duel.is_some() { 0x10 } else { 0 };
+        // The caller's rows and the Settings screen's also take Decide.
+        let decide = if self.data.duel.is_some() || self.settings_pages() {
+            0x10
+        } else {
+            0
+        };
         self.config_list.mask = base | sides | pages | decide;
     }
 
@@ -443,6 +469,19 @@ impl Camp {
                 sounds.pop();
                 sounds.push(SOUND_INVALID);
             }
+            Pick::Row(row) if self.settings_pages() => {
+                if (self.config_page, row) == crate::settings::KEYBOARD_ROW {
+                    self.keyboard_request = true;
+                } else {
+                    // Decide on a setting steps it, as Right does.
+                    if let Some(s) = self.data.settings.as_mut() {
+                        s.step(self.config_page, row, true, &self.data.languages);
+                    }
+                    self.config_layout(seq);
+                    self.config_help(seq);
+                    self.light.retarget();
+                }
+            }
             Pick::Left | Pick::Right => {
                 let row = self.config_list.cursor;
                 let page = self.config_page;
@@ -481,11 +520,14 @@ impl Camp {
             }
             Pick::Next | Pick::Previous => {
                 let n = self.config_pages();
-                self.config_page = if pick == Pick::Next {
-                    (self.config_page + 1) % n
-                } else {
-                    (self.config_page + n - 1) % n
-                };
+                let first = self.first_page();
+                let at = self.config_page - first;
+                self.config_page = first
+                    + if pick == Pick::Next {
+                        (at + 1) % n
+                    } else {
+                        (at + n - 1) % n
+                    };
                 let name = self.page_name();
                 self.tab_text(1, name);
                 self.build_config_rows(seq, 0);
@@ -530,8 +572,9 @@ impl Camp {
         self.data.config_flags = config_flags(self.data.config_flags, &self.config_values);
         if self.config_page == 0 {
             self.memory.config_row = self.config_list.cursor;
+        } else {
+            self.memory.config_page = self.config_page;
         }
-        self.memory.config_page = self.config_page;
     }
 
     /// The Config values and page into `data` / `memory` now (before the
@@ -571,11 +614,19 @@ impl Camp {
         if let Some(h) = camp.help.take() {
             camp.sprites.kill(h);
         }
+        // Outside a caller's pages, only the Settings screen's language row
+        // reopens the camp this way.
+        camp.settings_open = camp.data.settings.is_some();
+        let id = if camp.settings_open {
+            SETTINGS_ENTRY
+        } else {
+            7
+        };
         let label = camp
             .data
             .entries
             .iter()
-            .find(|e| e.id == 7)
+            .find(|e| e.id == id)
             .map(|e| e.label.clone())
             .unwrap_or_default();
         camp.tab_text(0, label);

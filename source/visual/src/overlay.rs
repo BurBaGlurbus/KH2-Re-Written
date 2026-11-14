@@ -198,11 +198,20 @@ pub fn picture_size(window: &Window) -> Option<[u32; 2]> {
 /// with black bars above and below, so nothing is cropped or stretched.
 pub fn view_rect(size: UVec2) -> Option<URect> {
     let picture = picture_rect(size)?;
-    Some(if picture.height() == size.y {
+    let fill = WIDE_FILL.load(std::sync::atomic::Ordering::Relaxed);
+    Some(if fill && picture.height() == size.y {
         URect::from_corners(UVec2::ZERO, size)
     } else {
         picture
     })
+}
+
+/// The Wide Screens setting: a window wider than 16:9 is filled (true) or
+/// shows the 16:9 picture with bars (false).
+static WIDE_FILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_wide_fill(fill: bool) {
+    WIDE_FILL.store(fill, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The view's size in physical pixels for a window (none while it is
@@ -347,6 +356,9 @@ pub struct Ui2dFrame {
     /// window; 0 until the first frame sets it).
     pub widen: f32,
     pub draws: Vec<(usize, Vec<Quad>)>,
+    /// This frame's draws already placed for the view (`full_screen`,
+    /// `full_view`, `fill`, `push_fitted`): `reach_edges` leaves them.
+    fitted: Vec<usize>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
 
@@ -415,9 +427,17 @@ impl Ui2dFrame {
         WIDE_WIDTH * self.widen.max(1.)
     }
 
+    /// Draws `quads` exactly where they are, kept to the 16:9 picture on an
+    /// ultrawide window (a movie, a picture that must not be extended).
+    pub fn push_fitted(&mut self, sheet: usize, quads: Vec<Quad>) {
+        self.fitted.push(self.draws.len());
+        self.draws.push((sheet, quads));
+    }
+
     fn quad_across(&mut self, sheet: usize, rgba: [f32; 4], width: f32) {
         let [w, h] = self.sheets[sheet].size;
         let (l, r) = (CENTRE_X - width / 2., CENTRE_X + width / 2.);
+        self.fitted.push(self.draws.len());
         self.draws.push((
             sheet,
             vec![Quad {
@@ -427,6 +447,47 @@ impl Ui2dFrame {
                 blend: 0,
             }],
         ));
+    }
+
+    /// On a view wider than the 16:9 picture: the 2D layout is made for
+    /// 16:9, so a wide layout quad that reaches the picture's left or right
+    /// edge (a menu's bands and panels) is continued to the view's edge with
+    /// its outermost texel column, and one wholly outside the picture (art
+    /// the layout parks off screen) is not drawn. Narrow pieces at an edge
+    /// (a glow, a frame's end) are not continued: smeared across the side
+    /// they would paint it solid. Draws placed for the view are left as
+    /// they are.
+    fn reach_edges(&mut self) {
+        let fitted = std::mem::take(&mut self.fitted);
+        if self.widen <= 1.001 {
+            return;
+        }
+        let (pl, pr) = (CENTRE_X - WIDE_WIDTH / 2., CENTRE_X + WIDE_WIDTH / 2.);
+        let half = self.view_width() / 2.;
+        let (vl, vr) = (CENTRE_X - half, CENTRE_X + half);
+        for (i, (_, quads)) in self.draws.iter_mut().enumerate() {
+            if fitted.contains(&i) {
+                continue;
+            }
+            let mut out = Vec::with_capacity(quads.len());
+            for q in quads.drain(..) {
+                let xs = q.corners.map(|c| c[0]);
+                let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
+                let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                if hi < pl - 0.5 || lo > pr + 0.5 {
+                    continue;
+                }
+                let wide = hi - lo >= WIDE_WIDTH * EDGE_MIN_WIDTH;
+                if wide && lo <= pl + 0.5 && lo > vl {
+                    out.extend(edge_strip(&q, lo, vl));
+                }
+                if wide && hi >= pr - 0.5 && hi < vr {
+                    out.extend(edge_strip(&q, hi, vr));
+                }
+                out.push(q);
+            }
+            *quads = out;
+        }
     }
 
     /// Re-points a sheet slot at another upload (e.g. a device-glyph swap).
@@ -439,6 +500,7 @@ impl Ui2dFrame {
     pub fn fill(&mut self, white: usize, rgba: [f32; 4]) {
         let half = self.view_width();
         let (l, r) = (CENTRE_X - half, CENTRE_X + half);
+        self.fitted.push(self.draws.len());
         self.draws.push((
             white,
             vec![Quad {
@@ -454,6 +516,34 @@ impl Ui2dFrame {
             }],
         ));
     }
+}
+
+/// The narrowest layout quad `reach_edges` continues, as a share of the
+/// picture's width.
+const EDGE_MIN_WIDTH: f32 = 0.15;
+
+/// The strip from a quad's side at x `side` out to x `to`, drawn with the
+/// side's outermost texel column (one texel in, so an atlas neighbour is
+/// never sampled). Only an upright quad (its two corners on that side
+/// sharing a texture column) has one.
+fn edge_strip(q: &Quad, side: f32, to: f32) -> Option<Quad> {
+    let on = |k: usize| (q.corners[k][0] - side).abs() < 0.01;
+    // Corners 0 and 2 take u0, 1 and 3 take u1 (`quad_mesh`).
+    let (a, b, u, inward) = if on(0) && on(2) {
+        (0, 2, q.uv[0], (q.uv[2] - q.uv[0]).signum())
+    } else if on(1) && on(3) {
+        (1, 3, q.uv[2], (q.uv[0] - q.uv[2]).signum())
+    } else {
+        return None;
+    };
+    let u = u + inward;
+    let (ya, yb) = (q.corners[a][1], q.corners[b][1]);
+    Some(Quad {
+        corners: [[to, ya], [side, ya], [to, yb], [side, yb]],
+        uv: [u, q.uv[1], u, q.uv[3]],
+        colors: [q.colors[a], q.colors[a], q.colors[b], q.colors[b]],
+        blend: q.blend,
+    })
 }
 
 #[derive(Component)]
@@ -591,6 +681,7 @@ fn present(
     mut built: Local<HashMap<Entity, SlotSource>>,
 ) {
     let frame = &mut *frame;
+    frame.reach_edges();
     let mut runs: Vec<(usize, u8, Vec<&Quad>)> = Vec::new();
     for (sheet, quads) in &frame.draws {
         for q in quads {

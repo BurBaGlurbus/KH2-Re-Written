@@ -342,8 +342,12 @@ impl Camp {
                     3 => Some(State::Party),
                     4 => Some(State::StatusList),
                     7 => Some(State::Config),
+                    SETTINGS_ENTRY => Some(State::Config),
                     _ => None,
                 };
+                // The Settings entry opens the Config screen on the
+                // settings pages.
+                self.settings_open = entry.id == SETTINGS_ENTRY;
                 if let Some(p) = pending {
                     self.leave_top(seq, p, entry.label);
                 } else if matches!(entry.id, 5 | 6) {

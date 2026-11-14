@@ -26,6 +26,7 @@ use data::menu_layout::{Layout, LayoutTask};
 use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
 
 mod config_page;
+pub use config_page::SETTINGS_ENTRY;
 mod status_page;
 mod top_page;
 
@@ -312,7 +313,8 @@ pub struct Memory {
     /// Status list bit.
     pub status_bit: u8,
     pub config_row: usize,
-    /// The Config page (0: the exe's; 1.. the settings pages).
+    /// The Settings screen's page (1.. the settings pages; 0 when the
+    /// Settings screen has not been open).
     pub config_page: usize,
     /// mem[1]: the Items row; mem[10]: the stock cursor (in page) and scroll.
     pub items_row: usize,
@@ -733,6 +735,12 @@ pub struct Camp {
     config_frame: Option<Id>,
     config_labels: Vec<Id>,
     config_page: usize,
+    /// The Config screen shows the settings pages (opened from the
+    /// Settings entry) rather than the exe's Config page.
+    settings_open: bool,
+    /// The Settings screen's Keyboard Setup row was decided: the caller
+    /// opens the Game Settings overlay's Keyboard page and clears it.
+    pub keyboard_request: bool,
     /// The first Config row on screen (a caller page longer than 8).
     config_scroll: usize,
     // Items.
@@ -806,6 +814,8 @@ impl Camp {
             config_frame: None,
             config_labels: Vec::new(),
             config_page: 0,
+            settings_open: false,
+            keyboard_request: false,
             config_scroll: 0,
             item_ui: items::Ui::default(),
             ability_ui: abilities::Ui::default(),

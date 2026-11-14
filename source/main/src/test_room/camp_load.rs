@@ -647,7 +647,7 @@ pub fn load_camp_source(
         m.messages.name_hash,
         &ids,
     )?;
-    let entries = CAMP_ENTRIES
+    let mut entries: Vec<_> = CAMP_ENTRIES
         .iter()
         .zip(texts.chunks(2))
         .map(|(&(id, _, _), t)| pause_menu::Entry {
@@ -656,6 +656,14 @@ pub fn load_camp_source(
             help: t[1].clone(),
         })
         .collect();
+    // [Rewrite] Settings under Config (burba's request): the rewrite's
+    // settings and the Game Settings overlay's on one screen. The text is
+    // the rewrite's own, as the settings pages' is.
+    entries.push(pause_menu::Entry {
+        id: pause_menu::SETTINGS_ENTRY,
+        label: pause_menu::encode_text("Settings"),
+        help: pause_menu::encode_text("Change graphics, sound and controls."),
+    });
     let font = hud::load_system_font(
         source,
         (

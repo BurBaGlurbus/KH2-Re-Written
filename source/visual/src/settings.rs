@@ -1,11 +1,29 @@
-//! The rebuild's own settings, shown as extra pages of the camp's Config
-//! screen (Graphics, Sound, Other) after the exe's page. They are PC
-//! conveniences, not the exe's options: the exe's Config rows stay on page 0
-//! with their save bits. Every value applies while the menu is open.
+//! The rebuild's own settings and the PC Game Settings overlay's, shown on
+//! the camp's Settings screen (Graphics, Sound, Controls, Other; burba's
+//! request, an entry under Config). They are PC conveniences, not the
+//! exe's options: the exe's Config rows stay on the Config screen with
+//! their save bits. Every value applies while the menu is open.
 use serde::{Deserialize, Serialize};
 
-/// Page names; page 0 is the exe's Config.
-pub const PAGES: [&str; 4] = ["Game", "Graphics", "Sound", "Other"];
+/// Page names; page 0 is the exe's Config, the rest the Settings screen's.
+pub const PAGES: [&str; 5] = ["Config", "Graphics", "Sound", "Controls", "Other"];
+
+/// Window sizes offered for windowed play (client pixels).
+pub const WINDOW_SIZES: [[u32; 2]; 6] = [
+    [1280, 720],
+    [1600, 900],
+    [1920, 1080],
+    [2560, 1080],
+    [2560, 1440],
+    [3840, 2160],
+];
+
+/// The Controls page's row that opens the Game Settings overlay's
+/// Keyboard page (Keyboard Layout, Key Configuration).
+pub const KEYBOARD_ROW: (usize, usize) = (3, 4);
+
+/// The mouse sensitivity the controls start with (`input::Bindings`).
+const DEFAULT_SENSITIVITY: u16 = 20;
 
 /// Render scale steps, percent of the window's size.
 pub const RENDER_SCALES: [u16; 6] = [50, 75, 100, 125, 150, 200];
@@ -38,6 +56,11 @@ pub const DISPLAY_MODES: [&str; 3] = ["Window", "Borderless", "Fullscreen"];
 pub struct Settings {
     /// Index into `DISPLAY_MODES`.
     pub display: u8,
+    /// Index into `WINDOW_SIZES`: the window's size in Window mode.
+    pub window_size: u8,
+    /// A window wider than 16:9 shows more of the scene at the sides
+    /// (true) or the 16:9 picture with black bars (false).
+    pub wide_fill: bool,
     pub vsync: bool,
     /// With V-Sync off: a `FRAME_CAPS` value, or 0 for no limit.
     pub frame_cap: u16,
@@ -83,6 +106,10 @@ pub struct Settings {
     /// Key Configuration (+0x28..): None keeps the bindings the controls
     /// were read with.
     pub keys: Option<SavedKeys>,
+    /// The controls' table as they stand (kept up to date by the app, never
+    /// saved): what a Controls row change starts `keys` from.
+    #[serde(skip)]
+    pub bound: Option<SavedKeys>,
 }
 
 /// A saved key table: the 21 slots (main, sub) and the camera codes.
@@ -133,6 +160,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             display: 0,
+            window_size: 0,
+            wide_fill: true,
             vsync: false,
             frame_cap: DEFAULT_FRAME_CAP,
             custom_frame_cap: false,
@@ -155,6 +184,7 @@ impl Default for Settings {
             button_icons: 0,
             keyboard_layout: 0,
             keys: None,
+            bound: None,
         }
     }
 }
@@ -211,6 +241,7 @@ impl Settings {
             self.pacing = PACING;
         }
         self.display = self.display.min(DISPLAY_MODES.len() as u8 - 1);
+        self.window_size = self.window_size.min(WINDOW_SIZES.len() as u8 - 1);
         if !FRAME_CAPS.contains(&self.frame_cap) {
             self.frame_cap = 0;
         }
@@ -258,6 +289,25 @@ impl Settings {
                     "Play in a window or fill the screen.",
                 ),
                 row(
+                    "Window Size",
+                    (
+                        WINDOW_SIZES
+                            .iter()
+                            .map(|[w, h]| format!("{w}x{h}"))
+                            .collect(),
+                        self.window_size as usize,
+                    ),
+                    "The window's size in Window mode.",
+                ),
+                row(
+                    "Wide Screens",
+                    (
+                        vec!["Fill".into(), "16:9".into()],
+                        usize::from(!self.wide_fill),
+                    ),
+                    "Show more at the sides of an ultrawide screen, or keep 16:9.",
+                ),
+                row(
                     "Frame Rate",
                     (frame_rate_choices(), self.frame_rate_choice()),
                     "V-Sync, no limit, or a frame cap without V-Sync.",
@@ -292,6 +342,33 @@ impl Settings {
                     "Make the 3D scene darker or brighter.",
                 ),
                 row(
+                    "Display Brightness",
+                    (
+                        SCREEN_BRIGHTNESS
+                            .step_by(SCREEN_BRIGHTNESS_STEP as usize)
+                            .map(|v| v.to_string())
+                            .collect(),
+                        screen_brightness_choice(self.screen_brightness),
+                    ),
+                    "The brightness of the whole screen.",
+                ),
+                row(
+                    "Colorblind Filter",
+                    (
+                        crate::screen_filter::VISION_TYPES
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                        self.vision_type as usize,
+                    ),
+                    "Adjust the colours for a type of colour blindness.",
+                ),
+                row(
+                    "Filter Strength",
+                    numbers(1..=10, self.vision_severity),
+                    "How strongly the colorblind filter applies.",
+                ),
+                row(
                     "Motion Smoothing",
                     on_off(self.motion_smoothing),
                     "Draw movement between game ticks above 60 FPS.",
@@ -321,6 +398,48 @@ impl Settings {
             ],
             3 => vec![
                 row(
+                    "Confirm Button",
+                    (
+                        vec!["Cross / A".into(), "Circle / B".into()],
+                        usize::from(self.swap_confirm()),
+                    ),
+                    "The controller button that decides.",
+                ),
+                row(
+                    "Button Icons",
+                    (
+                        ["Auto", "Type 1", "Type 2", "Type 3"]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                        self.button_icons as usize,
+                    ),
+                    "The button pictures shown in menus and prompts.",
+                ),
+                row(
+                    "Mouse Sensitivity",
+                    (
+                        // As the Game Settings overlay writes it: 1.0..5.0.
+                        (0..=SENSITIVITY_MAX)
+                            .map(|n| format!("{:.1}", (f32::from(n) + 10.) / 10.))
+                            .collect(),
+                        self.sensitivity() as usize,
+                    ),
+                    "How far the mouse moves the camera.",
+                ),
+                row(
+                    "Camera Speed",
+                    numbers(1..=10, self.camera_speed),
+                    "How fast the mouse turns the camera.",
+                ),
+                row(
+                    "Keyboard Setup",
+                    (vec!["Open".into()], 0),
+                    "Keyboard Layout and Key Configuration.",
+                ),
+            ],
+            4 => vec![
+                row(
                     "Text Language",
                     (
                         languages.iter().map(|c| language_name(c)).collect(),
@@ -338,11 +457,6 @@ impl Settings {
                         usize::from(!self.show_hud),
                     ),
                     "Show the gauges and command menu in the field.",
-                ),
-                row(
-                    "Camera Speed",
-                    numbers(1..=10, self.camera_speed),
-                    "How fast the mouse turns the camera.",
                 ),
             ],
             _ => Vec::new(),
@@ -369,11 +483,13 @@ impl Settings {
         };
         match (page, row) {
             (1, 0) => self.display = cycle(self.display as usize, DISPLAY_MODES.len()) as u8,
-            (1, 1) => {
+            (1, 1) => self.window_size = bump(self.window_size, 0, WINDOW_SIZES.len() as u8 - 1),
+            (1, 2) => self.wide_fill = !self.wide_fill,
+            (1, 3) => {
                 let n = frame_rate_choices().len();
                 self.set_frame_rate_choice(cycle(self.frame_rate_choice(), n));
             }
-            (1, 2) => {
+            (1, 4) => {
                 // Snapped to the step, so a hand-edited value lines up.
                 let at = (self.custom_cap - CUSTOM_CAP_MIN) / CUSTOM_CAP_STEP;
                 let last = (CUSTOM_CAP_MAX - CUSTOM_CAP_MIN) / CUSTOM_CAP_STEP;
@@ -384,25 +500,82 @@ impl Settings {
                 };
                 self.custom_cap = CUSTOM_CAP_MIN + at * CUSTOM_CAP_STEP;
             }
-            (1, 3) => self.render_scale = bump(self.render_scale, 0, RENDER_SCALES.len() as u8 - 1),
-            (1, 4) => self.anti_aliasing = !self.anti_aliasing,
-            (1, 5) => self.brightness = bump(self.brightness, 1, 10),
-            (1, 6) => self.motion_smoothing = !self.motion_smoothing,
+            (1, 5) => self.render_scale = bump(self.render_scale, 0, RENDER_SCALES.len() as u8 - 1),
+            (1, 6) => self.anti_aliasing = !self.anti_aliasing,
+            (1, 7) => self.brightness = bump(self.brightness, 1, 10),
+            (1, 8) => {
+                let at = screen_brightness_choice(self.screen_brightness) as i16;
+                let at = if forward { at + 1 } else { at - 1 };
+                self.screen_brightness = (SCREEN_BRIGHTNESS.start() + at * SCREEN_BRIGHTNESS_STEP)
+                    .clamp(*SCREEN_BRIGHTNESS.start(), *SCREEN_BRIGHTNESS.end());
+            }
+            (1, 9) => {
+                let n = crate::screen_filter::VISION_TYPES.len();
+                self.vision_type = cycle(self.vision_type as usize, n) as u8;
+            }
+            (1, 10) => self.vision_severity = bump(self.vision_severity, 1, 10),
+            (1, 11) => self.motion_smoothing = !self.motion_smoothing,
             (2, 0) => self.master_volume = bump(self.master_volume, 0, 10),
             (2, 1) => self.music_volume = bump(self.music_volume, 0, 10),
             (2, 2) => self.effects_volume = bump(self.effects_volume, 0, 10),
             (2, 3) => self.background_audio = !self.background_audio,
-            (3, 0) if !languages.is_empty() => {
+            (3, 0) => {
+                let swap = !self.swap_confirm();
+                if let Some(k) = self.own_keys() {
+                    k.swap_confirm = Some(swap);
+                }
+            }
+            (3, 1) => self.button_icons = cycle(self.button_icons as usize, 4) as u8,
+            (3, 2) => {
+                let v = self.sensitivity();
+                let v = if forward {
+                    (v + 1).min(SENSITIVITY_MAX)
+                } else {
+                    v.saturating_sub(1)
+                };
+                if let Some(k) = self.own_keys() {
+                    k.sensitivity = Some(v);
+                }
+            }
+            (3, 3) => self.camera_speed = bump(self.camera_speed, 1, 10),
+            (4, 0) if !languages.is_empty() => {
                 let at = languages
                     .iter()
                     .position(|c| *c == self.language)
                     .unwrap_or(0);
                 self.language = languages[cycle(at, languages.len())].clone();
             }
-            (3, 1) => self.show_hud = !self.show_hud,
-            (3, 2) => self.camera_speed = bump(self.camera_speed, 1, 10),
+            (4, 1) => self.show_hud = !self.show_hud,
             _ => {}
         }
+    }
+
+    /// Whether Circle decides (the saved table's, else the controls').
+    pub fn swap_confirm(&self) -> bool {
+        self.keys
+            .as_ref()
+            .and_then(|k| k.swap_confirm)
+            .or_else(|| self.bound.as_ref().and_then(|k| k.swap_confirm))
+            .unwrap_or(false)
+    }
+
+    /// Mouse Sensitivity, 0..=`SENSITIVITY_MAX`.
+    pub fn sensitivity(&self) -> u16 {
+        self.keys
+            .as_ref()
+            .and_then(|k| k.sensitivity)
+            .or_else(|| self.bound.as_ref().and_then(|k| k.sensitivity))
+            .unwrap_or(DEFAULT_SENSITIVITY)
+            .min(SENSITIVITY_MAX)
+    }
+
+    /// The saved key table to change, started from the controls' own
+    /// (none until the app has told the settings what they are).
+    fn own_keys(&mut self) -> Option<&mut SavedKeys> {
+        if self.keys.is_none() {
+            self.keys = self.bound.clone();
+        }
+        self.keys.as_mut()
     }
 
     /// The Frame Rate row's choice: V-Sync, Unlimited, each `FRAME_CAPS`
@@ -466,6 +639,19 @@ impl Settings {
     pub fn camera_factor(&self) -> f32 {
         self.camera_speed as f32 / 5.
     }
+}
+
+/// Mouse Sensitivity's top (config1525.dat +0x24).
+pub const SENSITIVITY_MAX: u16 = 40;
+
+/// Display Brightness on the Graphics page, in steps of 5.
+const SCREEN_BRIGHTNESS: std::ops::RangeInclusive<i16> = crate::screen_filter::BRIGHTNESS;
+const SCREEN_BRIGHTNESS_STEP: i16 = 5;
+
+/// Display Brightness's row choice (the nearest step at or below).
+fn screen_brightness_choice(v: i16) -> usize {
+    ((v.clamp(*SCREEN_BRIGHTNESS.start(), *SCREEN_BRIGHTNESS.end()) - SCREEN_BRIGHTNESS.start())
+        / SCREEN_BRIGHTNESS_STEP) as usize
 }
 
 fn frame_rate_choices() -> Vec<String> {

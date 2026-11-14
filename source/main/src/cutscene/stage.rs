@@ -148,7 +148,8 @@ pub fn compose_movie(state: &MovieState, frame: &mut Ui2dFrame) -> bool {
     let half = visual::overlay::WIDE_WIDTH / 2.;
     let (l, r) = (256. - half, 256. + half);
     let colour = if state.shown { 1. } else { 0. };
-    frame.draws.push((
+    // Kept 16:9 (black at the sides of an ultrawide window).
+    frame.push_fitted(
         sheet,
         vec![data::sprite_sequence::Quad {
             corners: [
@@ -161,7 +162,7 @@ pub fn compose_movie(state: &MovieState, frame: &mut Ui2dFrame) -> bool {
             colors: [[colour, colour, colour, 1.]; 4],
             blend: 0,
         }],
-    ));
+    );
     true
 }
 

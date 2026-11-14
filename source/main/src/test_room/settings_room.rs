@@ -409,10 +409,21 @@ pub fn apply_settings(
     }
     let s = settings.current.clone();
     let key = (s.clone(), focused);
+    visual::overlay::set_wide_fill(s.wide_fill);
     if let Ok(mut w) = windows.single_mut() {
         let (mode, present) = window_look(&s);
         if w.mode != mode {
             w.mode = mode;
+        }
+        // Window Size at the start, when it changes, or when the window comes back from full
+        // screen; a size the player drags to stays until then.
+        let was = settings
+            .applied
+            .as_ref()
+            .map(|(a, _)| (a.window_size, a.display));
+        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display)) {
+            let [width, height] = visual::settings::WINDOW_SIZES[s.window_size as usize];
+            w.resolution.set_physical_resolution(width, height);
         }
         if w.present_mode != present {
             w.present_mode = present;
