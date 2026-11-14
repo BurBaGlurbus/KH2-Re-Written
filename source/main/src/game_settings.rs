@@ -1065,8 +1065,6 @@ pub fn draw(
         return;
     }
     let Some(settings) = settings else { return };
-    // Its 16:9 frame on an ultrawide window.
-    frame.menu_bars = true;
     if gs.paint.is_none() {
         match Paint::new(&mut images, &mut frame) {
             Ok(p) => gs.paint = Some(p),

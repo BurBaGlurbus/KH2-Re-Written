@@ -230,8 +230,6 @@ pub fn compose_2d(
         frame.full_view(s, [1., 1., 1., t.dissolve as f32 / DISSOLVE_FRAMES as f32]);
     }
     let camp_open = camp.is_some_and(|c| c.menu_up()) || game_over.is_some_and(|g| g.hides_hud());
-    // A full-screen menu keeps its 16:9 frame on an ultrawide window.
-    frame.menu_bars |= camp_open;
     if let Some(h) = c.hud_sheet
         && !camp_open
         && settings.current.show_hud

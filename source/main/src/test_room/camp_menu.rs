@@ -1963,7 +1963,7 @@ pub fn camp_present(
                     s
                 }
             };
-            frame.draws.push((slot, quads));
+            frame.push_menu(slot, quads);
         }
     }
     let Some(j) = &c.journal_source else { return };

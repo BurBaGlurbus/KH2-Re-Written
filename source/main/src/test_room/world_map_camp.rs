@@ -433,8 +433,6 @@ impl WorldMapCamp {
             pad: c.glyph as u8,
         };
         if let Some(menu) = c.open.as_mut() {
-            // Its 16:9 frame on an ultrawide window.
-            frame.menu_bars = true;
             let Some(art) = c.art[c.glyph].or(c.art[0]) else {
                 return;
             };
@@ -453,7 +451,7 @@ impl WorldMapCamp {
                         None => continue,
                     },
                 };
-                frame.draws.push((slot, quads));
+                frame.push_menu(slot, quads);
             }
         }
         let Some(j) = &c.journal_source else { return };

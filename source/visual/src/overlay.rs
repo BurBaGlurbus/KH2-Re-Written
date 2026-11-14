@@ -359,11 +359,9 @@ pub struct Ui2dFrame {
     /// This frame's draws already placed for the view (`full_screen`,
     /// `full_view`, `fill`, `push_fitted`): `fit_to_picture` leaves them.
     fitted: Vec<usize>,
-    /// A full-screen menu is up this frame: on an ultrawide view the sides
-    /// are black (`fit_to_picture`). Set by the menu's drawing each frame.
-    pub menu_bars: bool,
-    /// A black sheet for the bars (made with the 2D camera).
-    black: Option<usize>,
+    /// This frame's camp menu draws (`push_menu`): their panels and bands at
+    /// an edge are mirrored into the sides down to `MENU_MIRROR_MIN_WIDTH`.
+    menu_art: Vec<usize>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
 
@@ -432,6 +430,14 @@ impl Ui2dFrame {
         WIDE_WIDTH * self.widen.max(1.)
     }
 
+    /// The camp menu's draws: on an ultrawide view its panels and bands
+    /// that reach the picture's edge continue into the sides
+    /// (`fit_to_picture`), not only its full-width layers.
+    pub fn push_menu(&mut self, sheet: usize, quads: Vec<Quad>) {
+        self.menu_art.push(self.draws.len());
+        self.draws.push((sheet, quads));
+    }
+
     /// Draws `quads` exactly where they are, kept to the 16:9 picture on an
     /// ultrawide window (a movie, a picture that must not be extended).
     pub fn push_fitted(&mut self, sheet: usize, quads: Vec<Quad>) {
@@ -456,44 +462,49 @@ impl Ui2dFrame {
 
     /// On a view wider than the 16:9 picture: the 2D layout is made for
     /// 16:9 and is drawn as it is, never stretched. A layout quad wholly
-    /// outside the picture (art the layout parks off screen) is not drawn,
-    /// and while a full-screen menu is up (`menu_bars`) the sides beside
-    /// the picture are drawn black over everything, so the menu sits in a
-    /// clean 16:9 frame. Draws placed for the view are left as they are.
+    /// outside the picture (art the layout parks off screen) is not drawn.
+    /// A quad that spans the picture's width (a menu's backdrop, its
+    /// full-width bands) is continued into each side by its own art
+    /// mirrored at that edge, so the menu fills the window with no seam and
+    /// nothing scaled. Narrower art at an edge (a title, a picture, an
+    /// icon) is left alone: mirrored it would show flipped. Draws placed
+    /// for the view are left as they are.
     fn fit_to_picture(&mut self) {
         let fitted = std::mem::take(&mut self.fitted);
-        let bars = std::mem::take(&mut self.menu_bars);
+        let menu_art = std::mem::take(&mut self.menu_art);
         if self.widen <= 1.001 {
             return;
         }
         let (pl, pr) = (CENTRE_X - WIDE_WIDTH / 2., CENTRE_X + WIDE_WIDTH / 2.);
+        let half = self.view_width() / 2.;
+        let (vl, vr) = (CENTRE_X - half, CENTRE_X + half);
         for (i, (_, quads)) in self.draws.iter_mut().enumerate() {
             if fitted.contains(&i) {
                 continue;
             }
-            quads.retain(|q| {
+            let mut out = Vec::with_capacity(quads.len());
+            for q in quads.drain(..) {
                 let xs = q.corners.map(|c| c[0]);
                 let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
                 let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                hi >= pl - 0.5 && lo <= pr + 0.5
-            });
-        }
-        if let (true, Some(black)) = (bars, self.black) {
-            let half = self.view_width() / 2.;
-            let (vl, vr) = (CENTRE_X - half, CENTRE_X + half);
-            let bar = |l: f32, r: f32| Quad {
-                corners: [
-                    [l, -HEIGHT],
-                    [r, -HEIGHT],
-                    [l, 2. * HEIGHT],
-                    [r, 2. * HEIGHT],
-                ],
-                uv: [0, 0, 1, 1],
-                colors: [[1.; 4]; 4],
-                blend: 0,
-            };
-            self.draws
-                .push((black, vec![bar(vl - 1., pl), bar(pr, vr + 1.)]));
+                if hi < pl - 0.5 || lo > pr + 0.5 {
+                    continue;
+                }
+                let least = if menu_art.contains(&i) {
+                    MENU_MIRROR_MIN_WIDTH
+                } else {
+                    MIRROR_MIN_WIDTH
+                };
+                let across = hi - lo >= WIDE_WIDTH * least;
+                if across && lo <= pl + 0.5 && lo > vl {
+                    out.extend(mirrored(&q, lo, hi, lo - vl));
+                }
+                if across && hi >= pr - 0.5 && hi < vr {
+                    out.extend(mirrored(&q, hi, lo, vr - hi));
+                }
+                out.push(q);
+            }
+            *quads = out;
         }
     }
 
@@ -525,6 +536,52 @@ impl Ui2dFrame {
     }
 }
 
+/// The narrowest layout quad `fit_to_picture` mirrors into the sides, as a
+/// share of the picture's width.
+const MIRROR_MIN_WIDTH: f32 = 0.9;
+/// The camp's: its backdrop and bands come in pieces (no title text or
+/// picture sits at its edges).
+const MENU_MIRROR_MIN_WIDTH: f32 = 0.15;
+
+/// The quad's art next to its side at x `side` (its other side at `far`),
+/// mirrored out across that side for up to `reach` layout units: the same
+/// texels at the same scale, flipped, so the art continues with no seam.
+/// Only an upright quad (its two corners on that side sharing a texture
+/// column) has one.
+fn mirrored(q: &Quad, side: f32, far: f32, reach: f32) -> Option<Quad> {
+    let on = |k: usize| (q.corners[k][0] - side).abs() < 0.01;
+    // Corners 0 and 2 take u0, 1 and 3 take u1 (`quad_mesh`); the corner
+    // across from k is k ^ 1.
+    let (a, b) = if on(0) && on(2) {
+        (0, 2)
+    } else if on(1) && on(3) {
+        (1, 3)
+    } else {
+        return None;
+    };
+    let width = (far - side).abs();
+    if width < 0.01 {
+        return None;
+    }
+    let span = reach.min(width);
+    let t = span / width;
+    let u_of = |k: usize| q.uv[if k.is_multiple_of(2) { 0 } else { 2 }];
+    let (u_side, u_across) = (u_of(a), u_of(a ^ 1));
+    let u_out = u_side + ((u_across - u_side) as f32 * t).round() as i32;
+    let lerp = |k: usize| -> [f32; 4] {
+        let (c0, c1) = (q.colors[k], q.colors[k ^ 1]);
+        std::array::from_fn(|i| c0[i] + (c1[i] - c0[i]) * t)
+    };
+    let out = side + (side - far).signum() * span;
+    let (ya, yb) = (q.corners[a][1], q.corners[b][1]);
+    Some(Quad {
+        corners: [[out, ya], [side, ya], [out, yb], [side, yb]],
+        uv: [u_out, q.uv[1], u_side, q.uv[3]],
+        colors: [lerp(a), q.colors[a], lerp(b), q.colors[b]],
+        blend: q.blend,
+    })
+}
+
 #[derive(Component)]
 struct Slot;
 
@@ -536,17 +593,8 @@ pub const LAYER: usize = 7;
 #[derive(Component)]
 pub struct Ui2dCamera;
 
-fn spawn_camera(
-    mut commands: Commands,
-    settings: Res<CameraSettings>,
-    mut images: ResMut<Assets<Image>>,
-    mut frame: ResMut<Ui2dFrame>,
-) {
+fn spawn_camera(mut commands: Commands, settings: Res<CameraSettings>) {
     commands.spawn((Ui2dCamera, camera(*settings)));
-    if frame.black.is_none() {
-        let black = [0, 0, 0, 255].repeat(4);
-        frame.black = Some(frame.add_sheet(&mut images, black, [2, 2], 1.));
-    }
 }
 
 /// Gives the 2D layer's camera another order and blend (a program sharing
