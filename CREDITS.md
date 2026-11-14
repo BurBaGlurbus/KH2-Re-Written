@@ -15,6 +15,7 @@ The project's own code and documents are Apache-2.0 (see [LICENSE](LICENSE)). Th
 | zlib-rs | Zlib | Pulled in through the image codec feature (licence text in `docs/release/zlib-rs-LICENSE.txt`). |
 | DirectXTex (Microsoft) | MIT | Used only as a private reference for checking pixel formats. Nothing from it is in this repository or the distributed program. |
 | MapStudio, EgsTools, msetDoc (kenjiuno) | Public documentation and rules | Used as references for file layouts and naming rules. No code copied. |
+| [zcroker/kh2](https://github.com/zcroker/kh2), built on [GovanifY/kh2](https://github.com/GovanifY/kh2) | MIT | The PS2 KH2 Final Mix decompilation, used as a research reference for class and method names and program flow. No code copied. |
 
 ## Skate 3 (optional feature, GPL-3.0)
 
