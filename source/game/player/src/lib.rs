@@ -204,14 +204,16 @@ impl Clip {
     fn within(ranges: &[(u32, u32)], frame: u32) -> bool {
         ranges.iter().any(|&(a, b)| (a..=b).contains(&frame))
     }
-    /// Frame shown for a running counter: plays to FrameEnd, then loops
-    /// from FrameReturn (or holds FrameEnd when there is no loop span).
+    /// Frame shown for a running counter: FUN_1403c6740 wraps the time to
+    /// FrameReturn the tick it reaches FrameEnd (`end <= t`, then
+    /// `t - end + return`), so a loop repeats FrameReturn..FrameEnd − 1 and
+    /// FrameEnd itself only shows when there is no loop span (held).
     pub fn looped_frame(&self, frame: u32) -> u32 {
-        if frame <= self.end || self.loop_start >= self.end {
+        if frame < self.end || self.loop_start >= self.end {
             frame.min(self.end)
         } else {
             let span = self.end - self.loop_start;
-            self.loop_start + (frame - self.loop_start) % span
+            self.loop_start + (frame - self.end) % span
         }
     }
     pub fn held_frame(&self, frame: u32) -> u32 {
@@ -1141,6 +1143,12 @@ impl Player {
             Action::Growth(m)
                 if (growth::motion::GLIDE..=growth::motion::GLIDE_STAND).contains(&m) =>
             {
+                clip.looped_frame(self.frame)
+            }
+            // The Aerial Dodge plays to FrameEnd and loops from FrameReturn
+            // until the landing (FUN_1403c6740 wraps every motion there);
+            // the lion's ground dash shares the id.
+            Action::Growth(growth::motion::AERIAL_DODGE) if self.lion.is_none() => {
                 clip.looped_frame(self.frame)
             }
             // With nothing queued a script's motion keeps looping from its
