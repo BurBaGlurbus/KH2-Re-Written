@@ -35,8 +35,8 @@ pub fn set_wanted(on: bool) {
     WANTED.store(on, Ordering::Relaxed);
 }
 
-/// Whether the parts read ahead what they would load on first use (the
-/// room builds every Drive form's kit while it plays).
+/// Whether the setting is on (a part run as a child process gets it as
+/// `ENV`). The room builds every Drive form's kit ahead with or without it.
 pub fn wanted() -> bool {
     WANTED.load(Ordering::Relaxed) || visual::env::is_set(ENV)
 }

@@ -729,11 +729,13 @@ pub fn simulate(
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
     let tick = game.tick;
-    // Preloading: every Drive form's kit is built ahead, one at a time, so
-    // a form change never waits on its load (`crate::preload`).
-    if crate::preload::wanted()
-        && let Some(d) = game.drive.as_mut()
-    {
+    // Every owned Drive form's kit is built ahead, one at a time off the
+    // main thread, so pressing Drive never waits on its load: the swap
+    // comes when the change task allows it (FUN_14040d000's 30 frames, or
+    // the end of motion 0x34), not when a 0.5-1.8 s build ends. [Rewrite
+    // bookkeeping: the original loads the form's object at the command
+    // (FUN_1403e0630) from its own resident data.]
+    if let Some(d) = game.drive.as_mut() {
         d.preload();
     }
     // `KH2RW_TOUR_DRIVE`: the Drive tour works the deck while it opens a

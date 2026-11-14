@@ -1274,11 +1274,18 @@ impl DriveRt {
     }
 
     /// Starts building the next form kit not ready yet (one at a time), so
-    /// a duel's form changes never wait on a load. Returns whether every
-    /// owned form is ready.
+    /// a form change never waits on a load. The kit on screen is in use and
+    /// is skipped; a change in progress loads its own kit first. Returns
+    /// whether every owned form is ready.
     pub fn preload(&mut self) -> bool {
+        if self.change.is_some() {
+            return false;
+        }
         let mut log = Vec::new();
         for f in 1..=forms::ANTI {
+            if f == self.shown {
+                continue;
+            }
             if f != forms::ANTI && !self.forms.owned.get(f as usize).copied().unwrap_or(false) {
                 continue;
             }
