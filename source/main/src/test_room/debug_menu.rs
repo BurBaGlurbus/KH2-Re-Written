@@ -397,6 +397,7 @@ enum Action {
     KnockOut,
     LevelUp,
     PuzzlePieces,
+    UnlockAll,
     BonusLevel,
     ToggleInvincible,
     ToggleScan,
@@ -496,6 +497,9 @@ impl Action {
             Self::KnockOut => "Drop Sora's HP to 0: the KO motion and the game over.",
             Self::LevelUp => "Give Sora the EXP for the next level.",
             Self::PuzzlePieces => "Own every puzzle piece; the Journal places them when it opens.",
+            Self::UnlockAll => {
+                "Every ability, form level, item and weapon for Sora, the forms and the party."
+            }
             Self::BonusLevel => "Apply the next bonus level Sora has not taken.",
             Self::ToggleInvincible => "Sora takes no damage.",
             Self::ToggleScan => "Show enemy HP gauges. Needs Scan in an ability slot.",
@@ -1315,6 +1319,11 @@ fn rows(
                         Action::PuzzlePieces,
                         camp.is_some(),
                     ),
+                    row(
+                        "Unlock everything",
+                        Action::UnlockAll,
+                        game.party_reload.is_some(),
+                    ),
                 ]);
                 rows
             }
@@ -1994,6 +2003,13 @@ fn act(
             let all: Vec<(u8, u8)> = pieces.iter().map(|p| (p.puzzle, p.piece)).collect();
             camp.puzzles.owned.extend(all);
             Some(format!("{} pieces owned", camp.puzzles.owned.len()))
+        }
+        Action::UnlockAll => {
+            let g = unlock_all::grant(game, camp.as_deref_mut());
+            Some(format!(
+                "Added {} Sora abilities, {} party abilities, {} form levels, {} items",
+                g.sora, g.members, g.forms, g.items
+            ))
         }
         Action::LevelUp => {
             let tick = game.tick;

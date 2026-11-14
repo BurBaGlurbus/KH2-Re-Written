@@ -2202,6 +2202,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             crowd::tick,
                             piece::tick,
                             chest::count_journal,
+                            unlock_all::sandbox_start,
                             chest::sync_holdings,
                             voice_partner::story_flags,
                             story_events::tick,

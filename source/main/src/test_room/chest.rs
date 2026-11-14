@@ -60,6 +60,16 @@ pub fn sync_holdings(
     {
         *to = game_save::row_with_presets(*to, &area.current.members.presets);
     }
+    // The sandbox keeps a guest world's guest in the reserve slot.
+    if crate::sandbox::on() {
+        let row = game_save::world_party(&game.save.party_table, here.0);
+        let offered = crate::sandbox::offer_guest(here.0, row);
+        if offered != row
+            && let Some(to) = game.save.party_table.get_mut(here.0 as usize)
+        {
+            *to = offered;
+        }
+    }
     let objects = area.current.members.objects.clone();
     party_room::keep_reserve(&mut game, &objects, here.0);
     party_room::keep_actors(&mut game, &objects, here.0);

@@ -1406,6 +1406,10 @@ pub fn make_reserve(
         max_mp: mp,
     };
     game_save::load_reserve(&mut reserve, base);
+    // The sandbox's guests come with everything unlocked too.
+    if crate::sandbox::on() {
+        crate::test_room::unlock_all::member(&mut reserve.save, character, src);
+    }
     Some(reserve)
 }
 

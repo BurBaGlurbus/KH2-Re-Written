@@ -109,12 +109,14 @@ fn merge_max(into: &mut BTreeMap<u16, usize>, from: BTreeMap<u16, usize>) {
 }
 
 /// Template availability is unioned; mutually exclusive level choices use
-/// maximum multiplicity, and actual form rewards add to that progression.
+/// maximum multiplicity, and actual form rewards and `bonus` (bonus-level
+/// abilities) add to that progression.
 fn build(
     items: &[Item],
     templates: &[Vec<u16>],
     levels: &[battle_tables::PlayerLevel],
     rewards: &[battle_tables::FormLevel],
+    bonus: &[u16],
 ) -> Result<Inventory, Box<dyn std::error::Error>> {
     let mut available = BTreeMap::new();
     for list in templates {
@@ -134,6 +136,9 @@ fn build(
             .map(|r| r.ability),
         items,
     ) {
+        *progression.entry(id).or_default() += n;
+    }
+    for (id, n) in counts(bonus.iter().copied(), items) {
         *progression.entry(id).or_default() += n;
     }
     merge_max(&mut available, progression);
@@ -190,7 +195,128 @@ pub fn load(items: &[Item], battle: &[u8]) -> Result<Inventory, Box<dyn std::err
         .map(|l| battle_tables::player_level(lvup, 1, l))
         .collect::<std::io::Result<Vec<_>>>()?;
     let rewards = battle_tables::form_levels(bar_entry(battle, b"fmlv")?)?;
-    build(items, &templates, &levels, &rewards)
+    build(items, &templates, &levels, &rewards, &[])
+}
+
+/// The ability items `bons` (00battle bonus levels) gives `character`, every
+/// row's both slots.
+pub fn bonus_abilities(battle: &[u8], character: u8) -> Vec<u16> {
+    let Ok(bons) = bar_entry(battle, b"bons") else {
+        return Vec::new();
+    };
+    let count = bons
+        .get(4..8)
+        .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize);
+    (0..count.min(0x400))
+        .filter_map(|k| bons.get(8 + k * 0x10..8 + (k + 1) * 0x10))
+        .filter(|rec| rec[1] == character)
+        .flat_map(|rec| [8, 10].map(|at| u16::from_le_bytes([rec[at], rec[at + 1]])))
+        .filter(|&a| a != 0)
+        .collect()
+}
+
+/// Sora's whole set for the sandbox's grant (`unlock_all`): the development
+/// inventory plus every bonus level's abilities. [test-room grant, not the
+/// campaign's schedule]
+pub fn load_full(items: &[Item], battle: &[u8]) -> Result<Inventory, Box<dyn std::error::Error>> {
+    let templates = battle_tables::member_ability_lists(bar_entry(battle, b"plrp")?, 1)?;
+    let lvup = bar_entry(battle, b"lvup")?;
+    let levels = (1..=99)
+        .map(|l| battle_tables::player_level(lvup, 1, l))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let rewards = battle_tables::form_levels(bar_entry(battle, b"fmlv")?)?;
+    build(
+        items,
+        &templates,
+        &levels,
+        &rewards,
+        &bonus_abilities(battle, 1),
+    )
+}
+
+/// A party member's whole set (`character` as objentry +0x4c names it):
+/// its `plrp` templates unioned at their largest counts, plus its level
+/// rows (the largest of the three choices per ability) and its bonus
+/// levels. Ability items only, equip bits dropped. [test-room grant]
+pub fn member_full(items: &[Item], battle: &[u8], character: u8) -> Vec<u16> {
+    let mut available = BTreeMap::new();
+    if let Ok(plrp) = bar_entry(battle, b"plrp")
+        && let Ok(templates) = battle_tables::member_ability_lists(plrp, character)
+    {
+        for list in &templates {
+            merge_max(&mut available, counts(list.iter().copied(), items));
+        }
+    }
+    let mut progression = BTreeMap::new();
+    if let Ok(lvup) = bar_entry(battle, b"lvup") {
+        let levels: Vec<_> = (1..=99)
+            .map_while(|l| battle_tables::player_level(lvup, usize::from(character), l).ok())
+            .collect();
+        for choice in 0..3 {
+            merge_max(
+                &mut progression,
+                counts(levels.iter().map(|l| l.abilities[choice]), items),
+            );
+        }
+    }
+    for (id, n) in counts(bonus_abilities(battle, character), items) {
+        *progression.entry(id).or_default() += n;
+    }
+    merge_max(&mut available, progression);
+    available
+        .into_iter()
+        .flat_map(|(id, n)| std::iter::repeat_n(id, n))
+        .collect()
+}
+
+/// The growth family an ability item belongs to (High Jump, Quick Run,
+/// Dodge Roll, Aerial Dodge, Glide; `forms::GROWTH_ITEMS`).
+pub fn growth_family(id: u16) -> Option<usize> {
+    player::forms::GROWTH_ITEMS
+        .iter()
+        .position(|tiers| tiers[1..].contains(&(id & 0x7fff)))
+}
+
+/// Puts into `slots` (at most the first `cap`) the copies of `wanted`'s
+/// abilities it lacks, unequipped, in empty slots. A growth family the
+/// slots already hold at some tier keeps that tier. Returns how many went
+/// in.
+pub fn add_missing(slots: &mut [u16], wanted: &[u16], cap: usize) -> usize {
+    let cap = cap.min(slots.len());
+    let mut want: BTreeMap<u16, usize> = BTreeMap::new();
+    for &w in wanted.iter().filter(|&&w| w & 0x7fff != 0) {
+        *want.entry(w & 0x7fff).or_default() += 1;
+    }
+    let mut added = 0;
+    for (id, n) in want {
+        let held = match growth_family(id) {
+            Some(f) => {
+                if slots[..cap].iter().any(|&s| growth_family(s) == Some(f)) {
+                    continue;
+                }
+                0
+            }
+            None => slots[..cap].iter().filter(|&&s| s & 0x7fff == id).count(),
+        };
+        for _ in held..n {
+            let Some(slot) = slots[..cap].iter_mut().find(|s| **s & 0x7fff == 0) else {
+                return added;
+            };
+            *slot = id;
+            added += 1;
+        }
+    }
+    added
+}
+
+/// The AP the slots' abilities cost together (item +6's high byte).
+pub fn ap_cost(slots: &[u16], items: &[Item]) -> i32 {
+    slots
+        .iter()
+        .filter(|&&s| s & 0x7fff != 0)
+        .filter_map(|&s| items.iter().find(|r| r.id == s & 0x7fff && r.kind == 0x13))
+        .map(|r| i32::from(r.weapon_stats >> 8))
+        .sum()
 }
 
 impl Inventory {

@@ -120,3 +120,61 @@ pub const BOSSES: [(&str, &[Boss]); 4] = [
 pub fn bosses() -> impl Iterator<Item = &'static Boss> {
     BOSSES.iter().flat_map(|(_, fights)| fights.iter())
 }
+
+/// The worlds with a guest who joins the party (memt's member type 3 there:
+/// Beast, Auron, Aladdin, Mulan, Simba, Jack Skellington, Jack Sparrow,
+/// Tron, Riku), by `progress::WORLDS` code. The other worlds' type 3 is
+/// the table's default row (Riku's object), whom only The World That Never
+/// Was offers. [read from the installed memt and ARD op 0x0f presets]
+pub const GUEST_WORLDS: [&str; 9] = ["bb", "he", "al", "mu", "lk", "nm", "ca", "tr", "eh"];
+
+/// A party row's "no one" byte (FUN_1403c32e0).
+const NO_MEMBER: u8 = 0x12;
+/// The world guest's member type.
+const GUEST: u8 = 3;
+
+/// The sandbox's party in a guest world: with no story to bring the guest
+/// in, an area's ARD op 0x0f can leave the world's row without them (the
+/// presets of the story's end hold Donald and Goofy alone in many areas).
+/// Here the guest waits in the reserve slot whenever the row has none and
+/// a member stands with Sora, so the camp's Party page and the field's
+/// Party list can swap them in anywhere in their world. A row that holds
+/// the guest already (also locked, bit 7) is left as it is. [rewrite
+/// design for the sandbox, not the original's rule]
+pub fn offer_guest(world: u8, row: [u8; 4]) -> [u8; 4] {
+    let guest_world = ::area::progress::WORLDS
+        .get(world as usize)
+        .is_some_and(|code| GUEST_WORLDS.contains(code));
+    let member = |b: u8| b & 0x1f;
+    if !guest_world
+        || row.iter().any(|&b| member(b) == GUEST)
+        || member(row[3]) != NO_MEMBER
+        || row[1..3].iter().all(|&b| member(b) == NO_MEMBER)
+    {
+        return row;
+    }
+    let mut out = row;
+    out[3] = GUEST;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guest_world_keeps_its_guest_in_reserve() {
+        let world = |code| ::area::progress::world_index(code).unwrap();
+        // Olympus after a Donald-and-Goofy preset: Auron waits in reserve.
+        assert_eq!(offer_guest(world("he"), [0, 1, 2, 0x12]), [0, 1, 2, 3]);
+        // Already in the party (or locked in it): left alone.
+        assert_eq!(offer_guest(world("mu"), [0, 0x83, 2, 1]), [0, 0x83, 2, 1]);
+        assert_eq!(offer_guest(world("bb"), [0, 3, 2, 1]), [0, 3, 2, 1]);
+        // Sora alone, or a world with no guest: no one is added.
+        assert_eq!(
+            offer_guest(world("tr"), [0, 0x12, 0x12, 0x12]),
+            [0, 0x12, 0x12, 0x12]
+        );
+        assert_eq!(offer_guest(world("hb"), [0, 1, 2, 0x12]), [0, 1, 2, 0x12]);
+    }
+}
