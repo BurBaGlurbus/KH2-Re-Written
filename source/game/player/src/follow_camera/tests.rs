@@ -364,6 +364,80 @@ fn lock_clips_the_eye_from_the_players_upper_body_without_moving_its_target() {
 }
 
 #[test]
+fn a_shut_follow_gate_holds_the_lock_cameras_pad_but_not_its_placement() {
+    // FUN_140176c70 skips the turn, zoom and recenter while the follow
+    // object's gate is shut; the look and eye targets are still placed.
+    let (mut camera, mut step) = locked([0.; 3], [0., 0., 1.], [0., -50., 300.]);
+    step.follow_closed = true;
+    step.turn = 1.;
+    step.zoom = -1.;
+    step.recenter = true;
+    camera.radius = 420.;
+    let yaw = camera.yaw;
+    camera.tick(&step, &|_, _| None);
+    assert!(wrap(camera.yaw - yaw).abs() < 1e-6);
+    // Only the on-screen return toward the lock radius moved it.
+    assert_eq!(camera.radius, 419.);
+    for (got, want) in camera.look_at_target.into_iter().zip([0., -134., 90.]) {
+        assert!((got - want).abs() < 1e-3);
+    }
+    // Open again, the same pad turns and zooms.
+    step.follow_closed = false;
+    step.recenter = false;
+    camera.tick(&step, &|_, _| None);
+    assert!(wrap(camera.yaw - (yaw + MANUAL_TURN)).abs() < 1e-6);
+    assert_eq!(camera.radius, 419. - 1. - MANUAL_ZOOM);
+}
+
+/// A cast that hits half way along any segment not starting at `skip`.
+fn hit_unless_from(skip: Vec3) -> impl Fn(Vec3, Vec3) -> Option<RayHit> {
+    move |a: Vec3, b: Vec3| {
+        let near = (0..3).all(|k| (a[k] - skip[k]).abs() < 1e-3);
+        (!near).then(|| {
+            let d = sub(a, b);
+            let n = normalize_or(d, [0., 0., 1.]);
+            RayHit {
+                point: [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5),
+                normal: n,
+                surface: 0,
+            }
+        })
+    }
+}
+
+#[test]
+fn a_watch_clips_like_the_field_camera_and_a_lock_from_the_upper_body() {
+    // FUN_140165700: mode 2 (case 2) clips the eye from the player's upper
+    // body (FUN_140176e40); mode 3 (case 3) is mode 0's, from the look point,
+    // and the eye target takes the result.
+    let feet_up = [0., -LOOK_AT_HEIGHT, 0.];
+    let cast = hit_unless_from(feet_up);
+    let (mut lock, step) = locked([0.; 3], [0., 0., 1.], [0., -50., 300.]);
+    lock.tick(&step, &cast);
+    // Every lock cast starts at the upper body: nothing is hit.
+    let (mut free, _) = locked([0.; 3], [0., 0., 1.], [0., -50., 300.]);
+    free.tick(&step, &|_, _| None);
+    assert_eq!((lock.eye, lock.eye_target), (free.eye, free.eye_target));
+
+    let mut watch_step = step;
+    watch_step.lock_target = None;
+    watch_step.watch_target = Some([0., -50., 300.]);
+    let (mut watch, _) = locked([0.; 3], [0., 0., 1.], [0., -50., 300.]);
+    let (mut open, _) = locked([0.; 3], [0., 0., 1.], [0., -50., 300.]);
+    watch.tick(&watch_step, &cast);
+    open.tick(&watch_step, &|_, _| None);
+    // The look point to the sprung eye, cut half way and pushed 5 back
+    // toward the look point.
+    let mid = [0, 1, 2].map(|k| (open.look_at[k] + open.eye[k]) * 0.5);
+    let n = normalize_or(sub(open.look_at, open.eye), [0., 0., 1.]);
+    for k in 0..3 {
+        assert!((watch.eye[k] - (mid[k] + n[k] * COLLISION_OFFSET)).abs() < 1e-3);
+    }
+    assert_eq!(watch.eye_target, watch.eye);
+    assert_ne!(open.eye_target, open.eye);
+}
+
+#[test]
 fn snapped_camera_sits_behind_and_above() {
     let camera = FollowCamera::new(OUTDOOR, &input([0., 0., 0.], [0., 0., 1.]));
     // Facing +Z puts the eye at -Z, 420 back; Y is down, so above is

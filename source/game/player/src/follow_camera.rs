@@ -410,8 +410,11 @@ pub struct CameraInput {
     /// Native mode-2 camera anchor, in Y-down world coordinates.
     pub lock_target: Option<Vec3>,
     /// Native mode 3 (`camera_watch`, FUN_140176310 / FUN_140176380): a
-    /// script's watched object's anchor; the lock-on routine runs on it with
-    /// the look-at blend 1.0 instead of 0.3. Mode 2 has precedence here [I].
+    /// script's watched object's anchor. Its update runs mode 2's steps on it
+    /// with the look-at blend 1.0 instead of 0.3 (FUN_140176ec0, then the
+    /// manual input FUN_140176830 and the eye placement FUN_140176660), but
+    /// its collision is mode 0's (FUN_140165700 case 3). Mode 2 has
+    /// precedence here [I].
     pub watch_target: Option<Vec3>,
     pub player_position: Vec3,
     /// Player facing as a horizontal direction in world space.
@@ -463,6 +466,9 @@ pub struct CameraInput {
     /// live kind-0x11 collision shape's centre, else its target point. `None`
     /// takes the player's position.
     pub hang_point: Option<Vec3>,
+    /// Mode 6's follow-object gate is shut (class vt+0x78, FUN_1403a8e90 for
+    /// Sora): FUN_140177600 then returns at once and the camera holds.
+    pub follow_closed: bool,
 }
 
 impl CameraInput {
@@ -1037,10 +1043,22 @@ impl FollowCamera {
                 input.player_position[2],
             ];
             self.spring_to_targets(gain);
-            // FUN_140176e40: mode 2 clips only the eye, from the player's
-            // upper body, and does not feed the clip back to the target.
-            if let Some(eye) = clip_with(self.eye_target_prev, feet_up, self.eye, cast, spheres) {
+            if input.lock_target.is_some() {
+                // FUN_140165700 case 2 -> FUN_140176e40: mode 2 clips only
+                // the eye, from the player's upper body, and does not feed
+                // the clip back to the target.
+                if let Some(eye) = clip_with(self.eye_target_prev, feet_up, self.eye, cast, spheres)
+                {
+                    self.eye = eye;
+                }
+            } else if let Some(eye) =
+                clip_with(self.eye_target_prev, self.look_at, self.eye, cast, spheres)
+            {
+                // FUN_140165700 case 3 is mode 0's: the eye stops at the first
+                // surface between the look point and it, and the eye target
+                // takes the clipped eye.
                 self.eye = eye;
+                self.eye_target = eye;
             }
             return;
         }
@@ -1313,6 +1331,34 @@ impl FollowCamera {
                 self.yaw_target = wrap(edge + bearing);
             }
         }
+        // FUN_140176c70 (and mode 3's FUN_140176830) take the pad only while
+        // the follow object's gate (class vt+0x78) is open; shut, the look
+        // and eye targets are still placed and clipped.
+        if !input.follow_closed {
+            self.manual_lock_input(input, bearing);
+        }
+        // FUN_140164520 with the player's upper body as the anchor, then the
+        // eye-target collision from that point (FUN_140164910).
+        let look_target = self.look_at_target;
+        self.yaw = approach(self.yaw, self.yaw_target, YAW_EASE);
+        self.place_eye_target(feet_up);
+        if let Some(end) = clip_with(
+            self.eye_target_prev,
+            feet_up,
+            self.eye_target,
+            cast,
+            spheres,
+        ) {
+            self.eye_target = end;
+        }
+        self.look_at_target = look_target;
+    }
+
+    /// The pad part of modes 2 and 3 (inline in FUN_140176c70, FUN_140176830
+    /// for mode 3): the right stick's left / right bits turn the yaw, the
+    /// zoom runs unless the follow target's zoom lock holds it, and R3 turns
+    /// to `bearing` at the lock radius.
+    fn manual_lock_input(&mut self, input: &CameraInput, bearing: f32) {
         if input.turn != 0. {
             self.yaw = wrap(self.yaw + MANUAL_TURN * input.turn);
             self.yaw_target = self.yaw;
@@ -1331,25 +1377,11 @@ impl FollowCamera {
                 self.radius = self.mode.radius_max;
             }
         }
+        // FUN_140164f90: the radius returns to the lock radius.
         if input.recenter {
             self.yaw_target = bearing;
             self.radius = self.mode.lock_radius;
         }
-        // FUN_140164520 with the player's upper body as the anchor, then the
-        // eye-target collision from that point (FUN_140164910).
-        let look_target = self.look_at_target;
-        self.yaw = approach(self.yaw, self.yaw_target, YAW_EASE);
-        self.place_eye_target(feet_up);
-        if let Some(end) = clip_with(
-            self.eye_target_prev,
-            feet_up,
-            self.eye_target,
-            cast,
-            spheres,
-        ) {
-            self.eye_target = end;
-        }
-        self.look_at_target = look_target;
     }
 }
 

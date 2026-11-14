@@ -1304,7 +1304,7 @@ pub fn simulate(
         let chosen = enemy_target::acquire(&game, &gallery, &mut targeting);
         game.selected_target = chosen.target.map(|s| s.centre);
         game.target_locked = chosen.locked;
-        let count = enemy_target::candidates(&game, &gallery).len();
+        let count = enemy_target::candidates(&game, &gallery, None).len();
         let enemy_state = game.enemy.as_ref().map(|r| {
             (
                 r.enabled,

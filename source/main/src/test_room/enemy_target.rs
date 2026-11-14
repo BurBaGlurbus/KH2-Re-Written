@@ -122,7 +122,77 @@ pub fn player_targetcentre(game: &Game) -> Option<[f32; 3]> {
     centre.is_finite().then(|| centre.to_array())
 }
 
-pub fn candidates(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Candidate<TargetId>> {
+/// A battle actor's TARGET shapes the lock choosers may pick (FUN_1403be4b0,
+/// FUN_1403bea30, FUN_1403bd460, FUN_1403bd750), each with the ordinal its
+/// lock reference is keyed by:
+/// - only shapes whose collision group is on count (FUN_1403b4f10 with kind
+///   3 walks the table through FUN_1403ba550), and a shape whose entry has
+///   byte 2 bit 0 set (`unlockable`) is passed over;
+/// - the reference a chooser stores is the actor and the shape's group, not
+///   the shape (`ref[1] = *entry`): every shape of one group stands for the
+///   group's first live shape, which is where FUN_1403be0f0 resolves it.
+///
+/// The choosers make no line-of-sight or screen test: a target behind a wall
+/// or off the screen is chosen like any other.
+pub fn lock_shapes<'a>(
+    targets: &'a [enemy_combat::WorldShape],
+    group_on: impl Fn(u8) -> bool,
+    unlockable: &[usize],
+) -> Vec<(usize, &'a enemy_combat::WorldShape)> {
+    targets
+        .iter()
+        .filter(|s| group_on(s.group) && !unlockable.contains(&s.ordinal))
+        .filter_map(|s| Some((first_of_group(targets, &group_on, s.group)?.ordinal, s)))
+        .collect()
+}
+
+/// FUN_1403b5650 with kind 3: the first TARGET shape of `group` whose group
+/// is on.
+fn first_of_group<'a>(
+    targets: &'a [enemy_combat::WorldShape],
+    group_on: &impl Fn(u8) -> bool,
+    group: u8,
+) -> Option<&'a enemy_combat::WorldShape> {
+    targets
+        .iter()
+        .find(|s| s.group == group && group_on(s.group))
+}
+
+/// FUN_1403be0f0: the shape a lock reference keyed by `ordinal` stands for:
+/// the first live TARGET shape of that entry's group, else the actor's first
+/// live TARGET shape of any group (FUN_1403b4f10), else none (the executable
+/// then takes the object's position).
+pub fn held_shape(
+    targets: &[enemy_combat::WorldShape],
+    group_on: impl Fn(u8) -> bool,
+    ordinal: usize,
+) -> Option<&enemy_combat::WorldShape> {
+    let group = targets.iter().find(|s| s.ordinal == ordinal)?.group;
+    first_of_group(targets, &group_on, group).or_else(|| targets.iter().find(|s| group_on(s.group)))
+}
+
+/// A battle actor's live TARGET shape for `ordinal` ([`held_shape`]).
+fn battle_held_shape(
+    battle: &super::enemy_battle::BattleActor,
+    ordinal: usize,
+) -> Option<&enemy_combat::WorldShape> {
+    let groups = battle.assets.default_groups;
+    held_shape(
+        &battle.pose.targets,
+        |g| battle.brain.group_on(g, groups),
+        ordinal,
+    )
+}
+
+/// The lock candidates. `held` is the manual lock (state 2), which
+/// FUN_1403dcd70 keeps while FUN_1403ba260 holds for its actor (any TARGET
+/// shape live), whatever its own group does: when its group has gone off,
+/// it is kept as a candidate at the shape FUN_1403be0f0 now resolves it to.
+pub fn candidates(
+    game: &Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    held: Option<TargetId>,
+) -> Vec<Candidate<TargetId>> {
     let mut out = Vec::new();
     if let Some(rt) = &game.enemy
         && rt.enabled
@@ -159,18 +229,35 @@ pub fn candidates(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Can
             });
         }
     }
+    let target = |shape: &enemy_combat::WorldShape| player::ptya::Target {
+        centre: shape.centre.to_array(),
+        radius: shape.radius,
+        height: shape.height,
+    };
     for actor in &gallery.actors {
         if let Some(battle) = &actor.battle
             && battle.error.is_none()
             && battle.brain.targetable()
         {
-            out.extend(battle.pose.targets.iter().map(|shape| Candidate {
-                key: TargetId::Gallery(actor.id, shape.ordinal),
-                shape: player::ptya::Target {
-                    centre: shape.centre.to_array(),
-                    radius: shape.radius,
-                    height: shape.height,
-                },
+            let groups = battle.assets.default_groups;
+            let live = lock_shapes(
+                &battle.pose.targets,
+                |g| battle.brain.group_on(g, groups),
+                &battle.assets.unlockable_targets,
+            );
+            if let Some(TargetId::Gallery(id, ordinal)) = held
+                && id == actor.id
+                && !live.iter().any(|&(key, _)| key == ordinal)
+                && let Some(shape) = battle_held_shape(battle, ordinal)
+            {
+                out.push(Candidate {
+                    key: TargetId::Gallery(actor.id, ordinal),
+                    shape: target(shape),
+                });
+            }
+            out.extend(live.into_iter().map(|(key, shape)| Candidate {
+                key: TargetId::Gallery(actor.id, key),
+                shape: target(shape),
             }));
         }
     }
@@ -185,7 +272,10 @@ pub fn select(
     cycle: bool,
     dt: f32,
 ) -> Selection {
-    let candidates = candidates(game, gallery);
+    let held = (state.holder.state == State::Locked)
+        .then_some(state.holder.target)
+        .flatten();
+    let candidates = candidates(game, gallery, held);
     let cycle_direction = if cycle {
         state
             .queued_cycle
@@ -278,7 +368,10 @@ pub fn acquire(
     gallery: &enemy_gallery::EnemyGallery,
     state: &mut Targeting,
 ) -> Selection {
-    let candidates = candidates(game, gallery);
+    let held = (state.holder.state == State::Locked)
+        .then_some(state.holder.target)
+        .flatten();
+    let candidates = candidates(game, gallery, held);
     if let Some(params) = &gallery.target_params {
         state.holder.acquire(
             params,
@@ -304,17 +397,25 @@ pub fn camera_anchor(
                 .find(|a| a.id == actor)?
                 .battle
                 .as_ref()?;
-            // The lock reference is keyed by the held TARGET record's group:
-            // the camera anchor is the kind-7 record with that group, else
-            // the TARGET record itself.
-            let target = battle.pose.targets.iter().find(|s| s.ordinal == ordinal)?;
+            // FUN_1403bdbe0: the lock reference is keyed by the held TARGET
+            // record's group: the camera anchor is the first live kind-7
+            // record of that group (FUN_1403b5650 with kind 7), else the
+            // shape FUN_1403be0f0 resolves the reference to.
+            let group = battle
+                .pose
+                .targets
+                .iter()
+                .find(|s| s.ordinal == ordinal)?
+                .group;
+            let groups = battle.assets.default_groups;
+            let anchor = battle
+                .pose
+                .camera
+                .iter()
+                .find(|shape| shape.group == group && battle.brain.group_on(group, groups));
             Some(
-                battle
-                    .pose
-                    .camera
-                    .iter()
-                    .find(|shape| shape.group == target.group)
-                    .unwrap_or(target)
+                anchor
+                    .or_else(|| battle_held_shape(battle, ordinal))?
                     .centre
                     .to_array(),
             )
@@ -335,7 +436,9 @@ fn rival_centre(game: &Game, slot: u8) -> Option<[f32; 3]> {
 
 /// The dynamic camera-collision spheres of the gallery's live actors
 /// (FUN_140167c20 collects them from every actor each time the camera clips),
-/// capped at the executable's list size.
+/// capped at the executable's list size. FUN_1403b3e90 walks each object's
+/// kind-18 entries through FUN_1403ba550, so a sphere whose group a script
+/// or motion has switched off does not stop the camera.
 pub fn camera_spheres(
     gallery: &enemy_gallery::EnemyGallery,
     to_world: impl Fn([f32; 3]) -> [f32; 3],
@@ -344,7 +447,14 @@ pub fn camera_spheres(
         .actors
         .iter()
         .filter_map(|actor| actor.battle.as_ref())
-        .flat_map(|battle| battle.pose.spheres.iter())
+        .flat_map(|battle| {
+            let groups = battle.assets.default_groups;
+            battle
+                .pose
+                .spheres
+                .iter()
+                .filter(move |shape| battle.brain.group_on(shape.group, groups))
+        })
         .take(follow_camera::MAX_SPHERES)
         .map(|shape| follow_camera::Sphere {
             centre: to_world(shape.centre.to_array()),
@@ -380,7 +490,10 @@ pub fn untargetable_but_present(
 }
 
 /// The HP pool a target shape names (its TARGET record's byte 1): 0 the
-/// object's own HP.
+/// object's own HP. The lock manager stores it (+0x30) when it takes the
+/// reference, from the shape FUN_1403be0f0 resolves it to then, which is the
+/// reference's own entry (its group's first live shape); a manual lock that
+/// outlives its group keeps that pool.
 fn pool_index(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> u8 {
     match id {
         TargetId::Gallery(actor, ordinal) => gallery
@@ -544,17 +657,16 @@ pub fn reticle_view(
             1 << 40 | ordinal as u64,
         ),
         TargetId::Gallery(actor, ordinal) => (
-            gallery
-                .actors
-                .iter()
-                .find(|a| a.id == actor)?
-                .battle
-                .as_ref()?
-                .pose
-                .targets
-                .iter()
-                .find(|s| s.ordinal == ordinal)
-                .map(|s| s.centre.to_array())?,
+            battle_held_shape(
+                gallery
+                    .actors
+                    .iter()
+                    .find(|a| a.id == actor)?
+                    .battle
+                    .as_ref()?,
+                ordinal,
+            )
+            .map(|s| s.centre.to_array())?,
             (actor & 0xff_ffff) << 16 | (ordinal as u64 & 0xffff),
         ),
         TargetId::Rival(slot) => (rival_centre(game, slot)?, 2 << 40 | u64::from(slot)),
@@ -636,6 +748,56 @@ impl ScanTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shape(ordinal: usize, group: u8, parts: u8) -> enemy_combat::WorldShape {
+        enemy_combat::WorldShape {
+            ordinal,
+            group,
+            centre: Vec3::new(ordinal as f32, 0., 0.),
+            radius: 50.,
+            height: 100.,
+            shape: 0,
+            parts,
+            high: false,
+        }
+    }
+
+    #[test]
+    fn only_live_lockable_target_shapes_are_chosen_and_keyed_by_group() {
+        // Groups 0 and 2 on, 1 off; ordinal 5 is flagged unlockable.
+        let targets = [
+            shape(3, 0, 0),
+            shape(4, 1, 1),
+            shape(5, 2, 0),
+            shape(6, 2, 2),
+            shape(7, 0, 0),
+        ];
+        let on = |g: u8| g != 1;
+        let live = lock_shapes(&targets, on, &[5]);
+        let keys: Vec<_> = live.iter().map(|&(key, s)| (key, s.ordinal)).collect();
+        // The off group (4) and the flagged shape (5) are passed over; the
+        // other shapes carry their group's first live shape as their key
+        // (FUN_1403b5650 does not test the flag, so 6 still names 5).
+        assert_eq!(keys, [(3, 3), (5, 6), (3, 7)]);
+        // Switching group 1 on makes its shape a candidate of its own.
+        let live = lock_shapes(&targets, |_| true, &[]);
+        assert_eq!(live.len(), 5);
+        assert_eq!(live[1].0, 4);
+    }
+
+    #[test]
+    fn a_reference_resolves_to_its_groups_first_live_shape_then_any() {
+        let targets = [shape(0, 22, 0), shape(1, 23, 1)];
+        // Lingering Will's two shapes at one point: both on, the first wins.
+        assert_eq!(held_shape(&targets, |_| true, 1).unwrap().ordinal, 1);
+        assert_eq!(held_shape(&targets, |_| true, 0).unwrap().ordinal, 0);
+        // Group 22 off: the reference keyed by its entry falls back to the
+        // actor's first live shape (FUN_1403b4f10 with no group).
+        assert_eq!(held_shape(&targets, |g| g == 23, 0).unwrap().ordinal, 1);
+        // Nothing live: no shape (the executable takes the object position).
+        assert!(held_shape(&targets, |_| false, 0).is_none());
+        assert!(held_shape(&targets, |_| true, 9).is_none());
+    }
 
     #[test]
     fn the_spawn_byte_is_presents_in_halloween_town_and_medals_in_port_royal() {

@@ -167,6 +167,9 @@ pub struct EnemyCombat {
     /// default group mask.
     pub reactions: Vec<(HitShape, u8, i16)>,
     pub default_groups: u32,
+    /// TARGET entries (by ordinal) whose byte 2 bit 0 is set: every lock
+    /// chooser passes them over (FUN_1403be4b0, FUN_1403bea30, ...).
+    pub unlockable_targets: Vec<usize>,
     /// What the object's script binds with `btlobj_set_sheet`.
     pub sheets: EnmpSheets,
     /// 00battle.bin `patn` (the reaction overrides by state pattern).
@@ -390,6 +393,7 @@ impl EnemyCombat {
         let reactions = reaction_shapes(&collision, kind.model.skinning.bones.len());
         let (body, targets, attacks) =
             collision_shapes(&collision, kind.model.skinning.bones.len())?;
+        let unlockable_targets = unlockable_targets(&collision);
         let camera_entries = collision
             .iter()
             .enumerate()
@@ -533,6 +537,7 @@ impl EnemyCombat {
             object_type: object.object_type,
             reactions,
             default_groups,
+            unlockable_targets,
             sheets,
             patn,
             wall_radius,
@@ -865,6 +870,17 @@ pub fn motion_attack_windows(
         .collect()
 }
 
+/// The TARGET entries the lock choosers skip: byte 2 (the low byte of the
+/// argument) has bit 0 set.
+fn unlockable_targets(entries: &[object_collision::Entry]) -> Vec<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == object_collision::TARGET && e.argument & 1 != 0)
+        .map(|(ordinal, _)| ordinal)
+        .collect()
+}
+
 fn collision_shapes(entries: &[object_collision::Entry], bones: usize) -> Result<CollisionShapes> {
     let mut body = Vec::new();
     let mut targets = Vec::new();
@@ -982,6 +998,19 @@ mod tests {
         assert!(body.is_empty(), "a shape of no known kind hits nothing");
     }
     #[test]
+    fn target_entries_with_argument_bit_0_are_listed_as_unlockable() {
+        let mut entries = vec![
+            entry(object_collision::TARGET, 0),
+            entry(object_collision::HIT, 0),
+            entry(object_collision::TARGET, 0),
+            entry(object_collision::TARGET, 0),
+        ];
+        entries[2].argument = 0;
+        entries[3].argument = 0x100;
+        // Only the low byte's bit 0 counts, and only on TARGET entries.
+        assert_eq!(unlockable_targets(&entries), [0]);
+    }
+    #[test]
     fn attack_window_is_half_open_and_rejects_nonfinite_time() {
         let w = AttackWindow {
             start: 4.,
@@ -1058,6 +1087,7 @@ mod tests {
             object_type: 4,
             reactions: Vec::new(),
             default_groups: 1,
+            unlockable_targets: Vec::new(),
             wall_radius: 0.,
             map_body: None,
             obj_shapes: Vec::new(),
