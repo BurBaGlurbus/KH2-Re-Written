@@ -7,14 +7,21 @@
 //! one object) and FUN_140540300 (reset).
 //!
 //! Searcher words: 0 capacity, 1 (byte 4 write cursor, byte 5 shapes seen,
-//! byte 6 flags), 2 history count, 3 kind (0 enemies, 1 and 2 Sora), 4
-//! nearest allowed, 5 farthest allowed, 6 half angle (pi = all around), then
-//! (object handle, shape id) pairs from word 7.
+//! byte 6 flags), 2 history count, 3 kind (0 enemies, 1 and 2 the party
+//! class), 4 nearest allowed, 5 farthest allowed, 6 half angle (pi = all
+//! around), then (object handle, shape id) pairs from word 7.
 //!
-//! [U] The TARGET shapes themselves (collision records with bone offsets and
-//! radii) are not modelled: an object has one shape, id 0, at its position
-//! unless the host's [`Env::target_shapes`] says otherwise; the candidate
-//! test is the kind's class bit plus "alive" in place of FUN_1403ba260.
+//! The shapes are the object's TARGET collision entries whose groups are on
+//! (FUN_1403b4f10 with kind 3), posed by FUN_1403c9c00; a shape's id is its
+//! entry's group byte. The host poses them ([`Sysobj::targets`]); an object
+//! it has none for has one shape, id 0, at its position (or the host's
+//! [`Env::target_shapes`]).
+//!
+//! [U] FUN_1403ba260's first tests are not kept here: the objentry type
+//! (0, 1 and 5 are never candidates, 8 and 13 not while DAT_142a11404 and
+//! DAT_142a11400 bit 16 are set). The leader is taken to be Sora.
+//!
+//! [`Sysobj::targets`]: crate::sysobj::Sysobj::targets
 
 use super::math::{read_native, wrap_angle};
 use crate::script::{Fault, Memory, Slot};
@@ -100,15 +107,61 @@ fn target_clear(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 
 /// The TARGET shapes of an object: (shape id, centre).
 pub(super) fn shapes(ctx: &mut Ctx<'_>, id: ObjId) -> Vec<(u32, Vec3)> {
+    posed(ctx, id)
+        .into_iter()
+        .map(|(k, at, _)| (k, at))
+        .collect()
+}
+
+/// The TARGET shapes of an object with their radii: the host's posed ones
+/// (FUN_1403c9c00), else one at the position with no radius.
+fn posed(ctx: &mut Ctx<'_>, id: ObjId) -> Vec<(u32, Vec3, f32)> {
+    if id != PLAYER_OBJECT
+        && let Ok(o) = ctx.object(id)
+        && let Some(targets) = &o.sys.targets
+    {
+        return targets
+            .iter()
+            .map(|t| (u32::from(t.group), t.centre, t.radius))
+            .collect();
+    }
     if let Some(list) = ctx.env.target_shapes(id) {
-        return list;
+        return list.into_iter().map(|(k, at)| (k, at, 0.)).collect();
     }
     let position = if id == PLAYER_OBJECT {
         ctx.env.player_position()
     } else {
         ctx.object(id).map_or([0.; 3], |o| o.sys.position)
     };
-    vec![(0, position)]
+    vec![(0, position, 0.)]
+}
+
+/// FUN_14053fb80's candidate test for an object of the list, with the
+/// searcher's kind and its "hide from friend" bit (byte 6 bit 0, 10:55).
+fn candidate(ctx: &mut Ctx<'_>, id: ObjId, kind: u32, check_hide: bool) -> Result<bool, Fault> {
+    let sys = &ctx.object(id)?.sys;
+    // FUN_1403da520 and FUN_1403da1c0: held by the leader.
+    if sys.attached.is_some_and(|a| a.to == PLAYER_OBJECT) {
+        return Ok(false);
+    }
+    let class = sys.class_flags;
+    let wanted = match kind {
+        0 => class & class_flag::ENEMY != 0,
+        1 | 2 => class & class_flag::PARTY_OBJECT != 0,
+        _ => true,
+    };
+    if !wanted || check_hide && sys.flags & 1 << 15 != 0 {
+        return Ok(false);
+    }
+    Ok(kind == 2 || class & class_flag::PARTY_OBJECT != 0 || alive_target(sys))
+}
+
+/// FUN_1403ba260's last test: the object was posed (+0x9b8 bit 10, set
+/// after every pose), +0x120 bit 5 is clear, and it has a TARGET shape whose
+/// group is on. An object the host poses no shapes for counts as having its
+/// one shape.
+fn alive_target(sys: &crate::sysobj::Sysobj) -> bool {
+    sys.flags & 1 << 5 == 0 && sys.targets.as_ref().is_none_or(|t| !t.is_empty())
 }
 
 /// Is `id` already in the history (FUN_140540210)?
@@ -222,6 +275,7 @@ fn searcher_search(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
             group: 0,
         },
     )?;
+    let check_hide = w >> 16 & 1 != 0;
     // The objects of the kind, in list order, with Sora last.
     let mut ids: Vec<ObjId> = Vec::new();
     let me = ctx.me.id;
@@ -230,13 +284,11 @@ fn searcher_search(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     pool.sort_unstable();
     for id in pool {
         let o = ctx.object(id)?;
-        let class = o.sys.class_flags;
-        let wanted = if kind == 0 {
-            class & class_flag::ENEMY != 0
-        } else {
-            class & class_flag::SORA != 0
-        };
-        if wanted && o.sys.flags & SEARCH_SKIP_FLAGS == 0 && !o.sys.gone && !o.sys.left {
+        if o.sys.flags & SEARCH_SKIP_FLAGS == 0
+            && !o.sys.gone
+            && !o.sys.left
+            && candidate(ctx, id, kind, check_hide)?
+        {
             ids.push(id);
         }
     }
@@ -303,9 +355,9 @@ fn searcher_search_object(
         },
     )?;
     let mut best: Option<(u32, f32)> = None;
-    for (shape, at) in shapes(ctx, id) {
+    for (shape, at, radius) in posed(ctx, id) {
         let d = [at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]];
-        let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() - radius;
         if best.is_none_or(|(_, k)| distance < k) {
             best = Some((shape, distance));
         }

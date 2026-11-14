@@ -445,6 +445,10 @@ pub fn tick(
         state.listed.keep_only(|s| kept.contains(&s));
         state.listed.enter(here.1, keep);
         state.units = vec![0; area.current.state.objects.len()];
+        // The scripts reach the units' walk paths through their objects.
+        super::area_units::set_current(Some(super::area_units::AreaUnits::of_area(
+            &area.current.state.objects,
+        )));
         state.unit_of.clear();
         state.unit_seen.clear();
         // [Tour setup] Points that start disabled wait for a mission or event

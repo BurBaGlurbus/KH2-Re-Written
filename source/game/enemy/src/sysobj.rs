@@ -624,6 +624,10 @@ pub struct Sysobj {
     /// +0x9e8: the spawn point (unit) the object came from, which owns the
     /// walk paths its routes are made of.
     pub unit: Option<u32>,
+    /// The object's TARGET collision shapes (kind 3) whose groups are on, as
+    /// FUN_1403c9c00 poses them this tick; the host fills them. `None`: the
+    /// host has none, and the searcher takes one shape at the position.
+    pub targets: Option<Vec<TargetShape>>,
     /// A ground transition FUN_1403b9090 found this tick, left for the
     /// object to finish after its act and script events (`defer_ground`,
     /// set by an object with a script); otherwise it finishes at once.
@@ -682,6 +686,16 @@ pub struct Capture {
     pub loop_start: Option<u32>,
     /// FUN_1403c7140: the captured motion queued to follow this one.
     pub next: Option<(crate::world::ObjId, i32, u32, Option<u32>)>,
+}
+
+/// A posed TARGET shape (FUN_1403c9c00): the entry's group byte (+0, the
+/// id a target record keeps), its centre (the bone's matrix times the
+/// entry's offset, raised by its height offset) and its radius (+0x10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TargetShape {
+    pub group: u8,
+    pub centre: [f32; 3],
+    pub radius: f32,
 }
 
 /// +0x5d0: the head look (FUN_1403e5650 / FUN_1403e4f70) the head tracking
@@ -962,6 +976,7 @@ impl Sysobj {
             tex_fade: Fade::default(),
             route: None,
             unit: None,
+            targets: None,
             ground: None,
             defer_ground: false,
             leave_velocity: None,

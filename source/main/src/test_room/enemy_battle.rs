@@ -1396,6 +1396,22 @@ impl BattleActor {
                 Brain::Script(a) => {
                     a.wall_radius = self.assets.wall_radius;
                     a.set_map_body(self.assets.map_body);
+                    // The searcher's TARGET shapes (FUN_1403b4f10 kind 3,
+                    // posed by FUN_1403c9c00): last tick's pose, the groups
+                    // that are on.
+                    let groups = self.assets.default_groups;
+                    let targets = self
+                        .pose
+                        .targets
+                        .iter()
+                        .filter(|s| a.group_on(i32::from(s.group), groups))
+                        .map(|s| enemy::sysobj::TargetShape {
+                            group: s.group,
+                            centre: s.centre.to_array(),
+                            radius: s.radius,
+                        })
+                        .collect();
+                    a.set_target_shapes(targets);
                     a.tick(world, player, rng)
                 }
                 Brain::Shadow(a) => a.tick(rng, &*self.clips, &Arena(world), player, player),

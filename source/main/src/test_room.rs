@@ -84,6 +84,7 @@ pub mod struggle_orbs;
 pub mod tutorial_pause;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
+pub mod area_units;
 pub mod deck_tour;
 pub mod drive_fx;
 pub mod drive_room;

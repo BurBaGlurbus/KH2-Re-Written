@@ -459,6 +459,16 @@ impl Env for BrainEnv<'_> {
     fn target_position(&self, _id: u32) -> Option<Vec3> {
         None
     }
+    fn walk_path(
+        &self,
+        unit: Option<u32>,
+        key: enemy::route::PathKey,
+    ) -> Option<enemy::route::WalkPath> {
+        super::area_units::current()?.path(unit, key)
+    }
+    fn walk_unit(&self, id: u32) -> Option<u32> {
+        super::area_units::current()?.unit_of_point(id)
+    }
     fn target_radius(&self, id: u32) -> Option<f32> {
         (id == ENEMY).then_some(self.facts.enemy_radius)
     }
@@ -1280,6 +1290,11 @@ impl ScriptBrain {
         // Objentry +0x4c, what `obj_search_by_part` looks for.
         sys.entry_part = self.setup.character;
         sys.spawn_serial = self.setup.spawn_serial;
+        // +0x9e8 (FUN_1403b3080): the unit the spawn record came from.
+        if self.setup.spawn_serial != 0 {
+            sys.unit = super::area_units::current()
+                .and_then(|u| u.of_serial.get(&self.setup.spawn_serial).copied());
+        }
         sys.spawn_args[1] = self.setup.spawn_args[0];
         sys.spawn_args[2] = self.setup.spawn_args[1];
         // FUN_1403b3080: in Halloween Town the presents (+0xd20); in Port
@@ -1707,6 +1722,12 @@ impl ScriptBrain {
     /// keeps it out of the walls).
     pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>) {
         self.object.sys.map_body = body;
+    }
+
+    /// The object's posed TARGET shapes whose groups are on, for the target
+    /// searcher.
+    pub fn set_target_shapes(&mut self, targets: Vec<enemy::sysobj::TargetShape>) {
+        self.object.sys.targets = Some(targets);
     }
 
     /// The object's body against the map after its move: its OBJ circle is
@@ -2416,6 +2437,8 @@ impl ScriptBrain {
             "map_body":s.map_body.map(|b| [b.radius, b.height, b.offset, b.mode as f32, b.class as f32]),
             "no_floor":s.no_floor,"motion_tick":s.motion.tick,"blend":s.motion.blend,
             "pending_mode":s.pending_mode,"acts_flags":self.object.acts.flags,"turn_rate":s.turn_rate,
+            "unit":s.unit,"route":s.route.as_ref().map(|r| [r.t, r.progress]),
+            "targets":s.targets.as_ref().map(Vec::len),
             "pc":[self.object.script.main.as_ref().map(|t| t.pc),
                   self.object.script.act_thread.as_ref().map(|t| t.pc)],
             "made":self.world.objects.iter().flatten().filter(|o| !o.sys.gone)
