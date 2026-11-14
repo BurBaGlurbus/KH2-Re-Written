@@ -2372,20 +2372,22 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
                 v.hp = (v.hp + 6).min(v.target.max_hp);
             }
         }
-        // FUN_14040d000 waits for motion 0x34 only while a party member is
-        // still in the field (FUN_140400840): the stand-in party's
-        // remaining member for Valor, Wisdom and Limit [I: members that
-        // left count as gone].
-        let party_present = if game.party.is_empty() {
-            game.drive.as_ref().is_some_and(|d| {
-                d.party && matches!(target, forms::VALOR | forms::WISDOM | forms::LIMIT)
-            })
-        } else {
-            game.party.iter().any(|m| !m.stored)
-        };
+        // FUN_14040d000 holds the swap until motion 0x34 ends only while
+        // FUN_140400840 is true: a party slot's object has +0x120 &
+        // 0x10080000 set (FUN_1403baa80), i.e. a member the form took has
+        // been removed (FUN_1403b4700, bit 28, after its 15-frame fade) or
+        // torn down (FUN_1403b45c0, bit 19) and still sits in its slot. A
+        // member that stays (Donald for Valor, both for Limit) never holds
+        // it. [I: the removed object leaves its slot (FUN_1403c3470) at its
+        // removal; when the original destroys it was not traced.]
+        let member_leaving = game.drive.as_ref().is_some_and(|d| {
+            d.stored
+                .iter()
+                .any(|&(i, frames)| frames < PARTY_FADE && game.party.get(i).is_some())
+        });
         match ready {
             Ok(true)
-                if target == 0 || !party_present || game.sora.player.drive_done(&game.clips) =>
+                if target == 0 || !member_leaving || game.sora.player.drive_done(&game.clips) =>
             {
                 if target != 0
                     && let Some(d) = game.drive.as_mut()
