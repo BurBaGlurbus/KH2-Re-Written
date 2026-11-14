@@ -1884,6 +1884,11 @@ pub(super) fn prepare_with(
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }
+    // FUN_1403f2290 after the magic slots are built: the shortcut slots hold
+    // their spells' current tiers.
+    if let Some(m) = &game.magic {
+        game.shortcuts = m.current_shortcuts(game.shortcuts);
+    }
     let unattended_input = game.autoplay.is_some();
     if let Some(e) = extension.as_mut() {
         e.setup_game(&mut game, &args)?;

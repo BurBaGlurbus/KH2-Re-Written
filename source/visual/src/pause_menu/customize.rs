@@ -1259,10 +1259,16 @@ impl Camp {
                     self.data.items.texts.blank.clone()
                 } else {
                     let id = self.custom_ui.candidates[a - 1];
+                    // FUN_14034be10: a spell's icon is the ⊘ glyph only when
+                    // it is set to "Don't MP Charge".
+                    let on = SPELLS
+                        .iter()
+                        .position(|&m| m == id)
+                        .is_some_and(|m| self.data.customize.no_charge >> m & 1 == 0);
                     self.customize_text(
                         &Entry {
                             id,
-                            on: false,
+                            on,
                             cat: 0,
                             k: 0,
                             freq: 0,

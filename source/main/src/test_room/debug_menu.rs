@@ -931,7 +931,7 @@ fn cap_of(id: u16) -> u8 {
 
 /// Sets a stock count in the battle items and the camp (the camp shows the
 /// battle's stock while one exists), and a spell's level.
-fn set_stock(game: &mut Game, camp: Option<&mut CampRes>, id: u16, count: u8) {
+fn set_stock(game: &mut Game, mut camp: Option<&mut CampRes>, id: u16, count: u8) {
     let count = count.min(cap_of(id));
     let set = |stock: &mut std::collections::BTreeMap<u16, u8>| {
         if count == 0 {
@@ -943,13 +943,18 @@ fn set_stock(game: &mut Game, camp: Option<&mut CampRes>, id: u16, count: u8) {
     if let Some(items) = game.items.as_mut() {
         set(&mut items.stock);
     }
-    if let Some(camp) = camp {
+    if let Some(camp) = camp.as_deref_mut() {
         set(&mut camp.stock);
     }
     if let Some(element) = ELEMENT_ITEMS.iter().position(|&e| e == id)
         && let Some(magic) = game.magic.as_mut()
     {
         magic.levels[element] = count;
+        // FUN_1403f2290: the shortcut slots follow the new tier.
+        game.shortcuts = magic.current_shortcuts(game.shortcuts);
+        if let Some(camp) = camp {
+            camp.shortcuts = game.shortcuts;
+        }
     }
 }
 

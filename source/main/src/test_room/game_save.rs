@@ -1272,6 +1272,8 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
             m.levels[t] = stock.get(item).copied().unwrap_or(0);
         }
         m.dont_charge = p.no_charge as u8;
+        // FUN_1403f2290 after the levels' rebuild.
+        g.shortcuts = m.current_shortcuts(g.shortcuts);
     }
     let Game {
         party,

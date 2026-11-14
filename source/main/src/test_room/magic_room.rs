@@ -241,6 +241,34 @@ impl MagicRt {
         )
     }
 
+    /// FUN_1403f2290 after the slots' rebuild: a shortcut whose command casts
+    /// a spell (Execute 2; FUN_1403b68b0 leaves command 2 alone) becomes that
+    /// spell's current tier, FUN_1403c5900 of the command's argument (0 when
+    /// the spell is not owned).
+    pub fn current_shortcuts(&self, shortcuts: [u16; 4]) -> [u16; 4] {
+        shortcuts.map(|cmd| match self.src.commands.get(&cmd) {
+            Some(c) if c.execute == 2 && cmd != 2 => {
+                self.current(c.argument as u8).map_or(0, |r| r.command)
+            }
+            _ => cmd,
+        })
+    }
+
+    /// FUN_1403c41c0 for the element items (type 0x12 → FUN_1403c5900 of the
+    /// item's magic type): each owned spell's current command and its name,
+    /// by element item.
+    pub fn spell_commands(&self) -> Vec<(u16, u16, Vec<u8>)> {
+        ELEMENT_ITEMS
+            .iter()
+            .enumerate()
+            .filter_map(|(t, &item)| {
+                let command = self.current(t as u8)?.command;
+                let name = self.src.names.get(&command).cloned().unwrap_or_default();
+                Some((item, command, name))
+            })
+            .collect()
+    }
+
     /// FUN_1403f2910: the Magic submenu's entries in magic-type order, each
     /// with its menu colour.
     pub fn menu_list(&self, mp: &magic::Mp) -> Vec<(u8, usize)> {

@@ -699,11 +699,15 @@ pub fn camp_tick(
             // Owned spell levels (the element items), the shortcut slots
             // and the MP-charge toggles follow the camp.
             game.shortcuts = c.shortcuts;
+            let shortcuts = game.shortcuts;
             if let Some(m) = game.magic.as_mut() {
                 for (t, item) in ELEMENT_ITEMS.iter().enumerate() {
                     m.levels[t] = c.stock.get(item).copied().unwrap_or(0);
                 }
                 m.dont_charge = c.no_charge;
+                // FUN_1403f2290 after the levels' rebuild.
+                c.shortcuts = m.current_shortcuts(shortcuts);
+                game.shortcuts = c.shortcuts;
             }
             // The party members' records and HP / MP, by character (a Party
             // swap reorders the camp's pages; the room's party order is
@@ -1188,6 +1192,16 @@ fn camp_inputs(
         party,
         journal_tour: game.journal_tour,
         status: status_forms::numbers(game, c, area.map_or(0, |a| a.current.world)),
+        spells: game
+            .magic
+            .as_ref()
+            .map(magic_room::MagicRt::spell_commands)
+            .unwrap_or_default(),
+        shortcuts: Some(
+            game.magic
+                .as_ref()
+                .map_or(game.shortcuts, |m| m.current_shortcuts(game.shortcuts)),
+        ),
         party_locked: {
             let world = area.map_or(0, |a| a.current.world);
             let row = game_save::world_party(&game.save.party_table, world);
@@ -1230,6 +1244,12 @@ pub struct CampSide {
     pub party_models: Vec<usize>,
     /// The Status list's forms and Summons.
     pub status: status_forms::Numbers,
+    /// Each owned spell's current command and its name, by element item
+    /// (`MagicRt::spell_commands`): what Customize offers and stores.
+    pub spells: Vec<(u16, u16, Vec<u8>)>,
+    /// The field's shortcut slots at their spells' current tiers; none
+    /// keeps the camp's own.
+    pub shortcuts: Option<[u16; 4]>,
 }
 
 pub fn party_source(c: &CampRes, character: u8) -> Option<&PartyCampSource> {
@@ -1383,8 +1403,19 @@ pub fn camp_data(
         max_mp,
         party,
         journal_tour,
+        spells,
+        shortcuts,
     } = side;
     let (gear, hp, max_hp, mp, max_mp) = (*gear, *hp, *max_hp, *mp, *max_mp);
+    // FUN_1403c41c0: a spell item's command is its spell's current tier
+    // (the item record holds none), named by that command.
+    let mut item_source = c.source.items.clone();
+    for r in &mut item_source.table {
+        if let Some((_, command, name)) = spells.iter().find(|s| s.0 == r.id) {
+            r.command = *command;
+            r.command_name.clone_from(name);
+        }
+    }
     // The battle's item slots and stock are the live ones.
     let mut equipment = c.equipment.clone();
     equipment.form_ids = form_slots.iter().map(|s| s.0).collect();
@@ -1508,7 +1539,7 @@ pub fn camp_data(
             equipment: equipments,
             seen: c.seen.clone(),
             new_items,
-            ..c.source.items.clone()
+            ..item_source
         },
         abilities: pause_menu::abilities::AbilitiesData {
             members: ability_members,
@@ -1529,7 +1560,7 @@ pub fn camp_data(
             texts: c.source.equip_texts.clone(),
         },
         customize: pause_menu::customize::CustomizeData {
-            shortcuts: c.shortcuts,
+            shortcuts: shortcuts.unwrap_or(c.shortcuts),
             no_charge: c.no_charge,
             styles,
             texts: c.source.customize.clone(),

@@ -250,6 +250,8 @@ impl WorldMapCamp {
             journal_tour: false,
             party_locked: Vec::new(),
             status: Default::default(),
+            spells: Vec::new(),
+            shortcuts: None,
         };
         camp_data(c, panels, None, &self.settings, &side)
     }
