@@ -1145,9 +1145,9 @@ impl Player {
             {
                 clip.looped_frame(self.frame)
             }
-            // The Aerial Dodge plays to FrameEnd and loops from FrameReturn
-            // until the landing (FUN_1403c6740 wraps every motion there);
-            // the lion's ground dash shares the id.
+            // The Aerial Dodge loops from FrameReturn until FALL takes over
+            // near the apex (FUN_1403c6740 wraps every motion there); the
+            // lion's ground dash shares the id.
             Action::Growth(growth::motion::AERIAL_DODGE) if self.lion.is_none() => {
                 clip.looped_frame(self.frame)
             }

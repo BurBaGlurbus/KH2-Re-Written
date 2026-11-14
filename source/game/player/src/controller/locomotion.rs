@@ -546,15 +546,17 @@ impl Player {
             // Air attacks need an active ANB range 0–2 too: JUMP from its
             // range-1 start (tick 8 installed), FALL throughout.
         } else if input.guard && self.square(input, clips, height, moving, direction, false, step) {
-        } else if matches!(self.action, Action::Jump | Action::HighJump)
-            && self.arc.falling_motion()
+        } else if matches!(
+            self.action,
+            Action::Jump | Action::HighJump | Action::Growth(growth::motion::AERIAL_DODGE)
+        ) && self.arc.falling_motion()
         {
             // FUN_1403cb680 → FUN_1403cb610: FALL (motion 4) blended over 8
-            // once the apex is within 5 ticks, while obj+0x124 bit 0 holds
-            // (set by the mode's entry, FUN_1403cbd30). The Aerial Dodge
-            // relaunches through the mode's vt+0x18 (FUN_140409ad0 →
-            // FUN_1403cbb00), which clears that bit, so motion 202 is not
-            // swapped for FALL: it plays and loops until the landing.
+            // once the apex is within 5 ticks, while obj+0x124 bit 0 holds.
+            // The Aerial Dodge's relaunch (FUN_140409ad0) clears it in
+            // FUN_1403cbb00 and re-enters mode 1 (FUN_1403b4da0 →
+            // FUN_1403cbd30), which sets it again, and obj+0x118 = 4 picks
+            // FALL: motion 202 loops until then.
             self.start(Action::Fall, step);
         }
         // FUN_1403cb680: a released jump still rising (6 < t < rise − 5)
