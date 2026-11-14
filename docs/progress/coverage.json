@@ -1893,6 +1893,14 @@
           ]
         },
         {
+          "id": "NATIVE-T701-01",
+          "label": "Mission widget natives (warnings and sounds, widgets down and up, timer restart, combo counter, count digits, information, return) - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T701-mission-widgets-natives.md"
+          ]
+        },
+        {
           "id": "NATIVE-T447-01",
           "label": "Made boss parts play their own motion sets in their maker's world - translation, equivalence unproved",
           "status": "PARTIAL",

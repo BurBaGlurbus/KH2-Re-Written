@@ -483,6 +483,8 @@ pub struct MissionCountHud {
 /// FUN_1403b6f90 of its maximum, mode 1 when the maximum had bit 30, its
 /// second row the maximum; FUN_1403fa730 for the combo, its hits and best), each
 /// following its value; a disabled count is taken down (FUN_1403fa070).
+/// While the widgets are down (`trap_mission_deactivate2d`, FUN_1403fc0f0)
+/// none is drawn; they are made again when they go back up.
 pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
     let Hud {
         mission_counts,
@@ -497,15 +499,28 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
         }
         return;
     };
-    let (counts, combo) = enemy_script::fighters_teamwork()
+    let (counts, combo, up) = enemy_script::fighters_teamwork()
         .lock()
-        .map(|t| (t.counts, t.combo))
+        .map(|t| (t.counts, t.combo, t.life.widgets_up))
         .unwrap_or_default();
+    if !up {
+        for c in mission_counts.take().into_iter().flatten() {
+            c.counter.release(slots);
+        }
+        return;
+    }
     let shown = mission_counts.get_or_insert_with(|| {
         mission
             .count_widgets
             .iter()
             .filter(|w| !w.timer && !w.watch)
+            .filter(|w| {
+                if w.combo {
+                    combo.shown
+                } else {
+                    counts.get(usize::from(w.index)).is_some_and(|c| c.shown)
+                }
+            })
             .filter_map(|w| {
                 // The combo counter is always two rows (FUN_1403fa730): the
                 // hits and the best.
@@ -562,7 +577,7 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
 
 /// The mission's gauges: shown as the mission starts (FUN_1403fc080), each
 /// following its value and warning (FUN_1403fa310), and gone with the
-/// mission (their slots emptied).
+/// mission (their slots emptied) or while the widgets are down.
 pub(super) fn mission_gauges(game: &Game, hud: &mut Hud) {
     let Hud {
         mission_gauges,
@@ -575,16 +590,22 @@ pub(super) fn mission_gauges(game: &Game, hud: &mut Hud) {
         }
         return;
     };
-    let gauges: Vec<enemy::world::Gauge> = enemy_script::fighters_teamwork()
+    let (gauges, up): (Vec<enemy::world::Gauge>, bool) = enemy_script::fighters_teamwork()
         .lock()
-        .map(|t| t.gauges.clone())
+        .map(|t| (t.gauges.clone(), t.life.widgets_up))
         .unwrap_or_default();
+    if !up {
+        for g in mission_gauges.take().into_iter().flatten() {
+            g.gauge.release(slots);
+        }
+        return;
+    }
     let shown = mission_gauges.get_or_insert_with(|| {
         mission
             .widgets
             .iter()
             .filter_map(|w| {
-                let g = gauges.iter().find(|g| g.index == w.index)?;
+                let g = gauges.iter().find(|g| g.index == w.index && g.shown)?;
                 let side = match w.side {
                     0 => visual::limit_hud::Side::Left,
                     1 => visual::limit_hud::Side::Right,

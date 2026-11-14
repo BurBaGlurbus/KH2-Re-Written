@@ -35,9 +35,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 349) => effect_kill_all,
         (1, 358) => sheet_attack_level,
         (2, 0) => exec_damage,
-        (4, 50) => mission_warning_count,
-        (4, 57) => mission_warning_gauge,
-        (4, 58) => mission_reset_warning_count,
         (10, 43) => set_use_mp,
         // Lights.
         (1, 181) => light_create,
@@ -69,7 +66,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 80) => pad_is_button,
         (0, 81) => pad_is_trigger,
         (1, 197) => area_cost_rest,
-        (4, 21) => mission_is_activate2d,
         (4, 35) => score_type,
         (4, 36) => score_score,
         (1, 355) => player_can_capture_form,
@@ -110,7 +106,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 26) => area_battle_set,
         (1, 310) => obj_get_weight,
         (1, 317) => no_gameover,
-        (4, 15) => mission_deactivate2d,
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
@@ -134,7 +129,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (6, 70) => play_se_loop,
         (6, 71) => fadeout_se,
         (1, 277) => reraise,
-        (4, 14) => mission_activate2d,
         (4, 56) => event_continue_control_off,
         (4, 38) => score_get,
         (8, 2) => set_xyzrot,
@@ -177,8 +171,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 14) => progress_set_flag,
         (1, 32) => message_open,
         (1, 33) => message_close,
-        (4, 4) => mission_information,
-        (4, 48) => mission_set_count_figure,
         // The object list and the map.
         (1, 331) => obj_each_all,
         (2, 4) => enemy_each,
@@ -296,9 +288,6 @@ forward_traps! {
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
     sheet_attack_level = "sheet_set_attack_level", None, None, None;
     exec_damage = "enemy_exec_damage", Some(0), None, None;
-    mission_warning_count = "mission_warning_count", None, None, None;
-    mission_warning_gauge = "mission_warning_gauge", None, None, None;
-    mission_reset_warning_count = "mission_reset_warning_count", None, None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;
@@ -307,8 +296,6 @@ forward_traps! {
     progress_set_flag = "progress_set_flag", None, None, None;
     message_open = "message_open", None, None, None;
     message_close = "message_close", None, None, None;
-    mission_information = "mission_information", None, None, None;
-    mission_set_count_figure = "mission_set_count_figure_num", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
     sound_set_bgse_volume = "sound_set_bgse_volume", None, None, None;
@@ -364,10 +351,8 @@ forward_traps! {
     // 1:277 FUN_14042e1e0 -> FUN_1403aa8d0: the object (Sora, by Tinker
     // Bell) stands up again with its sheet's HP; the host revives it.
     reraise = "obj_reraise", Some(0), None, None;
-    mission_activate2d = "mission_activate2d", None, None, None;
     // 4:15 FUN_1403fb4d0: the running mission's 2D widgets are taken down
     // (FUN_1403fc0f0) when up, else +4 bit 1 asks for it; the host's.
-    mission_deactivate2d = "mission_deactivate2d", None, None, None;
     event_continue_control_off = "event_continue_control_off", None, None, None;
     set_xyzrot = "obj_set_xyzrot", Some(0), None, Some(1);
     laser_start = "special_last_xemnus_laser_start", Some(0), None, None;
@@ -859,7 +844,6 @@ macro_rules! host_value_traps {
 
 host_value_traps! {
     area_cost_rest = "area_cost_rest", None;
-    mission_is_activate2d = "mission_is_activate2d", None;
     score_type = "score_type", Some(0);
     score_score = "score_score", Some(0);
     player_can_capture_form = "player_can_capture_form", None;

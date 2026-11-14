@@ -304,6 +304,40 @@ pub struct Teamwork {
     /// its score (+4), best combo (+0xc), kills (+0x10) and double-score
     /// rounds (+0x14) from round to round.
     pub world_work: [u32; WORLD_WORK_WORDS],
+    /// The mission's life (DAT_142a0ff68 and its +4 bits), which gates the
+    /// table-4 natives.
+    pub life: MissionLife,
+    /// Warning sounds the widgets asked for (FUN_1401de0c0, bank 0), for
+    /// the host to play.
+    pub sounds: Vec<i32>,
+}
+
+/// The mission object's existence and its +4 bits as the table-4 natives
+/// see them. Most natives act only while a mission exists
+/// (FUN_1403a3b50); those that change a count, the combo counter, a gauge
+/// or the timer also want it not ended (FUN_1403a39f0: +4 bit 2 clear).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MissionLife {
+    /// DAT_142a0ff68 is set: a mission is loaded.
+    pub exists: bool,
+    /// +4 bit 2: an end sequence ran (FUN_1403a41e0, FUN_1403a3800, the
+    /// exit FUN_1404334f0 all set bits 2 and 4).
+    pub ended: bool,
+    /// +4 bit 4, which `trap_mission_return` clears again (FUN_1403a3ec0).
+    pub ending: bool,
+    /// +4 bit 0: the widgets are up (FUN_1403fc080 sets it, FUN_1403fc0f0
+    /// clears it).
+    pub widgets_up: bool,
+    /// +4 bit 1: `trap_mission_deactivate2d` came before the widgets went
+    /// up, so the mission's first step (FUN_1403a35c0 state 0) leaves them
+    /// down.
+    pub widgets_held: bool,
+}
+
+impl MissionLife {
+    pub fn running(&self) -> bool {
+        self.exists && !self.ended
+    }
 }
 
 /// Words of the world work this crate keeps. [U] The executable's block is
@@ -315,6 +349,9 @@ pub const WORLD_WORK_WORDS: usize = 8;
 /// -> FUN_1403fc150) gives its first value, maximum and warning level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
+    /// +0x18 bit 0: a record made it (vtable +8, FUN_1403fa0d0). The
+    /// natives act only on a defined count.
+    pub defined: bool,
     /// +0x1c is the record's number (not -1) and +0x18 bit 2 was set when
     /// the mission's widgets went up (FUN_1403fc080): only then do its ends
     /// raise signals.
@@ -325,6 +362,9 @@ pub struct Count {
     pub first: i32,
     pub max: i32,
     pub warning: i32,
+    /// +0x34: the sound the warning plays as it comes on
+    /// (`trap_mission_set_warning_se`; 0 from the record, none).
+    pub warning_se: i32,
     /// +0x38.
     pub value: i32,
     /// +0x18 bit 3.
@@ -332,12 +372,22 @@ pub struct Count {
 }
 
 /// The combo counter (`YS::COMBOCOUNTER`, FUN_1403fa610): a record of kind 7
-/// gives its maximum. Each `trap_mission_add_combo_counter` sets how long it
-/// holds; when that runs out it drops back to 0 (FUN_1403fa820).
+/// gives its first value, maximum and warning level (vtable +0x30 is the
+/// count's, FUN_1403fa440). Each `trap_mission_add_combo_counter` sets how
+/// long it holds; when that runs out it drops back to 0 (FUN_1403fa820).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Combo {
-    /// +0x24, +0x38, +0x50 (the best of the mission), +0x54 (frames left).
+    /// +0x18 bit 0 (a record made it), bit 2 (shown).
+    pub defined: bool,
+    pub shown: bool,
+    /// +0x20, +0x24, +0x28. The warning level is the record to beat: a
+    /// new best above it becomes the level (FUN_1403fa790).
+    pub first: i32,
     pub max: i32,
+    pub warning: i32,
+    /// +0x34 (`trap_mission_set_combo_counter_warning_se`).
+    pub warning_se: i32,
+    /// +0x38, +0x50 (the best of the mission), +0x54 (frames left).
     pub value: i32,
     pub best: i32,
     pub hold: f32,
@@ -371,6 +421,10 @@ pub struct Timer {
     pub paused: bool,
     /// DAT_140abb860: what the readout shows (frames).
     pub shown_frames: i32,
+    /// +0x18 bit 3: the readout's warning look (`trap_mission_warning_timer`,
+    /// FUN_1403fa560). [O] The timer's warning sound (+0x34) is 0 from its
+    /// record and no native sets it, so the warning is silent.
+    pub warned: bool,
 }
 
 /// The clock's time-up signal (FUN_1401571b0).
@@ -389,6 +443,25 @@ impl Timer {
         self.running = true;
         self.paused = false;
         self.shown_frames = if self.down { self.limit } else { 0 };
+    }
+
+    /// `trap_mission_restart_timer` (FUN_1404335a0 -> FUN_1403fa5d0): the
+    /// clock starts again, counting down from `first` seconds when that is
+    /// above 0, else up to the maximum; below 0 `first` is the maximum. A
+    /// timer not shown is shown first (vtable +0x10, FUN_1403f9ec0).
+    pub fn restart(&mut self, first: i32) {
+        if !self.shown {
+            self.start();
+        }
+        let first = if first < 0 { self.max } else { first };
+        self.down = first > 0;
+        self.limit = if self.down { first } else { self.max } * 60;
+        self.shown_frames = if self.down { self.limit } else { 0 };
+        // FUN_140157190 restarts the count, FUN_140157110(2) clears the
+        // pause bit.
+        self.elapsed = 0;
+        self.running = true;
+        self.paused = false;
     }
 
     /// FUN_1401571b0, one frame: true when the clock ran out now.
@@ -454,7 +527,11 @@ pub struct Gauge {
     /// +0x20: the first value, which says which side of `warning` warns.
     pub first: i32,
     /// +0x18 bit 3: the warning is on (FUN_1403fa510 / FUN_1403fa200).
+    /// [O] Its sound (+0x34) is 0 from the record and no native sets it.
     pub warned: bool,
+    /// +0x18 bit 2: shown (FUN_1403f9e40, which also puts the value back
+    /// to the first); only a shown gauge raises its ends' signals.
+    pub shown: bool,
 }
 
 /// Signals a gauge raises (FUN_1403fa310): 0x88 when it runs out, 0x89
@@ -462,11 +539,35 @@ pub struct Gauge {
 pub const GAUGE_EMPTY: i32 = 0x88;
 pub const GAUGE_FULL: i32 = 0x89;
 
+/// Which side of a warning level warns (FUN_1403f9f20, and the ends of
+/// FUN_1403fa310 / FUN_1403fa230): with a level above 0, at or below it for
+/// a widget that starts above it, else at or above it. `None` without a
+/// level: the warning stays as it is.
+fn warning_side(warning: i32, first: i32, value: i32) -> Option<bool> {
+    let on = if warning < first {
+        value <= warning
+    } else {
+        warning <= value
+    };
+    (warning > 0).then_some(on)
+}
+
+/// A widget's warning coming on (vtable +0x20: FUN_1403fa4c0 for a count
+/// or the combo counter, FUN_1403fa510 for a gauge, FUN_1403fa560 for the
+/// timer): its readout takes the warning look, and a shown widget not
+/// warned yet plays its warning sound when it has one.
+fn warning_on(warned: &mut bool, shown: bool, sound: i32, sounds: &mut Vec<i32>) {
+    if shown && !*warned && sound != 0 {
+        sounds.push(sound);
+    }
+    *warned = true;
+}
+
 impl Teamwork {
     /// FUN_1403fbcb0 -> FUN_1403fa310: gauge `index` takes `value`, held
     /// within 0 and its maximum; running out raises 0x88 and filling 0x89,
-    /// with the gauge's number. [I] The signal flag (+0x18 bit 2) and the
-    /// number (+0x1c) are taken as set for every gauge a record makes.
+    /// with the gauge's number, while it is shown. The warning comes on or
+    /// goes off as the value crosses its level.
     pub fn set_gauge(&mut self, index: i32, value: f32) {
         let Some(g) = self.gauges.iter_mut().find(|g| i32::from(g.index) == index) else {
             return;
@@ -475,7 +576,7 @@ impl Teamwork {
         let before = g.value;
         let value = if value > 0. {
             if value >= max {
-                if before < max {
+                if before < max && g.shown {
                     self.gauge_signals.push((GAUGE_FULL, index));
                 }
                 max
@@ -483,20 +584,15 @@ impl Teamwork {
                 value
             }
         } else {
-            if before > 0. {
+            if before > 0. && g.shown {
                 self.gauge_signals.push((GAUGE_EMPTY, index));
             }
             0.
         };
-        // The warning (FUN_1403fa310's end): with a level, below it for a
-        // gauge that starts above it, else at or above it.
-        if g.warning > 0 {
-            let warn = if g.warning < g.first {
-                value as i32 <= g.warning
-            } else {
-                g.warning <= value as i32
-            };
-            g.warned = warn;
+        match warning_side(g.warning, g.first, value as i32) {
+            Some(true) if !g.warned => warning_on(&mut g.warned, g.shown, 0, &mut self.sounds),
+            Some(false) => g.warned = false,
+            _ => {}
         }
         g.value = value;
     }
@@ -523,6 +619,29 @@ impl Teamwork {
             .map_or(0., |g| g.value / g.max as f32)
     }
 
+    /// FUN_1403fb6f0: the gauge's warning level over its maximum, 0 when
+    /// there is none. [I] A maximum of 0 gives 0 here, where the
+    /// executable's float division would not.
+    pub fn gauge_warning_ratio(&self, index: i32) -> f32 {
+        self.gauges
+            .iter()
+            .find(|g| i32::from(g.index) == index && g.max != 0)
+            .map_or(0., |g| g.warning as f32 / g.max as f32)
+    }
+
+    /// 4:57 FUN_140433820: gauge `index`'s warning put on (vtable +0x20,
+    /// whatever its state) or off (+0x28).
+    pub fn warn_gauge(&mut self, index: i32, on: bool) {
+        let Some(g) = self.gauges.iter_mut().find(|g| i32::from(g.index) == index) else {
+            return;
+        };
+        if on {
+            warning_on(&mut g.warned, g.shown, 0, &mut self.sounds);
+        } else {
+            g.warned = false;
+        }
+    }
+
     pub fn gauge(&self, index: i32) -> Option<Gauge> {
         self.gauges
             .iter()
@@ -530,11 +649,18 @@ impl Teamwork {
             .find(|g| i32::from(g.index) == index)
     }
 
+    fn count_mut(&mut self, index: i32) -> Option<&mut Count> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.counts.get_mut(i))
+    }
+
     /// FUN_1403fa230: count `index` takes `value`, held within 0 and its
     /// maximum. Falling to 0 from above raises 0xe and reaching the maximum
     /// from below 0x7b, for a shown count, with the count's number (+0x1c)
     /// [I: the decompiler shows one argument; the Struggle scripts tell the
-    /// player's full count (0) from the opponent's (1) by it].
+    /// player's full count (0) from the opponent's (1) by it]. The warning
+    /// comes on (with its sound) or goes off as the value crosses its level.
     pub fn set_count(&mut self, index: i32, value: i32) {
         let Some(c) = usize::try_from(index)
             .ok()
@@ -557,14 +683,12 @@ impl Teamwork {
             }
             c.max
         };
-        // The warning (vtable +0x20 / +0x28): with a level, at or below it
-        // for a count that starts above it, else at or above it.
-        if c.warning > 0 {
-            c.warned = if c.warning < c.first {
-                v <= c.warning
-            } else {
-                c.warning <= v
-            };
+        match warning_side(c.warning, c.first, v) {
+            Some(true) if !c.warned => {
+                warning_on(&mut c.warned, c.shown, c.warning_se, &mut self.sounds)
+            }
+            Some(false) => c.warned = false,
+            _ => {}
         }
         c.value = v;
     }
@@ -576,14 +700,17 @@ impl Teamwork {
             .copied()
     }
 
+    /// A count a record made (FUN_1403fa0d0 then vtable +0x30): the natives
+    /// see only these.
+    pub fn defined_count(&self, index: i32) -> Option<Count> {
+        self.count(index).filter(|c| c.defined)
+    }
+
     /// Vtable +0x30 (FUN_1403fa440): the first value (which the count
     /// takes), the maximum when not 0 (bit 30 is a flag, +0x18 bit 1 [U])
     /// and the warning level.
     pub fn define_count(&mut self, index: i32, first: i32, max: u32, warning: i32) {
-        let Some(c) = usize::try_from(index)
-            .ok()
-            .and_then(|i| self.counts.get_mut(i))
-        else {
+        let Some(c) = self.count_mut(index) else {
             return;
         };
         c.first = first;
@@ -594,14 +721,111 @@ impl Teamwork {
         c.value = first;
     }
 
-    /// FUN_1403fa790: the combo grows by `n` within 0 and its maximum, keeps
-    /// its best and holds for `hold` frames.
+    /// 4:50 FUN_140433720: a defined count's warning put on when it is off
+    /// (vtable +0x20, FUN_1403fa4c0); 4:58 FUN_140433730: put off when on
+    /// (+0x28, FUN_1403fa1d0).
+    pub fn warn_count(&mut self, index: i32, on: bool) {
+        let Some(c) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.counts.get_mut(i))
+            .filter(|c| c.defined)
+        else {
+            return;
+        };
+        if on && !c.warned {
+            warning_on(&mut c.warned, c.shown, c.warning_se, &mut self.sounds);
+        } else if !on && c.warned {
+            c.warned = false;
+        }
+    }
+
+    /// 4:46 FUN_140433700: a defined count's warning sound.
+    pub fn set_count_warning_se(&mut self, index: i32, sound: i32) {
+        if let Some(c) = self.count_mut(index).filter(|c| c.defined) {
+            c.warning_se = sound;
+        }
+    }
+
+    /// 4:48 FUN_140433710: one decimal digit of a defined count (`place` 0
+    /// is the ones) becomes `digit`, through FUN_1403fa230 like any other
+    /// change.
+    pub fn set_count_digit(&mut self, index: i32, place: i32, digit: i32) {
+        let Some(c) = self.count(index).filter(|c| c.defined) else {
+            return;
+        };
+        let scale = (0..place.max(0)).fold(1i32, |s, _| s.wrapping_mul(10));
+        if scale == 0 {
+            return;
+        }
+        let now = (c.value / scale) % 10;
+        let value = c.value.wrapping_add((digit - now).wrapping_mul(scale));
+        self.set_count(index, value);
+    }
+
+    /// The combo counter's warning check on its best (FUN_1403f9f20): on
+    /// when the best reaches the level; its +0x28 slot (FUN_1403fa880) does
+    /// nothing, so a warning that is on stays on.
+    fn combo_best(&mut self, best: i32) {
+        let c = &mut self.combo;
+        if best <= c.best {
+            return;
+        }
+        c.best = best;
+        if warning_side(c.warning, c.first, best) == Some(true) && !c.warned {
+            warning_on(&mut c.warned, c.shown, c.warning_se, &mut self.sounds);
+        }
+        if c.warning != 0 && c.warning < c.best {
+            c.warning = c.best;
+        }
+    }
+
+    /// FUN_1403fa790: the combo grows by `n` within 0 and its maximum,
+    /// keeps its best and holds for `hold` frames. A new best checks the
+    /// warning and raises the warning level to it (the record to beat).
+    /// [I] The warning check reads the new best: the decompiler shows no
+    /// second argument for FUN_1403f9f20 here, where FUN_1403fa8b0 passes
+    /// the new best.
     pub fn add_combo(&mut self, n: i32, hold: f32) {
         let c = &mut self.combo;
         let v = c.value + n;
         c.value = if v < c.max { v.max(0) } else { c.max };
-        c.best = c.best.max(c.value);
-        c.hold = hold;
+        let value = c.value;
+        self.combo_best(value);
+        self.combo.hold = hold;
+    }
+
+    /// 4:43 FUN_1403fa8b0: the combo counter's best is at least `best`.
+    pub fn set_max_combo(&mut self, best: i32) {
+        self.combo_best(best);
+    }
+
+    /// Vtable +0x30 (FUN_1403fa440, as a count's): 4:51 and the kind-7
+    /// record.
+    pub fn define_combo(&mut self, first: i32, max: u32, warning: i32) {
+        let c = &mut self.combo;
+        c.first = first;
+        c.warning = warning;
+        if max != 0 {
+            c.max = (max & 0xbfff_ffff) as i32;
+        }
+        c.value = first;
+    }
+
+    /// FUN_1403fa860 (4:27) and the end of FUN_1403fa820: the combo is back
+    /// to 0 (its maximum when that is below), its hold and warning off.
+    pub fn reset_combo(&mut self) {
+        let c = &mut self.combo;
+        c.hold = 0.;
+        c.value = c.max.min(0);
+        c.warned = false;
+    }
+
+    /// 4:52 FUN_1404338d0: the combo counter's warning put on when off.
+    pub fn warn_combo(&mut self) {
+        let c = &mut self.combo;
+        if c.defined && !c.warned {
+            warning_on(&mut c.warned, c.shown, c.warning_se, &mut self.sounds);
+        }
     }
 
     /// FUN_1403fa820, every frame: the hold runs down by the frame time and
@@ -611,11 +835,100 @@ impl Teamwork {
         if c.hold > 0. {
             c.hold -= frame_time;
             if c.hold <= 0. {
-                c.hold = 0.;
-                c.value = c.max.min(0);
-                c.warned = false;
+                self.reset_combo();
             }
         }
+    }
+
+    /// 4:47 FUN_140433630: the timer's warning (vtable +0x20, FUN_1403fa560,
+    /// whatever its state; silent, see [`Timer::warned`]).
+    pub fn warn_timer(&mut self, index: i32) {
+        let t = &mut self.timer;
+        if index == 0 && t.defined {
+            warning_on(&mut t.warned, t.shown, 0, &mut self.sounds);
+        }
+    }
+
+    /// FUN_1403fc080: every widget a record made and not disabled is shown
+    /// (vtable +0x10): the timer starts its clock (FUN_1403f9ec0), a gauge
+    /// goes back to its first value (FUN_1403f9e40), the counts, the watch
+    /// and the combo counter only show. The widgets are then up.
+    pub fn show_widgets(&mut self) {
+        let t = &mut self.timer;
+        if t.defined && !t.disabled {
+            t.start();
+        }
+        for c in self.counts.iter_mut().filter(|c| c.defined && !c.disabled) {
+            c.shown = true;
+        }
+        for g in &mut self.gauges {
+            g.shown = true;
+            g.value = g.first as f32;
+        }
+        let w = &mut self.watch;
+        if w.defined && !w.disabled {
+            w.shown = true;
+        }
+        if self.combo.defined {
+            self.combo.shown = true;
+        }
+        self.life.widgets_up = true;
+    }
+
+    /// FUN_1403fc0f0: every widget is taken down (vtable +0x18); the timer's
+    /// also pauses the clock (FUN_1403f9fe0 -> FUN_140157130(2)).
+    pub fn hide_widgets(&mut self) {
+        let t = &mut self.timer;
+        if t.defined {
+            t.shown = false;
+            t.paused = true;
+        }
+        for c in &mut self.counts {
+            c.shown = false;
+        }
+        for g in &mut self.gauges {
+            g.shown = false;
+        }
+        self.watch.shown = false;
+        self.combo.shown = false;
+        self.life.widgets_up = false;
+    }
+
+    /// 4:14 FUN_1403fb1c0: with a mission, widgets already up come down
+    /// first, then all go up again.
+    pub fn activate_widgets(&mut self) {
+        if !self.life.exists {
+            return;
+        }
+        if self.life.widgets_up {
+            self.hide_widgets();
+        }
+        self.show_widgets();
+    }
+
+    /// 4:15 FUN_1403fb4d0: with a mission, widgets that are up come down;
+    /// otherwise they are held down from the mission's first step.
+    pub fn deactivate_widgets(&mut self) {
+        if !self.life.exists {
+            return;
+        }
+        if self.life.widgets_up {
+            self.hide_widgets();
+        } else {
+            self.life.widgets_held = true;
+        }
+    }
+
+    /// The end sequences (FUN_1403a41e0, FUN_1403a3800, FUN_1404334f0): +4
+    /// bits 2 and 4 and the clock stopped (FUN_140157060). The widgets'
+    /// natives that want a running mission do nothing from here on.
+    pub fn end_mission(&mut self) {
+        if !self.life.exists {
+            return;
+        }
+        self.life.ended = true;
+        self.life.ending = true;
+        self.timer.running = false;
     }
 }
 
@@ -2228,6 +2541,18 @@ pub enum MissionCall {
     DeadBoss(i32),
     /// `trap_mission_exit`, and its argument.
     Exit(i32),
+    /// `trap_mission_information` (FUN_1404334b0 -> FUN_1403a3f60): the
+    /// message the information bar shows (FUN_14017b710). 0 is the
+    /// mission's own objective, and only when its record has one; below 0
+    /// nothing is asked.
+    Information(i32),
+    /// `trap_mission_return` (FUN_1403a3ec0): the failed state is lifted
+    /// (+4 bit 4, the status bit 1, the mission lock) and the battle
+    /// state redone (FUN_1403ab4a0).
+    Return,
+    /// `trap_mission_reset_pause_mode` (FUN_1403a3e90): the pause menu
+    /// entry of the mission's kind is cleared (DAT_142a114a0 + 0x40 n).
+    ResetPauseMode,
 }
 
 /// DAT_142a10500 bit 0 and the calls not yet carried out.

@@ -327,5 +327,6 @@ fn mission_natives_read_the_place_the_weight_and_set_no_gameover() {
     assert_eq!(v.as_float(), 120.);
     call(&mut world, &mut me, &mut f, lookup(1, 317).unwrap(), &[]);
     assert_ne!(world.status & crate::world::status::NO_GAMEOVER, 0);
-    assert!(lookup(4, 15).is_some());
+    // 4:15 is the mission natives' now (traps/mission.rs).
+    assert!(crate::traps::lookup(4, 15).is_some());
 }

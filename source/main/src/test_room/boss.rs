@@ -693,9 +693,11 @@ pub struct Mission {
     /// +0x06: the objective's message, which the information bar shows
     /// as the mission starts (FUN_1403a3fd0).
     pub message: u16,
-    /// +0x0d: the bonus the clear grants; +0x14 the clear sound.
+    /// +0x0d: the bonus the clear grants; +0x14 the clear sound; +0x18 the
+    /// sound `trap_mission_failed` plays (FUN_1403a3800).
     pub bonus: u8,
     pub clear_sound: u32,
+    pub fail_sound: u32,
     /// The kind-1 sub-record's start event (FUN_1403a31a0 case 0 ->
     /// FUN_1403faf60 into mission +0x68), which the area's mission load
     /// plays at once (FUN_1403a3fd0 -> FUN_1403fb000(+0x68)): the record's
@@ -713,9 +715,10 @@ pub struct Mission {
     /// +0x08: the mission's kind (0x1e for the Coliseum's).
     pub kind: u8,
     /// The kind-5 records' counts (FUN_1403fc210: number, first value,
-    /// maximum, warning level) and the kind-7 record's combo maximum.
+    /// maximum, warning level) and the kind-7 record's combo counter (first
+    /// value, maximum, warning level).
     pub counts: Vec<(u8, i32, u32, i32)>,
-    pub combo_max: Option<i32>,
+    pub combo: Option<(i32, u32, i32)>,
     /// The kind-4 record's timer: first value, maximum, warning (seconds).
     pub timer: Option<(i32, u32, i32)>,
     /// The kind-9 record's stopwatch: its first value (frames).
@@ -1091,7 +1094,7 @@ impl Mission {
         let mut clear_entry = None;
         let mut start_layout = None;
         let mut counts = Vec::new();
-        let mut combo_max = None;
+        let mut combo = None;
         // (record kind, number, side, slot, layout entry).
         let mut count_layouts = Vec::new();
         let mut timer = None;
@@ -1152,7 +1155,7 @@ impl Mission {
                     counts.push((index, first, max, warning));
                 } else if kind == 7 {
                     if index == 0 {
-                        combo_max = Some((max & 0xbfff_ffff) as i32);
+                        combo = Some((first, max, warning));
                     }
                 } else if index == 0 {
                     watch = Some(first);
@@ -1180,6 +1183,7 @@ impl Mission {
                     warning,
                     first: value,
                     warned: false,
+                    shown: false,
                 });
                 if let (Some(layout), Some(&side)) = (u16_at(at + 0x10), rec.get(at + 0x12))
                     && layout != 0
@@ -1316,13 +1320,14 @@ impl Mission {
             message: u16_at(6).unwrap_or(0),
             bonus: *rec.get(0xd)?,
             clear_sound: u32_at(0x14)?,
+            fail_sound: u32_at(0x18).unwrap_or(0),
             start_event,
             boss_event,
             clear_event,
             complete_event,
             kind: *rec.get(8)?,
             counts,
-            combo_max,
+            combo,
             timer,
             watch,
             banner,
@@ -1470,28 +1475,35 @@ pub fn mission_tick(
                         "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some(),
                         "gauge_widgets":widgets}));
                     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
+                        t.life = enemy::world::MissionLife {
+                            exists: true,
+                            ..Default::default()
+                        };
+                        t.sounds.clear();
                         t.gauges.clone_from(&m.gauges);
                         t.gauge_signals.clear();
                         // A new mission's counts and combo counter
-                        // (FUN_1403a2c30), then its records' (FUN_1403fc150);
-                        // they show as the mission starts (FUN_1403fc080).
+                        // (FUN_1403a2c30), then its records' (vtable +8
+                        // marks each defined, +0x30 its levels,
+                        // FUN_1403fc150).
                         t.counts = Default::default();
                         t.combo = Default::default();
                         for &(index, first, max, warning) in &m.counts {
-                            t.define_count(i32::from(index), first, max, warning);
                             if let Some(c) = t.counts.get_mut(usize::from(index)) {
-                                c.shown = true;
+                                c.defined = true;
                             }
+                            t.define_count(i32::from(index), first, max, warning);
                         }
-                        t.combo.max = m.combo_max.unwrap_or(0);
-                        // The timer's show starts the clock (FUN_1403f9ec0).
+                        if let Some((first, max, warning)) = m.combo {
+                            t.combo.defined = true;
+                            t.define_combo(first, max, warning);
+                        }
                         t.timer = Default::default();
                         if let Some((first, max, warning)) = m.timer {
                             t.timer.defined = true;
                             t.timer.first = first;
                             t.timer.max = (max & 0xbfff_ffff) as i32;
                             t.timer.warning = warning;
-                            t.timer.start();
                         }
                         // The stopwatch (FUN_1403fb170, FUN_1403fb190); the
                         // HUD takes its value when it first draws it, after
@@ -1500,7 +1512,15 @@ pub fn mission_tick(
                         if let Some(first) = m.watch {
                             t.watch.defined = true;
                             t.watch.value = first;
-                            t.watch.shown = true;
+                        }
+                        // FUN_1403a35c0 state 0 -> FUN_1403fc080: the widgets
+                        // go up unless the script held them down (4:15); the
+                        // timer's show starts the clock (FUN_1403f9ec0).
+                        // [I] Here as the mission loads, before its script's
+                        // first step; the executable's state 0 also waits on
+                        // FUN_1403ac220 and the player's object.
+                        if !t.life.widgets_held {
+                            t.show_widgets();
                         }
                     }
                     // FUN_1403a3fd0: the objective in the information bar.
@@ -1537,6 +1557,14 @@ pub fn mission_tick(
     // signals like any other. The combo counter's hold runs down first
     // (FUN_1403a35c0 -> FUN_1403fa820).
     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
+        // DAT_142a0ff68: the natives see no mission once it is dropped.
+        if game.mission.is_none() && t.life.exists {
+            t.life = Default::default();
+        }
+        // The widgets' warning sounds (FUN_1401de0c0, bank 0).
+        for sound in std::mem::take(&mut t.sounds) {
+            game.sound_queue.push((sound as u32, "mission_warning"));
+        }
         if game.mission.is_some() {
             t.combo_tick(game.game_speed);
             // FUN_1401571b0 on the field's clock: a step of the field is a
@@ -1742,8 +1770,39 @@ pub fn mission_tick(
                     end_mission(&mut game, area.as_deref(), code, arg)
                 }
                 enemy::world::MissionCall::Exit(_) => game.mission_cleared = true,
-                // [U] thunk_FUN_1403a3800's sound, game-over overlays and jump.
-                enemy::world::MissionCall::Failed => game.mission_failed = true,
+                // thunk_FUN_1403a3800: the record's +0x18 sound (bank 0).
+                // [U] Its game-over overlays and jump.
+                enemy::world::MissionCall::Failed => {
+                    let sound = game.mission.as_ref().map_or(0, |m| m.fail_sound);
+                    if sound != 0 {
+                        game.sound_queue.push((sound, "mission_failed"));
+                    }
+                    game.mission_failed = true;
+                }
+                // FUN_1403a3f60: the message in the information bar; 0 is
+                // the mission's objective.
+                enemy::world::MissionCall::Information(id) => {
+                    let id = if id == 0 {
+                        game.mission.as_ref().map_or(0, |m| i32::from(m.message))
+                    } else {
+                        id
+                    };
+                    let world = area.as_ref().map_or(0, |a| a.current.world);
+                    if let Some(text) = u16::try_from(id)
+                        .ok()
+                        .filter(|&id| id != 0)
+                        .and_then(|id| mission_text(&gallery.source, world, id))
+                    {
+                        game.info_texts.push(text);
+                    }
+                }
+                // FUN_1403a3ec0: the failed state lifted (the crate cleared
+                // +4 bit 4 and the lock). [U] FUN_1403ab4a0's battle state
+                // and the status bit 1 the room does not keep.
+                enemy::world::MissionCall::Return => game.mission_failed = false,
+                // [U] FUN_1403a3e90's pause menu entry: the room keeps no
+                // per-kind pause entries.
+                enemy::world::MissionCall::ResetPauseMode => {}
             }
         }
     }
