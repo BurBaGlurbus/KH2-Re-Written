@@ -357,8 +357,13 @@ pub struct Ui2dFrame {
     pub widen: f32,
     pub draws: Vec<(usize, Vec<Quad>)>,
     /// This frame's draws already placed for the view (`full_screen`,
-    /// `full_view`, `fill`, `push_fitted`): `reach_edges` leaves them.
+    /// `full_view`, `fill`, `push_fitted`): `fit_to_picture` leaves them.
     fitted: Vec<usize>,
+    /// A full-screen menu is up this frame: on an ultrawide view the sides
+    /// are black (`fit_to_picture`). Set by the menu's drawing each frame.
+    pub menu_bars: bool,
+    /// A black sheet for the bars (made with the 2D camera).
+    black: Option<usize>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
 
@@ -450,43 +455,45 @@ impl Ui2dFrame {
     }
 
     /// On a view wider than the 16:9 picture: the 2D layout is made for
-    /// 16:9, so a wide layout quad that reaches the picture's left or right
-    /// edge (a menu's bands and panels) is continued to the view's edge with
-    /// its outermost texel column, and one wholly outside the picture (art
-    /// the layout parks off screen) is not drawn. Narrow pieces at an edge
-    /// (a glow, a frame's end) are not continued: smeared across the side
-    /// they would paint it solid. Draws placed for the view are left as
-    /// they are.
-    fn reach_edges(&mut self) {
+    /// 16:9 and is drawn as it is, never stretched. A layout quad wholly
+    /// outside the picture (art the layout parks off screen) is not drawn,
+    /// and while a full-screen menu is up (`menu_bars`) the sides beside
+    /// the picture are drawn black over everything, so the menu sits in a
+    /// clean 16:9 frame. Draws placed for the view are left as they are.
+    fn fit_to_picture(&mut self) {
         let fitted = std::mem::take(&mut self.fitted);
+        let bars = std::mem::take(&mut self.menu_bars);
         if self.widen <= 1.001 {
             return;
         }
         let (pl, pr) = (CENTRE_X - WIDE_WIDTH / 2., CENTRE_X + WIDE_WIDTH / 2.);
-        let half = self.view_width() / 2.;
-        let (vl, vr) = (CENTRE_X - half, CENTRE_X + half);
         for (i, (_, quads)) in self.draws.iter_mut().enumerate() {
             if fitted.contains(&i) {
                 continue;
             }
-            let mut out = Vec::with_capacity(quads.len());
-            for q in quads.drain(..) {
+            quads.retain(|q| {
                 let xs = q.corners.map(|c| c[0]);
                 let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
                 let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                if hi < pl - 0.5 || lo > pr + 0.5 {
-                    continue;
-                }
-                let wide = hi - lo >= WIDE_WIDTH * EDGE_MIN_WIDTH;
-                if wide && lo <= pl + 0.5 && lo > vl {
-                    out.extend(edge_strip(&q, lo, vl));
-                }
-                if wide && hi >= pr - 0.5 && hi < vr {
-                    out.extend(edge_strip(&q, hi, vr));
-                }
-                out.push(q);
-            }
-            *quads = out;
+                hi >= pl - 0.5 && lo <= pr + 0.5
+            });
+        }
+        if let (true, Some(black)) = (bars, self.black) {
+            let half = self.view_width() / 2.;
+            let (vl, vr) = (CENTRE_X - half, CENTRE_X + half);
+            let bar = |l: f32, r: f32| Quad {
+                corners: [
+                    [l, -HEIGHT],
+                    [r, -HEIGHT],
+                    [l, 2. * HEIGHT],
+                    [r, 2. * HEIGHT],
+                ],
+                uv: [0, 0, 1, 1],
+                colors: [[1.; 4]; 4],
+                blend: 0,
+            };
+            self.draws
+                .push((black, vec![bar(vl - 1., pl), bar(pr, vr + 1.)]));
         }
     }
 
@@ -518,34 +525,6 @@ impl Ui2dFrame {
     }
 }
 
-/// The narrowest layout quad `reach_edges` continues, as a share of the
-/// picture's width.
-const EDGE_MIN_WIDTH: f32 = 0.15;
-
-/// The strip from a quad's side at x `side` out to x `to`, drawn with the
-/// side's outermost texel column (one texel in, so an atlas neighbour is
-/// never sampled). Only an upright quad (its two corners on that side
-/// sharing a texture column) has one.
-fn edge_strip(q: &Quad, side: f32, to: f32) -> Option<Quad> {
-    let on = |k: usize| (q.corners[k][0] - side).abs() < 0.01;
-    // Corners 0 and 2 take u0, 1 and 3 take u1 (`quad_mesh`).
-    let (a, b, u, inward) = if on(0) && on(2) {
-        (0, 2, q.uv[0], (q.uv[2] - q.uv[0]).signum())
-    } else if on(1) && on(3) {
-        (1, 3, q.uv[2], (q.uv[0] - q.uv[2]).signum())
-    } else {
-        return None;
-    };
-    let u = u + inward;
-    let (ya, yb) = (q.corners[a][1], q.corners[b][1]);
-    Some(Quad {
-        corners: [[to, ya], [side, ya], [to, yb], [side, yb]],
-        uv: [u, q.uv[1], u, q.uv[3]],
-        colors: [q.colors[a], q.colors[a], q.colors[b], q.colors[b]],
-        blend: q.blend,
-    })
-}
-
 #[derive(Component)]
 struct Slot;
 
@@ -557,8 +536,17 @@ pub const LAYER: usize = 7;
 #[derive(Component)]
 pub struct Ui2dCamera;
 
-fn spawn_camera(mut commands: Commands, settings: Res<CameraSettings>) {
+fn spawn_camera(
+    mut commands: Commands,
+    settings: Res<CameraSettings>,
+    mut images: ResMut<Assets<Image>>,
+    mut frame: ResMut<Ui2dFrame>,
+) {
     commands.spawn((Ui2dCamera, camera(*settings)));
+    if frame.black.is_none() {
+        let black = [0, 0, 0, 255].repeat(4);
+        frame.black = Some(frame.add_sheet(&mut images, black, [2, 2], 1.));
+    }
 }
 
 /// Gives the 2D layer's camera another order and blend (a program sharing
@@ -681,7 +669,7 @@ fn present(
     mut built: Local<HashMap<Entity, SlotSource>>,
 ) {
     let frame = &mut *frame;
-    frame.reach_edges();
+    frame.fit_to_picture();
     let mut runs: Vec<(usize, u8, Vec<&Quad>)> = Vec::new();
     for (sheet, quads) in &frame.draws {
         for q in quads {
