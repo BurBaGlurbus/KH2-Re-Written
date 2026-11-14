@@ -7,7 +7,7 @@
 //! level and two text lines over each.
 use crate::field_command_menu::Font;
 use crate::gauge::Draw;
-use crate::sprite_player::text_quads;
+use crate::sprite_player::{TEXT_WHITE, outline_glyphs, text_quads};
 use data::sprite_sequence::{Modifiers, Player, Sequence};
 use std::collections::VecDeque;
 
@@ -185,29 +185,30 @@ impl Panels {
             if alpha <= 0. {
                 continue;
             }
-            let rgba = [1., 1., 1., alpha];
+            let rgba = [TEXT_WHITE[0], TEXT_WHITE[1], TEXT_WHITE[2], alpha];
             let (x, y) = (origin[0] + ctx[0], origin[1] + ctx[1]);
             // `FUN_1403afd90`'s y is the top of the line, as the menus' text
-            // (sprite_player::text_quads): font 1 (shadowed) for the title
-            // and level, font 0 for the lines.
-            let mut text = |s: &[u8], at: [f32; 2], align: u8, shadow: bool| {
-                let q = text_quads(s, at, TEXT_SIZE, align, 0., rgba, shadow, font);
+            // (sprite_player::text_quads). The exe draws the title and level
+            // in font 1 (shadowed) and the lines in font 0, colour 0xe5e5e5;
+            // by burba's order every line is white in font 2's outline.
+            let mut text = |s: &[u8], at: [f32; 2], align: u8| {
+                let q = text_quads(s, at, TEXT_SIZE, align, 0., rgba, false, font);
                 out.push(Draw::Quads {
-                    quads: q.glyphs,
+                    quads: outline_glyphs(&q.glyphs),
                     z: 0,
                     sheet: font_sheet,
                 });
             };
             let e = &p.entry;
             let left = x + g.light_position_x as f32;
-            text(&e.line1, [left, y + g.text_position_y as f32], 0, false);
+            text(&e.line1, [left, y + g.text_position_y as f32], 0);
             if let Some(l2) = &e.line2 {
-                text(l2, [left, y + 17. + g.text_position_y as f32], 0, false);
+                text(l2, [left, y + 17. + g.text_position_y as f32], 0);
             }
-            text(&e.title, [x, y], 1, true);
+            text(&e.title, [x, y], 1);
             if e.shows_level() {
                 let level = crate::pause_menu::encode_number(&format!("{:2}", e.level));
-                text(&level, [x + g.text_position_x as f32, y], 0, true);
+                text(&level, [x + g.text_position_x as f32, y], 0);
             }
         }
         out

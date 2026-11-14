@@ -203,11 +203,11 @@ pub use menu_models::{
 };
 mod room_area;
 pub use room_area::{
-    AreaJob, AreaRes, AreaTalk, ArenaFloor, BgChunk, BobLevel, BobPart, BobRoot, RoomFloor,
-    RoomPart, RoomWorld, SceneRoot, TexaWorker, TexaWorkers, Transition, UvScroll, area_glow,
-    area_tick, area_transition, bg_visibility, bob_levels, bob_present, floor_levels, from_world,
-    spawn_bobs, spawn_bobs_with, start_area_job, start_area_job_with, texa_advance, texa_tick,
-    to_world, transition_time, uv_scroll_apply, uv_scroll_tick,
+    AreaJob, AreaRes, AreaTalk, ArenaFloor, BgChunk, BobLevel, BobPart, BobRoot, PlaceBanner,
+    RoomFloor, RoomPart, RoomWorld, SceneRoot, TexaWorker, TexaWorkers, Transition, UvScroll,
+    area_glow, area_tick, area_transition, bg_visibility, bob_levels, bob_present, floor_levels,
+    from_world, place_banner, spawn_bobs, spawn_bobs_with, start_area_job, start_area_job_with,
+    texa_advance, texa_tick, to_world, transition_time, uv_scroll_apply, uv_scroll_tick,
 };
 mod room_camera;
 pub use room_camera::{camera_control, camera_input, first_person_allowed, first_person_fade};

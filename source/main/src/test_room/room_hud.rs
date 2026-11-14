@@ -928,13 +928,35 @@ pub fn hud_present(
             draws.extend(w.draw(first, first + 1));
         }
     }
-    // Place name banner and the exit guide (system font, white).
+    // The place name: the area's own picture (dk::BILLBOARD_PLACE).
+    if let Some(a) = area.as_ref()
+        && a.transition.is_none()
+        && let Some(PlaceBanner::Image { sheet, player }) = &a.banner
+    {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &sheet.texture_rgba,
+            size: sheet.texture_size.map(|v| v as usize),
+            texel_scale: sheet.texel_scale as f32,
+        });
+        draws.push(Draw::Quads {
+            quads: sheet.sequence.quads(player, [0., 0.], &Default::default()),
+            z: 0,
+            sheet: at,
+        });
+    }
+    // A text place name and the exit guide: font 2 (FUN_1403aeed0), white
+    // 0x80ffffff in a black outline.
     if let (Some(a), Some((sheet, widths))) = (area.as_ref(), menu_font.as_ref())
         && a.transition.is_none()
     {
         let sheet = *sheet;
         let font = field_command_menu::Font { widths, pad: 1 };
-        for (text, y) in [a.banner.as_ref().map(|b| &b.0), a.guide.as_ref()]
+        let text_banner = match &a.banner {
+            Some(PlaceBanner::Text(t, _)) => Some(t),
+            _ => None,
+        };
+        for (text, y) in [text_banner, a.guide.as_ref()]
             .into_iter()
             .zip([192., 384.])
             .filter_map(|(t, y)| t.map(|t| (t, y)))
@@ -942,8 +964,10 @@ pub fn hud_present(
             let size = 20.;
             let width = field_command_menu::text_width(text, &font, size);
             let origin = [256. - width / 2., y - 24. * size / 18.];
+            let white = visual::sprite_player::TEXT_WHITE;
+            let glyphs = field_command_menu::text_quads_sized(text, origin, white, &font, size);
             draws.push(Draw::Quads {
-                quads: field_command_menu::text_quads_sized(text, origin, [1.; 4], &font, size),
+                quads: visual::sprite_player::outline_glyphs(&glyphs),
                 z: 0,
                 sheet,
             });

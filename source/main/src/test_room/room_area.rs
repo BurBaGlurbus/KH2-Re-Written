@@ -105,9 +105,8 @@ pub struct AreaRes {
     pub bg_mask: u64,
     /// Music to switch at the next tick (taken by `area_music`).
     pub music: Option<area::MusicChange>,
-    /// The place name banner (text, frames left) shown on entering an
-    /// area (BILLBOARD_PLACE_M: 120 frames).
-    pub banner: Option<(Vec<u8>, u32)>,
+    /// The place name shown on entering an area (`place_banner`).
+    pub banner: Option<PlaceBanner>,
     /// The exit's destination name while facing a guide zone.
     pub guide: Option<Vec<u8>>,
     /// Ticks left of a story-block disable reason.
@@ -121,6 +120,55 @@ pub struct AreaRes {
     /// Group points (object indexes) whose zone Sora stood in this tick,
     /// for `area_enemies` to spawn (FUN_1403fe6f0).
     pub groups: Vec<usize>,
+}
+
+/// The place name on entering an area (FUN_140168080, exit-01 §4.7).
+pub enum PlaceBanner {
+    /// `dk::BILLBOARD_PLACE` (task priority 20000): the area's own name
+    /// picture, the `telo` image and sequence (BAR types 24 / 25) of
+    /// `map/<lang>/<area>.bar`, playing one group at the frame's origin
+    /// until it ends (FUN_14016a900, FUN_14016b3c0).
+    Image {
+        sheet: Arc<Sheet>,
+        player: data::sprite_sequence::Player,
+    },
+    /// `dk::BILLBOARD_PLACE_M`: the name as text for 120 frames, for an
+    /// area with no picture.
+    Text(Vec<u8>, u32),
+}
+
+/// FUN_140168080 for (world, area): the picture when the area's localized
+/// bar has one, else the place.bin name. The picture plays group 1 in
+/// Hollow Bastion once story flag 0x108b is set (FUN_1402ecbd0), group 0
+/// otherwise; the exe also asks for game mode 1 or 2 (DAT_140716750),
+/// taken here as met [I].
+pub fn place_banner(source: &AreaSource, world: u8, area: u8) -> Option<PlaceBanner> {
+    let picture = ::area::progress::WORLDS
+        .get(world as usize)
+        .map(|code| format!("map/us/{code}{area:02}.bar"))
+        .and_then(|name| {
+            let (found, probe) = source.find(&name)?;
+            hud::load(probe, found.index, found.ordinal, found.name_hash, b"telo")
+                .inspect_err(|e| eprintln!("{name} place name: {e}"))
+                .ok()
+        })
+        .filter(|sheet| !sheet.sequence.groups.is_empty());
+    if let Some(sheet) = picture {
+        let wanted = usize::from(world == 4 && source.progress().test(0x108b));
+        let group = if wanted < sheet.sequence.groups.len() {
+            wanted
+        } else {
+            0
+        };
+        let player = data::sprite_sequence::Player::new(&sheet.sequence, group);
+        return Some(PlaceBanner::Image {
+            sheet: Arc::new(sheet),
+            player,
+        });
+    }
+    source
+        .place_name(world, area)
+        .map(|t| PlaceBanner::Text(t.clone(), 120))
 }
 
 /// Same-world area change (FUN_140156520 mode 0 / FUN_1401561b0): the
@@ -366,12 +414,21 @@ pub fn area_glow(area: Option<Res<AreaRes>>, mut cameras: Query<&mut visual::glo
 /// FUN_14015f5f0 with the fade task FUN_140156f10).
 pub fn area_tick(area: Option<ResMut<AreaRes>>, hud: Option<ResMut<Hud>>) {
     let Some(mut area) = area else { return };
-    // The place name banner lives 120 frames (BILLBOARD_PLACE_M).
-    if area.transition.is_none()
-        && let Some(b) = area.banner.as_mut()
-    {
-        b.1 = b.1.saturating_sub(1);
-        if b.1 == 0 {
+    // The place name: the picture until its group ends, the text 120
+    // frames (BILLBOARD_PLACE_M).
+    if area.transition.is_none() {
+        let over = match area.banner.as_mut() {
+            Some(PlaceBanner::Image { sheet, player }) => {
+                player.update(&sheet.sequence, 1.);
+                player.finished()
+            }
+            Some(PlaceBanner::Text(_, left)) => {
+                *left = left.saturating_sub(1);
+                *left == 0
+            }
+            None => false,
+        };
+        if over {
             area.banner = None;
         }
     }
@@ -630,10 +687,21 @@ pub fn area_transition(
     area.previous = Some(area.current.area);
     area.visited.insert((next.world, next.area));
     area.music = Some(std::mem::take(&mut next.music));
-    area.banner = area
-        .source
-        .place_name(next.world, next.area)
-        .map(|t| (t.clone(), 120));
+    area.banner = place_banner(&area.source, next.world, next.area);
+    let banner = match &area.banner {
+        Some(PlaceBanner::Image { sheet, player }) => {
+            let g = &sheet.sequence.groups[player.group];
+            serde_json::json!({"kind":"image","group":player.group,
+                "groups":sheet.sequence.groups.len(),"plays":g.play_count,
+                "loop":g.loop_frames})
+        }
+        Some(PlaceBanner::Text(..)) => serde_json::json!({"kind":"text"}),
+        None => serde_json::json!(null),
+    };
+    game.event(
+        serde_json::json!({"event":"place_banner","world":next.world,
+        "area":next.area,"banner":banner}),
+    );
     area.bg_mask = next.state.setup.bg_mask;
     // FUN_1403ee1d0 at the end of the area loader.
     if let Some(rt) = game.enemy.as_mut() {

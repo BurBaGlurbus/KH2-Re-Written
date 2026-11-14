@@ -717,6 +717,43 @@ fn line_width(line: &[u8], k: f32, font: &Font) -> f32 {
     w
 }
 
+/// Text white in vertex colour units (0x80 = 1.0): the exe's 0x80ffffff.
+/// The HD system font's texels are grey (about 126), so colour 1.0 draws
+/// grey and 0xff lifts them to white.
+pub const TEXT_WHITE: [f32; 4] = [255. / 128., 255. / 128., 255. / 128., 1.];
+
+/// Font type 2, outline (FUN_1403aff50, camp-text §1.3): before each glyph
+/// eight copies in black at half its alpha, at (±2, 0), (0, ±2) and
+/// (±22/16, ±22/16) px (table 0x14074ac88 and `(int)(sqrt(2)·16)`).
+pub fn outline_glyphs(glyphs: &[Quad]) -> Vec<Quad> {
+    const D: f32 = 22. / 16.;
+    const OFFSETS: [[f32; 2]; 8] = [
+        [-2., 0.],
+        [2., 0.],
+        [0., -2.],
+        [0., 2.],
+        [-D, -D],
+        [D, -D],
+        [-D, D],
+        [D, D],
+    ];
+    let mut out = Vec::with_capacity(glyphs.len() * 9);
+    for g in glyphs {
+        let alpha = ((g.colors[0][3] * 128.) as i32 >> 1) as f32 / 128.;
+        for [dx, dy] in OFFSETS {
+            let mut copy = *g;
+            for c in &mut copy.corners {
+                c[0] += dx;
+                c[1] += dy;
+            }
+            copy.colors = [[0., 0., 0., alpha]; 4];
+            out.push(copy);
+        }
+        out.push(*g);
+    }
+    out
+}
+
 /// System font text as FUN_1403aed80 / FUN_1403afd90 / FUN_1403b0280 /
 /// FUN_1404070f0 lay it out (fonts 0..2 share the sys glyphs, cell 18x24,
 /// reference 18, spacing 5): `origin` is the top of the first line; each

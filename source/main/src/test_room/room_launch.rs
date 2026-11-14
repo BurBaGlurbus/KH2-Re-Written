@@ -1070,9 +1070,7 @@ pub(super) fn prepare_with(
             rendered: current.npcs.len(),
             loads: 0,
             bg_mask: current.state.setup.bg_mask,
-            banner: source
-                .place_name(current.world, current.area)
-                .map(|t| (t.clone(), 120)),
+            banner: place_banner(&source, current.world, current.area),
             guide: None,
             guide_hold: 0,
             visited: std::iter::once((current.world, current.area)).collect(),
