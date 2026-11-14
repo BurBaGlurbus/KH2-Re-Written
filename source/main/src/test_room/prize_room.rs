@@ -261,6 +261,21 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         true
     });
+    // A collected prize flies into its collector's middle, read live
+    // (FUN_1404130a0), and goes when its time is up or the collector is
+    // gone. [I] A member's middle is Sora's lift above where it stands.
+    let member_anchor = |m: &party_room::MemberRt| {
+        let p = m.follower.position;
+        [p[0], p[1] + body_lift, p[2]]
+    };
+    rt.orbs.retain_mut(|orb| {
+        let Some(f) = orb.flight else { return true };
+        let to = match f.by {
+            0 => Some(anchor),
+            k => party.get(k as usize - 1).map(member_anchor),
+        };
+        to.is_some_and(|to| orb.fly(to))
+    });
     // The prizes fall and wait to be collected.
     let at = player.position;
     let draw = player.abilities.draw;
@@ -316,7 +331,15 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
     }
     for (i, member) in collected.into_iter().rev() {
-        let orb = rt.orbs.remove(i);
+        // FUN_1403dbea0 → FUN_140413650: the prize takes off toward the
+        // collector, its pickup sound plays at the collector's middle, and
+        // the prize acts at once (FUN_1403dca50).
+        let to = match member.and_then(|k| party.get(k)) {
+            Some(m) => member_anchor(m),
+            None => anchor,
+        };
+        rt.orbs[i].take_off(to, member.map_or(0, |k| k as u8 + 1));
+        let orb = rt.orbs[i];
         let e = enemy_prizes::effect(orb.kind);
         if let Some(m) = member.and_then(|k| party.get_mut(k).map(|m| (k, m))) {
             let (k, m) = m;
@@ -337,11 +360,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                 }
                 m.heal_ticks = m.heal_ticks.max(heal);
             }
-            sound_at.push((
-                enemy_prizes::sounds(orb.kind).1,
-                "prize_pickup",
-                orb.position,
-            ));
+            sound_at.push((enemy_prizes::sounds(orb.kind).1, "prize_pickup", to));
             if e.hp > 0 {
                 m.hp = (m.hp + e.hp).min(m.max_hp);
             }
@@ -378,13 +397,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             }
             rt.heal_ticks = rt.heal_ticks.max(heal);
         }
-        // FUN_140413650: the descriptor's pickup sound, at the prize
-        // (FUN_1401de150).
-        sound_at.push((
-            enemy_prizes::sounds(orb.kind).1,
-            "prize_pickup",
-            orb.position,
-        ));
+        // FUN_140413650: the descriptor's pickup sound (FUN_1401de150).
+        sound_at.push((enemy_prizes::sounds(orb.kind).1, "prize_pickup", to));
         if e.hp > 0 {
             vitals.hp = (vitals.hp + e.hp).min(vitals.target.max_hp);
         }

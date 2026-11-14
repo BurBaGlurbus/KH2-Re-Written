@@ -59,7 +59,9 @@ pub fn heal_ticks(kind: u8) -> f32 {
     }
 }
 
-/// The pickup centre's height above the prize's origin (descriptor +4).
+/// How far the prize's drawn centre sits above the point it rests on
+/// (descriptor +4): FUN_1404132d0 lifts the prize this far off its ground
+/// contact, and FUN_140413540 tests the pickup from that contact.
 pub fn centre_height(kind: u8) -> f32 {
     const H: [f32; 9] = [12.6, 27., 38.4, 25.6, 12.8, 16., 28.8, 14.4, 27.2];
     H.get(kind as usize).copied().unwrap_or(0.)
@@ -162,6 +164,29 @@ pub struct Orb {
     pub age: u32,
     /// The starting point of a looping flip-book, from the spawn draws.
     pub seed: f32,
+    /// +0x16: the sprite's alpha, 0xff until the flight fades it.
+    pub alpha: u8,
+    /// Collected: flying into the collector (FUN_140413650 mode 0).
+    pub flight: Option<OrbFlight>,
+}
+
+/// FUN_140413650 mode 0's flight time (+0x3c = 40.0) and FUN_1404130a0's
+/// constants: the turn per tick is 30 / distance, at most 0.5934 rad.
+const FLIGHT_TICKS: f32 = 40.;
+const FLIGHT_TURN: f32 = 30.;
+const FLIGHT_TURN_MAX: f32 = 0.593_411_9;
+
+/// A collected prize's flight (FUN_140413650's fields): +0x2c the unit
+/// direction from the collector to the prize, +0x38 its first distance,
+/// +0x3c the ticks left; +0x48 the collector, as the caller's slot number.
+/// `raise` is the descriptor's centre height the flight is drawn by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrbFlight {
+    pub by: u8,
+    pub raise: f32,
+    pub dir: Vec3,
+    pub distance: f32,
+    pub left: f32,
 }
 
 impl Orb {
@@ -180,15 +205,87 @@ impl Orb {
             bounces: 0,
             age: 0,
             seed: r[1],
+            alpha: 0xff,
+            flight: None,
         }
+    }
+
+    /// The point the prize is drawn at: its resting point raised by the
+    /// descriptor's height.
+    pub fn centre(&self) -> Vec3 {
+        let p = self.position;
+        [p[0], p[1] + centre_height(self.kind), p[2]]
+    }
+
+    /// FUN_140413650 mode 0: the prize stops and starts its 40-tick flight
+    /// into `anchor`, the collector's target point (FUN_1403b55a0). The
+    /// caller plays the pickup sound at `anchor` and applies the prize
+    /// (FUN_1403dca50) on this same tick.
+    pub fn take_off(&mut self, anchor: Vec3, by: u8) {
+        self.take_off_raised(centre_height(self.kind), anchor, by);
+    }
+
+    /// `take_off` for a prize whose descriptor is not `centre_height`'s
+    /// (the Struggle's orbs): `raise` is its centre's height.
+    pub fn take_off_raised(&mut self, raise: f32, anchor: Vec3, by: u8) {
+        let p = self.position;
+        let c = [p[0], p[1] + raise, p[2]];
+        let mut dir = [c[0] - anchor[0], c[1] - anchor[1], c[2] - anchor[2]];
+        // FUN_140142080: normalise, returning the length.
+        let distance = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+        if distance != 0. {
+            for d in &mut dir {
+                *d /= distance;
+            }
+        }
+        self.velocity = [0.; 3];
+        self.flight = Some(OrbFlight {
+            by,
+            raise,
+            dir,
+            distance,
+            left: FLIGHT_TICKS,
+        });
+    }
+
+    /// FUN_1404130a0, one tick of the flight toward `anchor` (read live):
+    /// the distance shrinks with the time left, the direction turns about
+    /// the vertical by 30 / distance (capped), and the alpha fades with the
+    /// time. False when the time is up and the prize goes.
+    pub fn fly(&mut self, anchor: Vec3) -> bool {
+        self.age = self.age.saturating_add(1);
+        let Some(f) = self.flight.as_mut() else {
+            return true;
+        };
+        f.left -= 1.;
+        if f.left <= 0. {
+            return false;
+        }
+        let frac = f.left / FLIGHT_TICKS;
+        let distance = f.distance * frac;
+        let turn = (FLIGHT_TURN / distance).min(FLIGHT_TURN_MAX);
+        // FUN_1401aad20 → FUN_140141270 (rotation about y), applied as a row
+        // vector by FUN_14013f900.
+        let (s, c) = turn.sin_cos();
+        let [x, y, z] = f.dir;
+        f.dir = [c * x + s * z, y, c * z - s * x];
+        let h = f.raise;
+        self.position = [
+            anchor[0] + f.dir[0] * distance,
+            anchor[1] + f.dir[1] * distance - h,
+            anchor[2] + f.dir[2] * distance,
+        ];
+        self.alpha = (frac * 255.) as u8;
+        true
     }
 
     /// One tick of the fall and bounce [I: the exe's bounce constants were
     /// not traced; gravity is the actors' 0.408 and a bounce keeps half the
-    /// speed]. `floor` is the ground height below the orb.
+    /// speed]. `floor` is the ground height below the orb. A flying prize
+    /// moves only by `fly`.
     pub fn tick(&mut self, floor: f32) -> Option<u32> {
         self.age = self.age.saturating_add(1);
-        if self.landed {
+        if self.landed || self.flight.is_some() {
             return None;
         }
         let mut sound = None;
@@ -216,21 +313,18 @@ impl Orb {
         sound
     }
 
-    /// FUN_1403dc500: within 120 (+ Draw) horizontally and 30 vertically
-    /// of the prize's centre.
+    /// FUN_140413540 → FUN_1403dc500: once the prize has started to fall
+    /// (+0x28 bit 0, set by FUN_1404132d0 when its vertical speed turns
+    /// downward), within 120 (+ Draw) horizontally and 30 vertically of the
+    /// point it rests on. A flying prize is taken already.
     pub fn collected_by(&self, body: Vec3, draw: f32) -> bool {
-        if !self.landed {
+        if self.flight.is_some() || !(self.landed || self.velocity[1] <= 0.) {
             return false;
         }
-        let centre = [
-            self.position[0],
-            self.position[1] + centre_height(self.kind),
-            self.position[2],
-        ];
         let d = [
-            centre[0] - body[0],
-            centre[1] - body[1],
-            centre[2] - body[2],
+            self.position[0] - body[0],
+            self.position[1] - body[1],
+            self.position[2] - body[2],
         ];
         d[1].abs() <= 30. && d[0].hypot(d[2]) <= 120. + draw
     }
@@ -439,4 +533,31 @@ pub fn level_for(exp: u32, mut level: u8, needed: impl Fn(u8) -> Option<u32>) ->
         }
     }
     level
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_collected_prize_spirals_into_the_collector_and_fades() {
+        let mut orb = Orb::spawn(kind::BIG_HP, [100., 0., 0.], [0.5; 3]);
+        orb.landed = true;
+        let anchor = [0., 85., 0.];
+        assert!(orb.collected_by([0., 0., 0.], 0.));
+        orb.take_off(anchor, 0);
+        assert!(!orb.collected_by([0., 0., 0.], 0.));
+        let start = (100f32.powi(2) + (27f32 - 85.).powi(2)).sqrt();
+        let mut ticks = 0;
+        let mut last = start;
+        while orb.fly(anchor) {
+            ticks += 1;
+            let c = orb.centre();
+            let d = ((c[0] - anchor[0]).powi(2) + (c[1] - anchor[1]).powi(2) + c[2].powi(2)).sqrt();
+            assert!(d < last && (d - start * (40 - ticks) as f32 / 40.).abs() < 1e-2);
+            last = d;
+        }
+        assert_eq!(ticks, 39);
+        assert!(orb.alpha < 0x10 && orb.position[2] != 0.);
+    }
 }

@@ -1308,8 +1308,8 @@ pub fn tick(
                 .any(|r| r.owner == owner && !r.instance.is_released());
         }
     }
-    // The prizes on the ground (obj/PRIZE.mdlx, program 203): billboards at
-    // each prize's centre.
+    // The prizes on the ground and in flight (obj/PRIZE.mdlx, program 203):
+    // billboards at each prize's centre.
     if let (Some((dpd, prize)), Some(rt)) = (&fx.prize, game.enemy.as_ref()) {
         let mut list = Vec::new();
         let store = super::enemy_script::fighters_teamwork();
@@ -1321,13 +1321,11 @@ pub fn tick(
             let Some(frame) = prize.frame(orb.kind, orb.age, orb.seed) else {
                 continue;
             };
-            let centre = to_world([
-                orb.position[0],
-                orb.position[1] + player::enemy_prizes::centre_height(orb.kind),
-                orb.position[2],
-            ]);
+            let centre = to_world(orb.centre());
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], 0x80));
+            // The alpha byte (+0x16, 0xff full) as the draw's 0x80 scale.
+            let alpha = (u16::from(orb.alpha) * 0x80 / 0xff) as u8;
+            list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], alpha));
         }
         if !list.is_empty() {
             quads.push((dpd.clone(), [0xff; 16], 0, list));
@@ -1372,7 +1370,8 @@ pub fn tick(
                 s.orb.position[2],
             ]);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            list.extend(prize.quads(dpd, s.template, frame, [v[0], v[1], v[2]], 0x80));
+            let alpha = (u16::from(s.orb.alpha) * 0x80 / 0xff) as u8;
+            list.extend(prize.quads(dpd, s.template, frame, [v[0], v[1], v[2]], alpha));
         }
         if !list.is_empty() {
             let (tick, n) = (game.tick, list.len());

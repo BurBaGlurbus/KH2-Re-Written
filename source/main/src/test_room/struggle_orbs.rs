@@ -98,11 +98,23 @@ fn tick_orbs(
     world: &RoomWorld,
     sora: ([f32; 3], f32, bool),
     opponents: &[[f32; 3]],
+    lift: f32,
     sounds: &mut Vec<(u32, &'static str, [f32; 3])>,
 ) -> Vec<usize> {
     let mut taken = Vec::new();
     let store = enemy_script::fighters_teamwork();
+    // [I] A taker's middle is Sora's lift above where it stands.
+    let middle = |p: [f32; 3]| [p[0], p[1] + lift, p[2]];
     orbs.retain_mut(|s| {
+        // FUN_14040ff50 → FUN_140413650 mode 0: a taken orb flies into its
+        // taker (FUN_1404130a0) and goes when its time is up or the taker is.
+        if let Some(f) = s.orb.flight {
+            let to = match f.by {
+                0 => Some(sora.0),
+                k => opponents.get(k as usize - 1).copied(),
+            };
+            return to.is_some_and(|p| s.orb.fly(middle(p)));
+        }
         let [x, y, z] = s.orb.position;
         let floor = world.floor(x, z, y + 30.).unwrap_or(y.min(0.));
         // FUN_1404132d0's bounce plays the template's sound.
@@ -110,24 +122,27 @@ fn tick_orbs(
             sounds.push((BOUNCE_SOUND, "struggle_orb_bounce", s.orb.position));
         }
         let (at, draw, free) = sora;
-        let side = if free && reaches(&s.orb, at, draw) {
-            Some(0)
+        let taker = if free && reaches(&s.orb, at, draw) {
+            Some((0, at))
         } else {
             opponents
                 .iter()
-                .any(|&p| reaches(&s.orb, p, 0.))
-                .then_some(1)
+                .position(|&p| reaches(&s.orb, p, 0.))
+                .map(|i| (i + 1, opponents[i]))
         };
-        let Some(side) = side else {
+        let Some((by, body)) = taker else {
             return true;
         };
+        let side = by.min(1);
         if let Ok(mut t) = store.lock() {
             let v = t.count(side as i32).map_or(0, |c| c.value);
             t.set_count(side as i32, v + 1);
         }
         taken.push(side);
-        sounds.push((PICKUP_SOUND, "struggle_orb_pickup", s.orb.position));
-        false
+        let to = middle(body);
+        s.orb.take_off_raised(CENTRE, to, by as u8);
+        sounds.push((PICKUP_SOUND, "struggle_orb_pickup", to));
+        true
     });
     taken
 }
@@ -153,7 +168,8 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         .collect();
     let mut orbs = std::mem::take(&mut game.struggle_orbs);
     let mut sounds = Vec::new();
-    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, &mut sounds);
+    let lift = game.magic.as_ref().map_or(85., |m| m.src.body_lift);
+    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, lift, &mut sounds);
     game.sound_at.extend(sounds);
     game.struggle_orbs = orbs;
     for side in taken {
