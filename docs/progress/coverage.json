@@ -1901,6 +1901,22 @@
           ]
         },
         {
+          "id": "NATIVE-T700-01",
+          "label": "Route traps reach the walk paths of the object's spawn unit and of the area's units - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T700-enemy-script-services.md"
+          ]
+        },
+        {
+          "id": "NATIVE-T700-02",
+          "label": "Target searcher candidate test and posed TARGET shapes with their radii - translation, equivalence unproved",
+          "status": "PARTIAL",
+          "evidence": [
+            "docs/tasks/T700-enemy-script-services.md"
+          ]
+        },
+        {
           "id": "NATIVE-T212-02",
           "label": "World map manual lock, lock-on camera and target switch - translation, equivalence unproved",
           "status": "PARTIAL",
