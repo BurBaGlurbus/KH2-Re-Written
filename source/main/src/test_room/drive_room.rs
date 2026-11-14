@@ -911,6 +911,7 @@ struct Stash {
     weapon2_pax: Option<Arc<data::object_effect::Pax>>,
     /// Its body shapes (kind 1) and objentry weight (+0x50; Antiform 25).
     obj_shapes: Vec<object_collision::Entry>,
+    item_point: Option<object_collision::Entry>,
     weight: f32,
     /// Its two Keyblades' own sound banks (`Game::keyblade_banks`), and the
     /// bank files still to register (a new kit's).
@@ -1752,6 +1753,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 body: kit.body,
                 attack: kit.attack,
                 obj_shapes: kit.obj_shapes,
+                item_point: kit.item_point,
                 weight,
                 keyblade_banks: kit.weapon_banks,
                 bank_bytes: kit.bank_bytes,
@@ -1786,6 +1788,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         weapon_pax: std::mem::replace(&mut game.weapon_pax, incoming.weapon_pax),
         weapon2_pax: std::mem::replace(&mut game.weapon2_pax, incoming.weapon2_pax),
         obj_shapes: std::mem::replace(&mut game.sora_obj_shapes, incoming.obj_shapes),
+        item_point: std::mem::replace(&mut game.sora_item_point, incoming.item_point),
         weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
         keyblade_banks: std::mem::replace(&mut game.keyblade_banks, incoming.keyblade_banks),
         bank_bytes: Vec::new(),

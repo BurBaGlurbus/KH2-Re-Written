@@ -1206,6 +1206,7 @@ pub(super) fn prepare_with(
         player_target_shape: loaded.kit.target_shape,
         player_push_shapes: loaded.kit.push_shapes.clone(),
         sora_obj_shapes: loaded.kit.obj_shapes.clone(),
+        sora_item_point: loaded.kit.item_point,
         params: loaded.params,
         clips: loaded.kit.clips,
         world: loaded.world,

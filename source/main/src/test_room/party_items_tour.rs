@@ -27,7 +27,8 @@ pub fn captures() -> Vec<u64> {
     let mut c = Vec::new();
     for k in 0..SLOTS.len() as u64 {
         let s = FIRST + k * STEP;
-        c.extend([s - 5, s + 45, s + 90]);
+        // s + 22: the use sparkle at Sora's raised hand.
+        c.extend([s - 5, s + 22, s + 45, s + 90]);
     }
     c
 }

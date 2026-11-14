@@ -132,14 +132,44 @@ pub fn blade_tip(game: &Game, slot: usize) -> Option<Vec3> {
 /// this frame, as an object attached to it (FUN_1403d9fe0) sits.
 pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
     let pose = sora_pose(game);
-    // The clip's whole skeleton this frame; its HIT bones without one.
+    let m = model_bone(game, &pose, bone)?;
+    Some(pose.root.transform_point3(m.w_axis.truncate()))
+}
+
+/// Sora's bone `bone` in model space this frame: the clip's whole skeleton,
+/// its HIT bones without one.
+fn model_bone(game: &Game, pose: &SoraPose, bone: usize) -> Option<Mat4> {
     let clip = game.poses.get(&game.sora.player.pose_key());
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
     let all = clip
         .and_then(|&c| game.clip_poses.get(c))
         .and_then(|c| c.frame_bones(frame).get(bone).copied());
-    let m = all.or_else(|| pose.bones.as_ref()?.get(&bone).copied())?;
-    Some(pose.root.transform_point3(m.w_axis.truncate()))
+    all.or_else(|| pose.bones.as_ref()?.get(&bone).copied())
+}
+
+/// FUN_1403c9c00's centre of Sora's item point (`Game::sora_item_point`)
+/// in scene coordinates this frame: the entry's offset through its bone
+/// (FUN_1403b50f0, the y and z columns negated), raised by its height (the
+/// engine's y points down). None without the entry, where FUN_1403f6b30
+/// takes his position. [I] A plain-bone entry also needs obj+0x9b8 bit 10,
+/// taken as set for a posed player.
+pub fn sora_item_point(game: &Game) -> Option<Vec3> {
+    let c = game.sora_item_point?;
+    let pose = sora_pose(game);
+    let m = match usize::try_from(c.bone) {
+        Ok(b) if b < 0x4000 => {
+            pose.root
+                * model_bone(game, &pose, b)?
+                * Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.))
+        }
+        _ => pose.matrix(c.bone),
+    };
+    let local = Vec3::new(
+        c.position[0] as f32,
+        c.position[1] as f32,
+        c.position[2] as f32,
+    );
+    Some(m.transform_point3(local) + Vec3::Y * c.position_height as f32)
 }
 
 /// [`sora_bone`] only when it is a finite point (a blend can leave a bone

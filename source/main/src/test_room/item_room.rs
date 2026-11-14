@@ -171,6 +171,14 @@ pub fn request(game: &mut Game, slot: usize, tick: u64) {
 /// One tick: the use trigger consumes the slot and queues the heal; due
 /// heals land.
 pub fn tick(game: &mut Game, tick: u64) {
+    // Where the use sparkle starts if the trigger comes this tick: his
+    // item point (his raised hand), else his position.
+    let item_point = game
+        .items
+        .as_ref()
+        .is_some_and(|rt| rt.using.is_some())
+        .then(|| drive_fx::sora_item_point(game))
+        .flatten();
     let Game {
         sora: Fighter { player, vitals, .. },
         items,
@@ -191,17 +199,34 @@ pub fn tick(game: &mut Game, tick: u64) {
         // FUN_1403f6790: the slot empties at the trigger.
         rt.pending.push((HEAL_DELAY, *id));
         *id = 0;
-        // FUN_1403f6b30's first update: system element 0 (se000 #100) at
-        // the user.
+        // FUN_1403f6b30's first update: system element 0 (se000 #100)
+        // starts unbound and its translation is replaced by the centre of
+        // the user's kind-8 entry (FUN_1403b5650(user, 8, -1) then
+        // FUN_1403c9c00), else by his position (FUN_1403b5b40). It stays
+        // where it started.
         if let Some(pax) = system.clone() {
+            let anchor = match item_point {
+                Some(at) => drive_fx::Anchor::World {
+                    at,
+                    pitch: 0.,
+                    yaw: 0.,
+                },
+                None => drive_fx::Anchor::Sora,
+            };
             fx_queue.push(drive_fx::Placed {
                 req: drive_fx::FxRequest {
                     pax,
                     id: 0,
                     owner: 0xff,
                 },
-                anchor: drive_fx::Anchor::Sora,
+                anchor,
             });
+            if let Some(file) = log.as_mut() {
+                let record = serde_json::json!({"event":"item_use_fx","tick":tick,
+                    "at":item_point.map(|p| p.to_array()),"sora":player.position});
+                let _ = serde_json::to_writer(&mut *file, &record);
+                let _ = std::io::Write::write_all(file, b"\n");
+            }
         }
     }
     // FUN_1403f6960: the heal waits out its delay whatever Sora does.
@@ -220,7 +245,8 @@ pub fn tick(game: &mut Game, tick: u64) {
             continue;
         };
         // Thirty updates later the item's own element (101..104) starts
-        // on the target, bound to bone 0x4009.
+        // bound to the target; its PAX bone is 0x4009 (the kind-9 centre,
+        // 105 above Sora's origin) and flag 4 keeps only the position.
         if let Some(pax) = system.clone() {
             fx_queue.push(drive_fx::Placed {
                 req: drive_fx::FxRequest {

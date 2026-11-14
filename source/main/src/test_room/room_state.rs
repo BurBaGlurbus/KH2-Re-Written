@@ -70,6 +70,9 @@ pub struct Game {
     /// Sora's body shapes (kind 1, the shown kit's): what battle objects
     /// push each other with (FUN_14040ad70).
     pub sora_obj_shapes: Vec<object_collision::Entry>,
+    /// Sora's item point (the shown kit's kind-8 entry,
+    /// `CharacterKit::item_point`).
+    pub sora_item_point: Option<object_collision::Entry>,
     pub clips: Clips,
     pub world: RoomWorld,
     /// The room's own Sora.
