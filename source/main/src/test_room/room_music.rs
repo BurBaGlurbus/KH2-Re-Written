@@ -148,12 +148,13 @@ pub fn music_tick(
     if target != m.battle {
         m.counter += 1;
         let need = if target { 45 } else { 120 };
-        if m.since_reset <= 30 || m.counter >= need {
+        // A track still decoding holds the switch until it is ready (the
+        // state is not taken without its music).
+        if (m.since_reset <= 30 || m.counter >= need)
+            && let (Some(field), Some(battle)) = (&m.clips[0], &m.clips[1])
+        {
             m.battle = target;
             m.counter = 0;
-            let (Some(field), Some(battle)) = (&m.clips[0], &m.clips[1]) else {
-                return;
-            };
             if let Ok(mut mixer) = output.mixer.lock() {
                 if target {
                     mixer.fade(MUSIC_KEYS[0], 0., FIELD_PAUSE, audio::FadeEnd::Pause);

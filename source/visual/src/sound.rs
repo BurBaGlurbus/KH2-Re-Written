@@ -4,7 +4,8 @@
 //! `se/obj/seNNN` replacement asset.
 use audio::Clip;
 use data::{original_payload, probe_source::ProbeSource, replacement_payload, scd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 /// Reads a bank: the entry's original payload, or its named replacement.
 pub fn load_bank(
@@ -136,9 +137,31 @@ pub fn unplaced_gain(raw: f32, bus: u8, music: bool) -> f32 {
     }
 }
 
+/// Streams at most this long (encoded) are decoded ahead when their bank is
+/// registered (`Banks::warm_fresh`): effects and voice lines, not the long
+/// ambient and music streams.
+const WARM_STREAM_MAX: usize = 1 << 20;
+/// Decoded bytes one warm pass may add (the clip trim keeps the total).
+const WARM_BUDGET: usize = 64 << 20;
+
+/// A warm thread starts after this (past a load's first frames) and rests
+/// between streams, so it stays out of the game's way.
+const WARM_SETTLE: std::time::Duration = std::time::Duration::from_millis(2500);
+const WARM_REST: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// Clips a warm thread decoded, waiting to be taken in.
+type Warmed = Arc<Mutex<Vec<((u16, usize), Option<Clip>)>>>;
+
 #[derive(Default)]
 pub struct Banks {
-    banks: HashMap<u16, Vec<u8>>,
+    banks: HashMap<u16, Arc<Vec<u8>>>,
+    /// Banks registered since the last `warm_fresh`.
+    fresh: Vec<u16>,
+    /// Streams decoded or handed to a warm thread already.
+    asked: HashSet<(u16, usize)>,
+    warmed: Warmed,
+    /// Streams `request` had to decode itself, and their time (ms).
+    main_decodes: (u64, f64),
     decoded: HashMap<(u16, usize), Option<Clip>>,
     /// When each decoded clip was last asked for (a counter of requests).
     used: HashMap<(u16, usize), u64>,
@@ -155,8 +178,123 @@ impl Banks {
     /// Registers a bank under the number in its own table header.
     pub fn insert(&mut self, bytes: Vec<u8>) -> Result<u16, Box<dyn std::error::Error>> {
         let number = scd::read(&bytes)?.number;
-        self.banks.insert(number, bytes);
+        self.banks.insert(number, Arc::new(bytes));
+        self.fresh.push(number);
+        // New bytes under the number: its old clips are not its own.
+        self.asked.retain(|k| k.0 != number);
         Ok(number)
+    }
+
+    /// Decodes, on a background thread, the short streams of the banks
+    /// registered since the last call and every stream of the sounds `ids`
+    /// (an area's ambient beds), so their first play does not decode on the
+    /// game's thread. What it decodes is taken in by `request`.
+    /// Nothing is decoded ahead when `on` is false (the launcher's Preload
+    /// setting is off) or with `KH2RW_NO_SOUND_WARM=1`.
+    pub fn warm_fresh(&mut self, ids: &[u32], on: bool) {
+        let fresh = std::mem::take(&mut self.fresh);
+        if !on || (fresh.is_empty() && ids.is_empty()) || crate::env::is_set("KH2RW_NO_SOUND_WARM")
+        {
+            return;
+        }
+        let mut jobs: Vec<(u16, usize, Arc<Vec<u8>>)> = Vec::new();
+        let mut add =
+            |asked: &mut HashSet<(u16, usize)>, number: u16, audio: usize, bytes: &Arc<Vec<u8>>| {
+                if asked.insert((number, audio)) {
+                    jobs.push((number, audio, Arc::clone(bytes)));
+                }
+            };
+        for &id in ids {
+            let (number, no) = ((id / 1000) as u16, (id % 1000) as usize);
+            let Some(bytes) = self.banks.get(&number) else {
+                continue;
+            };
+            let Ok(Some(sound)) = scd::read(bytes).and_then(|b| b.sound(no)) else {
+                continue;
+            };
+            let streams = sound
+                .audio
+                .iter()
+                .copied()
+                .chain(sound.items.iter().filter_map(|i| i.audio));
+            for audio in streams {
+                if !self.decoded.contains_key(&(number, audio as usize)) {
+                    add(&mut self.asked, number, audio as usize, bytes);
+                }
+            }
+        }
+        for number in fresh {
+            let Some(bytes) = self.banks.get(&number) else {
+                continue;
+            };
+            let Ok(bank) = scd::read(bytes) else {
+                continue;
+            };
+            for audio in 0..bank.audio_count() {
+                if bank
+                    .stream_size(audio)
+                    .is_some_and(|n| n <= WARM_STREAM_MAX)
+                    && !self.decoded.contains_key(&(number, audio))
+                {
+                    add(&mut self.asked, number, audio, bytes);
+                }
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        let out = Arc::clone(&self.warmed);
+        let spawned = std::thread::Builder::new()
+            .name("sound warm".into())
+            .spawn(move || {
+                audio::memory::lower_this_thread();
+                std::thread::sleep(WARM_SETTLE);
+                let mut used = 0;
+                for (number, audio, bytes) in jobs {
+                    if used > WARM_BUDGET {
+                        break;
+                    }
+                    std::thread::sleep(WARM_REST);
+                    let Ok(bank) = scd::read(&bytes) else {
+                        continue;
+                    };
+                    let Ok(pcm) = bank.decode(audio) else {
+                        continue;
+                    };
+                    let clip = pcm.map(|pcm| Clip {
+                        channels: pcm.channels,
+                        rate: pcm.rate,
+                        loop_frames: Some((pcm.loop_start, pcm.loop_end)),
+                        samples: pcm.samples.into(),
+                    });
+                    used += clip
+                        .as_ref()
+                        .map_or(0, |c| c.samples.len() * size_of::<i16>());
+                    if let Ok(mut out) = out.lock() {
+                        out.push(((number, audio), clip));
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("Sound warm not started: {e}");
+        }
+    }
+
+    /// Takes in what the warm threads decoded (newest in the clip trim's
+    /// order, so a trim drops it after older clips).
+    fn take_warm(&mut self) {
+        let Ok(mut warmed) = self.warmed.try_lock() else {
+            return;
+        };
+        if warmed.is_empty() {
+            return;
+        }
+        for (key, clip) in warmed.drain(..) {
+            if self.banks.contains_key(&key.0) && self.asked.contains(&key) {
+                self.decoded.entry(key).or_insert(clip);
+                self.used.entry(key).or_insert(self.requests);
+            }
+        }
     }
 
     /// Past `budget` bytes the clips asked for longest ago are dropped (a
@@ -190,7 +328,7 @@ impl Banks {
 
     /// Banks held and their bytes, sounds decoded and their bytes.
     pub fn census(&self) -> (usize, usize, usize, usize) {
-        let bank_bytes = self.banks.values().map(Vec::len).sum();
+        let bank_bytes = self.banks.values().map(|b| b.len()).sum();
         let clip_bytes = self
             .decoded
             .values()
@@ -198,6 +336,12 @@ impl Banks {
             .map(|c| c.samples.len() * size_of::<i16>())
             .sum();
         (self.banks.len(), bank_bytes, self.decoded.len(), clip_bytes)
+    }
+
+    /// Streams decoded on the caller's thread at their first play, and
+    /// their total time (ms).
+    pub fn main_decodes(&self) -> (u64, f64) {
+        self.main_decodes
     }
 
     pub fn numbers(&self) -> Vec<u16> {
@@ -209,6 +353,7 @@ impl Banks {
     /// Resolves `id`; None when its bank is not loaded or the sound is
     /// outside it (the engine drops such requests).
     pub fn request(&mut self, id: u32) -> Result<Option<Request>, Box<dyn std::error::Error>> {
+        self.take_warm();
         let (number, no) = ((id / 1000) as u16, (id % 1000) as usize);
         let Some(bytes) = self.banks.get(&number) else {
             return Ok(None);
@@ -252,12 +397,16 @@ impl Banks {
             let decoded = match self.decoded.entry((number, audio as usize)) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(bank.decode(audio as usize)?.map(|pcm| Clip {
+                    let started = std::time::Instant::now();
+                    let clip = bank.decode(audio as usize)?.map(|pcm| Clip {
                         channels: pcm.channels,
                         rate: pcm.rate,
                         loop_frames: Some((pcm.loop_start, pcm.loop_end)),
                         samples: pcm.samples.into(),
-                    }))
+                    });
+                    self.main_decodes.0 += 1;
+                    self.main_decodes.1 += started.elapsed().as_secs_f64() * 1e3;
+                    e.insert(clip)
                 }
             };
             if let Some(clip) = decoded {

@@ -89,8 +89,9 @@ pub struct Settings {
     pub touch: visual::touch_settings::TouchSettings,
 }
 
-/// The quick start as it is now: the game folder, then preloading.
-pub const QUICK_START: u32 = 1;
+/// The quick start as it is now: the game folder, preloading, then the
+/// Skate 3 disc (2: the Skate 3 step added, so it is asked once again).
+pub const QUICK_START: u32 = 2;
 
 pub fn load_settings(dir: &Path) -> Settings {
     read_limited(&dir.join(SETTINGS), CONFIG_LIMIT)

@@ -227,6 +227,31 @@ pub fn start_area_job_with(
         .ok()
 }
 
+/// The ambient beds of the areas `area`'s exits lead to (and its own), to
+/// decode before Sora walks in (`Banks::warm_fresh`).
+pub fn neighbour_ambients(
+    info: &Option<(u8, visual::footsteps::WorldInfo)>,
+    area: &LoadedArea,
+) -> Vec<u32> {
+    let mut ids: Vec<u32> = Vec::new();
+    let exits = area
+        .state
+        .objects
+        .iter()
+        .filter(|o| o.point.kind == 1)
+        .map(|o| o.point.exit_area());
+    for a in std::iter::once(area.area).chain(exits) {
+        if let Some(id) = room_ambient(info, area.world, a)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    // A town's areas share a few beds; more than these are left to the door.
+    ids.truncate(4);
+    ids
+}
+
 /// The scene root every room part hangs under.
 #[derive(Resource)]
 pub struct SceneRoot(pub Entity);
@@ -639,6 +664,7 @@ pub fn area_transition(
     game.world = RoomWorld::Map(MapWorld::new(collision));
     game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
     game.ambient = room_ambient(&game.step_info, next.world, next.area);
+    game.warm_sounds = neighbour_ambients(&game.step_info, &next);
     game.sound_range =
         audio::spatial::silence_range(room_rate(&game.step_info, next.world, next.area));
     let (position, yaw) = next.player;

@@ -64,11 +64,43 @@ mod system {
         unsafe { GetAsyncKeyState(VK_SHIFT) < 0 }
     }
 
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+    }
+
+    /// THREAD_PRIORITY_LOWEST.
+    pub fn lower_thread() -> bool {
+        // SAFETY: the pseudo handle of the calling thread needs no closing.
+        unsafe { SetThreadPriority(GetCurrentThread(), -2) != 0 }
+    }
+
     pub fn trim() -> bool {
         // SAFETY: the pseudo handle needs no closing; the call only marks this
         // process's own pages as trimmable.
         unsafe { K32EmptyWorkingSet(GetCurrentProcess()) != 0 }
     }
+}
+
+std::thread_local! {
+    static LOWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs the calling thread below the game's own (work read ahead in the
+/// background: the game's frames come first when every core is busy).
+pub fn lower_this_thread() {
+    LOWERED.with(|l| l.set(true));
+    #[cfg(windows)]
+    {
+        system::lower_thread();
+    }
+}
+
+/// Whether `lower_this_thread` ran on this thread (threads it starts for
+/// the same work lower themselves too).
+pub fn this_thread_lowered() -> bool {
+    LOWERED.with(std::cell::Cell::get)
 }
 
 /// Lets go of this process's resident pages; whether the system did.

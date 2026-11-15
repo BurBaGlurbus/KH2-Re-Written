@@ -52,7 +52,8 @@ const KEY_CURSOR: u32 = 3000;
 
 /// Whether this screen is the quick start's, on the first-run menu.
 pub(super) fn quick(l: &Launcher) -> bool {
-    matches!(l.screen, Screen::Ask(_)) || (l.quick && matches!(l.screen, Screen::Pick))
+    matches!(l.screen, Screen::Ask(_) | Screen::AskSkate(_))
+        || (l.quick && matches!(l.screen, Screen::Pick))
 }
 
 /// The row slots of the current screen: their anchors (logical) and the
@@ -222,10 +223,10 @@ pub(super) fn across(l: &Launcher) -> bool {
 /// 20 frames), and the key help (node 3).
 fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let q = quick_layout(l);
-    let step = if q.across {
-        "Preload all assets for less lag?"
-    } else {
-        "Locate the game folder"
+    let step = match l.screen {
+        Screen::Ask(_) => "Preload all assets for less lag?",
+        Screen::AskSkate(_) => "Locate Skate 3 for Skate 3 physics?",
+        _ => "Locate the game folder",
     };
     let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];
     let (_, root) = l.menu.sequence(
@@ -377,7 +378,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Bosses(_) => "Bosses".into(),
         Screen::Loading(run, _) => format!("Loading {}", run.name),
         Screen::Problem { title, .. } => title.clone(),
-        Screen::Ask(_) | Screen::Boot => String::new(),
+        Screen::Ask(_) | Screen::AskSkate(_) | Screen::Boot => String::new(),
     };
     // The screen's own text fades with its panel.
     let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
@@ -509,7 +510,7 @@ fn body(l: &Launcher, p: &Paint, f: &mut Ui2dFrame, fade: f32) {
                 say(f, &mut y, t, white);
             }
         }
-        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), _) => {
+        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), ..) => {
             say(f, &mut y, &plain(path), grey)
         }
         Screen::Pick => say(

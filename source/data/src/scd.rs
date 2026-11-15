@@ -273,6 +273,12 @@ impl Bank<'_> {
         Ok(Some(sound))
     }
 
+    /// The stored size of audio stream `index` (its header's first word).
+    pub fn stream_size(&self, index: usize) -> Option<usize> {
+        let at = *self.audio.get(index)?;
+        u32_at(self.bytes, at).ok().map(|n| n as usize)
+    }
+
     /// Decodes audio stream `index`; None for an empty stream (codec −1).
     pub fn decode(&self, index: usize) -> io::Result<Option<Pcm>> {
         let at = *self

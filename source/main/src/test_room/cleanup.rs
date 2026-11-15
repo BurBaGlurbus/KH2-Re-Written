@@ -109,7 +109,9 @@ pub fn census(
         "muted":mixer.as_ref().map(|m| m.muted),"silent":mixer.as_ref().map(|m| m.silent),
         "loop_keys":mixer.as_ref().map(|m| m.loop_keys.clone()),
         "placed":census.audio.placed.len(),"owned":census.audio.owned.len(),
-        "ambient":census.audio.ambient});
+        "ambient":census.audio.ambient,
+        "main_decodes":census.audio.banks.main_decodes(),
+        "read_ahead":crate::area::read_ahead::held()});
     let place = serde_json::json!({"actors":census.gallery.actors.len(),
         "actor_garbage":census.gallery.garbage_len(),
         "npc_kinds":census.area.as_ref().map(|a| a.source.kinds.len()),

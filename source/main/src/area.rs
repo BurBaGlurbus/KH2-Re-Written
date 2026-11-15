@@ -29,6 +29,7 @@ use visual::{
 
 mod loading;
 mod places;
+pub mod read_ahead;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

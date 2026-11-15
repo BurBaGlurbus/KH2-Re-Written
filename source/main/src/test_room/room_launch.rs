@@ -1052,6 +1052,9 @@ pub(super) fn prepare_with(
         .area
         .as_ref()
         .and_then(|(_, a)| room_ambient(&loaded.step_info, a.world, a.area));
+    let warm_sounds = loaded.area.as_ref().map_or_else(Vec::new, |(_, a)| {
+        super::room_area::neighbour_ambients(&loaded.step_info, a)
+    });
     let area_res = loaded.area.map(|(mut source, mut current)| {
         let here = (current.world, current.area, current.state.entrance);
         enemy::world::set_place(enemy::world::Place {
@@ -1478,6 +1481,7 @@ pub(super) fn prepare_with(
         party_voices: HashMap::new(),
         keyblade_banks: [None; 2],
         pending_banks: Vec::new(),
+        warm_sounds,
         party_push: Vec::new(),
         talking: false,
         rc_queued: false,

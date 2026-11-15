@@ -442,6 +442,9 @@ pub struct Game {
     /// in `pending_banks` until `play_sounds` registers them.
     pub keyblade_banks: [Option<u16>; 2],
     pub pending_banks: Vec<Vec<u8>>,
+    /// Sounds to decode ahead off the game's thread (the ambient beds of
+    /// the areas next door, `Banks::warm_fresh` in `play_sounds`).
+    pub warm_sounds: Vec<u32>,
     /// The vacuums' pull on each party member this tick (boss::requests).
     pub party_push: Vec<[f32; 3]>,
     /// Field talk: control locked, and this tick's reaction / advance

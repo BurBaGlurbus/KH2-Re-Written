@@ -236,7 +236,12 @@ impl AreaSource {
             .ok_or("world index outside the world table")?;
         let name = format!("{code}{area:02}");
         let mut timer = crate::load_timer::LoadTimer::new();
-        let map = self.library.read(&format!("map/{name}.map"))?;
+        // The map decoded ahead while Sora stood next door (`read_ahead`).
+        let mut ahead = read_ahead::take(&self.source, &name);
+        let map = match ahead.as_mut() {
+            Some(parts) => std::mem::take(&mut parts.map),
+            None => self.library.read(&format!("map/{name}.map"))?,
+        };
         let ard_bytes = self
             .library
             .read(&format!("ard/{}/{name}.ard", self.language))?;
@@ -338,23 +343,31 @@ impl AreaSource {
         timer.mark("area: area scripts");
         let programs = location.programs;
         // The map's remaster images: its textures' (and its effects').
-        let replacements = self
-            .library
-            .read_map_replacements(&format!("map/{name}.map"))
-            .unwrap_or_default();
+        let replacements = match ahead.as_mut() {
+            Some(parts) => std::mem::take(&mut parts.replacements),
+            None => self
+                .library
+                .read_map_replacements(&format!("map/{name}.map"))
+                .unwrap_or_default(),
+        };
+        let ahead_effects = ahead.as_mut().map(|p| (p.pax.take(), p.occluders.take()));
         // The room and its map objects decode on a thread of their own while
         // the townspeople and music load (neither reads the other).
         let (room, bobs, npcs, deferred, scripts, lines, music) = std::thread::scope(|s| {
-            let scenery = s.spawn(|| {
-                let room = load_room_archive(&map, None, &replacements).map_err(|e| e.to_string());
-                let bobs = visual::scenery::load(&map, &replacements).unwrap_or_else(|e| {
-                    eprintln!("{name}: map objects not loaded: {e}");
-                    visual::scenery::LoadedBobs {
-                        models: Vec::new(),
-                        placements: Vec::new(),
-                    }
-                });
-                (room, bobs)
+            let scenery = s.spawn(|| match ahead {
+                Some(parts) => (parts.room, parts.bobs),
+                None => {
+                    let room =
+                        load_room_archive(&map, None, &replacements).map_err(|e| e.to_string());
+                    let bobs = visual::scenery::load(&map, &replacements).unwrap_or_else(|e| {
+                        eprintln!("{name}: map objects not loaded: {e}");
+                        visual::scenery::LoadedBobs {
+                            models: Vec::new(),
+                            placements: Vec::new(),
+                        }
+                    });
+                    (room, bobs)
+                }
             });
             let (npcs, deferred, scripts, lines) =
                 self.townspeople(code, area, &state, &spawns, &types);
@@ -369,8 +382,12 @@ impl AreaSource {
         let collision = map_collision(&map, state.setup.bg_mask)?;
         let crowds = self.crowds(&spawns, &collision);
         timer.mark("area: crowds");
-        let pax = map_pax(&map, &replacements).map(Arc::new);
-        let occluders = map_occluders(&map).map(Arc::new);
+        let (pax, occluders) = ahead_effects.unwrap_or_else(|| {
+            (
+                map_pax(&map, &replacements).map(Arc::new),
+                map_occluders(&map).map(Arc::new),
+            )
+        });
         timer.mark("area: collision and map effects");
         let save_points = self.save_points(&spawns);
         let save_entrances = self.save_entrances(&spawns);
@@ -435,6 +452,21 @@ impl AreaSource {
                     .then_some((Vec3::ZERO, 0.))
             })
             .ok_or_else(|| format!("{name} has no player spawn for entrance {entrance}"))?;
+        // The areas this one's exits lead to are decoded next, in the
+        // background (`read_ahead`).
+        read_ahead::want(
+            &self.source,
+            read_ahead::neighbour_maps(
+                code,
+                area,
+                state
+                    .objects
+                    .iter()
+                    .filter(|o| o.point.kind == 1)
+                    .map(|o| o.point.exit_area()),
+            ),
+            &name,
+        );
         Ok((
             room,
             LoadedArea {

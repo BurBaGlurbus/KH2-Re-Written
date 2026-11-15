@@ -18,10 +18,15 @@ where
         return (0..n).map(f).collect();
     }
     let f = &f;
+    // Work read ahead in the background stays below the game's thread.
+    let low = audio::memory::this_thread_lowered();
     let mut parts: Vec<(usize, Result<T, E>)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|t| {
                 scope.spawn(move || {
+                    if low {
+                        audio::memory::lower_this_thread();
+                    }
                     (t..n)
                         .step_by(threads)
                         .map(|i| (i, f(i)))

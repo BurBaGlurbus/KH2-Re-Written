@@ -543,6 +543,11 @@ pub fn play_sounds(
             eprintln!("Sound bank {number} not registered: {error}");
         }
     }
+    // With the Preload setting, banks registered since last tick and the
+    // next areas' ambient beds decode on a thread of their own before they
+    // first play.
+    let warm = std::mem::take(&mut game.warm_sounds);
+    audio.banks.warm_fresh(&warm, crate::preload::wanted());
     // The blows a party member takes play at it (FUN_1403dadf0 at the
     // struck target); its battle lines go to its voice player.
     let mut lines = Vec::new();

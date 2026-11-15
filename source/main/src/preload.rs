@@ -9,6 +9,12 @@
 //! A PC with less memory than the packages reads only as much as fits
 //! beside the game (`budget`).
 //!
+//! During play the setting also keeps the next things decoded ahead, off the
+//! game's thread: the maps of the areas next door (`crate::area::read_ahead`)
+//! and the short sounds of each bank and the next areas' ambient beds
+//! (`visual::sound::Banks::warm_fresh`). The Drive forms' kits and a called
+//! summon's model are built ahead with the setting or without it.
+//!
 //! [launcher design, not the original's: the original reads on demand.]
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -818,6 +818,14 @@ pub fn tick(
         }
     }
     if let Some(cmd) = game.summon_request.take() {
+        // The summon decodes while Sora calls it (`prepare_ahead`).
+        if let Some(row) = game
+            .summons
+            .as_ref()
+            .and_then(|s| s.rows.iter().find(|r| r.command == cmd))
+        {
+            prepare_ahead(&gallery.source, row.object);
+        }
         match start(game, cmd, tick) {
             // FUN_140405440: element 0x13 of the system container
             // (FUN_1403f6590, 00effect) starts on Sora with the call
@@ -1618,29 +1626,26 @@ fn spawn(
 ) -> Result<Actor, String> {
     let command = row.command;
     let source = gallery.source.clone();
-    let mut library = data::path_lookup::Library::open(&source).map_err(|e| e.to_string())?;
-    let objects = objentry::read(&library.read("00objentry.bin").map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let object = objects
-        .iter()
-        .find(|o| o.object_id == u32::from(row.object))
-        .ok_or("summon object absent from objentry")?;
-    let entry = plain_entry(&source, object).map_err(|e| e.to_string())?;
-    let kind = Arc::new(load_entry_kind(&source, &entry).map_err(|e| e.to_string())?);
-    // The model's ATTACK shapes and its motions' attack windows (frame
-    // trigger range 10), as the battle objects' (FUN_1403d1730's volumes).
-    let attacks = library
-        .read(&format!("obj/{}.mdlx", entry.model_name))
-        .ok()
-        .and_then(|bytes| {
-            let e = super::bar_entry_typed(&bytes, 23).ok()?;
-            data::object_collision::read(e).ok()
-        })
-        .map(|c| super::enemy_combat::attack_shapes(&c, kind.model.skinning.bones.len()))
-        .unwrap_or_default();
-    let clips = Arc::new(build_clips(&kind, |m| {
-        Ok(super::enemy_combat::motion_attack_windows(m, &attacks))
-    })?);
+    let started = std::time::Instant::now();
+    let parts = prepared(&source, row.object)?;
+    game.event(
+        serde_json::json!({"event":"summon_parts","object":row.object,
+        "wait_ms":started.elapsed().as_secs_f64() * 1e3,"decode_ms":parts.ms}),
+    );
+    let Prepared {
+        objects,
+        object,
+        entry,
+        kind,
+        attacks,
+        clips,
+        speeds,
+        holds,
+        flight,
+        ..
+    } = &*parts;
+    let (objects, kind, attacks, clips) =
+        (&**objects, kind.clone(), attacks.clone(), clips.clone());
     let sstm = game
         .summons
         .as_ref()
@@ -1680,7 +1685,7 @@ fn spawn(
         None,
     )?;
     let friend = Personality::of_character(object.character).map(|p| {
-        let (walk, run) = prty_speeds(&mut library, object.neo_moveset).unwrap_or((2., 8.));
+        let (walk, run) = speeds.unwrap_or((2., 8.));
         Friend::new(p, walk, run)
     });
     brain.make_summon(object.object_id, friend);
@@ -1700,7 +1705,7 @@ fn spawn(
                 .collect(),
         );
     }
-    brain.set_capture_holds(capture_holds(&mut library, object));
+    brain.set_capture_holds(holds.clone());
     if let Some(d) = game.second_deck.as_ref() {
         brain.set_commands(
             d.commands
@@ -1716,7 +1721,7 @@ fn spawn(
         brain.trace();
     }
     brain.player_yaw = game.sora.player.yaw;
-    brain.set_spawner(Box::new(Spawner::new(source.clone(), &objects)));
+    brain.set_spawner(Box::new(Spawner::new(source.clone(), objects)));
     brain.fx.drawn = true;
     brain.fx.anchor = Some(player::magic::Anchor::Summon);
     brain.fx.key_base = super::enemy_script::SUMMON_FX_KEY;
@@ -1762,11 +1767,113 @@ fn spawn(
         traced: std::env::var_os("KH2_SUMMON_TRACE").is_some(),
         made: Default::default(),
         made_absent: Default::default(),
-        flight_spec: prty_words(&mut library, 0x3e).map(|w| {
+        flight_spec: flight.map(|w| {
             let mut p = actor_physics::ObjParams::defaults(sstm.fall_max);
             p.apply_prty(&w);
             p
         }),
+    })
+}
+
+/// What a summon's spawn reads that depends on its object alone, decoded
+/// on a worker when it is called (`prepare_ahead`, during the call's wait)
+/// and kept for the session (a handful of summons).
+struct Prepared {
+    objects: Arc<Vec<objentry::ObjectEntry>>,
+    object: objentry::ObjectEntry,
+    entry: super::enemy_catalog::Entry,
+    kind: Arc<Kind>,
+    attacks: Attacks,
+    clips: Arc<Clips>,
+    speeds: Option<(f32, f32)>,
+    holds: std::collections::HashMap<i32, Vec<(i16, i16)>>,
+    flight: Option<[u32; 13]>,
+    /// Decode time (ms).
+    ms: f64,
+}
+
+type Attacks = std::collections::HashMap<u8, Vec<super::enemy_combat::HitShape>>;
+type PreparedSlot = Arc<std::sync::OnceLock<Result<Arc<Prepared>, String>>>;
+type PreparedSlots = std::sync::Mutex<std::collections::HashMap<(usize, u16), PreparedSlot>>;
+
+/// Prepared summons by (source, object id).
+fn prepared_slots() -> &'static PreparedSlots {
+    static SLOTS: std::sync::OnceLock<PreparedSlots> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(Default::default)
+}
+
+fn slot(source: &Arc<data::probe_source::ProbeSource>, object: u16) -> PreparedSlot {
+    let key = (Arc::as_ptr(source) as usize, object);
+    let mut slots = prepared_slots().lock().unwrap_or_else(|e| e.into_inner());
+    slots.entry(key).or_default().clone()
+}
+
+/// Starts decoding summon `object` on a worker unless it is decoded or
+/// decoding.
+pub fn prepare_ahead(source: &Arc<data::probe_source::ProbeSource>, object: u16) {
+    let slot = slot(source, object);
+    if slot.get().is_some() {
+        return;
+    }
+    let source = Arc::clone(source);
+    let _ = std::thread::Builder::new()
+        .name("summon read-ahead".into())
+        .spawn(move || {
+            slot.get_or_init(|| prepare(&source, object).map(Arc::new));
+        });
+}
+
+/// The decoded summon: waits for its worker, or decodes it here when none
+/// was started.
+fn prepared(
+    source: &Arc<data::probe_source::ProbeSource>,
+    object: u16,
+) -> Result<Arc<Prepared>, String> {
+    slot(source, object)
+        .get_or_init(|| prepare(source, object).map(Arc::new))
+        .clone()
+}
+
+fn prepare(source: &Arc<data::probe_source::ProbeSource>, object: u16) -> Result<Prepared, String> {
+    let started = std::time::Instant::now();
+    let mut library = data::path_lookup::Library::open(source).map_err(|e| e.to_string())?;
+    let objects = objentry::read(&library.read("00objentry.bin").map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let object = objects
+        .iter()
+        .find(|o| o.object_id == u32::from(object))
+        .ok_or("summon object absent from objentry")?
+        .clone();
+    let entry = plain_entry(source, &object).map_err(|e| e.to_string())?;
+    let kind = Arc::new(load_entry_kind(source, &entry).map_err(|e| e.to_string())?);
+    // The model's ATTACK shapes and its motions' attack windows (frame
+    // trigger range 10), as the battle objects' (FUN_1403d1730's volumes).
+    let attacks = library
+        .read(&format!("obj/{}.mdlx", entry.model_name))
+        .ok()
+        .and_then(|bytes| {
+            let e = super::bar_entry_typed(&bytes, 23).ok()?;
+            data::object_collision::read(e).ok()
+        })
+        .map(|c| super::enemy_combat::attack_shapes(&c, kind.model.skinning.bones.len()))
+        .unwrap_or_default();
+    let clips = Arc::new(build_clips(&kind, |m| {
+        Ok(super::enemy_combat::motion_attack_windows(m, &attacks))
+    })?);
+    let speeds = prty_speeds(&mut library, object.neo_moveset);
+    let holds = capture_holds(&mut library, &object);
+    let flight = prty_words(&mut library, 0x3e);
+    Ok(Prepared {
+        objects: Arc::new(objects),
+        object,
+        entry,
+        kind,
+        attacks,
+        clips,
+        speeds,
+        holds,
+        flight,
+        ms: started.elapsed().as_secs_f64() * 1e3,
     })
 }
 
