@@ -49,6 +49,13 @@ pub struct LoadedLimit {
     pub menu_sheet: Option<visual::hud::Sheet>,
     /// Limit Form's: the program plays Sora's own motions (by their ids).
     pub own: bool,
+    /// The file's own sound bank (its type-31 stub's `se/limit/se4NN`, or
+    /// Beast's `se/obj/se401`: the remaster asset the file carries, loaded
+    /// with the file, FUN_14039cc40) and the voice bank its type-34 record
+    /// names (Mulan's `voice/battle/us/mushu`, the limit's YS::VOICE_EE of
+    /// FUN_1403d96d0), until the room registers them (`take_banks`).
+    pub bank: Option<Vec<u8>>,
+    pub voice: Option<Vec<u8>>,
 }
 
 /// The Limit Form model whose archive holds the `limitform` program
@@ -181,18 +188,25 @@ pub fn load(
             }
         }
         names.push(name);
+        // The file's remaster assets: its textures' pages and its sounds.
+        let mut assets = library.read_replacements(&path).unwrap_or_default();
+        let mut asset = |prefix: &[u8]| {
+            let k = assets
+                .iter()
+                .position(|r| r.metadata.name_bytes.starts_with(prefix))?;
+            Some(assets.swap_remove(k).bytes).filter(|b| data::scd::read(b).is_ok())
+        };
+        let (bank, voice) = (asset(b"se/"), asset(b"voice/"));
         // With the remaster pages of its textures, as the PC draws them.
         let pax = file
             .pax
             .as_ref()
             .and_then(|b| {
                 let mut pax = data::object_effect::read_pax(b).ok()?;
-                if let Ok(r) = library.read_replacements(&path) {
-                    pax.attach_hd(
-                        file.pax_offset,
-                        &data::object_effect::hd_pages_within(&r, file.pax_offset, b.len()),
-                    );
-                }
+                pax.attach_hd(
+                    file.pax_offset,
+                    &data::object_effect::hd_pages_within(&assets, file.pax_offset, b.len()),
+                );
                 Some(pax)
             })
             .map(std::sync::Arc::new);
@@ -246,6 +260,8 @@ pub fn load(
             counter_sheet: None,
             menu_sheet: None,
             own: false,
+            bank,
+            voice,
         });
     }
     // Each sheet is the first candidate that decodes (a reported one says
@@ -323,6 +339,8 @@ pub fn load(
                     counter_sheet: None,
                     menu_sheet: None,
                     own: true,
+                    bank: None,
+                    voice: None,
                 });
             }
         }
@@ -332,6 +350,20 @@ pub fn load(
 }
 
 impl LimitSource {
+    /// The limit files' sound and voice banks, for the room's banks.
+    pub fn take_banks(&mut self) -> Vec<(String, Vec<u8>)> {
+        self.limits
+            .iter_mut()
+            .flat_map(|l| {
+                let name = l.row.file_name();
+                [l.bank.take(), l.voice.take()]
+                    .into_iter()
+                    .flatten()
+                    .map(move |b| (name.clone(), b))
+            })
+            .collect()
+    }
+
     /// A character's limit motions: (clip id, body motion, weapon motion),
     /// the body's slot made unique so a kit keeps them apart.
     pub fn motions(
@@ -1373,19 +1405,45 @@ pub fn tick(
                 vector: Some(v),
                 ..
             } => run.weapon_axes = Some(axes_of([v[0], -v[1], -v[2]])),
-            // 2:50's camera (FUN_1403d8cf0): the current event while it runs
-            // (current_event.rs). [Not built] the camera itself.
+            // 2:50's camera (FUN_1403d8cf0): the limit file's event, based
+            // on Sora's +0x808 as it is now (current_event.rs): his place
+            // less his motion's root (FUN_1403cca30; no root while the
+            // motion blends in, FUN_1403c7b20), turned as he faces. [I] The
+            // root's own turn is taken as none.
             Event::Service {
                 name: "limit_camera_start",
                 words,
                 ..
             } => {
-                let ticks = super::current_event::limit_camera(&l.file.cameras, words[0]);
-                if let Some(t) = ticks {
-                    game.current_event.start_limit_camera(t);
-                }
+                let p = run.scene.player();
+                let root = run
+                    .views
+                    .iter()
+                    .find(|(m, _)| *m == 1)
+                    .filter(|_| p.motion.blend <= 0.)
+                    .and_then(|(_, v)| v.clips.get(&p.motion.slot))
+                    .and_then(|c| c.2.get(p.motion.tick as usize))
+                    .copied()
+                    .unwrap_or([0.; 3]);
+                let (sin, cos) = p.yaw.sin_cos();
+                let place = [
+                    p.position[0] - (root[0] * cos + root[2] * sin),
+                    p.position[1] - root[1],
+                    p.position[2] - (-root[0] * sin + root[2] * cos),
+                ];
+                let (yaw, radius) = (p.yaw, f32::from_bits(words[1]));
+                let name = words[0].to_le_bytes();
+                let started = super::current_event::start_limit_camera(
+                    game,
+                    &l.file.cameras,
+                    name,
+                    yaw,
+                    place.into(),
+                );
                 game.event(serde_json::json!({"event":"limit_camera_event","tick":tick,
-                    "name":String::from_utf8_lossy(&words[0].to_le_bytes()),"ticks":ticks}));
+                    "name":String::from_utf8_lossy(&name).trim_end_matches(char::from(0)),
+                    "started":started,"place":place,"yaw":yaw,"root":root,
+                    "radius":radius,"flag":words[2]}));
             }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
                 game.event(

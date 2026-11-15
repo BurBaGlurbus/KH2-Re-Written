@@ -916,6 +916,16 @@ impl Overlay {
         (self.camera(), tags)
     }
 
+    /// One frame of an event on a base that stays where it was taken
+    /// (FUN_140406a90 state 2, camera types other than 2): `step` event
+    /// frames on; the view, None once it has ended.
+    pub fn step(&mut self, step: f32) -> Option<OverlayView> {
+        if let Some(f) = self.frame.as_mut() {
+            *f += step;
+        }
+        self.camera()
+    }
+
     /// Whether it still runs (its frame short of its EndFrame).
     pub fn is_running(&self) -> bool {
         self.running()

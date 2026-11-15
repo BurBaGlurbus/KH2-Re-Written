@@ -1307,6 +1307,13 @@ pub fn load(
             b.replacement.as_deref(),
         )?)?;
     }
+    // The limit files' own banks (bank 400 and up, Mushu's voices).
+    for (file, bytes) in limit_source.take_banks() {
+        match banks.insert(bytes) {
+            Ok(number) => eprintln!("limit {file}: sound bank {number}"),
+            Err(error) => eprintln!("limit {file}: sound bank not registered: {error}"),
+        }
+    }
     // Sora's battle voices: `voice/us/battle/<world>0_sora.win32.scd` (the
     // arena counts as Twilight Town [I]) and 00battle `vtbl`.
     let voice_world = config

@@ -514,6 +514,10 @@ pub struct Game {
     pub mickey_camera: Option<boss::OverlayView>,
     /// The current events held apart from their objects (current_event.rs).
     pub current_event: current_event::Holds,
+    /// A limit's camera event (trap 2:50, FUN_1403d8cf0) and the view it
+    /// gives this frame.
+    pub limit_event: Option<boss::Overlay>,
+    pub limit_camera: Option<boss::OverlayView>,
     /// Sora's body lying in Mickey's motion slot 0xfc while Mickey plays.
     pub mickey_lying: Option<mickey::Lying>,
     /// The friends made anew after Mickey's revive, fading in (party index,

@@ -18,7 +18,13 @@
 //!   camera (FUN_1403f4b10(0), `re_gameover-0a`) on the fallen object, when
 //!   the game over is given one (Sora's fall, FUN_1403fcd20).
 //! - FUN_1403d8cf0, a limit's camera (kind 0xb): trap 2:50
-//!   (FUN_140432f00) names a type-22 entry of the limit's file.
+//!   (FUN_140432f00) names a type-22 entry of the limit's file. Its base is
+//!   Sora's (FUN_1403ad270): the limits' events are camera type 0, so
+//!   FUN_140406bc0 gets state 2 and FUN_140406a90 copies his +0x808 matrix
+//!   once and stops (state 0): the base stays where the camera started and
+//!   does not follow him. +0x808 (FUN_1403cca30) is his matrix (+0x40) less
+//!   his motion's root (FUN_1403c7b20: the root's place, none while the
+//!   motion blends in), the frame his model is drawn from.
 //! - FUN_1403ac350, an area entry's event (FUN_1403f60d0 / FUN_1403f6280):
 //!   the story events, which the room plays in the event player, not in the
 //!   field.
@@ -33,8 +39,8 @@ use super::*;
 pub struct Holds {
     /// The game over's death event plays (`game_over::Rt::event_running`).
     pub game_over: bool,
-    /// A limit's camera: the ticks left to its EndFrame.
-    pub limit_camera: Option<f32>,
+    /// A limit's camera plays (`Game::limit_event`).
+    pub limit_camera: bool,
     /// What [`is_current`] said at the last tick (for the log).
     was: bool,
 }
@@ -42,7 +48,7 @@ pub struct Holds {
 /// Once a tick (after Sora's): the limit camera's time runs, and a change
 /// of the current event is logged with the makers that hold it.
 pub fn tick(game: &mut Game) {
-    game.current_event.tick();
+    limit_camera_tick(game);
     let now = is_current(game);
     if now != game.current_event.was {
         game.current_event.was = now;
@@ -66,23 +72,56 @@ pub fn tick(game: &mut Game) {
 }
 
 impl Holds {
-    /// A limit camera of `ticks` starts; it takes the slot from any before.
-    pub fn start_limit_camera(&mut self, ticks: f32) {
-        self.limit_camera = (ticks > 0.).then_some(ticks);
-    }
-
-    /// One tick of the limit camera's time.
-    pub fn tick(&mut self) {
-        if let Some(left) = self.limit_camera.as_mut() {
-            *left -= 1.;
-            if *left <= 0. {
-                self.limit_camera = None;
-            }
-        }
-    }
-
     fn any(&self) -> bool {
-        self.game_over || self.limit_camera.is_some()
+        self.game_over || self.limit_camera
+    }
+}
+
+/// FUN_1403d8cf0's event: camera `name` of the limit's file becomes the
+/// current event (FUN_1403ad2d0 ends the one running), based on `place`
+/// turned by `yaw` (Sora's +0x808, taken once). Whether one started.
+pub fn start_limit_camera(
+    game: &mut Game,
+    cameras: &[([u8; 4], Vec<u8>)],
+    name: [u8; 4],
+    yaw: f32,
+    place: Vec3,
+) -> bool {
+    game.limit_event = cameras
+        .iter()
+        .find(|(n, _)| *n == name)
+        .and_then(|(_, script)| boss::Overlay::at(script, yaw, place));
+    game.limit_camera = None;
+    game.current_event.limit_camera = game.limit_event.is_some();
+    game.current_event.limit_camera
+}
+
+/// One frame of the limit's camera event: its frame advances at the event
+/// rate (30 a second) times the game speed and its camera takes the view
+/// (`camera_control`) until its EndFrame. [Not built] Op 0x31's mode 0
+/// (FUN_1402d26f0 sets DAT_140b64fa0; FUN_1402cc0b0 then ends the event
+/// with FUN_140177f20(1), which keeps the event's last view for the field
+/// camera to come back from): the field camera takes over at once.
+fn limit_camera_tick(game: &mut Game) {
+    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let tick = game.tick;
+    let Some(o) = game.limit_event.as_mut() else {
+        game.limit_camera = None;
+        game.current_event.limit_camera = false;
+        return;
+    };
+    let view = o.step(step);
+    let running = o.is_running();
+    game.limit_camera = view;
+    if !running {
+        game.limit_event = None;
+        game.current_event.limit_camera = false;
+        game.event(serde_json::json!({"event":"limit_camera_end","tick":tick}));
+    } else if tick.is_multiple_of(30)
+        && let Some(v) = view
+    {
+        game.event(serde_json::json!({"event":"limit_camera","tick":tick,
+            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov}));
     }
 }
 
@@ -108,13 +147,4 @@ pub fn camera_ticks(script: &[u8]) -> Option<f32> {
         _ => None,
     })?;
     (end > 0).then(|| f32::from(end) * crate::cutscene::TICK_HZ as f32 / crate::cutscene::EVENT_FPS)
-}
-
-/// Trap 2:50's camera (`limit_camera_start`: its name's four characters
-/// packed in `word`) among the limit file's type-22 entries (FUN_1403d8cf0
-/// -> FUN_1403a6480(file, 0x16, name)).
-pub fn limit_camera(cameras: &[([u8; 4], Vec<u8>)], word: u32) -> Option<f32> {
-    let name = word.to_le_bytes();
-    let (_, script) = cameras.iter().find(|(n, _)| *n == name)?;
-    camera_ticks(script)
 }

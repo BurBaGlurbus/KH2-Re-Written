@@ -223,6 +223,7 @@ pub fn camera_control(
         .overlay_camera
         .or(game.mickey_camera)
         .or(game.chest_camera)
+        .or(game.limit_camera)
         .or(extra_view)
     {
         Some(v) => {

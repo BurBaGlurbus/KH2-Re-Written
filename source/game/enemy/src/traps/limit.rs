@@ -234,9 +234,16 @@ fn limit_friend(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resul
 }
 
 /// 2:50 FUN_140432f00 -> FUN_1403d8cf0: start camera event `name` (a type
-/// 22 entry of the limit file) on Sora, with the screen shake `amount`
-/// when positive. The host owns cameras.
+/// 22 entry of the limit file) on Sora. He stops turning (FUN_1403b65c0
+/// with his own heading). With a positive `radius` every enemy inside it
+/// around him is pushed out (FUN_1403dba40 -> FUN_14040b0c0 adds the
+/// push-out to the enemy's +0xa48). The host owns cameras and enemies.
+/// [Not built] FUN_1403b9ac0(Sora, 500, flag): he is moved off the walls
+/// until a sphere of 500 around him is clear (grown 100 a step).
 fn limit_camera_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    if let Ok(o) = ctx.object(PLAYER_OBJECT) {
+        o.sys.wish_yaw = Some(o.sys.yaw);
+    }
     let name = m.string(args[1].value, 4).unwrap_or_default();
     let mut word = 0u32;
     for (k, b) in name.iter().take(4).enumerate() {

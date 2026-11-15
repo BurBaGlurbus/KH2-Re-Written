@@ -126,6 +126,98 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         println!("traps missing {} {}", missing.len(), missing.join(","));
     }
+    // LIMIT_PROBE_LIST=<private dir>: every `limt` row with its file's
+    // entries; each file's program and cameras are written there for
+    // private listing. Nothing else runs.
+    if let Some(dir) = std::env::var_os("LIMIT_PROBE_LIST") {
+        let dir = PathBuf::from(dir);
+        let battle = library.read("00battle.bin")?;
+        let bar = data::bar::read_bar(&battle)?;
+        let limt = bar
+            .entries
+            .iter()
+            .find(|e| &e.name_bytes == b"limt")
+            .and_then(|e| battle.get(e.offset as usize..e.offset as usize + e.size as usize))
+            .ok_or("no limt table")?;
+        let mut seen: Vec<String> = Vec::new();
+        for row in limt.get(8..).unwrap_or(&[]).chunks_exact(0x40) {
+            let end = row[4..0x24].iter().position(|&b| b == 0).unwrap_or(32);
+            let file = String::from_utf8_lossy(&row[4..4 + end]).into_owned();
+            println!(
+                "limt id {} members {:?} file {file} command {:#x} ability {:#x} world {} tail {}",
+                row[0],
+                &row[1..4],
+                u16::from_le_bytes([row[0x28], row[0x29]]),
+                u16::from_le_bytes([row[0x2a], row[0x2b]]),
+                row[0x2c],
+                row[0x24..]
+                    .iter()
+                    .map(|x| format!("{x:02x}"))
+                    .collect::<String>()
+            );
+            if file.is_empty() || seen.contains(&file) {
+                continue;
+            }
+            seen.push(file.clone());
+            let Ok(bytes) = library.read(&format!("limit/us/{file}")) else {
+                println!("  (no file)");
+                continue;
+            };
+            let Ok(bar) = data::bar::read_bar(&bytes) else {
+                println!("  (not a BAR)");
+                continue;
+            };
+            let stem = file.trim_end_matches(".bar");
+            // The file's remaster assets that are not pictures (its sounds).
+            if let Ok(r) = library.read_replacements(&format!("limit/us/{file}")) {
+                for x in r
+                    .iter()
+                    .filter(|x| !x.metadata.name_bytes.starts_with(b"-"))
+                {
+                    let n = String::from_utf8_lossy(&x.metadata.name_bytes);
+                    println!(
+                        "  asset {} bytes {}",
+                        n.trim_end_matches(char::from(0)),
+                        x.bytes.len()
+                    );
+                }
+            }
+            for e in &bar.entries {
+                let name = String::from_utf8_lossy(&e.name_bytes)
+                    .trim_end_matches('\0')
+                    .to_owned();
+                println!("  entry type {} name {name} size {}", e.entry_type, e.size);
+                let part = bytes.get(e.offset as usize..e.offset as usize + e.size as usize);
+                if let (Some(part), true) = (part, matches!(e.entry_type, 3 | 22 | 31)) {
+                    let ext = match e.entry_type {
+                        3 => "bdx",
+                        22 => "evt",
+                        _ => "seb",
+                    };
+                    std::fs::write(dir.join(format!("{stem}.{name}.{ext}")), part)?;
+                    if e.entry_type == 22
+                        && let Ok(commands) = data::event_script::read(part)
+                    {
+                        for c in &commands {
+                            let text = format!("{c:?}");
+                            println!("    {}", &text[..text.len().min(160)]);
+                        }
+                    }
+                }
+            }
+            if let Ok(f) = limit_file::read_summon(&bytes) {
+                for id in f.motion_ids() {
+                    let keys: Vec<String> = f
+                        .keys(id)
+                        .iter()
+                        .map(|k| String::from_utf8_lossy(k).into_owned())
+                        .collect();
+                    println!("  motion {id} keys {keys:?}");
+                }
+            }
+        }
+        return Ok(());
+    }
     // LIMIT_PROBE_SUMMONS=1: 00battle `sumn` rows, the `limt` rows whose
     // second member is a summon (200..204), and the summon commands.
     if std::env::var_os("LIMIT_PROBE_SUMMONS").is_some() {
