@@ -84,6 +84,9 @@ pub struct Settings {
     /// On-screen touch controls (Android): Auto, On or Off.
     #[serde(default)]
     pub touch_controls: crate::touch_controls::TouchMode,
+    /// The phone's layout, button size and camera settings.
+    #[serde(default)]
+    pub touch: visual::touch_settings::TouchSettings,
 }
 
 /// The quick start as it is now: the game folder, then preloading.

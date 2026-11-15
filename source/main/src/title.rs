@@ -889,6 +889,81 @@ fn tick(
     }
 }
 
+/// Touch on the title (T724, `crate::touch_controls`): while its rows take
+/// input, only the menu buttons are shown and a swipe moves the cursor; a
+/// tap on a row moves the cursor there, and on the cursor's row decides.
+/// The rows are found from last frame's row labels (image
+/// `continue_row::IMAGE`), grouped by height.
+fn touch(
+    touch: Option<ResMut<crate::touch_controls::TouchControls>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut session: ResMut<Session>,
+) {
+    let (Some(mut touch), Ok(window)) = (touch, windows.single()) else {
+        return;
+    };
+    let s = &mut *session;
+    if !touch.shown || s.autoplay.is_some() {
+        return;
+    }
+    let files_open = s.files.as_ref().is_some_and(|f| f.ui.is_some());
+    let Some(t) = s.title.as_mut() else { return };
+    let rows_up = t.state == State::Menu && t.cursor_layout.is_some() && !t.leaving;
+    if !(rows_up || files_open || s.dialog.is_some()) {
+        return;
+    }
+    touch.hold_menu();
+    if !rows_up || files_open || s.dialog.is_some() {
+        return;
+    }
+    let Some(tap) = touch.take_any_tap() else {
+        return;
+    };
+    let Some(p) = crate::touch_controls::to_layout(window, tap) else {
+        return;
+    };
+    let label = s
+        .image_sheets
+        .get(visual::title::continue_row::IMAGE)
+        .copied();
+    // Each label quad's box, then boxes grouped into rows top to bottom.
+    let mut boxes: Vec<Rect> = s
+        .snapshot
+        .iter()
+        .filter(|(sheet, _)| Some(*sheet) == label)
+        .flat_map(|(_, quads)| quads.iter())
+        .map(|q| {
+            let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for c in q.corners {
+                lo = lo.min(Vec2::from(c));
+                hi = hi.max(Vec2::from(c));
+            }
+            Rect::from_corners(lo, hi)
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+    let mut rows: Vec<Rect> = Vec::new();
+    for b in boxes {
+        match rows.last_mut() {
+            Some(r) if b.center().y - r.center().y < 10. => *r = r.union(b),
+            _ => rows.push(b),
+        }
+    }
+    let Some(i) = rows.iter().position(|r| r.inflate(6.).contains(p)) else {
+        return;
+    };
+    // Rows that cannot be matched to the cursor's are left to the swipe
+    // and OK.
+    if rows.len() != t.count() {
+        return;
+    }
+    if i != t.cursor {
+        t.cursor = i;
+    } else {
+        touch.press(GamepadButton::South);
+    }
+}
+
 /// This frame's layouts and dialog, then the fade on top.
 fn draw(session: Res<Session>, mut frame: ResMut<Ui2dFrame>) {
     frame.draws.extend(session.snapshot.iter().cloned());
@@ -1346,6 +1421,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                 .add_systems(Startup, (setup, pause_for_autoplay))
                 .add_systems(PreUpdate, collect_wheel.after(bevy::input::InputSystems))
                 .add_systems(FixedUpdate, tick)
+                .add_systems(Update, touch.run_if(crate::touch_controls::available))
                 .add_systems(
                     Update,
                     (

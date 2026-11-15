@@ -2159,6 +2159,10 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             )
             .add_systems(Update, rumble_output)
             .add_systems(
+                Update,
+                room_touch::field_touch.run_if(crate::touch_controls::available),
+            )
+            .add_systems(
                 FixedUpdate,
                 (
                     read_pad.in_set(RoomSet::ReadPad),

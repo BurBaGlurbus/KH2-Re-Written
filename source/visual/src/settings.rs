@@ -22,6 +22,9 @@ pub const WINDOW_SIZES: [[u32; 2]; 6] = [
 /// Keyboard page (Keyboard Layout, Key Configuration).
 pub const KEYBOARD_ROW: (usize, usize) = (3, 4);
 
+/// The Controls page's first touch row (`touch_settings::rows`), on a phone.
+pub const TOUCH_ROWS: usize = 5;
+
 /// The mouse sensitivity the controls start with (`input::Bindings`).
 const DEFAULT_SENSITIVITY: u16 = 20;
 
@@ -437,7 +440,22 @@ impl Settings {
                     (vec!["Open".into()], 0),
                     "Keyboard Layout and Key Configuration.",
                 ),
-            ],
+            ]
+            .into_iter()
+            // The phone's own rows, only where touch controls exist.
+            .chain(
+                crate::touch_settings::available()
+                    .then(crate::touch_settings::rows)
+                    .into_iter()
+                    .flatten()
+                    .map(|(label, choices, selected, help)| Row {
+                        label,
+                        choices,
+                        selected,
+                        help,
+                    }),
+            )
+            .collect(),
             4 => vec![
                 row(
                     "Text Language",
@@ -538,6 +556,9 @@ impl Settings {
                 }
             }
             (3, 3) => self.camera_speed = bump(self.camera_speed, 1, 10),
+            (3, r) if r >= TOUCH_ROWS && crate::touch_settings::available() => {
+                crate::touch_settings::step(r - TOUCH_ROWS, forward);
+            }
             (4, 0) if !languages.is_empty() => {
                 let at = languages
                     .iter()

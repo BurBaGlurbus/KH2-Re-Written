@@ -172,6 +172,7 @@ pub fn camera_control(
     talk: Option<Res<Talk>>,
     settings: Res<settings_room::SettingsRes>,
     game: Res<Game>,
+    touch: Option<ResMut<crate::touch_controls::TouchControls>>,
 ) {
     // Mouse-look (input::mouse_look): the PC version reads the mouse while
     // its window is active with the cursor inside (FUN_140105810), and not
@@ -182,6 +183,11 @@ pub fn camera_control(
         .is_ok_and(|w| w.focused && w.cursor_position().is_some());
     if inside && controls.devices.keyboard() {
         rig.mouse_counts += motion.delta;
+    }
+    // A touch drag on the camera side is mouse-look too, at the phone's
+    // Drag Speed settings (`crate::touch_controls`).
+    if let Some(mut touch) = touch {
+        rig.mouse_counts += touch.take_look();
     }
     rig.mouse_gain = controls.bindings.mouse_gain() * settings.current.camera_factor();
     // The party-animation tour frames Donald and Goofy from the follow

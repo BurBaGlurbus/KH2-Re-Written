@@ -79,6 +79,23 @@ Built in [T606](tasks/T606-android-touch-controls-pad.md), not yet tried on the 
   The launcher's "Touch controls" setting chooses Auto (hidden while a pad or keyboard is used), On or Off. Preview
   them on the desktop with `KH2RW_TOUCH_PREVIEW=1`.
 
+[T724](tasks/T724-mobile-touch-layouts-menus-camera.md) added, also not yet tried on the phone:
+
+- **Two layouts.** Easy (the default) has a big move stick, a big Attack in the corner with Jump, Action (Triangle:
+  reaction commands and talk) and Guard round it, Lock (R1), Magic (L1) and Menu (Start). Emulator is the whole pad
+  as above. Both scale with Button Size and fade with Button Opacity, and keep clear of the screen's bars and edges.
+- **Taps in menus.** A tap on a row moves the cursor there; a tap on the cursor's row decides. This covers the command
+  deck and its submenus, the reaction slot (a tap is Triangle), the camp menu's lists (Items, Equipment, Config,
+  Settings and the rest), the title's rows, and talk (a tap anywhere goes on). While a menu is open only OK, Back,
+  Menu and Prev/Next page (L2/R2, the Settings pages) are shown, and a swipe steps the D-pad (up and down, or across on a setting). In the launcher a tap picks a
+  row, a second tap on it decides, and a drag scrolls.
+- **Camera.** Touch Camera is Drag (the field uses the PC version's mouse-look, so a fast drag turns fast) or Stick
+  (a floating right stick). Drag Speed, Drag Vertical Speed, Stick Camera Speed and Invert X/Y set them; the stick
+  speed and inversion also apply to a Bluetooth pad's right stick on the phone.
+- **Where the settings are.** The launcher's settings and the camp's Settings > Controls page, only on Android (or
+  with `KH2RW_TOUCH_PREVIEW=1`). They are saved in `launcher.json` with the launcher's other settings. Preview the
+  Emulator layout with `KH2RW_TOUCH_LAYOUT=emulator`, and the tap zones with `KH2RW_TOUCH_ZONES=1`.
+
 ## Sound
 
 `source/audio` already uses cpal outside Windows. cpal 0.18 uses AAudio on Android (API 26+, so minSdk is 26), needs

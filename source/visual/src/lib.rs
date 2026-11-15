@@ -58,6 +58,7 @@ pub mod texture_limit;
 pub mod theater;
 pub mod title;
 pub mod title_banner;
+pub mod touch_settings;
 pub mod treasure_info;
 pub mod world_map_menu;
 pub mod world_menu;

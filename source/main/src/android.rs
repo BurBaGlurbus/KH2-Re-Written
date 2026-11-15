@@ -9,6 +9,7 @@ use bevy::android::android_activity::input::{Axis, InputEvent, KeyAction, Keycod
 use bevy::{
     input::{
         InputSystems,
+        mouse::{MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},
     },
     prelude::*,
@@ -43,34 +44,50 @@ impl Plugin for AndroidPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PreUpdate,
-            (touch_as_pointer, back_as_escape).after(InputSystems),
+            (touch_as_pointer, back_as_escape, safe_area).after(InputSystems),
         )
         .add_systems(Update, leave_on_background);
     }
 }
 
-/// The first finger down is the mouse's left button at that point; others
-/// are ignored until it lifts. winit on Android reports only touches.
+/// The first finger down points; others are ignored until it lifts. A
+/// finger lifted without moving far is a click of the mouse's left button
+/// there (pressed on the lift, released next frame), so the launcher's rows
+/// take taps; one dragged up or down scrolls, as the mouse wheel does, one
+/// step per 7% of the screen's height. winit on Android reports only
+/// touches.
+#[derive(Default)]
+pub struct Pointer {
+    finger: Option<u64>,
+    start: Vec2,
+    dragged: bool,
+    scrolled: f32,
+    release: bool,
+}
+
 fn touch_as_pointer(
     mut touches: MessageReader<TouchInput>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
-    mut finger: Local<Option<u64>>,
+    mut wheel: MessageWriter<MouseWheel>,
+    mut p: Local<Pointer>,
     controls: Option<Res<TouchControls>>,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    // The game's touch controls take the screen; let go of any click.
+    if std::mem::take(&mut p.release) {
+        mouse.release(MouseButton::Left);
+    }
+    // The game's touch controls take the screen.
     if controls.is_some_and(|c| c.shown) {
         touches.clear();
-        if finger.take().is_some() {
-            mouse.release(MouseButton::Left);
-        }
+        p.finger = None;
         return;
     }
+    let step = window.height() * 0.07;
     for touch in touches.read() {
-        if finger.is_some_and(|id| id != touch.id) {
+        if p.finger.is_some_and(|id| id != touch.id) {
             continue;
         }
         // Without change detection: winit cannot move a pointer on a phone,
@@ -79,16 +96,73 @@ fn touch_as_pointer(
             .bypass_change_detection()
             .set_cursor_position(Some(touch.position));
         match touch.phase {
-            TouchPhase::Started if finger.is_none() => {
-                *finger = Some(touch.id);
-                mouse.press(MouseButton::Left);
+            TouchPhase::Started if p.finger.is_none() => {
+                p.finger = Some(touch.id);
+                p.start = touch.position;
+                p.dragged = false;
+                p.scrolled = 0.;
             }
-            TouchPhase::Ended | TouchPhase::Canceled => {
-                *finger = None;
-                mouse.release(MouseButton::Left);
+            TouchPhase::Moved => {
+                if touch.position.distance(p.start) > step * 0.5 {
+                    p.dragged = true;
+                }
+                if p.dragged {
+                    // A finger going down brings the rows above into view.
+                    let steps = ((touch.position.y - p.start.y) / step - p.scrolled).trunc();
+                    if steps != 0. {
+                        wheel.write(MouseWheel {
+                            unit: MouseScrollUnit::Line,
+                            x: 0.,
+                            y: steps,
+                            window: entity,
+                            phase: TouchPhase::Moved,
+                        });
+                        p.scrolled += steps;
+                    }
+                }
             }
+            TouchPhase::Ended => {
+                if !p.dragged {
+                    mouse.press(MouseButton::Left);
+                    p.release = true;
+                }
+                p.finger = None;
+            }
+            TouchPhase::Canceled => p.finger = None,
             _ => {}
         }
+    }
+}
+
+/// The part of the window clear of the phone's bars (the activity's
+/// content rectangle), with a margin at the sides for rounded corners and
+/// the grip: where the touch controls stay (`touch_controls::SAFE`).
+fn safe_area(windows: Query<&Window, With<PrimaryWindow>>) {
+    let (Ok(window), Some(app)) = (windows.single(), bevy::android::ANDROID_APP.get()) else {
+        return;
+    };
+    let (w, h) = (
+        window.physical_width() as f32,
+        window.physical_height() as f32,
+    );
+    let r = app.content_rect();
+    let content = r.right > r.left && r.bottom > r.top;
+    let [mut left, mut top, mut right, mut bottom] = if content {
+        [
+            r.left as f32,
+            r.top as f32,
+            w - r.right as f32,
+            h - r.bottom as f32,
+        ]
+    } else {
+        [0.; 4]
+    };
+    left = left.max(w * 0.02);
+    right = right.max(w * 0.02);
+    top = top.max(0.);
+    bottom = bottom.max(h * 0.01);
+    if let Ok(mut safe) = crate::touch_controls::SAFE.lock() {
+        *safe = [left, top, right, bottom];
     }
 }
 

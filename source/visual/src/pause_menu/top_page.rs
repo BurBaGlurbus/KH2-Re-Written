@@ -539,3 +539,87 @@ impl Camp {
         self.data.entries.get(self.top.cursor).map(|e| e.id)
     }
 }
+
+/// A D-pad direction, for [`TouchList`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+fn dir_of(bit: u64) -> Dir {
+    match bit {
+        bits::DOWN => Dir::Down,
+        bits::LEFT => Dir::Left,
+        bits::RIGHT => Dir::Right,
+        _ => Dir::Up,
+    }
+}
+
+/// The active list as touch sees it (`main::test_room::camp_menu`).
+#[derive(Clone, Debug)]
+pub struct TouchList {
+    /// Each usable row's anchor in layout space (where the LightCur sits on
+    /// it), None while it is scrolled away.
+    pub anchors: Vec<Option<[f32; 2]>>,
+    pub cursor: usize,
+    /// The presses that step the cursor back and forward.
+    pub prev: Dir,
+    pub next: Dir,
+    /// A Config or Settings list, whose rows change with Left and Right.
+    pub config: bool,
+}
+
+impl Camp {
+    /// The list taking input now, for touch; None while the menu opens,
+    /// leaves or changes page.
+    pub fn touch_list(&self, layout: &Layout) -> Option<TouchList> {
+        if self.substate != 1
+            || self.pending.is_some()
+            || self.exit
+            || self.closed
+            || self.journal.is_some()
+        {
+            return None;
+        }
+        let seq = &layout.sequences[SEQUENCE];
+        let (list, _) = self.rows_of(self.state);
+        let config = self.state == State::Config;
+        // Config and Settings rows scrolled out of the panel keep their
+        // sprites; they are not on screen.
+        let shown = |i: usize| {
+            !config || (self.config_scroll..self.config_scroll + CONFIG_VISIBLE).contains(&i)
+        };
+        let anchors = list
+            .rows
+            .iter()
+            .take(list.total)
+            .enumerate()
+            .map(|(i, &r)| {
+                let anchor = if config {
+                    self.sprites.get(r).parent.unwrap_or(r)
+                } else {
+                    r
+                };
+                (shown(i) && self.sprites.alive(anchor)).then(|| {
+                    let c = self.sprites.context(anchor);
+                    let g = &seq.groups[self.sprites.get(anchor).player.group];
+                    [
+                        c[0] + g.light_position_x as f32,
+                        c[1] + g.text_position_y as f32,
+                    ]
+                })
+            })
+            .collect();
+        let (prev, next) = list.keys.unwrap_or((bits::UP, bits::DOWN));
+        Some(TouchList {
+            anchors,
+            cursor: list.cursor,
+            prev: dir_of(prev),
+            next: dir_of(next),
+            config,
+        })
+    }
+}

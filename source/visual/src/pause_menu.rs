@@ -27,6 +27,7 @@ use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
 
 mod config_page;
 pub use config_page::SETTINGS_ENTRY;
+pub use top_page::{Dir, TouchList};
 mod status_page;
 mod top_page;
 

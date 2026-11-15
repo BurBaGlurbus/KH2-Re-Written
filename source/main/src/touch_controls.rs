@@ -1,12 +1,21 @@
-//! On-screen touch controls and the phone's own pad (docs/ANDROID.md): a
-//! floating stick, the face and shoulder buttons, a D-pad, Start and Select,
-//! and a camera drag. They and a Bluetooth pad (`crate::android`'s input hook
-//! fills [`DEVICE`]) feed one virtual gamepad, which the game reads as it
-//! reads any pad (`visual::input::read_devices`), so no game code changes.
+//! On-screen touch controls and the phone's own pad (docs/ANDROID.md). Two
+//! layouts (`visual::touch_settings::Layout`): Easy, a big stick and a few
+//! big labelled buttons, and Emulator, the whole pad. They and a Bluetooth
+//! pad (`crate::android`'s input hook fills [`DEVICE`]) feed one virtual
+//! gamepad, which the game reads as it reads any pad
+//! (`visual::input::read_devices`).
+//!
+//! Menus take taps: a part's own touch code (`test_room::room_touch`, the
+//! title) marks a menu open with [`TouchControls::hold_menu`], marks where
+//! its rows are with [`TouchControls::zone`], and takes this frame's taps.
+//! While a menu is open only OK, Back, Menu and Prev/Next page (L2/R2) are
+//! shown, and a swipe steps the D-pad. The right side turns the camera by
+//! a drag or as a stick, at the settings' speeds; in the field a drag is
+//! the PC version's mouse-look ([`TouchControls::take_look`]).
 //!
 //! Present on Android, or on the desktop with `KH2RW_TOUCH_PREVIEW=1`, where
-//! the mouse's left button is one finger. The launcher keeps taps as clicks;
-//! an event shows only Start, the D-pad, Cross and Circle (its skip menu).
+//! the mouse's left button is one finger. The launcher keeps taps as clicks.
+//! `KH2RW_TOUCH_ZONES=1` also draws the tap zones.
 use bevy::{
     asset::RenderAssetUsages,
     camera::{CameraOutputMode, visibility::RenderLayers},
@@ -23,66 +32,27 @@ use bevy::{
     render::render_resource::{BlendState, Extent3d, TextureDimension, TextureFormat},
     window::PrimaryWindow,
 };
-use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
-
-/// The launcher's "Touch controls" setting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TouchMode {
-    /// Shown until a pad or keyboard is used; a touch brings them back.
-    #[default]
-    Auto,
-    On,
-    Off,
-}
-
-impl TouchMode {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::On,
-            Self::On => Self::Off,
-            Self::Off => Self::Auto,
-        }
-    }
-
-    pub fn tag(self) -> &'static str {
-        match self {
-            Self::Auto => "AUTO",
-            Self::On => "ON",
-            Self::Off => "OFF",
-        }
-    }
-
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Auto => {
-                "Shown until a controller or keyboard is used; touch the screen to bring them back"
-            }
-            Self::On => "Always shown in the game",
-            Self::Off => "Hidden; use a controller or keyboard",
-        }
-    }
-}
-
-static MODE: AtomicU8 = AtomicU8::new(0);
+use visual::touch_settings as settings;
+pub use visual::touch_settings::{CameraTouch, Layout, TouchMode, TouchSettings};
 
 pub fn set_mode(mode: TouchMode) {
-    MODE.store(mode as u8, Ordering::Relaxed);
+    settings::set_mode(mode);
 }
 
 pub fn mode() -> TouchMode {
-    match MODE.load(Ordering::Relaxed) {
-        1 => TouchMode::On,
-        2 => TouchMode::Off,
-        _ => TouchMode::Auto,
-    }
+    settings::mode()
 }
 
 /// Touch controls exist here: on Android, or previewed on the desktop.
 pub fn available() -> bool {
-    cfg!(target_os = "android") || std::env::var_os("KH2RW_TOUCH_PREVIEW").is_some()
+    settings::available()
 }
+
+/// Physical-pixel insets (left, top, right, bottom) the controls keep clear
+/// of: the phone's bars and rounded corners (`crate::android` fills it).
+pub static SAFE: Mutex<[f32; 4]> = Mutex::new([0.; 4]);
 
 /// Marks the touch controls' pad (it has no motors to rumble).
 #[derive(Component)]
@@ -160,7 +130,14 @@ impl Plugin for TouchControlsPlugin {
                 PreUpdate,
                 (read_touches, feed_pad).chain().before(InputSystems),
             )
-            .add_systems(PostUpdate, draw);
+            .add_systems(
+                PostUpdate,
+                (
+                    draw,
+                    save_from_menu,
+                    follow_window.after(bevy::camera::CameraUpdateSystems),
+                ),
+            );
     }
 }
 
@@ -169,7 +146,11 @@ enum Role {
     Button(usize),
     Stick,
     Camera,
-    None,
+    /// On a tap zone, or the screen outside the controls: a tap if short
+    /// and still.
+    Tap,
+    /// In a menu: a tap, or a swipe that steps the D-pad.
+    Swipe,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +161,13 @@ struct Finger {
     at: Vec2,
     /// Movement since the last frame (the camera's drag).
     moved: Vec2,
+    /// When it touched (seconds) and how far it has gone from there.
+    born: f32,
+    travel: f32,
+    /// A swipe's movement not yet stepped, and its axis once chosen
+    /// (0 across, 1 up and down).
+    swiped: Vec2,
+    axis: Option<usize>,
 }
 
 /// The touch side of the virtual pad, and whether it is on screen.
@@ -194,11 +182,103 @@ pub struct TouchControls {
     buttons: [bool; 16],
     left: Vec2,
     right: Vec2,
+    /// The field camera's mouse-look counts this frame (x right, y down),
+    /// and whether the field took them last frame.
+    look: Vec2,
+    look_taken: bool,
+    /// This frame's taps (window pixels, top-left origin) not yet taken.
+    taps: Vec<Vec2>,
+    /// Tap zones and the menu flag: this frame's (from the last frame's
+    /// parts) and the next.
+    zones: Vec<Rect>,
+    zones_next: Vec<Rect>,
+    menu: bool,
+    menu_next: bool,
+    /// Short presses asked for by the menus' touch code: the queue, and the
+    /// one under way with its time left (held above 0, then a gap).
+    pulses: VecDeque<usize>,
+    pulse: Option<(usize, f32)>,
     /// The pad entity and what it was last sent.
     pad: Option<Entity>,
     sent_buttons: [f32; 16],
     sent_axes: [f32; 4],
     sent_name: Option<String>,
+}
+
+impl TouchControls {
+    /// This frame's taps not yet taken, in window pixels.
+    pub fn taps(&self) -> &[Vec2] {
+        &self.taps
+    }
+
+    /// Takes the first tap inside `r` (window pixels).
+    pub fn take_tap(&mut self, r: Rect) -> Option<Vec2> {
+        let i = self.taps.iter().position(|t| r.contains(*t))?;
+        Some(self.taps.remove(i))
+    }
+
+    /// Takes the first tap anywhere.
+    pub fn take_any_tap(&mut self) -> Option<Vec2> {
+        (!self.taps.is_empty()).then(|| self.taps.remove(0))
+    }
+
+    /// A finger starting in `r` (window pixels) next frame is a tap, not
+    /// the stick or the camera.
+    pub fn zone(&mut self, r: Rect) {
+        self.zones_next.push(r);
+    }
+
+    /// A menu holds the screen this frame: next frame only OK, Back and
+    /// Menu are shown and a swipe steps the D-pad.
+    pub fn hold_menu(&mut self) {
+        self.menu_next = true;
+    }
+
+    /// Presses `button` briefly through the virtual pad.
+    pub fn press(&mut self, button: GamepadButton) {
+        if let Some(i) = BUTTONS.iter().position(|b| *b == button)
+            && self.pulses.len() < 8
+        {
+            self.pulses.push_back(i);
+        }
+    }
+
+    /// No press is waiting or under way.
+    pub fn idle(&self) -> bool {
+        self.pulse.is_none() && self.pulses.is_empty()
+    }
+
+    /// The field's camera takes this frame's drag as mouse-look counts (the
+    /// right stick then does not also turn it).
+    pub fn take_look(&mut self) -> Vec2 {
+        self.look_taken = true;
+        std::mem::take(&mut self.look)
+    }
+}
+
+/// A window point (logical pixels) in the 2D layout's space (512 x 416 in
+/// the 16:9 picture, x from 256 at its centre; `visual::overlay`).
+pub fn to_layout(window: &Window, at: Vec2) -> Option<Vec2> {
+    let picture = visual::overlay::picture_rect(window.physical_size())?;
+    let s = picture.height() as f32 / visual::overlay::HEIGHT;
+    let p = at * window.scale_factor();
+    let centre = (picture.min.as_vec2() + picture.max.as_vec2()) / 2.;
+    Some(Vec2::new(
+        256. + (p.x - centre.x) / s,
+        (p.y - picture.min.y as f32) / s,
+    ))
+}
+
+/// A layout-space rectangle in window pixels (the inverse of
+/// [`to_layout`]).
+pub fn from_layout(window: &Window, r: Rect) -> Option<Rect> {
+    let picture = visual::overlay::picture_rect(window.physical_size())?;
+    let s = picture.height() as f32 / visual::overlay::HEIGHT;
+    let centre = (picture.min.as_vec2() + picture.max.as_vec2()) / 2.;
+    let f = window.scale_factor();
+    let point =
+        |p: Vec2| Vec2::new(centre.x + (p.x - 256.) * s, picture.min.y as f32 + p.y * s) / f;
+    Some(Rect::from_corners(point(r.min), point(r.max)))
 }
 
 /// What the current part shows.
@@ -207,6 +287,8 @@ enum Set {
     Full,
     /// An event: Start (its skip menu), the D-pad, Cross and Circle.
     Event,
+    /// A menu: OK, Back, Menu, and Prev / Next page.
+    Menu,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -216,44 +298,168 @@ struct Control {
     radius: f32,
 }
 
+/// The part of the window the controls use and its unit (1% of its
+/// height, times the size setting).
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    /// 1% of the usable height.
+    u: f32,
+    /// `u` times the size setting.
+    k: f32,
+}
+
+fn area(w: f32, h: f32, safe: [f32; 4], s: &TouchSettings) -> Area {
+    let (x0, y0) = (safe[0].min(w * 0.2), safe[1].min(h * 0.2));
+    let (x1, y1) = (w - safe[2].min(w * 0.2), h - safe[3].min(h * 0.2));
+    let u = (y1 - y0) / 100.;
+    Area {
+        x0,
+        y0,
+        x1,
+        y1,
+        u,
+        k: u * s.scale(),
+    }
+}
+
 /// The controls in window pixels (top-left origin) for a `w` x `h` window,
 /// sized for a thumb on a landscape phone.
-fn layout(w: f32, h: f32, set: Set) -> Vec<Control> {
-    let u = h / 100.;
-    let face = Vec2::new(w - 22. * u, h - 28. * u);
-    let dpad = Vec2::new(17. * u, 40. * u);
+fn layout(w: f32, h: f32, set: Set, s: &TouchSettings, safe: [f32; 4]) -> Vec<Control> {
+    let a = area(w, h, safe, s);
+    let (u, k) = (a.u, a.k);
     let c = |button, centre: Vec2, r: f32| Control {
         button,
         centre,
-        radius: r * u,
+        radius: r * k,
     };
-    let mut all = vec![
-        c(TRIANGLE, face + Vec2::new(0., -13. * u), 8.),
-        c(CROSS, face + Vec2::new(0., 13. * u), 8.),
-        c(SQUARE, face + Vec2::new(-13. * u, 0.), 8.),
-        c(CIRCLE, face + Vec2::new(13. * u, 0.), 8.),
-        c(UP, dpad + Vec2::new(0., -8. * u), 5.),
-        c(DOWN, dpad + Vec2::new(0., 8. * u), 5.),
-        c(LEFT, dpad + Vec2::new(-8. * u, 0.), 5.),
-        c(RIGHT, dpad + Vec2::new(8. * u, 0.), 5.),
-        c(START, Vec2::new(w / 2. + 12. * u, 7. * u), 5.),
-        c(SELECT, Vec2::new(w / 2. - 12. * u, 7. * u), 5.),
-        c(L1, Vec2::new(10. * u, 11. * u), 7.),
-        c(L2, Vec2::new(26. * u, 8. * u), 6.),
-        c(R1, Vec2::new(w - 10. * u, 11. * u), 7.),
-        c(R2, Vec2::new(w - 26. * u, 8. * u), 6.),
-    ];
-    if set == Set::Event {
-        all.retain(|c| matches!(c.button, START | CROSS | CIRCLE | UP | DOWN | LEFT | RIGHT));
+    let corner = Vec2::new(a.x1, a.y1);
+    let mid = (a.x0 + a.x1) / 2.;
+    let dpad = Vec2::new(a.x0 + 17. * k, a.y0 + 40. * u);
+    let dpad_set = |v: &mut Vec<Control>| {
+        v.extend([
+            c(UP, dpad + Vec2::new(0., -8. * k), 5.),
+            c(DOWN, dpad + Vec2::new(0., 8. * k), 5.),
+            c(LEFT, dpad + Vec2::new(-8. * k, 0.), 5.),
+            c(RIGHT, dpad + Vec2::new(8. * k, 0.), 5.),
+        ]);
+    };
+    match (set, s.layout) {
+        (Set::Menu, _) => vec![
+            c(CROSS, corner + Vec2::new(-13., -14.) * k, 8.5),
+            c(CIRCLE, corner + Vec2::new(-34., -9.) * k, 7.),
+            c(START, Vec2::new(a.x1 - 9. * k, a.y0 + 9. * k), 5.5),
+            // The pages of a screen that has them (Settings: L2 / R2).
+            c(L2, Vec2::new(a.x0 + 9. * k, a.y0 + 9. * k), 5.5),
+            c(R2, Vec2::new(a.x1 - 24. * k, a.y0 + 9. * k), 5.5),
+        ],
+        (Set::Event, Layout::Easy) => {
+            let mut v = vec![
+                c(CROSS, corner + Vec2::new(-14., -15.) * k, 9.),
+                c(CIRCLE, corner + Vec2::new(-36., -10.) * k, 7.),
+                c(START, Vec2::new(mid, a.y0 + 8. * k), 6.),
+            ];
+            dpad_set(&mut v);
+            v
+        }
+        (Set::Full, Layout::Easy) => {
+            // A big Attack in the corner and the rest in an arc round it.
+            let attack = corner + Vec2::new(-21., -23.) * k;
+            let arc = |deg: f32| {
+                let r = deg.to_radians();
+                attack + Vec2::new(r.cos(), -r.sin()) * 25. * k
+            };
+            vec![
+                c(CROSS, attack, 13.),
+                c(CIRCLE, arc(180.), 9.),
+                c(TRIANGLE, arc(135.), 8.),
+                c(SQUARE, arc(92.), 8.),
+                c(R1, Vec2::new(a.x1 - 11. * k, a.y0 + 13. * k), 7.5),
+                c(L1, Vec2::new(a.x0 + 11. * k, a.y0 + 13. * k), 7.5),
+                c(START, Vec2::new(mid, a.y0 + 8. * k), 6.),
+            ]
+        }
+        (set, Layout::Emulator) => {
+            let face = corner + Vec2::new(-22., -28.) * k;
+            let mut all = vec![
+                c(TRIANGLE, face + Vec2::new(0., -13. * k), 8.),
+                c(CROSS, face + Vec2::new(0., 13. * k), 8.),
+                c(SQUARE, face + Vec2::new(-13. * k, 0.), 8.),
+                c(CIRCLE, face + Vec2::new(13. * k, 0.), 8.),
+                c(START, Vec2::new(mid + 12. * k, a.y0 + 7. * k), 5.),
+                c(SELECT, Vec2::new(mid - 12. * k, a.y0 + 7. * k), 5.),
+                c(L1, Vec2::new(a.x0 + 10. * k, a.y0 + 11. * k), 7.),
+                c(L2, Vec2::new(a.x0 + 26. * k, a.y0 + 8. * k), 6.),
+                c(R1, Vec2::new(a.x1 - 10. * k, a.y0 + 11. * k), 7.),
+                c(R2, Vec2::new(a.x1 - 26. * k, a.y0 + 8. * k), 6.),
+            ];
+            dpad_set(&mut all);
+            if set == Set::Event {
+                all.retain(|c| {
+                    matches!(c.button, START | CROSS | CIRCLE | UP | DOWN | LEFT | RIGHT)
+                });
+            }
+            all
+        }
     }
-    all
 }
 
-/// The stick's base radius and where it rests, in window pixels.
-fn stick_rest(w: f32, h: f32) -> (Vec2, f32) {
-    let _ = w;
-    let u = h / 100.;
-    (Vec2::new(24. * u, h - 26. * u), 15. * u)
+/// The word on a button, where the layout uses words (Easy, and every
+/// menu); None draws the pad's symbol.
+fn word(set: Set, layout: Layout, button: usize) -> Option<&'static str> {
+    match (set, layout) {
+        (Set::Menu, _) => match button {
+            CROSS => Some("OK"),
+            CIRCLE => Some("Back"),
+            START => Some("Menu"),
+            L2 => Some("Prev"),
+            R2 => Some("Next"),
+            _ => None,
+        },
+        (Set::Event, Layout::Easy) => match button {
+            CROSS => Some("OK"),
+            CIRCLE => Some("Back"),
+            START => Some("Skip"),
+            _ => None,
+        },
+        (Set::Full, Layout::Easy) => match button {
+            CROSS => Some("Attack"),
+            CIRCLE => Some("Jump"),
+            TRIANGLE => Some("Action"),
+            SQUARE => Some("Guard"),
+            R1 => Some("Lock"),
+            L1 => Some("Magic"),
+            START => Some("Menu"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+const WORDS: [&str; 12] = [
+    "OK", "Back", "Menu", "Skip", "Attack", "Jump", "Action", "Guard", "Lock", "Magic", "Prev",
+    "Next",
+];
+
+/// Where the move stick rests and its base radius, in window pixels. It
+/// floats: a thumb anywhere in the lower left starts it there.
+fn stick_rest(w: f32, h: f32, s: &TouchSettings, safe: [f32; 4]) -> (Vec2, f32) {
+    let a = area(w, h, safe, s);
+    match s.layout {
+        // Above the command deck, which takes taps (on a screen wider than
+        // 16:9 the deck moves in from the edge with the picture); the
+        // Emulator's right of its D-pad.
+        Layout::Easy => (Vec2::new(a.x0 + 34. * a.k, a.y1 - 58. * a.k), 17. * a.k),
+        Layout::Emulator => (Vec2::new(a.x0 + 52. * a.k, a.y1 - 58. * a.k), 15. * a.k),
+    }
+}
+
+/// The right stick's reach (Touch Camera: Stick).
+fn camera_reach(w: f32, h: f32, s: &TouchSettings, safe: [f32; 4]) -> f32 {
+    13. * area(w, h, safe, s).k
 }
 
 fn hit(controls: &[Control], at: Vec2) -> Option<usize> {
@@ -266,16 +472,46 @@ fn hit(controls: &[Control], at: Vec2) -> Option<usize> {
         .map(|c| c.button)
 }
 
-fn current_set(view: Option<&crate::host::HostView>) -> Option<Set> {
+/// Where a finger that is on no button goes.
+fn role_at(set: Set, zones: &[Rect], at: Vec2, w: f32, h: f32) -> Role {
+    if zones.iter().any(|z| z.contains(at)) {
+        return Role::Tap;
+    }
+    // The left side below the shoulder buttons moves.
+    let stick_top = 0.22;
+    match set {
+        Set::Menu => Role::Swipe,
+        Set::Event => Role::Tap,
+        Set::Full if at.x < w * 0.45 && at.y > h * stick_top => Role::Stick,
+        Set::Full if at.x >= w * 0.45 && at.y > h * 0.18 => Role::Camera,
+        Set::Full => Role::Tap,
+    }
+}
+
+fn current_set(view: Option<&crate::host::HostView>, menu: bool) -> Option<Set> {
     let view = view?;
     if view.loading {
         return None;
     }
     match view.program.as_str() {
         "launcher" | "" => None,
+        _ if menu => Some(Set::Menu),
         "event" | "ending" => Some(Set::Event),
         _ => Some(Set::Full),
     }
+}
+
+/// A short press: held, then let go, so the game sees each one.
+const PULSE_HOLD: f32 = 0.045;
+const PULSE_GAP: f32 = 0.04;
+/// A tap: up within this long, having moved less than `TAP_MOVE` units.
+const TAP_TIME: f32 = 0.5;
+const TAP_MOVE: f32 = 4.;
+/// A swipe steps the D-pad once per this many units.
+const SWIPE_STEP: f32 = 7.;
+
+fn safe_insets() -> [f32; 4] {
+    *SAFE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Starts each finger on the control under it and turns them into the touch
@@ -288,13 +524,24 @@ fn read_touches(
     view: Option<Res<crate::host::HostView>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
     mut state: ResMut<TouchControls>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
     let (w, h) = (window.width(), window.height());
-    let set = current_set(view.as_deref());
+    let s = settings::current();
+    let safe = safe_insets().map(|v| v / window.scale_factor());
+    let now = time.elapsed_secs();
+    // The parts' last frame: a menu, its zones; and whether the field took
+    // the camera's drag.
+    state.menu = std::mem::take(&mut state.menu_next);
+    state.zones = std::mem::take(&mut state.zones_next);
+    let field_look = std::mem::take(&mut state.look_taken);
+    state.look = Vec2::ZERO;
+    state.taps.clear();
+    let set = current_set(view.as_deref(), state.menu);
     // A pad or keyboard in use hides them in Auto; a touch brings them back.
     let inputs = DEVICE.lock().map(|d| d.inputs).unwrap_or(0);
     if inputs != state.seen_inputs {
@@ -341,22 +588,23 @@ fn read_touches(
         state.buttons = [false; 16];
         state.left = Vec2::ZERO;
         state.right = Vec2::ZERO;
+        state.pulses.clear();
+        state.pulse = None;
         return;
     };
-    let controls = layout(w, h, set);
+    let controls = layout(w, h, set, &s, safe);
+    let u = area(w, h, safe, &s).u;
     for finger in &mut state.fingers {
         finger.moved = Vec2::ZERO;
     }
+    let mut steps = Vec::new();
     for (id, phase, at) in events {
         match phase {
             TouchPhase::Started => {
                 state.fingers.retain(|f| f.id != id);
                 let role = match hit(&controls, at) {
                     Some(button) => Role::Button(button),
-                    None if set == Set::Event => Role::None,
-                    None if at.x < w * 0.45 && at.y > h * 0.5 => Role::Stick,
-                    None if at.x >= w * 0.45 && at.y > h * 0.18 => Role::Camera,
-                    None => Role::None,
+                    None => role_at(set, &state.zones, at, w, h),
                 };
                 state.fingers.push(Finger {
                     id,
@@ -364,12 +612,17 @@ fn read_touches(
                     start: at,
                     at,
                     moved: Vec2::ZERO,
+                    born: now,
+                    travel: 0.,
+                    swiped: Vec2::ZERO,
+                    axis: None,
                 });
             }
             TouchPhase::Moved => {
                 if let Some(f) = state.fingers.iter_mut().find(|f| f.id == id) {
                     f.moved += at - f.at;
                     f.at = at;
+                    f.travel = f.travel.max(at.distance(f.start) / u);
                     // A finger sliding off a D-pad arrow onto the next one
                     // presses that one instead.
                     if let Role::Button(b) = f.role
@@ -378,17 +631,53 @@ fn read_touches(
                     {
                         f.role = Role::Button(next);
                     }
+                    if f.role == Role::Swipe && f.travel >= TAP_MOVE {
+                        steps.extend(swipe_steps(f, u));
+                    }
                 }
             }
             TouchPhase::Ended | TouchPhase::Canceled => {
+                if let Some(f) = state.fingers.iter().find(|f| f.id == id)
+                    && matches!(f.role, Role::Tap | Role::Swipe)
+                    && phase == TouchPhase::Ended
+                    && f.travel < TAP_MOVE
+                    && now - f.born < TAP_TIME
+                {
+                    state.taps.push(at);
+                }
                 state.fingers.retain(|f| f.id != id);
             }
         }
     }
-    let u = h / 100.;
-    let (_, reach) = stick_rest(w, h);
+    for b in steps {
+        if state.pulses.len() < 4 {
+            state.pulses.push_back(b);
+        }
+    }
+    // The menus' presses, one at a time.
+    let dt = time.delta_secs();
+    if let Some((_, t)) = &mut state.pulse {
+        *t -= dt;
+        if *t <= -PULSE_GAP {
+            state.pulse = None;
+        }
+    }
+    if state.pulse.is_none()
+        && let Some(b) = state.pulses.pop_front()
+    {
+        state.pulse = Some((b, PULSE_HOLD));
+    }
+    let (_, reach) = stick_rest(w, h, &s, safe);
+    let camera_reach = camera_reach(w, h, &s, safe);
     let mut buttons = [false; 16];
+    if let Some((b, t)) = state.pulse
+        && t > 0.
+    {
+        buttons[b] = true;
+    }
     let (mut left, mut right) = (Vec2::ZERO, Vec2::ZERO);
+    let mut look = Vec2::ZERO;
+    let mut drag = false;
     for f in &mut state.fingers {
         match f.role {
             Role::Button(b) => buttons[b] = true,
@@ -401,21 +690,71 @@ fn read_touches(
                 let d = (f.at - f.start) / reach;
                 left = Vec2::new(d.x, -d.y).clamp_length_max(1.);
             }
-            Role::Camera => {
-                // A drag turns the camera as fast as the finger moves.
-                let d = f.moved / (2.5 * u);
-                right = Vec2::new(d.x, -d.y).clamp_length_max(1.);
+            Role::Camera if s.camera == CameraTouch::Stick => {
+                let off = f.at - f.start;
+                if off.length() > camera_reach {
+                    f.start = f.at - off.normalize() * camera_reach;
+                }
+                let d = (f.at - f.start) / camera_reach;
+                let (g, sx, sy) = s.stick_gain();
+                right = (Vec2::new(d.x * sx, -d.y * sy) * g).clamp_length_max(1.);
             }
-            Role::None => {}
+            Role::Camera => {
+                drag = true;
+                let (gx, gy) = s.drag_gain();
+                let d = Vec2::new(f.moved.x * gx, f.moved.y * gy) / u;
+                if field_look {
+                    // The PC version's mouse-look: about 12 counts a unit.
+                    look += d * 12.;
+                } else {
+                    // Elsewhere a drag turns as fast as the finger moves.
+                    right = (Vec2::new(d.x, -d.y) / 2.5).clamp_length_max(1.);
+                }
+            }
+            Role::Tap | Role::Swipe => {}
         }
     }
     state.buttons = buttons;
     state.left = left;
-    // Eased, so a jittery drag turns smoothly.
-    state.right = state.right.lerp(right, 0.5);
-    if state.right.length() < 0.02 {
-        state.right = Vec2::ZERO;
+    state.look = look;
+    if drag {
+        // Eased, so a jittery drag turns smoothly.
+        state.right = state.right.lerp(right, 0.5);
+        if state.right.length() < 0.02 {
+            state.right = Vec2::ZERO;
+        }
+    } else {
+        state.right = right;
     }
+}
+
+/// The D-pad steps a swipe has made: one per `SWIPE_STEP` units on the axis
+/// it took first. A finger going up scrolls the list up, which moves the
+/// cursor down, as lists scroll on a phone; across, right is Right.
+fn swipe_steps(f: &mut Finger, u: f32) -> Vec<usize> {
+    f.swiped += f.moved / u;
+    let axis = *f
+        .axis
+        .get_or_insert(if f.swiped.x.abs() > f.swiped.y.abs() {
+            0
+        } else {
+            1
+        });
+    let mut out = Vec::new();
+    loop {
+        let v = f.swiped[axis];
+        if v.abs() < SWIPE_STEP {
+            break;
+        }
+        out.push(match (axis, v > 0.) {
+            (0, true) => RIGHT,
+            (0, false) => LEFT,
+            (_, true) => UP,
+            (_, false) => DOWN,
+        });
+        f.swiped[axis] -= SWIPE_STEP * v.signum();
+    }
+    out
 }
 
 /// The virtual pad, made at start so it is the first pad the game finds and
@@ -441,7 +780,9 @@ fn spawn_pad(
 }
 
 /// Touch and the real pad, merged: a button is down if either holds it, a
-/// stick follows whichever is pushed further. Only changes are sent.
+/// stick follows whichever is pushed further. Only changes are sent. A
+/// phone's controller turns the camera at the Stick Camera Speed and with
+/// the inversion.
 fn feed_pad(
     mut state: ResMut<TouchControls>,
     mut names: Query<&mut Name>,
@@ -460,7 +801,13 @@ fn feed_pad(
         *current = Name::new(name.clone().unwrap_or_default());
         state.sent_name = name;
     }
-    let (dev_buttons, dev_axes) = device.map_or(([0.; 16], [0.; 4]), |d| (d.buttons, d.axes));
+    let (dev_buttons, mut dev_axes) = device.map_or(([0.; 16], [0.; 4]), |d| (d.buttons, d.axes));
+    if cfg!(target_os = "android") {
+        let (g, sx, sy) = settings::current().stick_gain();
+        let r = (Vec2::new(dev_axes[2] * sx, dev_axes[3] * sy) * g).clamp_length_max(1.);
+        dev_axes[2] = r.x;
+        dev_axes[3] = r.y;
+    }
     for i in 0..16 {
         let value = dev_buttons[i].max(if state.buttons[i] { 1. } else { 0. });
         if value != state.sent_buttons[i] {
@@ -490,21 +837,42 @@ fn feed_pad(
     }
 }
 
+/// A change on the camp's Settings screen goes into `launcher.json` with the
+/// launcher's other settings.
+fn save_from_menu() {
+    if !settings::take_unsaved() {
+        return;
+    }
+    let dir = crate::launcher::install::data_dir();
+    let mut saved = crate::launcher::install::load_settings(&dir);
+    saved.touch_controls = settings::mode();
+    saved.touch = settings::current();
+    if let Err(e) = crate::launcher::install::save_settings(&dir, &saved) {
+        eprintln!("Touch settings not saved: {e}");
+    }
+}
+
 /// The only layer the controls' camera draws.
 const LAYER: usize = 29;
 /// Texture side for the drawn shapes.
 const SIDE: u32 = 96;
+/// Tap zones drawn with `KH2RW_TOUCH_ZONES`.
+const ZONE_PIECES: usize = 16;
 
 #[derive(Component)]
 struct TouchCamera;
 
-/// One drawn piece: a control's disc, its symbol, the stick's base or knob.
+/// One drawn piece: a control's disc, its symbol, a stick's base or knob,
+/// a tap zone.
 #[derive(Component, Clone, Copy)]
 enum Piece {
     Disc(usize),
     Symbol(usize),
     StickBase,
     StickKnob,
+    CameraBase,
+    CameraKnob,
+    Zone(usize),
 }
 
 /// A white shape from its coverage at each texel centre (-1..1 square).
@@ -592,7 +960,7 @@ fn label(font: &fontdue::Font, text: &str) -> Option<Image> {
     })
 }
 
-/// Each symbol's image and its width over height.
+/// The drawn shapes and labels.
 #[derive(Resource)]
 struct Look {
     disc: Handle<Image>,
@@ -600,6 +968,8 @@ struct Look {
     /// Each control's symbol image, its width over height, and whether it
     /// is text (drawn smaller than a shape).
     symbols: Vec<Option<(Handle<Image>, f32, bool)>>,
+    /// The words some layouts use, with their width over height.
+    words: HashMap<&'static str, (Handle<Image>, f32)>,
 }
 
 fn spawn_drawing(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -672,27 +1042,30 @@ fn spawn_drawing(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let mut text = |t: &str| {
         let image = font.as_ref().and_then(|f| label(f, t))?;
         let ratio = image.width() as f32 / image.height() as f32;
-        Some((images.add(image), ratio, true))
+        Some((images.add(image), ratio))
     };
-    symbols[L1] = text("L1");
-    symbols[L2] = text("L2");
-    symbols[R1] = text("R1");
-    symbols[R2] = text("R2");
-    symbols[START] = text("START");
-    symbols[SELECT] = text("SELECT");
-    let layer = RenderLayers::layer(LAYER);
-    for b in 0..16 {
-        for piece in [Piece::Disc(b), Piece::Symbol(b)] {
-            commands.spawn((
-                piece,
-                Sprite::default(),
-                Transform::default(),
-                Visibility::Hidden,
-                layer.clone(),
-            ));
-        }
+    for (i, t) in [
+        (L1, "L1"),
+        (L2, "L2"),
+        (R1, "R1"),
+        (R2, "R2"),
+        (START, "START"),
+        (SELECT, "SELECT"),
+    ] {
+        symbols[i] = text(t).map(|(h, r)| (h, r, true));
     }
-    for piece in [Piece::StickBase, Piece::StickKnob] {
+    let words = WORDS.iter().filter_map(|&t| Some((t, text(t)?))).collect();
+    let layer = RenderLayers::layer(LAYER);
+    let pieces = (0..16)
+        .flat_map(|b| [Piece::Disc(b), Piece::Symbol(b)])
+        .chain([
+            Piece::StickBase,
+            Piece::StickKnob,
+            Piece::CameraBase,
+            Piece::CameraKnob,
+        ])
+        .chain((0..ZONE_PIECES).map(Piece::Zone));
+    for piece in pieces {
         commands.spawn((
             piece,
             Sprite::default(),
@@ -705,6 +1078,7 @@ fn spawn_drawing(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         disc,
         ring,
         symbols,
+        words,
     });
 }
 
@@ -720,11 +1094,23 @@ fn draw(
         return;
     };
     let (w, h) = (window.width(), window.height());
-    let set = current_set(view.as_deref()).filter(|_| state.shown);
-    let controls = set.map(|s| layout(w, h, s)).unwrap_or_default();
+    let s = settings::current();
+    let safe = safe_insets().map(|v| v / window.scale_factor());
+    let set = current_set(view.as_deref(), state.menu).filter(|_| state.shown);
+    let controls = set
+        .map(|set| layout(w, h, set, &s, safe))
+        .unwrap_or_default();
     let to_world = |p: Vec2| Vec3::new(p.x - w / 2., h / 2. - p.y, 0.);
-    let (rest, reach) = stick_rest(w, h);
+    let (rest, reach) = stick_rest(w, h, &s, safe);
+    let camera_reach = camera_reach(w, h, &s, safe);
     let stick = state.fingers.iter().find(|f| f.role == Role::Stick);
+    let camera = state
+        .fingers
+        .iter()
+        .find(|f| f.role == Role::Camera && s.camera == CameraTouch::Stick);
+    // The opacity setting scales the look the controls had (60%).
+    let alpha = s.alpha() / 0.6;
+    let zones = visual::env::is_set("KH2RW_TOUCH_ZONES");
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
         let shown = match *piece {
             Piece::Disc(b) | Piece::Symbol(b) => {
@@ -734,6 +1120,9 @@ fn draw(
                 };
                 let held = state.buttons[b];
                 transform.translation = to_world(c.centre);
+                let word = set
+                    .and_then(|set| word(set, s.layout, b))
+                    .and_then(|t| look.words.get(t));
                 transform.rotation = Quat::from_rotation_z(match b {
                     DOWN => std::f32::consts::PI,
                     LEFT => std::f32::consts::FRAC_PI_2,
@@ -743,18 +1132,23 @@ fn draw(
                 if let Piece::Disc(_) = piece {
                     sprite.image = look.disc.clone();
                     sprite.custom_size = Some(Vec2::splat(c.radius * 2.));
-                    sprite.color = Color::srgba(0.05, 0.07, 0.12, if held { 0.55 } else { 0.32 });
+                    let a = if held { 0.55 } else { 0.32 } * alpha;
+                    sprite.color = Color::srgba(0.05, 0.07, 0.12, a.min(0.9));
                     true
-                } else if let Some((image, ratio, text)) = &look.symbols[b] {
+                } else if let Some((image, ratio, text)) = word
+                    .map(|(i, r)| (i, *r, true))
+                    .or_else(|| look.symbols[b].as_ref().map(|(i, r, t)| (i, *r, *t)))
+                {
                     sprite.image = image.clone();
-                    let height = if *text {
+                    let height = if text {
                         c.radius * 0.7
                     } else {
                         c.radius * 1.25
                     };
                     let width = (height * ratio).min(c.radius * 1.6);
                     sprite.custom_size = Some(Vec2::new(width, width / ratio));
-                    sprite.color = Color::srgba(1., 1., 1., if held { 0.95 } else { 0.6 });
+                    let a = if held { 0.95 } else { 0.6 } * alpha;
+                    sprite.color = Color::srgba(1., 1., 1., a.min(1.));
                     true
                 } else {
                     false
@@ -766,28 +1160,156 @@ fn draw(
                     None => (rest, rest),
                 };
                 let base_piece = matches!(piece, Piece::StickBase);
-                transform.translation = to_world(if base_piece { base } else { knob });
-                transform.rotation = Quat::IDENTITY;
-                sprite.image = if base_piece {
-                    look.ring.clone()
-                } else {
-                    look.disc.clone()
-                };
-                let size = if base_piece { reach * 2. } else { reach * 0.95 };
-                sprite.custom_size = Some(Vec2::splat(size));
-                sprite.color = if base_piece {
-                    Color::srgba(1., 1., 1., 0.35)
-                } else {
-                    Color::srgba(1., 1., 1., if stick.is_some() { 0.5 } else { 0.28 })
-                };
+                stick_piece(
+                    &mut sprite,
+                    &mut transform,
+                    &look,
+                    to_world(if base_piece { base } else { knob }),
+                    base_piece,
+                    reach,
+                    stick.is_some(),
+                    alpha,
+                );
                 true
             }
-            Piece::StickBase | Piece::StickKnob => false,
+            Piece::CameraBase | Piece::CameraKnob if set == Some(Set::Full) && camera.is_some() => {
+                let f = camera.expect("checked");
+                let base_piece = matches!(piece, Piece::CameraBase);
+                let at = if base_piece {
+                    f.start
+                } else {
+                    f.start + (f.at - f.start).clamp_length_max(camera_reach)
+                };
+                stick_piece(
+                    &mut sprite,
+                    &mut transform,
+                    &look,
+                    to_world(at),
+                    base_piece,
+                    camera_reach,
+                    true,
+                    alpha,
+                );
+                true
+            }
+            Piece::Zone(i) if zones && set.is_some() => {
+                if let Some(z) = state.zones.get(i) {
+                    transform.translation = to_world(z.center()).with_z(-1.);
+                    transform.rotation = Quat::IDENTITY;
+                    sprite.image = Handle::default();
+                    sprite.custom_size = Some(z.size());
+                    sprite.color = Color::srgba(1., 0.3, 0.2, 0.25);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
         };
         visibility.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+/// The controls' camera sits out a frame its size disagrees with the
+/// window's other 2D cameras. Bevy shares one depth buffer among them,
+/// sized by the first; after a window resize the menus' camera (changed by
+/// `letterbox`) takes the new size a frame before this one, and the
+/// mismatch stopped the renderer (T724: a 1280x720 window set to 2560x1080
+/// by the settings; a phone's window changes size as it turns).
+fn follow_window(
+    mut cameras: Query<
+        (&mut Camera, &bevy::camera::RenderTarget, Has<TouchCamera>),
+        With<Camera2d>,
+    >,
+) {
+    let window =
+        |t: &bevy::camera::RenderTarget| matches!(t, bevy::camera::RenderTarget::Window(_));
+    let mut own = None;
+    let mut others = Vec::new();
+    for (camera, target, touch) in &cameras {
+        if touch {
+            own = camera.physical_target_size();
+        } else if camera.is_active && window(target) {
+            others.push(camera.physical_target_size());
+        }
+    }
+    let agree = own.is_some() && others.iter().all(|s| *s == own);
+    for (mut camera, _, touch) in &mut cameras {
+        if touch && camera.is_active != agree {
+            camera.is_active = agree;
+        }
+    }
+}
+
+/// A stick's ring (`base`) or knob.
+#[allow(clippy::too_many_arguments)]
+fn stick_piece(
+    sprite: &mut Sprite,
+    transform: &mut Transform,
+    look: &Look,
+    at: Vec3,
+    base: bool,
+    reach: f32,
+    held: bool,
+    alpha: f32,
+) {
+    transform.translation = at;
+    transform.rotation = Quat::IDENTITY;
+    sprite.image = if base {
+        look.ring.clone()
+    } else {
+        look.disc.clone()
+    };
+    sprite.custom_size = Some(Vec2::splat(if base { reach * 2. } else { reach * 0.95 }));
+    let a = if base {
+        0.35
+    } else if held {
+        0.5
+    } else {
+        0.28
+    };
+    sprite.color = Color::srgba(1., 1., 1., (a * alpha).min(1.));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a 1080 x 2340 phone held sideways, at every button size, both
+    /// layouts keep their buttons on screen and apart, and a tap at a
+    /// button's centre hits that button.
+    #[test]
+    fn layouts_fit_a_phone_and_hit_their_buttons() {
+        let (w, h) = (2340. / 2.625, 1080. / 2.625);
+        for layout_kind in [Layout::Easy, Layout::Emulator] {
+            for size in 0..visual::touch_settings::SIZES.len() as u8 {
+                let s = TouchSettings {
+                    layout: layout_kind,
+                    size,
+                    ..TouchSettings::default()
+                };
+                for set in [Set::Full, Set::Event, Set::Menu] {
+                    let controls = layout(w, h, set, &s, [0.; 4]);
+                    for c in &controls {
+                        assert!(
+                            c.centre.x - c.radius >= 0. && c.centre.x + c.radius <= w,
+                            "{layout_kind:?} {size} {set:?} {}",
+                            c.button
+                        );
+                        assert!(c.centre.y - c.radius >= 0. && c.centre.y + c.radius <= h);
+                        assert_eq!(hit(&controls, c.centre), Some(c.button));
+                        for d in &controls {
+                            if d.button != c.button {
+                                assert!(c.centre.distance(d.centre) > c.radius.max(d.radius));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

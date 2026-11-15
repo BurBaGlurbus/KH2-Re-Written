@@ -97,8 +97,9 @@ enum Action {
     SetPreload(bool),
     /// The settings' Preload row.
     TogglePreload,
-    /// The settings' Touch controls row (Android): Auto, On, Off.
-    ToggleTouch,
+    /// A settings row of the phone's own (`visual::touch_settings::rows`):
+    /// Touch controls, layout, size, camera speeds. Confirm steps forward.
+    TouchRow(usize),
     Settings,
     /// The quick start again, from its first step.
     QuickStart,
@@ -122,7 +123,7 @@ struct Item {
     label: String,
     detail: Option<String>,
     /// A gold tag on the right ("Steam", "KH2FM here").
-    tag: Option<&'static str>,
+    tag: Option<String>,
     action: Option<Action>,
 }
 
@@ -139,8 +140,8 @@ impl Item {
         self.detail = Some(d.into());
         self
     }
-    fn tag(mut self, t: &'static str) -> Self {
-        self.tag = Some(t);
+    fn tag(mut self, t: impl Into<String>) -> Self {
+        self.tag = Some(t.into());
         self
     }
     fn disabled(mut self) -> Self {
@@ -326,12 +327,7 @@ impl Launcher {
                 Item::new("Controls", Action::Guide),
             ]
             .into_iter()
-            .chain(crate::touch_controls::available().then(|| {
-                let mode = self.settings.touch_controls;
-                Item::new("Touch controls", Action::ToggleTouch)
-                    .detail(mode.detail())
-                    .tag(mode.tag())
-            }))
+            .chain(touch_items(&self.settings))
             .chain([
                 Item::new("Quick start", Action::QuickStart),
                 Item::new("Quit", Action::Quit),
@@ -942,10 +938,8 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             l.items = l.build_items();
             l.cursor = cursor;
         }
-        Action::ToggleTouch => {
-            l.settings.touch_controls = l.settings.touch_controls.next();
-            crate::touch_controls::set_mode(l.settings.touch_controls);
-            save(l);
+        Action::TouchRow(row) => {
+            step_touch(l, row, true);
             let cursor = l.cursor;
             l.items = l.build_items();
             l.cursor = cursor;
@@ -1144,6 +1138,56 @@ fn checked(l: &mut Launcher, result: Result<Bound, String>, folder: &Path) {
     } else {
         begin(l, b);
     }
+}
+
+/// The phone's own rows (none on the desktop without the touch preview).
+fn touch_items(settings: &install::Settings) -> Vec<Item> {
+    if !crate::touch_controls::available() {
+        return Vec::new();
+    }
+    visual::touch_settings::set_mode(settings.touch_controls);
+    visual::touch_settings::set(settings.touch);
+    visual::touch_settings::rows()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, choices, chosen, help))| {
+            // Sentence case, as the launcher's other rows.
+            let mut label = label.to_lowercase();
+            if let Some(first) = label.get(..1) {
+                label = first.to_uppercase() + &label[1..];
+            }
+            for axis in [" x", " y"] {
+                if label.ends_with(axis) {
+                    let n = label.len();
+                    label.replace_range(n - 1.., &axis[1..].to_uppercase());
+                }
+            }
+            let detail = if i == 0 {
+                settings.touch_controls.detail()
+            } else {
+                help
+            };
+            Item::new(label, Action::TouchRow(i)).detail(detail).tag(
+                choices
+                    .get(chosen)
+                    .cloned()
+                    .unwrap_or_default()
+                    .to_uppercase(),
+            )
+        })
+        .collect()
+}
+
+/// Steps one of the phone's rows and saves.
+fn step_touch(l: &mut Launcher, row: usize, forward: bool) {
+    visual::touch_settings::set_mode(l.settings.touch_controls);
+    visual::touch_settings::set(l.settings.touch);
+    visual::touch_settings::step(row, forward);
+    // Saved here, not by the in-game saver.
+    visual::touch_settings::take_unsaved();
+    l.settings.touch_controls = visual::touch_settings::mode();
+    l.settings.touch = visual::touch_settings::current();
+    save(l);
 }
 
 fn save(l: &Launcher) {
@@ -1623,6 +1667,17 @@ fn update(
             l.menu.play(collection_menu::Cue::Cursor);
             act(l, Action::TogglePreload, &mut exit);
         }
+        if p.side != 0
+            && p.side_fresh
+            && let Some(Action::TouchRow(row)) =
+                l.items.get(l.cursor).and_then(|i| i.action.clone())
+        {
+            l.menu.play(collection_menu::Cue::Cursor);
+            step_touch(l, row, p.side > 0);
+            let cursor = l.cursor;
+            l.items = l.build_items();
+            l.cursor = cursor;
+        }
     }
     if p.page != 0 {
         let rows = visible_rows(l) as i32;
@@ -1633,6 +1688,7 @@ fn update(
     // Mouse: hover picks (only while it moves, so keys win otherwise),
     // click decides.
     let mut clicked = false;
+    let touch = cfg!(target_os = "android");
     let pos = window.physical_cursor_position();
     let moved = l.mouse.is_some() && pos.is_some() && pos != l.mouse;
     l.mouse = pos;
@@ -1648,12 +1704,14 @@ fn update(
             let [rx, ry, rw, rh] = row_rect(l, i);
             let inside = x >= rx && x <= rx + rw + 20. && y >= ry && y <= ry + rh;
             if inside && l.items[i].action.is_some() {
-                if moved {
+                if moved && !touch {
                     l.cursor = i;
                 }
                 if mouse.just_pressed(MouseButton::Left) {
+                    // On a phone the first tap picks the row and a second
+                    // decides, so a stray tap never starts or quits.
+                    clicked = !touch || l.cursor == i;
                     l.cursor = i;
-                    clicked = true;
                 }
             }
         }
@@ -1949,7 +2007,7 @@ fn list(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             [rgba(color, 1.); 2],
             0.,
         );
-        if let Some(tag) = item.tag {
+        if let Some(tag) = item.tag.as_deref() {
             p.text(
                 f,
                 Face::Body,
@@ -2255,6 +2313,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
     crate::touch_controls::set_mode(settings.touch_controls);
+    visual::touch_settings::set(settings.touch);
     let quiet_settings = settings.guide_seen && settings.game_folder.is_some() && problem.is_none();
     if !debug {
         crate::sandbox::enable();

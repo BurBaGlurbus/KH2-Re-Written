@@ -285,6 +285,13 @@ pub struct Sub {
     last_count: usize,
 }
 
+/// [`CommandMenu::touch_rows`].
+pub struct TouchRows {
+    pub deck: Vec<[f32; 4]>,
+    pub sub: Option<Vec<[f32; 4]>>,
+    pub reaction: Option<[f32; 4]>,
+}
+
 pub struct CommandMenu {
     root: Player,
     slots: Vec<Slot>,
@@ -436,6 +443,38 @@ impl CommandMenu {
     /// The shortcut menu is up (FUN_1403f2470 put menu 5 on the stack).
     pub fn shortcut_up(&self) -> bool {
         self.list.is_some() && self.list_mode == SHORTCUT_DECK
+    }
+
+    /// Each shown row's band for touch (`main::touch_controls`), in layout
+    /// space as [left, top, right, bottom]: the deck's rows, then an open
+    /// submenu's, and the reaction slot when it shows a command. The bands
+    /// were measured on the drawn rows (T724): the row's art runs from 35
+    /// units left of its base to 85 right, and from 10 above to 12 below.
+    pub fn touch_rows(&self) -> TouchRows {
+        let band = |x: f32, base: f32| {
+            let left = X_ORIGIN + x;
+            [left - 35., base - 10., left + 85., base + 12.]
+        };
+        let row =
+            |x: f32, i: usize, n: usize| band(x, ROW_ANCHOR - PITCH * n as f32 + PITCH * i as f32);
+        let n = self.rows().len();
+        let deck = (0..n).map(|i| row(ROOT_BASE[0], i, n)).collect();
+        let sub = self.sub.as_ref().map(|s| {
+            let m = s.items.len();
+            (0..m)
+                .map(|i| row(ROOT_BASE[0] + LEVEL_STEP, i, m))
+                .collect()
+        });
+        let reaction = self
+            .reaction
+            .as_ref()
+            .filter(|r| r.command != 0)
+            .map(|_| band(REACTION_X, REACTION_Y - PITCH * n as f32));
+        TouchRows {
+            deck,
+            sub,
+            reaction,
+        }
     }
 
     /// The shown deck's rows.

@@ -277,6 +277,7 @@ pub use room_spawn::{
 };
 use room_spawn::{Parts, spawn_parts};
 mod room_state;
+mod room_touch;
 pub use room_state::{
     CameraCollision, CameraOnly, CameraRig, CollisionOverlay, FadeRamp, Game, Hud, MenuState,
     SoraOrWeapon, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,

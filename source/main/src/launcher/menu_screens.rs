@@ -427,7 +427,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             let label = fit(art, &item.label, ROW_TEXT.1, 180.);
             art.text(f, &label, t.at, ROW_TEXT.1, 0, t.color, 1);
         }
-        if let Some(tag) = item.tag {
+        if let Some(tag) = item.tag.as_deref() {
             let at = [anchor[0] + 196., anchor[1] + ROW_TEXT.0[1]];
             let gold = [1., 0.85, 0.45, fade];
             let white = [1., 1., 1., fade];
