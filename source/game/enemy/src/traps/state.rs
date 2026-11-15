@@ -1059,7 +1059,16 @@ fn act_start_pri(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
 fn jump_direct(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let v = read_sanitized(ctx, m, args[1].value)?;
-    ctx.object(id)?.sys.jump_now([v[0], 0., -v[2]], v[1], v[3]);
+    let in_limit = ctx.world.limit.is_some();
+    let sys = &mut ctx.object(id)?.sys;
+    sys.jump_now([v[0], 0., -v[2]], v[1], v[3]);
+    // The jump mode's entry starts the object's own jump motion, which ends
+    // a captured one (+0x18c bit 14, FUN_1403c8a40). [I] Carried out in a
+    // limit, where Peter Pan lets Sora drop from his captured flight; a
+    // boss's throw of a captured Sora is as it was.
+    if in_limit && sys.capture.take().is_some() {
+        sys.motion.flags.word &= !(1 << 14);
+    }
     Ok(())
 }
 

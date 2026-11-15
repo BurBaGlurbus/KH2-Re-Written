@@ -643,6 +643,11 @@ pub struct Hud {
     pub radar_loading: Option<std::thread::JoinHandle<Option<nav_map::Loaded>>>,
     /// A party limit's gauge and combo counter while it runs.
     pub limit_hud: Option<party_limit::LimitHud>,
+    /// HUD layers 7..10 are off (FUN_14017b440: flag 2 on every object of
+    /// those layers, the limit's gauge and counter and the mission's
+    /// gauges, counters and timers): a summon's `appear` event runs
+    /// (FUN_1403de610, until FUN_14017b4a0).
+    pub widgets_hidden: bool,
     /// The running mission's gauges (boss::GaugeWidget), made once as it
     /// starts.
     pub mission_gauges: Option<Vec<MissionGaugeHud>>,

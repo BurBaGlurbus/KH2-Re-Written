@@ -904,6 +904,7 @@ pub fn setup(
             radar_key: None,
             radar_loading: None,
             limit_hud: None,
+            widgets_hidden: false,
             mission_gauges: None,
             mission_counts: None,
             mission_timer: None,

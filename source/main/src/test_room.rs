@@ -159,6 +159,7 @@ pub mod spell_fx;
 pub mod status_forms;
 pub mod story_events;
 pub mod summon;
+pub mod summon_picture;
 pub mod summon_tour;
 pub mod unlock_all;
 pub mod victim_hit;

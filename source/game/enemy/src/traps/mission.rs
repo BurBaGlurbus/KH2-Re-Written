@@ -743,8 +743,11 @@ fn with_gauges<T>(
 }
 
 /// 4:8 FUN_140433740 -> FUN_1403fa310: gauge `args[1]` takes the value.
-/// [U] The executable also wants mission +0x6a0 to be 0 here; what sets
-/// it is not traced.
+/// [U] The executable also wants mission +0x6a0 to be 0 here. One setter
+/// is traced: a summon's call sets its bit 0 (FUN_1403de460 ->
+/// FUN_1403a3f20(1)) until the summon is out (FUN_1403de9b0 ->
+/// FUN_1403a3e70(1)); not carried out, and its other setters are not
+/// traced.
 fn set_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let (value, index) = (args[0].as_float(), args[1].as_int());
     with_running(ctx, |t| t.set_gauge(index, value));

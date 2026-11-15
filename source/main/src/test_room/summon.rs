@@ -19,9 +19,10 @@
 //! call starts the summon's own camera event (`obj_camera_start`,
 //! FUN_1403db2f0: the type-22 entry "00" of its archive, based on Sora),
 //! and FUN_1403de610 keeps the state at 1 while an event is current
-//! (FUN_1403ac220). [Open] It hides HUD layers 7..10 (FUN_14017b440)
-//! meanwhile; what those layers hold was not traced and the room's HUD
-//! stays.
+//! (FUN_1403ac220). It hides HUD layers 7..10 (FUN_14017b440) meanwhile:
+//! the limit's gauge and counter and the mission's gauges, counters and
+//! timers (`Hud::widgets_hidden`); the command menu (layers 1, 2) and the
+//! gauges (3..6) stay.
 //!
 //! FUN_1403de460 also asks every object outside groups 0, 1, 5 and 19 to
 //! stop (FUN_1403b4320 with request 2 and mask 0xfff7ffdc) until the task
@@ -222,8 +223,10 @@ pub struct Summoned {
     pub tink: bool,
     /// The summon itself while P_EX340 plays `reraise`.
     pub aside: Option<Actor>,
-    /// The members FUN_1403e6fa0 sent away.
+    /// The members FUN_1403e6fa0 sent away, and the tick of the call:
+    /// FUN_140400a30 fades them out over 15 frames (DAT_1405c9ef8) first.
     pub stored: Vec<usize>,
+    called: u64,
     /// Render identity of this summon.
     pub serial: u64,
     /// The camera event its script started (FUN_1403db2f0) and the view it
@@ -233,6 +236,9 @@ pub struct Summoned {
     /// FUN_1403de610 has ended: the stop requests FUN_1403de460 made are
     /// taken back (FUN_1403de9b0).
     task_over: bool,
+    /// Scenes of an object's 2LD its script asked to show (model, scene),
+    /// for `summon_picture::tick`.
+    pictures: Vec<(String, usize)>,
 }
 
 /// FUN_1403de320: Peter Pan is out with Tinker Bell ready.
@@ -346,10 +352,12 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         tink: command == PETER_PAN,
         aside: None,
         stored: stored.clone(),
+        called: tick,
         serial: game.summon_serial,
         camera: None,
         view: None,
         task_over: false,
+        pictures: Vec::new(),
     });
     // The archives of the objects that will speak and sound: the summon's
     // own and Tinker Bell's (their banks are read on a worker while
@@ -792,7 +800,7 @@ fn placement(
 pub fn tick(
     mut game: ResMut<Game>,
     gallery: Res<EnemyGallery>,
-    rig: Res<super::CameraRig>,
+    mut rig: ResMut<super::CameraRig>,
     fx: Option<Res<super::Effects>>,
 ) {
     let game = &mut *game;
@@ -973,6 +981,7 @@ pub fn tick(
         }
         a.in_limit = in_limit;
         play_effects(game, a);
+        carry_out_requests(game, a, &mut s.pictures, &mut rig, tick);
         pose_made(game, a, tick);
         start_cameras(game, a, &mut s.camera, tick);
         play_sounds(game, a, s.serial, tick);
@@ -1228,6 +1237,83 @@ pub fn tick(
 pub fn frame(game: &Game) -> Option<(Vec3, f32)> {
     let a = game.summon.as_ref()?.actor.as_ref()?;
     (!a.gone()).then(|| (a.position(), a.yaw()))
+}
+
+/// FUN_140400a30's fade (DAT_1405c9ef8), in frames.
+const PARTY_FADE: u64 = 15;
+
+/// A member the summon's call sent away is out of sight: its fade
+/// (FUN_140400a30, +0xa08 to 0 over 15 frames) has run. [I] The fade's
+/// alpha is not drawn, as a Drive form's is not: the member shows until
+/// its last frame.
+pub fn hides_member(game: &Game, member: usize, tick: u64) -> bool {
+    game.summon
+        .as_ref()
+        .is_some_and(|s| s.stored.contains(&member) && tick >= s.called + PARTY_FADE)
+}
+
+/// The summon's limit runs.
+pub fn in_limit(game: &Game) -> bool {
+    game.summon
+        .as_ref()
+        .and_then(|s| s.actor.as_ref())
+        .is_some_and(|a| a.brain.in_limit())
+}
+
+/// The picture scenes the summon's script asked for since the last call.
+pub fn take_pictures(game: &mut Game) -> Vec<(String, usize)> {
+    game.summon
+        .as_mut()
+        .map(|s| std::mem::take(&mut s.pictures))
+        .unwrap_or_default()
+}
+
+/// What the summon's script asked of the screen and the camera this tick:
+/// the white fades (0:31 / 0:32, as a boss's, `boss::requests`), the field
+/// camera's reset (1:295 FUN_140430b60 -> FUN_140165a40 sets the camera's
+/// +0x41, which FUN_140165110 takes on its next update exactly as the
+/// recentre press: the heading behind Sora, the default pitch) and a scene
+/// of an object's 2LD (1:285, summon_picture.rs).
+fn carry_out_requests(
+    game: &mut Game,
+    a: &mut Actor,
+    pictures: &mut Vec<(String, usize)>,
+    rig: &mut super::CameraRig,
+    tick: u64,
+) {
+    for (name, object, words) in std::mem::take(&mut a.brain.presentations) {
+        match name {
+            "func_screen_whiteout" => {
+                let n = (f32::from_bits(words[0]) / 2.0) as i32;
+                game.screen_fade.fade_out(n.max(0) as u32, true);
+            }
+            "func_screen_whitein" => {
+                let n = (f32::from_bits(words[0]) / 2.0) as i32;
+                game.screen_fade.fade_in(n.max(0) as u32, true);
+            }
+            "camera_reset" => rig.recenter_queued = true,
+            "obj_show_picture" => {
+                let model = object
+                    .map(|o| {
+                        if o == PLAYER_OBJECT {
+                            super::enemy_script::PLAYER_ENTRY
+                        } else {
+                            a.brain.object_entry(o).unwrap_or(a.entry)
+                        }
+                    })
+                    .and_then(|entry| a.models.get(&entry))
+                    .map(|m| m.trim_end_matches(char::from(0)).to_string());
+                if let Some(model) = model {
+                    pictures.push((model, words[1] as usize));
+                }
+            }
+            _ => {}
+        }
+        game.event(
+            serde_json::json!({"event":"summon_presentation","tick":tick,
+            "name":name,"object":object,"word":words[0],"word1":words[1]}),
+        );
+    }
 }
 
 /// The view of the summon's camera event while one runs (`camera_control`).

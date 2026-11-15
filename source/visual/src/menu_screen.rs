@@ -268,6 +268,109 @@ pub fn load_entry_layout(
     build(inner, &hd, 0)
 }
 
+/// The BAR type of the 2LD an object's archive holds as one entry.
+pub const OBJECT_2LD: u16 = 46;
+
+/// `load` for the 2LD an object's archive (`obj/<model>.a.us`) holds as one
+/// entry of type 46 (Peter Pan's, FUN_1403a6420). [I] The file's remastered
+/// pictures are numbered `-<N>` through every image of the file in order;
+/// the 2LD's are taken as the last of them, and an image without one of
+/// its size is drawn from its original 8-bit IMGD.
+pub fn load_object_layout(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+) -> Result<Menu2ld, Box<dyn std::error::Error>> {
+    let mut checked = source.open_index(index)?;
+    let e = checked
+        .inventory
+        .entries
+        .get(ordinal)
+        .filter(|e| e.name_hash == name_hash)
+        .ok_or("object archive entry mismatch")?;
+    let outer = original_payload::read_original(&mut checked.reader, e)?.bytes;
+    let hd = replacement_payload::read_all_replacements(&mut checked.reader, e)?;
+    checked.verify_unchanged()?;
+    let table = bar::read_bar(&outer)?;
+    let inner = table
+        .entries
+        .iter()
+        .find(|t| t.entry_type == OBJECT_2LD)
+        .and_then(|t| outer.get(t.offset as usize..t.offset as usize + t.size as usize))
+        .ok_or("the object archive holds no 2LD")?;
+    let inner_table = bar::read_bar(inner)?;
+    let slice = |kind: u16| -> Result<&[u8], Box<dyn std::error::Error>> {
+        let e = inner_table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == kind)
+            .ok_or("2LD entry absent")?;
+        inner
+            .get(e.offset as usize..e.offset as usize + e.size as usize)
+            .ok_or_else(|| "2LD entry exceeds archive".into())
+    };
+    let layout = menu_layout::read_layd(slice(LAYD)?)?;
+    let imgds = menu_layout::read_imgz(slice(IMGZ)?)?;
+    let image_sizes = imgds
+        .iter()
+        .copied()
+        .map(|imgd| {
+            image_structure::read_imgd_header(imgd).map(|h| [h.width as u32, h.height as u32])
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut numbered: Vec<(usize, &replacement_payload::ReplacementSample)> = hd
+        .iter()
+        .filter_map(|r| {
+            let name = &r.metadata.name_bytes;
+            let end = name.iter().position(|&b| b == 0).unwrap_or(32);
+            let text = std::str::from_utf8(&name[..end]).ok()?;
+            let stem = text
+                .strip_suffix(".dds")
+                .or_else(|| text.strip_suffix(".png"))?;
+            Some((stem.strip_prefix('-')?.parse().ok()?, r))
+        })
+        .collect();
+    numbered.sort_by_key(|n| n.0);
+    let tail = numbered.len().saturating_sub(imgds.len());
+    let mut replacements = Vec::new();
+    for (k, (imgd, size)) in imgds.iter().zip(&image_sizes).enumerate() {
+        let remastered = numbered
+            .get(tail + k)
+            .and_then(|(_, r)| {
+                hd_image::decode_hd_image(
+                    &r.bytes,
+                    r.metadata.declared_decompressed_length as usize,
+                )
+                .ok()
+            })
+            .filter(|d| {
+                let scale = d.width.checked_div(size[0]).unwrap_or(0);
+                scale > 0 && [d.width, d.height] == [size[0] * scale, size[1] * scale]
+            });
+        replacements.push(Some(match remastered {
+            Some(d) => Texture {
+                texel_scale: (d.width / size[0]) as f32,
+                size: [d.width, d.height],
+                rgba: d.pixels_rgba,
+            },
+            None => {
+                let d = image_structure::decode_imgd_indexed8_linear(imgd)?;
+                Texture {
+                    size: [d.header.width as u32, d.header.height as u32],
+                    rgba: d.pixels_rgba,
+                    texel_scale: 1.,
+                }
+            }
+        }));
+    }
+    Ok(Menu2ld {
+        layout,
+        image_sizes,
+        replacements,
+    })
+}
+
 /// `load`, where an image without an HD replacement is drawn from its
 /// original 8-bit IMGD (the Theater's chapter pictures, the ending's).
 pub fn load_with_originals(

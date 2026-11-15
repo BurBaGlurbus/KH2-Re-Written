@@ -414,6 +414,13 @@ pub fn tick(
     if state.hold.is_some() && (state.request_made || game.sora.player.dead()) {
         state.hold = None;
     }
+    // A held follow-up of a summon's limit is the summon's to take
+    // (trigger 23 of its script): once that limit is over nothing can
+    // decide it (FUN_1403b6950 on a target that is gone or out of its
+    // limit) and it is not offered again.
+    if state.hold.is_some_and(|(_, t)| t.owner == SUMMON) && !summon::in_limit(&game) {
+        state.hold = None;
+    }
     state.request_made = false;
     let menu_kind = hud
         .as_ref()

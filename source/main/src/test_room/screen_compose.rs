@@ -213,6 +213,7 @@ pub fn compose_2d(
     game: Res<Game>,
     after: Option<Res<Afterimage>>,
     game_over: Option<Res<game_over::GameOverRes>>,
+    pictures: Option<Res<summon_picture::Pictures>>,
 ) {
     let Some(c) = compose else { return };
     // Brightness tints the scene; the HUD setting hides the field HUD. (The
@@ -228,6 +229,10 @@ pub fn compose_2d(
         && t.dissolve > 0
     {
         frame.full_view(s, [1., 1., 1., t.dissolve as f32 / DISSOLVE_FRAMES as f32]);
+    }
+    // A scene of an object's 2LD (`obj_show_picture`), under the HUD.
+    if let Some(p) = pictures.as_ref() {
+        summon_picture::compose(p, &mut frame);
     }
     let camp_open = camp.is_some_and(|c| c.menu_up()) || game_over.is_some_and(|g| g.hides_hud());
     if let Some(h) = c.hud_sheet

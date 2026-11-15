@@ -2089,6 +2089,7 @@ pub(super) fn prepare_with(
                 menu_friends: std::mem::take(&mut loaded.menu_friends),
             })
             .insert_resource(rig)
+            .init_resource::<summon_picture::Pictures>()
             .insert_resource(SparkRing::default())
             .insert_resource(FrameStats {
                 started,
@@ -2187,7 +2188,9 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             pooh_room::tick,
                         )
                             .chain(),
-                        summon::tick.in_set(RoomSet::SummonTick),
+                        (summon::tick, summon_picture::tick)
+                            .chain()
+                            .in_set(RoomSet::SummonTick),
                         skate_tick,
                         area_tick,
                         enemy_battle::tick,

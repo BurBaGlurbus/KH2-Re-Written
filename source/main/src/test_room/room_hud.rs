@@ -464,6 +464,7 @@ pub fn hud_tick(
     mission_readout::register(&game, &mut hud);
     mission_gauges(&game, &mut hud);
     mission_counts(&game, &mut hud);
+    hud.widgets_hidden = summon::state_of(&game) == summon::state::APPEARING;
     mission_readout::update(&mut game, &mut hud);
     light_cycle_race::hud_update(&mut game, &mut hud);
     hud.updated = true;
@@ -692,6 +693,7 @@ pub fn hud_present(
         menu,
         panels,
         limit_hud,
+        widgets_hidden,
         menu_skin,
         object_skin,
         treasure,
@@ -800,7 +802,12 @@ pub fn hud_present(
         draws.extend(gauge.draw(&seqs));
         draws.extend(enemy_gauge.draw(&sheets[0].sequence, 0));
         // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
-        if let (Some(h), Some((src, limit))) = (limit_hud.as_mut(), limit_sheets.as_ref()) {
+        // Layers 7..10 are not drawn during a summon's `appear` event.
+        let widgets = !*widgets_hidden;
+        if let (Some(h), Some((src, limit))) = (
+            limit_hud.as_mut().filter(|_| widgets),
+            limit_sheets.as_ref(),
+        ) {
             let l = &src.limits[*limit];
             let mut at = [usize::MAX; 2];
             for (k, sheet) in [&l.gauge_sheet, &l.counter_sheet].into_iter().enumerate() {
@@ -816,7 +823,7 @@ pub fn hud_present(
             draws.extend(h.draw(at[0], at[1]));
         }
         // The mission's gauges (dk::MISSION_GAUGE), each from its sheet.
-        for g in mission_gauges.iter_mut().flatten() {
+        for g in mission_gauges.iter_mut().flatten().filter(|_| widgets) {
             let at = textures.len();
             textures.push(Texture {
                 rgba: &g.sheet.texture_rgba,
@@ -826,7 +833,7 @@ pub fn hud_present(
             draws.extend(g.gauge.draw(&g.sheet.sequence, at));
         }
         // The mission's counts and combo counter (dk::COUNTER).
-        for c in mission_counts.iter_mut().flatten() {
+        for c in mission_counts.iter_mut().flatten().filter(|_| widgets) {
             let at = textures.len();
             textures.push(Texture {
                 rgba: &c.sheet.texture_rgba,
@@ -856,6 +863,7 @@ pub fn hud_present(
         for r in [mission_timer.as_ref(), mission_watch.as_ref()]
             .into_iter()
             .flatten()
+            .filter(|_| widgets)
         {
             let at = textures.len();
             textures.push(Texture {

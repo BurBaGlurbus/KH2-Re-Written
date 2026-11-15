@@ -2773,10 +2773,7 @@ pub fn party_visibility(
             d.stored
                 .iter()
                 .any(|&(i, frames)| i == root.0 && frames >= PARTY_FADE)
-        }) || game
-            .summon
-            .as_ref()
-            .is_some_and(|s| s.stored.contains(&root.0))
+        }) || summon::hides_member(&game, root.0, game.tick)
             || game
                 .party_limit
                 .as_ref()

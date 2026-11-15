@@ -2107,7 +2107,12 @@ impl ScriptBrain {
                     }
                 }
                 Event::Service {
-                    name: name @ ("camera_watch" | "func_screen_whiteout" | "func_screen_whitein"),
+                    name:
+                        name @ ("camera_watch"
+                        | "func_screen_whiteout"
+                        | "func_screen_whitein"
+                        | "camera_reset"
+                        | "obj_show_picture"),
                     object,
                     words,
                     ..
