@@ -171,6 +171,10 @@ Skate 3 stays off on Android: its sound decoder is a downloaded desktop program,
 
 ## Installing the test APK
 
+`build-mobile.bat` in the checkout's root runs `tools/Build-Android.ps1` and copies `KH2RW-debug.apk` to the Desktop
+(the OneDrive one when there is one). `build-mobile install` also installs it with adb; other arguments go to the
+script (for example `-Sdk <folder>`). Double-clicked, it waits for a key at the end so errors stay on screen.
+
 1. On the phone: Settings > About phone > Software information, tap Build number seven times. Then Settings >
    Developer options > USB debugging on.
 2. Connect it by USB and accept the prompt on the phone.

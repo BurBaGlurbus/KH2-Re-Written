@@ -18,6 +18,7 @@ To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, wh
 1. Install [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ build tools.
    The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
 2. Run `build.bat` from this folder (on Linux, `./build.sh`; Linux is untested so far, see [docs/LINUX.md](docs/LINUX.md)).
+   For the Android app, `build-mobile.bat` builds the APK and copies it to the Desktop (see [docs/ANDROID.md](docs/ANDROID.md)).
 3. Start the launcher:
    ```powershell
    & '.\target\release\KH2RW Launcher.exe'
