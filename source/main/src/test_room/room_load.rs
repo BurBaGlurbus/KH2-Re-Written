@@ -902,9 +902,27 @@ pub fn load(
     // waits for their motions.
     let limits_job = config.enemy.is_some().then(|| {
         let (source, battle) = (source.clone(), battle.clone());
+        // The room's world (Timeless River has limit files of its own; a
+        // guest's limit loads in its home world) and Sora's object.
+        let code = config.area.as_ref().map(|a| a.world.clone());
+        let world = code.as_ref().and_then(|c| {
+            ::area::progress::WORLDS
+                .iter()
+                .position(|w| w == c)
+                .and_then(|w| u8::try_from(w).ok())
+        });
+        let player = config.player_object_name.clone();
         std::thread::spawn(move || {
             let mut library = data::path_lookup::Library::open(&source).ok()?;
-            Some(party_limit::load(&source, &mut library, &battle, "us"))
+            Some(party_limit::load(
+                &source,
+                &mut library,
+                &battle,
+                "us",
+                world,
+                code.as_deref().unwrap_or(""),
+                &player,
+            ))
         })
     });
     let effects_job = config.effects.clone().map(|e| {
@@ -1061,11 +1079,14 @@ pub fn load(
         .and_then(|job| job.join().expect("party limits thread"))
         .unwrap_or_default();
     timer.mark("limits");
-    // Donald's and Goofy's limit motions, for their motion tables. The
-    // party (rooms with a fight to join) loads on a thread of its own while
-    // Sora's kit and the rest decode.
-    let mut member_limit_motions: HashMap<u8, Vec<_>> =
-        [2u8, 3].map(|c| (c, limit_source.motions(c))).into();
+    // The friends' limit motions, for their motion tables. The party (rooms
+    // with a fight to join) loads on a thread of its own while Sora's kit
+    // and the rest decode.
+    let mut member_limit_motions: HashMap<u8, Vec<_>> = limit_source
+        .friends()
+        .into_iter()
+        .map(|c| (c, limit_source.motions(c)))
+        .collect();
     let party_thread = start_party_load(
         source,
         &config,

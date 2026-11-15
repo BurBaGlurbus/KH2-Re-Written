@@ -202,6 +202,9 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     if super::party_change_tour::on() {
         super::party_change_tour::step(game, world, tick);
     }
+    if super::guest_limit_tour::on() {
+        super::guest_limit_tour::step(game, world, tick);
+    }
     if let Some(character) = game.party_change_request.take() {
         let i = game
             .party

@@ -197,7 +197,14 @@ pub fn hud_tick(
     // The reticle (priority 4000) follows the held target's TARGET shape,
     // projected through the camera as last applied.
     let camera = rig.as_ref().map(|rig| rig.camera);
-    let held = camera.and_then(|_| enemy_target::reticle_view(&game, &gallery, &targeting));
+    // A limit's program may hide it (`lockon_hide`, FUN_14017c1d0).
+    let hidden = game
+        .party_limit
+        .as_ref()
+        .is_some_and(party_limit::Running::hides_reticle);
+    let held = camera
+        .filter(|_| !hidden)
+        .and_then(|_| enemy_target::reticle_view(&game, &gallery, &targeting));
     let Hud {
         reticle,
         field,

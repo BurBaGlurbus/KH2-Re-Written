@@ -114,6 +114,7 @@ pub mod game_over;
 pub mod game_save;
 pub mod gear;
 pub mod gear_tour;
+pub mod guest_limit_tour;
 pub mod hud_compare;
 pub mod item_drop_view;
 pub mod item_room;

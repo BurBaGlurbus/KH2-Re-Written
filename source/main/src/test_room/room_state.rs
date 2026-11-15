@@ -151,6 +151,9 @@ pub struct Game {
     /// What the members' kinds are rebuilt from (a weapon change).
     pub party_reload: Option<Arc<party_room::ReloadSource>>,
     pub party_limit: Option<party_limit::Running>,
+    /// Aladdin's limit asked for every prize in the field this tick
+    /// (`limit_aladdin_prize_drain`, FUN_1403dc0d0).
+    pub prize_drain: bool,
     pub limit_request: Option<u16>,
     /// The field's party change running (YS::CHANGEIN, DAT_142ae5758) and
     /// the member (character) a Party-list entry asked to change.

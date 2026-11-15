@@ -23,6 +23,9 @@ impl Sysobj {
         m.blend_elapsed = 2;
         m.blend = (m.blend_duration - 2.).max(0.);
         m.root_step = [0.; 3];
+        // A new motion's attacks have landed nothing yet (FUN_1403c88c0).
+        self.attack_hit = false;
+        let m = &mut self.motion;
         // FUN_1403c8a40 rewrites the flag word when a motion starts, so the end
         // pulse of the previous motion does not carry over to the new one.
         m.flags.word &= !motion::flag::ENDED;

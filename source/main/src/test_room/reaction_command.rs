@@ -1068,6 +1068,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
                     .is_some_and(|r| player::limit_form::LIMITS.contains(&r.command));
             form || game.deck_tour && deck_tour::reaction(tick)
                 || game.limit_tour && limit_tour::reaction(tick)
+                || super::guest_limit_tour::reaction(tick)
         }
         rc::Source::Offered if c.target.owner == SUMMON => {
             game.summon_tour && summon_tour::mash(tick)

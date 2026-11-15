@@ -317,8 +317,13 @@ impl Orb {
     /// (+0x28 bit 0, set by FUN_1404132d0 when its vertical speed turns
     /// downward), within 120 (+ Draw) horizontally and 30 vertically of the
     /// point it rests on. A flying prize is taken already.
+    /// +0x28 bit 0 with no collector yet: it has started to fall.
+    pub fn falling(&self) -> bool {
+        self.flight.is_none() && (self.landed || self.velocity[1] <= 0.)
+    }
+
     pub fn collected_by(&self, body: Vec3, draw: f32) -> bool {
-        if self.flight.is_some() || !(self.landed || self.velocity[1] <= 0.) {
+        if !self.falling() {
             return false;
         }
         let d = [

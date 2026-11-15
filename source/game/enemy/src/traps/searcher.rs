@@ -44,6 +44,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         11 => searcher_search_object,
         12 => searcher_get_old,
         21 => searcher_add_target,
+        22 => searcher_target_num,
         16 => target_clear,
         _ => return None,
     })
@@ -331,6 +332,29 @@ fn searcher_search(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
             remember(ctx, m, s, id, shape as i32)?;
         }
     }
+    Ok(())
+}
+
+/// 6:22 FUN_14053e2d0 -> FUN_14053fb80: a search for the nearest shape from
+/// `origin` facing `facing` (`flat` as 6:5's) whose pick is thrown away and
+/// whose history is left alone; the shapes it saw (the searcher's byte 5).
+fn searcher_target_num(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let s = args[0].value;
+    let record = ctx.world.static_cell(6, 22, 0);
+    let mut inner = *args;
+    inner[1] = Slot::address(record);
+    inner[2] = args[1];
+    inner[3] = args[2];
+    inner[4] = Slot::int(1);
+    inner[5] = Slot::int((args[3].value != 0) as i32);
+    inner[6] = Slot::int(0);
+    searcher_search(ctx, m, &mut inner)?;
+    let seen = word(ctx, m, s + CURSOR)? >> 8 & 0xff;
+    args[0] = Slot::int(seen as i32);
     Ok(())
 }
 

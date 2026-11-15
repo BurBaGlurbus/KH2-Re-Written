@@ -1,4 +1,4 @@
-//! The party limits (Whirli-Goof, Knocksmash, Comet, Duck Flare, Trinity):
+//! The party limits (Donald's, Goofy's, Trinity and the world guests'):
 //! each one's file (`limit/<lang>/<name>.bar`, the 00battle `limt` row's
 //! file) runs its scene program on the object-script engine
 //! (`enemy::limit_scene`). Sora and the friends play the file's own motions
@@ -66,6 +66,46 @@ const LIMIT_FORM_OBJECT: u32 = 0x95d;
 #[derive(Default)]
 pub struct LimitSource {
     pub limits: Vec<LoadedLimit>,
+    /// Each participant character's motion keys: the objentry +7 bytes of
+    /// its objects (FUN_1403b5c10; Sora's is his object's in this room, 1
+    /// or the lion's 20).
+    pub keys: HashMap<u8, Vec<u8>>,
+    /// The PRTY records the limits' physics modes load (FUN_14040a480):
+    /// 0x3c for mode 0x32 (Mulan's), 0x3f for mode 0x39 (Riku's).
+    pub movement: HashMap<i32, [u32; 13]>,
+}
+
+/// The PRTY record (03system pref/prty) of `index` (FUN_1403e9590).
+fn prty_words(library: &mut Library, index: i32) -> Option<[u32; 13]> {
+    let system = library.read("03system.bin").ok()?;
+    let pref = super::bar_entry(&system, b"pref").ok()?;
+    let prty = data::party_records::read_prty(super::bar_entry(pref, b"prty").ok()?).ok()?;
+    let offset = player::actor_physics::prty_offset(&prty.offsets, index)?;
+    prty.records
+        .iter()
+        .find(|r| r.offset == offset && !r.overlaps_table)
+        .map(|r| r.words)
+}
+
+/// A participant's motion `id` of a limit file: the first of its keys the
+/// file holds (FUN_1403c64a0's `"%03d0"`), or that key's weapon motion (the
+/// object's weapon slots count the last digit up, FUN_1403c65e0: slot 0
+/// ends in 1, slot 1, Mulan's sword, in 2).
+fn member_anb(
+    file: &limit_file::LimitFile,
+    id: u16,
+    keys: &[u8],
+    weapon: bool,
+) -> Option<limit_file::Anb> {
+    keys.iter().find_map(|&k| {
+        if weapon {
+            [0u8, 1]
+                .iter()
+                .find_map(|&w| file.anb(id, limit_file::motion_key(k, Some(w))))
+        } else {
+            file.anb(id, limit_file::motion_key(k, None))
+        }
+    })
 }
 
 /// The id a limit's motion `motion` takes among a character's clips: the
@@ -101,9 +141,12 @@ pub fn events_of(m: &motion::SelectedMotion) -> MotionEvents {
     }
 }
 
-/// The party limits of the `limt` table this room can run: Sora with
-/// Donald and Goofy, any world, not a summon's [test-room choice: the
-/// Timeless River and world guests' files are left out].
+/// The party limits of the `limt` table this room can run: the rows of any
+/// world or of this one (`world`: Timeless River has its own files; the
+/// first row of a command wins, as in the list, FUN_1403e7b30), whose
+/// participants are Donald, Goofy or a guest who can stand in this room
+/// (the room's party, or a guest whose home `world_code` is), and whose
+/// file holds Sora's motions under his object's key (`player_model`).
 /// A limit's sheet to decode: the limit, which sheet (gauge, counter,
 /// menu), the archives to try with the sheet's name, and the path to report
 /// a failure for (None: the summon's, tried silently).
@@ -119,22 +162,57 @@ pub fn load(
     library: &mut Library,
     battle: &[u8],
     language: &str,
+    world: Option<u8>,
+    world_code: &str,
+    player_model: &str,
 ) -> LimitSource {
     let Ok(limt) = super::bar_entry(battle, b"limt") else {
         return LimitSource::default();
     };
     let mut out = LimitSource::default();
     let mut names: Vec<String> = Vec::new();
+    let mut commands: Vec<u16> = Vec::new();
     let mut sheets: Vec<SheetJob> = Vec::new();
+    let objects = library
+        .read("00objentry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok());
+    // The motion keys (objentry +7, FUN_1403b5c10): Sora's is his object's
+    // here; a friend's are its objects', its character id's first.
+    let object_of = |model: &str| {
+        objects
+            .as_ref()?
+            .iter()
+            .find(|o| o.model_name == model.as_bytes())
+    };
+    let sora_key = object_of(player_model).map_or(SORA, |o| o.weapon_joint);
+    let mut keys: HashMap<u8, Vec<u8>> = HashMap::new();
+    keys.insert(SORA, vec![sora_key]);
+    for o in objects.iter().flatten().filter(|o| o.character > 1) {
+        let Ok(c) = u8::try_from(o.character) else {
+            continue;
+        };
+        let list = keys.entry(c).or_insert_with(|| vec![c]);
+        if !list.contains(&o.weapon_joint) {
+            list.push(o.weapon_joint);
+        }
+    }
+    // Who can stand in this room: its party and the world's own guests.
+    let mut present: Vec<u8> = super::party_names()
+        .iter()
+        .filter_map(|n| object_of(n))
+        .filter_map(|o| u8::try_from(o.character).ok())
+        .collect();
+    present.extend(
+        player::party_roster::MEMBERS
+            .iter()
+            .filter(|m| !m.home.is_empty() && m.home == world_code)
+            .map(|m| m.character),
+    );
+    present.extend([2, 3]);
     // The summons' models by character (the `sumn` rows' objects), whose
     // own archive may hold a limit deck's `comd` sheet (FUN_1403db140).
-    let summon_models: HashMap<u8, String> = match (
-        super::bar_entry(battle, b"sumn"),
-        library
-            .read("00objentry.bin")
-            .ok()
-            .and_then(|b| data::objentry::read(&b).ok()),
-    ) {
+    let summon_models: HashMap<u8, String> = match (super::bar_entry(battle, b"sumn"), &objects) {
         (Ok(sumn), Some(objects)) => second_deck::read_summons(sumn)
             .iter()
             .filter_map(|r| objects.iter().find(|o| o.object_id == u32::from(r.object)))
@@ -151,9 +229,14 @@ pub fn load(
         // A summon's row (second participant 200-204) has a file of sheets
         // only: its program is the summon's own script (FUN_1403d7fa0).
         let summon = row.members[1].wrapping_add(0x38) < 5;
-        let party = row.members.iter().all(|&m| m <= 3);
+        let party = row.members.iter().all(|&m| m <= 1 || present.contains(&m));
         let name = row.file_name();
-        if !(summon || party) || row.ability == 0 || row.world != 0 || names.contains(&name) {
+        if !(summon || party)
+            || row.ability == 0
+            || !(row.world == 0 || Some(row.world) == world)
+            || names.contains(&name)
+            || commands.contains(&row.command)
+        {
             continue;
         }
         let path = format!("limit/{language}/{name}");
@@ -173,21 +256,41 @@ pub fn load(
                 continue;
             }
         };
+        // A party limit runs only with Sora's motions under his key (the
+        // lion's are in Simba's file alone).
+        let sora_keys = &keys[&SORA];
+        if !summon
+            && !file
+                .motion_ids()
+                .iter()
+                .any(|&id| member_anb(&file, id, sora_keys, false).is_some())
+        {
+            continue;
+        }
         let index = out.limits.len() as u8;
         let mut events = Vec::new();
+        let mut characters = vec![SORA];
+        characters.extend(row.members.iter().filter(|&&m| m > 1));
         for id in file.motion_ids() {
-            for character in [SORA, 2, 3] {
-                for weapon in [None, Some(0)] {
-                    let Some(anb) = file.anb(id, limit_file::motion_key(character, weapon)) else {
+            for &character in &characters {
+                let Some(list) = keys.get(&character) else {
+                    continue;
+                };
+                for weapon in [false, true] {
+                    let Some(anb) = member_anb(&file, id, list, weapon) else {
                         continue;
                     };
                     if let Ok(m) = motion::read_anb(&anb, 0) {
-                        events.push(((character, weapon, clip_id(index, id)), events_of(&m)));
+                        events.push((
+                            (character, weapon.then_some(0), clip_id(index, id)),
+                            events_of(&m),
+                        ));
                     }
                 }
             }
         }
         names.push(name);
+        commands.push(row.command);
         // The file's remaster assets: its textures' pages and its sounds.
         let mut assets = library.read_replacements(&path).unwrap_or_default();
         let mut asset = |prefix: &[u8]| {
@@ -293,6 +396,18 @@ pub fn load(
             _ => limit.menu_sheet = sheet,
         }
     }
+    out.keys = keys;
+    // The movement records of the guests' own physics modes.
+    for (character, index) in [(6u8, 0x3c), (13, 0x3f)] {
+        if out
+            .limits
+            .iter()
+            .any(|l| l.row.members.contains(&character))
+            && let Some(words) = prty_words(library, index)
+        {
+            out.movement.insert(index, words);
+        }
+    }
     // Limit Form's limits: the form's `limitform` program, its effects.
     let program = library
         .read(&format!("obj/{LIMIT_FORM_MODEL}.mdlx"))
@@ -364,6 +479,19 @@ impl LimitSource {
             .collect()
     }
 
+    /// The characters other than Sora who take part in a loaded limit.
+    pub fn friends(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = self
+            .limits
+            .iter()
+            .flat_map(|l| l.row.members)
+            .filter(|&m| m > 1 && m < 200)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// A character's limit motions: (clip id, body motion, weapon motion),
     /// the body's slot made unique so a kit keeps them apart.
     pub fn motions(
@@ -371,13 +499,17 @@ impl LimitSource {
         character: u8,
     ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
         let mut out = Vec::new();
+        let own = [character];
+        let keys = self.keys.get(&character).map_or(&own[..], Vec::as_slice);
         for l in &self.limits {
+            // A friend plays only the limits it takes part in.
+            if character != SORA && !l.row.members.contains(&character) && !l.own {
+                continue;
+            }
             for id in l.file.motion_ids() {
                 let clip = clip_id(l.index, id);
                 let slot = 0x1_0000 + clip as usize;
-                let Some(body) = l
-                    .file
-                    .anb(id, limit_file::motion_key(character, None))
+                let Some(body) = member_anb(&l.file, id, keys, false)
                     .and_then(|b| motion::read_anb(&b, slot).ok())
                 else {
                     continue;
@@ -396,9 +528,7 @@ impl LimitSource {
                     );
                     continue;
                 }
-                let weapon = l
-                    .file
-                    .anb(id, limit_file::motion_key(character, Some(0)))
+                let weapon = member_anb(&l.file, id, keys, true)
                     .and_then(|b| motion::read_anb(&b, slot).ok());
                 out.push((clip, body, weapon));
             }
@@ -498,6 +628,9 @@ struct RoomEnv<'a> {
     fx_live: &'a HashMap<u64, player::magic::FxLive>,
     /// Sora's PTYA records (`obj_party_attack`).
     records: &'a [player::ptya::Record],
+    /// The limits' PRTY records and the fall speed their defaults take.
+    specs: &'a HashMap<i32, [u32; 13]>,
+    fall_max: f32,
     tick: u64,
     /// Effect handles from here on were asked for during this tick; the
     /// effect update has not taken them yet.
@@ -505,6 +638,12 @@ struct RoomEnv<'a> {
 }
 
 impl Env for RoomEnv<'_> {
+    fn movement_spec(&self, index: i32) -> Option<player::actor_physics::ObjParams> {
+        let words = self.specs.get(&index)?;
+        let mut p = player::actor_physics::ObjParams::defaults(self.fall_max);
+        p.apply_prty(words);
+        Some(p)
+    }
     fn floor(&self, x: f32, z: f32, top: f32) -> Option<f32> {
         self.world.floor(x, z, top)
     }
@@ -675,6 +814,8 @@ pub struct Running {
     pub last_reaction: u64,
     /// The Shadow's landed-hit tally as last counted.
     hits_seen: u32,
+    /// The program hid the lock-on reticle (`lockon_hide`, 6:18).
+    reticle_hidden: bool,
     /// The serial of the motion Sora last started in the scene.
     motion_serial: u64,
     /// The thrown Keyblade's axes (room frame, columns) from the last
@@ -898,6 +1039,11 @@ impl Running {
         (o.sys.motion.slot != 0).then_some((o.sys.motion.slot, o.sys.motion.tick))
     }
 
+    /// The program hid the lock-on reticle (`lockon_hide`).
+    pub fn hides_reticle(&self) -> bool {
+        self.reticle_hidden
+    }
+
     /// The shot pool's points to draw (Trinity Limit's shots).
     pub fn shot_points(&self) -> Vec<enemy::traps::trinity::Point> {
         self.scene.shot_points()
@@ -1087,6 +1233,8 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         effects: &HashMap::new(),
         fx_live: &game.fx_live,
         records: &game.clips.records,
+        specs: &source.movement,
+        fall_max: game.params.fall_max,
         tick,
         fresh_effects: u32::MAX,
     };
@@ -1164,6 +1312,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         seen: Vec::new(),
         last_reaction: tick,
         hits_seen: game.enemy.as_ref().map_or(0, |rt| rt.hits_landed),
+        reticle_hidden: false,
     });
     Ok(())
 }
@@ -1199,6 +1348,26 @@ pub fn tick(
         .filter(|s| s.1 & super::party_room::SCENE_VOLUME == super::party_room::SCENE_VOLUME)
         .map(|s| s.1)
         .collect();
+    // A participant's own swing that landed (`obj_is_hit_attack`, +0x640):
+    // a friend's by its volumes, Sora's by the hits the room counted.
+    for &(member, _) in game
+        .party_struck
+        .iter()
+        .filter(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME)
+    {
+        if let Some(&(_, id)) = run.members.iter().find(|m| m.0 == member)
+            && let Some(o) = run.scene.object_mut(id)
+        {
+            o.sys.attack_hit = true;
+        }
+    }
+    if game
+        .enemy
+        .as_ref()
+        .is_some_and(|rt| rt.hits_landed != run.hits_seen)
+    {
+        run.scene.player_mut().attack_hit = true;
+    }
     game.party_struck
         .retain(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME);
     for key in landed {
@@ -1227,6 +1396,8 @@ pub fn tick(
             effects: &run.effects,
             fx_live: &game.fx_live,
             records: &game.clips.records,
+            specs: &source.movement,
+            fall_max: game.params.fall_max,
             tick,
             fresh_effects: run.scene.effect_watermark(),
         };
@@ -1444,6 +1615,20 @@ pub fn tick(
                     "name":String::from_utf8_lossy(&name).trim_end_matches(char::from(0)),
                     "started":started,"place":place,"yaw":yaw,"root":root,
                     "radius":radius,"flag":words[2]}));
+            }
+            // 6:17 / 6:18: the lock-on reticle shown or hidden.
+            Event::Service {
+                name: "lockon_shown",
+                words,
+                ..
+            } => run.reticle_hidden = words[0] == 0,
+            // 6:31: every prize in the field flies to Sora (prize_room.rs).
+            Event::Service {
+                name: "prize_drain",
+                ..
+            } => {
+                game.prize_drain = true;
+                game.event(serde_json::json!({"event":"party_limit_prize_drain","tick":tick}));
             }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
                 game.event(

@@ -175,8 +175,10 @@ pub fn tick(game: &mut Game, tick: u64) {
         party,
         fx_calls,
         defeated_keys,
+        prize_drain,
         ..
     } = game;
+    let drained = std::mem::take(prize_drain);
     let body_lift = magic.as_ref().map_or(85., |m| m.src.body_lift);
     let system = drive.as_ref().and_then(|d| d.src.system_pax.clone());
     // The Drive form Sora is in (0 without one).
@@ -292,7 +294,10 @@ pub fn tick(game: &mut Game, tick: u64) {
         // the leader in Antiform passes over HP prizes, kinds 0 and 1
         // (FUN_1403dbea0: +0xde0 == 6 skips kinds below 2); they stay.
         let refused = form == player::forms::ANTI && orb.kind < 2;
-        if !player.dead() && !refused && orb.collected_by(at, draw) {
+        // FUN_1403dc0d0 (Aladdin's limit): every prize that has started
+        // to fall goes to Sora, wherever it lies.
+        let taken = orb.collected_by(at, draw) || (drained && orb.falling());
+        if !player.dead() && !refused && taken {
             collected.push((i, None));
             continue;
         }

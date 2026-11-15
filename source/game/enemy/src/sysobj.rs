@@ -607,6 +607,15 @@ pub struct Sysobj {
     /// idle picker (FUN_140422520), 0x3c's is empty (FUN_1403cb670); their
     /// fall and landing slots change to mode 0x3f / mode 1.
     pub limit_stand: Option<u8>,
+    /// Physics modes 0x32 and 0x39 (Mulan's and Riku's limits,
+    /// `obj_limit_mulan_idle` / `obj_limit_riku_idle`): mode 5's routine
+    /// (FUN_140421c80) on the movement block of PRTY record 0x3c / 0x3f.
+    /// The turn rate before the mode.
+    pub limit_idle: Option<f32>,
+    /// +0x640's count above 0: an attack of the motion playing has landed
+    /// (`obj_is_hit_attack`, FUN_1403ba900). The host sets it; a new motion
+    /// clears it.
+    pub attack_hit: bool,
     /// Physics mode 3 with a camera-space matrix (FUN_1403b4da0(obj, 3),
     /// FUN_1403cbfc0: +0x124 bit 6, +0x8c8 bit 12): the object does not
     /// move by itself; its host places it from the camera (Stitch).
@@ -971,6 +980,8 @@ impl Sysobj {
             limit_flight: None,
             limit_hover: None,
             limit_stand: None,
+            limit_idle: None,
+            attack_hit: false,
             model_hidden: false,
             texture_animation: false,
             tex_fade: Fade::default(),
@@ -1005,8 +1016,8 @@ impl Sysobj {
         } else if self.limit_stand.is_some() {
             // Mode 0x3e's and 0x3c's +0xc.
             0x900
-        } else if self.limit_flight.is_some() {
-            // Mode 0x34's +0xc.
+        } else if self.limit_flight.is_some() || self.limit_idle.is_some() {
+            // Mode 0x34's +0xc, and 0x32's and 0x39's.
             0x10a
         } else if self.limit_hover.is_some() {
             // Mode 0x2a's +0xc.

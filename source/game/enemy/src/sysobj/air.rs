@@ -278,6 +278,11 @@ impl Sysobj {
         if let Some(h) = self.limit_hover.take() {
             self.turn_rate = h.turn;
         }
+        // Modes 0x32 and 0x39 leave through FUN_14053d960: PRTY record 1.
+        if let Some(turn) = self.limit_idle.take() {
+            self.turn_rate = turn;
+            self.steer = None;
+        }
         self.limit_stand = None;
         self.jump = None;
         self.mode7 = false;
@@ -914,6 +919,26 @@ impl Sysobj {
         });
     }
 
+    /// `obj_limit_mulan_idle` / `obj_limit_riku_idle` (FUN_14053e8d0 /
+    /// FUN_14053e930): physics mode 0x32 / 0x39 with its entry
+    /// (FUN_14053da20 / FUN_14053daa0): the movement block from PRTY record
+    /// 0x3c / 0x3f (FUN_14040a480), then FUN_14053d700: no velocity, the
+    /// inertia (+0x108) from the block's +0x140. Its step is mode 5's
+    /// (FUN_140421c80: the velocity follows the move request).
+    pub fn to_limit_idle(&mut self, spec: Option<actor_physics::ObjParams>) {
+        self.leave_air_modes();
+        self.camera_space = false;
+        self.sampler.reset();
+        let spec = spec.unwrap_or_else(|| actor_physics::ObjParams::defaults(self.sstm.fall_max));
+        self.limit_idle = Some(self.turn_rate);
+        self.turn_rate = spec.turn;
+        self.velocity = [0., 0., 0., self.velocity[3]];
+        self.steer = Some(Steer {
+            inertia: spec.word10,
+            hover: false,
+        });
+    }
+
     /// FUN_1403b4da0(obj, 0x3e or 0x3c): the current mode's exit, then the
     /// mode, which has no entry of its own.
     pub fn to_limit_stand(&mut self, mode: u8) {
@@ -1002,6 +1027,9 @@ impl Sysobj {
 
     /// `trap_obj_idle`: back to the ground physics mode (FUN_1403b4da0 mode 0).
     pub fn to_ground_mode(&mut self) {
+        if let Some(turn) = self.limit_idle.take() {
+            self.turn_rate = turn;
+        }
         self.jump = None;
         self.mode7 = false;
         self.hop = None;

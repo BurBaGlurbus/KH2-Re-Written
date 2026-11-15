@@ -1518,6 +1518,7 @@ pub(super) fn prepare_with(
         mickey_camera: None,
         current_event: Default::default(),
         limit_event: None,
+        prize_drain: false,
         limit_camera: None,
         mickey_lying: None,
         mickey_friends_fade: Vec::new(),

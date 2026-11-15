@@ -142,11 +142,148 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (2, 60) => limit_time,
         (2, 63) => limit_reference,
         (2, 89) => limit_reset_special_command,
+        (6, 6) => obj_stop,
+        (6, 10) => obj_is_hit_attack,
+        (6, 17) => lockon_show,
+        (6, 18) => lockon_hide,
+        (6, 31) => aladdin_prize_drain,
+        (6, 38) => obj_limit_mulan_idle,
         (6, 43) => trinity_combo_start,
+        (6, 44) => obj_limit_riku_idle,
+        (7, 12) => aladdin_exclamation_mark_pos,
+        (7, 13) => magic_calc_speed,
         (7, 36) => limit_reset_hit_counter,
         (8, 0) => obj_target_radius,
         _ => return None,
     })
+}
+
+/// 6:6 FUN_14053de20 -> FUN_1403b6730: the object, unless it is dead
+/// (+0x9b8 bit 2), takes stop request `key` (FUN_14040a920 on +0x64c; the
+/// table holds four). [U] The request's third word (the number the scripts
+/// pass as 0.0) is not kept.
+fn obj_stop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let key = args[1].value;
+    let sys = &mut ctx.object(id)?.sys;
+    if sys.hp > 0 && !sys.stop_requests.contains(&key) && sys.stop_requests.len() < 4 {
+        sys.stop_requests.push(key);
+    }
+    Ok(())
+}
+
+/// 6:10 FUN_14053ded0 -> FUN_1403ba900: an attack of the object's motion
+/// has landed (+0x640's count above 0) and the object is not dead (+0x9b8
+/// bit 2). [U] +0x120 bit 3, which also answers no, is not kept.
+fn obj_is_hit_attack(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let sys = &ctx.object(id)?.sys;
+    args[0] = Slot::int((sys.hp > 0 && sys.attack_hit) as i32);
+    Ok(())
+}
+
+/// 6:17 and 6:18 FUN_14017c560 / FUN_14017c1d0: the lock-on's screen
+/// element (kind 0x11 of the list at DAT_140abcd20) is shown or hidden (its
+/// +0x10 bit 1). The host draws the reticle.
+fn lockon_show(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    lockon_shown(ctx, true);
+    Ok(())
+}
+
+fn lockon_hide(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    lockon_shown(ctx, false);
+    Ok(())
+}
+
+fn lockon_shown(ctx: &mut Ctx<'_>, shown: bool) {
+    ctx.world.events.push(Event::Service {
+        name: "lockon_shown",
+        object: None,
+        other: None,
+        words: [shown as u32, 0, 0, 0, 0, 0, 0, 0],
+        vector: None,
+    });
+}
+
+/// 6:31 FUN_14053e680: every prize lying in the field flies to Sora
+/// (FUN_1403dc0d0: each live one of the prize list, FUN_140413650 with
+/// Sora) and every object of class bit 18 is given him (FUN_1403f8110 ->
+/// FUN_1403f8770). The host owns the prizes.
+fn aladdin_prize_drain(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    ctx.world.events.push(Event::Service {
+        name: "prize_drain",
+        object: Some(PLAYER_OBJECT),
+        other: None,
+        words: [0; 8],
+        vector: None,
+    });
+    Ok(())
+}
+
+/// 6:38 FUN_14053e8d0: physics mode 0x32 for the object (PRTY record 0x3c).
+fn obj_limit_mulan_idle(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let spec = ctx.env.movement_spec(0x3c);
+    ctx.object(id)?.sys.to_limit_idle(spec);
+    Ok(())
+}
+
+/// 6:44 FUN_14053e930: physics mode 0x39 for the object (PRTY record 0x3f).
+fn obj_limit_riku_idle(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let spec = ctx.env.movement_spec(0x3f);
+    ctx.object(id)?.sys.to_limit_idle(spec);
+    Ok(())
+}
+
+/// 7:12 FUN_14053f580: where Aladdin's "!" goes over an object: the centre
+/// of its first kind-0 shape (else kind-1; FUN_1403b4f10, FUN_1403c9c00)
+/// raised by the shape's height and 30, or the object's place when it has
+/// neither. [I] The host poses TARGET shapes only: the first of those
+/// stands in, raised by its radius and 30.
+fn aladdin_exclamation_mark_pos(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let o = &ctx.object(id)?.sys;
+    let at = match o.targets.as_ref().and_then(|t| t.first()) {
+        Some(t) => [t.centre[0], t.centre[1] + t.radius + 30., t.centre[2]],
+        None => o.position,
+    };
+    let cell = ctx.world.static_cell(7, 12, 0);
+    // The engine's frame: y and z turned over.
+    for (k, lane) in [at[0], -at[1], -at[2], 1.].iter().enumerate() {
+        ctx.write_f32(m, cell + 4 * k as u32, *lane);
+    }
+    address(args, cell);
+    Ok(())
+}
+
+/// 7:13 FUN_14053f670: the speed `v` leaves at once it has covered the drop
+/// from `from` to `to` under the pull `g`: with d = (from - to) * -2, when d
+/// is below 0, g is not 0 and (2v)^2 - 4 g d is above 0, v + g t for the
+/// lesser root t of the two; else `v` as it came.
+fn magic_calc_speed(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let (v, g) = (args[0].as_float(), args[1].as_float());
+    let d = ((f64::from(args[2].as_float()) - f64::from(args[3].as_float())) * -2.) as f32;
+    let b = v + v;
+    let disc = b * b - d * g * 4.;
+    if d < 0. && g != 0. && disc > 0. {
+        let root = f64::from(disc).sqrt() as f32;
+        let t = ((root - b) / g).min((-b - root) / g);
+        args[0] = Slot::float(g * t + v);
+    }
+    Ok(())
 }
 
 fn state<'a>(ctx: &'a mut Ctx<'_>) -> Result<&'a mut LimitState, Fault> {
