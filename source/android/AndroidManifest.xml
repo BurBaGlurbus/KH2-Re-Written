@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- tools/Build-Android.ps1 links this with aapt2; the version comes from
-     Cargo.toml. NativeActivity needs no Java code (hasCode="false"). -->
+     Cargo.toml. The activity is NativeActivity; the one Java class
+     (source/android/java, the permission popup) needs hasCode="true". -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.kh2rewritten">
 
@@ -12,12 +13,12 @@
     <!-- The game copy, settings and saves live in Internal storage/KH2RW so
          that uninstalling keeps them (docs/ANDROID.md). Reading the game's
          packages by plain file path there needs All files access; the app
-         asks for it on its first screen. -->
+         asks for it in a popup at start. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
         android:label="KH2 Re:Written"
-        android:hasCode="false"
+        android:hasCode="true"
         android:extractNativeLibs="false"
         android:appCategory="game"
         android:isGame="true"

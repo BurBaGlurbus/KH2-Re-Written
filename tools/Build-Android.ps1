@@ -1,12 +1,13 @@
 # Build the Android app (source/android) into a debug-signed arm64 APK:
-#   target\android\KH2RW-debug.apk
+#   target\android\KH2RW-Android.apk
 # See docs/ANDROID.md. Needs, outside the checkout:
 #   - the Rust target: rustup target add aarch64-linux-android
 #   - an Android SDK folder with ndk\<version>, build-tools\<version> and
 #     platforms\android-<n>\android.jar (Android Studio's SDK works as is)
-#   - a JDK on PATH or in JAVA_HOME (for apksigner and keytool)
-# No Gradle, no Java code: the app uses Android's NativeActivity, so the APK is
-# just the manifest and the native library. No game data goes into it.
+#   - a JDK on PATH or in JAVA_HOME (for javac, apksigner and keytool)
+# No Gradle: the app uses Android's NativeActivity, so the APK is the manifest,
+# the native library and one small Java class (source/android/java: the
+# permission popup), compiled with javac and d8. No game data goes into it.
 #
 #   -Sdk <folder>  the SDK folder (else ANDROID_HOME, ANDROID_SDK_ROOT,
 #                  %LOCALAPPDATA%\Android\Sdk, then ~\Android\Sdk)
@@ -143,6 +144,21 @@ try {
         --version-code $versionCode --version-name $versionName
     if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed.' }
 
+    # The Java helper (the native code cannot make a dialog on its own
+    # thread): javac against android.jar, then d8 into classes.dex.
+    $classes = Join-Path $stage 'classes'
+    New-Item -ItemType Directory -Force $classes | Out-Null
+    $sources = @(Get-ChildItem -LiteralPath source\android\java -Recurse -Filter *.java | ForEach-Object FullName)
+    & (Join-Path $javaHome 'bin\javac.exe') --release 11 -Xlint:-options -encoding UTF-8 `
+        -classpath (Join-Path $platform.FullName 'android.jar') -d $classes @sources
+    if ($LASTEXITCODE -ne 0) { throw 'javac failed.' }
+    $classFiles = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter *.class | ForEach-Object FullName)
+    & (Join-Path $buildTools.FullName 'd8.bat') --release --min-api $minSdk `
+        --lib (Join-Path $platform.FullName 'android.jar') --output $stage @classFiles
+    if ($LASTEXITCODE -ne 0) { throw 'd8 failed.' }
+    & (Join-Path $javaHome 'bin\jar.exe') --update --no-manifest --file $unsigned -C $stage 'classes.dex'
+    if ($LASTEXITCODE -ne 0) { throw 'jar could not add classes.dex.' }
+
     # The library goes in stored (zip method 0), so Android maps it straight
     # from the APK (extractNativeLibs="false") instead of unpacking a second
     # copy. Android refuses to install the APK ("App not installed") if it is
@@ -164,7 +180,7 @@ try {
             -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
         if ($LASTEXITCODE -ne 0) { throw 'keytool could not make the debug key.' }
     }
-    $apk = Join-Path $out 'KH2RW-debug.apk'
+    $apk = Join-Path $out 'KH2RW-Android.apk'
     $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
     & $apksigner sign --ks $keystore --ks-pass pass:android --key-pass pass:android `
         --ks-key-alias androiddebugkey --out $apk $aligned

@@ -43,6 +43,7 @@
 !/source/android/Cargo.toml
 !/source/android/AndroidManifest.xml
 !/source/android/src/**/*.rs
+!/source/android/java/**/*.java
 # android-activity 0.6.1 (MIT OR Apache-2.0), patched: see its PATCHED.md.
 !/source/android/android-activity/Cargo.toml
 !/source/android/android-activity/build.rs

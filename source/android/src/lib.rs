@@ -7,10 +7,10 @@
 
 use bevy::android::{ANDROID_APP, android_activity::AndroidApp};
 use bevy::app::AppExit;
-use jni::objects::{JObject, JValue};
+use jni::objects::{JClass, JObject, JValue};
 use jni::{JavaVM, jni_sig, jni_str};
 use kh2rw::app_storage::{self, OldFolders, SHARED_FOLDER};
-use kh2rw::launcher::StorageNotice;
+use kh2rw::launcher::{StorageDialog, StorageNotice};
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -49,9 +49,33 @@ fn android_main(app: AndroidApp) {
     for line in &settled.log {
         println!("storage: {line}");
     }
-    let notice = (!settled.notice.is_empty()).then(|| StorageNotice {
-        lines: settled.notice,
-        allow: settled.ask.then_some(open_all_files_settings as fn()),
+    let notice = (!settled.notice.is_empty()).then(|| {
+        let dialog = if settled.ask {
+            StorageDialog {
+                title: format!("Allow {SHARED_FOLDER} to access your game files?"),
+                message: format!(
+                    "The game files and saves are kept in Internal storage/{SHARED_FOLDER}, so uninstalling the app doesn't delete them. Allow opens the \"All files access\" setting: turn it on, then come back."
+                ),
+                yes: "Allow".into(),
+                no: Some("Not now".into()),
+                show: show_prompt,
+                answer: prompt_answer,
+            }
+        } else {
+            StorageDialog {
+                title: "Your game files were not moved".into(),
+                message: settled.notice.join("\n\n"),
+                yes: "OK".into(),
+                no: None,
+                show: show_prompt,
+                answer: prompt_answer,
+            }
+        };
+        StorageNotice {
+            lines: settled.notice,
+            allow: settled.ask.then_some(open_all_files_settings as fn()),
+            dialog: Some(dialog),
+        }
     });
     let code = match kh2rw::android::run(settled.data, settled.games, notice) {
         AppExit::Success => 0,
@@ -172,6 +196,89 @@ fn open_all_files_settings() {
             println!("storage: could not open the All files access settings ({e})");
         }
     }
+}
+
+/// The app's own Java class `io.github.kh2rewritten.Prompt`
+/// (`source/android/java`), from the app's class loader: this thread's
+/// default loader only knows Android's own classes.
+#[allow(unsafe_code)] // the activity's raw reference from the glue
+fn prompt_class<'local>(
+    env: &mut jni::Env<'local>,
+    app: &AndroidApp,
+) -> jni::errors::Result<(JObject<'local>, JClass<'local>)> {
+    // SAFETY: the glue's global reference to the activity, alive while the
+    // app runs; JObject never deletes it.
+    let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+    let loader = env
+        .call_method(
+            &activity,
+            jni_str!("getClassLoader"),
+            jni_sig!("()Ljava/lang/ClassLoader;"),
+            &[],
+        )?
+        .l()?;
+    let name = env.new_string("io.github.kh2rewritten.Prompt")?;
+    let class = env
+        .call_method(
+            &loader,
+            jni_str!("loadClass"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    let class = env.cast_local::<JClass>(class)?;
+    Ok((activity, class))
+}
+
+/// Puts up a system-styled dialog on the activity's UI thread (`Prompt.show`);
+/// false if it could not.
+fn show_prompt(title: &str, message: &str, yes: &str, no: Option<&str>) -> bool {
+    let Some(app) = ANDROID_APP.get() else {
+        return false;
+    };
+    let result = java_vm(app).attach_current_thread(|env| -> jni::errors::Result<()> {
+        let (activity, class) = prompt_class(env, app)?;
+        let title = env.new_string(title)?;
+        let message = env.new_string(message)?;
+        let yes = env.new_string(yes)?;
+        let no = match no {
+            Some(no) => JObject::from(env.new_string(no)?),
+            None => JObject::null(),
+        };
+        env.call_static_method(
+            &class,
+            jni_str!("show"),
+            jni_sig!(
+                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+            ),
+            &[
+                JValue::Object(&activity),
+                JValue::Object(&title),
+                JValue::Object(&message),
+                JValue::Object(&yes),
+                JValue::Object(&no),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = &result {
+        println!("storage: could not show the popup ({e}); showing the screen instead");
+    }
+    result.is_ok()
+}
+
+/// The button pressed on the dialog: 0 none yet, 1 the first, 2 the second.
+fn prompt_answer() -> u8 {
+    let Some(app) = ANDROID_APP.get() else {
+        return 2;
+    };
+    java_vm(app)
+        .attach_current_thread(|env| -> jni::errors::Result<i32> {
+            let (_, class) = prompt_class(env, app)?;
+            env.call_static_method(&class, jni_str!("answer"), jni_sig!("()I"), &[])?
+                .i()
+        })
+        .map_or(2, |a| a.clamp(0, 2) as u8)
 }
 
 /// Android throws away what a program prints. Route stdout and stderr (the

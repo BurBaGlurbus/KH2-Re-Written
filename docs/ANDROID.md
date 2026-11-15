@@ -11,14 +11,15 @@ No game files go into the APK or into Git. The app reads the player's copy at ru
 ## Route
 
 `source/android` is a `cdylib` package: the app's native library, `libkh2rw_android.so`. It uses Android's
-**NativeActivity** through Bevy's `android-native-activity` feature, so the APK has no Java code.
+**NativeActivity** through Bevy's `android-native-activity` feature. The only Java code is one small class for the
+permission popup (`source/android/java`), which the script compiles with the JDK's `javac` and the SDK's `d8`.
 `tools/Build-Android.ps1` builds it with plain `cargo build --target aarch64-linux-android`, linking with the NDK's
 clang. It then links the manifest with `aapt2`, adds the library uncompressed, runs `zipalign -P 16` (16 KB pages),
-and signs with the usual Android debug key. The output is `target\android\KH2RW-debug.apk`.
+and signs with the usual Android debug key. The output is `target\android\KH2RW-Android.apk`.
 
 Why this route:
 
-- **No Gradle and no Java.** Bevy's default GameActivity needs AndroidX Java classes, which means Gradle, the Android
+- **No Gradle.** Bevy's default GameActivity needs AndroidX Java classes, which means Gradle, the Android
   Gradle Plugin and Maven downloads, and a JDK version that plugin supports. NativeActivity needs only SDK command-line
   tools, so the build stays one PowerShell script like `Build-Launcher.ps1`.
 - **No cargo-ndk or xbuild.** Four environment variables do what cargo-ndk does, and they apply only to the Android
@@ -57,11 +58,15 @@ used on Android. Settings and saves live in the same folder, so a reinstall keep
 "keep app data?" question on uninstall (`hasFragileUserData`) is only a second safety net.
 
 **The permission.** Reading the game's packages there by plain file path needs **All files access**
-(`MANAGE_EXTERNAL_STORAGE`). Android grants it only from its own settings page, so on a start without it the app's
-first screen (GAME FILES) explains why and offers **Allow**. Allow opens Settings > Apps > Special access > All files
-access for KH2 Re:Written: turn on "Allow access to manage all files" and press Back. The app closes whenever it leaves
-the screen, so coming back starts it again, and it checks the permission at every start. **Continue** goes on with the
-app's own folders (below) for that run; the screen comes back at the next start until the permission is on. A fresh
+(`MANAGE_EXTERNAL_STORAGE`). Android has no one-tap system dialog for this permission, only its own settings page.
+So on a start without it, the app puts up a system-styled popup (an `AlertDialog`, from the small Java class in
+`source/android/java`): "Allow KH2RW to access your game files?", with **Allow** and **Not now**. Allow opens
+Settings > Apps > Special access > All files access for KH2 Re:Written: turn on "Allow access to manage all files"
+and press Back. The app closes whenever it leaves the screen, so coming back starts it again, and it checks the
+permission at every start and goes on by itself once it is on. **Not now** goes on with the app's own folders (below)
+for that run; the popup comes back at the next start until the permission is on. If the popup cannot be shown, the
+launcher shows the same text as a GAME FILES screen with Allow / Continue / Quit. A failed move (below) is reported in
+a popup with OK. A fresh
 install, once the permission is on, finds `KH2RW` with its game folder, settings and manifest and needs no setup.
 Android 10 and older have no such permission; there the app keeps its own folders.
 
@@ -171,14 +176,14 @@ Skate 3 stays off on Android: its sound decoder is a downloaded desktop program,
 
 ## Installing the test APK
 
-`build-mobile.bat` in the checkout's root runs `tools/Build-Android.ps1` and copies `KH2RW-debug.apk` to the Desktop
+`build-mobile.bat` in the checkout's root runs `tools/Build-Android.ps1` and copies `KH2RW-Android.apk` to the Desktop
 (the OneDrive one when there is one). `build-mobile install` also installs it with adb; other arguments go to the
 script (for example `-Sdk <folder>`). Double-clicked, it waits for a key at the end so errors stay on screen.
 
 1. On the phone: Settings > About phone > Software information, tap Build number seven times. Then Settings >
    Developer options > USB debugging on.
 2. Connect it by USB and accept the prompt on the phone.
-3. `adb install -r target\android\KH2RW-debug.apk`, or run `tools/Build-Android.ps1 -Install`.
+3. `adb install -r target\android\KH2RW-Android.apk`, or run `tools/Build-Android.ps1 -Install`.
 
 Without adb: copy the APK to the phone, open it in My Files, and allow that app to install unknown apps when asked. On
 a Samsung phone, Auto Blocker (Settings > Security and privacy > Auto Blocker) must be off for this. If "App not

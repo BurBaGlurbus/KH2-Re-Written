@@ -217,19 +217,38 @@ enum Screen {
         lines: Vec<String>,
         retry: Option<Bound>,
     },
-    /// Where the Android app keeps the game files (`StorageNotice`).
+    /// Where the Android app keeps the game files (`StorageNotice`): the
+    /// system's dialog while `up` (the window draws only its background),
+    /// else these lines and rows.
     Storage {
         lines: Vec<String>,
         allow: Option<fn()>,
+        dialog: Option<StorageDialog>,
+        up: bool,
     },
 }
 
 /// What the Android app has to say about where it keeps the game files,
 /// settings and saves (`crate::app_storage`): shown once, before the
 /// launcher's first screen. `allow` opens Android's All files access page.
+/// With a `dialog` it asks in the system's own popup, and the lines and rows
+/// are the fallback if the popup cannot be shown.
 pub struct StorageNotice {
     pub lines: Vec<String>,
     pub allow: Option<fn()>,
+    pub dialog: Option<StorageDialog>,
+}
+
+/// A system popup: `show(title, message, yes, no)` puts it up and says
+/// whether it did; `answer` is 0 while it is up, 1 for `yes`, 2 for `no`.
+#[derive(Clone)]
+pub struct StorageDialog {
+    pub title: String,
+    pub message: String,
+    pub yes: String,
+    pub no: Option<String>,
+    pub show: fn(&str, &str, &str, Option<&str>) -> bool,
+    pub answer: fn() -> u8,
 }
 
 static STORAGE_NOTICE: Mutex<Option<StorageNotice>> = Mutex::new(None);
@@ -456,6 +475,7 @@ impl Launcher {
                 items
             }
             Screen::Guide(_) => vec![Item::new("Back", Action::CloseGuide)],
+            Screen::Storage { up: true, .. } => Vec::new(),
             Screen::Storage { allow, .. } => {
                 let mut items = Vec::new();
                 if allow.is_some() {
@@ -1223,6 +1243,45 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
     }
 }
 
+/// The storage notice's system popup: put up once, then its answer polled
+/// each frame. Yes runs `allow` (Android's settings page, after which the
+/// app closes and starts again) or goes on; No goes on with the app's own
+/// folders. A popup that cannot be shown leaves the in-window screen.
+fn storage_dialog(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
+    let Screen::Storage {
+        dialog, up, allow, ..
+    } = &mut l.screen
+    else {
+        return;
+    };
+    let Some(d) = dialog.clone() else { return };
+    if !*up {
+        *up = (d.show)(&d.title, &d.message, &d.yes, d.no.as_deref());
+        if !*up {
+            *dialog = None;
+        }
+        l.items = l.build_items();
+        l.cursor = 0;
+        return;
+    }
+    match (d.answer)() {
+        1 => {
+            if let Some(open) = *allow {
+                // Back to the rows, in case Android's page does not open.
+                *dialog = None;
+                *up = false;
+                l.items = l.build_items();
+                l.cursor = 0;
+                open();
+            } else {
+                act(l, Action::ContinueStart, exit);
+            }
+        }
+        2 => act(l, Action::ContinueStart, exit),
+        _ => {}
+    }
+}
+
 /// A finished check: keep the folder if it is the supported build.
 fn checked(l: &mut Launcher, result: Result<Bound, String>, folder: &Path) {
     let b = match result {
@@ -1566,6 +1625,7 @@ fn update(
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
+    storage_dialog(l, &mut exit);
     if matches!(l.screen, Screen::Boot) && l.probe.is_none() {
         l.supported = install::supported_identity(&l.dir);
         l.detected = install::detect_installs();
@@ -1990,6 +2050,7 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Bosses(_) => "BOSSES".into(),
         Screen::Loading(..) => "LOADING".into(),
         Screen::Problem { title, .. } => title.to_uppercase(),
+        Screen::Storage { up: true, .. } => String::new(),
         Screen::Storage { .. } => "GAME FILES".into(),
     };
     if !heading.is_empty() {
@@ -2047,7 +2108,10 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
                 INK,
             );
         }
-        Screen::Problem { lines, .. } | Screen::Storage { lines, .. } => {
+        Screen::Problem { lines, .. }
+        | Screen::Storage {
+            lines, up: false, ..
+        } => {
             for line in lines {
                 say(p, f, line, INK);
             }
@@ -2072,7 +2136,7 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
     }
     if !matches!(
         l.screen,
-        Screen::Boot | Screen::Check(_) | Screen::Loading(..)
+        Screen::Boot | Screen::Check(_) | Screen::Loading(..) | Screen::Storage { up: true, .. }
     ) {
         list(l, p, f);
         footer(l, p, f);
@@ -2143,6 +2207,7 @@ fn said_lines(l: &Launcher) -> usize {
         Screen::Problem { lines, .. } => {
             lines.len() + lines.iter().filter(|s| s.len() > 90).count()
         }
+        Screen::Storage { up: true, .. } => 0,
         Screen::Storage { lines, .. } => lines.iter().map(|s| s.len() / 90 + 1).sum(),
         Screen::Preloading(..) => 3,
         _ => 0,
@@ -2528,6 +2593,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some(n) => Screen::Storage {
                 lines: n.lines,
                 allow: n.allow,
+                dialog: n.dialog,
+                up: false,
             },
             None => Screen::Boot,
         },
