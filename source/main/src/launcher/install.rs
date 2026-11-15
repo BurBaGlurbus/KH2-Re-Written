@@ -751,13 +751,33 @@ pub fn landing_room_config(
     programs: Option<[i16; 3]>,
     story: &[[u32; 2]],
 ) -> Result<PathBuf, String> {
-    write_field_config(
+    landing_room_config_named(
         arena,
         world,
         (area, entrance),
         programs,
         story,
         "test-room-wm-landing",
+    )
+}
+
+/// `landing_room_config` under its own name (`test-room-wm-ahead` for a
+/// landing decoded ahead from the world map's landing menu).
+pub fn landing_room_config_named(
+    arena: &Path,
+    world: &str,
+    (area, entrance): (u8, u8),
+    programs: Option<[i16; 3]>,
+    story: &[[u32; 2]],
+    name: &str,
+) -> Result<PathBuf, String> {
+    write_field_config(
+        arena,
+        world,
+        (area, entrance),
+        programs,
+        story,
+        name,
         // The landing's jump is mode 1 (FUN_140152990(target, 1)): the
         // field fades in from black (FUN_1401561b0).
         1,

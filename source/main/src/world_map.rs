@@ -91,7 +91,10 @@ use present::{
 mod setup;
 use setup::{apply_draw_groups, apply_world_state, setup, setup_ui};
 mod world_landing;
-use world_landing::{FieldHandoff, landing_image, landing_tick, start_field, start_flight};
+use world_landing::{
+    FieldHandoff, LandingAhead, landing_ahead, landing_image, landing_tick, start_field,
+    start_flight,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -526,6 +529,14 @@ fn read_stick(
 fn autoplay_input(tick: u64, decide: bool, route: bool) -> ([f32; 3], u16) {
     use controller::button;
     let press = |at: u64, b: u16| if tick == at || tick == at + 1 { b } else { 0 };
+    // `KH2RW_WM_AUTOPLAY_LAND=1` [test aid]: open the landing menu and take
+    // its first row or point (with `KH2RW_CHAIN=1` the field then starts).
+    if visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND") {
+        return (
+            [0.; 3],
+            press(60, button::TRIANGLE) | press(240, button::CROSS),
+        );
+    }
     // In the grid, Triangle opens the journal and the back button closes
     // it again; a Gummi route's menu has no journal, so the back button
     // would close the menu before the decide.
@@ -1506,6 +1517,8 @@ struct WarmUp {
     last: Option<std::time::Instant>,
 }
 
+// Bevy systems take each resource as a parameter.
+#[allow(clippy::too_many_arguments)]
 fn finish(
     mut commands: Commands,
     mut wm: ResMut<WorldMap>,
@@ -1514,8 +1527,10 @@ fn finish(
     keys: Res<ButtonInput<KeyCode>>,
     camp: Res<CampHost>,
     mut warm_up: Local<WarmUp>,
+    mut ahead: Local<LandingAhead>,
 ) {
     wm.frames = wm.frames.saturating_add(1);
+    landing_ahead(&wm, camp.0.as_ref(), &mut ahead);
     if !wm.started {
         let now = std::time::Instant::now();
         let quick = warm_up

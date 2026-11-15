@@ -2452,6 +2452,17 @@ fn preload_screen(job: &crate::preload::Preload, p: &mut Paint, f: &mut Ui2dFram
 /// Opens the launcher window. Returns when it closes.
 /// The Skate 3 disc the launcher remembers (an ISO, or an extracted
 /// folder's `default.xex`), for the test room's J key.
+pub fn landing_room_config_named(
+    arena: &std::path::Path,
+    world: &str,
+    start: (u8, u8),
+    programs: Option<[i16; 3]>,
+    story: &[[u32; 2]],
+    name: &str,
+) -> Result<std::path::PathBuf, String> {
+    install::landing_room_config_named(arena, world, start, programs, story, name)
+}
+
 pub fn skate3_iso() -> Option<std::path::PathBuf> {
     install::load_settings(&install::data_dir()).skate3_iso
 }

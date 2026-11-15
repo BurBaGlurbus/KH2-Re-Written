@@ -345,6 +345,140 @@ pub(super) fn start_flight(
         "save":handed,"started":started})
 }
 
+/// Frames the landing menu's cursor rests on a point before its field
+/// starts decoding (`landing_ahead`).
+const AHEAD_REST: u64 = 45;
+
+/// The landing decoded ahead: its target and key (`ahead_key`).
+static AHEAD: std::sync::Mutex<Option<(world_state::Target, String)>> = std::sync::Mutex::new(None);
+
+/// The landing menu's point under the cursor and since when, and the one
+/// started ahead.
+#[derive(Default)]
+pub(super) struct LandingAhead {
+    resting: Option<(world_state::Target, u64)>,
+    started: Option<world_state::Target>,
+}
+
+/// The target a landing menu's choice jumps to (the Land outcome's).
+fn resolved(wm: &WorldMap, target: world_state::Target) -> world_state::Target {
+    match target.spawn {
+        Some(p) if target.area == 0xff => {
+            world_state::resolve_program(&wm.program_areas, target.world, p).unwrap_or(target)
+        }
+        _ => target,
+    }
+}
+
+/// What a field decoded ahead was made from: the landing's save with its
+/// clocks set aside (the field reads them again as it enters) and its
+/// config. Equal keys start the same field.
+fn ahead_key(image: &save::data::SaveData, config: &std::path::Path) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let mut d = image.clone();
+    let mut p = save::state::Persistent::read(&d);
+    p.play_frames = 0;
+    p.world_frames = [0; 19];
+    p.write(&mut d);
+    d.seal();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    d.bytes().hash(&mut h);
+    std::fs::read(config).ok()?.hash(&mut h);
+    Some(format!("{:016x}", h.finish()))
+}
+
+/// The field part's arguments for `target` from the image at `image_path`.
+fn field_args(
+    h: &FieldHandoff,
+    config: &std::path::Path,
+    image_path: &std::path::Path,
+    key: Option<&str>,
+) -> Vec<String> {
+    let mut args = [
+        "room",
+        &h.root.to_string_lossy(),
+        &h.manifest.to_string_lossy(),
+        &config.to_string_lossy(),
+        "--load-image",
+        &image_path.to_string_lossy(),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(k) = key {
+        args.extend(["--ahead-key".to_owned(), k.to_owned()]);
+    }
+    args
+}
+
+/// With the Preload setting, the field of the landing menu's point under
+/// the cursor decodes while the menu is up (`crate::host::decode_ahead`),
+/// once the cursor has rested there, one field at a time. The jump takes it
+/// when the save and config it would start from are still the same.
+pub(super) fn landing_ahead(
+    wm: &WorldMap,
+    camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
+    st: &mut LandingAhead,
+) {
+    if !crate::preload::wanted()
+        || !crate::host::active()
+        || (wm.autoplay.is_some() && !crate::save_files::chain_test())
+    {
+        return;
+    }
+    let Some(h) = &wm.field else { return };
+    let Some(target) = wm
+        .landing
+        .as_ref()
+        .and_then(|(s, _, _)| s.highlighted())
+        .map(|t| resolved(wm, t))
+        .filter(|t| t.area != 0xff)
+    else {
+        st.resting = None;
+        return;
+    };
+    let since = match st.resting {
+        Some((t, since)) if t == target => since,
+        _ => {
+            st.resting = Some((target, wm.tick));
+            return;
+        }
+    };
+    if wm.tick < since + AHEAD_REST || st.started == Some(target) || crate::host::ahead_busy() {
+        return;
+    }
+    st.started = Some(target);
+    let Some(code) = ::area::progress::WORLDS.get(target.world as usize) else {
+        return;
+    };
+    let image = landing_image(wm, h, target, camp);
+    let path = crate::save_files::ahead_handoff_path();
+    let programs = target.spawn.map(|p| [p as i16; 3]);
+    let Ok(config) = crate::launcher::landing_room_config_named(
+        &h.arena,
+        code,
+        (target.area, target.entrance),
+        programs,
+        &h.story,
+        "test-room-wm-ahead",
+    ) else {
+        return;
+    };
+    let Some(key) = ahead_key(&image, &config) else {
+        return;
+    };
+    if crate::save_files::write_image(&path, &image).is_err() {
+        return;
+    }
+    let args = field_args(h, &config, &path, Some(&key));
+    if let Some(next) = crate::host::Request::from_strings(args) {
+        crate::load_timer::trace(&format!("landing ahead {code}{:02}", target.area));
+        if let Ok(mut a) = AHEAD.lock() {
+            *a = Some((target, key));
+        }
+        crate::host::decode_ahead(next);
+    }
+}
+
 /// Writes the field config for `target` and, unless the run is unattended,
 /// starts the field there as a new `kh2fm room` process (the game's area
 /// jump FUN_140152990 loads it in place; this rewrite's programs run one
@@ -379,6 +513,33 @@ pub(super) fn start_field(
     {
         eprintln!("Save dump rejected: {e}");
     }
+    // The field decoded ahead for this target, when the save and config it
+    // was made from are still the same: the same arguments, so the host
+    // takes it; the image is written again for the field's clock.
+    let ahead = AHEAD.lock().ok().and_then(|mut a| a.take());
+    let ahead_path = crate::save_files::ahead_handoff_path();
+    let ahead_args = ahead.filter(|(t, _)| *t == target).and_then(|(_, key)| {
+        let config = crate::launcher::landing_room_config_named(
+            &h.arena,
+            code,
+            (target.area, target.entrance),
+            programs,
+            &h.story,
+            "test-room-wm-ahead",
+        )
+        .ok()?;
+        (ahead_key(image, &config)? == key
+            && crate::save_files::write_image(&ahead_path, image).is_ok())
+        .then(|| field_args(h, &config, &ahead_path, Some(&key)))
+    });
+    let used_ahead = ahead_args.is_some();
+    if let Some(args) = ahead_args
+        && (!unattended || crate::save_files::chain_test())
+    {
+        let started = crate::save_files::start_next(args);
+        return serde_json::json!({"event":"field_start","world":code,"area":target.area,
+            "entrance":target.entrance,"programs":programs,"ahead":true,"started":started});
+    }
     let started = (!unattended || crate::save_files::chain_test())
         && crate::save_files::write_handoff(image).is_ok()
         && crate::save_files::start_next(
@@ -395,5 +556,5 @@ pub(super) fn start_field(
         );
     serde_json::json!({"event":"field_start","world":code,"area":target.area,
         "entrance":target.entrance,"programs":programs,"config":config.file_name().map(|n| n.to_string_lossy().into_owned()),
-        "started":started})
+        "ahead":used_ahead,"started":started})
 }

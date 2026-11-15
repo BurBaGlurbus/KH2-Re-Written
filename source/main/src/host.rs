@@ -191,6 +191,16 @@ pub fn next_pending() -> bool {
 /// A part the running one expects to hand over to soon (`decode_ahead`).
 static AHEAD: Mutex<Option<Request>> = Mutex::new(None);
 
+/// A part asked for ahead is waiting or decoding (`ahead_busy`).
+static AHEAD_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a part asked for with `decode_ahead` is still waiting or
+/// decoding: a part asking for another one ahead waits for it (one decoded
+/// part ahead at a time keeps the memory to one part's).
+pub fn ahead_busy() -> bool {
+    AHEAD_BUSY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Starts decoding `next` while the current part runs, as the title's
 /// Continue does for the world map (`likely_next`): the hand-over takes it
 /// when it asks for the same part with the same arguments, and drops it
@@ -198,6 +208,7 @@ static AHEAD: Mutex<Option<Request>> = Mutex::new(None);
 pub fn decode_ahead(next: Request) {
     if let Ok(mut a) = AHEAD.lock() {
         *a = Some(with_chain(next));
+        AHEAD_BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -521,6 +532,13 @@ fn swap_parts(world: &mut World) {
             world.resource_mut::<Host>().prefetch = Some((next, job));
         }
     }
+    let decoding = world
+        .resource::<Host>()
+        .prefetch
+        .as_ref()
+        .is_some_and(|(_, job)| !job.is_finished());
+    let asked = AHEAD.lock().is_ok_and(|a| a.is_some());
+    AHEAD_BUSY.store(decoding || asked, std::sync::atomic::Ordering::Relaxed);
     if let Some(next) = world.resource_mut::<Host>().handing_over.take() {
         leave(world);
         // The part decoded ahead, when it is the one asked for.

@@ -108,6 +108,19 @@ pub fn start_next(args: Vec<String>) -> bool {
         .is_ok()
 }
 
+/// The image a landing decoded ahead starts from (`world_landing`), apart
+/// from `handoff_path` so that nothing else reads it.
+pub fn ahead_handoff_path() -> PathBuf {
+    saves_dir(&crate::launcher::data_dir()).join("handoff-ahead.sav")
+}
+
+pub fn write_image(path: &std::path::Path, image: &SaveData) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, image.bytes())
+}
+
 /// The world the handed-over image is in.
 pub fn handoff_world() -> Option<u8> {
     let bytes = std::fs::read(handoff_path()).ok()?;

@@ -137,6 +137,9 @@ struct RoomOptions {
     // `--load-image <file>`: start from a save image (the title's Load, tests);
     // `--save-dump <file>`: each written save also goes to a file (tests).
     load_image: Option<save::data::SaveData>,
+    /// A landing decoded ahead (`--ahead-key`): its save file, whose clock
+    /// is read again on entry.
+    clock_from: Option<PathBuf>,
     party_notice: Option<([u8; 4], i16)>,
     event_skipped: bool,
     story_resume: Option<([f32; 3], f32, bool)>,
@@ -207,6 +210,8 @@ fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::erro
     // `--load-image <file>`: start from a save image (the title's Load, tests);
     // `--save-dump <file>`: each written save also goes to a file (tests).
     let mut load_image: Option<save::data::SaveData> = None;
+    let mut load_image_path: Option<PathBuf> = None;
+    let mut ahead = false;
     let mut party_notice = None;
     let mut event_skipped = false;
     let mut story_resume = None;
@@ -253,6 +258,13 @@ fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::erro
             Some("--load-image") => {
                 let path = options.next().ok_or("save image absent")?;
                 load_image = Some(game_save::read_image(path)?);
+                load_image_path = Some(PathBuf::from(path));
+            }
+            // A landing decoded ahead from the world map (`world_landing`):
+            // the key only tells it apart; the clock is read again on entry.
+            Some("--ahead-key") => {
+                options.next().ok_or("ahead key absent")?;
+                ahead = true;
             }
             Some("--party-notice") => {
                 let v = options.next().ok_or("party notice absent")?;
@@ -675,6 +687,7 @@ fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::erro
         game_over_tour,
         enemy_audit,
         load_image,
+        clock_from: if ahead { load_image_path } else { None },
         party_notice,
         event_skipped,
         story_resume,
@@ -935,6 +948,7 @@ pub(super) fn prepare_with(
         game_over_tour,
         enemy_audit,
         load_image,
+        clock_from,
         party_notice,
         event_skipped,
         story_resume,
@@ -2080,6 +2094,11 @@ pub(super) fn prepare_with(
         app.add_systems(Last, cleanup::census);
         app.insert_resource(controls);
         app.add_systems(Update, show_devices);
+        if let Some(path) = clock_from {
+            app.add_systems(Startup, move |mut game: ResMut<Game>| {
+                game_save::refresh_clock(&mut game, &path);
+            });
+        }
         app.insert_resource(game)
             .insert_resource(Startup {
                 room: Some(loaded.room),

@@ -1170,6 +1170,18 @@ fn sandbox_drive(gauge: &mut player::drive::Gauge, story_max: Option<u8>) {
     }
 }
 
+/// A field decoded ahead of its landing (the world map's landing menu)
+/// read its save then; the landing wrote it again as it jumped, and only
+/// the clocks can differ (the hand-over key covers the rest): the play time
+/// and the worlds' times are taken from the file as the field enters.
+pub fn refresh_clock(game: &mut Game, path: &std::path::Path) {
+    if let Ok(image) = read_image(path) {
+        let p = Persistent::read(&image);
+        game.save.play_start = p.play_frames;
+        game.save.world_frames = p.world_frames;
+    }
+}
+
 /// FUN_1402ed0e0 for what the field keeps: Sora, the party, the forms, the
 /// item slots and the magic. The room's own Shadow stays out of a loaded game.
 pub fn apply_game(game: &mut Game, data: &SaveData) {

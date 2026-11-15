@@ -286,6 +286,27 @@ impl Landing {
         SCENES[self.mode as usize][1]
     }
 
+    /// Where the menu would land if its row or point were taken now: the
+    /// default target on the two-row menu's first row, the cursor's point
+    /// on the grid (None for a blocked point, the episodes, a route menu or
+    /// a closing menu).
+    pub fn highlighted(&self) -> Option<Target> {
+        if self.closing || self.route.is_some() {
+            return None;
+        }
+        match self.mode {
+            ROWS => (self.cursor == 0).then_some(self.default_target),
+            EPISODES | BACK => None,
+            _ => self
+                .cells
+                .get(self.cursor)
+                .copied()
+                .flatten()
+                .filter(|c| c.blocked.is_none())
+                .map(|c| c.target),
+        }
+    }
+
     fn selectable(&self, i: usize) -> bool {
         self.cells.get(i).is_some_and(Option::is_some)
     }
@@ -496,4 +517,22 @@ pub fn shape_centre(position: [f32; 3], yaw: f32, local: [f32; 3], height: f32) 
 pub fn spheres_touch(a: [f32; 3], ra: f32, b: [f32; 3], rb: f32) -> bool {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (ra + rb) * (ra + rb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlighted_is_the_row_that_would_land() {
+        let target = Target::at(5, 1, 99);
+        let mut l = Landing::new(5, LandingGrid::default(), target, Vec::new());
+        assert_eq!(l.highlighted(), Some(target));
+        l.cursor = 1;
+        assert_eq!(l.highlighted(), None);
+        l.cursor = 0;
+        l.closing = true;
+        assert_eq!(l.highlighted(), None);
+        assert_eq!(Landing::route_menu(3).highlighted(), None);
+    }
 }
