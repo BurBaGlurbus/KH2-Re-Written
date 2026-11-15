@@ -145,8 +145,9 @@ pub fn events_of(m: &motion::SelectedMotion) -> MotionEvents {
 /// world or of this one (`world`: Timeless River has its own files; the
 /// first row of a command wins, as in the list, FUN_1403e7b30), whose
 /// participants are Donald, Goofy or a guest who can stand in this room
-/// (the room's party, or a guest whose home `world_code` is), and whose
-/// file holds Sora's motions under his object's key (`player_model`).
+/// (the room's party, or a guest whose home `world_code` is). A file that
+/// holds a Sora's motions, but not under the key of this room's Sora
+/// (`player_model`), is left out.
 /// A limit's sheet to decode: the limit, which sheet (gauge, counter,
 /// menu), the archives to try with the sheet's name, and the path to report
 /// a failure for (None: the summon's, tried silently).
@@ -186,6 +187,15 @@ pub fn load(
             .find(|o| o.model_name == model.as_bytes())
     };
     let sora_key = object_of(player_model).map_or(SORA, |o| o.weapon_joint);
+    // Every Sora object's key (the lion's 20 beside 1).
+    let mut sora_keys: Vec<u8> = objects
+        .iter()
+        .flatten()
+        .filter(|o| o.character == u16::from(SORA))
+        .map(|o| o.weapon_joint)
+        .collect();
+    sora_keys.sort_unstable();
+    sora_keys.dedup();
     let mut keys: HashMap<u8, Vec<u8>> = HashMap::new();
     keys.insert(SORA, vec![sora_key]);
     for o in objects.iter().flatten().filter(|o| o.character > 1) {
@@ -256,15 +266,15 @@ pub fn load(
                 continue;
             }
         };
-        // A party limit runs only with Sora's motions under his key (the
-        // lion's are in Simba's file alone).
-        let sora_keys = &keys[&SORA];
-        if !summon
-            && !file
-                .motion_ids()
+        // A file with a Sora's motions runs only when they are this
+        // Sora's (Simba's file holds the lion's alone; Donald's files hold
+        // none of his: he plays his own).
+        let has = |list: &[u8]| {
+            file.motion_ids()
                 .iter()
-                .any(|&id| member_anb(&file, id, sora_keys, false).is_some())
-        {
+                .any(|&id| member_anb(&file, id, list, false).is_some())
+        };
+        if !summon && has(&sora_keys) && !has(&keys[&SORA]) {
             continue;
         }
         let index = out.limits.len() as u8;
@@ -902,6 +912,22 @@ fn own_view(
     v
 }
 
+/// The objects a guest's limit makes for itself with `sysobj_appear`
+/// (FUN_1403df930): Jack Sparrow's 0x61a, Tron's 0x6db and Riku's 0x861,
+/// the entries their `limt` rows name at +0x24. The program places them and
+/// starts their motions. [Not built] Their models, motions and own scripts:
+/// each is a bare object, so the program runs on but the prop is not drawn.
+struct Props;
+
+impl enemy::world::Spawner for Props {
+    fn appear(&mut self, _: &enemy::world::AppearRequest) -> Option<enemy::world::Appeared> {
+        Some(enemy::world::Appeared {
+            payload: None,
+            sys: Sysobj::bare(),
+        })
+    }
+}
+
 fn attached(owner: ObjId, model: u32) -> Sysobj {
     let mut s = Sysobj::bare();
     s.model = model;
@@ -1242,6 +1268,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     // Limit Form's program is his object's: his frame events 7 reach it
     // (motion 247's shots, trigger 0x11).
     scene.player_events = l.own;
+    scene.set_spawner(Box::new(Props));
     // KH2_LIMIT_TRACE: the end event lists every trap the scene called.
     if std::env::var_os("KH2_LIMIT_TRACE").is_some() {
         scene.trace();

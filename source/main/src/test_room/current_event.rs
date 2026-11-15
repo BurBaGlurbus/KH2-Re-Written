@@ -80,6 +80,10 @@ impl Holds {
 /// FUN_1403d8cf0's event: camera `name` of the limit's file becomes the
 /// current event (FUN_1403ad2d0 ends the one running), based on `place`
 /// turned by `yaw` (Sora's +0x808, taken once). Whether one started.
+/// [I] +0x808's frame stands a half turn from the frame a type-2 event's
+/// base (+0x40) gives the scene yaw, as the big chest's event was fitted
+/// (chest.rs): Twin Howl's first shot then shows Sora's legs from the front,
+/// as footage of the game does.
 pub fn start_limit_camera(
     game: &mut Game,
     cameras: &[([u8; 4], Vec<u8>)],
@@ -90,7 +94,7 @@ pub fn start_limit_camera(
     game.limit_event = cameras
         .iter()
         .find(|(n, _)| *n == name)
-        .and_then(|(_, script)| boss::Overlay::at(script, yaw, place));
+        .and_then(|(_, script)| boss::Overlay::at(script, yaw + std::f32::consts::PI, place));
     game.limit_camera = None;
     game.current_event.limit_camera = game.limit_event.is_some();
     game.current_event.limit_camera

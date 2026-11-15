@@ -22,6 +22,9 @@ pub const START: i32 = 22;
 pub const FOLLOW_UP: i32 = 23;
 /// The id the program's own object takes (it holds the program instance).
 pub const PROGRAM: ObjId = 0x00ff_fffd;
+/// The first id of the objects the program makes itself (above the host's
+/// participants, weapons and enemy).
+pub const PROPS: ObjId = 40;
 /// Frame slots: the scene thread, the action threads.
 const SCENE_SLOT: u32 = 0;
 const ACTION_SLOT: u32 = 1;
@@ -252,6 +255,17 @@ impl Scene {
     /// The scene's world (its attack objects, for the host to land).
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    /// How the program's `sysobj_appear` makes its objects; they take the
+    /// ids from [`PROPS`] on, round again after 16.
+    pub fn set_spawner(&mut self, spawner: Box<dyn crate::world::Spawner>) {
+        fn next() -> ObjId {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            PROPS + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 16
+        }
+        self.world.spawner = Some(spawner);
+        self.world.make_id = Some(next);
     }
 
     /// The shot pool's points to draw (Trinity Limit).

@@ -140,7 +140,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|e| battle.get(e.offset as usize..e.offset as usize + e.size as usize))
             .ok_or("no limt table")?;
         let mut seen: Vec<String> = Vec::new();
-        for row in limt.get(8..).unwrap_or(&[]).chunks_exact(0x40) {
+        for row in limt.get(8..).unwrap_or(&[]).as_chunks::<0x40>().0 {
             let end = row[4..0x24].iter().position(|&b| b == 0).unwrap_or(32);
             let file = String::from_utf8_lossy(&row[4..4 + end]).into_owned();
             println!(
