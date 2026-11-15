@@ -502,6 +502,9 @@ pub fn enemy_targets(rt: &EnemyRuntime) -> Vec<player::ptya::Target> {
 }
 
 pub fn combat_tick(game: &mut Game, tick: u64) {
+    // A summon's call stops the enemies until it is out (FUN_1403b4320 from
+    // FUN_1403de460, FUN_1403baad0).
+    let summon_stop = summon::stops_enemies(game);
     let Game {
         sora: Fighter { player, vitals, .. },
         sora_obj_shapes,
@@ -1299,7 +1302,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             .filter(|m| !m.stored && m.follower.down.is_none())
             .map(|m| m.follower.position),
     };
-    if rt.enabled && !cheats.enemy_frozen {
+    if rt.enabled && !cheats.enemy_frozen && !summon_stop {
         rt.enemy.tick(
             &mut rt.rng,
             &rt.clips,

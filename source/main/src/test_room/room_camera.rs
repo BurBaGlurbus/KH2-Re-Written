@@ -224,6 +224,7 @@ pub fn camera_control(
         .or(game.mickey_camera)
         .or(game.chest_camera)
         .or(game.limit_camera)
+        .or_else(|| summon::camera_view(&game))
         .or(extra_view)
     {
         Some(v) => {

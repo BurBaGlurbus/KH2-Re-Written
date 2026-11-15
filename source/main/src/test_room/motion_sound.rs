@@ -60,6 +60,8 @@ pub enum Owner {
     Actor(u64),
     /// The room's own battle enemy.
     RoomEnemy,
+    /// The summon that is out (a kn::Friend, of the PARTY class).
+    Summon,
 }
 
 /// How a request stays tied to its owner.

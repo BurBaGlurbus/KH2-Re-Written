@@ -321,6 +321,21 @@ fn friend_use_item(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
 fn start_limit(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     action_clear(ctx, m, args)?;
     let id = me(ctx, m, args[0].value)?;
+    // FUN_1401cd1f0, which every personality's start-limit begins with: an
+    // attached friend is let go (FUN_1403da520 / FUN_1403da250), and its
+    // attach's routine runs.
+    {
+        let sys = &mut ctx.object(id)?.sys;
+        if let Some(a) = sys.attached.take() {
+            sys.to_ground_mode();
+            if let Some((entry, ai)) = a.callback {
+                ctx.me.pending.push(crate::script::Callback {
+                    entry: entry as u16,
+                    args: vec![Slot::address(ai)],
+                });
+            }
+        }
+    }
     if with_stitch(ctx, id, |_| ())?.is_some() {
         return with_object_friend(ctx, id, |world, o, f, env| {
             friend::stitch::start_limit(world, o, f, env)

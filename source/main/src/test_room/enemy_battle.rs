@@ -1561,7 +1561,10 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             continue;
         }
         battle.started = true;
-        battle.paused = actor.paused || game.cheats.enemy_frozen;
+        // A summon's call stops the enemies until it is out
+        // (FUN_1403b4320 from FUN_1403de460, FUN_1403baad0).
+        battle.paused =
+            actor.paused || game.cheats.enemy_frozen || super::summon::stops_enemies(&game);
         battle
             .brain
             .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));

@@ -482,6 +482,9 @@ impl Scene {
     /// its hooked action thread, its script's main thread, its physics.
     fn tick_program_participant(&mut self, env: &dyn Env) {
         let id = self.program.id;
+        // The head of its pre-update (FUN_1403b4980): an attachment made
+        // with flag 1 ends with the holder's range 13.
+        self.program.hold_or_let_go(&mut self.world, env);
         let o = &mut self.program;
         let before = o.sys.motion.slot;
         o.sys.begin_tick(env);
@@ -585,6 +588,16 @@ impl Scene {
 
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.world.events)
+    }
+
+    /// What still runs, for the host's log: the scene thread has ended, its
+    /// children left, and the action threads hooked on participants.
+    pub fn threads(&self) -> (bool, usize, usize) {
+        (
+            self.scene.ended,
+            self.scene.children.len(),
+            self.actions.len(),
+        )
     }
 
     /// Faults the program reported (program counter, fault).

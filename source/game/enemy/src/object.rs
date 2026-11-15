@@ -465,11 +465,58 @@ impl Object {
         }
     }
 
+    /// FUN_1403da250: the object is let go. It goes back to the physics
+    /// mode it was caught in (+0x6a8) [I: the ground mode], and the routine
+    /// its attach was given (`obj_attach`'s fifth argument) runs at once
+    /// with that call's object (FUN_1403e2000).
+    pub fn detach(&mut self, world: &mut World, env: &dyn Env) {
+        let Some(a) = self.sys.attached.take() else {
+            return;
+        };
+        self.sys.to_ground_mode();
+        if let Some((entry, ai)) = a.callback {
+            self.run_callback(world, env, entry, &[Slot::address(ai)]);
+        }
+    }
+
+    /// The attach test at the head of every class's pre-update
+    /// (FUN_1403b4980): an attachment made with flag bit 0 lasts only while
+    /// its holder is there and the holder's motion has range 13 (+0x18c bit
+    /// 15); otherwise the object is let go. [I] Run for the friends'
+    /// objects only (Peter Pan rides Sora's captured motions in his limit):
+    /// the other objects' flag-1 attachments are kept as they were.
+    pub fn hold_or_let_go(&mut self, world: &mut World, env: &dyn Env) {
+        let Some(a) = self.sys.attached else {
+            return;
+        };
+        if self.friend.is_none() || a.flags & 1 == 0 {
+            return;
+        }
+        let range = |s: &Sysobj| !s.gone && s.motion.flags.word & 0x8000 != 0;
+        let held = if a.to == crate::world::PLAYER_OBJECT {
+            // Sora's captured motions are his kit's: their range 13 is the
+            // host's table (`World::capture_holds`).
+            world.player_proxy.as_deref().is_some_and(|p| {
+                range(&p.sys) || p.sys.capture.is_some_and(|c| world.capture_holds_now(&c))
+            })
+        } else {
+            world
+                .objects
+                .get(a.to as usize)
+                .and_then(|o| o.as_deref())
+                .is_some_and(|o| range(&o.sys))
+        };
+        if !held {
+            self.detach(world, env);
+        }
+    }
+
     /// One frame, in the executable's order: the motion clock and its events,
     /// the script (main thread, then acts), then root motion and physics.
     pub fn tick(&mut self, world: &mut World, env: &dyn Env) {
         self.run_pending_init(world, env);
         self.decay_revenge(world.frame_time);
+        self.hold_or_let_go(world, env);
         // The tail of BTLOBJ vt+0x10, FUN_1403b4980: the movement request
         // (+0x10 direction, +0x1c speed) lasts one tick; a script that wants
         // to keep moving sets it again.

@@ -270,6 +270,10 @@ pub(super) fn sound_owner_seen(game: &Game, owner: motion_sound::Owner) -> motio
             Some(rt) if !rt.enemy.gone => other(rt.enemy.position, false),
             _ => Seen::Gone,
         },
+        Owner::Summon => match summon::frame(game) {
+            Some((at, _)) => party(at.to_array()),
+            None => Seen::Gone,
+        },
     }
 }
 

@@ -15,21 +15,35 @@
 //! The Summon Effects option (FUN_1402e4fa0: save +0x41a4 bits 9..10; 1
 //! every time, 2 the first time each summon comes) chooses the summon's
 //! act `appear` at Sora's place after SSTM +0x84 frames; otherwise
-//! `appear_skip` after +0x88 at the placement. [Open] FUN_1403de610 hides
-//! HUD layers 7..10 (FUN_14017b440) while DAT_142a11478 holds during
-//! `appear`; the room's HUD stays.
+//! `appear_skip` after +0x88 at the placement. The `appear` act's first
+//! call starts the summon's own camera event (`obj_camera_start`,
+//! FUN_1403db2f0: the type-22 entry "00" of its archive, based on Sora),
+//! and FUN_1403de610 keeps the state at 1 while an event is current
+//! (FUN_1403ac220). [Open] It hides HUD layers 7..10 (FUN_14017b440)
+//! meanwhile; what those layers hold was not traced and the room's HUD
+//! stays.
+//!
+//! FUN_1403de460 also asks every object outside groups 0, 1, 5 and 19 to
+//! stop (FUN_1403b4320 with request 2 and mask 0xfff7ffdc) until the task
+//! FUN_1403de610 ends (its destructor FUN_1403de9b0, FUN_1403b42d0), and
+//! while the state is 1 every object that is neither of the PARTY nor of
+//! the WEAPON class is stopped (FUN_1403baad0): the enemies stand still
+//! from the call until the summon is out.
 use super::{
     Game, SceneRoot,
+    boss::OverlayView,
     enemy_battle::{Clips, build_clips},
     enemy_catalog::{Kind, load_entry_kind, plain_entry},
     enemy_gallery::{EnemyGallery, sample},
     enemy_script::ScriptBrain,
+    object_camera,
     second_deck::SummonRow,
     spawn_model, spawn_skinned_unshadowed,
 };
 use bevy::prelude::*;
 use data::objentry;
 use enemy::friend::{Friend, Personality};
+use enemy::world::PLAYER_OBJECT;
 use player::{World, actor_physics, combat, shadow::ScriptRandom};
 use std::sync::Arc;
 use visual::area_fog::FogMaterial;
@@ -42,9 +56,17 @@ const CALL_BLEND: f32 = 8.;
 /// FUN_1403f3fa0's distance range (0x140585efc, 0x140623bf8).
 const NEAR: f32 = 200.;
 const FAR: f32 = 300.;
-/// The summon level the gauge counts from (DAT_1409acdd6, raised only by
-/// FUN_14040d530) [I: a new game's 0; no save is loaded in the room].
-const LEVEL: u8 = 0;
+/// The summon level the gauge counts from (DAT_1409acdd6: the save's byte
+/// +0x3526, raised only by FUN_14040d530).
+const LEVEL: usize = 0x3526;
+/// The summon's key among the room's voice players and their speakers'
+/// places (`Game::enemy_voice_slots`, `Game::actor_poses`), beside the
+/// battle actors' ids.
+const VOICE_KEY: u64 = 0x5355_0000_0000_0000;
+/// The call's effect on Sora (FUN_140405440: FUN_1402c6b30 with the system
+/// container's element 0x13) and its key among the summon's effects.
+const CALL_ELEMENT: u16 = 0x13;
+const CALL_FX_KEY: u64 = super::enemy_script::SUMMON_FX_KEY | 1 << 40;
 
 /// DAT_142a24edc.
 pub mod state {
@@ -121,7 +143,38 @@ pub struct Actor {
     attacks: std::collections::HashMap<u8, Vec<super::enemy_combat::HitShape>>,
     swing: u64,
     last_motion: (usize, u32),
+    /// The events (BAR type 22) of each object's archive a camera was
+    /// asked of, by object entry.
+    events: std::collections::HashMap<u32, CameraEvents>,
+    /// The motion and frame its frame triggers were last scanned at.
+    sound_scan: Option<(u64, f32)>,
+    /// Its object entry (its sound and voice banks' key).
+    entry: u32,
+    /// Its limit ran at the end of the last tick.
+    in_limit: bool,
+    /// `KH2_SUMMON_TRACE` is set: the log carries where its model is.
+    traced: bool,
+    /// The objects its script made that have a model and motions of their
+    /// own (Tinker Bell in Peter Pan's `appear`), by their id in its world,
+    /// and the entries whose model could not be read.
+    made: std::collections::HashMap<u32, Made>,
+    made_absent: std::collections::BTreeSet<u32>,
 }
+
+/// An object the summon's script made (`sysobj_appear`), as it is drawn.
+struct Made {
+    id: u32,
+    kind: Arc<Kind>,
+    clips: Arc<Clips>,
+    pose: Vec<Vec3>,
+    matrices: Vec<Mat4>,
+    revision: u64,
+    position: Vec3,
+    yaw: f32,
+    shown: bool,
+}
+
+type CameraEvents = Vec<([u8; 4], Vec<u8>)>;
 
 impl Actor {
     pub fn position(&self) -> Vec3 {
@@ -173,6 +226,13 @@ pub struct Summoned {
     pub stored: Vec<usize>,
     /// Render identity of this summon.
     pub serial: u64,
+    /// The camera event its script started (FUN_1403db2f0) and the view it
+    /// gives this frame.
+    camera: Option<object_camera::Running>,
+    pub view: Option<OverlayView>,
+    /// FUN_1403de610 has ended: the stop requests FUN_1403de460 made are
+    /// taken back (FUN_1403de9b0).
+    task_over: bool,
 }
 
 /// FUN_1403de320: Peter Pan is out with Tinker Bell ready.
@@ -287,7 +347,14 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         aside: None,
         stored: stored.clone(),
         serial: game.summon_serial,
+        camera: None,
+        view: None,
+        task_over: false,
     });
+    // The archives of the objects that will speak and sound: the summon's
+    // own and Tinker Bell's (their banks are read on a worker while
+    // FUN_1403de610 waits).
+    want_archives(game, &[u32::from(row.object), u32::from(TINKER_BELL)]);
     game.event(
         serde_json::json!({"event":"summon_start","tick":tick,"command":command,
         "object":row.object,"cost":cost,"wait":wait,"stored":stored}),
@@ -320,6 +387,11 @@ pub fn decide(game: &mut Game, tick: u64, record: Option<usize>) {
     let Some(s) = game.summon.as_mut() else {
         return;
     };
+    // FUN_1403de460 holds Sora (+0x120 bits 0x104) until FUN_1403de610 has
+    // ended: no command of his runs during the `appear` event.
+    if s.state == state::APPEARING {
+        return;
+    }
     let Some(a) = s.actor.as_mut() else {
         return;
     };
@@ -578,6 +650,58 @@ pub fn capture_motions(
     out
 }
 
+/// The frames of each captured slot's body motion in which its range 13
+/// holds (+0x18c bit 15): what is attached to Sora with flag 1 stays
+/// attached through them (FUN_1403b4980). Peter Pan's 253, 255 and 256.
+fn capture_holds(
+    library: &mut data::path_lookup::Library,
+    object: &objentry::ObjectEntry,
+) -> std::collections::HashMap<i32, Vec<(i16, i16)>> {
+    let mut out = std::collections::HashMap::new();
+    let name: Vec<u8> = object
+        .animation_name
+        .iter()
+        .copied()
+        .take_while(|&b| b != 0)
+        .collect();
+    let name = String::from_utf8_lossy(&name);
+    let path = if name.ends_with(".mset") {
+        format!("obj/{name}")
+    } else {
+        format!("obj/{name}.mset")
+    };
+    let Ok(bytes) = library.read(&path) else {
+        return out;
+    };
+    let Ok(table) = data::bar::read_bar(&bytes) else {
+        return out;
+    };
+    for slot in CAPTURE_SLOTS {
+        let Some(anb) = table
+            .entries
+            .get(slot)
+            .filter(|e| e.offset > 0 && e.size > 0)
+            .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
+        else {
+            continue;
+        };
+        let Some((body, _)) = capture_parts(anb, 0) else {
+            continue;
+        };
+        let holds: Vec<(i16, i16)> = body
+            .triggers
+            .iter()
+            .flat_map(|t| &t.records.ranges)
+            .filter(|r| r.trigger == 13)
+            .map(|r| (r.start_frame, r.end_frame))
+            .collect();
+        if !holds.is_empty() {
+            out.insert(slot as i32, holds);
+        }
+    }
+    out
+}
+
 /// Genie's and Peter Pan's summon commands (FUN_1403de460).
 pub const GENIE: u16 = 0x59;
 pub const PETER_PAN: u16 = 0x132;
@@ -665,7 +789,12 @@ fn placement(
 /// One frame of the summon: FUN_1403de610's wait and spawn, the object's
 /// script, the summon time (FUN_1403a92c0) and its end (FUN_140404a40),
 /// and the leaving (FUN_1403de080 / FUN_140400440).
-pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::CameraRig>) {
+pub fn tick(
+    mut game: ResMut<Game>,
+    gallery: Res<EnemyGallery>,
+    rig: Res<super::CameraRig>,
+    fx: Option<Res<super::Effects>>,
+) {
     let game = &mut *game;
     let tick = game.tick.saturating_sub(1);
     // [Tour setup] Each summon of the tour starts from a full gauge.
@@ -680,12 +809,24 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             game.summon_dismiss = true;
         }
     }
-    if let Some(cmd) = game.summon_request.take()
-        && let Err(e) = start(game, cmd, tick)
-    {
-        game.event(
-            serde_json::json!({"event":"summon_refused","tick":tick,"command":cmd,"error":e}),
-        );
+    if let Some(cmd) = game.summon_request.take() {
+        match start(game, cmd, tick) {
+            // FUN_140405440: element 0x13 of the system container
+            // (FUN_1403f6590, 00effect) starts on Sora with the call
+            // (FUN_1402c6b30) and is kept at his +0xe08.
+            Ok(()) => game.fx_calls.push(super::spell_fx::Call {
+                pax: fx.as_ref().and_then(|f| f.system.clone()),
+                fx: player::magic::Fx::Start {
+                    key: CALL_FX_KEY,
+                    id: CALL_ELEMENT,
+                    bound: Some(player::magic::Anchor::Caster),
+                    at: None,
+                },
+            }),
+            Err(e) => game.event(
+                serde_json::json!({"event":"summon_refused","tick":tick,"command":cmd,"error":e}),
+            ),
+        }
     }
     if std::mem::take(&mut game.summon_dismiss) {
         dismiss(game, tick);
@@ -707,7 +848,19 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
                     s.holds_sora = false;
                     // FUN_1403c2740: summon mode; Sora's appear motion when
                     // the event is skipped.
-                    game.sora.player.drive.enter_summon(LEVEL);
+                    let level = game.save.base.u8_at(LEVEL);
+                    game.sora.player.drive.enter_summon(level);
+                    // FUN_1403de610: the call's effect ends at once before
+                    // the `appear` event (FUN_1402be8a0), else it is let
+                    // run out (FUN_1402be8f0 -> FUN_1402c2830).
+                    game.fx_calls.push(super::spell_fx::Call {
+                        pax: fx.as_ref().and_then(|f| f.system.clone()),
+                        fx: if s.appear {
+                            player::magic::Fx::Kill(CALL_FX_KEY)
+                        } else {
+                            player::magic::Fx::LoopEnd(CALL_FX_KEY)
+                        },
+                    });
                     if s.appear {
                         s.state = state::APPEARING;
                     } else {
@@ -807,13 +960,22 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
             .collect();
         a.brain
             .tick(&game.world, game.sora.player.position, &mut a.rng);
-        play_effects(game, a);
-        // [I] The event lasts while the summon's act is `appear`
-        // (FUN_1403de610 waits on DAT_142a11478).
-        if s.state == state::APPEARING && a.brain.description() != "appear" {
-            s.state = state::OUT;
-            game.event(serde_json::json!({"event":"summon_appear_end","tick":tick}));
+        // The limit is over (FUN_1403d8f40): Sora is his own again. A
+        // captured motion he was left in ends with it [I: his idle; the
+        // executable's stand-in has started his own motion by then].
+        let in_limit = a.brain.in_limit();
+        if a.in_limit && !in_limit {
+            if matches!(game.sora.player.action, player::Action::Scripted(c) if c >= 0x7800) {
+                game.sora.player.action = player::Action::Idle;
+                game.sora.player.frame = 0;
+            }
+            game.event(serde_json::json!({"event":"summon_limit_end","tick":tick}));
         }
+        a.in_limit = in_limit;
+        play_effects(game, a);
+        pose_made(game, a, tick);
+        start_cameras(game, a, &mut s.camera, tick);
+        play_sounds(game, a, s.serial, tick);
         if let Some(form) = a.brain.genie_form.take() {
             game.summon_form = form;
             game.event(serde_json::json!({"event":"genie_form","tick":tick,"form":form}));
@@ -968,14 +1130,6 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
         }
         land_swings(game, a, tick);
         land_attacks(game, a, tick);
-        let reports = a.brain.take_reports();
-        if !reports.unsupported.is_empty() || !reports.services.is_empty() {
-            game.event(
-                serde_json::json!({"event":"summon_script_reports","tick":tick,
-                "unsupported":reports.unsupported,"services":reports.services,
-                "sounds":reports.sounds.iter().map(|s| s.0).collect::<Vec<_>>()}),
-            );
-        }
         if let Some(f) = a.brain.fault.take()
             && a.faults.insert(f.clone())
         {
@@ -995,9 +1149,54 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
                 "position":a.brain.position(),"motion":motion,"act":act,"time":time,
                 "missing":missing,"fade":a.brain.fade().0,"friend":a.brain.friend_state(),
                 "control":a.brain.motion_flags(),"sora":game.sora.player.position,
-                "limit":a.brain.limit_state().map(|l| (l.time, l.exec_rc, l.pending)),"offers":a.brain.offers}),
+                "limit":a.brain.limit_state().map(|l| (l.time, l.exec_rc, l.pending)),
+                "limit_threads":a.brain.limit_threads(),"offers":a.brain.offers,
+                "bones":a.traced.then(|| bones_centre(a)).flatten(),
+                "mesh":a.traced.then(|| mesh_centre(a)).flatten(),"yaw":a.yaw(),
+                "sora_yaw":game.sora.player.yaw,
+                "made":a.made.values().map(|m| (m.id, m.position.to_array(), m.shown)).collect::<Vec<_>>(),
+                "keeps_colour":a.brain.keeps_colour(),
+                "sora_action":format!("{:?}", game.sora.player.action),
+                "sora_frame":game.sora.player.frame}),
             );
         }
+    }
+    // The camera event's frame: its base follows its object, and at its
+    // EndFrame the field camera has the view again.
+    if let Some(c) = s.camera.as_mut() {
+        let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+        let sora = (
+            game.sora.player.yaw,
+            Vec3::from_array(game.sora.player.position),
+        );
+        let at = c
+            .base
+            .and_then(|id| base_frame(game, s.actor.as_ref(), id))
+            .map(|f| f.1);
+        s.view = c.tick(step, at, sora);
+        if !c.is_running() {
+            let name = camera_name(c.name);
+            s.camera = None;
+            s.view = None;
+            game.event(serde_json::json!({"event":"summon_camera_end","tick":tick,"name":name}));
+        } else if tick.is_multiple_of(30)
+            && let Some(v) = s.view
+        {
+            game.event(serde_json::json!({"event":"summon_camera_view","tick":tick,
+                "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov}));
+        }
+    }
+    // FUN_1403de610 keeps the state at 1 while an event is current
+    // (FUN_1403ac220): the `appear` act's camera, or another maker's.
+    if s.state == state::APPEARING && s.camera.is_none() && !super::current_event::is_current(game)
+    {
+        s.state = state::OUT;
+        game.event(serde_json::json!({"event":"summon_appear_end","tick":tick}));
+    }
+    // The task ends once the summon is out (FUN_1403de9b0).
+    if !s.task_over && s.actor.is_some() && s.state != state::APPEARING {
+        s.task_over = true;
+        game.event(serde_json::json!({"event":"summon_task_end","tick":tick}));
     }
     // FUN_1403a92c0: the summon time drains while it is out; at 0,
     // FUN_140404a40 dismisses once Sora could run Dismiss.
@@ -1029,6 +1228,263 @@ pub fn tick(mut game: ResMut<Game>, gallery: Res<EnemyGallery>, rig: Res<super::
 pub fn frame(game: &Game) -> Option<(Vec3, f32)> {
     let a = game.summon.as_ref()?.actor.as_ref()?;
     (!a.gone()).then(|| (a.position(), a.yaw()))
+}
+
+/// The view of the summon's camera event while one runs (`camera_control`).
+pub fn camera_view(game: &Game) -> Option<OverlayView> {
+    game.summon.as_ref()?.view
+}
+
+/// The summon's script runs a camera event (FUN_1403ac220 for the room).
+pub fn camera_running(game: &Game) -> bool {
+    game.summon.as_ref().is_some_and(|s| s.camera.is_some())
+}
+
+/// The objects FUN_1403de460 stopped are still stopped (FUN_1403de610 runs:
+/// its wait, and the `appear` event), or the state is 1 (FUN_1403baad0).
+pub fn stops_enemies(game: &Game) -> bool {
+    game.summon
+        .as_ref()
+        .is_some_and(|s| !s.task_over || s.state == state::APPEARING)
+}
+
+/// The scene tint of the lights the summon's script made (FUN_1403f7040).
+pub fn scene_tint(game: &Game) -> Option<[u8; 3]> {
+    let a = game.summon.as_ref()?.actor.as_ref()?;
+    Some(enemy::world::scene_tint(a.brain.lights()))
+}
+
+/// Sora and the summon keep their colour under the scene tint: the
+/// summon's script set +0x120 bit 13 on them (`obj_set_flag(object, 13)`,
+/// before its `appear` act's black light). [I] The bit's reader in the
+/// renderer was not found; the scripts set it on the two objects the
+/// event shows and nowhere else.
+pub fn keeps_colour(game: &Game) -> (bool, bool) {
+    game.summon
+        .as_ref()
+        .and_then(|s| s.actor.as_ref())
+        .map_or((false, false), |a| a.brain.keeps_colour())
+}
+
+/// A camera event's name as text.
+fn camera_name(name: [u8; 4]) -> String {
+    String::from_utf8_lossy(&name)
+        .trim_end_matches(char::from(0))
+        .to_string()
+}
+
+/// Where an object of the summon's script stands and faces: Sora (in a
+/// limit, where the limit has him), the summon or an object it made.
+fn base_frame(game: &Game, actor: Option<&Actor>, id: u32) -> Option<(f32, Vec3)> {
+    if id == PLAYER_OBJECT {
+        return Some(match actor.and_then(|a| a.brain.limit_player()) {
+            Some(p) => (p.yaw, Vec3::from_array(p.position)),
+            None => (
+                game.sora.player.yaw,
+                Vec3::from_array(game.sora.player.position),
+            ),
+        });
+    }
+    let (at, yaw) = actor?.brain.object_frame(id)?;
+    Some((yaw, Vec3::from_array(at)))
+}
+
+/// `obj_camera_start` (1:157) calls of this tick: FUN_1403db2f0 makes the
+/// event `name` of the object's archive the current one (a new one ends
+/// the one before, FUN_1403ad2d0), based on the object the call names.
+fn start_cameras(
+    game: &mut Game,
+    a: &mut Actor,
+    camera: &mut Option<object_camera::Running>,
+    tick: u64,
+) {
+    for start in std::mem::take(&mut a.brain.cameras) {
+        if !a.events.contains_key(&start.entry) {
+            let events = a
+                .models
+                .get(&start.entry)
+                .map(|m| {
+                    object_camera::archive_events(&a.source, m.trim_end_matches(char::from(0)))
+                })
+                .unwrap_or_default();
+            a.events.insert(start.entry, events);
+        }
+        let script = a.events[&start.entry]
+            .iter()
+            .find(|(n, _)| *n == start.name)
+            .map(|(_, b)| b.as_slice());
+        let base = start
+            .base
+            .and_then(|id| base_frame(game, Some(a), id).map(|(yaw, at)| (id, yaw, at)));
+        let started = script.and_then(|b| object_camera::Running::start(b, start.name, base));
+        game.event(
+            serde_json::json!({"event":"summon_camera","tick":tick,"entry":start.entry,
+            "name":camera_name(start.name),"base":start.base,"started":started.is_some(),
+            "follows":started.as_ref().map(|c| c.follows()),
+            "at":base.map(|b| b.2.to_array()),"yaw":base.map(|b| b.1)}),
+        );
+        if started.is_some() {
+            *camera = started;
+        }
+    }
+}
+
+/// The objects the summon's script made whose entry has motions of its own
+/// (`Spawner::appear` reads a friend's): each is posed where it stands, in
+/// the motion it plays, and drawn beside the summon. [I] Its model is read
+/// the first time it is seen.
+fn pose_made(game: &mut Game, a: &mut Actor, tick: u64) {
+    let made = a.brain.made_fighters();
+    a.made.retain(|id, _| made.iter().any(|f| f.id == *id));
+    for f in made {
+        if !a.made.contains_key(&f.id) {
+            if a.made_absent.contains(&f.entry) {
+                continue;
+            }
+            let loaded = super::enemy_prepare::objects(&a.source)
+                .ok()
+                .and_then(|objects| {
+                    let object = objects.iter().find(|o| o.object_id == f.entry)?;
+                    let entry = plain_entry(&a.source, object).ok()?;
+                    let kind = load_entry_kind(&a.source, &entry).ok()?;
+                    let clips = super::enemy_battle::made_kind(f.entry)?.clips.clone();
+                    Some((Arc::new(kind), clips))
+                });
+            game.event(
+                serde_json::json!({"event":"summon_made","tick":tick,"id":f.id,
+                "entry":f.entry,"loaded":loaded.is_some()}),
+            );
+            let Some((kind, clips)) = loaded else {
+                a.made_absent.insert(f.entry);
+                continue;
+            };
+            a.made.insert(
+                f.id,
+                Made {
+                    id: f.id,
+                    kind,
+                    clips,
+                    pose: Vec::new(),
+                    matrices: Vec::new(),
+                    revision: 0,
+                    position: Vec3::from_array(f.position),
+                    yaw: f.yaw,
+                    shown: false,
+                },
+            );
+        }
+        let Some(m) = a.made.get_mut(&f.id) else {
+            continue;
+        };
+        m.position = Vec3::from_array(f.position);
+        m.yaw = f.yaw;
+        m.shown = !f.hidden && f.alpha > 0.;
+        let Some((_, motion, key)) = m.clips.pose_key(f.slot, f.tick, f.blending) else {
+            continue;
+        };
+        let gpu = gpu_skinned(&m.kind);
+        if let Ok(p) = sample(&m.kind, &motion, key, false, false, !gpu) {
+            if gpu {
+                m.matrices = p.matrices;
+            } else {
+                m.pose = p.points;
+            }
+            m.revision += 1;
+        }
+    }
+}
+
+/// The archives (`obj/<model>.a.us`) of these object entries: their sound
+/// and voice banks are read as a battle enemy's (enemy_assets.rs).
+fn want_archives(game: &Game, objects: &[u32]) {
+    let Some(source) = game.drive.as_ref().map(|d| d.source()) else {
+        return;
+    };
+    let Ok(entries) = super::enemy_prepare::objects(&source) else {
+        return;
+    };
+    for &object in objects {
+        if let Some(o) = entries.iter().find(|o| o.object_id == object) {
+            let model = String::from_utf8_lossy(&o.model_name)
+                .trim_end_matches(char::from(0))
+                .to_string();
+            super::enemy_assets::want(object, model);
+        }
+    }
+}
+
+/// What the summon is heard doing this tick: its script's `obj_play_se`
+/// (1:318, FUN_1403dadf0: at the place the call names) and `obj_voice`
+/// (1:262: class vt+0xa0 -> FUN_1403dad90 -> FUN_1403ce580, the line of its
+/// voice bank at the call's priority, played by its own voice player on its
+/// update), and its motion's frame triggers 8 (FUN_14040dd70: id p0 x 1000 +
+/// p1 through its eight slots, FUN_1403c8280). [I] A made object's voice
+/// (Tinker Bell, the fireworks) is asked of the summon's player; the made
+/// objects' own motion triggers are not scanned.
+fn play_sounds(game: &mut Game, a: &mut Actor, serial: u64, tick: u64) {
+    let key = VOICE_KEY | serial;
+    let (position, yaw) = (a.position(), a.yaw());
+    game.actor_poses.insert(key, (position, yaw));
+    let reports = a.brain.take_reports();
+    // The place is given in the engine's frame (y down).
+    for &(id, [x, y, z]) in &reports.sounds {
+        if let Ok(id) = u32::try_from(id) {
+            game.sound_at.push((id, "summon_script_se", [x, -y, -z]));
+        }
+    }
+    let bank = game.enemy_voice_banks.get(&a.entry).copied();
+    for &(id, priority) in &reports.voices {
+        let taken = match (bank, u32::try_from(id)) {
+            (Some(bank), Ok(line)) => game
+                .enemy_voice_slots
+                .entry(key)
+                .or_default()
+                .request(u32::from(bank) * 1000 + line, priority),
+            _ => false,
+        };
+        game.event(
+            serde_json::json!({"event":"summon_voice","tick":tick,"id":id,
+            "priority":priority,"bank":bank,"taken":taken}),
+        );
+    }
+    if !reports.unsupported.is_empty() || !reports.services.is_empty() {
+        game.event(
+            serde_json::json!({"event":"summon_script_reports","tick":tick,
+            "unsupported":reports.unsupported,"services":reports.services}),
+        );
+    }
+    // The motion's frame triggers reached since the last scan; a new motion
+    // (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's slot sounds.
+    let owner = super::motion_sound::Owner::Summon;
+    let (motion, elapsed, blending) = (a.brain.motion(), a.brain.elapsed(), a.brain.blend() > 0.);
+    let now = a.brain.serial();
+    let Some(frame) = a.clips.windows_at(motion, elapsed, blending).map(|w| w.1) else {
+        return;
+    };
+    if a.sound_scan.is_some_and(|(s, _)| s != now) {
+        game.clear_slot_sounds(owner);
+    }
+    let from = match a.sound_scan {
+        Some((s, f)) if s == now && f <= frame => Some(f),
+        _ => None,
+    };
+    a.sound_scan = Some((now, frame));
+    let Some((_, selected, _)) = a.clips.pose_key(motion, elapsed, blending) else {
+        return;
+    };
+    for f in selected.triggers.iter().flat_map(|t| &t.records.frames) {
+        let at = f.frame.max(0) as f32;
+        if !(from.is_none_or(|prev| at > prev) && at <= frame) {
+            continue;
+        }
+        if let (8, &[p0, p1, ..]) = (f.trigger, f.parameters.as_slice())
+            && p0 >= 0
+            && p1 >= 0
+        {
+            let id = p0 as u32 * 1000 + p1 as u32;
+            game.play_slot_sound(id, "summon_motion", owner, position.to_array());
+        }
+    }
 }
 
 /// What an effect started with the summon reads of it (FUN_1403ba720: None
@@ -1158,6 +1614,7 @@ fn spawn(
                 .collect(),
         );
     }
+    brain.set_capture_holds(capture_holds(&mut library, object));
     if let Some(d) = game.second_deck.as_ref() {
         brain.set_commands(
             d.commands
@@ -1212,6 +1669,13 @@ fn spawn(
         attacks,
         swing: 0,
         last_motion: (usize::MAX, 0),
+        events: Default::default(),
+        sound_scan: None,
+        entry: object.object_id,
+        in_limit: false,
+        traced: std::env::var_os("KH2_SUMMON_TRACE").is_some(),
+        made: Default::default(),
+        made_absent: Default::default(),
         flight_spec: prty_words(&mut library, 0x3e).map(|w| {
             let mut p = actor_physics::ObjParams::defaults(sstm.fall_max);
             p.apply_prty(&w);
@@ -1250,7 +1714,9 @@ pub struct Spawner {
     models: std::collections::HashMap<u32, (String, u8, u16, u16)>,
     scripts: std::collections::HashMap<u32, Option<Vec<u8>>>,
     shapes: std::collections::HashMap<u32, Vec<([f32; 3], f32)>>,
-    /// The ordinary enemies among the entries: those made get their motions.
+    /// The ordinary enemies among the entries, and the friends (type 19:
+    /// Tinker Bell, whom Peter Pan's `appear` makes): those made get their
+    /// motions.
     fighters: std::collections::HashMap<u32, objentry::ObjectEntry>,
     /// The boss parts (type 3): those made play their own motions in their
     /// maker's world (Groundshaker's B_LK130).
@@ -1282,7 +1748,7 @@ impl Spawner {
             shapes: Default::default(),
             fighters: objects
                 .iter()
-                .filter(|o| matches!(o.object_type, 4 | 21))
+                .filter(|o| matches!(o.object_type, 4 | 19 | 21))
                 .map(|o| (o.object_id, o.clone()))
                 .collect(),
             parts: objects
@@ -1521,6 +1987,46 @@ fn land_swings(game: &mut Game, a: &mut Actor, tick: u64) {
     }
 }
 
+/// Where the summon's drawn vertices are on average, in the scene (for a
+/// traced run's log: against its event camera's target).
+fn mesh_centre(a: &Actor) -> Option<[f32; 3]> {
+    let blending = a.brain.blend() > 0.;
+    let (_, selected, key) = a
+        .clips
+        .pose_key(a.brain.motion(), a.brain.elapsed(), blending)?;
+    let p = sample(&a.kind, &selected, key, false, false, true).ok()?;
+    let n = p.points.len().max(1) as f32;
+    let mean = p.points.iter().fold(Vec3::ZERO, |s, v| s + *v) / n;
+    Some((a.position() + a.rotation() * mean).to_array())
+}
+
+/// Where the summon's bones are on average in its own frame, less its
+/// motion's root translation (for a traced run's log).
+fn bones_centre(a: &Actor) -> Option<[f32; 3]> {
+    let blending = a.brain.blend() > 0.;
+    let (_, selected, key) = a
+        .clips
+        .pose_key(a.brain.motion(), a.brain.elapsed(), blending)?;
+    let (matrices, evaluated) = a
+        .kind
+        .model
+        .skinning
+        .evaluated_matrices(&selected.motion, key)
+        .ok()?;
+    // Where the bones are on average: a motion can carry the model far
+    // from its object without a root curve (Peter Pan's `appear` flight).
+    let n = matrices.len().max(1) as f32;
+    let mut c = [0f32; 3];
+    for m in &matrices {
+        let t = Mat4::from_cols_array_2d(m).w_axis;
+        c[0] += t.x / n;
+        c[1] += t.y / n;
+        c[2] += t.z / n;
+    }
+    let r = evaluated.root_translation;
+    Some([c[0] - r[0], c[1] - r[1], c[2] - r[2]])
+}
+
 /// FUN_140400440: the members come back; the summon state clears.
 fn finish(game: &mut Game, s: Summoned, tick: u64) {
     for &i in &s.stored {
@@ -1531,11 +2037,18 @@ fn finish(game: &mut Game, s: Summoned, tick: u64) {
     if game.sora.player.drive.mode == player::drive::mode::SUMMON {
         game.sora.player.drive.mode = player::drive::mode::DRIVE;
     }
+    // The object is deleted: its slot sounds fade (FUN_1403dabe0) and its
+    // voice line stops (FUN_1403da540 -> FUN_1403cd8e0).
+    let key = VOICE_KEY | s.serial;
+    game.clear_slot_sounds(super::motion_sound::Owner::Summon);
+    game.forget_actor(key);
+    game.actor_poses.remove(&key);
     game.event(serde_json::json!({"event":"summon_end","tick":tick,"command":s.command}));
 }
 
 // --- Drawing ---------------------------------------------------------------
 
+/// A drawn model's identity: the summon's serial and which of its objects.
 #[derive(Component)]
 pub struct SummonRoot(u64);
 
@@ -1547,6 +2060,7 @@ fn gpu_skinned(kind: &Kind) -> bool {
 
 #[derive(Component)]
 pub struct SummonPart {
+    root: u64,
     ordinal: usize,
     revision: u64,
 }
@@ -1557,8 +2071,61 @@ type PartQuery<'a> = (
     &'a MeshMaterial3d<FogMaterial>,
 );
 
-/// Spawns the summon's model when it comes, poses it each frame and frees
-/// it when it has gone.
+/// One model the host draws: the summon, or an object its script made.
+struct Drawn<'a> {
+    key: u64,
+    kind: &'a Kind,
+    position: Vec3,
+    rotation: Quat,
+    pose: &'a [Vec3],
+    matrices: &'a [Mat4],
+    revision: u64,
+    shown: bool,
+}
+
+fn drawn(game: &Game) -> Vec<Drawn<'_>> {
+    let Some((serial, a)) = game
+        .summon
+        .as_ref()
+        .and_then(|s| Some((s.serial, s.actor.as_ref()?)))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if !a.gone() && !(a.pose.is_empty() && a.matrices.is_empty()) {
+        out.push(Drawn {
+            key: serial << 16,
+            kind: &a.kind,
+            position: a.position(),
+            rotation: a.rotation(),
+            pose: &a.pose,
+            matrices: &a.matrices,
+            revision: a.revision,
+            // FUN_1401cb6c0 fades Chicken Little out (+0xa10) for his
+            // limit, FUN_1401cb180 back in.
+            shown: !a.brain.chicken_limit(),
+        });
+    }
+    for m in a.made.values() {
+        if m.pose.is_empty() && m.matrices.is_empty() {
+            continue;
+        }
+        out.push(Drawn {
+            key: serial << 16 | (u64::from(m.id) + 1) & 0xffff,
+            kind: &m.kind,
+            position: m.position,
+            rotation: Quat::from_rotation_y(m.yaw),
+            pose: &m.pose,
+            matrices: &m.matrices,
+            revision: m.revision,
+            shown: m.shown,
+        });
+    }
+    out
+}
+
+/// Spawns each model when it comes, poses it each frame and frees it when
+/// it has gone.
 #[allow(clippy::too_many_arguments)]
 pub fn present(
     mut commands: Commands,
@@ -1576,68 +2143,65 @@ pub fn present(
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let actor = game
-        .as_ref()
-        .and_then(|g| g.summon.as_ref())
-        .and_then(|s| Some((s.serial, s.actor.as_ref()?)))
-        .filter(|(_, a)| !a.gone() && !(a.pose.is_empty() && a.matrices.is_empty()));
-    let mut live = false;
+    let wanted = game.as_ref().map(|g| drawn(g)).unwrap_or_default();
+    let mut live = Vec::new();
     for (entity, root, mut transform, mut visibility, skin) in &mut roots {
-        match actor {
-            Some((serial, a)) if serial == root.0 => {
-                live = true;
-                transform.translation = a.position();
-                transform.rotation = a.rotation();
+        match wanted.iter().find(|d| d.key == root.0) {
+            Some(d) => {
+                live.push(d.key);
+                transform.translation = d.position;
+                transform.rotation = d.rotation;
                 if let Some(mut skin) = skin
-                    && skin.revision != a.revision
-                    && skin.matrices.len() == a.matrices.len()
+                    && skin.revision != d.revision
+                    && skin.matrices.len() == d.matrices.len()
                 {
-                    skin.matrices.clone_from(&a.matrices);
-                    skin.revision = a.revision;
+                    skin.matrices.clear();
+                    skin.matrices.extend_from_slice(d.matrices);
+                    skin.revision = d.revision;
                 }
-                // FUN_1401cb6c0 fades Chicken Little out (+0xa10) for his
-                // limit, FUN_1401cb180 back in.
-                let shown = if a.brain.chicken_limit() {
-                    Visibility::Hidden
-                } else {
+                let shown = if d.shown {
                     Visibility::Inherited
+                } else {
+                    Visibility::Hidden
                 };
                 if *visibility != shown {
                     *visibility = shown;
                 }
             }
-            _ => {
-                for (_, mesh, material) in &parts {
-                    meshes.remove(mesh.0.id());
-                    materials.remove(material.0.id());
+            None => {
+                for (part, mesh, material) in &parts {
+                    if part.root == root.0 {
+                        meshes.remove(mesh.0.id());
+                        materials.remove(material.0.id());
+                    }
                 }
                 commands.entity(entity).despawn();
             }
         }
     }
-    let Some((serial, a)) = actor else {
-        return;
-    };
-    if !live {
-        let Some(world) = world else {
+    for d in &wanted {
+        if live.contains(&d.key) {
+            continue;
+        }
+        let Some(world) = world.as_ref() else {
             return;
         };
         let root = commands
             .spawn((
-                SummonRoot(serial),
+                SummonRoot(d.key),
                 ChildOf(world.0),
-                Transform::from_translation(a.position()).with_rotation(a.rotation()),
+                Transform::from_translation(d.position).with_rotation(d.rotation),
                 Visibility::default(),
             ))
             .id();
-        let spawned = match &a.kind.rigid {
-            Some(rigid) if gpu_skinned(&a.kind) => {
-                let mut pose = visual::skin::SkinPose::new(a.matrices.clone());
-                pose.revision = a.revision;
+        let spawned = match &d.kind.rigid {
+            Some(rigid) if gpu_skinned(d.kind) => {
+                let mut pose = visual::skin::SkinPose::new(d.matrices.to_vec());
+                pose.revision = d.revision;
                 commands.entity(root).insert(pose);
                 spawn_skinned_unshadowed(
                     &mut commands,
-                    &a.kind.model,
+                    &d.kind.model,
                     rigid,
                     root,
                     &mut meshes,
@@ -1647,8 +2211,8 @@ pub fn present(
             }
             _ => spawn_model(
                 &mut commands,
-                &a.kind.model,
-                &a.pose,
+                &d.kind.model,
+                d.pose,
                 root,
                 &mut meshes,
                 &mut materials,
@@ -1658,25 +2222,28 @@ pub fn present(
         for (ordinal, entity) in spawned {
             if let Some(entity) = entity {
                 commands.entity(entity).insert(SummonPart {
+                    root: d.key,
                     ordinal,
-                    revision: a.revision,
+                    revision: d.revision,
                 });
             }
         }
-        return;
     }
     for (mut part, mesh, _) in &mut parts {
+        let Some(d) = wanted.iter().find(|d| d.key == part.root) else {
+            continue;
+        };
         // Skinned on the GPU from the root's SkinPose (above).
-        if part.revision == a.revision || gpu_skinned(&a.kind) {
+        if part.revision == d.revision || gpu_skinned(d.kind) || d.pose.is_empty() {
             continue;
         }
         if let Some(mut m) = meshes.get_mut(mesh.0.id()) {
-            let positions = a.kind.model.parts[part.ordinal]
+            let positions = d.kind.model.parts[part.ordinal]
                 .indices
                 .iter()
-                .map(|&i| a.pose[i as usize].to_array());
+                .map(|&i| d.pose[i as usize].to_array());
             visual::room::update_positions(&mut m, positions);
         }
-        part.revision = a.revision;
+        part.revision = d.revision;
     }
 }

@@ -26,7 +26,7 @@ const FOLLOW_UP_EVERY: u64 = 15;
 const HIDE_DECK: u64 = 1050;
 const DISMISS: u64 = 1150;
 /// The last summon's time (3 bars of 600) plus its leaving.
-const LAST: u64 = 2600;
+const LAST: u64 = 3400;
 pub const SUMMONS: usize = 4;
 
 /// The summon (row index) the tour asks for at `tick`.
@@ -110,7 +110,7 @@ pub fn mash(tick: u64) -> bool {
 /// the summon has come and before the deck swap (the last summon, never
 /// dismissed, again after its limit to near its end).
 const ATTACKS: std::ops::Range<u64> = 400..600;
-const LAST_ATTACKS: std::ops::Range<u64> = 1100..2400;
+const LAST_ATTACKS: std::ops::Range<u64> = 1100..1700;
 const ATTACK_EVERY: u64 = 20;
 
 fn attack(tick: u64) -> bool {
@@ -163,7 +163,13 @@ pub fn captures() -> Vec<u64> {
         let s = FIRST + k * STEP;
         c.extend([
             s + 20,
+            // The `appear` event's camera.
+            s + 60,
+            s + 100,
             s + 140,
+            s + 200,
+            s + 260,
+            s + 320,
             s + 400,
             s + LIMIT_DECIDE - 5,
             s + 760,

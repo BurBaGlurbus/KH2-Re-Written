@@ -234,6 +234,16 @@ fn camera_event(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &Args) -> Result<()
     if let Some(ticks) = ctx.env.object_camera_ticks(entry, name) {
         ctx.world.camera_event = Some(ticks);
     }
+    // The host plays the camera: the request carries the name FUN_1403db2f0
+    // packs (its second word is the script's string otherwise).
+    if let Some(Event::Service {
+        name: "obj_camera_start" | "obj_camera_start_global",
+        words,
+        ..
+    }) = ctx.world.events.last_mut()
+    {
+        words[1] = u32::from_le_bytes(name);
+    }
     Ok(())
 }
 /// 1:157 / 1:219 FUN_14042e070 and 1:164 FUN_14042e0d0 -> FUN_1403db2f0.

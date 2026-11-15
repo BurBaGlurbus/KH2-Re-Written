@@ -547,6 +547,12 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             }
         }
     }
+    // The summon's lights are of the same pool.
+    if let Some(t) = summon::scene_tint(game) {
+        for k in 0..3 {
+            tint[k] = (tint[k] * u32::from(t[k])) >> 7;
+        }
+    }
     // The Drive change's grey and the Limit Form limit's colour are filters of
     // the same list.
     if let Some(d) = game.drive.as_ref() {
@@ -568,15 +574,33 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
 /// neutral fog turning fog on, and FUN_1403f7040's stop (FUN_1401625f0) and
 /// restart (FUN_140162460) of the map effects at a black tint are not
 /// carried out.
+/// The tint `map_tint` last applied, and whether Sora and the summon were
+/// kept out of it.
+type TintApplied = Option<([u8; 3], (bool, bool))>;
+/// Sora's body and Keyblade parts.
+type SoraParts = Or<(With<SoraPart>, With<WeaponPart>)>;
+
 pub fn map_tint(
     game: Res<Game>,
     mut materials: ResMut<Assets<FogMaterial>>,
-    mut last: Local<Option<[u8; 3]>>,
+    mut last: Local<TintApplied>,
+    sora: Query<&MeshMaterial3d<FogMaterial>, SoraParts>,
+    summoned: Query<&MeshMaterial3d<FogMaterial>, With<summon::SummonPart>>,
 ) {
-    if *last == Some(game.scene_tint) {
+    // A summon's script keeps Sora and the summon out of its own dark
+    // light (`summon::keeps_colour`).
+    let keeps = summon::keeps_colour(&game);
+    if *last == Some((game.scene_tint, keeps)) {
         return;
     }
-    *last = Some(game.scene_tint);
+    *last = Some((game.scene_tint, keeps));
+    let mut kept = std::collections::HashSet::new();
+    if keeps.0 {
+        kept.extend(sora.iter().map(|m| m.0.id()));
+    }
+    if keeps.1 {
+        kept.extend(summoned.iter().map(|m| m.0.id()));
+    }
     let [r, g, b] = game.scene_tint.map(|c| f32::from(c) / 128.);
     let textured: Vec<_> = materials
         .iter()
@@ -586,7 +610,11 @@ pub fn map_tint(
     for id in textured {
         if let Some(mut m) = materials.get_mut(id) {
             let alpha = m.base.base_color.alpha();
-            m.base.base_color = Color::srgba(r, g, b, alpha);
+            m.base.base_color = if kept.contains(&id) {
+                Color::srgba(1., 1., 1., alpha)
+            } else {
+                Color::srgba(r, g, b, alpha)
+            };
         }
     }
     if let Some(fog) = visual::area_fog::tinted_colour(game.scene_tint) {

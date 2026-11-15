@@ -131,6 +131,7 @@ pub mod menu_friend;
 pub mod minigame_room;
 pub mod motion_sound;
 pub mod npc_motion;
+pub mod object_camera;
 pub mod outfit;
 pub mod party_anim_tour;
 pub mod party_blade;

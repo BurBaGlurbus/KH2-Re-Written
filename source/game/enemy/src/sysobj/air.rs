@@ -267,17 +267,22 @@ impl Sysobj {
         self.sampler.reset();
     }
 
-    /// Entering a physics mode leaves the others (FUN_1403b4da0).
-    pub(super) fn leave_air_modes(&mut self) {
-        // Mode 0x34's exit loads PRTY record 1, mode 0x2a's (FUN_14053d980)
-        // the object's own record (+0x148): the turn rate comes back [I:
-        // as it was on entry].
+    /// The exits of the limits' own modes, which every mode change runs
+    /// first (FUN_1403b4da0): mode 0x34's (FUN_14053d9b0) loads PRTY record
+    /// 1, mode 0x2a's (FUN_14053d980) the object's own record (+0x148): the
+    /// turn rate comes back [I: as it was on entry].
+    fn leave_limit_modes(&mut self) {
         if let Some(f) = self.limit_flight.take() {
             self.turn_rate = f.turn;
         }
         if let Some(h) = self.limit_hover.take() {
             self.turn_rate = h.turn;
         }
+    }
+
+    /// Entering a physics mode leaves the others (FUN_1403b4da0).
+    pub(super) fn leave_air_modes(&mut self) {
+        self.leave_limit_modes();
         // Modes 0x32 and 0x39 leave through FUN_14053d960: PRTY record 1.
         if let Some(turn) = self.limit_idle.take() {
             self.turn_rate = turn;
@@ -795,6 +800,7 @@ impl Sysobj {
         self.steer = None;
         self.hop = None;
         self.mode7 = false;
+        self.leave_limit_modes();
         self.jump = Some((
             actor_physics::Arc::launch(self.position[1], height),
             [dir[0] * speed, dir[1] * speed],
@@ -1027,6 +1033,7 @@ impl Sysobj {
 
     /// `trap_obj_idle`: back to the ground physics mode (FUN_1403b4da0 mode 0).
     pub fn to_ground_mode(&mut self) {
+        self.leave_limit_modes();
         if let Some(turn) = self.limit_idle.take() {
             self.turn_rate = turn;
         }

@@ -848,6 +848,9 @@ pub struct ScriptBrain {
     /// Presentation requests for the host: the trap's name, the object it
     /// names and its argument words.
     pub presentations: Vec<(&'static str, Option<u32>, [u32; 8])>,
+    /// Object cameras the script started (`obj_camera_start`, 1:157 /
+    /// 1:219, and its global form 1:164) since the host last looked.
+    pub cameras: Vec<CameraStart>,
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
@@ -859,6 +862,19 @@ pub struct ScriptBrain {
     /// What the host last logged the object riding (obj+0x9d8).
     pub ride_seen: Option<enemy::env::Riding>,
 }
+
+/// An object camera a script started (FUN_1403db2f0): the object entry
+/// whose archive holds the event, the event's name and the object its base
+/// follows (None: the base stays the identity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraStart {
+    pub entry: u32,
+    pub name: [u8; 4],
+    pub base: Option<u32>,
+}
+
+/// Sora's object entry (P_EX100) for a camera a script starts on him.
+pub const PLAYER_ENTRY: u32 = 0x54;
 
 /// Each object entry's named cameras (its `obj/<model>.a.us` archive, BAR
 /// type 22: event scripts) and how many ticks each runs to its EndFrame
@@ -1233,6 +1249,7 @@ impl ScriptBrain {
             tutorials: Vec::new(),
             jigsaw: Vec::new(),
             presentations: Vec::new(),
+            cameras: Vec::new(),
             command_image: None,
             occ: Vec::new(),
             collider: None,
@@ -1794,6 +1811,12 @@ impl ScriptBrain {
         self.captured = lengths;
     }
 
+    /// The range-13 windows of the motions the script captures for Sora
+    /// ([`enemy::world::World::capture_holds`]).
+    pub fn set_capture_holds(&mut self, holds: std::collections::HashMap<i32, Vec<(i16, i16)>>) {
+        self.world.capture_holds = holds;
+    }
+
     /// The command records the scripts' window tests read.
     pub fn set_commands(&mut self, commands: CommandWindows) {
         self.commands = commands;
@@ -1816,6 +1839,26 @@ impl ScriptBrain {
     /// The limit's state (its gauge time, hits, ending), while it runs.
     pub fn limit_state(&self) -> Option<&enemy::traps::limit::LimitState> {
         self.limit.as_ref().and(self.world.limit.as_ref())
+    }
+
+    /// `obj_set_flag(object, 13)` (+0x120 bit 13) on Sora's stand-in and on
+    /// the object itself: its script sets both before it darkens the scene
+    /// with a light and clears them after.
+    pub fn keeps_colour(&self) -> (bool, bool) {
+        let bit = |f: u32| f & 1 << 13 != 0;
+        (
+            self.world
+                .player_proxy
+                .as_deref()
+                .is_some_and(|p| bit(p.sys.flags)),
+            bit(self.object.sys.flags),
+        )
+    }
+
+    /// The limit scene's threads for the host's log
+    /// ([`enemy::limit_scene::Scene::threads`]).
+    pub fn limit_threads(&self) -> Option<(bool, usize, usize)> {
+        self.limit.as_ref().map(|s| s.threads())
     }
 
     /// Sora as the limit has him (the scripted stand-in).
@@ -2042,6 +2085,27 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.sora_mpdrive.push(f32::from_bits(words[0])),
+                // FUN_1403db2f0: the event `name` of the object's archive
+                // becomes the current one, based on the object the third
+                // argument names (FUN_1403ad270), when it names one.
+                Event::Service {
+                    name: "obj_camera_start" | "obj_camera_start_global",
+                    object: Some(object),
+                    other,
+                    words,
+                    ..
+                } => {
+                    if let Some(entry) = self
+                        .object_entry(object)
+                        .or_else(|| (object == PLAYER_OBJECT).then_some(PLAYER_ENTRY))
+                    {
+                        self.cameras.push(CameraStart {
+                            entry,
+                            name: words[1].to_le_bytes(),
+                            base: other,
+                        });
+                    }
+                }
                 Event::Service {
                     name: name @ ("camera_watch" | "func_screen_whiteout" | "func_screen_whitein"),
                     object,
@@ -2192,6 +2256,15 @@ impl ScriptBrain {
         }
         let o = self.world.objects.get(id as usize)?.as_deref()?;
         Some(o.sys.position)
+    }
+    /// Where an object of the script's world stands and its heading (its
+    /// own, or one its script made).
+    pub fn object_frame(&self, id: u32) -> Option<(Vec3, f32)> {
+        if id == self.object.id {
+            return Some((self.object.sys.position, self.object.sys.yaw));
+        }
+        let o = self.world.objects.get(id as usize)?.as_deref()?;
+        Some((o.sys.position, o.sys.yaw))
     }
     /// The model of an object the script made (its object entry's).
     pub fn object_entry(&self, id: u32) -> Option<u32> {

@@ -1236,6 +1236,10 @@ pub struct World {
     /// stand-in, made when a script asks for one (`party_get_weapon`):
     /// owner, slot, object.
     pub weapon_proxies: Vec<(ObjId, i32, ObjId)>,
+    /// The frames of each motion a script captures for Sora in which its
+    /// range 13 holds (start, end; a negative end is the motion's own):
+    /// his kit holds those motions, so the host hands their windows over.
+    pub capture_holds: std::collections::HashMap<i32, Vec<(i16, i16)>>,
     /// The ticks left of the event an object camera made the current one
     /// (FUN_1403db2f0 -> FUN_1403ad2d0 sets DAT_142a11478), which
     /// `event_is_exec` reports.
@@ -1387,6 +1391,7 @@ impl Default for World {
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
             weapon_proxies: Vec::new(),
+            capture_holds: Default::default(),
             camera_event: None,
             held: Vec::new(),
             attacks: Vec::new(),
@@ -1595,6 +1600,16 @@ impl World {
         }
     }
 
+    /// A captured motion is inside one of its range-13 windows now.
+    pub fn capture_holds_now(&self, capture: &crate::sysobj::Capture) -> bool {
+        let frame = i64::from(capture.length.saturating_sub(capture.remaining));
+        self.capture_holds.get(&capture.motion).is_some_and(|w| {
+            w.iter().any(|&(start, end)| {
+                i64::from(start) <= frame && (end < 0 || frame < i64::from(end))
+            })
+        })
+    }
+
     /// Put every carried object on its holder (physics mode 3): at the
     /// holder's bone when the host knows it, else the holder's origin. `me` is
     /// the object the host runs itself, outside the list.
@@ -1641,6 +1656,25 @@ impl World {
             && let Some(p) = place(a.to, a.bone, self, None)
         {
             object.sys.position = p;
+            // FUN_1403d9fe0 without flag bit 1 clears the carried object's
+            // own offset and turn (+0x680..+0x68f), and FUN_1403ccb90 then
+            // builds its matrix on its holder's: code 0x4002 is the
+            // holder's model matrix (+0x808, FUN_1403b50f0: the one its own
+            // bones hang from, and the one a camera event of a type other
+            // than 2 is based on). [I] Carried out for a friend on Sora's
+            // own frame (codes 0x4000 and 0x4002, where the summons ride
+            // him): it takes his heading, so its motion plays in the frame
+            // his own model is drawn in. Its `appear` motion and that
+            // event's camera then agree: Stitch's, Peter Pan's and Chicken
+            // Little's cameras look at where the model is. A bone's own
+            // turn is the host's and is not read.
+            if object.friend.is_some()
+                && a.to == PLAYER_OBJECT
+                && a.flags & 2 == 0
+                && matches!(a.bone, 0x4000 | 0x4002)
+            {
+                object.sys.yaw = env.player_yaw();
+            }
         }
     }
 
