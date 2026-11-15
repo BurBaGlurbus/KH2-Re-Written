@@ -36,25 +36,50 @@ The toolchain file is unchanged, so desktop installs do not download the Android
 
 ## Where the game files go on the phone
 
-Copy the whole `KINGDOM HEARTS -HD 1.5+2.5 ReMIX-` folder from the PC over USB into the app's external files folder:
-
-`Internal storage/Android/data/io.github.kh2rewritten/files/`
-
-Only 13 files are needed, 15.3 GiB of the 71.9 GiB install (T605). The game folder must keep their names and places:
+Since [T726](tasks/T726-android-shared-storage.md) the app keeps everything in one folder that uninstalling leaves
+alone: **`Internal storage/KH2RW`** (`/storage/emulated/0/KH2RW`). It shows in My Files and in Windows Explorer over
+USB. Copy the whole `KINGDOM HEARTS -HD 1.5+2.5 ReMIX-` folder from the PC into it:
 
 ```
-KINGDOM HEARTS -HD 1.5+2.5 ReMIX-/
-  KINGDOM HEARTS II FINAL MIX.exe          (hashed to identify the build; never run)
-  Image/dt/kh2_first.hed  kh2_first.pkg
-  Image/dt/kh2_second.hed kh2_second.pkg
-  ...through kh2_sixth.hed kh2_sixth.pkg
+Internal storage/KH2RW/
+  KINGDOM HEARTS -HD 1.5+2.5 ReMIX-/       (copied from the PC)
+    KINGDOM HEARTS II FINAL MIX.exe        (hashed to identify the build; never run)
+    Image/dt/kh2_first.hed  kh2_first.pkg
+    Image/dt/kh2_second.hed kh2_second.pkg
+    ...through kh2_sixth.hed kh2_sixth.pkg
+  KH2FinalRewrite/                         (made by the app: launcher.json, manifests, saves)
+  KH2RW-log.txt                            (made by the app: its printed messages)
 ```
 
+Only 13 files are needed, 15.3 GiB of the 71.9 GiB install (T605). The game folder must keep their names and places.
 `Image/SettingMenu.hed/.pkg` (928 MiB) is optional; it gives the launcher the collection's own menus. Movies are not
-used on Android. This folder needs no storage permission, and Android removes it when the app is uninstalled. The app
-writes its printed messages to `KH2RW-log.txt` in the same `files` folder. Since Android 11, file
-managers on the phone hide `Android/data`, but Windows Explorer shows it over a USB file-transfer connection. `adb push`
-works too. The test build shows this path on screen.
+used on Android. Settings and saves live in the same folder, so a reinstall keeps progress, and Android's
+"keep app data?" question on uninstall (`hasFragileUserData`) is only a second safety net.
+
+**The permission.** Reading the game's packages there by plain file path needs **All files access**
+(`MANAGE_EXTERNAL_STORAGE`). Android grants it only from its own settings page, so on a start without it the app's
+first screen (GAME FILES) explains why and offers **Allow**. Allow opens Settings > Apps > Special access > All files
+access for KH2 Re:Written: turn on "Allow access to manage all files" and press Back. The app closes whenever it leaves
+the screen, so coming back starts it again, and it checks the permission at every start. **Continue** goes on with the
+app's own folders (below) for that run; the screen comes back at the next start until the permission is on. A fresh
+install, once the permission is on, finds `KH2RW` with its game folder, settings and manifest and needs no setup.
+Android 10 and older have no such permission; there the app keeps its own folders.
+
+**Files from older builds.** Before T726 the game copy went in the app's external files folder
+(`Internal storage/Android/data/io.github.kh2rewritten/files/`), which uninstalling deletes, and settings and saves in
+its internal folder (`/data/user/0/io.github.kh2rewritten/files/KH2FinalRewrite`). At every start with the permission:
+
+- the game folder in `KH2RW` wins. If there is none and the old folder holds one, the app renames it into `KH2RW`. It
+  never copies the 15 GiB and never replaces a folder of the same name. If the rename fails (Android may treat
+  `Android/data` as another disk), the app keeps using the old folder and says how to move it: My Files cannot open
+  `Android/data` on Android 11 and later, so use a PC over USB, or copy the folder from the PC into `KH2RW` again;
+- `KH2RW/KH2FinalRewrite` wins too. If it does not exist yet, the old internal `KH2FinalRewrite` is copied there
+  (through a `.part` folder renamed when complete), and `launcher.json`'s remembered folder and manifest are pointed
+  at the new places. The old copies are left where they are.
+
+A moved or copied game folder has new file times or a new path, so the first launch runs one full SHA-256 scan, as
+before. The code is `source/main/src/app_storage.rs` (choice and moves) and `source/android/src/lib.rs` (the
+permission check and the settings page, through JNI).
 
 Later, a picker using Android's Storage Access Framework could choose another folder. It hands out `content://` URIs
 rather than file paths, so the readers would need a file-descriptor route. Copying is simpler and faster, so it comes

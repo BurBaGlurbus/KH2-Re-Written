@@ -115,6 +115,10 @@ enum Action {
     StartGame,
     /// Stop preloading and start the game.
     SkipPreload,
+    /// The storage screen's Allow: Android's All files access page.
+    AllowStorage,
+    /// Leave the storage screen for the usual start.
+    ContinueStart,
     Quit,
 }
 
@@ -213,6 +217,28 @@ enum Screen {
         lines: Vec<String>,
         retry: Option<Bound>,
     },
+    /// Where the Android app keeps the game files (`StorageNotice`).
+    Storage {
+        lines: Vec<String>,
+        allow: Option<fn()>,
+    },
+}
+
+/// What the Android app has to say about where it keeps the game files,
+/// settings and saves (`crate::app_storage`): shown once, before the
+/// launcher's first screen. `allow` opens Android's All files access page.
+pub struct StorageNotice {
+    pub lines: Vec<String>,
+    pub allow: Option<fn()>,
+}
+
+static STORAGE_NOTICE: Mutex<Option<StorageNotice>> = Mutex::new(None);
+
+/// Set before the launcher starts; taken by its first screen.
+pub fn set_storage_notice(notice: StorageNotice) {
+    if let Ok(mut slot) = STORAGE_NOTICE.lock() {
+        *slot = Some(notice);
+    }
 }
 
 #[derive(Resource)]
@@ -430,6 +456,15 @@ impl Launcher {
                 items
             }
             Screen::Guide(_) => vec![Item::new("Back", Action::CloseGuide)],
+            Screen::Storage { allow, .. } => {
+                let mut items = Vec::new();
+                if allow.is_some() {
+                    items.push(Item::new("Allow", Action::AllowStorage));
+                }
+                items.push(Item::new("Continue", Action::ContinueStart));
+                items.push(Item::new("Quit", Action::Quit));
+                items
+            }
             Screen::Boot | Screen::Check(_) | Screen::Loading(..) => Vec::new(),
         }
     }
@@ -942,6 +977,17 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             exit.write(AppExit::Success);
         }
         Action::Pick => l.go(Screen::Pick),
+        Action::AllowStorage => {
+            // Android shows its page over the app, which closes (it closes
+            // whenever it leaves the screen) and checks again when started.
+            if let Screen::Storage {
+                allow: Some(open), ..
+            } = &l.screen
+            {
+                open();
+            }
+        }
+        Action::ContinueStart => l.go(Screen::Boot),
         Action::Guide => {
             let back = match &l.screen {
                 Screen::Tests(b) => Back::Tests(b.clone()),
@@ -1169,6 +1215,7 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
         Screen::Settings(b) if l.debug => Some(Action::UseFolder(b.folder.clone())),
         Screen::Settings(_) => Some(Action::StartGame),
         Screen::Preloading(..) => Some(Action::SkipPreload),
+        Screen::Storage { .. } => Some(Action::ContinueStart),
         _ => None,
     };
     if let Some(a) = to {
@@ -1943,6 +1990,7 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Bosses(_) => "BOSSES".into(),
         Screen::Loading(..) => "LOADING".into(),
         Screen::Problem { title, .. } => title.to_uppercase(),
+        Screen::Storage { .. } => "GAME FILES".into(),
     };
     if !heading.is_empty() {
         let heading = p.fit(Face::Heading, BANNER_TEXT, &heading, 900.);
@@ -1999,7 +2047,7 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
                 INK,
             );
         }
-        Screen::Problem { lines, .. } => {
+        Screen::Problem { lines, .. } | Screen::Storage { lines, .. } => {
             for line in lines {
                 say(p, f, line, INK);
             }
@@ -2095,6 +2143,7 @@ fn said_lines(l: &Launcher) -> usize {
         Screen::Problem { lines, .. } => {
             lines.len() + lines.iter().filter(|s| s.len() > 90).count()
         }
+        Screen::Storage { lines, .. } => lines.iter().map(|s| s.len() / 90 + 1).sum(),
         Screen::Preloading(..) => 3,
         _ => 0,
     }
@@ -2464,7 +2513,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             lines: vec![why],
             retry: None,
         },
-        None => Screen::Boot,
+        None => match STORAGE_NOTICE.lock().ok().and_then(|mut n| n.take()) {
+            Some(n) => Screen::Storage {
+                lines: n.lines,
+                allow: n.allow,
+            },
+            None => Screen::Boot,
+        },
     };
     let launcher = Launcher {
         dir,

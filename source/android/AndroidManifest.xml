@@ -9,6 +9,12 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
 
+    <!-- The game copy, settings and saves live in Internal storage/KH2RW so
+         that uninstalling keeps them (docs/ANDROID.md). Reading the game's
+         packages by plain file path there needs All files access; the app
+         asks for it on its first screen. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <application
         android:label="KH2 Re:Written"
         android:hasCode="false"
@@ -16,6 +22,7 @@
         android:appCategory="game"
         android:isGame="true"
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity
             android:name="android.app.NativeActivity"

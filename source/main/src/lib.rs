@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
+#[cfg(any(target_os = "android", test))]
+pub mod app_storage;
 pub mod area;
 pub mod chests;
 pub mod crowds;

@@ -20,10 +20,19 @@ use std::sync::Mutex;
 use validation::host::AppFolders;
 
 /// Runs the game from the launcher, in this process, until it exits.
-/// `data` is the app's internal files folder; `games` its external files
-/// folder, where the player copies the collection's folder.
-pub fn run(data: PathBuf, games: PathBuf) -> AppExit {
-    crate::launcher::install::set_data_dir(data.join("KH2FinalRewrite"));
+/// `data` holds settings, manifests and saves; `games` is where the player
+/// copies the collection's folder (both `crate::app_storage::settle`'s
+/// choice: the shared `KH2RW` folder, or the app's own folders). `notice`
+/// is shown before the launcher's first screen.
+pub fn run(
+    data: PathBuf,
+    games: PathBuf,
+    notice: Option<crate::launcher::StorageNotice>,
+) -> AppExit {
+    if let Some(notice) = notice {
+        crate::launcher::set_storage_notice(notice);
+    }
+    crate::launcher::install::set_data_dir(data.join(crate::app_storage::DATA_FOLDER));
     validation::host::set_app_folders(AppFolders { data, games });
     bevy::android::android_activity::set_input_observer(observe_pad);
     crate::sandbox::enable();

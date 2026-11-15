@@ -27,6 +27,9 @@ bevy_render = { version = "=0.19.1", default-features = false, features = ["gles
 # Printed output to logcat (the versions Bevy already uses).
 libc = "0.2"
 android_log-sys = "0.3"
+# Asking Android for the All files access permission (the version
+# android-activity already uses).
+jni = "0.22"
 
 # The workspace forbids unsafe code, which would also forbid the exported
 # symbol (`android_main`) the activity glue looks up by name and the pipe that

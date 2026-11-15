@@ -12,7 +12,11 @@
 #                  %LOCALAPPDATA%\Android\Sdk, then ~\Android\Sdk)
 #   -Dev           the development profile instead of release
 #   -Install       install on the phone connected over USB (adb install -r)
-param([string]$Sdk, [switch]$Dev, [switch]$Install)
+#   -Clippy        only run clippy (-D warnings) on the app and the engine for
+#                  the Android target; no APK
+# CARGO_TARGET_DIR is honoured (for a worktree sharing a checkout's builds);
+# the APK still goes in this checkout's target\android.
+param([string]$Sdk, [switch]$Dev, [switch]$Install, [switch]$Clippy)
 
 $ErrorActionPreference = 'Stop'
 $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator + $env:PATH
@@ -105,11 +109,17 @@ try {
     $env:ANDROID_NDK_ROOT = $ndk.FullName
     $env:ANDROID_NDK_HOME = $ndk.FullName
 
+    if ($Clippy) {
+        & cargo clippy -p main -p android --lib --target $target --locked -- -D warnings
+        if ($LASTEXITCODE -ne 0) { throw 'clippy found problems for the Android target.' }
+        return
+    }
+    $cargoTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     $buildProfile = if ($Dev) { 'dev' } else { 'release' }
     & cargo build -p android --lib --target $target --profile $buildProfile --locked
     if ($LASTEXITCODE -ne 0) { throw 'The Android library did not build.' }
     $profileFolder = if ($Dev) { 'debug' } else { 'release' }
-    $library = "target\$target\$profileFolder\libkh2rw_android.so"
+    $library = Join-Path $cargoTarget "$target\$profileFolder\libkh2rw_android.so"
     if (-not (Test-Path -LiteralPath $library)) { throw "Cargo wrote no $library." }
 
     $out = 'target\android'

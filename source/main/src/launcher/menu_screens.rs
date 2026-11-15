@@ -378,6 +378,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Bosses(_) => "Bosses".into(),
         Screen::Loading(run, _) => format!("Loading {}", run.name),
         Screen::Problem { title, .. } => title.clone(),
+        Screen::Storage { .. } => "Game files".into(),
         Screen::Ask(_) | Screen::AskSkate(_) | Screen::Boot => String::new(),
     };
     // The screen's own text fades with its panel.
@@ -505,7 +506,7 @@ fn body(l: &Launcher, p: &Paint, f: &mut Ui2dFrame, fade: f32) {
     let white = [1., 1., 1., fade];
     let grey = [0.75, 0.75, 0.75, fade];
     match &l.screen {
-        Screen::Problem { lines, .. } => {
+        Screen::Problem { lines, .. } | Screen::Storage { lines, .. } => {
             for t in lines {
                 say(f, &mut y, t, white);
             }
