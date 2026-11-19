@@ -469,3 +469,82 @@ pub fn spells(game: &Game) -> io::Result<Vec<SpellInfo>> {
     }
     Ok(out)
 }
+
+/// One of a character's animations, as a creator needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationInfo {
+    /// The number a recipe's `animation` names.
+    pub number: u16,
+    /// Its length in sixtieths of a second, the unit hit frames count in.
+    pub frames: u32,
+    /// The frames a second it was made at.
+    pub rate: f32,
+    /// The ids of the attacks that play it.
+    pub attacks: Vec<u8>,
+}
+
+impl AnimationInfo {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "number": self.number, "frames": self.frames, "frames_per_second": self.rate,
+            "used_by_attacks": self.attacks,
+        })
+    }
+
+    pub fn line(&self) -> String {
+        let used = if self.attacks.is_empty() {
+            String::new()
+        } else {
+            let ids: Vec<String> = self.attacks.iter().map(u8::to_string).collect();
+            format!(", played by attack {}", ids.join(", "))
+        };
+        format!(
+            "animation {:>4}: {:>4} frames long, made at {} a second{used}",
+            self.number, self.frames, self.rate
+        )
+    }
+}
+
+/// Every animation of `character`'s motion set that the weapon's set has
+/// too (so an attack can play it), by number.
+pub fn animations(
+    game: &Game,
+    character: &crate::recipe::Character,
+) -> io::Result<Vec<AnimationInfo>> {
+    let body = game.read(character.body_set)?;
+    let weapon = game.read(character.weapon_set)?;
+    let (slots, weapon_slots) = (data::bar::read_bar(&body)?, data::bar::read_bar(&weapon)?);
+    let attacks = attacks(game, character)?;
+    let filled = |table: &data::bar::BarInventory, number: usize| {
+        (0..4)
+            .filter_map(|v| table.entries.get(number * 4 + v))
+            .find(|e| e.offset > 0 && e.size > 0)
+            .map(|e| (e.offset as usize, e.size as usize))
+    };
+    let mut out = Vec::new();
+    for number in 0..slots.entries.len().div_ceil(4) {
+        let (Some((at, size)), Some(_)) = (filled(&slots, number), filled(&weapon_slots, number))
+        else {
+            continue;
+        };
+        let Some(Ok([first, last, rate])) =
+            body.get(at..at + size).map(data::creations::motion_window)
+        else {
+            continue;
+        };
+        if rate.is_nan() || rate <= 0. || last <= first {
+            continue;
+        }
+        out.push(AnimationInfo {
+            number: number as u16,
+            frames: ((last - first.max(0.)) * 60. / rate).round() as u32,
+            rate,
+            attacks: attacks
+                .iter()
+                .filter(|a| usize::from(a.animation) == number)
+                .map(|a| a.id)
+                .collect(),
+        });
+    }
+    Ok(out)
+}

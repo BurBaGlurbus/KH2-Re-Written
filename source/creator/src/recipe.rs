@@ -302,6 +302,21 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
         hits,
         unlock: unlock(map, mod_name, character)?,
+        speed: match map.get("speed") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_f64()
+                    .filter(|v| (0.25..=4.).contains(v))
+                    .ok_or_else(|| {
+                        Problem::new(
+                            "speed",
+                            "is not a number in range",
+                            "a number from 0.25 to 4 (1 is the game's speed, 2 twice as fast)",
+                        )
+                    })? as f32,
+            ),
+        },
     })
 }
 
@@ -323,7 +338,8 @@ pub const ATTACK_SCHEMA: &str = r#"{
   "properties": {
     "name": { "type": "string", "description": "The attack's name, for messages. Defaults to the file's name." },
     "for": { "enum": ["sora"], "description": "Whose attack it is." },
-    "animation": { "type": "integer", "minimum": 0, "maximum": 3999, "description": "The number of the existing animation it plays a copy of. See `kh2create list attacks`." },
+    "animation": { "type": "integer", "minimum": 0, "maximum": 3999, "description": "The number of the existing animation it plays a copy of. See `kh2create list attacks` and `kh2create list animations`." },
+    "speed": { "type": "number", "minimum": 0.25, "maximum": 4, "description": "How many times as fast as in the game the animation plays: 2 is twice as fast, 0.5 half as fast. Left out: 1. Hit frames stay written in the game's own frames; the kit moves them." },
     "like": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The id of the existing attack whose conditions it starts from. The new attack is chosen ahead of that one wherever both fit." },
     "when": {
       "type": "object",

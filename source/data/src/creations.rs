@@ -113,9 +113,14 @@ pub struct AttackCreation {
     pub finisher: Option<bool>,
     /// The band of distances to the target.
     pub distance: Option<[f32; 2]>,
+    /// Hit windows, in the frames of the animation as the game has it
+    /// (before `speed`).
     pub hits: Vec<Hit>,
     /// The new ability it needs (none: always available).
     pub unlock: Option<Unlock>,
+    /// How many times as fast as the game's the copied animation plays
+    /// (none: as fast).
+    pub speed: Option<f32>,
 }
 
 // (Its numbers are plain values read from a recipe.)
@@ -751,14 +756,15 @@ impl Set {
             if path == a.battle_file {
                 out = battle_with(&out, a, n).map_err(named)?;
             }
+            let speed = a.speed.unwrap_or(1.);
             if path == a.body_set {
-                out = copy_motion(&out, a.animation, n.motion, &|slot| Ok(slot.to_vec()))
+                out = copy_motion(&out, a.animation, n.motion, &|slot| respeed(slot, speed))
                     .map_err(named)?;
             }
             if path == a.weapon_set {
                 let hits: Vec<(&Hit, u16)> = a.hits.iter().zip(n.attacks.iter().copied()).collect();
                 out = copy_motion(&out, a.animation, n.motion, &|slot| {
-                    retime_hits(slot, &hits)
+                    respeed(&retime_hits(slot, &hits)?, speed)
                 })
                 .map_err(named)?;
             }
@@ -1015,4 +1021,117 @@ fn member_with(battle: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<
         return Err(invalid("no starting ability list has a free place"));
     }
     Ok(with_entry(archive, Some(b"plrp"), plrp))
+}
+
+/// A motion slot's entry types: the motion and its triggers.
+const MOTION: u16 = 9;
+const TRIGGERS: u16 = 16;
+
+/// Where a motion's frame window (first frame, last frame, frames a
+/// second, the frame a loop returns to) starts in its bytes: after the
+/// 0x90 reserved bytes and the four header words, at word 32 of an
+/// interpolated motion's own header or word 16 of a stored one's
+/// (`motion::InterpolatedMotion::frame_window`, `raw_motion`).
+fn window_at(motion: &[u8]) -> io::Result<usize> {
+    match word(motion, 0x90)? {
+        0 => Ok(0x90 + 16 + 32 * 4),
+        1 => Ok(0x90 + 16 + 16 * 4),
+        kind => Err(invalid(format!("a motion of kind {kind} is not known"))),
+    }
+}
+
+/// The frame window of the motion in a motion slot: its first and last
+/// frame and its frames a second.
+pub fn motion_window(slot: &[u8]) -> io::Result<[f32; 3]> {
+    let archive = bar::parse_bar(slot)?;
+    let motion = archive
+        .items
+        .iter()
+        .find_map(|item| match &item.data {
+            BarData::Bytes(bytes) if item.entry_type == MOTION && !bytes.is_empty() => Some(bytes),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("the slot holds no motion"))?;
+    let at = window_at(motion)?;
+    let number = |i: usize| word(motion, at + i * 4).map(f32::from_bits);
+    Ok([number(0)?, number(1)?, number(2)?])
+}
+
+/// A motion's own bytes retimed to play `speed` times as fast. Its curves
+/// keep their shape: every key time is divided by the speed and every
+/// tangent, a slope per unit of key time (`motion_eval::sample_curve`), is
+/// multiplied by it; the frame window's first, last and return frames are
+/// divided. A motion stored frame by frame has no key times to move.
+fn retime_motion(motion: &mut [u8], speed: f32) -> io::Result<()> {
+    const BODY: usize = 0x90;
+    if word(motion, BODY)? != 0 {
+        return Err(invalid(
+            "the animation is stored frame by frame, so its speed cannot be changed",
+        ));
+    }
+    let header = |i: usize| word(motion, BODY + 16 + i * 4).map(|w| w as usize);
+    let (times, count) = (BODY + header(13)?, header(4)?);
+    let (tangents, tangents_end) = (BODY + header(15)?, BODY + header(16)?);
+    let window = window_at(motion)?;
+    if times + count * 4 > motion.len()
+        || tangents > tangents_end
+        || tangents_end > motion.len()
+        || !(tangents_end - tangents).is_multiple_of(4)
+    {
+        return Err(invalid("the animation's key tables run past its end"));
+    }
+    let mut scale = |at: usize, by: f32| {
+        let value = f32::from_le_bytes(motion[at..at + 4].try_into().unwrap()) * by;
+        motion[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    for i in 0..count {
+        scale(times + i * 4, 1. / speed);
+    }
+    for at in (tangents..tangents_end).step_by(4) {
+        scale(at, speed);
+    }
+    for i in [0, 1, 3] {
+        scale(window + i * 4, 1. / speed);
+    }
+    Ok(())
+}
+
+/// A motion slot played `speed` times as fast: the motion is retimed, and
+/// every trigger's frame (the triggers count in sixtieths of a second) is
+/// divided.
+fn respeed(slot: &[u8], speed: f32) -> io::Result<Vec<u8>> {
+    if speed == 1. {
+        return Ok(slot.to_vec());
+    }
+    let mut archive = bar::parse_bar(slot)?;
+    let moved = |frame: i16| {
+        if frame < 0 {
+            frame
+        } else {
+            (f32::from(frame) / speed).round().min(f32::from(i16::MAX)) as i16
+        }
+    };
+    for item in &mut archive.items {
+        let BarData::Bytes(bytes) = &mut item.data else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        if item.entry_type == MOTION {
+            retime_motion(bytes, speed)?;
+        } else if item.entry_type == TRIGGERS {
+            let mut table = motion_trigger::read(bytes)?;
+            for range in &mut table.ranges {
+                range.start_frame = moved(range.start_frame);
+                range.end_frame = moved(range.end_frame);
+            }
+            for frame in &mut table.frames {
+                frame.frame = moved(frame.frame);
+            }
+            *bytes = motion_trigger::write(&table);
+        }
+    }
+    archive.layout = None;
+    Ok(bar::write_bar(&archive))
 }

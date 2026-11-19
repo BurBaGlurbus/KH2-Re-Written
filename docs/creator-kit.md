@@ -5,8 +5,9 @@ an addition of the rewrite. The original has no such tool, and nothing here is a
 
 Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2create` command with `new`,
 `add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
-unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739).
-**Plan:** everything else on this page. Sections marked **Plan** are not built.
+unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
+an attack's animation speed and `list animations` (T740). **Plan:** everything else on this page. Sections marked
+**Plan** are not built.
 
 ## Who it is for
 
@@ -80,6 +81,23 @@ ids that are free in the installed game, the same way every time, so a recipe ne
 `"like"` copies every field of an existing row first; a recipe then changes only what it names. That keeps recipes
 short and makes a wrong value hard to write.
 
+## Animation
+
+Built: `"speed"` on an attack recipe, and `kh2create list animations`.
+
+A motion's curves are keyed in key-time units, sixtieths of a second, and the rewrite samples a pose at the tick
+itself (`source/main/src/test_room/clip_poses.rs`); the frame window in the motion's header only gives the clip's
+length. So an animation's speed is in its key times, not in a rate field. The kit retimes the copy it makes
+(`data::creations::retime_motion`): every key time is divided by the speed, every tangent (a slope per unit of key
+time) is multiplied by it, and the window's first, last and return frames are divided. The curve values at time
+`t / speed` are then the original's at `t`. The triggers of the body's and the weapon's slots (hit windows, combo
+windows, the frames Sora can act again) count in the same sixtieths and are divided too. A motion stored frame by
+frame (a "raw" motion) has no key times, and the kit refuses to change its speed.
+
+**Plan:** joining two animations into one, cutting a piece out of one, and importing from a 3D program (glTF from
+Blender). All three need a writer for the motion's key tables, which the kit does not have yet; importing also
+needs the skeleton's bone order and rest pose matched.
+
 ## A new spell
 
 The game's files hold six spells and its code runs six programs, one per magic type; the numbers row (`magi`) is
@@ -121,6 +139,7 @@ A small program with no window (`source/creator`, built with `cargo build -p cre
 | `kh2create add attack <name>`, `add spell <name>` | Writes a filled-in starter recipe | yes (`animation`: plan) |
 | `kh2create check [folder]` | Reads every recipe and says what is wrong, with the file, the field and what was expected; when it finds the installed game it also builds each recipe against it | yes |
 | `kh2create list attacks` | Sora's existing attacks in the order the game tries them, with their animation, hit frames, damage row and power, and the ability each needs by name | yes |
+| `kh2create list animations` | Every animation of Sora's set that the Keyblade's set has too, with its length in sixtieths of a second and the attacks that play it | yes |
 | `kh2create list abilities` | The game's abilities with name, kind, AP cost and help text | yes |
 | `kh2create list spells` | Each of the six spells at each tier with its name, MP cost, attack rows and the numbers a new spell can change | yes (`effects`, `sounds`: plan) |
 | `kh2create pack [folder]` | Writes the `.kh2mod` | yes |

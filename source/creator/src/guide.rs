@@ -54,12 +54,13 @@ cannot clash.
 | `name` | no | For messages. Defaults to the file's name. |
 | `for` | no | Whose attack. Only `"sora"` so far. |
 | `animation` | yes | The number of the existing animation the attack plays a copy of. |
+| `speed` | no | How many times as fast as in the game the animation plays, from 0.25 to 4: 2 is twice as fast, 0.5 half as fast. Left out: 1. |
 | `like` | yes | The id of the existing attack it behaves like. The new attack starts with that attack's conditions and is tried just before it, so where both fit, the new one is used. |
 | `when.air` | no | `true`: only in the air. `false`: only on the ground. Left out: as the attack it is like. |
 | `when.finisher` | no | `true`: only as the last hit of a combo. `false`: only before it. Left out: as the attack it is like. |
 | `when.distance` | no | Nearest and farthest distance to the target, like `[0, 300]`. Left out: as the attack it is like. |
 | `hits` | yes | One to eight hit windows. |
-| `hits[].frames` | yes | First and last frame of the animation in which the weapon hits. |
+| `hits[].frames` | yes | First and last frame of the animation in which the weapon hits, counted in the animation as the game has it. With `speed`, the kit moves them for you. |
 | `hits[].like` | yes | The existing damage row the hit copies: its knockback, effect and everything not named here. |
 | `hits[].power` | no | Damage strength. Left out: the copied row's. |
 | `hits[].element` | no | Element number. Left out: the copied row's. |
@@ -98,6 +99,22 @@ hit `{ "frames": [15, 23], "like": 126, "power": 200 }`.
 
 To give an attack a different look, use another attack's `animation` number, and take the hit frames from that
 attack's line so the hit lands when the weapon swings.
+
+`kh2create list animations` prints every animation an attack can play, with its length:
+
+```
+animation  151:   48 frames long, made at 30 a second, played by attack 5
+```
+
+Frames are sixtieths of a second, the same unit hit frames use, so that swing lasts 48 / 60 = 0.8 seconds. An
+animation with no "played by" is one the game uses for something else (standing, running, being hit, casting); an
+attack can still play it.
+
+### Faster and slower
+
+`"speed": 1.5` plays the copied animation one and a half times as fast. The whole attack is retimed with it: the
+hit windows, the moment the next combo press is taken, and how soon Sora can move again. A faster attack is a
+shorter one, so it also leaves less time to be hit back.
 
 ### Rules of thumb
 
@@ -158,7 +175,8 @@ for the game to close and ends with its exit code.
 ## What cannot be made yet
 
 Abilities that do something other than unlock an attack (stat boosts, growth), spells with a new look or a new
-behaviour, and imported animations are planned and not built. Lua scripts are never run by this game.
+behaviour, animations joined from several, and animations imported from a 3D program are planned and not built. Lua
+scripts are never run by this game.
 
 ## Commands
 
@@ -169,6 +187,7 @@ behaviour, and imported animations are planned and not built. Lua scripts are ne
 | `kh2create check` | Checks every recipe, against the installed game when it can find it |
 | `kh2create list attacks` | Lists the game's existing attacks |
 | `kh2create add spell <name>` | Adds a starter spell recipe to this mod |
+| `kh2create list animations` | Lists the animations an attack can play |
 | `kh2create list abilities` | Lists the game's abilities |
 | `kh2create list spells` | Lists the game's spells and the numbers a new one can change |
 | `kh2create preview` | Starts the game with only this mod on |

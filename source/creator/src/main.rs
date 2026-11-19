@@ -16,6 +16,7 @@ const HELP: &str = "kh2create - make things for Kingdom Hearts II Re:Written
   kh2create add spell <name> [folder]          add a starter spell recipe
   kh2create check [folder] [--json]            check every recipe; exit code 1 when something is wrong
   kh2create list attacks [--json]              list the game's existing attacks to build from
+  kh2create list animations [--json]           list the animations an attack can play
   kh2create list abilities [--json]            list the game's abilities
   kh2create list spells [--json]               list the game's spells and the numbers a new one can change
   kh2create preview [folder]                   start the game with only this mod on and its new abilities turned on
@@ -439,6 +440,27 @@ fn main() -> ExitCode {
             spell,
             &recipe::starter_spell(spell),
         ),
+        ["list", "animations"] => match Game::find()
+            .and_then(|g| game::animations(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string()))
+        {
+            Ok(list) => {
+                if as_json {
+                    println!(
+                        "{}",
+                        json!({"character": "sora", "animations": list.iter().map(game::AnimationInfo::json).collect::<Vec<_>>()})
+                    );
+                } else {
+                    println!(
+                        "Sora's animations an attack can play (lengths in sixtieths of a second):"
+                    );
+                    for a in &list {
+                        println!("{}", a.line());
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => Err(e),
+        },
         ["list", "spells"] => {
             match Game::find().and_then(|g| game::spells(&g).map_err(|e| e.to_string())) {
                 Ok(list) => {
