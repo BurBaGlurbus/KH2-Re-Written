@@ -26,7 +26,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let left = X;
     let right = X + col + 16.;
     // Look and feel.
-    let r = [left, TOP_H + 72., col, 196.];
+    let r = [left, TOP_H + 72., col, 214.];
     section(c, r, "Look and feel");
     let (x, mut y) = (r[0] + 18., r[1] + 42.);
     c.write(Face::Body, 14., [x, y + 4.], 0., "Motion", theme::INK, 1.);
@@ -113,13 +113,16 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         1.,
     );
     // The game and the mods.
-    let r = [right, TOP_H + 72., col, 196.];
+    let r = [right, TOP_H + 72., col, 214.];
     section(c, r, "Game and mods");
     let (x, y) = (r[0] + 18., r[1] + 42.);
     let dir = crate::launcher::install::data_dir();
     let game = crate::launcher::install::load_settings(&dir)
         .game_folder
-        .map_or_else(|| "Not found yet".to_owned(), |f| f.display().to_string());
+        .map_or_else(
+            || "Not found yet".to_owned(),
+            |f| crate::launcher::plain(&f),
+        );
     c.write(
         Face::Plain,
         12.5,
@@ -162,7 +165,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Some(Ui::OpenModsFolder),
     );
     // The safety net.
-    let r = [left, TOP_H + 284., col, 150.];
+    let r = [left, TOP_H + 300., col, 150.];
     section(c, r, "Safety net");
     let (x, y) = (r[0] + 18., r[1] + 42.);
     c.para(Face::Plain, 13.5, [x, y], r[2] - 36., "A restore point is made before every change in the Library. Verify checks the game and every mod; Repair puts the mod list back in order. The game's own files are never written.", theme::SOFT, 3);
@@ -181,7 +184,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Some(Ui::Verify),
     );
     // Keys.
-    let r = [right, TOP_H + 284., col, 150.];
+    let r = [right, TOP_H + 300., col, 150.];
     section(c, r, "Keys");
     let keys = [
         ("Ctrl+K", "Search and go anywhere"),
@@ -206,9 +209,9 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     // About.
     let r = [
         left,
-        TOP_H + 450.,
+        TOP_H + 466.,
         paint::W - X - 32.,
-        STATUS_Y - TOP_H - 470.,
+        STATUS_Y - TOP_H - 482.,
     ];
     section(c, r, "About");
     let lines = [

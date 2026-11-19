@@ -329,7 +329,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     );
     let line = note
         .clone()
-        .unwrap_or_else(|| "No changelog line for this version yet".into());
+        .unwrap_or_else(|| "No note for this version yet".into());
     let line = c.fit(Face::Plain, 12.5, &line, fw - 370.);
     c.write(
         Face::Plain,
@@ -446,18 +446,19 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let words = c.fit(Face::Plain, 12.5, &format!("Last export: {name}"), 260.);
+        let words = c.fit(Face::Plain, 12.5, &format!("Last export: {name}"), 300.);
+        let at = [X + LEFT_W - 18., STATUS_Y - 106.];
         c.write(
             Face::Plain,
             12.5,
-            [X + LEFT_W - 140., by - 22.],
+            [at[0] - 140., at[1] - 8.],
             1.,
             &words,
             theme::SOFT,
             1.,
         );
         c.button(
-            [X + LEFT_W - 130., by - 30., 130., 30.],
+            [at[0] - 130., at[1] - 16., 130., 30.],
             "Show the file",
             Some(Icon::Folder),
             Btn::Quiet,

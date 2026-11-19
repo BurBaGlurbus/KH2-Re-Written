@@ -1,7 +1,8 @@
 @echo off
 rem Builds the Creator Kit (docs/creator-kit.md): the program
-rem "KH2RW Creator Kit.exe" and the command kh2create.exe, in the folder
-rem build.bat puts the launcher in.
+rem "Mythril Workshop.exe" (a working title; it was "KH2RW Creator Kit.exe")
+rem and the command kh2create.exe, in the folder build.bat puts the
+rem launcher in.
 rem   build-creator-tools          the optimized build
 rem   build-creator-tools -Debug   a quick unoptimized build
 setlocal

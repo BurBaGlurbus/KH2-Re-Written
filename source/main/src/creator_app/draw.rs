@@ -35,7 +35,7 @@ pub fn strip(k: &Kit, c: &mut Ctx) {
         (Tool::Project, Icon::Studio, "Project"),
         (Tool::Assets, Icon::Search, "Assets"),
         (Tool::Log, Icon::Log, "Play log"),
-        (Tool::Models, Icon::Model, "Models"),
+        (Tool::Models, Icon::Model, "Models (later)"),
     ];
     let mut x = super::SIDE_W + 12.;
     for (tool, icon, word) in tabs {
@@ -64,17 +64,6 @@ pub fn strip(k: &Kit, c: &mut Ctx) {
             if on { theme::INK } else { theme::SOFT },
             1.,
         );
-        if tool == Tool::Models {
-            c.write(
-                Face::Plain,
-                10.5,
-                [r[0] + w - 6., r[1] - 1.],
-                1.,
-                "later",
-                theme::FAINT,
-                1.,
-            );
-        }
         x += w + 6.;
     }
     if k.tool != Tool::Project {
@@ -322,7 +311,12 @@ fn properties(k: &Kit, c: &mut Ctx) {
         }
         let pressed = matches!(row.kind, Kind::Do(_)) && row.value.is_empty();
         let ty = c.mid(y, PROP_ROW - 2., 14.);
-        let label = c.fit(Face::Plain, 14., &row.label, PROP_VALUE_X - PROPS_X - 20.);
+        let room = if pressed {
+            w - 40.
+        } else {
+            PROP_VALUE_X - PROPS_X - 20.
+        };
+        let label = c.fit(Face::Plain, 14., &row.label, room);
         c.write(
             Face::Plain,
             14.,
@@ -366,17 +360,6 @@ fn properties(k: &Kit, c: &mut Ctx) {
         match row.kind {
             Kind::Pick { .. } => c.icon(Icon::Down, [cx, cy], 9., theme::SOFT, 1.),
             Kind::Go(_) => c.icon(Icon::Right, [cx, cy], 9., theme::SOFT, 1.),
-            Kind::Number { .. } if on => {
-                c.write(
-                    Face::Plain,
-                    11.,
-                    [cx + 6., cy - 7.],
-                    1.,
-                    "◂ ▸",
-                    theme::SOFT,
-                    1.,
-                );
-            }
             _ => {}
         }
     }
@@ -429,7 +412,7 @@ fn properties(k: &Kit, c: &mut Ctx) {
         11.5,
         [PROPS_X + 14., STATUS_Y - 22.],
         0.,
-        "Enter: change  ·  ◂ ▸ step  ·  Delete: the game's own",
+        "Enter: change  ·  Left/Right: step  ·  Delete: the game's own",
         theme::FAINT,
         1.,
     );

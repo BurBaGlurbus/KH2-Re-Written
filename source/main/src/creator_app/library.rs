@@ -467,21 +467,24 @@ fn list(k: &Kit, c: &mut Ctx, lib: &Library, shown: &[&Card], top: f32, right: f
         let by = byline(card);
         let by = c.fit(Face::Plain, 12.5, &by, 260.);
         c.write(Face::Plain, 12.5, [x, r[1] + 33.], 0., &by, theme::SOFT, 1.);
-        if let Some(reason) = lib.order_reason(card) {
-            let rx = x + 280.;
-            c.icon(Icon::Up, [rx + 6., r[1] + 22.], 10., theme::SKY, 1.);
-            let reason = c.fit(Face::Plain, 12.5, &reason, right - rx - 300.);
-            c.write(
-                Face::Plain,
-                12.5,
-                [rx + 18., r[1] + 14.],
-                0.,
-                &reason,
-                theme::SKY,
-                1.,
-            );
-        }
         let hx = r[0] + r[2] - 270.;
+        if let Some(reason) = lib.order_reason(card) {
+            // The reason, after the byline, as far as the status mark.
+            let rx = x + c.measure(Face::Plain, 12.5, &by) + 16.;
+            if hx - rx > 80. {
+                c.icon(Icon::Up, [rx + 5., r[1] + 41.], 9., theme::SKY, 1.);
+                let reason = c.fit(Face::Plain, 12.5, &reason, hx - rx - 30.);
+                c.write(
+                    Face::Plain,
+                    12.5,
+                    [rx + 16., r[1] + 33.],
+                    0.,
+                    &reason,
+                    theme::SKY,
+                    1.,
+                );
+            }
+        }
         c.status([hx, r[1] + 22.], lib.health(card, p), 12.5);
         c.icon_button(
             [r[0] + r[2] - 128., r[1] + 15., 28., 28.],
@@ -576,6 +579,18 @@ fn detail(k: &Kit, c: &mut Ctx, lib: &Library, card: &Card) {
                 theme::SOFT,
                 3,
             ) + 8.;
+        }
+        if let Some(reason) = lib.order_reason(card) {
+            c.icon(Icon::Up, [r[0] + 22., y + 9.], 10., theme::SKY, 1.);
+            y += c.para(
+                Face::Plain,
+                12.5,
+                [r[0] + 34., y],
+                r[2] - 50.,
+                &reason,
+                theme::SKY,
+                2,
+            ) + 6.;
         }
         for w in card.warnings.iter().take(2) {
             c.icon(Icon::Warn, [r[0] + 22., y + 9.], 11., theme::WARN, 1.);

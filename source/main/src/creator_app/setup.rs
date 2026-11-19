@@ -207,7 +207,12 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                     if on { theme::GOOD } else { theme::SOFT },
                     1.,
                 );
-                let words = c.fit(Face::Plain, 14., &folder.display().to_string(), rr[2] - 60.);
+                let words = c.fit(
+                    Face::Plain,
+                    14.,
+                    &crate::launcher::plain(folder),
+                    rr[2] - 60.,
+                );
                 c.write(
                     Face::Plain,
                     14.,

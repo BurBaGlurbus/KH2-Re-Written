@@ -1,7 +1,9 @@
 # Build the Creator Kit's two programs (docs/creator-kit.md) and give its
-# window the product filename: `KH2RW Creator Kit.exe` (Cargo cannot name a
-# binary with a space, so the `KH2RWCreatorKit` artifact is renamed) and the
-# command `kh2create.exe`. They land in the folder `build.bat` puts the
+# window the product filename: `Mythril Workshop.exe` (a working title; Cargo
+# cannot name a binary with a space, so the `KH2RWCreatorKit` artifact is
+# renamed) and the command `kh2create.exe`. The window's earlier name,
+# `KH2RW Creator Kit.exe`, is the same program from before; an old copy in
+# the output folder is taken away so only one is there. They land in the folder `build.bat` puts the
 # launcher in, so "Try it in the game" finds the game beside them. They are
 # built without the Skate 3 feature: the Creator Kit has no use for it.
 param([switch]$Debug)
@@ -18,8 +20,10 @@ try {
         Select-Object -Last 1
     if (-not $windowArtifact) { throw 'Cargo did not report a Creator Kit executable.' }
     $outputDirectory = Split-Path $windowArtifact.executable -Parent
-    $windowOutputPath = Join-Path $outputDirectory 'KH2RW Creator Kit.exe'
+    $windowOutputPath = Join-Path $outputDirectory 'Mythril Workshop.exe'
     Move-Item -LiteralPath $windowArtifact.executable -Destination $windowOutputPath -Force
+    $earlierName = Join-Path $outputDirectory 'KH2RW Creator Kit.exe'
+    if (Test-Path -LiteralPath $earlierName) { Remove-Item -LiteralPath $earlierName -Force }
     foreach ($companion in '.pdb', '.d') {
         $path = Join-Path $outputDirectory ('KH2RWCreatorKit' + $companion)
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }

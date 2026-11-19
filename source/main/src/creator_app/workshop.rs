@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The Workshop's own file, beside `mods.json`.
 pub const STORE: &str = "mythril-workshop.json";
 /// Restore points, beside `mods.json`.
-pub const RESTORE: &str = "mythril-workshop-restore";
+pub const RESTORE: &str = ".mythril-workshop-restore";
 /// Where removed mods are kept, in the mods folder (a name with a dot in
 /// front: the game does not read it as a mod).
 pub const SET_ASIDE: &str = ".workshop-removed";
@@ -646,9 +646,9 @@ impl Library {
             .find(|f| f.winner == card.id && f.files > 0)
         {
             return Some(format!(
-                "Loads before {} so its {} wins",
+                "Loads before {}, so its own {} is used",
                 name(&f.loser),
-                f.example
+                f.example.trim_start_matches("the ")
             ));
         }
         if let Some(f) = self
@@ -657,9 +657,9 @@ impl Library {
             .find(|f| f.loser == card.id && f.files > 0)
         {
             return Some(format!(
-                "Loads after {}, which keeps {}",
+                "Loads after {}, whose {} is used",
                 name(&f.winner),
-                f.example
+                f.example.trim_start_matches("the ")
             ));
         }
         None

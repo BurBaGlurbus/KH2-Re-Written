@@ -71,7 +71,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         theme::SOFT,
         1.,
     );
-    y += 76.;
+    y += 96.;
     if has_project {
         continue_card(k, c, y);
         mods_card(k, c, y);
@@ -131,7 +131,7 @@ fn continue_card(k: &Kit, c: &mut Ctx, y: f32) {
         );
         return;
     };
-    let (hot, _) = c.hit(r, Ui::Resume, theme::CORNER);
+    let hot = c.mouse.is_some_and(|m| theme::inside(r, m));
     let lift = c.ease("continue", if hot { 1. } else { 0. });
     let r = [r[0], r[1] - lift * 2., r[2], r[3]];
     c.panel(r, theme::mix(theme::PANEL, theme::RAISED, lift));

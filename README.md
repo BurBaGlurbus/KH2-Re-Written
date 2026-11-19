@@ -19,7 +19,7 @@ To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, wh
    The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
 2. Run `build.bat` from this folder (on Linux, `./build.sh`; Linux is untested so far, see [docs/LINUX.md](docs/LINUX.md)).
    For the Android app, `build-mobile.bat` builds the APK and copies it to the Desktop (see [docs/ANDROID.md](docs/ANDROID.md)).
-   For the Creator Kit, the program for making a mod's new attacks and spells, `build-creator-tools.bat` builds `KH2RW Creator Kit.exe` and `kh2create.exe` beside the launcher (see [docs/creator-kit.md](docs/creator-kit.md)).
+   For the Creator Kit, the program for making a mod's new attacks and spells, `build-creator-tools.bat` builds `Mythril Workshop.exe` (its window; a working title) and `kh2create.exe` beside the launcher (see [docs/creator-kit.md](docs/creator-kit.md)).
 3. Start the launcher:
    ```powershell
    & '.\target\release\KH2RW Launcher.exe'

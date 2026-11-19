@@ -414,8 +414,11 @@ pub fn summary(sel: &Sel, game: &GameData, mods_dir: &Path) -> (String, Vec<Stri
                         count(attacks, "attack"),
                         count(spells, "spell")
                     ),
-                    format!("Its folder is {}.", folder.display()),
-                    "Test in game starts the game in a test room with only this mod turned on."
+                    format!(
+                        "Kept in the mods folder as \"{}\".",
+                        stem(folder)
+                    ),
+                    "Play starts the game in a test room with only this project turned on."
                         .into(),
                 ],
             )

@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 const LIST_X: f32 = super::SIDE_W;
 const LIST_W: f32 = MIDDLE_X - super::SIDE_W + 60.;
 const ROW: f32 = 30.;
-const LIST_TOP: f32 = STUDIO_Y + 96.;
-const ROWS: usize = 17;
+const LIST_TOP: f32 = STUDIO_Y + 126.;
+const ROWS: usize = 15;
 
 /// One thing of the game the browser lists.
 pub struct Asset {
@@ -380,13 +380,14 @@ fn assets(k: &Kit, c: &mut Ctx) {
         false,
     );
     let mut x = LIST_X + 12.;
-    let y = STUDIO_Y + 52.;
+    let mut y = STUDIO_Y + 52.;
     let mut kinds: Vec<(Option<u8>, &str)> = vec![(None, "All")];
     kinds.extend(KINDS.iter().map(|(kind, name, _)| (Some(*kind), *name)));
     for (kind, name) in kinds {
         let w = c.chip_width(name) - 6.;
         if x + w > LIST_X + LIST_W - 10. {
-            break;
+            x = LIST_X + 12.;
+            y += 32.;
         }
         c.chip(
             [x, y, w, 26.],

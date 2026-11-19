@@ -1261,7 +1261,7 @@ fn act(k: &mut Kit, act: Act) {
                 let options = options
                     .into_iter()
                     .map(|o| Opt {
-                        value: json!({"name": format!("Text: {}", o.label.chars().take(24).collect::<String>()),
+                        value: json!({"name": format!("Text: {}", o.label.chars().take(40).collect::<String>()),
                             "file": "sys", "texts": [o.value]}),
                         ..o
                     })
@@ -2026,6 +2026,12 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             "right" => step(k, 1),
             "del" => clear(k),
             "tab" => move_focus(k, 1),
+            "clear" => {
+                if let Some(t) = k.typing.as_mut() {
+                    t.text.clear();
+                }
+            }
+            "undo" => actions::run(k, Ui::Undo),
             "palette" => actions::run(k, Ui::Palette),
             "f5" => actions::run(k, Ui::Play),
             "esc" if k.typing.is_some() => k.typing = None,
