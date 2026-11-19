@@ -108,6 +108,29 @@ pub fn save_settings(dir: &Path, settings: &Settings) -> io::Result<()> {
     fs::rename(next, dir.join(SETTINGS))
 }
 
+/// Makes the folders and files the game keeps, where they are missing: the
+/// data folder with the launcher's settings at their defaults, its `saves`
+/// folder, and the mods folder with its note and `mods.json`
+/// (`crate::mods::make_first_files`). Nothing that exists is changed. The
+/// game's own settings (`kh2fm-settings.json`) are left to the title: a
+/// missing file is how it knows to ask the keyboard layout first.
+pub fn make_first_files(dir: &Path) -> Vec<String> {
+    let mut made = Vec::new();
+    let settings = dir.join(SETTINGS);
+    if !settings.exists() && save_settings(dir, &Settings::default()).is_ok() {
+        made.push(settings.display().to_string());
+    }
+    let saves = dir.join("saves");
+    if !saves.is_dir() && fs::create_dir_all(&saves).is_ok() {
+        made.push(saves.display().to_string());
+    }
+    made.extend(crate::mods::make_first_files(
+        &crate::mods::mods_dir(),
+        &crate::mods::state_dir(),
+    ));
+    made
+}
+
 pub fn has_executable(folder: &Path) -> bool {
     folder.join(KH2_EXECUTABLE).is_file()
 }

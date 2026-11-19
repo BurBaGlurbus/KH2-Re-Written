@@ -1,15 +1,17 @@
-//! Mods (docs/mods.md): folders the player drops into the `mods` folder,
-//! each with a `mod.json` (name, author, version, description, logo) and a
-//! `files` folder of replacements for the installed game's files. The title's
-//! MODS row lists them and turns each on or off (`screen`); what is on is
-//! remembered in `mods.json` beside the launcher's settings.
-//! [rewrite design: the original has no mods]
+//! Mods (docs/mods.md): `.kh2mod` files the player drops into the `mods`
+//! folder. A `.kh2mod` is a ZIP archive holding a `mod.json` (name, author,
+//! version, description, logo), a logo and a `files` folder of replacements
+//! for the installed game's files; it is read as it is, never unpacked. The
+//! same contents kept as a plain folder are a mod too (how one is made and
+//! tried before it is exported). The title's MODS row lists them and turns
+//! each on or off (`screen`); what is on is remembered in `mods.json` beside
+//! the launcher's settings. [rewrite design: the original has no mods]
 //!
 //! A mod is data only: nothing in it is run. Its files are read in place of
 //! the game's own by `data::mod_files` (a file by the path the game uses, a
 //! remastered picture by its name under that path); the installed game is
-//! never written, and its source check is unchanged. A folder that cannot be
-//! read as a mod is listed with what is wrong and left out; a replacement
+//! never written, and its source check is unchanged. Something that cannot
+//! be read as a mod is listed with what is wrong and left out; a replacement
 //! that cannot be read falls back to the game's own file.
 //!
 //! The enabled mods are applied once, as the game starts (`apply_at_start`):
@@ -17,7 +19,8 @@
 //! takes effect at the next start (the screen offers to restart). Unattended
 //! runs (captures, tours) load no mods unless `KH2RW_MODS_DIR` names a
 //! folder, so evidence runs stay on the installed files.
-use data::mod_files::{ModFiles, Target};
+use data::mod_files::{ModFiles, Source, Target};
+use data::zip_archive;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -29,45 +32,66 @@ pub mod screen;
 
 /// The folder mods go in, beside the game's executable.
 pub const FOLDER: &str = "mods";
-/// A mod's description file, in its folder.
+/// A packed mod's file extension.
+pub const EXTENSION: &str = "kh2mod";
+/// A mod's description file.
 pub const MANIFEST: &str = "mod.json";
-/// A mod's replacement files, in its folder.
+/// A mod's replacement files.
 pub const FILES: &str = "files";
+/// Where the Mods screen writes the `.kh2mod` of a folder mod, in the mods
+/// folder (not read as a mod).
+pub const EXPORTED: &str = "exported";
 /// Which mods are on, beside the launcher's settings.
 pub const STATE: &str = "mods.json";
 /// Names another folder for the mods (and lets an unattended run load them).
 pub const DIR_ENV: &str = "KH2RW_MODS_DIR";
 
 const MANIFEST_LIMIT: u64 = 64 << 10;
-/// Folders looked at in the mods folder, and files and depth in one mod.
+/// Things looked at in the mods folder, and files and depth in one mod.
 const MAX_MODS: usize = 200;
 const MAX_FILES: usize = 20_000;
 const MAX_DEPTH: u32 = 16;
+/// The largest file an export packs (the archive stays below 4 GiB).
+const EXPORT_FILE_LIMIT: u64 = 1 << 30;
 /// Text kept from a `mod.json` (characters).
 const NAME_CHARS: usize = 48;
 const SMALL_CHARS: usize = 40;
 const DESCRIPTION_CHARS: usize = 600;
 
+/// The mods folder's own note, written once.
+const README: &str = "Mods for Kingdom Hearts II Re:Written\r\n\
+\r\n\
+Put .kh2mod files in this folder, then choose MODS on the title screen\r\n\
+to turn each one on or off. A mod shows up in the list as soon as it is\r\n\
+here; a change takes effect when the game restarts.\r\n\
+\r\n\
+A mod kept as a plain folder (with a mod.json in it) works here too.\r\n\
+The \"exported\" folder is where the Mods screen writes the .kh2mod of a\r\n\
+folder mod; nothing in it is loaded.\r\n";
+
 /// One replacement file of a mod.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModFile {
     pub target: Target,
-    pub file: PathBuf,
+    pub source: Source,
 }
 
-/// A mod read from its folder.
+/// A mod read from its `.kh2mod` or its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mod {
-    /// The folder's name in the mods folder: what `mods.json` remembers.
+    /// Its name in the mods folder (the file's or the folder's): what
+    /// `mods.json` remembers.
     pub id: String,
-    /// The folder holding `mod.json`.
-    pub dir: PathBuf,
+    /// The `.kh2mod` file, or the folder holding `mod.json`.
+    pub place: PathBuf,
+    /// A `.kh2mod` (or `.zip`), read in place.
+    pub packed: bool,
     pub name: String,
     pub author: String,
     pub version: String,
     pub description: String,
-    /// The logo picture (a PNG), when the mod names one that exists.
-    pub logo: Option<PathBuf>,
+    /// The logo picture (a PNG), when the mod has the one it names.
+    pub logo: Option<Source>,
     pub enabled_by_default: bool,
     pub files: Vec<ModFile>,
     /// What the Mods screen says is wrong with it (it still loads).
@@ -174,6 +198,31 @@ pub fn state_dir() -> PathBuf {
     }
 }
 
+/// Makes what the mods need when it is not there yet: the mods folder with
+/// its note, and `mods.json` with nothing chosen. Nothing that exists is
+/// changed. What it made, for the log.
+pub fn make_first_files(mods: &Path, state: &Path) -> Vec<String> {
+    let mut made = Vec::new();
+    if !mods.is_dir() && fs::create_dir_all(mods).is_ok() {
+        made.push(mods.display().to_string());
+    }
+    let has_note = fs::read_dir(mods).into_iter().flatten().flatten().any(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("readme")
+    });
+    let note = mods.join("README.txt");
+    if mods.is_dir() && !has_note && fs::write(&note, README).is_ok() {
+        made.push(note.display().to_string());
+    }
+    let file = state.join(STATE);
+    if !file.exists() && save_state(state, &State::default()).is_ok() {
+        made.push(file.display().to_string());
+    }
+    made
+}
+
 /// Text from a `mod.json` as the screen shows it: no control characters, at
 /// most `limit` characters.
 fn clean(text: &str, limit: usize, lines: bool) -> String {
@@ -200,19 +249,34 @@ fn text_of(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// A path written in a `mod.json`, kept inside the mod's folder: no drive,
-/// no root, no `..`.
-fn inside(dir: &Path, written: &str) -> Option<PathBuf> {
-    let relative = Path::new(written);
-    let plain = relative
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
-    (plain && !written.is_empty()).then(|| dir.join(relative))
+/// A path as a mod's own (`/` between its parts): None for one that leaves
+/// the mod (a drive, a root, `..`) or names nothing.
+fn own_path(written: &str) -> Option<String> {
+    let path = written.replace('\\', "/");
+    let plain = !path.is_empty()
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != ".." && part != ".");
+    plain.then_some(path)
 }
 
-/// The mods folder's contents: the mods in folder-name order (the order
-/// that settles which mod keeps a file two of them replace), then what
-/// could not be read as one. A missing folder is empty.
+/// A mod's files by their path inside it (`/` between the parts).
+type Contents = Vec<(String, Source)>;
+
+/// The file of `contents` at `path`, by its exact name, else whatever the
+/// capitals.
+fn find<'a>(contents: &'a Contents, path: &str) -> Option<&'a Source> {
+    contents
+        .iter()
+        .find(|(p, _)| p == path)
+        .or_else(|| contents.iter().find(|(p, _)| p.eq_ignore_ascii_case(path)))
+        .map(|(_, source)| source)
+}
+
+/// The mods folder's contents: the mods in name order (the order that
+/// settles which mod keeps a file two of them replace), then what could not
+/// be read as one. A missing folder is empty.
 pub fn scan(dir: &Path) -> Vec<Entry> {
     let mut found: Vec<(String, PathBuf, bool)> = fs::read_dir(dir)
         .into_iter()
@@ -221,8 +285,11 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().ok()?.is_dir();
-            // The folder's own notes and hidden files are not mods.
-            let skip = name.starts_with('.') || name.to_ascii_lowercase().starts_with("readme");
+            // The folder's own notes, hidden files and the exports are not
+            // mods.
+            let skip = name.starts_with('.')
+                || name.to_ascii_lowercase().starts_with("readme")
+                || (is_dir && name.eq_ignore_ascii_case(EXPORTED));
             (!skip).then(|| (name, e.path(), is_dir))
         })
         .collect();
@@ -231,18 +298,26 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
     let mut entries: Vec<Entry> = found
         .into_iter()
         .filter_map(|(id, path, is_dir)| {
-            if is_dir {
-                return Some(read_mod(id, &path));
-            }
-            // A download still packed is the usual slip.
-            let packed = ["zip", "7z", "rar"].iter().any(|ext| {
+            let is = |ext: &str| {
                 path.extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-            });
-            packed.then(|| Entry::Broken {
-                id,
-                why: "This is still packed. Unpack it and put the folder here.".into(),
-            })
+            };
+            if is_dir {
+                Some(read_folder(id, &path))
+            } else if is(EXTENSION) || is("zip") {
+                // A `.zip` that holds a mod is the same thing by another
+                // name.
+                Some(read_packed(id, &path))
+            } else if is("7z") || is("rar") {
+                Some(Entry::Broken {
+                    id,
+                    why: format!(
+                        "This kind of archive cannot be read. Unpack it and put the folder (or a .{EXTENSION}) here."
+                    ),
+                })
+            } else {
+                None
+            }
         })
         .collect();
     // A stable sort: each group keeps its name order.
@@ -265,15 +340,131 @@ fn manifest_dir(dir: &Path) -> Option<PathBuf> {
     inner.next().is_none().then_some(first)
 }
 
-fn read_mod(id: String, folder: &Path) -> Entry {
+/// Every file under `folder` by its path from there, in name order; false
+/// when a limit cut the walk short. Hidden files and folders are left out.
+fn walk(folder: &Path, prefix: &str, depth: u32, out: &mut Contents) -> bool {
+    let mut entries: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    let mut complete = true;
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let relative = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if kind.is_dir() {
+            if depth == 0 {
+                complete = false;
+                continue;
+            }
+            complete &= walk(&entry.path(), &relative, depth - 1, out);
+        } else if kind.is_file() {
+            if out.len() >= MAX_FILES {
+                return false;
+            }
+            out.push((relative, Source::File(entry.path())));
+        }
+    }
+    complete
+}
+
+/// A mod kept as a folder.
+fn read_folder(id: String, folder: &Path) -> Entry {
+    let Some(dir) = manifest_dir(folder) else {
+        return Entry::Broken {
+            id,
+            why: format!("There is no {MANIFEST} in this folder."),
+        };
+    };
+    let mut contents = Contents::new();
+    let complete = walk(&dir, "", MAX_DEPTH, &mut contents);
+    read_mod(id, dir, false, &contents, complete)
+}
+
+/// A `.kh2mod`: its files listed from the archive's directory, with
+/// `mod.json` at its top or inside its one top folder (an archive made of
+/// the mod's folder rather than of what is in it).
+fn read_packed(id: String, archive: &Path) -> Entry {
     let broken = |why: String| Entry::Broken {
         id: id.clone(),
         why,
     };
-    let Some(dir) = manifest_dir(folder) else {
-        return broken(format!("There is no {MANIFEST} in this folder."));
+    let listed =
+        fs::File::open(archive).and_then(|file| zip_archive::list(&mut io::BufReader::new(file)));
+    let entries = match listed {
+        Ok(entries) => entries,
+        Err(e) => return broken(format!("This file could not be read as a mod: {e}.")),
     };
-    let bytes = match read_limited(&dir.join(MANIFEST), MANIFEST_LIMIT) {
+    // Where the mod starts inside the archive.
+    let at_top = entries
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case(MANIFEST));
+    let prefix = if at_top {
+        String::new()
+    } else {
+        let mut inner = entries.iter().filter_map(|e| {
+            let (folder, rest) = e.name.split_once('/')?;
+            rest.eq_ignore_ascii_case(MANIFEST)
+                .then(|| format!("{folder}/"))
+        });
+        match (inner.next(), inner.next()) {
+            (Some(one), None) => one,
+            _ => return broken(format!("There is no {MANIFEST} in this file.")),
+        }
+    };
+    let mut contents = Contents::new();
+    let mut complete = true;
+    for entry in entries {
+        let Some(path) = entry
+            .name
+            .strip_prefix(&prefix)
+            .and_then(own_path)
+            .filter(|p| !p.split('/').any(|part| part.starts_with('.')))
+        else {
+            continue;
+        };
+        if contents.len() >= MAX_FILES || path.split('/').count() > MAX_DEPTH as usize + 1 {
+            complete = false;
+            continue;
+        }
+        contents.push((
+            path,
+            Source::Packed {
+                archive: archive.to_path_buf(),
+                entry,
+            },
+        ));
+    }
+    read_mod(id, archive.to_path_buf(), true, &contents, complete)
+}
+
+/// The mod that `contents` holds.
+fn read_mod(
+    id: String,
+    place: PathBuf,
+    packed: bool,
+    contents: &Contents,
+    complete: bool,
+) -> Entry {
+    let broken = |why: String| Entry::Broken {
+        id: id.clone(),
+        why,
+    };
+    let Some(manifest) = find(contents, MANIFEST) else {
+        return broken(format!("There is no {MANIFEST} in this mod."));
+    };
+    let bytes = match manifest.read(MANIFEST_LIMIT) {
         Ok(b) => b,
         Err(e) => return broken(format!("{MANIFEST} could not be read: {e}.")),
     };
@@ -307,9 +498,17 @@ fn read_mod(id: String, folder: &Path) -> Entry {
     let description = field("description", DESCRIPTION_CHARS, true);
     let logo_written = field("logo", 260, false);
     if name.is_empty() {
-        name = clean(&id, NAME_CHARS, false);
+        // The file's name without its extension, or the folder's.
+        let shown = if packed {
+            Path::new(&id)
+                .file_stem()
+                .map_or_else(|| id.clone(), |s| s.to_string_lossy().into_owned())
+        } else {
+            id.clone()
+        };
+        name = clean(&shown, NAME_CHARS, false);
         warnings.push(format!(
-            "{MANIFEST} has no \"name\"; the folder's name is shown."
+            "{MANIFEST} has no \"name\"; the mod's file name is shown."
         ));
     }
     let enabled_by_default = match map.get("enabled_by_default") {
@@ -324,28 +523,39 @@ fn read_mod(id: String, folder: &Path) -> Entry {
     };
     // The logo: the one named, else `logo.png` when it is there.
     let logo = if logo_written.is_empty() {
-        Some(dir.join("logo.png")).filter(|p| p.is_file())
+        find(contents, "logo.png").cloned()
     } else {
-        match inside(&dir, &logo_written) {
-            Some(p) if p.is_file() => Some(p),
-            Some(_) => {
-                warnings.push(format!(
-                    "The logo \"{logo_written}\" is not in the mod's folder."
-                ));
-                None
+        match own_path(&logo_written) {
+            Some(path) => {
+                let logo = find(contents, &path).cloned();
+                if logo.is_none() {
+                    warnings.push(format!("The logo \"{logo_written}\" is not in the mod."));
+                }
+                logo
             }
             None => {
                 warnings.push(
-                    "The logo must be a file inside the mod's folder (no \"..\" or drive)."
-                        .to_owned(),
+                    "The logo must be a file inside the mod (no \"..\" or drive).".to_owned(),
                 );
                 None
             }
         }
     };
-    let mut files = Vec::new();
-    let mut count = 0;
-    let complete = walk(&dir.join(FILES), "", MAX_DEPTH, &mut count, &mut files);
+    // The replacements: what is under `files`, but for a note at its top.
+    let files = contents
+        .iter()
+        .filter_map(|(path, source)| {
+            let (first, rest) = path.split_once('/')?;
+            let note = !rest.contains('/') && rest.to_ascii_lowercase().starts_with("readme");
+            (first.eq_ignore_ascii_case(FILES) && !note).then_some((rest, source))
+        })
+        .filter_map(|(rest, source)| {
+            Some(ModFile {
+                target: Target::of(rest)?,
+                source: source.clone(),
+            })
+        })
+        .collect();
     if !complete {
         warnings.push(format!(
             "Only the first {MAX_FILES} files (or {MAX_DEPTH} folders deep) are used."
@@ -353,7 +563,8 @@ fn read_mod(id: String, folder: &Path) -> Entry {
     }
     Entry::Mod(Box::new(Mod {
         id,
-        dir,
+        place,
+        packed,
         name,
         author,
         version,
@@ -365,58 +576,48 @@ fn read_mod(id: String, folder: &Path) -> Entry {
     }))
 }
 
-/// Every file under `folder` (a mod's `files`, then its subfolders) with
-/// what it replaces, in name order; false when a limit cut the walk short.
-fn walk(
-    folder: &Path,
-    prefix: &str,
-    depth: u32,
-    count: &mut usize,
-    out: &mut Vec<ModFile>,
-) -> bool {
-    let mut entries: Vec<_> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
+/// Packs the folder mod at `folder` into `<name>.kh2mod` in `out_dir`,
+/// replacing an earlier export of the same name: the file to hand to
+/// players. Written beside and renamed over, so a failed export leaves no
+/// half file.
+pub fn export(folder: &Path, name: &str, out_dir: &Path) -> Result<PathBuf, String> {
+    let mut contents = Contents::new();
+    if !walk(folder, "", MAX_DEPTH, &mut contents) {
+        return Err(format!(
+            "the mod has more than {MAX_FILES} files, or folders more than {MAX_DEPTH} deep"
+        ));
+    }
+    if find(&contents, MANIFEST).is_none() {
+        return Err(format!("there is no {MANIFEST} in the folder"));
+    }
+    let stem: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
-    entries.sort_by_key(|e| e.file_name());
-    let mut complete = true;
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        // Notes and hidden files beside the replacements are not game files.
-        if name.starts_with('.')
-            || (prefix.is_empty() && name.to_ascii_lowercase().starts_with("readme"))
-        {
-            continue;
+    let target = out_dir.join(format!("{stem}.{EXTENSION}"));
+    let part = out_dir.join(format!("{stem}.{EXTENSION}.part"));
+    let write = || -> io::Result<()> {
+        fs::create_dir_all(out_dir)?;
+        let mut archive = zip_archive::Writer::new(io::BufWriter::new(fs::File::create(&part)?));
+        for (path, source) in &contents {
+            archive.add(path, &source.read(EXPORT_FILE_LIMIT)?)?;
         }
-        let relative = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if kind.is_dir() {
-            if depth == 0 {
-                complete = false;
-                continue;
-            }
-            complete &= walk(&entry.path(), &relative, depth - 1, count, out);
-        } else if kind.is_file() {
-            if *count >= MAX_FILES {
-                return false;
-            }
-            *count += 1;
-            if let Some(target) = Target::of(&relative) {
-                out.push(ModFile {
-                    target,
-                    file: entry.path(),
-                });
-            }
+        archive.finish()?;
+        fs::rename(&part, &target)
+    };
+    match write() {
+        Ok(()) => Ok(target),
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            Err(e.to_string())
         }
     }
-    complete
 }
 
 /// The files the enabled mods replace, and for each mod that lost files to
@@ -439,7 +640,7 @@ pub fn active_files(
                     (true, f.target.name_hash(), name.to_ascii_lowercase())
                 }
             };
-            if files.add(&f.target, f.file.clone()) {
+            if files.add(&f.target, f.source.clone()) {
                 owner.insert(key, &m.name);
             } else if let Some(winner) = owner.get(&key) {
                 let entry = lost
@@ -474,10 +675,10 @@ pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
     }
 }
 
-/// The mods this run started with (folder name and name, in list order).
+/// The mods this run started with (id and name, in list order).
 static APPLIED: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
-/// The mods applied as the game started: each one's folder name and name.
+/// The mods applied as the game started: each one's id and name.
 pub fn applied() -> &'static [(String, String)] {
     APPLIED.get().map_or(&[], Vec::as_slice)
 }
@@ -517,7 +718,7 @@ pub fn apply_at_start(unattended: bool) {
         .collect();
     for e in &entries {
         if let Entry::Broken { id, why } = e {
-            eprintln!("Mod folder \"{id}\" left out: {why}");
+            eprintln!("\"{id}\" in the mods folder left out: {why}");
         }
     }
     if !names.is_empty() {
@@ -537,10 +738,11 @@ pub fn apply_at_start(unattended: bool) {
 mod tests {
     use super::*;
 
-    /// A mods folder of synthetic bytes: a good mod, one whose `mod.json` is
-    /// broken, a folder without one, an archive, and two mods replacing the
-    /// same file. Nothing crashes, the bad ones are named, and the first mod
-    /// in the list keeps a contested file.
+    /// A mods folder of synthetic bytes: a folder mod, a `.kh2mod` made of a
+    /// mod's folder, things that are not mods, and two mods replacing the
+    /// same file. Nothing crashes, the bad ones are named, a packed mod's
+    /// files are read out of it, the first mod in the list keeps a contested
+    /// file, and an exported folder mod reads back the same.
     #[test]
     fn mods_folder_is_read_and_bad_mods_are_left_out() {
         let root = std::env::temp_dir().join(format!("kh2rw-mods-{}", std::process::id()));
@@ -557,32 +759,54 @@ mod tests {
         put("a-good/files/obj/TEST.mdlx", b"first");
         put("a-good/files/remastered/obj/TEST.mdlx/-0.dds", b"picture");
         put("a-good/files/README.txt", b"notes");
-        put("b-second/inner/mod.json", b"{\"enabled_by_default\":false}");
-        put("b-second/inner/files/obj/TEST.mdlx", b"second");
+        // A `.kh2mod` zipped from the mod's folder: everything one level in.
+        let long = vec![7u8; 5000];
+        let mut packed = zip_archive::Writer::new(Vec::new());
+        packed
+            .add("second/mod.json", b"{\"enabled_by_default\":false}")
+            .unwrap();
+        packed.add("second/logo.png", b"not a picture").unwrap();
+        packed.add("second/files/obj/TEST.mdlx", &long).unwrap();
+        packed.add("second/files/../../escape.bin", b"x").unwrap();
+        put("b-second.kh2mod", &packed.finish().unwrap());
         put("c-broken/mod.json", b"{\"name\": \"Broken\",}");
         put("d-empty/readme.txt", b"no manifest");
-        put("e-packed.zip", b"PK");
+        put("e-not-a-zip.kh2mod", b"hello");
+        put("f-other.rar", b"Rar!");
+        put("exported/old.kh2mod", b"ignored");
         put("README.txt", b"the folder's own notes");
 
         let mut entries = scan(&root);
         let ids: Vec<&str> = entries.iter().map(Entry::id).collect();
         assert_eq!(
             ids,
-            ["a-good", "b-second", "c-broken", "d-empty", "e-packed.zip"]
+            [
+                "a-good",
+                "b-second.kh2mod",
+                "c-broken",
+                "d-empty",
+                "e-not-a-zip.kh2mod",
+                "f-other.rar"
+            ]
         );
         let Entry::Mod(good) = &entries[0] else {
             panic!("a-good is a mod")
         };
         assert_eq!((good.name.as_str(), good.version.as_str()), ("Good", "1.5"));
         assert_eq!(good.description, "Line\none");
-        // The logo outside the folder is refused; the notes are not a game file.
+        // The logo outside the mod is refused; the notes are not a game file.
         assert!(good.logo.is_none() && good.warnings.len() == 1);
         assert_eq!(good.files.len(), 2);
         let Entry::Mod(second) = &entries[1] else {
-            panic!("b-second is a mod, found one folder down")
+            panic!("b-second.kh2mod is a mod")
         };
         assert_eq!(second.name, "b-second");
-        assert!(!second.enabled_by_default);
+        assert!(second.packed && !second.enabled_by_default && second.logo.is_some());
+        // Its one file reads out of the archive; the path that leaves the
+        // mod is not one of its files.
+        assert_eq!(second.files.len(), 1);
+        assert_eq!(second.files[0].source.read(1 << 20).unwrap(), long);
+        assert!(second.files[0].source.read(100).is_err());
         assert!(
             entries[2..]
                 .iter()
@@ -594,10 +818,10 @@ mod tests {
         let mut state = State::default();
         let (files, lost) = active_files(&entries, &state);
         assert_eq!((files.len(), lost.len()), (2, 0));
-        state.enabled.insert("b-second".into(), true);
+        state.enabled.insert("b-second.kh2mod".into(), true);
         let (files, lost) = active_files(&entries, &state);
         assert_eq!(files.len(), 2);
-        assert_eq!(lost.get("b-second"), Some(&("Good".to_owned(), 1)));
+        assert_eq!(lost.get("b-second.kh2mod"), Some(&("Good".to_owned(), 1)));
 
         // What is on survives a save and a load.
         save_state(&root, &state).unwrap();
@@ -615,6 +839,24 @@ mod tests {
                 .unwrap()
                 .starts_with("2 files match nothing")
         );
+
+        // The folder mod exported, then read as a `.kh2mod`: the same mod.
+        let out = root.join("shared");
+        let file = export(&root.join("a-good"), "a-good", &out).unwrap();
+        assert_eq!(file, out.join("a-good.kh2mod"));
+        let again = scan(&out);
+        let [Entry::Mod(packed)] = again.as_slice() else {
+            panic!("the export is one mod")
+        };
+        assert_eq!((packed.name.as_str(), packed.files.len()), ("Good", 2));
+        assert_eq!(packed.files[0].source.read(100).unwrap(), b"first");
+
+        // The first launch's files: made once, and what is there is kept.
+        let fresh = root.join("fresh");
+        let made = make_first_files(&fresh.join("mods"), &fresh);
+        assert_eq!(made.len(), 3);
+        assert!(fresh.join("mods/README.txt").is_file() && fresh.join(STATE).is_file());
+        assert!(make_first_files(&fresh.join("mods"), &fresh).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }

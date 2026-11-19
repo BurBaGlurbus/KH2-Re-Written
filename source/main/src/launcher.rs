@@ -2576,6 +2576,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .and_then(|i| args.get(i + 1))
         .map(|why| why.to_string_lossy().into_owned());
     let dir = install::data_dir();
+    // The first open makes the folders and files the game keeps.
+    static FIRST_FILES: std::sync::Once = std::sync::Once::new();
+    FIRST_FILES.call_once(|| {
+        for made in install::make_first_files(&dir) {
+            eprintln!("Made {made}");
+        }
+    });
     let settings = install::load_settings(&dir);
     crate::touch_controls::set_mode(settings.touch_controls);
     visual::touch_settings::set(settings.touch);

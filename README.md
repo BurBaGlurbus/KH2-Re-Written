@@ -29,8 +29,8 @@ The keyboard, mouse and controller follow the PC version. The full list is in [d
 
 ## Mods
 
-Put a mod's folder in the `mods` folder and choose **MODS** on the title screen to turn it on or off.
-How to install one, and how to make one from the template, is in [docs/mods.md](docs/mods.md).
+Put a mod's `.kh2mod` file in the `mods` folder and choose **MODS** on the title screen to turn it on or off.
+How to install one, and how to make and export one from the template, is in [docs/mods.md](docs/mods.md).
 
 ## More
 

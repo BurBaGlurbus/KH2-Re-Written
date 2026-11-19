@@ -3,7 +3,7 @@
 Start with the part of the game you want to change. These folders name what the
 code does, so you do not need the task history to find it. This guide covers
 editing the rewrite. To change the game without editing code, make a mod: a
-folder of replacement files the player turns on from the title screen
+`.kh2mod` file of replacement files the player turns on from the title screen
 ([mods.md](mods.md)).
 
 ## Choose a folder
@@ -18,7 +18,7 @@ folder of replacement files the player turns on from the title screen
 | Cutscene timing and camera state | [source/game/event/src/](../source/game/event/src/) |
 | Gummi Ship records and result rules | [source/game/gummi/src/](../source/game/gummi/src/) |
 | The launcher window | [source/main/src/launcher.rs](../source/main/src/launcher.rs), [launcher/](../source/main/src/launcher/) |
-| Mods: the folder, the title's Mods screen, replaced files | [source/main/src/mods.rs](../source/main/src/mods.rs), [mods/screen.rs](../source/main/src/mods/screen.rs), [source/data/src/mod_files.rs](../source/data/src/mod_files.rs); guide [mods.md](mods.md) |
+| Mods: `.kh2mod` files, the title's Mods screen, replaced files | [source/main/src/mods.rs](../source/main/src/mods.rs), [mods/screen.rs](../source/main/src/mods/screen.rs), [source/data/src/mod_files.rs](../source/data/src/mod_files.rs), [zip_archive.rs](../source/data/src/zip_archive.rs); guide [mods.md](mods.md) |
 | One window for every part, hand-overs and the loading screen | [source/main/src/host.rs](../source/main/src/host.rs), [loading_screen.rs](../source/main/src/loading_screen.rs) |
 | The test room or debug menu | [source/main/src/test_room.rs](../source/main/src/test_room.rs) (module list), then `test_room/room_*.rs` by subject: `room_launch` (arguments, schedule), `room_load`, `room_spawn`, `room_state` (`Game`), `room_simulate`, `room_present`, `room_sound`, `room_hud`, `camp_menu`; [debug_menu.rs](../source/main/src/test_room/debug_menu.rs) |
 | Pause menu, equipment or journal | [source/visual/src/pause_menu/](../source/visual/src/pause_menu/), [pause_menu.rs](../source/visual/src/pause_menu.rs) |

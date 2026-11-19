@@ -1,6 +1,7 @@
 //! The Mods screen the title's MODS row opens: the mods folder's contents
-//! as a list, each mod On or Off, and beside it the chosen mod's logo, name,
-//! author, version, description and anything wrong with it.
+//! (`.kh2mod` files, and mods kept as folders) as a list, each mod On or
+//! Off, and beside it the chosen mod's logo, name, author, version,
+//! description and anything wrong with it.
 //! [rewrite design: the original has no such screen]
 //!
 //! Drawn in the Game Settings overlay's look (`crate::game_settings`): the
@@ -11,7 +12,9 @@
 //!
 //! Decide turns the chosen mod on or off (saved at once). The enabled mods
 //! were applied as the game started, so leaving after a change asks to
-//! restart; without one the change waits for the next start.
+//! restart; without one the change waits for the next start. Insert (the
+//! pad's Start) on a mod kept as a folder packs it into a `.kh2mod` in the
+//! mods folder's `exported` folder, on a thread, and shows it.
 use super::{Entry, Mod, State};
 use crate::game_settings::title_host::TitleHost;
 use crate::game_settings::{self, GameSettings, Host, Press};
@@ -20,9 +23,10 @@ use crate::launcher::paint::{self, Paint};
 use crate::test_room::settings_room::SettingsRes;
 use bevy::prelude::*;
 use data::l2d_play::{self, Block, DrawText};
+use data::mod_files::Source;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use visual::input::Controls;
 use visual::overlay::Ui2dFrame;
 
@@ -62,6 +66,13 @@ const RESTART: &str = "Restart the game now to apply your changes?";
 /// A mod's logo: its sheet and size, or why there is none to draw.
 type Logo = Result<(usize, [u32; 2]), String>;
 
+/// An export under way: the mod's name and where its thread leaves the
+/// `.kh2mod`'s path, or why there is none.
+struct Export {
+    name: String,
+    done: Arc<Mutex<Option<Result<PathBuf, String>>>>,
+}
+
 /// The screen's state.
 #[derive(Resource)]
 pub struct ModsMenu {
@@ -92,9 +103,11 @@ pub struct ModsMenu {
     /// The restart question, and whether Yes is chosen.
     ask: Option<bool>,
     logos: HashMap<String, Logo>,
-    /// Something that went wrong here (the folder would not open, the
-    /// choice would not save).
-    note: Option<String>,
+    /// Something to say in the help line's place, and whether it is a
+    /// problem (the folder would not open, the choice would not save) or
+    /// news (an export is running, or done).
+    note: Option<(String, bool)>,
+    export: Option<Export>,
     script_next: usize,
 }
 
@@ -120,6 +133,7 @@ impl ModsMenu {
             ask: None,
             logos: HashMap::new(),
             note: None,
+            export: None,
             script_next: 0,
         }
     }
@@ -305,6 +319,40 @@ pub fn tick(
         }
     }
 
+    // An export that has finished: say where it is, and show it.
+    if let Some(export) = &m.export
+        && let Some(result) = export.done.lock().ok().and_then(|mut d| d.take())
+    {
+        let name = export.name.clone();
+        m.export = None;
+        match result {
+            Ok(file) => {
+                host.event(serde_json::json!({"event":"mod_exported","tick":tick,
+                    "name":name,"file":file.file_name().map(|n| n.to_string_lossy())}));
+                if !m.unattended
+                    && let Some(folder) = file.parent()
+                {
+                    let _ = open_folder(folder);
+                }
+                let name = file
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                m.note = Some((
+                    format!(
+                        "Exported {name} to the mods folder's \"{}\" folder.",
+                        super::EXPORTED
+                    ),
+                    false,
+                ));
+            }
+            Err(e) => {
+                host.event(serde_json::json!({"event":"mod_export_failed","tick":tick,
+                    "name":name,"error":e}));
+                m.note = Some((format!("{name} could not be exported: {e}."), true));
+            }
+        }
+    }
+
     let rows = m.rows();
     if (p.up || p.down) && rows > 1 {
         m.cursor = if p.down {
@@ -312,7 +360,36 @@ pub fn tick(
         } else {
             (m.cursor + rows - 1) % rows
         };
+        if m.export.is_none() {
+            m.note = None;
+        }
         menu.play(Cue::Cursor);
+    } else if p.insert {
+        // A folder mod packed into the `.kh2mod` players are given.
+        match m.entries.get(m.cursor) {
+            Some(Entry::Mod(chosen)) if !chosen.packed && m.export.is_none() => {
+                let done = Arc::new(Mutex::new(None));
+                let (place, id, out) = (
+                    chosen.place.clone(),
+                    chosen.id.clone(),
+                    m.dir.join(super::EXPORTED),
+                );
+                let slot = done.clone();
+                std::thread::spawn(move || {
+                    let result = super::export(&place, &id, &out);
+                    if let Ok(mut d) = slot.lock() {
+                        *d = Some(result);
+                    }
+                });
+                m.note = Some((format!("Exporting {}...", chosen.name), false));
+                m.export = Some(Export {
+                    name: chosen.name.clone(),
+                    done,
+                });
+                menu.play(Cue::Decide);
+            }
+            _ => menu.play(Cue::Refused),
+        }
     } else if p.decide {
         match m.entries.get(m.cursor) {
             Some(Entry::Mod(chosen)) => {
@@ -321,7 +398,7 @@ pub fn tick(
                 m.state.enabled.insert(id.clone(), on);
                 m.note = super::save_state(&m.data_dir, &m.state)
                     .err()
-                    .map(|e| format!("Your choice could not be saved: {e}."));
+                    .map(|e| (format!("Your choice could not be saved: {e}."), true));
                 m.lost = super::active_files(&m.entries, &m.state).1;
                 menu.play(Cue::Decide);
                 host.event(serde_json::json!({"event":"mod_set","tick":tick,
@@ -336,7 +413,7 @@ pub fn tick(
                 } else {
                     open_folder(&m.dir)
                         .err()
-                        .map(|e| format!("The folder could not be opened: {e}."))
+                        .map(|e| (format!("The folder could not be opened: {e}."), true))
                 };
             }
             None => {}
@@ -364,16 +441,8 @@ pub fn tick(
 
 /// A mod's logo as a sheet: the PNG read within limits and scaled down to
 /// `LOGO_TEXELS` a side.
-fn load_logo(path: &Path, images: &mut Assets<Image>, f: &mut Ui2dFrame) -> Logo {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > LOGO_FILE_LIMIT {
-        return Err(format!(
-            "it is {} MB (the limit is {} MB)",
-            size >> 20,
-            LOGO_FILE_LIMIT >> 20
-        ));
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+fn load_logo(logo: &Source, images: &mut Assets<Image>, f: &mut Ui2dFrame) -> Logo {
+    let bytes = logo.read(LOGO_FILE_LIMIT).map_err(|e| e.to_string())?;
     let reader =
         || image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png);
     let (w, h) = reader()
@@ -450,7 +519,7 @@ fn row_words(m: &ModsMenu, row: usize) -> (String, [f32; 4], &'static str, [f32;
 
 /// The help line for the cursor's row.
 fn help(m: &ModsMenu) -> String {
-    if let Some(note) = &m.note {
+    if let Some((note, _)) = &m.note {
         return note.clone();
     }
     let pending = if m.changed() {
@@ -461,7 +530,7 @@ fn help(m: &ModsMenu) -> String {
     match m.entries.get(m.cursor) {
         Some(Entry::Mod(e)) if m.state.on(e) => format!("Turn this mod off.{pending}"),
         Some(Entry::Mod(_)) => format!("Turn this mod on.{pending}"),
-        Some(Entry::Broken { .. }) => "This folder is not a mod the game can use.".into(),
+        Some(Entry::Broken { .. }) => "This is not a mod the game can use.".into(),
         None => format!("Show the folder mods go in.{pending}"),
     }
 }
@@ -555,11 +624,14 @@ fn details(
             1,
         );
     }
-    let files = match e.files.len() {
+    let mut files = match e.files.len() {
         0 => "Replaces no files".to_owned(),
         1 => "Replaces 1 file".to_owned(),
         n => format!("Replaces {n} files"),
     };
+    if !e.packed {
+        files.push_str("      Folder mod");
+    }
     let (state, colour) = if on { ("On", GOLD) } else { ("Off", DIM) };
     art.text(f, state, [x, top + 58.], 15., 0, colour, 1);
     art.text(f, &files, [x + 44., top + 60.], 12., 0, DIM, 1);
@@ -627,10 +699,10 @@ pub fn draw(
     menu.advance(time.delta_secs().min(0.1));
     // The logo of the mod under the cursor, read when first shown.
     if let Some(Entry::Mod(e)) = m.entries.get(m.cursor)
-        && let Some(path) = &e.logo
+        && let Some(source) = &e.logo
         && !m.logos.contains_key(&e.id)
     {
-        let logo = load_logo(path, &mut images, f);
+        let logo = load_logo(source, &mut images, f);
         m.logos.insert(e.id.clone(), logo);
     }
 
@@ -752,15 +824,7 @@ pub fn draw(
                 WARN,
                 1,
             );
-            let y = paragraph(
-                art,
-                f,
-                "This folder was left out.",
-                14.,
-                WHITE,
-                left,
-                top + 40.,
-            );
+            let y = paragraph(art, f, "This was left out.", 14., WHITE, left, top + 40.);
             paragraph(art, f, why, 14., WARN, left, y + 4.);
         }
         None => {
@@ -773,7 +837,7 @@ pub fn draw(
             y = paragraph(
                 art,
                 f,
-                "To add a mod, put its folder in:",
+                "To add a mod, put its .kh2mod file in:",
                 14.,
                 WHITE,
                 left,
@@ -791,7 +855,7 @@ pub fn draw(
             paragraph(
                 art,
                 f,
-                "It shows up in this list right away. Each mod is a folder with a mod.json in it.",
+                "It shows up in this list right away. There is nothing to unpack.",
                 14.,
                 WHITE,
                 left,
@@ -800,11 +864,18 @@ pub fn draw(
         }
     }
     if let Some(t) = description.first() {
-        let colour = if m.note.is_some() { WARN } else { WHITE };
+        let colour = match &m.note {
+            Some((_, true)) => WARN,
+            Some((_, false)) => GOLD,
+            None => WHITE,
+        };
         slot_text(art, f, t, &help(m), colour);
     }
     let hints = match (m.ask.is_some(), m.entries.get(m.cursor)) {
         (true, _) => "Enter  Decide      Esc  Back",
+        (_, Some(Entry::Mod(e))) if !e.packed => {
+            "Enter  On / Off      Insert  Export .kh2mod      Esc  Back"
+        }
         (_, Some(Entry::Mod(_))) => "Enter  On / Off      Esc  Back",
         (_, Some(Entry::Broken { .. })) => "Esc  Back",
         (_, None) => "Enter  Open      Esc  Back",

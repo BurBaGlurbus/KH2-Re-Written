@@ -241,7 +241,7 @@ pub(crate) struct Press {
     decide_held: bool,
     pub(crate) back: bool,
     delete: bool,
-    insert: bool,
+    pub(crate) insert: bool,
     /// What opens the overlay: Esc, the pad's Square.
     esc: bool,
     square: bool,

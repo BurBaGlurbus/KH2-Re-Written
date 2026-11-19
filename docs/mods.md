@@ -1,20 +1,24 @@
 # Mods
 
-A mod is a folder you drop into the game's `mods` folder. The title screen's **MODS** row lists every mod with its logo, name and description, and turns each one on or off.
+A mod is one file ending in `.kh2mod`. Drop it into the game's `mods` folder and it is installed: there is nothing to unpack. The title screen's **MODS** row lists every mod with its logo, name and description, and turns each one on or off.
 
 Mods are an addition of the rewrite; the original game has none.
 
 ## Install a mod
 
-1. Download the mod. If it came as a `.zip`, unpack it. You should end up with one folder that has a `mod.json` in it.
-2. Put that folder in the `mods` folder. The quickest way to find it: start the game, choose **MODS** on the title screen, then **Open mods folder**.
+1. Download the mod's `.kh2mod` file.
+2. Put it in the `mods` folder. The quickest way to find the folder: start the game, choose **MODS** on the title screen, then **Open mods folder**.
 3. Go back to the Mods screen. The mod is in the list already; there is no need to restart to see it.
 4. A new mod is **On** unless its author made it start off. Press Enter (or the confirm button) on a mod to switch it On or Off.
 5. Leave the screen with Esc. If you changed anything, the game asks to restart; say **Yes** and the change is in.
 
-To remove a mod, turn it Off, or delete its folder.
+To remove a mod, turn it Off, or delete its file.
+
+A mod that came as a `.zip` works the same way, without renaming it. Only `.7z` and `.rar` files have to be unpacked first.
 
 ### Where the mods folder is
+
+The game makes the folder the first time it is opened, with a short note in it.
 
 | How you run the game | The mods folder |
 | --- | --- |
@@ -22,13 +26,13 @@ To remove a mod, turn it Off, or delete its folder.
 | Built from this repository | `mods` at the top of the checkout |
 | Android | `Internal storage/KH2RW/mods` |
 
-The Mods screen makes the folder if it is missing, and its **Open mods folder** row shows the folder's full path.
+The Mods screen's **Open mods folder** row shows the folder's full path.
 
 ### If something is wrong
 
-- A row with **!** is a folder the game could not use as a mod. Select it to read why: there is no `mod.json`, the `mod.json` has a mistake (the line is given), or it is an archive that still needs unpacking. The rest of your mods are not affected.
+- A row with **!** is something the game could not use as a mod. Select it to read why: the file is not a readable archive, there is no `mod.json` in it, or the `mod.json` has a mistake (the line is given). The rest of your mods are not affected.
 - Orange lines under a mod's description are warnings: its logo could not be shown, a file of it matches nothing in the game, or another mod replaces the same file. The mod still loads.
-- If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read. Turn mods off on the Mods screen, or move their folders out of the mods folder, until you find which.
+- If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read. Turn mods off on the Mods screen, or move them out of the mods folder, until you find which.
 
 ### Is it safe?
 
@@ -38,7 +42,12 @@ Your installed copy of Kingdom Hearts is never changed. The game reads a mod's f
 
 ## Make a mod
 
-Copy [`docs/mod-template`](mod-template/) and rename the copy. It has everything a mod needs:
+You build a mod as a plain folder, try it, then export it as a `.kh2mod` to share.
+
+1. Copy [`docs/mod-template`](mod-template/) into the `mods` folder and rename the copy. A folder with a `mod.json` in it is a mod already, and the game lists it.
+2. Edit `mod.json`, replace `logo.png`, and put your replacement files in `files`.
+3. Open **MODS** on the title screen. Anything wrong with the mod is written there in orange.
+4. When it works, select it on the Mods screen and press **Insert** (Start on a gamepad). The game writes `<folder name>.kh2mod` into the mods folder's `exported` folder and opens that folder. That file is what you give to players.
 
 ```
 my-mod/
@@ -46,6 +55,16 @@ my-mod/
   logo.png        the mod's picture
   files/          the replacement files
 ```
+
+Nothing in `exported` is loaded, so your folder and its export never count as two mods.
+
+### A .kh2mod is a ZIP file
+
+`.kh2mod` is an ordinary ZIP archive under another name, with `mod.json` at its top. You can make one without the game: zip the mod's folder (in Windows, right-click it and choose "Compress to ZIP file") and rename the result from `.zip` to `.kh2mod`. Zipping the folder itself or only what is in it both work.
+
+To look inside one, rename it to `.zip` and open it.
+
+Password-protected archives cannot be read, and neither can archives packed with a method other than Deflate or Store (the usual ones).
 
 ### mod.json
 
@@ -62,11 +81,11 @@ my-mod/
 
 | Field | Needed | What it is |
 | --- | --- | --- |
-| `name` | recommended | Shown in the list (up to 48 characters). Without it the folder's name is shown, with a warning. |
+| `name` | recommended | Shown in the list (up to 48 characters). Without it the mod's file name is shown, with a warning. |
 | `author` | no | Shown as "By ...". |
 | `version` | no | Shown as "Version ...". Text or a number. |
 | `description` | no | Up to 600 characters. `\n` starts a new line. |
-| `logo` | no | A PNG inside the mod's folder. Left out, `logo.png` is used when it is there. |
+| `logo` | no | A PNG inside the mod. Left out, `logo.png` is used when it is there. |
 | `enabled_by_default` | no | `false` makes the mod start Off until the player turns it on. Default `true`. |
 
 Anything else in the file is ignored, so a later version of the game can add fields without breaking your mod.
@@ -113,21 +132,37 @@ Replacing a file's original pictures alone usually shows no change, because the 
 
 ### When two mods replace the same file
 
-Mods are listed in folder-name order, and the one higher in the list keeps the file. The mod that lost it says so on the Mods screen, with the winner's name and how many files. Rename a folder to change the order; the game then treats it as a new mod, so it goes back to its default On or Off.
+Mods are listed in file-name order, and the one higher in the list keeps the file. The mod that lost it says so on the Mods screen, with the winner's name and how many files. Rename a mod's file to change the order; the game then treats it as a new mod, so it goes back to its default On or Off.
 
 ### Limits
 
-Up to 200 folders are read from the mods folder, and 20,000 files or 16 folders deep in one mod. A replacement larger than the game allows for that kind of file (32 MB for most) is skipped, and the game's own file is used.
+Up to 200 mods are read from the mods folder, and 20,000 files or 16 folders deep in one mod. A replacement larger than the game allows for that kind of file (32 MB for most) is skipped, and the game's own file is used. An export holds files of up to 1 GB each and 4 GB in all.
 
 ### Sharing
 
 Share only what you made. This repository holds no game files and takes none: do not open a pull request that adds a mod containing files taken from the game.
 
+## What the first launch makes
+
+The first time the launcher is opened it makes what the game keeps, where it is missing. Nothing that already exists is changed.
+
+| Made | Where | What it is |
+| --- | --- | --- |
+| `mods` with a `README.txt` | see the table above | Where mods go |
+| `mods.json` | the data folder | Which mods are on |
+| `launcher.json` | the data folder | The launcher's settings: the game folder, preloading, touch controls |
+| `saves` | the data folder | Your save files |
+
+The data folder is `%LOCALAPPDATA%\KH2FinalRewrite` on Windows, `~/.local/share/KH2FinalRewrite` on Linux and `Internal storage/KH2RW/KH2FinalRewrite` on Android (a build run from its checkout uses the checkout's `.local/test-room`).
+
+The game's own settings file, `kh2fm-settings.json`, is written a moment later, when you answer the keyboard layout question the title asks on a first run. It is not made ahead, because a missing file is how the title knows to ask.
+
 ## For developers
 
-- The code is `source/main/src/mods.rs` (reading the folder, `mods.json`, applying at start), `source/main/src/mods/screen.rs` (the screen) and `source/data/src/mod_files.rs` (the table the package readers ask).
-- Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by folder name.
+- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask) and `source/data/src/zip_archive.rs` (the ZIP reader and writer).
+- A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
+- Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.
 - Every session still binds and verifies the installed source as before; a mod never changes what is checked.
 - Unattended runs (`--autoplay...`, tours, the chain test) load no mods, so captures and comparisons stay on the installed files. `KH2RW_MODS_DIR=<folder>` names another mods folder, lets an unattended run load it, and keeps that run's `mods.json` in that folder.
-- Scripted checks of the screen: `title ... --autoplay-settings <dir>` with `KH2RW_TITLE_PRESSES=700:down,760:decide` (the title's rows), `KH2RW_MODS_SCREEN=<tick>:<up|down|decide|back|left|right>,...` and `KH2RW_TITLE_CAPTURES=<ticks>`.
+- Scripted checks of the screen: `title ... --autoplay-settings <dir>` with `KH2RW_TITLE_PRESSES=700:down,760:decide` (the title's rows), `KH2RW_MODS_SCREEN=<tick>:<up|down|decide|back|insert|left|right>,...` and `KH2RW_TITLE_CAPTURES=<ticks>`.
