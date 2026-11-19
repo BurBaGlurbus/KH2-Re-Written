@@ -19,13 +19,15 @@
 //! - `kh2msg`: messages replaced or added in a message file, from the
 //!   mod's lists of texts (`data::message_write`), in the International
 //!   encoding;
+//! - `listpatch`: the game's tables changed from the mod's YAML lists, for
+//!   the list types `data::game_lists` knows;
 //! - a source of type `internal`: one of the game's own files, as
 //!   installed, in another's place;
 //! - a method the patcher does not know, as `copy` (its own fallback).
 //!
 //! What is not: the other methods that build game data from text or
-//! pictures (`listpatch`, `areadatascript`, `spawnpoint`, `bdscript`,
-//! `imgd`, `imgz`, `fac`, `synthpatch`), Japanese and Turkish message
+//! pictures (`areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`,
+//! `fac`, `synthpatch`, list types not yet known), Japanese and Turkish message
 //! text, `raw/` files, and `scripts/` and `dlls/` (nothing of a mod is
 //! ever run). Those are left out and the Mods screen says how
 //! many and which. Assets for `platform: ps2` or another game are skipped as
@@ -104,8 +106,7 @@ fn source_file(
 }
 
 /// The methods OpenKH's patcher knows that are not built here.
-const NOT_BUILT: [&str; 12] = [
-    "listpatch",
+const NOT_BUILT: [&str; 11] = [
     "areadatascript",
     "spawnpoint",
     "bdscript",
@@ -153,6 +154,22 @@ fn change(
                 lists.push((file, language.to_owned()));
             }
             (!lists.is_empty()).then_some(Change::Messages(lists))
+        }
+        "listpatch" => {
+            let mut lists = Vec::new();
+            for source in sources {
+                let kind = text(source, "type").to_ascii_lowercase();
+                if !data::game_lists::KINDS.contains(&kind.as_str()) {
+                    out.add(&format!("listpatch of \"{kind}\""));
+                    continue;
+                }
+                let written = text(source, "name");
+                match own_path(written).and_then(|p| find(contents, &p).cloned()) {
+                    Some(file) => lists.push((file, kind)),
+                    None => out.missing.push(written.to_owned()),
+                }
+            }
+            (!lists.is_empty()).then_some(Change::Lists(lists))
         }
         other if NOT_BUILT.contains(&other) => {
             out.add(other);

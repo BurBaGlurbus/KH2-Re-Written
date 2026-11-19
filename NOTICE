@@ -165,6 +165,10 @@ included. Writing messages for the `kh2msg` method (data/src/message_write.rs:
 the text syntax, the command names with their argument forms and the icon
 names) follows MsgSerializer.Text.cs, MsgSerializer.cs,
 InternationalSystemEncode.cs and Msg.cs at the same commit (T732).
+The game tables changed by the `listpatch` method (data/src/game_lists.rs:
+record layouts, field and enum member names, merge rules) follow BaseTable.cs,
+the record classes under OpenKh.Kh2/SystemData and OpenKh.Kh2/Battle, and
+PatchList in PatcherProcessor.cs at the same commit (T733).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

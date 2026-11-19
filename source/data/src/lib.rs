@@ -16,6 +16,7 @@ pub mod event_script;
 pub mod event_viewer;
 pub mod font;
 pub mod font_cell;
+pub mod game_lists;
 pub mod gummi_stage;
 pub mod gummi_table;
 pub mod hd_image;

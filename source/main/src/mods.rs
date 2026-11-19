@@ -972,6 +972,24 @@ mod tests {
         assert_eq!(again.len(), 8 + 16 + 2);
         assert!(encode_text("\u{1f600}").is_err() && encode_text("{:nothing}").is_err());
 
+        // A table changed as a mod's listpatch does: a new treasure, then
+        // only what it holds (a record with no world keeps the rest).
+        use data::game_lists::patch;
+        let yaml = |text: &str| data::yaml_subset::parse(text).unwrap();
+        let table = patch("trsr", &[], &yaml("5:\n  ItemId: 0x21\n  World: 2\n")).unwrap();
+        assert_eq!(table, [3, 0, 1, 0, 5, 0, 0x21, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
+        let table = patch("trsr", &table, &yaml("5:\n  ItemId: 7\n")).unwrap();
+        assert_eq!((table[6], table[9], table.len()), (7, 2, 16));
+        // A keyed list: the record with the same id replaced, another added,
+        // an enum by its name.
+        let cmd = patch("cmd", &[], &yaml("- Id: 9\n  CmdIcon: Magic\n  Cost: 3\n")).unwrap();
+        let cmd = patch("cmd", &cmd, &yaml("- Id: 9\n  Cost: 4\n- Id: 10\n")).unwrap();
+        assert_eq!(
+            (cmd.len(), cmd[4], cmd[8 + 7], cmd[8 + 28]),
+            (8 + 96, 2, 0, 4)
+        );
+        assert!(patch("cmd", &[], &yaml("- Id: 1\n  CmdIcon: Nothing\n")).is_err());
+
         // The first launch's files: made once, and what is there is kept.
         let fresh = root.join("fresh");
         let made = make_first_files(&fresh.join("mods"), &fresh);

@@ -128,6 +128,9 @@ pub enum Change {
     /// YAML list of `id` and texts by language, and the language to take)
     /// replaced or added.
     Messages(Vec<(Source, String)>),
+    /// `listpatch`: it is one of the game's tables; these YAML lists (each
+    /// with its list type) merged in (`game_lists`).
+    Lists(Vec<(Source, String)>),
 }
 
 /// `old` (the file or entry as it is; nothing for a new one) with `change`
@@ -161,6 +164,19 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
                 }
             }
             crate::message_write::patch_messages(old, &changes)
+        }
+        Change::Lists(lists) => {
+            let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+            let mut table = old.to_vec();
+            for (list, kind) in lists {
+                let name = list.describe();
+                let text = String::from_utf8_lossy(&list.read(limit)?).into_owned();
+                let parsed = crate::yaml_subset::parse(&text)
+                    .map_err(|e| invalid(format!("{name}: {e}")))?;
+                table = crate::game_lists::patch(kind, &table, &parsed)
+                    .map_err(|e| invalid(format!("{name}: {e}")))?;
+            }
+            Ok(table)
         }
     }
 }
