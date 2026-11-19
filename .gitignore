@@ -16,6 +16,7 @@
 !/.cargo/config.toml
 !/build.bat
 !/build-mobile.bat
+!/build-creator-tools.bat
 !/build.sh
 !/.github/workflows/*.yml
 !/.github/pull_request_template.md

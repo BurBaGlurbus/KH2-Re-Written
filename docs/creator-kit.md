@@ -133,7 +133,7 @@ a spell earned through an item, Donald's spells.
 
 ## The window: `KH2RW Creator Kit.exe`
 
-Its own program beside the launcher (`source/main/src/creator_app.rs`, built by `build.bat`). It edits the same
+Its own program beside the launcher (`source/main/src/creator_app.rs`), built by `build-creator-tools.bat`. It edits the same
 recipe files the command and the game read, so nothing made in it is out of reach of a text editor or an assistant.
 
 - The first page lists the folder mods of the game's mods folder, and makes a new one.
@@ -149,8 +149,8 @@ It draws as the launcher does, with the system's fonts and no picture of the gam
 
 ## The command: `kh2create`
 
-A small program with no window (`source/creator`). `build.bat` builds it with the launcher and leaves
-`kh2create.exe` beside `KH2RW Launcher.exe`; `cargo build -p creator` builds it alone:
+A small program with no window (`source/creator`). `build-creator-tools.bat` builds it with the window and
+leaves `kh2create.exe` beside `KH2RW Launcher.exe`; `cargo build -p creator` builds it alone:
 
 | Command | What it does | Built |
 | --- | --- | --- |

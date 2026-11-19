@@ -48,6 +48,7 @@ The full suite was not run, per the project's instruction.
 `tools/Build-Launcher.ps1` (what `build.bat` runs) now also builds `kh2create` with the launcher's profile and
 keeps `kh2create.exe` when it clears the output folder's other programs. `kh2create preview` finds the game beside
 it as `KH2RW.exe` or as `KH2RW Launcher.exe`.
+(Since T742 the Creator Kit's programs are built by `build-creator-tools.bat`, not by `build.bat`.)
 
 | Check | Result |
 | --- | --- |
