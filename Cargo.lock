@@ -1925,6 +1925,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "creator"
+version = "0.1.2"
+dependencies = [
+ "data",
+ "serde_json",
+ "validation",
+]
+
+[[package]]
 name = "criterion"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3005,6 +3014,7 @@ dependencies = [
  "audio",
  "bevy",
  "collision",
+ "creator",
  "data",
  "effect",
  "enemy",

@@ -27,6 +27,9 @@
 !/validation/src/**/*.rs
 !/source/data/Cargo.toml
 !/source/data/src/**/*.rs
+# The Creator Kit: recipes, the guide and the kh2create command.
+!/source/creator/Cargo.toml
+!/source/creator/src/**/*.rs
 !/source/audio/Cargo.toml
 !/source/audio/src/**/*.rs
 !/source/movie/Cargo.toml

@@ -1,0 +1,279 @@
+//! Recipes: the plain files under a mod's `create` folder.
+//!
+//! An attack recipe, `create/attacks/<name>.json`:
+//!
+//! ```json
+//! {
+//!   "name": "Sky Breaker",
+//!   "for": "sora",
+//!   "animation": 165,
+//!   "like": 5,
+//!   "when": { "air": false, "finisher": false, "distance": [0, 300] },
+//!   "hits": [ { "frames": [8, 20], "like": 126, "power": 300 } ]
+//! }
+//! ```
+//!
+//! `animation` is the motion it plays a copy of, `like` the existing
+//! attack whose conditions it starts from (and ahead of which it is
+//! chosen), `when` what differs from those, and each of `hits` a window of
+//! frames with the attack row it copies and what differs from that. A
+//! recipe holds none of the new numbers; `data::creations` picks them.
+use data::creations::{AttackCreation, Hit};
+use serde_json::{Map, Value};
+
+/// Where a mod's recipes are, and the attacks among them.
+pub const FOLDER: &str = "create";
+pub const ATTACKS: &str = "create/attacks";
+
+/// One thing wrong with a recipe, in words a person or a program can act
+/// on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The field, as a path (`hits[0].frames`); empty for the whole file.
+    pub field: String,
+    pub problem: String,
+    /// What would be right.
+    pub expected: String,
+}
+
+impl Problem {
+    fn new(field: &str, problem: &str, expected: &str) -> Self {
+        Self {
+            field: field.to_owned(),
+            problem: problem.to_owned(),
+            expected: expected.to_owned(),
+        }
+    }
+
+    /// One sentence.
+    pub fn sentence(&self) -> String {
+        if self.field.is_empty() {
+            format!("{} (expected {})", self.problem, self.expected)
+        } else {
+            format!(
+                "\"{}\" {} (expected {})",
+                self.field, self.problem, self.expected
+            )
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::json!({"field": self.field, "problem": self.problem, "expected": self.expected})
+    }
+}
+
+/// The game files of a character a recipe can be `for`.
+pub struct Character {
+    pub name: &'static str,
+    pub battle_file: &'static str,
+    pub body_set: &'static str,
+    pub weapon_set: &'static str,
+    pub record_set: usize,
+}
+
+/// (Sora's attack set is pointer slot 1 of `ptya`, his object's own.)
+pub const CHARACTERS: [Character; 1] = [Character {
+    name: "sora",
+    battle_file: "00battle.bin",
+    body_set: "obj/P_EX100.mset",
+    weapon_set: "obj/W_EX010.mset",
+    record_set: 1,
+}];
+
+fn number(
+    map: &Map<String, Value>,
+    at: &str,
+    key: &str,
+    (low, high): (i64, i64),
+    needed: bool,
+) -> Result<Option<i64>, Problem> {
+    let field = format!("{at}{key}");
+    let expected = format!("a whole number from {low} to {high}");
+    match map.get(key) {
+        None | Some(Value::Null) if needed => Err(Problem::new(&field, "is missing", &expected)),
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .filter(|v| (low..=high).contains(v))
+            .map(Some)
+            .ok_or_else(|| Problem::new(&field, "is not a number in range", &expected)),
+    }
+}
+
+fn flag(map: &Map<String, Value>, at: &str, key: &str) -> Result<Option<bool>, Problem> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Problem::new(
+            &format!("{at}{key}"),
+            "is not true or false",
+            "true or false",
+        )),
+    }
+}
+
+/// Two numbers written as a list: `[first, last]`.
+fn pair(map: &Map<String, Value>, at: &str, key: &str) -> Result<Option<[f64; 2]>, Problem> {
+    let bad = || {
+        Problem::new(
+            &format!("{at}{key}"),
+            "is not two numbers with the smaller first",
+            "a list like [0, 300]",
+        )
+    };
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) if items.len() == 2 => {
+            match (items[0].as_f64(), items[1].as_f64()) {
+                (Some(a), Some(b)) if a <= b => Ok(Some([a, b])),
+                _ => Err(bad()),
+            }
+        }
+        Some(_) => Err(bad()),
+    }
+}
+
+/// An attack recipe's text as a creation. `mod_name` and `file` (the
+/// recipe's file name without `.json`) name it in messages.
+pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation, Problem> {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let value: Value = serde_json::from_slice(text).map_err(|e| {
+        Problem::new(
+            "",
+            &format!("the file is not valid JSON: {e}"),
+            "one { ... } block",
+        )
+    })?;
+    let map = value
+        .as_object()
+        .ok_or_else(|| Problem::new("", "the file is not a { ... } block", "one { ... } block"))?;
+    let name = map
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(file);
+    let who = map.get("for").and_then(Value::as_str).unwrap_or("sora");
+    let known: Vec<&str> = CHARACTERS.iter().map(|c| c.name).collect();
+    let character = CHARACTERS
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(who))
+        .ok_or_else(|| {
+            Problem::new(
+                "for",
+                &format!("names \"{who}\", which the kit does not know"),
+                &format!("one of: {}", known.join(", ")),
+            )
+        })?;
+    let empty = Map::new();
+    let when = match map.get("when") {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Object(when)) => when,
+        Some(_) => {
+            return Err(Problem::new(
+                "when",
+                "is not a { ... } block",
+                "a { ... } block",
+            ));
+        }
+    };
+    let hits_given = map
+        .get("hits")
+        .and_then(Value::as_array)
+        .filter(|h| !h.is_empty() && h.len() <= 8)
+        .ok_or_else(|| {
+            Problem::new(
+                "hits",
+                "is missing or empty",
+                "a list of one to eight hit windows",
+            )
+        })?;
+    let mut hits = Vec::with_capacity(hits_given.len());
+    for (i, hit) in hits_given.iter().enumerate() {
+        let at = format!("hits[{i}].");
+        let hit = hit.as_object().ok_or_else(|| {
+            Problem::new(
+                &format!("hits[{i}]"),
+                "is not a { ... } block",
+                "a { ... } block",
+            )
+        })?;
+        let frames = pair(hit, &at, "frames")?
+            .filter(|f| f[0] >= 0. && f[1] <= 30_000.)
+            .ok_or_else(|| {
+                Problem::new(
+                    &format!("{at}frames"),
+                    "is missing or out of range",
+                    "the first and last frame of the hit, like [8, 20]",
+                )
+            })?;
+        hits.push(Hit {
+            frames: [frames[0] as i16, frames[1] as i16],
+            like: number(hit, &at, "like", (0, 65_535), true)?.unwrap_or(0) as u16,
+            power: number(hit, &at, "power", (0, 65_535), false)?.map(|v| v as u16),
+            element: number(hit, &at, "element", (0, 255), false)?.map(|v| v as u8),
+        });
+    }
+    Ok(AttackCreation {
+        name: format!("{mod_name}: {name}"),
+        battle_file: character.battle_file.to_owned(),
+        body_set: character.body_set.to_owned(),
+        weapon_set: character.weapon_set.to_owned(),
+        record_set: character.record_set,
+        animation: number(map, "", "animation", (0, 3999), true)?.unwrap_or(0) as u16,
+        like_record: number(map, "", "like", (0, 255), true)?.unwrap_or(0) as u8,
+        air: flag(when, "when.", "air")?,
+        finisher: flag(when, "when.", "finisher")?,
+        distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
+        hits,
+    })
+}
+
+/// A starter attack recipe: Sora's first ground swing with more power.
+pub fn starter_attack(name: &str) -> String {
+    let name = serde_json::to_string(name).unwrap_or_else(|_| "\"New Attack\"".into());
+    format!(
+        "{{\n  \"name\": {name},\n  \"for\": \"sora\",\n  \"animation\": 151,\n  \"like\": 5,\n  \"when\": {{ \"air\": false, \"finisher\": false }},\n  \"hits\": [\n    {{ \"frames\": [15, 23], \"like\": 126, \"power\": 200 }}\n  ]\n}}\n"
+    )
+}
+
+/// The JSON Schema of an attack recipe, for editors and assistants.
+pub const ATTACK_SCHEMA: &str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Creator Kit attack recipe",
+  "type": "object",
+  "required": ["animation", "like", "hits"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "description": "The attack's name, for messages. Defaults to the file's name." },
+    "for": { "enum": ["sora"], "description": "Whose attack it is." },
+    "animation": { "type": "integer", "minimum": 0, "maximum": 3999, "description": "The number of the existing animation it plays a copy of. See `kh2create list attacks`." },
+    "like": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The id of the existing attack whose conditions it starts from. The new attack is chosen ahead of that one wherever both fit." },
+    "when": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What differs from the attack it is like. Leave a field out to keep that attack's value.",
+      "properties": {
+        "air": { "type": "boolean", "description": "true: only in the air. false: only on the ground." },
+        "finisher": { "type": "boolean", "description": "true: only as the combo's last hit. false: only before it." },
+        "distance": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Nearest and farthest distance to the target, like [0, 300]." }
+      }
+    },
+    "hits": {
+      "type": "array", "minItems": 1, "maxItems": 8,
+      "description": "The windows of frames in which the weapon hits.",
+      "items": {
+        "type": "object",
+        "required": ["frames", "like"],
+        "additionalProperties": false,
+        "properties": {
+          "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "First and last frame of the window, like [15, 23]." },
+          "like": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "The existing damage row this hit copies. See `kh2create list attacks`." },
+          "power": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Damage strength. Left out: the copied row's." },
+          "element": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Element number. Left out: the copied row's." }
+        }
+      }
+    }
+  }
+}
+"#;

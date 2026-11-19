@@ -1,0 +1,23 @@
+[package]
+name = "creator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "creator"
+path = "src/lib.rs"
+
+# The Creator Kit's command (docs/creator-kit.md): no window, no game engine.
+[[bin]]
+name = "kh2create"
+path = "src/main.rs"
+
+[dependencies]
+data = { path = "../data" }
+validation = { path = "../../validation" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

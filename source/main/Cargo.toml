@@ -16,6 +16,7 @@ area = { path = "../game/area" }
 collision = { path = "../game/collision" }
 event = { path = "../game/event" }
 data = { path = "../data" }
+creator = { path = "../creator" }
 player = { path = "../game/player" }
 enemy = { path = "../game/enemy" }
 save = { path = "../game/save" }

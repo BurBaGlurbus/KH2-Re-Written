@@ -3,8 +3,9 @@
 A tool for making new things for the game, not only replacing files: attacks, abilities, spells and animations. It is
 an addition of the rewrite. The original has no such tool, and nothing here is a claim about the original.
 
-Status: design and first slice in progress on branch `wt/creator-tool` (T736). This page says what is decided, what
-is built, and what is still a plan. Sections marked **Plan** are not built.
+Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736), and the `kh2create` command with `new`,
+`add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737). **Plan:** everything
+else on this page. Sections marked **Plan** are not built.
 
 ## Who it is for
 
@@ -47,19 +48,23 @@ my-mod/
   CREATING.md        the guide for people and for an AI, written by `kh2create new`
 ```
 
-A recipe names things; it holds no ids. **Plan** for the attack recipe's fields:
+A recipe holds no ids for the new thing. The attack recipe as built (`source/creator/src/recipe.rs`, schema in
+every mod's `create/schemas/attack.schema.json`):
 
 ```json
 {
   "name": "Sky Breaker",
-  "help": "A rising finisher that launches the target.",
   "for": "sora",
-  "animation": { "copy": "sora:ground-finisher", "speed": 1.0 },
-  "when": { "on": "ground", "finisher": true, "target_distance": [0, 300] },
-  "hits": [ { "frames": [12, 20], "like": "sora:ground-finisher", "power": 120, "element": "physical" } ],
-  "unlock": { "ability": "Sky Breaker", "ap": 3 }
+  "animation": 154,
+  "like": 5,
+  "when": { "air": false, "finisher": false, "distance": [0, 300] },
+  "hits": [ { "frames": [23, 38], "like": 130, "power": 400 } ]
 }
 ```
+
+`animation`, `like` and a hit's `like` are numbers of things the game already has, found with `kh2create list
+attacks`. **Plan:** names in their place (`"sora:ground-finisher"`), element names, animation speed, the height and
+angle bands, and `"unlock"` for the ability that gates the attack.
 
 When the mod loads, the kit turns each recipe into the same kind of changes an OpenKH mod makes (`data::mod_files::Change`):
 new rows in `ptya`, `atkp` and `item`, new messages, and new slots in the body's and the weapon's motion sets. It picks
@@ -70,19 +75,20 @@ short and makes a wrong value hard to write.
 
 ## The command: `kh2create`
 
-**Plan.** A small program beside the launcher, with no window:
+A small program with no window (`source/creator`, built with `cargo build -p creator`):
 
-| Command | What it does |
-| --- | --- |
-| `kh2create new <folder>` | Makes a mod folder with `mod.json`, a logo, one example of each recipe and `CREATING.md` |
-| `kh2create add attack <name>` | Writes a filled-in starter recipe (also `ability`, `magic`, `animation`) |
-| `kh2create check [folder]` | Reads every recipe and says what is wrong, with the file, the field and what was expected |
-| `kh2create list <what>` | Shows what the installed game has to build from: `attacks`, `animations`, `effects`, `sounds`, `abilities`, `spells` |
-| `kh2create preview [folder]` | Starts the game in the test room with the mod on and its creations unlocked |
-| `kh2create pack [folder]` | Writes the `.kh2mod` |
+| Command | What it does | Built |
+| --- | --- | --- |
+| `kh2create new <folder>` | Makes a mod folder with `mod.json`, a logo, an example attack, the schema and `CREATING.md` | yes |
+| `kh2create add attack <name>` | Writes a filled-in starter recipe | yes (`ability`, `magic`, `animation`: plan) |
+| `kh2create check [folder]` | Reads every recipe and says what is wrong, with the file, the field and what was expected; when it finds the installed game it also builds each recipe against it | yes |
+| `kh2create list attacks` | Sora's existing attacks in the order the game tries them, with their animation, hit frames, damage row and power | yes (`effects`, `sounds`, `abilities`, `spells`: plan) |
+| `kh2create pack [folder]` | Writes the `.kh2mod` | yes |
+| `kh2create preview [folder]` | Starts the game in the test room with the mod on and its creations unlocked | plan |
 
-Every command takes `--json` and then prints one JSON object, so a program can read the answer. `check` exits with
-0 when the mod is good and 1 when it is not.
+`check`, `list` and the others take `--json` and then print one JSON object, so a program can read the answer.
+`check` exits with 0 when the mod is good and 1 when it is not. It finds the game through the launcher's own
+settings, binds and checks it as every program of the rewrite does, and only reads it.
 
 ## Made for an AI
 

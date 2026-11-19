@@ -1,0 +1,245 @@
+//! The installed game, for the `kh2create` command: found through the
+//! launcher's own settings, bound and checked as every program of the
+//! rewrite does, and only read.
+use data::path_lookup::Library;
+use data::probe_source::ProbeSource;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Names another game folder and source manifest than the launcher's.
+pub const GAME_ENV: &str = "KH2RW_GAME";
+pub const MANIFEST_ENV: &str = "KH2RW_MANIFEST";
+const READ_LIMIT: u32 = 64 << 20;
+
+/// The installed game's files, by the path the game uses.
+pub struct Game {
+    library: Mutex<Library>,
+    pub folder: PathBuf,
+}
+
+/// The folders the launcher may keep its settings in: `.local/test-room`
+/// near the program or the current folder (a build in its checkout), then
+/// `KH2FinalRewrite` under the system's local data folder.
+fn settings_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    let starts = [
+        std::env::current_exe().ok(),
+        std::env::current_dir().ok().map(|d| d.join("x")),
+    ];
+    for start in starts.into_iter().flatten() {
+        for up in start.ancestors().skip(1).take(5) {
+            folders.push(up.join(".local/test-room"));
+        }
+    }
+    folders.extend(validation::host::local_data_root().map(|d| d.join("KH2FinalRewrite")));
+    folders
+}
+
+impl Game {
+    /// Finds and opens the game the launcher last used (or the one the
+    /// environment names). The reason, in words, when there is none.
+    pub fn find() -> Result<Self, String> {
+        let named = std::env::var_os(GAME_ENV).zip(std::env::var_os(MANIFEST_ENV));
+        let (folder, manifest) = match named {
+            Some((folder, manifest)) => (PathBuf::from(folder), PathBuf::from(manifest)),
+            None => settings_folders()
+                .iter()
+                .find_map(|dir| {
+                    let text = std::fs::read(dir.join("launcher.json")).ok()?;
+                    let value: serde_json::Value = serde_json::from_slice(&text).ok()?;
+                    Some((
+                        PathBuf::from(value.get("game_folder")?.as_str()?),
+                        PathBuf::from(value.get("manifest")?.as_str()?),
+                    ))
+                })
+                .ok_or(
+                    "the game folder is not known yet: start the game once so the launcher finds it"
+                        .to_owned(),
+                )?,
+        };
+        Self::open(&folder, &manifest)
+    }
+
+    pub fn open(folder: &Path, manifest: &Path) -> Result<Self, String> {
+        let source = ProbeSource::bind_session(folder, manifest)
+            .and_then(|source| {
+                source.verify_session()?;
+                Ok(source)
+            })
+            .map_err(|e| format!("the game folder could not be checked: {e}"))?;
+        let library = Library::open(&source)
+            .map_err(|e| format!("the game's files could not be opened: {e}"))?;
+        Ok(Self {
+            library: Mutex::new(library),
+            folder: folder.to_path_buf(),
+        })
+    }
+
+    /// The game's own file at `path`.
+    pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        let mut library = self
+            .library
+            .lock()
+            .map_err(|_| io::Error::other("the game's files are unavailable"))?;
+        library
+            .read_limited(path, READ_LIMIT)
+            .map_err(|e| io::Error::other(e.to_string()))
+    }
+}
+
+/// One hit window of an existing attack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitInfo {
+    pub frames: [i16; 2],
+    pub row: u16,
+    pub power: Option<u16>,
+}
+
+/// One of a character's existing attacks, as a creator needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackInfo {
+    pub id: u8,
+    pub air: bool,
+    pub finisher: bool,
+    /// How it is chosen: against the current target, against any enemy,
+    /// always, or only by the game's own code.
+    pub chosen: &'static str,
+    pub distance: [f32; 2],
+    pub animation: u16,
+    /// The ability bit it needs (0: none).
+    pub ability: u16,
+    pub hits: Vec<HitInfo>,
+}
+
+impl AttackInfo {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id, "air": self.air, "finisher": self.finisher, "chosen": self.chosen,
+            "distance": self.distance, "animation": self.animation, "needs_ability": self.ability,
+            "hits": self.hits.iter().map(|h| serde_json::json!({
+                "frames": h.frames, "row": h.row, "power": h.power})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// One line for a person.
+    pub fn line(&self) -> String {
+        let hits: Vec<String> = self
+            .hits
+            .iter()
+            .map(|h| {
+                format!(
+                    "frames {}-{} row {}{}",
+                    h.frames[0],
+                    h.frames[1],
+                    h.row,
+                    h.power.map_or(String::new(), |p| format!(" (power {p})"))
+                )
+            })
+            .collect();
+        format!(
+            "attack {:>3}: {}{}, chosen {}, distance {}-{}, animation {}{}; hits: {}",
+            self.id,
+            if self.air { "air" } else { "ground" },
+            if self.finisher { " finisher" } else { "" },
+            self.chosen,
+            self.distance[0],
+            self.distance[1],
+            self.animation,
+            if self.ability == 0 {
+                String::new()
+            } else {
+                format!(", needs ability {:#x}", self.ability)
+            },
+            if hits.is_empty() {
+                "none of its own".to_owned()
+            } else {
+                hits.join(", ")
+            }
+        )
+    }
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn bar_entry<'a>(archive: &'a [u8], name: &[u8; 4]) -> io::Result<&'a [u8]> {
+    let table = data::bar::read_bar(archive)?;
+    table
+        .entries
+        .iter()
+        .find(|e| e.name_bytes == *name && e.offset >= 0)
+        .and_then(|e| archive.get(e.offset as usize..e.offset as usize + e.size as usize))
+        .ok_or_else(|| invalid("a table is missing from the game's battle file"))
+}
+
+/// The existing attacks of `character` (a `recipe::CHARACTERS` entry), in
+/// the order the game tries them, each with its weapon's hit windows.
+pub fn attacks(game: &Game, character: &crate::recipe::Character) -> io::Result<Vec<AttackInfo>> {
+    let battle = game.read(character.battle_file)?;
+    let (ptya, atkp) = (bar_entry(&battle, b"ptya")?, bar_entry(&battle, b"atkp")?);
+    let weapon = game.read(character.weapon_set)?;
+    let slots = data::bar::read_bar(&weapon)?;
+    let word = |at: usize| -> io::Result<usize> {
+        ptya.get(at..at + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+            .ok_or_else(|| invalid("the attack table is cut short"))
+    };
+    let offset = word(8 + character.record_set * 4)?;
+    let count = word(offset)?.min(1024);
+    let rows = atkp
+        .get(4..8)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+        .unwrap_or(0);
+    let power = |row: u16| {
+        (0..rows)
+            .filter_map(|i| atkp.get(8 + i * 48..8 + (i + 1) * 48))
+            .find(|r| u16::from_le_bytes([r[2], r[3]]) == row)
+            .map(|r| u16::from_le_bytes([r[6], r[7]]))
+    };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let r = ptya
+            .get(offset + 4 + i * 0x44..offset + 4 + (i + 1) * 0x44)
+            .ok_or_else(|| invalid("the attack table is cut short"))?;
+        let flags = u32::from_le_bytes(r[4..8].try_into().unwrap());
+        let animation = u16::from_le_bytes([r[8], r[9]]);
+        let float = |at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+        // The weapon's first filled slot of this animation.
+        let mut hits = Vec::new();
+        let slot = (0..4)
+            .filter_map(|v| slots.entries.get(usize::from(animation) * 4 + v))
+            .find(|e| e.offset > 0 && e.size > 0);
+        if let Some(e) = slot
+            && let Some(anb) = weapon.get(e.offset as usize..e.offset as usize + e.size as usize)
+        {
+            for table in data::motion_trigger::inspect_anb(anb).unwrap_or_default() {
+                for range in table.records.ranges.iter().filter(|r| r.trigger == 10) {
+                    let row = range.parameters.first().copied().unwrap_or(0) as u16;
+                    hits.push(HitInfo {
+                        frames: [range.start_frame, range.end_frame],
+                        row,
+                        power: power(row),
+                    });
+                }
+            }
+        }
+        out.push(AttackInfo {
+            id: r[0],
+            air: flags & 1 != 0,
+            finisher: flags & 4 != 0,
+            chosen: match r[1] {
+                1 => "against the current target",
+                2 => "against any enemy in reach",
+                3 => "always",
+                _ => "only by the game's own code",
+            },
+            distance: [float(0x20), float(0x24)],
+            animation,
+            ability: u16::from_le_bytes([r[0x40], r[0x41]]),
+            hits,
+        });
+    }
+    Ok(out)
+}

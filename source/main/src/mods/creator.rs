@@ -1,5 +1,6 @@
 //! Creator Kit recipes in a mod (docs/creator-kit.md): the files under a
-//! mod's `create` folder, read into what `data::creations` builds.
+//! mod's `create` folder, read (`creator::recipe`, the same reader the
+//! `kh2create` command checks with) into what `data::creations` builds.
 //! [rewrite design: the original has no such tool]
 //!
 //! An attack recipe, `create/attacks/<name>.json`:
@@ -22,138 +23,9 @@
 //! recipe holds none of the new numbers; `data::creations` picks them.
 //! A recipe with a mistake is left out and the Mods screen says why.
 use super::Contents;
-use data::creations::{AttackCreation, Hit};
-use serde_json::{Map, Value};
+use data::creations::AttackCreation;
 
-/// Where a mod's recipes are.
-pub const FOLDER: &str = "create";
 const RECIPE_LIMIT: u64 = 256 << 10;
-
-/// The game files of a character a recipe can be `for`.
-struct Character {
-    name: &'static str,
-    battle_file: &'static str,
-    body_set: &'static str,
-    weapon_set: &'static str,
-    record_set: usize,
-}
-
-/// (Sora's attack set is pointer slot 1 of `ptya`, his object's own.)
-const CHARACTERS: [Character; 1] = [Character {
-    name: "sora",
-    battle_file: "00battle.bin",
-    body_set: "obj/P_EX100.mset",
-    weapon_set: "obj/W_EX010.mset",
-    record_set: 1,
-}];
-
-fn number(map: &Map<String, Value>, key: &str, low: i64, high: i64) -> Result<Option<i64>, String> {
-    match map.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_i64()
-            .filter(|v| (low..=high).contains(v))
-            .map(Some)
-            .ok_or_else(|| format!("\"{key}\" must be a whole number from {low} to {high}")),
-    }
-}
-
-fn needed(map: &Map<String, Value>, key: &str, low: i64, high: i64) -> Result<i64, String> {
-    number(map, key, low, high)?.ok_or_else(|| format!("\"{key}\" is missing"))
-}
-
-fn flag(map: &Map<String, Value>, key: &str) -> Result<Option<bool>, String> {
-    match map.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(format!("\"{key}\" must be true or false")),
-    }
-}
-
-/// Two numbers written as a list: `[first, last]`.
-fn pair(map: &Map<String, Value>, key: &str) -> Result<Option<[f64; 2]>, String> {
-    match map.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(items)) if items.len() == 2 => {
-            match (items[0].as_f64(), items[1].as_f64()) {
-                (Some(a), Some(b)) if a <= b => Ok(Some([a, b])),
-                _ => Err(format!(
-                    "\"{key}\" must be two numbers, the smaller first, like [0, 300]"
-                )),
-            }
-        }
-        Some(_) => Err(format!("\"{key}\" must be two numbers, like [0, 300]")),
-    }
-}
-
-/// One attack recipe's text as a creation.
-fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation, String> {
-    let value: Value = serde_json::from_slice(text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text))
-        .map_err(|e| format!("it has a mistake: {e}"))?;
-    let map = value.as_object().ok_or("it must be one { ... } block")?;
-    let name = map
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .unwrap_or(file);
-    let who = map.get("for").and_then(Value::as_str).unwrap_or("sora");
-    let character = CHARACTERS
-        .iter()
-        .find(|c| c.name.eq_ignore_ascii_case(who))
-        .ok_or_else(|| {
-            let known: Vec<&str> = CHARACTERS.iter().map(|c| c.name).collect();
-            format!(
-                "\"for\": \"{who}\" is not a character the kit knows ({})",
-                known.join(", ")
-            )
-        })?;
-    let empty = Map::new();
-    let when = match map.get("when") {
-        None | Some(Value::Null) => &empty,
-        Some(Value::Object(when)) => when,
-        Some(_) => return Err("\"when\" must be a { ... } block".into()),
-    };
-    let hits_given = map
-        .get("hits")
-        .and_then(Value::as_array)
-        .filter(|h| !h.is_empty() && h.len() <= 8)
-        .ok_or("\"hits\" must list one to eight hit windows")?;
-    let mut hits = Vec::with_capacity(hits_given.len());
-    for (i, hit) in hits_given.iter().enumerate() {
-        let at = |e: String| format!("hit {}: {e}", i + 1);
-        let hit = hit
-            .as_object()
-            .ok_or_else(|| at("it must be a { ... } block".into()))?;
-        let frames = pair(hit, "frames")
-            .map_err(at)?
-            .ok_or_else(|| at("\"frames\" is missing (like [8, 20])".into()))?;
-        if frames[0] < 0. || frames[1] > 30_000. {
-            return Err(at("\"frames\" must be from 0 up".into()));
-        }
-        hits.push(Hit {
-            frames: [frames[0] as i16, frames[1] as i16],
-            like: needed(hit, "like", 0, 65_535).map_err(at)? as u16,
-            power: number(hit, "power", 0, 65_535)
-                .map_err(at)?
-                .map(|v| v as u16),
-            element: number(hit, "element", 0, 255).map_err(at)?.map(|v| v as u8),
-        });
-    }
-    Ok(AttackCreation {
-        name: format!("{mod_name}: {name}"),
-        battle_file: character.battle_file.to_owned(),
-        body_set: character.body_set.to_owned(),
-        weapon_set: character.weapon_set.to_owned(),
-        record_set: character.record_set,
-        animation: needed(map, "animation", 0, 3999)? as u16,
-        like_record: needed(map, "like", 0, 255)? as u8,
-        air: flag(when, "air")?,
-        finisher: flag(when, "finisher")?,
-        distance: pair(when, "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
-        hits,
-    })
-}
 
 /// The creations in a mod's `create` folder, in file-name order; a recipe
 /// that cannot be read becomes a warning.
@@ -177,7 +49,10 @@ pub(super) fn read(
         let made = source
             .read(RECIPE_LIMIT)
             .map_err(|e| format!("it could not be read: {e}"))
-            .and_then(|text| attack(mod_name, file.trim_end_matches(".json"), &text));
+            .and_then(|text| {
+                ::creator::recipe::attack(mod_name, file.trim_end_matches(".json"), &text)
+                    .map_err(|problem| problem.sentence())
+            });
         match made {
             Ok(creation) => out.push(creation),
             Err(why) => warnings.push(format!("{path} was left out: {why}.")),

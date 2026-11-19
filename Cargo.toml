@@ -15,6 +15,7 @@ members = [
     "source/audio",
     "source/movie",
     "source/data",
+    "source/creator",
     "validation",
     "source/extras/skateboard/source",
     "source/extras/skateboard/engine/skate-disc",
@@ -43,6 +44,7 @@ default-members = [
     "source/audio",
     "source/movie",
     "source/data",
+    "source/creator",
     "validation",
     "source/extras/skateboard/source",
 ]

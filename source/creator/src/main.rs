@@ -1,0 +1,414 @@
+//! `kh2create`: the Creator Kit's command (docs/creator-kit.md). It makes
+//! mod folders and recipes, checks them (against the installed game when
+//! it can find it), lists what the game has to build from, and packs a mod
+//! into a `.kh2mod`. It has no window and runs nothing from a mod.
+use creator::game::{self, Game};
+use creator::recipe::{self, Problem};
+use serde_json::json;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HELP: &str = "kh2create - make things for Kingdom Hearts II Re:Written
+
+  kh2create new <folder> [--name <mod name>]   make a new mod folder with an example and a guide
+  kh2create add attack <name> [folder]         add a starter attack recipe
+  kh2create check [folder] [--json]            check every recipe; exit code 1 when something is wrong
+  kh2create list attacks [--json]              list the game's existing attacks to build from
+  kh2create pack [folder] [--out <file>]       write the mod as one .kh2mod file
+
+The folder defaults to the current one. The manual is CREATING.md in every mod `new` makes.";
+
+/// The template's logo: generated art, no game picture.
+const LOGO: &[u8] = include_bytes!("../../../docs/mod-template/logo.png");
+
+/// A name as a file name: lowercase letters, digits and dashes.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-').to_owned();
+    if out.is_empty() { "new".into() } else { out }
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("{} is already there", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn new(folder: &Path, name: Option<&str>) -> Result<String, String> {
+    if folder.exists() && fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some()) {
+        return Err(format!(
+            "{} is there already and not empty",
+            folder.display()
+        ));
+    }
+    let name = name.map(str::to_owned).unwrap_or_else(|| {
+        folder
+            .file_name()
+            .map_or_else(|| "My Mod".into(), |n| n.to_string_lossy().into_owned())
+    });
+    let manifest = serde_json::to_string_pretty(&json!({
+        "name": name,
+        "author": "Your name",
+        "version": "1.0",
+        "description": "One or two sentences on what this mod adds.",
+        "logo": "logo.png",
+    }))
+    .unwrap_or_default();
+    write_new(&folder.join("mod.json"), (manifest + "\n").as_bytes())?;
+    write_new(&folder.join("logo.png"), LOGO)?;
+    write_new(
+        &folder.join("CREATING.md"),
+        creator::guide::CREATING.as_bytes(),
+    )?;
+    write_new(
+        &folder.join("create/schemas/attack.schema.json"),
+        recipe::ATTACK_SCHEMA.as_bytes(),
+    )?;
+    write_new(
+        &folder.join("create/attacks/example-attack.json"),
+        recipe::starter_attack("Example Attack").as_bytes(),
+    )?;
+    Ok(format!(
+        "Made {}. Read CREATING.md in it, then try: kh2create check {}",
+        folder.display(),
+        folder.display()
+    ))
+}
+
+fn add_attack(folder: &Path, name: &str) -> Result<String, String> {
+    if !folder.join("mod.json").is_file() {
+        return Err(format!(
+            "{} is not a mod folder (no mod.json); make one with: kh2create new <folder>",
+            folder.display()
+        ));
+    }
+    let file = folder
+        .join(recipe::ATTACKS)
+        .join(format!("{}.json", slug(name)));
+    write_new(&file, recipe::starter_attack(name).as_bytes())?;
+    Ok(format!(
+        "Wrote {}. Edit it, then run: kh2create check",
+        file.display()
+    ))
+}
+
+/// The attack recipes of a mod folder: each file's path from the folder
+/// and its text.
+fn recipes(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let dir = folder.join(recipe::ATTACKS);
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            Some((format!("{}/{name}", recipe::ATTACKS), fs::read(&p).ok()?))
+        })
+        .collect()
+}
+
+/// What `check` found: the creations that read, and every problem with its
+/// file.
+struct Checked {
+    creations: Vec<String>,
+    problems: Vec<(String, Problem)>,
+    /// Whether the installed game was found to check against.
+    against_game: Result<(), String>,
+}
+
+fn check(folder: &Path) -> Checked {
+    let mut problems: Vec<(String, Problem)> = Vec::new();
+    let whole = |problem: &str, expected: &str| Problem {
+        field: String::new(),
+        problem: problem.to_owned(),
+        expected: expected.to_owned(),
+    };
+    let mod_name = match fs::read(folder.join("mod.json")) {
+        Err(_) => {
+            problems.push((
+                "mod.json".into(),
+                whole(
+                    "the file is missing",
+                    "a mod.json (make a mod with: kh2create new <folder>)",
+                ),
+            ));
+            String::new()
+        }
+        Ok(text) => {
+            let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text).to_vec();
+            match serde_json::from_slice::<serde_json::Value>(&text) {
+                Ok(v) => match v
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .filter(|n| !n.trim().is_empty())
+                {
+                    Some(name) => name.trim().to_owned(),
+                    None => {
+                        problems.push((
+                            "mod.json".into(),
+                            Problem {
+                                field: "name".into(),
+                                problem: "is missing".into(),
+                                expected: "the mod's name in quotes".into(),
+                            },
+                        ));
+                        String::new()
+                    }
+                },
+                Err(e) => {
+                    problems.push((
+                        "mod.json".into(),
+                        whole(
+                            &format!("the file is not valid JSON: {e}"),
+                            "one { ... } block",
+                        ),
+                    ));
+                    String::new()
+                }
+            }
+        }
+    };
+    let mut made = Vec::new();
+    for (file, text) in recipes(folder) {
+        let stem = file
+            .rsplit('/')
+            .next()
+            .unwrap_or(&file)
+            .trim_end_matches(".json")
+            .to_owned();
+        match recipe::attack(&mod_name, &stem, &text) {
+            Ok(creation) => made.push((file, creation)),
+            Err(problem) => problems.push((file, problem)),
+        }
+    }
+    // Against the installed game: every recipe built alone, so a problem
+    // names its file.
+    let against_game = match Game::find() {
+        Err(why) => Err(why),
+        Ok(game) => {
+            for (file, creation) in &made {
+                let set = data::creations::Set::new(vec![creation.clone()]);
+                let read = |path: &str| game.read(path);
+                for path in set.files() {
+                    let built = read(&path).and_then(|old| set.apply(&path, &old, &read));
+                    if let Err(e) = built {
+                        let text = e.to_string();
+                        let text = text
+                            .strip_prefix(&format!("{}: ", creation.name))
+                            .unwrap_or(&text);
+                        problems.push((
+                            file.clone(),
+                            Problem {
+                                field: String::new(),
+                                problem: text.to_owned(),
+                                expected:
+                                    "numbers the installed game has (see: kh2create list attacks)"
+                                        .into(),
+                            },
+                        ));
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+    };
+    Checked {
+        creations: made
+            .into_iter()
+            .map(|(file, c)| format!("{file}: {}", c.name))
+            .collect(),
+        problems,
+        against_game,
+    }
+}
+
+/// Every file of a mod folder by its path from there (hidden ones and
+/// earlier packs left out).
+fn walk(folder: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.to_ascii_lowercase().ends_with(".kh2mod") {
+            continue;
+        }
+        let path = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => walk(&entry.path(), &path, out),
+            Ok(kind) if kind.is_file() => out.push((path, entry.path())),
+            _ => {}
+        }
+    }
+}
+
+fn pack(folder: &Path, out: Option<&Path>) -> Result<String, String> {
+    if !folder.join("mod.json").is_file() {
+        return Err(format!(
+            "{} is not a mod folder (no mod.json)",
+            folder.display()
+        ));
+    }
+    let folder = fs::canonicalize(folder).map_err(|e| e.to_string())?;
+    let name = folder
+        .file_name()
+        .map_or_else(|| "mod".into(), |n| n.to_string_lossy().into_owned());
+    let target = out.map(Path::to_path_buf).unwrap_or_else(|| {
+        folder
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(format!("{name}.kh2mod"))
+    });
+    let mut files = Vec::new();
+    walk(&folder, "", &mut files);
+    let part = target.with_extension("kh2mod.part");
+    let write = || -> std::io::Result<()> {
+        let mut archive =
+            data::zip_archive::Writer::new(std::io::BufWriter::new(fs::File::create(&part)?));
+        for (path, file) in &files {
+            archive.add(path, &fs::read(file)?)?;
+        }
+        archive.finish()?;
+        fs::rename(&part, &target)
+    };
+    match write() {
+        Ok(()) => Ok(format!(
+            "Wrote {} ({} files). Put it in the game's mods folder.",
+            target.display(),
+            files.len()
+        )),
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            Err(format!("{}: {e}", target.display()))
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let as_json = args.iter().any(|a| a == "--json");
+    args.retain(|a| a != "--json");
+    let mut option = |name: &str| -> Option<String> {
+        let at = args.iter().position(|a| a == name)?;
+        let value = args.get(at + 1).cloned();
+        args.drain(at..(at + 2).min(args.len()));
+        value
+    };
+    let (name, out) = (option("--name"), option("--out"));
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let folder = |at: usize| PathBuf::from(words.get(at).copied().unwrap_or("."));
+    let said = match words.as_slice() {
+        ["new", path] => new(Path::new(path), name.as_deref()),
+        ["add", "attack", attack, ..] => add_attack(&folder(3), attack),
+        ["pack", ..] => pack(&folder(1), out.as_deref().map(Path::new)),
+        ["check", ..] => {
+            let found = check(&folder(1));
+            let good = found.problems.is_empty();
+            if as_json {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": good,
+                        "creations": found.creations,
+                        "checked_against_game": found.against_game.is_ok(),
+                        "game_note": found.against_game.as_ref().err(),
+                        "problems": found.problems.iter().map(|(file, p)| {
+                            let mut v = p.json();
+                            v["file"] = json!(file);
+                            v
+                        }).collect::<Vec<_>>(),
+                    })
+                );
+            } else {
+                for c in &found.creations {
+                    println!("read  {c}");
+                }
+                for (file, p) in &found.problems {
+                    println!("WRONG {file}: {}", p.sentence());
+                }
+                if let Err(why) = &found.against_game {
+                    println!("note  not checked against the game: {why}");
+                }
+                println!(
+                    "{}",
+                    if good {
+                        "The mod is good."
+                    } else {
+                        "The mod has problems; fix them and check again."
+                    }
+                );
+            }
+            return ExitCode::from(u8::from(!good));
+        }
+        ["list", "attacks"] => match Game::find()
+            .and_then(|g| game::attacks(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string()))
+        {
+            Ok(list) => {
+                if as_json {
+                    println!(
+                        "{}",
+                        json!({"character": "sora", "attacks": list.iter().map(game::AttackInfo::json).collect::<Vec<_>>()})
+                    );
+                } else {
+                    println!("Sora's attacks, in the order the game tries them:");
+                    for a in &list {
+                        println!("{}", a.line());
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => Err(e),
+        },
+        _ => {
+            println!("{HELP}");
+            return ExitCode::from(u8::from(!words.is_empty() && words != ["help"]));
+        }
+    };
+    match said {
+        Ok(text) => {
+            if as_json {
+                println!("{}", json!({"ok": true, "message": text}));
+            } else {
+                println!("{text}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            if as_json {
+                println!("{}", json!({"ok": false, "problem": why}));
+            } else {
+                eprintln!("kh2create: {why}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
