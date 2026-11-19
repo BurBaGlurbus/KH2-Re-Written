@@ -249,7 +249,7 @@ fn check(folder: &Path) -> Checked {
                                 field: String::new(),
                                 problem: text.to_owned(),
                                 expected:
-                                    "numbers the installed game has (see: kh2create list attacks, kh2create list spells)"
+                                    "names or numbers the installed game has (see: kh2create list attacks, kh2create list spells)"
                                         .into(),
                             },
                         ));
@@ -522,18 +522,9 @@ fn main() -> ExitCode {
             }
             return ExitCode::from(u8::from(!good));
         }
-        ["list", "attacks"] => match Game::find().and_then(|g| {
-            let mut list = game::attacks(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string())?;
-            // The abilities by name, where the game's messages give one.
-            let abilities = game::abilities(&g).unwrap_or_default();
-            for a in &mut list {
-                a.ability_name = abilities
-                    .iter()
-                    .find(|b| a.ability != 0 && b.bit == a.ability && !b.name.is_empty())
-                    .map(|b| b.name.clone());
-            }
-            Ok(list)
-        }) {
+        ["list", "attacks"] => match Game::find()
+            .and_then(|g| game::attacks(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string()))
+        {
             Ok(list) => {
                 if as_json {
                     println!(

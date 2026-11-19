@@ -6,10 +6,10 @@
 //! {
 //!   "name": "Sky Breaker",
 //!   "for": "sora",
-//!   "animation": 165,
-//!   "like": 5,
+//!   "animation": "guard-break",
+//!   "like": "ground-5",
 //!   "when": { "air": false, "finisher": false, "distance": [0, 300] },
-//!   "hits": [ { "frames": [8, 20], "like": 126, "power": 300 } ],
+//!   "hits": [ { "frames": [8, 20], "like": "ground-5", "power": 300 } ],
 //!   "unlock": { "ability": "Sky Breaker", "help": "A rising swing.", "ap": 2 }
 //! }
 //! ```
@@ -17,11 +17,13 @@
 //! `animation` is the motion it plays a copy of, `like` the existing
 //! attack whose conditions it starts from (and ahead of which it is
 //! chosen), `when` what differs from those, and each of `hits` a window of
-//! frames with the attack row it copies and what differs from that.
+//! frames with the attack row it copies and what differs from that. Each
+//! of the three is an attack's name (`data::creations::attack_names`) or a
+//! number of the game's own.
 //! `unlock` makes a new ability the attack needs; without it the attack is
 //! always available. A recipe holds none of the new numbers;
 //! `data::creations` picks them.
-use data::creations::{AttackCreation, Hit, Unlock};
+use data::creations::{AttackCreation, Hit, Pointer, Unlock};
 use serde_json::{Map, Value};
 
 /// Where a mod's recipes are, and the attacks among them.
@@ -77,6 +79,9 @@ pub struct Character {
     pub system_file: &'static str,
     pub member: u8,
 }
+
+/// The messages the attacks' and abilities' names are read from.
+pub const NAMES_FILE: &str = "msg/us/sys.bar";
 
 /// The languages the game's system messages come in (`msg/<code>/sys.bar`);
 /// a new ability's name goes into each one the installed game has.
@@ -172,6 +177,29 @@ fn number(
             .filter(|v| (low..=high).contains(v))
             .map(Some)
             .ok_or_else(|| Problem::new(&field, "is not a number in range", &expected)),
+    }
+}
+
+/// A thing of the game: its number, or the name of one of the character's
+/// attacks (`kh2create list attacks` prints both).
+fn pointer(
+    map: &Map<String, Value>,
+    at: &str,
+    key: &str,
+    (low, high): (i64, i64),
+) -> Result<Pointer, Problem> {
+    let field = format!("{at}{key}");
+    let expected = format!("a whole number from {low} to {high}, or an attack's name in quotes");
+    match map.get(key) {
+        None | Some(Value::Null) => Err(Problem::new(&field, "is missing", &expected)),
+        Some(Value::String(name)) if !name.trim().is_empty() => {
+            Ok(Pointer::Name(name.trim().to_owned()))
+        }
+        Some(value) => value
+            .as_i64()
+            .filter(|v| (low..=high).contains(v))
+            .map(|v| Pointer::Number(v as u16))
+            .ok_or_else(|| Problem::new(&field, "is not a number in range or a name", &expected)),
     }
 }
 
@@ -284,7 +312,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             })?;
         hits.push(Hit {
             frames: [frames[0] as i16, frames[1] as i16],
-            like: number(hit, &at, "like", (0, 65_535), true)?.unwrap_or(0) as u16,
+            like: pointer(hit, &at, "like", (0, 65_535))?,
             power: number(hit, &at, "power", (0, 65_535), false)?.map(|v| v as u16),
             element: number(hit, &at, "element", (0, 255), false)?.map(|v| v as u8),
         });
@@ -295,8 +323,10 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         body_set: character.body_set.to_owned(),
         weapon_set: character.weapon_set.to_owned(),
         record_set: character.record_set,
-        animation: number(map, "", "animation", (0, 3999), true)?.unwrap_or(0) as u16,
-        like_record: number(map, "", "like", (0, 255), true)?.unwrap_or(0) as u8,
+        system_file: character.system_file.to_owned(),
+        names_file: NAMES_FILE.to_owned(),
+        animation: pointer(map, "", "animation", (0, 3999))?,
+        like_record: pointer(map, "", "like", (0, 255))?,
         air: flag(when, "when.", "air")?,
         finisher: flag(when, "when.", "finisher")?,
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
@@ -324,7 +354,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
 pub fn starter_attack(name: &str) -> String {
     let name = serde_json::to_string(name).unwrap_or_else(|_| "\"New Attack\"".into());
     format!(
-        "{{\n  \"name\": {name},\n  \"for\": \"sora\",\n  \"animation\": 151,\n  \"like\": 5,\n  \"when\": {{ \"air\": false, \"finisher\": false }},\n  \"hits\": [\n    {{ \"frames\": [15, 23], \"like\": 126, \"power\": 200 }}\n  ]\n}}\n"
+        "{{\n  \"name\": {name},\n  \"for\": \"sora\",\n  \"animation\": \"ground-5\",\n  \"like\": \"ground-5\",\n  \"when\": {{ \"air\": false, \"finisher\": false }},\n  \"hits\": [\n    {{ \"frames\": [15, 23], \"like\": \"ground-5\", \"power\": 200 }}\n  ]\n}}\n"
     )
 }
 
@@ -338,9 +368,9 @@ pub const ATTACK_SCHEMA: &str = r#"{
   "properties": {
     "name": { "type": "string", "description": "The attack's name, for messages. Defaults to the file's name." },
     "for": { "enum": ["sora"], "description": "Whose attack it is." },
-    "animation": { "type": "integer", "minimum": 0, "maximum": 3999, "description": "The number of the existing animation it plays a copy of. See `kh2create list attacks` and `kh2create list animations`." },
+    "animation": { "type": ["integer", "string"], "minimum": 0, "maximum": 3999, "description": "The existing animation it plays a copy of: an attack's name for that attack's animation, or an animation's number. See `kh2create list attacks` and `kh2create list animations`." },
     "speed": { "type": "number", "minimum": 0.25, "maximum": 4, "description": "How many times as fast as in the game the animation plays: 2 is twice as fast, 0.5 half as fast. Left out: 1. Hit frames stay written in the game's own frames; the kit moves them." },
-    "like": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The id of the existing attack whose conditions it starts from. The new attack is chosen ahead of that one wherever both fit." },
+    "like": { "type": ["integer", "string"], "minimum": 0, "maximum": 255, "description": "The existing attack whose conditions it starts from, by name or by id. The new attack is chosen ahead of that one wherever both fit." },
     "when": {
       "type": "object",
       "additionalProperties": false,
@@ -371,7 +401,7 @@ pub const ATTACK_SCHEMA: &str = r#"{
         "additionalProperties": false,
         "properties": {
           "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "First and last frame of the window, like [15, 23]." },
-          "like": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "The existing damage row this hit copies. See `kh2create list attacks`." },
+          "like": { "type": ["integer", "string"], "minimum": 0, "maximum": 65535, "description": "The existing damage row this hit copies: an attack's name for that attack's first hit (name#2 for its second), or a row's number. See `kh2create list attacks`." },
           "power": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Damage strength. Left out: the copied row's." },
           "element": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Element number. Left out: the copied row's." }
         }

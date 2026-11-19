@@ -100,6 +100,8 @@ pub struct HitInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttackInfo {
     pub id: u8,
+    /// The name a recipe can use in place of its numbers.
+    pub name: String,
     pub air: bool,
     pub finisher: bool,
     /// How it is chosen: against the current target, against any enemy,
@@ -117,7 +119,8 @@ pub struct AttackInfo {
 impl AttackInfo {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
-            "id": self.id, "air": self.air, "finisher": self.finisher, "chosen": self.chosen,
+            "id": self.id, "name": self.name, "air": self.air, "finisher": self.finisher,
+            "chosen": self.chosen,
             "distance": self.distance, "animation": self.animation,
             "needs_ability_bit": self.ability, "needs_ability": self.ability_name,
             "hits": self.hits.iter().map(|h| serde_json::json!({
@@ -141,8 +144,9 @@ impl AttackInfo {
             })
             .collect();
         format!(
-            "attack {:>3}: {}{}, chosen {}, distance {}-{}, animation {}{}; hits: {}",
+            "attack {:>3} {:<22} {}{}, chosen {}, distance {}-{}, animation {}{}; hits: {}",
             self.id,
+            self.name,
             if self.air { "air" } else { "ground" },
             if self.finisher { " finisher" } else { "" },
             self.chosen,
@@ -178,19 +182,19 @@ fn bar_entry<'a>(archive: &'a [u8], name: &[u8; 4]) -> io::Result<&'a [u8]> {
 }
 
 /// The existing attacks of `character` (a `recipe::CHARACTERS` entry), in
-/// the order the game tries them, each with its weapon's hit windows.
+/// the order the game tries them, each with its name, its weapon's hit
+/// windows and the ability it needs.
 pub fn attacks(game: &Game, character: &crate::recipe::Character) -> io::Result<Vec<AttackInfo>> {
     let battle = game.read(character.battle_file)?;
-    let (ptya, atkp) = (bar_entry(&battle, b"ptya")?, bar_entry(&battle, b"atkp")?);
-    let weapon = game.read(character.weapon_set)?;
-    let slots = data::bar::read_bar(&weapon)?;
-    let word = |at: usize| -> io::Result<usize> {
-        ptya.get(at..at + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
-            .ok_or_else(|| invalid("the attack table is cut short"))
-    };
-    let offset = word(8 + character.record_set * 4)?;
-    let count = word(offset)?.min(1024);
+    let atkp = bar_entry(&battle, b"atkp")?;
+    let table = data::creations::attack_table(
+        &battle,
+        &game.read(character.weapon_set)?,
+        character.record_set,
+    )?;
+    let abilities =
+        data::creations::ability_names(&game.read(character.system_file)?, &messages(game)?)?;
+    let names = data::creations::attack_names(&table, &abilities);
     let rows = atkp
         .get(4..8)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
@@ -201,86 +205,43 @@ pub fn attacks(game: &Game, character: &crate::recipe::Character) -> io::Result<
             .find(|r| u16::from_le_bytes([r[2], r[3]]) == row)
             .map(|r| u16::from_le_bytes([r[6], r[7]]))
     };
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let r = ptya
-            .get(offset + 4 + i * 0x44..offset + 4 + (i + 1) * 0x44)
-            .ok_or_else(|| invalid("the attack table is cut short"))?;
-        let flags = u32::from_le_bytes(r[4..8].try_into().unwrap());
-        let animation = u16::from_le_bytes([r[8], r[9]]);
-        let float = |at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
-        // The weapon's first filled slot of this animation.
-        let mut hits = Vec::new();
-        let slot = (0..4)
-            .filter_map(|v| slots.entries.get(usize::from(animation) * 4 + v))
-            .find(|e| e.offset > 0 && e.size > 0);
-        if let Some(e) = slot
-            && let Some(anb) = weapon.get(e.offset as usize..e.offset as usize + e.size as usize)
-        {
-            for table in data::motion_trigger::inspect_anb(anb).unwrap_or_default() {
-                for range in table.records.ranges.iter().filter(|r| r.trigger == 10) {
-                    let row = range.parameters.first().copied().unwrap_or(0) as u16;
-                    hits.push(HitInfo {
-                        frames: [range.start_frame, range.end_frame],
-                        row,
-                        power: power(row),
-                    });
-                }
-            }
-        }
-        out.push(AttackInfo {
-            id: r[0],
-            air: flags & 1 != 0,
-            finisher: flags & 4 != 0,
-            chosen: match r[1] {
+    Ok(table
+        .iter()
+        .zip(names)
+        .map(|(row, name)| AttackInfo {
+            id: row.id,
+            name,
+            air: row.air,
+            finisher: row.finisher,
+            chosen: match row.chosen {
                 1 => "against the current target",
                 2 => "against any enemy in reach",
                 3 => "always",
                 _ => "only by the game's own code",
             },
-            distance: [float(0x20), float(0x24)],
-            animation,
-            ability: u16::from_le_bytes([r[0x40], r[0x41]]),
-            ability_name: None,
-            hits,
-        });
-    }
-    Ok(out)
-}
-
-/// The text of one of the game's messages, commands left out.
-fn plain(encoded: &[u8]) -> String {
-    use data::message_text::{InternationalContent as C, decode_international_system};
-    let mut out = String::new();
-    for segment in decode_international_system(encoded).unwrap_or_default() {
-        match segment.content {
-            C::Text(text) => out.push_str(&text),
-            C::Complex(text) => out.push_str(text),
-            _ => {}
-        }
-    }
-    out.replace('\n', " ")
+            distance: row.distance,
+            animation: row.animation,
+            ability: row.ability,
+            ability_name: abilities
+                .get(&row.ability)
+                .filter(|_| row.ability != 0)
+                .cloned(),
+            hits: row
+                .hits
+                .iter()
+                .map(|&(frames, row)| HitInfo {
+                    frames,
+                    row,
+                    power: power(row),
+                })
+                .collect(),
+        })
+        .collect())
 }
 
 /// The game's system messages in English, by id.
 pub fn messages(game: &Game) -> io::Result<std::collections::HashMap<u16, String>> {
-    let file = game.read("msg/us/sys.bar")?;
-    let table = data::bar::read_bar(&file)?;
-    let entry = table
-        .entries
-        .iter()
-        .find(|e| e.offset >= 0 && e.size > 0)
-        .and_then(|e| file.get(e.offset as usize..e.offset as usize + e.size as usize))
-        .ok_or_else(|| invalid("the game's message file is empty"))?;
-    Ok(data::message::read_messages(entry)?
-        .entries
-        .iter()
-        .filter_map(|m| {
-            let start = m.source_offset as usize;
-            let bytes = entry.get(start..start + m.encoded_length as usize)?;
-            Some((m.id as u16, plain(bytes)))
-        })
-        .collect())
+    data::creations::message_texts(&game.read(crate::recipe::NAMES_FILE)?)
 }
 
 /// One of the game's abilities, as a creator needs it.

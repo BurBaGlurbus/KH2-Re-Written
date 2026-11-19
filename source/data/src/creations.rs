@@ -28,6 +28,7 @@
 use crate::bar::{self, BarData, BarItem};
 use crate::motion_trigger::{self, RangeTrigger};
 use crate::{item_table, message, message_write};
+use std::collections::HashMap;
 use std::io;
 use std::sync::OnceLock;
 
@@ -61,13 +62,22 @@ const COMMAND_ROW: usize = 0x30;
 const FLAG_AIR: u32 = 1;
 const FLAG_FINISHER: u32 = 4;
 
+/// What a recipe points at in the game: by its number, or by the name of
+/// one of the character's attacks (`attack_names`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pointer {
+    Number(u16),
+    Name(String),
+}
+
 /// One hit window of a created attack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     /// First and last frame of the window.
     pub frames: [i16; 2],
-    /// The existing attack row it is a copy of.
-    pub like: u16,
+    /// The existing attack row it is a copy of: the row's number, or an
+    /// attack's name for that attack's first hit (`name#2` for its second).
+    pub like: Pointer,
     pub power: Option<u16>,
     pub element: Option<u8>,
 }
@@ -104,11 +114,16 @@ pub struct AttackCreation {
     pub weapon_set: String,
     /// The character's `ptya` set (the pointer slot).
     pub record_set: usize,
-    /// The existing motion it plays a copy of.
-    pub animation: u16,
-    /// The existing record (by id) whose conditions it copies, and before
-    /// which it is placed, so it is chosen first where both fit.
-    pub like_record: u8,
+    /// The file with the item table and the English system messages, which
+    /// give the attacks their names.
+    pub system_file: String,
+    pub names_file: String,
+    /// The existing motion it plays a copy of: its number, or an attack's
+    /// name for that attack's.
+    pub animation: Pointer,
+    /// The existing record (by id or by name) whose conditions it copies,
+    /// and before which it is placed, so it is chosen first where both fit.
+    pub like_record: Pointer,
     pub air: Option<bool>,
     pub finisher: Option<bool>,
     /// The band of distances to the target.
@@ -190,6 +205,11 @@ pub struct Numbers {
     pub record: u8,
     /// One attack row id per hit.
     pub attacks: Vec<u16>,
+    /// What the recipe pointed at, as numbers: the motion it copies, the
+    /// record it is like, and the attack row each hit copies.
+    pub animation: u16,
+    pub like_record: u8,
+    pub hit_rows: Vec<u16>,
     /// The ability it needs, when it has an `unlock`.
     pub ability: Option<AbilityNumbers>,
 }
@@ -293,14 +313,8 @@ fn attack_rows(atkp: &[u8]) -> io::Result<(usize, u16)> {
 
 /// `atkp` with a copy of every row of attack `like` added under the id
 /// `id`, with the hit's changes.
-fn add_attack(atkp: &[u8], hit: &Hit, id: u16) -> io::Result<Vec<u8>> {
-    copy_rows(
-        atkp,
-        hit.like,
-        id,
-        &|old| hit.power.unwrap_or(old),
-        hit.element,
-    )
+fn add_attack(atkp: &[u8], hit: &Hit, like: u16, id: u16) -> io::Result<Vec<u8>> {
+    copy_rows(atkp, like, id, &|old| hit.power.unwrap_or(old), hit.element)
 }
 
 /// `atkp` with a copy of every row of attack `like` added under the id
@@ -689,7 +703,9 @@ impl Set {
             }
         }
         let mut out = Vec::with_capacity(self.attacks.len());
+        let mut named: Vec<(&AttackCreation, Vec<AttackRow>, Vec<String>)> = Vec::new();
         for a in &self.attacks {
+            let (animation, like_record, hit_rows) = resolve(a, read, &mut named)?;
             let motion = u16::try_from(next_motion)
                 .ok()
                 .filter(|m| *m < 4000)
@@ -717,6 +733,9 @@ impl Set {
                 motion,
                 record,
                 attacks,
+                animation,
+                like_record,
+                hit_rows,
                 ability: abilities.next().flatten(),
             });
         }
@@ -758,12 +777,12 @@ impl Set {
             }
             let speed = a.speed.unwrap_or(1.);
             if path == a.body_set {
-                out = copy_motion(&out, a.animation, n.motion, &|slot| respeed(slot, speed))
+                out = copy_motion(&out, n.animation, n.motion, &|slot| respeed(slot, speed))
                     .map_err(named)?;
             }
             if path == a.weapon_set {
                 let hits: Vec<(&Hit, u16)> = a.hits.iter().zip(n.attacks.iter().copied()).collect();
-                out = copy_motion(&out, a.animation, n.motion, &|slot| {
+                out = copy_motion(&out, n.animation, n.motion, &|slot| {
                     respeed(&retime_hits(slot, &hits)?, speed)
                 })
                 .map_err(named)?;
@@ -790,15 +809,15 @@ impl Set {
 fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec<u8>> {
     let mut archive = bar::parse_bar(battle)?;
     let mut atkp = entry(&archive, b"atkp")?.to_vec();
-    for (hit, id) in a.hits.iter().zip(&n.attacks) {
-        atkp = add_attack(&atkp, hit, *id)?;
+    for ((hit, id), like) in a.hits.iter().zip(&n.attacks).zip(&n.hit_rows) {
+        atkp = add_attack(&atkp, hit, *like, *id)?;
     }
     let ptya = entry(&archive, b"ptya")?.to_vec();
     let ids = record_ids(&ptya, a.record_set)?;
     let index = ids
         .iter()
-        .position(|id| *id == a.like_record)
-        .ok_or_else(|| invalid(format!("the set has no attack {}", a.like_record)))?;
+        .position(|id| *id == n.like_record)
+        .ok_or_else(|| invalid(format!("the set has no attack {}", n.like_record)))?;
     let (offset, _) = record_set(&ptya, a.record_set)?;
     let at = offset + 4 + index * RECORD;
     let mut record: [u8; RECORD] = ptya[at..at + RECORD].try_into().unwrap();
@@ -1134,4 +1153,246 @@ fn respeed(slot: &[u8], speed: f32) -> io::Result<Vec<u8>> {
     }
     archive.layout = None;
     Ok(bar::write_bar(&archive))
+}
+
+/// One of a character's attacks as the game's tables hold it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackRow {
+    pub id: u8,
+    /// How it is chosen (record +1): 1 against the current target, 2
+    /// against any enemy in reach, 3 always, else only by the game's code.
+    pub chosen: u8,
+    pub air: bool,
+    pub finisher: bool,
+    /// Nearest and farthest distance to the target.
+    pub distance: [f32; 2],
+    pub animation: u16,
+    /// The ability bit it needs (0: none).
+    pub ability: u16,
+    /// Its weapon's hit windows: first and last frame, and the attack row.
+    pub hits: Vec<([i16; 2], u16)>,
+}
+
+/// The attacks of set `set` of `battle`'s `ptya`, in the order the game
+/// tries them, each with the hit windows `weapon_set` gives its motion.
+pub fn attack_table(battle: &[u8], weapon_set: &[u8], set: usize) -> io::Result<Vec<AttackRow>> {
+    let archive = bar::parse_bar(battle)?;
+    let ptya = entry(&archive, b"ptya")?;
+    let (offset, records) = record_set(ptya, set)?;
+    let slots = bar::read_bar(weapon_set)?;
+    let mut out = Vec::with_capacity(records);
+    for r in ptya[offset + 4..offset + 4 + records * RECORD]
+        .as_chunks::<RECORD>()
+        .0
+    {
+        let flags = u32::from_le_bytes(r[4..8].try_into().unwrap());
+        let animation = u16::from_le_bytes([r[8], r[9]]);
+        let float = |at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+        // The weapon's first filled slot of this motion.
+        let mut hits = Vec::new();
+        let slot = (0..4)
+            .filter_map(|v| slots.entries.get(usize::from(animation) * 4 + v))
+            .find(|e| e.offset > 0 && e.size > 0)
+            .and_then(|e| weapon_set.get(e.offset as usize..e.offset as usize + e.size as usize));
+        for table in slot
+            .and_then(|anb| motion_trigger::inspect_anb(anb).ok())
+            .unwrap_or_default()
+        {
+            for range in table
+                .records
+                .ranges
+                .iter()
+                .filter(|r| r.trigger == HIT_TRIGGER)
+            {
+                let row = range.parameters.first().copied().unwrap_or(0) as u16;
+                hits.push(([range.start_frame, range.end_frame], row));
+            }
+        }
+        out.push(AttackRow {
+            id: r[0],
+            chosen: r[1],
+            air: flags & FLAG_AIR != 0,
+            finisher: flags & FLAG_FINISHER != 0,
+            distance: [float(0x20), float(0x24)],
+            animation,
+            ability: u16::from_le_bytes([r[0x40], r[0x41]]),
+            hits,
+        });
+    }
+    Ok(out)
+}
+
+/// The text of one of the game's messages, its commands left out.
+pub fn plain_text(encoded: &[u8]) -> String {
+    use crate::message_text::{InternationalContent as C, decode_international_system};
+    let mut out = String::new();
+    for segment in decode_international_system(encoded).unwrap_or_default() {
+        match segment.content {
+            C::Text(text) => out.push_str(&text),
+            C::Complex(text) => out.push_str(text),
+            _ => {}
+        }
+    }
+    out.replace('\n', " ")
+}
+
+/// The texts of a system message file (`msg/<language>/sys.bar`), by id.
+pub fn message_texts(file: &[u8]) -> io::Result<HashMap<u16, String>> {
+    let archive = bar::parse_bar(file)?;
+    let list = messages_of(&archive)?;
+    Ok(message::read_messages(list)?
+        .entries
+        .iter()
+        .filter_map(|m| {
+            let start = m.source_offset as usize;
+            let bytes = list.get(start..start + m.encoded_length as usize)?;
+            Some((m.id as u16, plain_text(bytes)))
+        })
+        .collect())
+}
+
+/// The names of the game's abilities by their bit, from the item table of
+/// `system` and the messages `texts`. (Of items sharing a bit, the last
+/// with a name: the table's dummies come first.)
+pub fn ability_names(
+    system: &[u8],
+    texts: &HashMap<u16, String>,
+) -> io::Result<HashMap<u16, String>> {
+    let archive = bar::parse_bar(system)?;
+    let mut names = HashMap::new();
+    for item in item_table::read(entry(&archive, b"item")?)? {
+        if item.kind != ABILITY_KIND {
+            continue;
+        }
+        if let Some(name) = texts.get(&(item.name & 0x7fff)).filter(|n| !n.is_empty()) {
+            names.insert(item.amount, name.clone());
+        }
+    }
+    Ok(names)
+}
+
+/// A name as a recipe writes it: lowercase letters, digits and dashes.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+/// A name for each attack of `table`, in its order. An attack that needs
+/// an ability is named after it (`aerial-sweep`); the others by where they
+/// are used and their place among those (`ground-1`, `air-finisher-2`). A
+/// name used before gets `-2`, `-3` and so on. [rewrite design: the game
+/// has no names for its attacks]
+pub fn attack_names(table: &[AttackRow], abilities: &HashMap<u16, String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(table.len());
+    let mut plain = [0u32; 4];
+    for row in table {
+        let from_ability = abilities
+            .get(&row.ability)
+            .filter(|_| row.ability != 0)
+            .map(|name| slug(name))
+            .filter(|name| !name.is_empty());
+        let base = from_ability.unwrap_or_else(|| {
+            let group = usize::from(row.air) * 2 + usize::from(row.finisher);
+            plain[group] += 1;
+            format!(
+                "{}{}-{}",
+                if row.air { "air" } else { "ground" },
+                if row.finisher { "-finisher" } else { "" },
+                plain[group]
+            )
+        });
+        let mut name = base.clone();
+        let mut again = 1;
+        while names.contains(&name) {
+            again += 1;
+            name = format!("{base}-{again}");
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// What an attack creation points at, as numbers: the motion it copies,
+/// the record it is like, and the attack row each hit copies. Names are
+/// looked up among the character's attacks in the installed game (`read`),
+/// read once for the creations of one character (`named`).
+fn resolve<'a>(
+    a: &'a AttackCreation,
+    read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+    named: &mut Vec<(&'a AttackCreation, Vec<AttackRow>, Vec<String>)>,
+) -> io::Result<(u16, u8, Vec<u16>)> {
+    let uses_names = [&a.animation, &a.like_record]
+        .into_iter()
+        .chain(a.hits.iter().map(|h| &h.like))
+        .any(|p| matches!(p, Pointer::Name(_)));
+    let known = named.iter().position(|(other, _, _)| {
+        other.battle_file == a.battle_file
+            && other.weapon_set == a.weapon_set
+            && other.record_set == a.record_set
+    });
+    let at = match known {
+        Some(at) => Some(at),
+        None if !uses_names => None,
+        None => {
+            let table = attack_table(&read(&a.battle_file)?, &read(&a.weapon_set)?, a.record_set)?;
+            let texts = message_texts(&read(&a.names_file)?)?;
+            let names = attack_names(&table, &ability_names(&read(&a.system_file)?, &texts)?);
+            named.push((a, table, names));
+            Some(named.len() - 1)
+        }
+    };
+    let attack = |name: &str| -> io::Result<&AttackRow> {
+        let (_, table, names) = &named[at.expect("read above when a name is used")];
+        names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(name.trim()))
+            .map(|i| &table[i])
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{}: the game has no attack named \"{name}\" (see: kh2create list attacks)",
+                    a.name
+                ))
+            })
+    };
+    let animation = match &a.animation {
+        Pointer::Number(n) => *n,
+        Pointer::Name(name) => attack(name)?.animation,
+    };
+    let like_record = match &a.like_record {
+        Pointer::Number(n) => u8::try_from(*n)
+            .map_err(|_| invalid(format!("{}: the game has no attack {n}", a.name)))?,
+        Pointer::Name(name) => attack(name)?.id,
+    };
+    let mut hit_rows = Vec::with_capacity(a.hits.len());
+    for hit in &a.hits {
+        hit_rows.push(match &hit.like {
+            Pointer::Number(n) => *n,
+            Pointer::Name(name) => {
+                // `name#2`: the attack's second hit.
+                let (name, which) = match name.rsplit_once('#') {
+                    Some((name, which)) => (name, which.trim().parse::<usize>().ok()),
+                    None => (name.as_str(), Some(1)),
+                };
+                let row = attack(name)?;
+                which
+                    .and_then(|k| row.hits.get(k.checked_sub(1)?))
+                    .map(|hit| hit.1)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{}: the attack \"{name}\" has {} hits of its own to copy",
+                            a.name,
+                            row.hits.len()
+                        ))
+                    })?
+            }
+        });
+    }
+    Ok((animation, like_record, hit_rows))
 }

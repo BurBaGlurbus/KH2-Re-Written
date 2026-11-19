@@ -39,11 +39,11 @@ cannot clash.
 {
   "name": "Sky Breaker",
   "for": "sora",
-  "animation": 165,
-  "like": 5,
+  "animation": "guard-break",
+  "like": "ground-5",
   "when": { "air": false, "finisher": false, "distance": [0, 300] },
   "hits": [
-    { "frames": [8, 20], "like": 126, "power": 300 }
+    { "frames": [8, 20], "like": "ground-5", "power": 300 }
   ],
   "unlock": { "ability": "Sky Breaker", "help": "A rising swing that hits hard.", "ap": 2 }
 }
@@ -53,15 +53,15 @@ cannot clash.
 | --- | --- | --- |
 | `name` | no | For messages. Defaults to the file's name. |
 | `for` | no | Whose attack. Only `"sora"` so far. |
-| `animation` | yes | The number of the existing animation the attack plays a copy of. |
+| `animation` | yes | The existing animation the attack plays a copy of: an attack's name for that attack's animation, or an animation's number. |
 | `speed` | no | How many times as fast as in the game the animation plays, from 0.25 to 4: 2 is twice as fast, 0.5 half as fast. Left out: 1. |
-| `like` | yes | The id of the existing attack it behaves like. The new attack starts with that attack's conditions and is tried just before it, so where both fit, the new one is used. |
+| `like` | yes | The existing attack it behaves like, by name or by id. The new attack starts with that attack's conditions and is tried just before it, so where both fit, the new one is used. |
 | `when.air` | no | `true`: only in the air. `false`: only on the ground. Left out: as the attack it is like. |
 | `when.finisher` | no | `true`: only as the last hit of a combo. `false`: only before it. Left out: as the attack it is like. |
 | `when.distance` | no | Nearest and farthest distance to the target, like `[0, 300]`. Left out: as the attack it is like. |
 | `hits` | yes | One to eight hit windows. |
 | `hits[].frames` | yes | First and last frame of the animation in which the weapon hits, counted in the animation as the game has it. With `speed`, the kit moves them for you. |
-| `hits[].like` | yes | The existing damage row the hit copies: its knockback, effect and everything not named here. |
+| `hits[].like` | yes | The existing damage row the hit copies (its knockback, effect and everything not named here): an attack's name for that attack's first hit, `name#2` for its second, or a row's number. |
 | `hits[].power` | no | Damage strength. Left out: the copied row's. |
 | `hits[].element` | no | Element number. Left out: the copied row's. |
 | `unlock` | no | A new ability the attack needs. Left out: the attack is always available. |
@@ -85,17 +85,21 @@ turned on does not gain it.
 `kh2create list abilities` prints the abilities the game already has, with their AP costs and help text, to match
 their style.
 
-### Finding the numbers
+### Finding the names
 
 `kh2create list attacks` prints every attack Sora already has, in the order the game tries them:
 
 ```
-attack   5: ground, chosen always, distance 0-0, animation 151; hits: frames 15-23 row 126 (power 100)
+attack   5 ground-5               ground, chosen always, distance 0-0, animation 151; hits: frames 15-23 row 126 (power 100)
 ```
 
-Read it as: attack id 5 is a ground attack that is always allowed, it plays animation 151, and its weapon hits on
-frames 15 to 23 with damage row 126. To make a stronger copy of that swing, use `"like": 5`, `"animation": 151` and a
-hit `{ "frames": [15, 23], "like": 126, "power": 200 }`.
+Read it as: the attack named `ground-5` (id 5) is a ground attack that is always allowed, it plays animation 151,
+and its weapon hits on frames 15 to 23 with damage row 126. To make a stronger copy of that swing, use
+`"like": "ground-5"`, `"animation": "ground-5"` and a hit `{ "frames": [15, 23], "like": "ground-5", "power": 200 }`.
+
+An attack that needs an ability is named after it (`slapshot`, `guard-break`, `aerial-sweep`); the plain ones are
+named by where they are used (`ground-1`, `air-finisher-2`). The names are the kit's own: the game has only numbers,
+and a recipe may use those instead (`"like": 5`, `"animation": 151`, a hit's `"like": 126`).
 
 To give an attack a different look, use another attack's `animation` number, and take the hit frames from that
 attack's line so the hit lands when the weapon swings.

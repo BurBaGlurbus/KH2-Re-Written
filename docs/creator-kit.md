@@ -6,7 +6,8 @@ an addition of the rewrite. The original has no such tool, and nothing here is a
 Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2create` command with `new`,
 `add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
 unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
-an attack's animation speed and `list animations` (T740). **Plan:** everything else on this page. Sections marked
+an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741).
+**Plan:** everything else on this page. Sections marked
 **Plan** are not built.
 
 ## Who it is for
@@ -57,20 +58,21 @@ every mod's `create/schemas/attack.schema.json`):
 {
   "name": "Sky Breaker",
   "for": "sora",
-  "animation": 154,
-  "like": 5,
+  "animation": "ground-finisher-1",
+  "like": "ground-5",
   "when": { "air": false, "finisher": false, "distance": [0, 300] },
-  "hits": [ { "frames": [23, 38], "like": 130, "power": 400 } ],
+  "hits": [ { "frames": [23, 38], "like": "ground-finisher-1", "power": 400 } ],
   "unlock": { "ability": "Sky Breaker", "help": "A rising swing that hits hard.", "ap": 2 }
 }
 ```
 
-`animation`, `like` and a hit's `like` are numbers of things the game already has, found with `kh2create list
-attacks`. `unlock` makes a new action ability the attack needs: an item row of the ability kind modelled on the
+`animation`, `like` and a hit's `like` point at things the game already has, by name or by number, found with
+`kh2create list attacks`. The names are the kit's own (`data::creations::attack_names`): an attack that needs an
+ability is named after it (`guard-break`), the others by where they are used (`ground-5`, `air-finisher-2`). `unlock` makes a new action ability the attack needs: an item row of the ability kind modelled on the
 game's first action ability, with a free ability bit (the installed game uses bits up to 198 of 256, so 57 are
 left for all mods together), its name and help text added to every language's `sys.bar` under new message ids, and
 its item put in the first free place of each of Sora's starting ability lists (`plrp`). Attacks of one mod that
-name the same ability share it. **Plan:** names in place of numbers (`"sora:ground-finisher"`), element names,
+name the same ability share it. **Plan:** element names,
 animation speed, the height and angle bands, an ability given at a level or by a bonus instead of from the start,
 and abilities that are not an attack's lock (stat boosts).
 
