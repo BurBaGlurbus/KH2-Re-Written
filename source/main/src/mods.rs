@@ -663,6 +663,24 @@ pub fn export(folder: &Path, name: &str, out_dir: &Path) -> Result<PathBuf, Stri
 
 /// The files the enabled mods replace, and for each mod that lost files to
 /// one above it in the list: that mod's name and how many files.
+/// What the enabled mods create, kept for `created_abilities`.
+static CREATED: std::sync::OnceLock<std::sync::Arc<data::creations::Set>> =
+    std::sync::OnceLock::new();
+
+/// The items of the abilities the enabled mods created, known once the
+/// game has read a file the creations change.
+pub fn created_abilities() -> Vec<u16> {
+    let mut items: Vec<u16> = CREATED
+        .get()
+        .and_then(|set| set.numbered())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|n| n.ability.map(|a| a.item))
+        .collect();
+    items.dedup();
+    items
+}
+
 pub fn active_files(
     entries: &[Entry],
     state: &State,
@@ -714,6 +732,7 @@ pub fn active_files(
     if !creations.is_empty() {
         let set =
             data::mod_files::Creations(std::sync::Arc::new(data::creations::Set::new(creations)));
+        let _ = CREATED.set(set.0.clone());
         for path in set.0.files() {
             files.add_change(&path, Change::Creations(set.clone(), path.clone()));
         }

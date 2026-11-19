@@ -107,8 +107,10 @@ pub struct AttackInfo {
     pub chosen: &'static str,
     pub distance: [f32; 2],
     pub animation: u16,
-    /// The ability bit it needs (0: none).
+    /// The ability bit it needs (0: none), and that ability's name when
+    /// the lister looked it up.
     pub ability: u16,
+    pub ability_name: Option<String>,
     pub hits: Vec<HitInfo>,
 }
 
@@ -116,7 +118,8 @@ impl AttackInfo {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id, "air": self.air, "finisher": self.finisher, "chosen": self.chosen,
-            "distance": self.distance, "animation": self.animation, "needs_ability": self.ability,
+            "distance": self.distance, "animation": self.animation,
+            "needs_ability_bit": self.ability, "needs_ability": self.ability_name,
             "hits": self.hits.iter().map(|h| serde_json::json!({
                 "frames": h.frames, "row": h.row, "power": h.power})).collect::<Vec<_>>(),
         })
@@ -146,10 +149,10 @@ impl AttackInfo {
             self.distance[0],
             self.distance[1],
             self.animation,
-            if self.ability == 0 {
-                String::new()
-            } else {
-                format!(", needs ability {:#x}", self.ability)
+            match (&self.ability_name, self.ability) {
+                (_, 0) => String::new(),
+                (Some(name), _) => format!(", needs the ability {name}"),
+                (None, bit) => format!(", needs ability bit {bit}"),
             },
             if hits.is_empty() {
                 "none of its own".to_owned()
@@ -238,8 +241,98 @@ pub fn attacks(game: &Game, character: &crate::recipe::Character) -> io::Result<
             distance: [float(0x20), float(0x24)],
             animation,
             ability: u16::from_le_bytes([r[0x40], r[0x41]]),
+            ability_name: None,
             hits,
         });
     }
     Ok(out)
+}
+
+/// The text of one of the game's messages, commands left out.
+fn plain(encoded: &[u8]) -> String {
+    use data::message_text::{InternationalContent as C, decode_international_system};
+    let mut out = String::new();
+    for segment in decode_international_system(encoded).unwrap_or_default() {
+        match segment.content {
+            C::Text(text) => out.push_str(&text),
+            C::Complex(text) => out.push_str(text),
+            _ => {}
+        }
+    }
+    out.replace('\n', " ")
+}
+
+/// The game's system messages in English, by id.
+pub fn messages(game: &Game) -> io::Result<std::collections::HashMap<u16, String>> {
+    let file = game.read("msg/us/sys.bar")?;
+    let table = data::bar::read_bar(&file)?;
+    let entry = table
+        .entries
+        .iter()
+        .find(|e| e.offset >= 0 && e.size > 0)
+        .and_then(|e| file.get(e.offset as usize..e.offset as usize + e.size as usize))
+        .ok_or_else(|| invalid("the game's message file is empty"))?;
+    Ok(data::message::read_messages(entry)?
+        .entries
+        .iter()
+        .filter_map(|m| {
+            let start = m.source_offset as usize;
+            let bytes = entry.get(start..start + m.encoded_length as usize)?;
+            Some((m.id as u16, plain(bytes)))
+        })
+        .collect())
+}
+
+/// One of the game's abilities, as a creator needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbilityInfo {
+    /// The item's number.
+    pub id: u16,
+    pub name: String,
+    pub help: String,
+    /// The ability's bit, which an attack's `needs_ability` names.
+    pub bit: u16,
+    pub ap: u8,
+    /// "action", "growth" or "support".
+    pub kind: &'static str,
+}
+
+impl AbilityInfo {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id, "name": self.name, "help": self.help, "bit": self.bit,
+            "ap": self.ap, "kind": self.kind,
+        })
+    }
+
+    pub fn line(&self) -> String {
+        format!(
+            "ability {:>4}: {:<22} {:<7} AP {:>2}  bit {:>3}  {}",
+            self.id, self.name, self.kind, self.ap, self.bit, self.help
+        )
+    }
+}
+
+/// The ability rows of the game's item table, in its order.
+pub fn abilities(game: &Game) -> io::Result<Vec<AbilityInfo>> {
+    let system = game.read("03system.bin")?;
+    let items = data::item_table::read(bar_entry(&system, b"item")?)?;
+    let text = messages(game)?;
+    let say = |id: u16| text.get(&(id & 0x7fff)).cloned().unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|i| i.kind == data::creations::ABILITY_KIND)
+        .map(|i| AbilityInfo {
+            id: i.id,
+            name: say(i.name),
+            help: say(i.description),
+            bit: i.amount,
+            ap: (i.weapon_stats >> 8) as u8,
+            kind: match i.weapon_stats as u8 {
+                0 => "support",
+                3 => "growth",
+                _ => "action",
+            },
+        })
+        .collect())
 }

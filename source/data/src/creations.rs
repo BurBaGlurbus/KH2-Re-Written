@@ -1,7 +1,8 @@
 //! New things a mod adds to the game with the Creator Kit
-//! (docs/creator-kit.md): so far, attacks. A creation names what it is
-//! modelled on and what differs; this module picks free numbers for it in
-//! the installed game and writes the rows and motion slots the game reads.
+//! (docs/creator-kit.md): so far, attacks and the abilities that unlock
+//! them. A creation names what it is modelled on and what differs; this
+//! module picks free numbers for it in the installed game and writes the
+//! rows and motion slots the game reads.
 //! [rewrite design: the original has no such tool]
 //!
 //! What an attack is in the game's files, as the rewrite reads them:
@@ -12,7 +13,11 @@
 //!   triggers;
 //! - the same slots of the weapon's motion set carry the hit windows:
 //!   range trigger 10, start frame, end frame, `[attack row, shape]`;
-//! - an `atkp` row in `00battle.bin` holds the damage.
+//! - an `atkp` row in `00battle.bin` holds the damage;
+//! - the ability it needs, when it needs one, is a bit (record +0x40) that
+//!   an ability row of the item table in `03system.bin` carries (item +4),
+//!   with its name and help text in each language's `sys.bar` and its
+//!   place in the member's starting abilities (`plrp`).
 //!
 //! A created attack copies an existing motion into a new motion number in
 //! both sets, rewrites the weapon copy's hit windows to new `atkp` rows
@@ -22,6 +27,7 @@
 //! same mods always get the same numbers.
 use crate::bar::{self, BarData, BarItem};
 use crate::motion_trigger::{self, RangeTrigger};
+use crate::{item_table, message, message_write};
 use std::io;
 use std::sync::OnceLock;
 
@@ -37,6 +43,18 @@ const HIT_TRIGGER: u8 = 10;
 /// BAR entry type of a motion slot.
 const ANB: u16 = 17;
 /// `ptya` record flags.
+/// The item table's kind for an ability.
+pub const ABILITY_KIND: u8 = 0x13;
+/// An ability row's type (item +6, low byte) for an action ability.
+const ACTION_ABILITY: u8 = 2;
+const ITEM_ROW: usize = item_table::RECORD_SIZE;
+/// A battler's ability set has this many bits (`abilities.rs`).
+const ABILITY_BITS: u16 = 256;
+/// A member's starting abilities: a `plrp` record's size, where its list
+/// starts and how many it holds.
+const MEMBER_ROW: usize = 0x80;
+const MEMBER_ABILITIES: usize = 0xc;
+const MEMBER_SLOTS: usize = 32;
 const FLAG_AIR: u32 = 1;
 const FLAG_FINISHER: u32 = 4;
 
@@ -49,6 +67,26 @@ pub struct Hit {
     pub like: u16,
     pub power: Option<u16>,
     pub element: Option<u8>,
+}
+
+/// The new ability a created attack needs: an ability the player finds
+/// in the Abilities menu and turns on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlock {
+    /// The mod it belongs to; attacks of one mod that name the same
+    /// ability share it.
+    pub owner: String,
+    /// The ability's name and its help text, in the game's message syntax.
+    pub ability: String,
+    pub help: String,
+    /// What it costs to turn on.
+    pub ap: u8,
+    /// The game's path of the file with the item table (`03system.bin`).
+    pub system_file: String,
+    /// Every language's system message file.
+    pub message_files: Vec<String>,
+    /// The member (as `plrp` numbers them) whose starting abilities get it.
+    pub member: u8,
 }
 
 /// One attack a mod adds.
@@ -73,10 +111,24 @@ pub struct AttackCreation {
     /// The band of distances to the target.
     pub distance: Option<[f32; 2]>,
     pub hits: Vec<Hit>,
+    /// The new ability it needs (none: always available).
+    pub unlock: Option<Unlock>,
 }
 
 // (Its numbers are plain values read from a recipe.)
 impl Eq for AttackCreation {}
+
+/// The numbers given to a new ability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbilityNumbers {
+    /// Its item.
+    pub item: u16,
+    /// Its bit in a battler's ability set.
+    pub bit: u16,
+    /// Its name's and its help text's message ids.
+    pub name: u16,
+    pub help: u16,
+}
 
 /// The numbers given to one creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +137,8 @@ pub struct Numbers {
     pub record: u8,
     /// One attack row id per hit.
     pub attacks: Vec<u16>,
+    /// The ability it needs, when it has an `unlock`.
+    pub ability: Option<AbilityNumbers>,
 }
 
 /// Every creation of the enabled mods, numbered together.
@@ -320,7 +374,14 @@ impl Set {
     pub fn files(&self) -> Vec<String> {
         let mut files: Vec<String> = Vec::new();
         for a in &self.attacks {
-            for path in [&a.battle_file, &a.body_set, &a.weapon_set] {
+            let unlock = a
+                .unlock
+                .iter()
+                .flat_map(|u| std::iter::once(&u.system_file).chain(&u.message_files));
+            for path in [&a.battle_file, &a.body_set, &a.weapon_set]
+                .into_iter()
+                .chain(unlock)
+            {
                 if !files.contains(path) {
                     files.push(path.clone());
                 }
@@ -338,7 +399,99 @@ impl Set {
             .map_err(Clone::clone)
     }
 
+    /// The numbers, when they have been given (a game file the creations
+    /// change has been read).
+    pub fn numbered(&self) -> Option<&[Numbers]> {
+        self.numbers.get()?.as_deref().ok()
+    }
+
+    /// The numbers of the new abilities, one per ability: attacks of one
+    /// mod that name the same ability share its numbers.
+    fn pick_abilities(
+        &self,
+        read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+    ) -> io::Result<Vec<Option<AbilityNumbers>>> {
+        let unlocks: Vec<&Unlock> = self
+            .attacks
+            .iter()
+            .filter_map(|a| a.unlock.as_ref())
+            .collect();
+        let Some(first) = unlocks.first() else {
+            return Ok(vec![None; self.attacks.len()]);
+        };
+        let system = bar::parse_bar(&read(&first.system_file)?)?;
+        let items = item_table::read(entry(&system, b"item")?)?;
+        let mut next_item = items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+        let mut next_bit = items
+            .iter()
+            .filter(|i| i.kind == ABILITY_KIND)
+            .map(|i| i.amount)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        // Above every language's highest message, so one id is free in all.
+        let mut next_message = 0u16;
+        let mut files: Vec<&String> = Vec::new();
+        for file in unlocks.iter().flat_map(|u| &u.message_files) {
+            if files.contains(&file) {
+                continue;
+            }
+            files.push(file);
+            let Ok(bytes) = read(file) else { continue };
+            let archive = bar::parse_bar(&bytes)?;
+            let highest = message::read_messages(messages_of(&archive)?)?
+                .entries
+                .iter()
+                .map(|m| m.id as u16 & 0x7fff)
+                .max()
+                .unwrap_or(0);
+            next_message = next_message.max(highest + 1);
+        }
+        if next_message == 0 {
+            return Err(invalid("the game's message files could not be read"));
+        }
+        let mut given: Vec<((&str, &str), AbilityNumbers)> = Vec::new();
+        let mut out = Vec::with_capacity(self.attacks.len());
+        for a in &self.attacks {
+            let Some(u) = &a.unlock else {
+                out.push(None);
+                continue;
+            };
+            let key = (u.owner.as_str(), u.ability.as_str());
+            if let Some((_, numbers)) = given.iter().find(|(k, _)| *k == key) {
+                out.push(Some(*numbers));
+                continue;
+            }
+            if next_bit >= ABILITY_BITS {
+                return Err(invalid(format!(
+                    "{}: the game has room for {} new abilities and the mods that are on ask for more",
+                    a.name,
+                    given.len()
+                )));
+            }
+            if next_item >= 0x8000 || next_message >= 0x7ffe {
+                return Err(invalid(format!(
+                    "{}: no item or message id is left",
+                    a.name
+                )));
+            }
+            let numbers = AbilityNumbers {
+                item: next_item,
+                bit: next_bit,
+                name: next_message,
+                help: next_message + 1,
+            };
+            next_item += 1;
+            next_bit += 1;
+            next_message += 2;
+            given.push((key, numbers));
+            out.push(Some(numbers));
+        }
+        Ok(out)
+    }
+
     fn pick(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<Vec<Numbers>> {
+        let mut abilities = self.pick_abilities(read)?.into_iter();
         let mut next_motion = 0usize;
         let mut next_attack = 0u16;
         let mut seen: Vec<&str> = Vec::new();
@@ -391,6 +544,7 @@ impl Set {
                 motion,
                 record,
                 attacks,
+                ability: abilities.next().flatten(),
             });
         }
         Ok(out)
@@ -406,8 +560,24 @@ impl Set {
     ) -> io::Result<Vec<u8>> {
         let numbers = self.number(read).map_err(invalid)?;
         let mut out = old.to_vec();
+        // Each new ability once, though several attacks may need it.
+        let mut made: Vec<u16> = Vec::new();
         for (a, n) in self.attacks.iter().zip(numbers) {
             let named = |e: io::Error| invalid(format!("{}: {e}", a.name));
+            if let (Some(u), Some(ability)) = (&a.unlock, &n.ability)
+                && !made.contains(&ability.item)
+            {
+                made.push(ability.item);
+                if path == u.system_file {
+                    out = system_with(&out, u, ability).map_err(named)?;
+                }
+                if u.message_files.iter().any(|file| file == path) {
+                    out = messages_with(&out, u, ability).map_err(named)?;
+                }
+                if path == a.battle_file {
+                    out = member_with(&out, u, ability).map_err(named)?;
+                }
+            }
             if path == a.battle_file {
                 out = battle_with(&out, a, n).map_err(named)?;
             }
@@ -444,10 +614,11 @@ fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec
     let at = offset + 4 + index * RECORD;
     let mut record: [u8; RECORD] = ptya[at..at + RECORD].try_into().unwrap();
     record[0] = n.record;
-    // No stand-in record, the new motion, no ability needed.
+    // No stand-in record, the new motion, and its own ability or none.
     record[2] = 0xff;
     record[8..10].copy_from_slice(&n.motion.to_le_bytes());
-    record[0x40..0x42].copy_from_slice(&0u16.to_le_bytes());
+    let bit = n.ability.map_or(0, |ability| ability.bit);
+    record[0x40..0x42].copy_from_slice(&bit.to_le_bytes());
     let mut flags = u32::from_le_bytes(record[4..8].try_into().unwrap());
     for (bit, wanted) in [(FLAG_AIR, a.air), (FLAG_FINISHER, a.finisher)] {
         match wanted {
@@ -471,4 +642,109 @@ fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec
     }
     archive.layout = None;
     Ok(bar::write_bar(&archive))
+}
+
+/// The message list in a system message file (its one filled entry).
+fn messages_of(archive: &bar::Bar) -> io::Result<&[u8]> {
+    archive
+        .items
+        .iter()
+        .find_map(|item| match &item.data {
+            BarData::Bytes(bytes) if bytes.len() >= 8 => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("the message file holds no messages"))
+}
+
+/// `archive` written again with the entry named `name` (any: `None`, the
+/// first filled one) replaced by `bytes`.
+fn with_entry(mut archive: bar::Bar, name: Option<&[u8; 4]>, bytes: Vec<u8>) -> Vec<u8> {
+    let found = archive.items.iter_mut().find(|item| match name {
+        Some(name) => item.name_bytes == *name,
+        None => matches!(&item.data, BarData::Bytes(b) if b.len() >= 8),
+    });
+    if let Some(item) = found {
+        item.data = BarData::Bytes(bytes);
+    }
+    archive.layout = None;
+    bar::write_bar(&archive)
+}
+
+/// `03system.bin` with the new ability's item row: a copy of the game's
+/// first action ability with its own id, bit, cost, name and help text,
+/// placed after the last action ability.
+fn system_with(system: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<u8>> {
+    let archive = bar::parse_bar(system)?;
+    let table = entry(&archive, b"item")?;
+    let items = item_table::read(table)?;
+    let action =
+        |i: &&item_table::Item| i.kind == ABILITY_KIND && i.weapon_stats as u8 == ACTION_ABILITY;
+    let model = items
+        .iter()
+        .position(|i| action(&i))
+        .ok_or_else(|| invalid("the game has no action ability to model the new one on"))?;
+    let after = items.iter().rposition(|i| action(&i)).unwrap_or(model);
+    let at = |index: usize| 8 + index * ITEM_ROW;
+    let mut row = table[at(model)..at(model + 1)].to_vec();
+    // (A name's top bit is kept: the game's ability names all carry it.)
+    let message =
+        |old: usize, new: u16| (u16::from_le_bytes([row[old], row[old + 1]]) & 0x8000) | new;
+    let (name, help) = (message(8, n.name), message(0xa, n.help));
+    row[0..2].copy_from_slice(&n.item.to_le_bytes());
+    row[4..6].copy_from_slice(&n.bit.to_le_bytes());
+    row[6] = ACTION_ABILITY;
+    row[7] = u.ap;
+    row[8..10].copy_from_slice(&name.to_le_bytes());
+    row[0xa..0xc].copy_from_slice(&help.to_le_bytes());
+    let mut out = Vec::with_capacity(table.len() + ITEM_ROW);
+    out.extend(&table[..at(after + 1)]);
+    out.extend(row);
+    out.extend(&table[at(after + 1)..]);
+    out[4..8].copy_from_slice(&(items.len() as u32 + 1).to_le_bytes());
+    Ok(with_entry(archive, Some(b"item"), out))
+}
+
+/// A system message file with the new ability's name and help text.
+fn messages_with(file: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<u8>> {
+    let archive = bar::parse_bar(file)?;
+    let changes = [
+        (n.name, message_write::encode_text(&u.ability)?),
+        (n.help, message_write::encode_text(&u.help)?),
+    ];
+    let list = message_write::patch_messages(messages_of(&archive)?, &changes)?;
+    Ok(with_entry(archive, None, list))
+}
+
+/// `00battle.bin` with the new ability in the first free place of each of
+/// the member's starting ability lists.
+fn member_with(battle: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<u8>> {
+    let archive = bar::parse_bar(battle)?;
+    let mut plrp = entry(&archive, b"plrp")?.to_vec();
+    let count = word(&plrp, 4)? as usize;
+    if 8 + count * MEMBER_ROW > plrp.len() {
+        return Err(invalid("the starting ability table is cut short"));
+    }
+    let mut placed = 0;
+    for row in plrp[8..8 + count * MEMBER_ROW]
+        .as_chunks_mut::<MEMBER_ROW>()
+        .0
+    {
+        if row[2] != u.member {
+            continue;
+        }
+        let list = &mut row[MEMBER_ABILITIES..MEMBER_ABILITIES + MEMBER_SLOTS * 2];
+        if let Some(slot) = list
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .find(|s| **s == [0, 0])
+        {
+            *slot = n.item.to_le_bytes();
+            placed += 1;
+        }
+    }
+    if placed == 0 {
+        return Err(invalid("no starting ability list has a free place"));
+    }
+    Ok(with_entry(archive, Some(b"plrp"), plrp))
 }

@@ -11,10 +11,12 @@ This file is the whole manual. If you are an AI assistant, read it all before ch
 
 1. Edit or add a recipe under `create/`.
 2. Run `kh2create check` in this folder. Fix what it reports and run it again until it says the mod is good.
-3. Put this folder in the game's `mods` folder (or run `kh2create pack` and put the `.kh2mod` there), turn it on
-   under MODS on the title screen, and restart when asked.
+3. Run `kh2create preview` to start the game with only this mod on, and try it.
+4. To share it: put this folder in the game's `mods` folder (or run `kh2create pack` and put the `.kh2mod` there),
+   turn it on under MODS on the title screen, and restart when asked.
 
-`kh2create check --json` and `kh2create list attacks --json` print one JSON object, for programs.
+`kh2create check --json`, `kh2create list attacks --json` and `kh2create list abilities --json` print one JSON
+object, for programs.
 
 ## What is in this folder
 
@@ -41,7 +43,8 @@ cannot clash.
   "when": { "air": false, "finisher": false, "distance": [0, 300] },
   "hits": [
     { "frames": [8, 20], "like": 126, "power": 300 }
-  ]
+  ],
+  "unlock": { "ability": "Sky Breaker", "help": "A rising swing that hits hard.", "ap": 2 }
 }
 ```
 
@@ -59,6 +62,26 @@ cannot clash.
 | `hits[].like` | yes | The existing damage row the hit copies: its knockback, effect and everything not named here. |
 | `hits[].power` | no | Damage strength. Left out: the copied row's. |
 | `hits[].element` | no | Element number. Left out: the copied row's. |
+| `unlock` | no | A new ability the attack needs. Left out: the attack is always available. |
+| `unlock.ability` | yes, in `unlock` | The ability's name in the menu, up to 24 characters. |
+| `unlock.help` | no | The line of help the menu shows for it, up to 120 characters. |
+| `unlock.ap` | no | What it costs to turn on, 0 to 99. Left out: 1. |
+
+### The ability that unlocks it
+
+With `unlock`, the mod adds a new action ability to the game. It is listed under Abilities in the menu with its
+name, its AP cost and its help text, and the attack is only used while the ability is turned on. Sora has it from
+the start of a new game, and the test rooms' "Unlock everything" gives it too; a story save made before the mod was
+turned on does not gain it.
+
+- Attacks of one mod that give the same `unlock.ability` name share one ability: turning it on unlocks them all.
+- Names and help text can only use characters the game's font has. `kh2create check` says which character is not.
+- The game has room for 57 new abilities, counted over every mod that is turned on.
+- Without `unlock`, a new attack replaces the attack it is `like` wherever both fit, for every player of the mod.
+  With it, the player chooses.
+
+`kh2create list abilities` prints the abilities the game already has, with their AP costs and help text, to match
+their style.
 
 ### Finding the numbers
 
@@ -81,9 +104,18 @@ attack's line so the hit lands when the weapon swings.
 - An attack that is `"like"` a finisher is only used at the end of a combo, unless `when.finisher` is `false`.
 - Hit frames outside the animation never hit. Keep them inside the frames of the attack whose animation you copied.
 
+## Trying it
+
+`kh2create preview` checks the mod, then starts the game with a copy of it as the only mod, turned on. In the test
+rooms its new abilities start turned on; in a game continued from a save, turn them on under Abilities.
+
+For a run with nobody at the controls, everything after `--` is handed to the game as it is, and the command waits
+for the game to close and ends with its exit code.
+
 ## What cannot be made yet
 
-New abilities, new spells and imported animations are planned and not built. Lua scripts are never run by this game.
+Abilities that do something other than unlock an attack (stat boosts, growth), new spells and imported animations
+are planned and not built. Lua scripts are never run by this game.
 
 ## Commands
 
@@ -93,6 +125,8 @@ New abilities, new spells and imported animations are planned and not built. Lua
 | `kh2create add attack <name>` | Adds a starter attack recipe to this mod |
 | `kh2create check` | Checks every recipe, against the installed game when it can find it |
 | `kh2create list attacks` | Lists the game's existing attacks |
+| `kh2create list abilities` | Lists the game's abilities |
+| `kh2create preview` | Starts the game with only this mod on |
 | `kh2create pack` | Writes this mod as one `.kh2mod` file beside the folder |
 
 Add `--json` to `check` or `list` for an answer a program can read. `check` ends with code 0 when the mod is good and

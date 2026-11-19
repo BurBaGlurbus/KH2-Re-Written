@@ -15,6 +15,8 @@ const HELP: &str = "kh2create - make things for Kingdom Hearts II Re:Written
   kh2create add attack <name> [folder]         add a starter attack recipe
   kh2create check [folder] [--json]            check every recipe; exit code 1 when something is wrong
   kh2create list attacks [--json]              list the game's existing attacks to build from
+  kh2create list abilities [--json]            list the game's abilities
+  kh2create preview [folder]                   start the game with only this mod on and its new abilities turned on
   kh2create pack [folder] [--out <file>]       write the mod as one .kh2mod file
 
 The folder defaults to the current one. The manual is CREATING.md in every mod `new` makes.";
@@ -211,6 +213,10 @@ fn check(folder: &Path) -> Checked {
                 let set = data::creations::Set::new(vec![creation.clone()]);
                 let read = |path: &str| game.read(path);
                 for path in set.files() {
+                    // (A language the installed game does not have.)
+                    if path.starts_with("msg/") && read(&path).is_err() {
+                        continue;
+                    }
                     let built = read(&path).and_then(|old| set.apply(&path, &old, &read));
                     if let Err(e) = built {
                         let text = e.to_string();
@@ -313,8 +319,82 @@ fn pack(folder: &Path, out: Option<&Path>) -> Result<String, String> {
     }
 }
 
+/// The game's program: beside this one.
+fn game_program() -> Result<PathBuf, String> {
+    let here = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = here.parent().unwrap_or(Path::new("."));
+    ["KH2RW.exe", "KH2RW"]
+        .iter()
+        .map(|name| folder.join(name))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            format!(
+                "the game's program (KH2RW) is not beside kh2create in {}",
+                folder.display()
+            )
+        })
+}
+
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Starts the game with a copy of the mod as its only mod, turned on, and
+/// the abilities it creates turned on. `game_args` (after `--`) go to the
+/// game as they are, for an unattended run; the command then waits for it.
+fn preview(folder: &Path, game_args: &[String]) -> Result<String, String> {
+    let found = check(folder);
+    if let Some((file, problem)) = found.problems.first() {
+        return Err(format!(
+            "the mod has problems, the first in {file}: {} (run: kh2create check)",
+            problem.sentence()
+        ));
+    }
+    let program = game_program()?;
+    let mods = std::env::temp_dir().join("kh2create-preview");
+    let _ = fs::remove_dir_all(&mods);
+    copy_folder(folder, &mods.join("mod")).map_err(|e| format!("{}: {e}", mods.display()))?;
+    let mut game = std::process::Command::new(&program);
+    game.args(game_args)
+        .env("KH2RW_MODS_DIR", &mods)
+        .env("KH2RW_EQUIP_CREATED", "1");
+    if let Some(home) = program.parent() {
+        game.current_dir(home);
+    }
+    let mut running = game
+        .spawn()
+        .map_err(|e| format!("{}: {e}", program.display()))?;
+    if game_args.is_empty() {
+        return Ok(
+            "The game is starting with only this mod on. Its new abilities are turned on in the test rooms; \
+             in a game continued from a save, turn them on under Abilities in the menu."
+                .into(),
+        );
+    }
+    match running.wait() {
+        Ok(status) if status.success() => Ok("The game ran and closed.".into()),
+        Ok(status) => Err(format!("the game closed with {status}")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Everything after `--` is the game's own.
+    let game_args = match args.iter().position(|a| a == "--") {
+        Some(at) => args.split_off(at).split_off(1),
+        None => Vec::new(),
+    };
     let as_json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
     let mut option = |name: &str| -> Option<String> {
@@ -330,6 +410,7 @@ fn main() -> ExitCode {
         ["new", path] => new(Path::new(path), name.as_deref()),
         ["add", "attack", attack, ..] => add_attack(&folder(3), attack),
         ["pack", ..] => pack(&folder(1), out.as_deref().map(Path::new)),
+        ["preview", ..] => preview(&folder(1), &game_args),
         ["check", ..] => {
             let found = check(&folder(1));
             let good = found.problems.is_empty();
@@ -369,9 +450,18 @@ fn main() -> ExitCode {
             }
             return ExitCode::from(u8::from(!good));
         }
-        ["list", "attacks"] => match Game::find()
-            .and_then(|g| game::attacks(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string()))
-        {
+        ["list", "attacks"] => match Game::find().and_then(|g| {
+            let mut list = game::attacks(&g, &recipe::CHARACTERS[0]).map_err(|e| e.to_string())?;
+            // The abilities by name, where the game's messages give one.
+            let abilities = game::abilities(&g).unwrap_or_default();
+            for a in &mut list {
+                a.ability_name = abilities
+                    .iter()
+                    .find(|b| a.ability != 0 && b.bit == a.ability && !b.name.is_empty())
+                    .map(|b| b.name.clone());
+            }
+            Ok(list)
+        }) {
             Ok(list) => {
                 if as_json {
                     println!(
@@ -388,6 +478,25 @@ fn main() -> ExitCode {
             }
             Err(e) => Err(e),
         },
+        ["list", "abilities"] => {
+            match Game::find().and_then(|g| game::abilities(&g).map_err(|e| e.to_string())) {
+                Ok(list) => {
+                    if as_json {
+                        println!(
+                            "{}",
+                            json!({"abilities": list.iter().map(game::AbilityInfo::json).collect::<Vec<_>>()})
+                        );
+                    } else {
+                        println!("The game's abilities:");
+                        for a in &list {
+                            println!("{}", a.line());
+                        }
+                    }
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => Err(e),
+            }
+        }
         _ => {
             println!("{HELP}");
             return ExitCode::from(u8::from(!words.is_empty() && words != ["help"]));

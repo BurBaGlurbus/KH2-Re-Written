@@ -1004,7 +1004,20 @@ pub fn load(
             equipment_abilities,
             rows: gear::rows(&table, &stats),
             owned: gear::owned(&table),
-            inventory: ability_inventory::load(&table, &battle)?,
+            inventory: {
+                let mut inventory = ability_inventory::load(&table, &battle)?;
+                // A preview of a mod's creations (`kh2create preview`)
+                // starts with their abilities turned on.
+                if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
+                    let created = crate::mods::created_abilities();
+                    for slot in &mut inventory.slots {
+                        if created.contains(&(*slot & 0x7fff)) {
+                            *slot |= 0x8000;
+                        }
+                    }
+                }
+                inventory
+            },
         }
     };
     let (params, prty_index, prty_offset) =

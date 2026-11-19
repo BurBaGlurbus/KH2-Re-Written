@@ -9,16 +9,19 @@
 //!   "animation": 165,
 //!   "like": 5,
 //!   "when": { "air": false, "finisher": false, "distance": [0, 300] },
-//!   "hits": [ { "frames": [8, 20], "like": 126, "power": 300 } ]
+//!   "hits": [ { "frames": [8, 20], "like": 126, "power": 300 } ],
+//!   "unlock": { "ability": "Sky Breaker", "help": "A rising swing.", "ap": 2 }
 //! }
 //! ```
 //!
 //! `animation` is the motion it plays a copy of, `like` the existing
 //! attack whose conditions it starts from (and ahead of which it is
 //! chosen), `when` what differs from those, and each of `hits` a window of
-//! frames with the attack row it copies and what differs from that. A
-//! recipe holds none of the new numbers; `data::creations` picks them.
-use data::creations::{AttackCreation, Hit};
+//! frames with the attack row it copies and what differs from that.
+//! `unlock` makes a new ability the attack needs; without it the attack is
+//! always available. A recipe holds none of the new numbers;
+//! `data::creations` picks them.
+use data::creations::{AttackCreation, Hit, Unlock};
 use serde_json::{Map, Value};
 
 /// Where a mod's recipes are, and the attacks among them.
@@ -69,7 +72,15 @@ pub struct Character {
     pub body_set: &'static str,
     pub weapon_set: &'static str,
     pub record_set: usize,
+    /// The file with the item table, and the member's number in the
+    /// starting ability table.
+    pub system_file: &'static str,
+    pub member: u8,
 }
+
+/// The languages the game's system messages come in (`msg/<code>/sys.bar`);
+/// a new ability's name goes into each one the installed game has.
+pub const LANGUAGES: [&str; 6] = ["us", "fr", "gr", "it", "sp", "jp"];
 
 /// (Sora's attack set is pointer slot 1 of `ptya`, his object's own.)
 pub const CHARACTERS: [Character; 1] = [Character {
@@ -78,7 +89,71 @@ pub const CHARACTERS: [Character; 1] = [Character {
     body_set: "obj/P_EX100.mset",
     weapon_set: "obj/W_EX010.mset",
     record_set: 1,
+    system_file: "03system.bin",
+    member: 1,
 }];
+
+/// A piece of text the game can show: its own characters only.
+fn text(
+    map: &Map<String, Value>,
+    at: &str,
+    key: &str,
+    longest: usize,
+    needed: bool,
+) -> Result<String, Problem> {
+    let field = format!("{at}{key}");
+    let expected = format!("text of 1 to {longest} characters");
+    let value = match map.get(key) {
+        None | Some(Value::Null) if !needed => return Ok(String::new()),
+        None | Some(Value::Null) => return Err(Problem::new(&field, "is missing", &expected)),
+        Some(value) => value
+            .as_str()
+            .map(str::trim)
+            .ok_or_else(|| Problem::new(&field, "is not text", &expected))?,
+    };
+    if value.is_empty() && needed || value.chars().count() > longest {
+        return Err(Problem::new(&field, "is empty or too long", &expected));
+    }
+    data::message_write::encode_text(value).map_err(|e| {
+        Problem::new(
+            &field,
+            &format!("cannot be shown by the game: {e}"),
+            "letters, digits and punctuation the game's font has",
+        )
+    })?;
+    Ok(value.to_owned())
+}
+
+/// The `unlock` block: the new ability the attack needs.
+fn unlock(
+    map: &Map<String, Value>,
+    mod_name: &str,
+    character: &Character,
+) -> Result<Option<Unlock>, Problem> {
+    let block = match map.get("unlock") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(block)) => block,
+        Some(_) => {
+            return Err(Problem::new(
+                "unlock",
+                "is not a { ... } block",
+                "a block like { \"ability\": \"Sky Breaker\", \"help\": \"A rising swing.\", \"ap\": 2 }",
+            ));
+        }
+    };
+    Ok(Some(Unlock {
+        owner: mod_name.to_owned(),
+        ability: text(block, "unlock.", "ability", 24, true)?,
+        help: text(block, "unlock.", "help", 120, false)?,
+        ap: number(block, "unlock.", "ap", (0, 99), false)?.unwrap_or(1) as u8,
+        system_file: character.system_file.to_owned(),
+        message_files: LANGUAGES
+            .iter()
+            .map(|code| format!("msg/{code}/sys.bar"))
+            .collect(),
+        member: character.member,
+    }))
+}
 
 fn number(
     map: &Map<String, Value>,
@@ -226,6 +301,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         finisher: flag(when, "when.", "finisher")?,
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
         hits,
+        unlock: unlock(map, mod_name, character)?,
     })
 }
 
@@ -257,6 +333,17 @@ pub const ATTACK_SCHEMA: &str = r#"{
         "air": { "type": "boolean", "description": "true: only in the air. false: only on the ground." },
         "finisher": { "type": "boolean", "description": "true: only as the combo's last hit. false: only before it." },
         "distance": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Nearest and farthest distance to the target, like [0, 300]." }
+      }
+    },
+    "unlock": {
+      "type": "object",
+      "required": ["ability"],
+      "additionalProperties": false,
+      "description": "A new ability the attack needs. The player finds it under Abilities in the menu and turns it on. Left out: the attack is always available. Attacks of one mod with the same ability name share one ability.",
+      "properties": {
+        "ability": { "type": "string", "minLength": 1, "maxLength": 24, "description": "The ability's name in the menu." },
+        "help": { "type": "string", "maxLength": 120, "description": "The line of help shown for it." },
+        "ap": { "type": "integer", "minimum": 0, "maximum": 99, "description": "What it costs to turn on. Left out: 1." }
       }
     },
     "hits": {

@@ -3,9 +3,10 @@
 A tool for making new things for the game, not only replacing files: attacks, abilities, spells and animations. It is
 an addition of the rewrite. The original has no such tool, and nothing here is a claim about the original.
 
-Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736), and the `kh2create` command with `new`,
-`add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737). **Plan:** everything
-else on this page. Sections marked **Plan** are not built.
+Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2create` command with `new`,
+`add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
+unlocks an attack, `list abilities` and `preview` (T738). **Plan:** everything else on this page. Sections marked
+**Plan** are not built.
 
 ## Who it is for
 
@@ -58,13 +59,19 @@ every mod's `create/schemas/attack.schema.json`):
   "animation": 154,
   "like": 5,
   "when": { "air": false, "finisher": false, "distance": [0, 300] },
-  "hits": [ { "frames": [23, 38], "like": 130, "power": 400 } ]
+  "hits": [ { "frames": [23, 38], "like": 130, "power": 400 } ],
+  "unlock": { "ability": "Sky Breaker", "help": "A rising swing that hits hard.", "ap": 2 }
 }
 ```
 
 `animation`, `like` and a hit's `like` are numbers of things the game already has, found with `kh2create list
-attacks`. **Plan:** names in their place (`"sora:ground-finisher"`), element names, animation speed, the height and
-angle bands, and `"unlock"` for the ability that gates the attack.
+attacks`. `unlock` makes a new action ability the attack needs: an item row of the ability kind modelled on the
+game's first action ability, with a free ability bit (the installed game uses bits up to 198 of 256, so 57 are
+left for all mods together), its name and help text added to every language's `sys.bar` under new message ids, and
+its item put in the first free place of each of Sora's starting ability lists (`plrp`). Attacks of one mod that
+name the same ability share it. **Plan:** names in place of numbers (`"sora:ground-finisher"`), element names,
+animation speed, the height and angle bands, an ability given at a level or by a bonus instead of from the start,
+and abilities that are not an attack's lock (stat boosts).
 
 When the mod loads, the kit turns each recipe into the same kind of changes an OpenKH mod makes (`data::mod_files::Change`):
 new rows in `ptya`, `atkp` and `item`, new messages, and new slots in the body's and the weapon's motion sets. It picks
@@ -82,9 +89,10 @@ A small program with no window (`source/creator`, built with `cargo build -p cre
 | `kh2create new <folder>` | Makes a mod folder with `mod.json`, a logo, an example attack, the schema and `CREATING.md` | yes |
 | `kh2create add attack <name>` | Writes a filled-in starter recipe | yes (`ability`, `magic`, `animation`: plan) |
 | `kh2create check [folder]` | Reads every recipe and says what is wrong, with the file, the field and what was expected; when it finds the installed game it also builds each recipe against it | yes |
-| `kh2create list attacks` | Sora's existing attacks in the order the game tries them, with their animation, hit frames, damage row and power | yes (`effects`, `sounds`, `abilities`, `spells`: plan) |
+| `kh2create list attacks` | Sora's existing attacks in the order the game tries them, with their animation, hit frames, damage row and power, and the ability each needs by name | yes |
+| `kh2create list abilities` | The game's abilities with name, kind, AP cost and help text | yes (`effects`, `sounds`, `spells`: plan) |
 | `kh2create pack [folder]` | Writes the `.kh2mod` | yes |
-| `kh2create preview [folder]` | Starts the game in the test room with the mod on and its creations unlocked | plan |
+| `kh2create preview [folder]` | Checks the mod, then starts the game with a copy of it as the only mod, turned on, and the abilities it creates turned on in the test rooms. Arguments after `--` go to the game, for an unattended run the command waits for | yes (straight into a test room with an enemy: plan) |
 
 `check`, `list` and the others take `--json` and then print one JSON object, so a program can read the answer.
 `check` exits with 0 when the mod is good and 1 when it is not. It finds the game through the launcher's own
@@ -114,7 +122,11 @@ settings, binds and checks it as every program of the rewrite does, and only rea
 
 - Each Keyblade has its own motion set for hit timing. A new attack must be added to every one of them, so the kit
   needs the list of weapon models from the object table.
-- Ability bits are a 256-bit set in the engine (`source/game/player/src/abilities.rs`); how many are free in the
-  installed game sets how many new abilities all mods together can add.
+- New abilities take bits above the highest one an item row of the installed game uses. Whether the game's code
+  reads any of those bits without an item row has not been checked against the executable.
+- A created ability reaches the player through Sora's starting lists, so a story save made before the mod was turned
+  on does not gain it. The sandbox's grant does give it.
+- The kit numbers its items, bits and messages from the installed game alone. An OpenKH mod that adds its own item
+  or message under the same number would clash.
 - Animations have numbers, not names. `list animations` needs names people can use; the plan is to name them by the
   attack records that use them ("ground combo 1", "air finisher") and by number otherwise.

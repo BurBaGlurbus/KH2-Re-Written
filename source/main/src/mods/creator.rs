@@ -111,8 +111,10 @@ mod tests {
     /// A recipe read from a mod and built on synthetic game files: the new
     /// attack gets the next free numbers, its record goes in ahead of the
     /// one it is modelled on, its damage row is a changed copy, and the
-    /// weapon's copy of the motion hits with that row. A recipe with a
-    /// mistake is left out with the reason.
+    /// weapon's copy of the motion hits with that row. Its `unlock` becomes
+    /// a new ability row with the next free item, bit and messages, in the
+    /// member's starting abilities, and the record needs that bit. A recipe
+    /// with a mistake is left out with the reason.
     #[test]
     fn an_attack_recipe_becomes_rows_and_motion_slots() {
         let source = |text: &str| {
@@ -128,7 +130,7 @@ mod tests {
             (
                 "create/attacks/a.json".into(),
                 source(
-                    r#"{"name":"Test","animation":1,"like":5,"when":{"finisher":true,"distance":[0,300]},"hits":[{"frames":[2,6],"like":7,"power":500}]}"#,
+                    r#"{"name":"Test","animation":1,"like":5,"when":{"finisher":true,"distance":[0,300]},"hits":[{"frames":[2,6],"like":7,"power":500}],"unlock":{"ability":"Sky","help":"Hi.","ap":3}}"#,
                 ),
             ),
             (
@@ -173,14 +175,45 @@ mod tests {
         ptya.extend(2u32.to_le_bytes());
         ptya.extend(record(4));
         ptya.extend(record(5));
-        let battle = archive(vec![(2, b"atkp", atkp), (2, b"ptya", ptya)]);
+        // Starting abilities: one list of member 1, its first place taken.
+        let mut plrp = vec![2, 0, 0, 0, 1, 0, 0, 0];
+        let mut member = [0u8; 0x80];
+        member[2] = 1;
+        member[0xc] = 5;
+        plrp.extend(member);
+        let battle = archive(vec![
+            (2, b"atkp", atkp),
+            (2, b"ptya", ptya),
+            (2, b"plrp", plrp),
+        ]);
+        // 03system: an item table of a potion and one action ability
+        // (item 5, bit 9, 2 AP, messages 3 and 4), then the stat table.
+        let mut items = vec![6, 0, 0, 0, 2, 0, 0, 0];
+        let mut potion = [0u8; 0x18];
+        potion[0] = 1;
+        let mut ability = [0u8; 0x18];
+        ability[..12].copy_from_slice(&[5, 0, 0x13, 0, 9, 0, 2, 2, 3, 0x80, 4, 0x80]);
+        ability[0x17] = 3;
+        items.extend(potion);
+        items.extend(ability);
+        items.extend(b"stat");
+        let system = archive(vec![(2, b"item", items)]);
+        let words = |text: &str| data::message_write::encode_text(text).unwrap();
+        let sys = archive(vec![(
+            2,
+            b"sys\0",
+            data::message_write::patch_messages(&[], &[(3, words("Guard")), (4, words("Blocks."))])
+                .unwrap(),
+        )]);
         let set = motion_set();
         let installed = |path: &str| -> std::io::Result<Vec<u8>> {
-            Ok(if path == "00battle.bin" {
-                battle.clone()
-            } else {
-                set.clone()
-            })
+            match path {
+                "00battle.bin" => Ok(battle.clone()),
+                "03system.bin" => Ok(system.clone()),
+                "msg/us/sys.bar" => Ok(sys.clone()),
+                path if path.starts_with("msg/") => Err(std::io::ErrorKind::NotFound.into()),
+                _ => Ok(set.clone()),
+            }
         };
 
         let made = data::creations::Set::new(creations);
@@ -192,6 +225,11 @@ mod tests {
                 &numbers[0].attacks[..]
             ),
             (2, 6, &[10u16][..])
+        );
+        let ability = numbers[0].ability.unwrap();
+        assert_eq!(
+            (ability.item, ability.bit, ability.name, ability.help),
+            (6, 10, 5, 6)
         );
 
         let new =
@@ -209,7 +247,7 @@ mod tests {
         );
         assert!(atkp.ends_with(b"tail"));
         // Set 1 holds three records: the new one first of the two it sits
-        // ahead of, playing motion 2, a finisher, needing no ability.
+        // ahead of, playing motion 2, a finisher, needing the new ability.
         let at = u32::from_le_bytes(ptya[12..16].try_into().unwrap()) as usize;
         assert_eq!(ptya[at], 3);
         let ids: Vec<u8> = (0..3).map(|i| ptya[at + 4 + i * 0x44]).collect();
@@ -217,8 +255,35 @@ mod tests {
         let new_record = &ptya[at + 4 + 0x44..at + 4 + 2 * 0x44];
         assert_eq!(
             (new_record[8], new_record[4] & 4, new_record[0x40]),
-            (2, 4, 0)
+            (2, 4, 10)
         );
+        // The member's starting abilities: the new item in the next place.
+        assert_eq!(bytes(2)[8 + 0xc..8 + 0x10], [5, 0, 6, 0]);
+        // The item table: three rows, the new ability after the one it is
+        // modelled on with its own id, bit, cost and messages; the stat
+        // table still follows.
+        let new =
+            bar::parse_bar(&made.apply("03system.bin", &system, &installed).unwrap()).unwrap();
+        let BarData::Bytes(items) = &new.items[0].data else {
+            panic!("the item table lost its bytes")
+        };
+        assert_eq!(
+            (items[4], &items[8 + 0x30..8 + 0x30 + 12]),
+            (3, &[6u8, 0, 0x13, 0, 10, 0, 2, 3, 5, 0x80, 6, 0x80][..])
+        );
+        assert!(items.ends_with(b"stat"));
+        // The messages: the name and the help text under the new ids.
+        let new = bar::parse_bar(&made.apply("msg/us/sys.bar", &sys, &installed).unwrap()).unwrap();
+        let BarData::Bytes(list) = &new.items[0].data else {
+            panic!("the message list lost its bytes")
+        };
+        let ids: Vec<i32> = data::message::read_messages(list)
+            .unwrap()
+            .entries
+            .iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, [3, 4, 5, 6]);
         assert_eq!(
             f32::from_le_bytes(new_record[0x24..0x28].try_into().unwrap()),
             300.
