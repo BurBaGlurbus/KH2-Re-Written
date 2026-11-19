@@ -12,6 +12,7 @@ pub mod battle_tables;
 pub mod bdscript;
 pub mod bdscript_write;
 pub mod command_table;
+pub mod creations;
 pub mod ctd;
 pub mod enemy_actions;
 pub mod event_script;

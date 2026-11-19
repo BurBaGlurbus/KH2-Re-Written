@@ -87,6 +87,45 @@ pub fn read(bytes: &[u8]) -> io::Result<MotionTriggers> {
     })
 }
 
+/// The table as the game stores it: the two counts, where the frame
+/// triggers start, the range triggers, the frame triggers, and the bytes
+/// after them. A table read and written unchanged comes back the same;
+/// one whose ranges changed gets its frame triggers' place written anew
+/// (where the installed tables have it, right after the ranges).
+pub fn write(table: &MotionTriggers) -> Vec<u8> {
+    let mut body = Vec::new();
+    for r in &table.ranges {
+        body.extend(r.start_frame.to_le_bytes());
+        body.extend(r.end_frame.to_le_bytes());
+        body.push(r.trigger);
+        body.push(r.parameters.len() as u8);
+        for p in &r.parameters {
+            body.extend(p.to_le_bytes());
+        }
+    }
+    let frames_at = 4 + body.len();
+    for f in &table.frames {
+        body.extend(f.frame.to_le_bytes());
+        body.push(f.trigger);
+        body.push(f.parameters.len() as u8);
+        for p in &f.parameters {
+            body.extend(p.to_le_bytes());
+        }
+    }
+    let declared = if usize::try_from(table.declared_frame_offset)
+        .is_ok_and(|d| d == table.sequential_frame_offset)
+    {
+        frames_at as i16
+    } else {
+        table.declared_frame_offset
+    };
+    let mut out = vec![table.ranges.len() as u8, table.frames.len() as u8];
+    out.extend(declared.to_le_bytes());
+    out.extend(body);
+    out.extend(&table.trailing_bytes);
+    out
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SelectedTriggers {
     pub bar_ordinal: usize,

@@ -421,6 +421,7 @@ pub(super) fn read(
         enabled_by_default: true,
         files,
         edits,
+        creations: Vec::new(),
         warnings,
     }))
 }

@@ -31,6 +31,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod creator;
 pub mod openkh;
 pub mod screen;
 
@@ -110,6 +111,8 @@ pub struct Mod {
     pub enabled_by_default: bool,
     pub files: Vec<ModFile>,
     pub edits: Vec<ModEdits>,
+    /// What it adds to the game with the Creator Kit (`creator`).
+    pub creations: Vec<data::creations::AttackCreation>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -595,6 +598,7 @@ fn read_mod(
             "Only the first {MAX_FILES} files (or {MAX_DEPTH} folders deep) are used."
         ));
     }
+    let creations = creator::read(&name, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -608,6 +612,7 @@ fn read_mod(
         enabled_by_default,
         files,
         edits: Vec::new(),
+        creations,
         warnings,
     }))
 }
@@ -694,6 +699,23 @@ pub fn active_files(
     }) {
         for e in &m.edits {
             files.add_change(&e.path, e.change.clone());
+        }
+    }
+    // What the mods create, numbered together in list order and added to
+    // each game file after every other change to it.
+    let creations: Vec<data::creations::AttackCreation> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(m.creations.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !creations.is_empty() {
+        let set =
+            data::mod_files::Creations(std::sync::Arc::new(data::creations::Set::new(creations)));
+        for path in set.0.files() {
+            files.add_change(&path, Change::Creations(set.clone(), path.clone()));
         }
     }
     (files, lost)

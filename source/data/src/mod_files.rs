@@ -141,6 +141,9 @@ pub enum Change {
     /// `imgd`, `imgz`, `fac`: pictures made from the mod's PNG (or IMGD)
     /// files (`imgd_write`).
     Pictures(PictureMethod, Vec<PictureSource>),
+    /// The Creator Kit's part in the game file at this path: new rows and
+    /// motion slots for what the enabled mods create (`creations`).
+    Creations(Creations, String),
 }
 
 /// Which picture method a `Change::Pictures` is.
@@ -163,10 +166,32 @@ pub struct PictureSource {
     pub index: i64,
 }
 
+/// The enabled mods' creations (`creations::Set`), shared by the files
+/// they change.
+#[derive(Clone)]
+pub struct Creations(pub Arc<crate::creations::Set>);
+
+impl PartialEq for Creations {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Creations {}
+
+impl std::fmt::Debug for Creations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Creations({} attacks)", self.0.attacks.len())
+    }
+}
+
 /// `old` (the file or entry as it is; nothing for a new one) with `change`
 /// made, each of the mod's files read at most `limit` bytes.
 pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<Vec<u8>> {
     match change {
+        Change::Creations(set, path) => set.0.apply(path, old, &|file| {
+            crate::probe_source::read_installed(file, u32::try_from(limit).unwrap_or(u32::MAX))
+        }),
         Change::Replace(source) => source.read(limit),
         Change::Bar(edits) => apply_edits(old, edits, limit),
         Change::Messages(lists) => {
