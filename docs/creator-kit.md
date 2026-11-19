@@ -6,8 +6,8 @@ an addition of the rewrite. The original has no such tool, and nothing here is a
 Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2create` command with `new`,
 `add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
 unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
-an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741).
-**Plan:** everything else on this page. Sections marked
+an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741);
+the window, `KH2RW Creator Kit.exe` (T742). **Plan:** everything else on this page. Sections marked
 **Plan** are not built.
 
 ## Who it is for
@@ -131,6 +131,22 @@ them with the installed values.
 **Plan:** a new look (its own effect file), new behaviours as data, a place on the shortcut menu and in Customize,
 a spell earned through an item, Donald's spells.
 
+## The window: `KH2RW Creator Kit.exe`
+
+Its own program beside the launcher (`source/main/src/creator_app.rs`, built by `build.bat`). It edits the same
+recipe files the command and the game read, so nothing made in it is out of reach of a text editor or an assistant.
+
+- The first page lists the folder mods of the game's mods folder, and makes a new one.
+- A mod's page changes its name, author and description, lists its attacks and spells, adds new ones, starts the
+  game with only that mod on, packs it, and opens its folder.
+- An attack's page and a spell's page have a row for each field. A field that points at something of the game opens
+  a pick-list read from the installed game, narrowed by typing; a number steps with Left and Right or is typed;
+  Delete puts a field back to what the copied thing has.
+- Each change is written at once and checked: as written straight away, and built against the installed game a
+  moment later. The line under the rows says "Good: the game takes it." or the mistake.
+
+It draws as the launcher does, with the system's fonts and no picture of the game, and it applies no mod to itself.
+
 ## The command: `kh2create`
 
 A small program with no window (`source/creator`). `build.bat` builds it with the launcher and leaves
@@ -170,7 +186,7 @@ settings, binds and checks it as every program of the rewrite does, and only rea
 5. **Animation**: retiming and joining existing animations; then import from Blender (glTF), which needs a writer for
    the game's motion format.
 6. New spell behaviours as data (projectile, ring, area, pull, heal, shield patterns).
-7. An in-game editor screen over the same recipes.
+7. A window over the same recipes. (built: `KH2RW Creator Kit.exe`)
 
 ## Open questions
 

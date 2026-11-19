@@ -59,6 +59,13 @@ bench = false
 
 # These tools have no unit tests; the launcher (with the viewers inside it)
 # keeps its own.
+# The Creator Kit's window (docs/creator-kit.md), its own program.
+[[bin]]
+name = "KH2RWCreatorKit"
+path = "src/bin/creator_kit.rs"
+test = false
+bench = false
+
 [[bin]]
 name = "smoke"
 test = false

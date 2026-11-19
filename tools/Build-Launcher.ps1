@@ -4,9 +4,9 @@
 # game and the model/image viewers run inside the launcher executable (it
 # restarts itself with a program name). Other executables that earlier Cargo
 # builds left in the output folder are removed; `cargo build`/`cargo run`
-# writes them again from its cache when asked for them. The Creator Kit's
-# command, `kh2create.exe` (docs/creator-kit.md), is built too and stays
-# beside the launcher.
+# writes them again from its cache when asked for them. The Creator Kit
+# (docs/creator-kit.md) is built too and stays beside the launcher: its
+# window, `KH2RW Creator Kit.exe`, and its command, `kh2create.exe`.
 param([switch]$Debug, [switch]$Skate3, [switch]$Timings)
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +14,7 @@ $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator
 $launcherProfile = if ($Debug) { 'dev' } else { 'release' }
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    $launcherTargets = @('--bin', 'KH2RW')
+    $launcherTargets = @('--bin', 'KH2RW', '--bin', 'KH2RWCreatorKit')
     if ($Skate3) {
         $launcherTargets += @('--features', 'skate3')
     }
@@ -30,10 +30,13 @@ try {
     $outputDirectory = Split-Path $launcherArtifact.executable -Parent
     $launcherOutputPath = Join-Path $outputDirectory 'KH2RW Launcher.exe'
     Move-Item -LiteralPath $launcherArtifact.executable -Destination $launcherOutputPath -Force
+    $creatorArtifact = Join-Path $outputDirectory 'KH2RWCreatorKit.exe'
+    if (-not (Test-Path -LiteralPath $creatorArtifact)) { throw 'Cargo did not build the Creator Kit.' }
+    Move-Item -LiteralPath $creatorArtifact -Destination (Join-Path $outputDirectory 'KH2RW Creator Kit.exe') -Force
     & cargo build -p creator --bin kh2create --profile $launcherProfile --locked
     if ($LASTEXITCODE -ne 0) { throw 'Creator Kit command build failed.' }
     Get-ChildItem -LiteralPath $outputDirectory -Filter '*.exe' -File |
-        Where-Object { $_.Name -ne 'KH2RW Launcher.exe' -and $_.Name -ne 'kh2create.exe' } |
+        Where-Object { $_.Name -notin 'KH2RW Launcher.exe', 'KH2RW Creator Kit.exe', 'kh2create.exe' } |
         ForEach-Object {
             try {
                 foreach ($companion in '.pdb', '.d') {

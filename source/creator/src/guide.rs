@@ -7,6 +7,10 @@ pub const CREATING: &str = r#"# Making things for Kingdom Hearts II Re:Written
 This folder is a mod. Everything here is plain text you can edit, and nothing in a mod is ever run as a program.
 This file is the whole manual. If you are an AI assistant, read it all before changing anything.
 
+There are two ways to work on it, and they change the same files: the program `KH2RW Creator Kit` beside the game,
+which shows each attack and spell as a page of fields with pick-lists; and editing the files below by hand or with
+an assistant, with the `kh2create` command to check them.
+
 ## The loop
 
 1. Edit or add a recipe under `create/`.
