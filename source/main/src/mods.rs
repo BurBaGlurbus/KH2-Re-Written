@@ -924,7 +924,7 @@ mod tests {
         );
         assert_eq!((open.files.len(), open.edits.len()), (2, 1));
         assert!(
-            open.warnings[0].starts_with("2 of its 4 changes"),
+            open.warnings[0].starts_with("1 of its 4 changes"),
             "{:?}",
             open.warnings
         );
@@ -989,6 +989,34 @@ mod tests {
             (8 + 96, 2, 0, 4)
         );
         assert!(patch("cmd", &[], &yaml("- Id: 1\n  CmdIcon: Nothing\n")).is_err());
+        // Talk messages: an added one moves the others' lines along.
+        let line = "  Contents:\n  - CodeType: 1\n    Unknown: 1\n    TextId: 0x20\n";
+        let talk = patch(
+            "libretto",
+            &[],
+            &yaml(&format!("- TalkMessageId: 7\n{line}")),
+        )
+        .unwrap();
+        assert_eq!((talk.len(), talk[12], talk[16]), (28, 16, 1));
+        let talk = patch(
+            "libretto",
+            &talk,
+            &yaml(&format!("- TalkMessageId: 8\n{line}")),
+        )
+        .unwrap();
+        assert_eq!((talk.len(), talk[12], talk[16], talk[20]), (48, 24, 8, 36));
+        // A list by place, past its end; a story flag naming its world.
+        let rooms = patch(
+            "place",
+            &[1, 0, 0, 0],
+            &yaml("- Index: 2\n  MessageId: 5\n"),
+        )
+        .unwrap();
+        assert_eq!(rooms, [1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0]);
+        let party =
+            "MemtEntries:\n- Index: 0\n  CheckStoryFlag: 3\n  FlagForWorld: Twilight Town\n";
+        let party = patch("memt", &[], &yaml(party)).unwrap();
+        assert_eq!((party.len(), party[10], party[11]), (88, 3, 8));
 
         // The first launch's files: made once, and what is there is kept.
         let fresh = root.join("fresh");

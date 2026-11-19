@@ -21,7 +21,10 @@ fn main() {
         .collect();
     files.sort();
     let mut failed = 0;
-    for kind in data::game_lists::KINDS {
+    for kind in data::game_lists::KINDS
+        .iter()
+        .chain(&data::game_lists::SYNTH_KINDS)
+    {
         let found = files.iter().find(|p| {
             p.extension()
                 .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(kind))
@@ -45,6 +48,32 @@ fn main() {
             Err(e) => {
                 failed += 1;
                 println!("{kind}: could not be read: {e}");
+            }
+        }
+    }
+    // Spawn sets: the YAML OpenKH's tool would write for each, written back.
+    for path in files.iter().filter(|p| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("spawnpoint"))
+    }) {
+        let old = std::fs::read(path).expect("dumped entry");
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let new = data::game_lists::spawn_points_yaml(&old)
+            .and_then(|yaml| data::game_lists::patch("spawnpoint", &old, &yaml));
+        match new {
+            Ok(new) if new == old => println!("spawnpoint {name}: same, {} bytes", old.len()),
+            Ok(new) => {
+                failed += 1;
+                let at = old.iter().zip(&new).position(|(a, b)| a != b);
+                println!(
+                    "spawnpoint {name}: DIFFERENT, {} bytes in, {} out, first difference at {at:?}",
+                    old.len(),
+                    new.len()
+                );
+            }
+            Err(e) => {
+                failed += 1;
+                println!("spawnpoint {name}: could not be read: {e}");
             }
         }
     }

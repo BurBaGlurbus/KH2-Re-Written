@@ -106,16 +106,14 @@ fn source_file(
 }
 
 /// The methods OpenKH's patcher knows that are not built here.
-const NOT_BUILT: [&str; 11] = [
+const NOT_BUILT: [&str; 9] = [
     "areadatascript",
-    "spawnpoint",
     "bdscript",
     "imgd",
     "imd",
     "imgz",
     "imz",
     "fac",
-    "synthpatch",
     "bbsarc",
     "kh1ardresource",
 ];
@@ -155,12 +153,17 @@ fn change(
             }
             (!lists.is_empty()).then_some(Change::Messages(lists))
         }
-        "listpatch" => {
+        "listpatch" | "synthpatch" => {
+            let known: &[&str] = if method == "listpatch" {
+                &data::game_lists::KINDS
+            } else {
+                &data::game_lists::SYNTH_KINDS
+            };
             let mut lists = Vec::new();
             for source in sources {
                 let kind = text(source, "type").to_ascii_lowercase();
-                if !data::game_lists::KINDS.contains(&kind.as_str()) {
-                    out.add(&format!("listpatch of \"{kind}\""));
+                if !known.contains(&kind.as_str()) {
+                    out.add(&format!("{method} of \"{kind}\""));
                     continue;
                 }
                 let written = text(source, "name");
@@ -171,6 +174,23 @@ fn change(
             }
             (!lists.is_empty()).then_some(Change::Lists(lists))
         }
+        // The whole spawn set, from the first source's YAML.
+        "spawnpoint" => match sources.first() {
+            Some(first) => {
+                let written = text(first, "name");
+                match own_path(written).and_then(|p| find(contents, &p).cloned()) {
+                    Some(file) => Some(Change::Lists(vec![(file, "spawnpoint".to_owned())])),
+                    None => {
+                        out.missing.push(written.to_owned());
+                        None
+                    }
+                }
+            }
+            None => {
+                out.add("an entry with no source");
+                None
+            }
+        },
         other if NOT_BUILT.contains(&other) => {
             out.add(other);
             None
