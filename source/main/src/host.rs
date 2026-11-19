@@ -316,6 +316,8 @@ struct Host {
 /// Runs the parts from `first` until one exits without a next part.
 #[cfg_attr(not(feature = "perf-diag"), allow(unused_mut))]
 pub fn run(mut first: Request, boot: Boot) -> AppExit {
+    // The player's enabled mods, before the first part reads a file.
+    crate::mods::apply_at_start(boot.unattended);
     // `--perf <new-dir>`: the per-frame record of the whole run (perf.rs),
     // taken out of the part's own arguments (only the host reads it).
     #[cfg(feature = "perf-diag")]

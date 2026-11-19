@@ -91,6 +91,19 @@ pub fn read_original_limited<R: Read + Seek>(
     let mut seed = [0; 16];
     reader.read_exact(&mut seed)?;
     let header = read_asset_header(&seed, entry.stored_length)?;
+    // An enabled mod's file in place of the installed bytes (`mod_files`);
+    // the entry's own header is kept for its remastered pictures.
+    if let Some(bytes) = crate::mod_files::original(&entry.name_hash, limit) {
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                compression_tag: -1,
+                ..header
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
     let stored = if header.compression_tag >= 0 {
         header.compression_tag as u32
     } else {

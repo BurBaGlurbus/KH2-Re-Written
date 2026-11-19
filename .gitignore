@@ -78,6 +78,11 @@
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
 !/docs/**/*.md
+# The mod template (docs/mods.md): an authored mod.json and a generated logo;
+# and the mods folder's own note. Mods put in /mods/ stay out of Git.
+!/docs/mod-template/mod.json
+!/docs/mod-template/logo.png
+!/mods/README.md
 !/docs/research/*.csv
 !/docs/release/dependency-inventory.csv
 !/docs/release/*-LICENSE.txt

@@ -64,6 +64,8 @@ pub enum Event {
     FadeOut(u32),
     /// The file menu (menu 3) opens over the title.
     OpenFileMenu,
+    /// The Mods screen opens over the title [rewrite design].
+    OpenMods,
     /// The title has decided; play out and hand off.
     Leave(Action),
 }
@@ -79,8 +81,16 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
-    /// The sandbox's title: one row, Continue [rewrite design].
+    /// The sandbox's title: Continue and Mods [rewrite design].
     pub continue_only: bool,
+}
+
+/// What a row does when it is decided.
+#[derive(Clone, Copy)]
+enum Row {
+    Go(Action),
+    /// The Mods screen opens over the rows; the title stays.
+    Mods,
 }
 
 impl Title {
@@ -105,7 +115,7 @@ impl Title {
 
     pub fn count(&self) -> usize {
         if self.continue_only {
-            return 1;
+            return continue_row::ROWS;
         }
         3 + self.theater as usize
     }
@@ -186,37 +196,50 @@ impl Title {
                 self.cursor + 1
             };
         } else if trig & bits::DECIDE != 0 {
-            let rows: &[Action] = if self.continue_only {
-                &[Action::Continue]
+            use Row::Go;
+            let rows: &[Row] = if self.continue_only {
+                &[Go(Action::Continue), Row::Mods]
             } else if self.theater {
-                &[Action::NewGame, Action::Load, Action::Theater, Action::Back]
+                &[
+                    Go(Action::NewGame),
+                    Go(Action::Load),
+                    Go(Action::Theater),
+                    Go(Action::Back),
+                ]
             } else {
-                &[Action::NewGame, Action::Load, Action::Back]
+                &[Go(Action::NewGame), Go(Action::Load), Go(Action::Back)]
             };
-            let action = rows[self.cursor];
-            self.action = Some(action);
-            match action {
-                // Straight out, as a confirmed New Game leaves.
-                Action::Continue => {
+            match rows[self.cursor] {
+                Row::Mods => {
                     ev.push(Event::Sound(SOUND_DECIDE));
-                    leave = true;
+                    ev.push(Event::OpenMods);
                 }
-                Action::NewGame => {
-                    self.state = State::NewGameDialog;
-                    ev.push(Event::Sound(SOUND_DECIDE));
+                Go(action) => {
+                    self.action = Some(action);
+                    match action {
+                        // Straight out, as a confirmed New Game leaves.
+                        Action::Continue => {
+                            ev.push(Event::Sound(SOUND_DECIDE));
+                            leave = true;
+                        }
+                        Action::NewGame => {
+                            self.state = State::NewGameDialog;
+                            ev.push(Event::Sound(SOUND_DECIDE));
+                        }
+                        Action::Load => ev.push(Event::OpenFileMenu),
+                        Action::Theater => {
+                            self.state = State::Theater;
+                            ev.push(Event::Sound(SOUND_DECIDE));
+                        }
+                        Action::Back => {
+                            ev.push(Event::FadeBgm(BGM_FADE));
+                            self.state = State::Back;
+                            ev.push(Event::FadeOut(SCREEN_FADE));
+                            ev.push(Event::Sound(SOUND_DECIDE));
+                        }
+                        Action::Demo => {}
+                    }
                 }
-                Action::Load => ev.push(Event::OpenFileMenu),
-                Action::Theater => {
-                    self.state = State::Theater;
-                    ev.push(Event::Sound(SOUND_DECIDE));
-                }
-                Action::Back => {
-                    ev.push(Event::FadeBgm(BGM_FADE));
-                    self.state = State::Back;
-                    ev.push(Event::FadeOut(SCREEN_FADE));
-                    ev.push(Event::Sound(SOUND_DECIDE));
-                }
-                Action::Demo => {}
             }
         } else if self.timer as i32 >= IDLE_LIMIT as i32 {
             self.action = Some(Action::Demo);
@@ -279,23 +302,29 @@ impl Title {
     }
 }
 
-/// The sandbox's Continue row [rewrite design]: title.2ld has no such
-/// label, so it is set from the letters of its own row labels, in image 8's
-/// texels: the `(left, right)` columns of each letter, the label band it is
-/// cut from and its scale (the I and U come from the smaller SQUARE ENIX
-/// line, scaled to the rows' cap height).
+/// The sandbox's Continue and Mods rows [rewrite design]: title.2ld has no
+/// such labels, so they are set from the letters of its own row labels, in
+/// image 8's texels: the `(left, right)` columns of each letter, the label
+/// band it is cut from and its scale (the I, U and S come from the smaller
+/// SQUARE ENIX line, scaled to the rows' cap height). CONTINUE takes NEW
+/// GAME's place and MODS takes LOAD's, so the layout's own first two cursor
+/// scenes light them.
 pub mod continue_row {
     use data::sprite_sequence::Quad;
 
+    /// The sandbox title's rows: Continue, Mods.
+    pub const ROWS: usize = 2;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
     /// The NEW GAME label's texel band: the quads that draw it become
     /// CONTINUE.
     pub const NEW_GAME_UV: [i32; 4] = [0, 33, 255, 53];
-    /// The other rows' screen band (LOAD, THEATER and BACK at 341 and below,
-    /// sliding lower as the title leaves): a one-row title draws nothing
-    /// there.
-    pub const OTHER_ROWS: [f32; 2] = [335., 480.];
+    /// The LOAD label's texel band: the quads that draw it become MODS.
+    pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
+    /// The screen band of the rows the sandbox title leaves out (the third
+    /// row at 377 and below, sliding lower as the title leaves; the second
+    /// row, at 341, is 36 above it): nothing is drawn there.
+    pub const OTHER_ROWS: [f32; 2] = [371., 480.];
     /// A label band of image 8: top and bottom texel rows, and the scale
     /// that brings its letters to the rows' cap height.
     type Band = (i32, i32, f32);
@@ -315,6 +344,15 @@ pub mod continue_row {
     /// Top of a SQUARE ENIX letter in its band (114.5 - 114).
     const SMALL_TOP: f32 = 0.5;
 
+    /// MODS: the M of NEW GAME, the O and D of LOAD, the S of SQUARE ENIX.
+    #[rustfmt::skip]
+    const MODS: [Letter; 4] = [
+        (107, 123, ROW, 1.),    // M
+        (19, 32, LOAD, 1.),     // O
+        (55, 68, LOAD, 1.),     // D
+        (2, 10, SMALL, 1.3),    // S
+    ];
+
     /// Each letter: columns, band, and a widening that gives the small
     /// line's narrower I and U the rows' stroke and letter widths.
     #[rustfmt::skip]
@@ -332,11 +370,16 @@ pub mod continue_row {
     /// The CONTINUE letters in place of one NEW GAME quad (same colours and
     /// blend; its left edge and band top are the label's).
     pub fn letters(label: &Quad) -> Vec<Quad> {
+        spell(label, &LETTERS)
+    }
+
+    /// `word` in place of one label quad.
+    fn spell(label: &Quad, word: &[Letter]) -> Vec<Quad> {
         let x0 = label.corners[0][0];
         let y0 = label.corners[0][1];
         let mut x = x0 + START;
-        let mut out = Vec::with_capacity(LETTERS.len());
-        for (left, right, (top, bottom, scale), widen) in LETTERS {
+        let mut out = Vec::with_capacity(word.len());
+        for &(left, right, (top, bottom, scale), widen) in word {
             let w = (right - left) as f32 * scale * widen;
             let h = (bottom - top) as f32 * scale;
             let y = if scale == 1. {
@@ -356,9 +399,9 @@ pub mod continue_row {
         out
     }
 
-    /// One batch of image 8 as the one-row title draws it.
+    /// One batch of image 8 as the sandbox title draws it.
     pub fn apply(quads: &mut Vec<Quad>) {
-        let mut out = Vec::with_capacity(quads.len() + 8);
+        let mut out = Vec::with_capacity(quads.len() + 12);
         for q in quads.drain(..) {
             let mid = q.corners.iter().map(|c| c[1]).sum::<f32>() / 4.;
             if (OTHER_ROWS[0]..OTHER_ROWS[1]).contains(&mid) {
@@ -366,6 +409,8 @@ pub mod continue_row {
             }
             if q.uv == NEW_GAME_UV {
                 out.extend(letters(&q));
+            } else if q.uv == LOAD_UV {
+                out.extend(spell(&q, &MODS));
             } else {
                 out.push(q);
             }

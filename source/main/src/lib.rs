@@ -22,6 +22,7 @@ pub mod launcher;
 pub mod load_timer;
 pub mod loading_screen;
 pub mod model_inspector;
+pub mod mods;
 pub mod movie_player;
 pub mod npcs;
 pub mod pc_controls;

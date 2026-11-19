@@ -9,7 +9,8 @@
 //! the pad's Square opens the PC Game Settings overlay while the menu's
 //! rows take input (`game_settings::title_host`), and a first run (no
 //! settings file yet) asks the keyboard layout before the title plays;
-//! elsewhere Esc quits [rewrite].
+//! elsewhere Esc quits [rewrite]. The sandbox title's MODS row opens the
+//! Mods screen over the rows (`crate::mods::screen`) [rewrite].
 use crate::save_files;
 use bevy::{
     app::AppExit,
@@ -142,9 +143,32 @@ const THEATER_PLAY_CAPTURES: &[u64] = &[830, 900, 940];
 const LOOK_CAPTURES: &[u64] = &[120, 400];
 const LOOK_END: u64 = 480;
 
-/// `--autoplay-settings`: no title presses (the Game Settings overlay's
-/// own script, `KH2RW_GAME_SETTINGS`, drives it); captures at the ticks
+/// `--autoplay-settings`: the title presses `KH2RW_TITLE_PRESSES` lists
+/// (`<tick>:<up|down|decide|cancel>,...`; none by default: the Game
+/// Settings overlay's own script, `KH2RW_GAME_SETTINGS`, and the Mods
+/// screen's, `KH2RW_MODS_SCREEN`, drive those); captures at the ticks
 /// `KH2RW_TITLE_CAPTURES` lists, the run ending 30 ticks after the last.
+fn settings_presses() -> &'static [(u64, u64)] {
+    static PRESSES: std::sync::OnceLock<Vec<(u64, u64)>> = std::sync::OnceLock::new();
+    PRESSES.get_or_init(|| {
+        std::env::var("KH2RW_TITLE_PRESSES")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|p| {
+                let (tick, what) = p.split_once(':')?;
+                let bits = match what.trim() {
+                    "up" => pad_bits::UP,
+                    "down" => pad_bits::DOWN,
+                    "decide" => pad_bits::DECIDE,
+                    "cancel" => pad_bits::CANCEL,
+                    _ => return None,
+                };
+                Some((tick.trim().parse().ok()?, bits))
+            })
+            .collect()
+    })
+}
+
 fn settings_captures() -> &'static [u64] {
     static TICKS: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
     TICKS.get_or_init(|| {
@@ -265,7 +289,9 @@ struct Session {
 
 impl Session {
     fn presses(&self) -> &'static [(u64, u64)] {
-        if self.look_plan || self.settings_plan {
+        if self.settings_plan {
+            settings_presses()
+        } else if self.look_plan {
             &[]
         } else if self.theater_plan && self.theater_play {
             THEATER_PLAY_PRESSES
@@ -416,6 +442,7 @@ fn collect_wheel(mut wheel: MessageReader<MouseWheel>, mut session: ResMut<Sessi
 }
 
 /// One 60 Hz title frame: input, the title task, layouts and fade.
+#[allow(clippy::too_many_arguments)]
 fn tick(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -424,6 +451,7 @@ fn tick(
     mut session: ResMut<Session>,
     overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
     settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
+    mods: Option<ResMut<crate::mods::screen::ModsMenu>>,
 ) {
     let s = &mut *session;
     s.tick += 1;
@@ -448,6 +476,15 @@ fn tick(
             s.wheel = 0.;
             return;
         }
+    }
+    // So does the Mods screen, from the frame its row is decided.
+    let mut mods = mods;
+    if mods.as_ref().is_some_and(|m| m.up || m.request) {
+        if let Some(o) = overlay.as_mut() {
+            o.allowed = false;
+        }
+        s.wheel = 0.;
+        return;
     }
     let default = input::Controls::default();
     let controls = controls.as_deref().unwrap_or(&default);
@@ -829,6 +866,12 @@ fn tick(
                         s.play(11, "file menu open");
                     }
                 }
+                Event::OpenMods => {
+                    if let Some(m) = mods.as_mut() {
+                        m.request = true;
+                    }
+                    s.event(serde_json::json!({"event":"mods_row","tick":tick}));
+                }
                 Event::Sound(n) => s.play(n, "title"),
                 Event::FadeOut(n) => s.fade.fade_out(n, false),
                 Event::FadeBgm(units) => {
@@ -885,7 +928,8 @@ fn tick(
             .is_some_and(|t| t.state == State::Menu && t.cursor_layout.is_some() && !t.leaving)
             && !file_open
             && s.dialog.is_none()
-            && s.handoff.is_none();
+            && s.handoff.is_none()
+            && !mods.as_ref().is_some_and(|m| m.up || m.request);
     }
 }
 
@@ -898,6 +942,7 @@ fn touch(
     touch: Option<ResMut<crate::touch_controls::TouchControls>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut session: ResMut<Session>,
+    mods: Option<Res<crate::mods::screen::ModsMenu>>,
 ) {
     let (Some(mut touch), Ok(window)) = (touch, windows.single()) else {
         return;
@@ -913,7 +958,9 @@ fn touch(
         return;
     }
     touch.hold_menu();
-    if !rows_up || files_open || s.dialog.is_some() {
+    // The Mods screen over the rows takes the menu buttons, not row taps.
+    let mods_up = mods.is_some_and(|m| m.up || m.request);
+    if !rows_up || files_open || s.dialog.is_some() || mods_up {
         return;
     }
     let Some(tap) = touch.take_any_tap() else {
@@ -981,6 +1028,7 @@ fn draw(session: Res<Session>, mut frame: ResMut<Ui2dFrame>) {
         ));
     }
 }
+#[allow(clippy::too_many_arguments)]
 fn finish(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
@@ -989,6 +1037,7 @@ fn finish(
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     mut exit: MessageWriter<AppExit>,
     overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
+    mods: Option<Res<crate::mods::screen::ModsMenu>>,
 ) {
     // The overlay's log lines go to the title's log.
     let mut overlay = overlay;
@@ -1001,6 +1050,9 @@ fn finish(
         }
         None => (false, false),
     };
+    // Esc on the Mods screen backs out of it; a restart it started leaves.
+    let esc_taken = esc_taken || mods.as_ref().is_some_and(|m| m.esc_taken || m.up);
+    let quit = quit || mods.as_ref().is_some_and(|m| m.quit);
     session.rendered_frames += 1;
     if session.autoplay.is_some()
         && time.is_paused()
@@ -1351,6 +1403,10 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         args[0].clone(),
         autoplay.is_some(),
     )?;
+    // The Mods screen, with the installed files' names so it can point out
+    // a mod file that matches none.
+    let mods_menu =
+        crate::mods::screen::ModsMenu::new(autoplay.is_some(), crate::mods::known_files(&source));
     let session = Session {
         menu,
         first_boot,
@@ -1412,6 +1468,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         "Kingdom Hearts II Re:Written (title; quarantined source)",
         move |app| {
             overlay.insert(app);
+            app.insert_resource(mods_menu);
             app.insert_resource(session)
                 .insert_resource(Time::<Fixed>::from_hz(60.))
                 .insert_resource(ClearColor(Color::BLACK))
@@ -1426,9 +1483,11 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     Update,
                     (
                         crate::game_settings::title_host::tick,
+                        crate::mods::screen::tick,
                         draw,
                         // Over the title and its fade.
                         crate::game_settings::draw,
+                        crate::mods::screen::draw,
                         finish,
                     )
                         .chain(),

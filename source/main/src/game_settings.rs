@@ -203,6 +203,18 @@ impl GameSettings {
         self.open
     }
 
+    /// The menus' art and the launcher's drawing, for another screen drawn
+    /// in the overlay's look (the Mods screen, `crate::mods::screen`); the
+    /// art starts reading here when it has not been yet.
+    pub(crate) fn look(
+        &mut self,
+        settings: &SettingsRes,
+        game: &dyn Host,
+    ) -> (&mut CollectionMenu, &mut Option<Paint>) {
+        load_art(self, settings, game);
+        (&mut self.menu, &mut self.paint)
+    }
+
     /// The first run: the overlay opens by itself on the keyboard layout
     /// question (CSettingMenu state 3 -> 4 when the first-run flag is up).
     pub(crate) fn first_run(&mut self, settings: &SettingsRes, game: &mut dyn Host) {
@@ -219,15 +231,15 @@ impl GameSettings {
 
 /// One frame's menu presses.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-struct Press {
-    up: bool,
-    down: bool,
-    left: bool,
-    right: bool,
-    decide: bool,
+pub(crate) struct Press {
+    pub(crate) up: bool,
+    pub(crate) down: bool,
+    pub(crate) left: bool,
+    pub(crate) right: bool,
+    pub(crate) decide: bool,
     /// The decide input is still held (the capture waits for its release).
     decide_held: bool,
-    back: bool,
+    pub(crate) back: bool,
     delete: bool,
     insert: bool,
     /// What opens the overlay: Esc, the pad's Square.
@@ -252,7 +264,7 @@ fn scripted(tick: u64, next: &mut usize) -> Option<Press> {
     press_named(&what.1)
 }
 
-fn parse_script(text: &str) -> Vec<(u64, String)> {
+pub(crate) fn parse_script(text: &str) -> Vec<(u64, String)> {
     text.split(',')
         .filter_map(|p| {
             let (t, what) = p.split_once(':')?;
@@ -261,7 +273,7 @@ fn parse_script(text: &str) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn press_named(what: &str) -> Option<Press> {
+pub(crate) fn press_named(what: &str) -> Option<Press> {
     let mut p = Press::default();
     match what {
         "up" => p.up = true,
@@ -289,7 +301,7 @@ fn press_named(what: &str) -> Option<Press> {
     Some(p)
 }
 
-fn presses(
+pub(crate) fn presses(
     keys: &ButtonInput<KeyCode>,
     mouse: &ButtonInput<MouseButton>,
     pads: &[&Gamepad],
@@ -1189,6 +1201,14 @@ pub fn draw(
 /// dim (node 0), the window (651), the message (661), Yes (663, left) and
 /// No (662), each button's light point (683 / 684). Returns where the
 /// light cursor goes.
+/// `question` with the light on the chosen button, as the overlay draws
+/// its own questions.
+pub(crate) fn ask_window(menu: &mut CollectionMenu, f: &mut Ui2dFrame, text: &str, yes: bool) {
+    if let Some(at) = question(menu, f, text, yes) {
+        menu.sequence(f, KEY_ASK + 1, Sheet::Settings, 101, 0, at, None, [1.; 4]);
+    }
+}
+
 fn question(
     menu: &mut CollectionMenu,
     f: &mut Ui2dFrame,

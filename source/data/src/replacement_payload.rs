@@ -146,19 +146,31 @@ fn read_replacements<R: Read + Seek>(
         reader.seek(SeekFrom::Start(payload_start))?;
         let mut bytes = vec![0; padded as usize];
         reader.read_exact(&mut bytes)?;
-        let (bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
+        let (mut bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
+        let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
+        // An enabled mod's picture in place of this one (`mod_files`), with
+        // its own length and no padding.
+        let mut declared = expected as u32;
+        let mut padding = tag < 0;
+        if let Some(modded) =
+            crate::mod_files::remastered(&entry.name_hash, &name_bytes, MAX_ORIGINAL_BYTES)
+        {
+            declared = modded.len() as u32;
+            padding = false;
+            bytes = modded;
+        }
         samples.push(ReplacementSample {
             metadata: ReplacementMetadata {
                 ordinal,
-                name_bytes: record[..32].try_into().unwrap(),
+                name_bytes,
                 declared_offset: i32::from_le_bytes(record[32..36].try_into().unwrap()),
                 original_asset_offset: i32::from_le_bytes(record[36..40].try_into().unwrap()),
-                declared_decompressed_length: expected as u32,
+                declared_decompressed_length: declared,
                 compression_tag: tag,
                 package_offset: payload_start,
                 padded_stored_length: padded,
                 compressed_bytes_consumed: consumed,
-                uncompressed_padding_retained: tag < 0,
+                uncompressed_padding_retained: padding,
             },
             bytes,
         });

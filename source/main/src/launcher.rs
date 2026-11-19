@@ -2584,11 +2584,24 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         crate::sandbox::enable();
     }
     let screen = match problem {
-        Some(why) => Screen::Problem {
-            title: "The game could not go on".into(),
-            lines: vec![why],
-            retry: None,
-        },
+        Some(why) => {
+            let mut lines = vec![why];
+            // A mod's file may be what a part could not read.
+            let mods = crate::mods::applied();
+            if !mods.is_empty() {
+                let names: Vec<&str> = mods.iter().map(|(_, name)| name.as_str()).collect();
+                lines.push(format!(
+                    "Mods are on: {}. If this keeps happening, turn them off on the title's Mods screen, or take them out of {}.",
+                    names.join(", "),
+                    crate::mods::mods_dir().display()
+                ));
+            }
+            Screen::Problem {
+                title: "The game could not go on".into(),
+                lines,
+                retry: None,
+            }
+        }
         None => match STORAGE_NOTICE.lock().ok().and_then(|mut n| n.take()) {
             Some(n) => Screen::Storage {
                 lines: n.lines,

@@ -1,0 +1,8 @@
+{
+  "name": "My Mod",
+  "author": "Your name",
+  "version": "1.0",
+  "description": "One or two sentences on what this mod changes.",
+  "logo": "logo.png",
+  "enabled_by_default": true
+}

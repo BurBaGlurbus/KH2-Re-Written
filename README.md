@@ -27,6 +27,11 @@ To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, wh
 
 The keyboard, mouse and controller follow the PC version. The full list is in [docs/controls.md](docs/controls.md).
 
+## Mods
+
+Put a mod's folder in the `mods` folder and choose **MODS** on the title screen to turn it on or off.
+How to install one, and how to make one from the template, is in [docs/mods.md](docs/mods.md).
+
 ## More
 
 - [Building, checks and contributing](CONTRIBUTING.md)
