@@ -140,10 +140,15 @@ impl Entry {
 }
 
 /// Which mods are on. A mod not listed follows its `enabled_by_default`.
+/// `order` is the load order a mod manager chose (the Mythril Workshop's
+/// Library): the mods it names come first, in its order, then the rest in
+/// name order. Empty, the name order alone stands, as before.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
     pub enabled: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 impl State {
@@ -152,6 +157,23 @@ impl State {
             .get(&m.id)
             .copied()
             .unwrap_or(m.enabled_by_default)
+    }
+
+    /// `entries` (as `scan` gives them) put in this state's load order: the
+    /// ones `order` names first, in its order; the others after, keeping
+    /// their order. What cannot be read stays last.
+    pub fn arrange(&self, entries: &mut [Entry]) {
+        if self.order.is_empty() {
+            return;
+        }
+        let place = |e: &Entry| {
+            let named = self.order.iter().position(|id| id == e.id());
+            (
+                matches!(e, Entry::Broken { .. }),
+                named.unwrap_or(self.order.len()),
+            )
+        };
+        entries.sort_by_key(place);
     }
 }
 
@@ -602,6 +624,7 @@ fn read_mod(
     }
     let creations = creator::read(&name, contents, &mut warnings);
     let spells = creator::read_spells(&name, contents, &mut warnings);
+    let edits = creator::read_edits(&name, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -614,7 +637,7 @@ fn read_mod(
         logo,
         enabled_by_default,
         files,
-        edits: Vec::new(),
+        edits,
         creations,
         spells,
         warnings,
@@ -839,8 +862,9 @@ pub fn apply_at_start(unattended: bool) {
         let _ = APPLIED.set(Vec::new());
         return;
     }
-    let entries = scan(&mods_dir());
+    let mut entries = scan(&mods_dir());
     let state = load_state(&state_dir());
+    state.arrange(&mut entries);
     let (files, _) = active_files(&entries, &state);
     let names: Vec<(String, String)> = entries
         .iter()

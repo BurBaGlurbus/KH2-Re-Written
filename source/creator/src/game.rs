@@ -547,3 +547,102 @@ pub fn animations(
     }
     Ok(out)
 }
+
+/// What kind of item an item row is, in words (the item table's `+2`).
+pub fn item_kind(kind: u8) -> &'static str {
+    match kind {
+        0 => "Item",
+        1 => "Boost",
+        2 => "Keyblade",
+        3 => "Donald's staff",
+        4 => "Goofy's shield",
+        5..=13 => "Ally weapon",
+        14 => "Armor",
+        15 => "Accessory",
+        16 => "Synthesis material",
+        17 => "Recipe",
+        18 => "Magic",
+        19 => "Ability",
+        20 => "Summon",
+        21 => "Drive Form",
+        22 => "Map",
+        23 => "Report",
+        _ => "Other",
+    }
+}
+
+/// One of the game's items, as the Mythril Workshop's item editor needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemInfo {
+    pub id: u16,
+    pub kind: u8,
+    pub name: String,
+    pub description: String,
+    /// The message numbers of its name and description (in `sys.bar`).
+    pub name_text: u16,
+    pub description_text: u16,
+    /// Its numbers row (`tables::STAT_FIELDS` order), for equipment.
+    pub row: Option<Vec<i64>>,
+}
+
+/// The numbers rows of the item table, 16 bytes each, by id.
+fn stat_rows(bytes: &[u8]) -> io::Result<Vec<[u8; 16]>> {
+    let word = |at: usize| -> io::Result<usize> {
+        bytes
+            .get(at..at + 4)
+            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize)
+            .ok_or_else(|| invalid("the item table is cut short"))
+    };
+    let start = 8 + word(4)? * data::item_table::RECORD_SIZE;
+    let count = word(start + 4)?;
+    let records = bytes
+        .get(start + 8..start + 8 + count * 16)
+        .ok_or_else(|| invalid("the item numbers table is cut short"))?;
+    Ok(records.as_chunks::<16>().0.to_vec())
+}
+
+/// The game's items with their names, descriptions and numbers.
+pub fn items(game: &Game) -> io::Result<Vec<ItemInfo>> {
+    let system = game.read("03system.bin")?;
+    let table = bar_entry(&system, b"item")?;
+    let items = data::item_table::read(table)?;
+    let rows = stat_rows(table)?;
+    let text = messages(game)?;
+    let say = |id: u16| text.get(&(id & 0x7fff)).cloned().unwrap_or_default();
+    Ok(items
+        .iter()
+        .map(|i| {
+            let row = i.equipment_stats_id().and_then(|stat| {
+                rows.iter()
+                    .find(|r| u16::from_le_bytes([r[0], r[1]]) == stat)
+                    .map(|r| {
+                        let mut out = vec![
+                            i64::from(u16::from_le_bytes([r[0], r[1]])),
+                            i64::from(u16::from_le_bytes([r[2], r[3]])),
+                        ];
+                        out.extend(r[4..].iter().map(|b| i64::from(*b)));
+                        out
+                    })
+            });
+            ItemInfo {
+                id: i.id,
+                kind: i.kind,
+                name: say(i.name),
+                description: say(i.description),
+                name_text: i.name & 0x7fff,
+                description_text: i.description & 0x7fff,
+                row,
+            }
+        })
+        .collect())
+}
+
+/// Every text of the game's system messages (`msg/us/sys.bar`), by number.
+pub fn texts(game: &Game) -> io::Result<Vec<(u16, String)>> {
+    let mut all: Vec<(u16, String)> = messages(game)?
+        .into_iter()
+        .filter(|(_, t)| !t.trim().is_empty())
+        .collect();
+    all.sort();
+    Ok(all)
+}

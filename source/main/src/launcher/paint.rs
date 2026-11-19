@@ -45,10 +45,17 @@ pub enum Face {
     Heading,
     /// Menu rows and body text: Segoe UI Semibold.
     Body,
+    /// Plain interface text (the Mythril Workshop): Segoe UI. Falls back to
+    /// `Body` where the system lacks it.
+    Plain,
+    /// Bold interface headings (the Mythril Workshop): Segoe UI Bold.
+    Bold,
+    /// Raw data and code: Consolas. Falls back to `Body`.
+    Mono,
 }
 
 /// The Windows names first, then the usual Linux packages' closest faces.
-const FACES: [(Face, &[&str]); 2] = [
+const FACES: [(Face, &[&str]); 5] = [
     (
         Face::Heading,
         &[
@@ -85,7 +92,37 @@ const FACES: [(Face, &[&str]); 2] = [
             "DroidSans.ttf",
         ],
     ),
+    (
+        Face::Plain,
+        &[
+            "segoeui.ttf",
+            "LiberationSans-Regular.ttf",
+            "NotoSans-Regular.ttf",
+            "DejaVuSans.ttf",
+        ],
+    ),
+    (
+        Face::Bold,
+        &[
+            "segoeuib.ttf",
+            "LiberationSans-Bold.ttf",
+            "NotoSans-Bold.ttf",
+            "DejaVuSans-Bold.ttf",
+        ],
+    ),
+    (
+        Face::Mono,
+        &[
+            "consola.ttf",
+            "cascadiamono.ttf",
+            "LiberationMono-Regular.ttf",
+            "DejaVuSansMono.ttf",
+        ],
+    ),
 ];
+
+/// Faces that may be missing: they fall back to `Body`.
+const OPTIONAL: [Face; 3] = [Face::Plain, Face::Bold, Face::Mono];
 
 /// How deep and how many files the search through Linux's font folders goes.
 const FONT_SEARCH_DEPTH: u32 = 6;
@@ -222,11 +259,15 @@ impl Paint {
         let atlas = sheet_from(images, frame, pixels.clone(), ATLAS);
         let mut fonts = HashMap::new();
         for (face, _) in FACES {
+            if OPTIONAL.contains(&face) {
+                continue;
+            }
             let font = load_font(face).ok_or(
                 "no usable system font found (on Linux, install the DejaVu or Liberation fonts)",
             )?;
             fonts.insert(face, font);
         }
+
         Ok(Self {
             white,
             round,
@@ -239,11 +280,22 @@ impl Paint {
         })
     }
 
+    /// An optional face is read the first time it is drawn with (the
+    /// launcher never does), else the body face stands in for it.
+    fn ensure(&mut self, face: Face) {
+        if !self.fonts.contains_key(&face)
+            && let Some(font) = load_font(face).or_else(|| self.fonts.get(&Face::Body).cloned())
+        {
+            self.fonts.insert(face, font);
+        }
+    }
+
     fn glyph(&mut self, face: Face, size: f32, c: char) -> Option<Glyph> {
         let key = (face, (size * 4.).round() as u16, c);
         if let Some(g) = self.glyphs.get(&key) {
             return *g;
         }
+        self.ensure(face);
         let font = &self.fonts[&face];
         let (m, coverage) = font.rasterize(c, size * RASTER);
         let (w, h) = (m.width as u32, m.height as u32);
@@ -335,6 +387,7 @@ impl Paint {
         shadow: f32,
     ) -> f32 {
         let width = self.measure(face, size, text);
+        self.ensure(face);
         let ascent = self.fonts[&face]
             .horizontal_line_metrics(size)
             .map_or(size * 0.8, |m| m.ascent);

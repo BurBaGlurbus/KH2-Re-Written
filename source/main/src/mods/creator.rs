@@ -58,6 +58,72 @@ pub(super) fn read_spells(
     )
 }
 
+/// The changes a mod's item and text recipes make (`create/items`,
+/// `create/text`), as the edits an OpenKH mod's `listpatch` and `kh2msg`
+/// would make; a recipe that cannot be read becomes a warning.
+pub(super) fn read_edits(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<super::ModEdits> {
+    use ::creator::tables;
+    use data::mod_files::{BarEdit, Change, Source};
+    let made = |name: String, text: String| Source::Made {
+        name,
+        bytes: std::sync::Arc::new(text.into_bytes()),
+    };
+    let message_edit = |name: String, file: &str, texts: &[(u16, String)]| super::ModEdits {
+        path: format!("msg/us/{file}.bar"),
+        change: Change::Bar(vec![BarEdit {
+            name: file.to_owned(),
+            index: 0,
+            entry_type: 2,
+            content: Change::Messages(vec![(
+                made(name, tables::messages_yaml(texts)),
+                "en".to_owned(),
+            )]),
+        }]),
+    };
+    let mut out = Vec::new();
+    for item in read_kind(
+        mod_name,
+        contents,
+        "create/items/",
+        &|_: &str, _: &str, text: &[u8]| tables::item(text),
+        warnings,
+    ) {
+        let what = format!("{mod_name}: item recipe {}", item.name);
+        if let Some(row) = &item.row {
+            out.push(super::ModEdits {
+                path: "03system.bin".to_owned(),
+                change: Change::Bar(vec![BarEdit {
+                    name: "item".to_owned(),
+                    index: 0,
+                    entry_type: 2,
+                    content: Change::Lists(vec![(
+                        made(what.clone(), tables::stats_yaml(row)),
+                        "item".to_owned(),
+                    )]),
+                }]),
+            });
+        }
+        if !item.texts.is_empty() {
+            out.push(message_edit(what, "sys", &item.texts));
+        }
+    }
+    for text in read_kind(
+        mod_name,
+        contents,
+        "create/text/",
+        &|_: &str, _: &str, text: &[u8]| tables::text(text),
+        warnings,
+    ) {
+        let what = format!("{mod_name}: text recipe {}", text.name);
+        out.push(message_edit(what, &text.file, &text.texts));
+    }
+    out
+}
+
 type Reader<T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem>;
 
 fn read_kind<T>(

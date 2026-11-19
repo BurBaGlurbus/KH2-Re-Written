@@ -44,6 +44,10 @@ pub enum Source {
     /// (an OpenKH mod's `type: internal` source: one game file in another's
     /// place).
     Installed(String),
+    /// Text a Creator Kit recipe made when the mod was read (an item or text
+    /// recipe of the Mythril Workshop, written as the list an OpenKH mod
+    /// would hold): a name for messages, and the bytes.
+    Made { name: String, bytes: Arc<Vec<u8>> },
 }
 
 impl Source {
@@ -76,6 +80,15 @@ impl Source {
             Source::Installed(path) => {
                 crate::probe_source::read_installed(path, u32::try_from(limit).unwrap_or(u32::MAX))
             }
+            Source::Made { bytes, .. } => {
+                if bytes.len() as u64 > limit {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "the recipe's text is over the limit for this file",
+                    ));
+                }
+                Ok(bytes.to_vec())
+            }
         }
     }
 
@@ -87,6 +100,7 @@ impl Source {
                 format!("{} in {}", entry.name, archive.display())
             }
             Source::Installed(path) => format!("the game's own {path}"),
+            Source::Made { name, .. } => name.clone(),
         }
     }
 }

@@ -107,7 +107,10 @@ pub fn written(value: &Value) -> String {
     format!("{{\n{}\n}}\n", lines.join(",\n"))
 }
 
+/// Writes a recipe or `mod.json`; what it held before goes into the
+/// Studio's history first, so the change can be undone.
 pub fn save(file: &Path, value: &Value) -> Result<(), String> {
+    super::remember(file);
     std::fs::write(file, written(value)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
@@ -272,10 +275,11 @@ pub fn mod_folders(dir: &Path) -> Vec<(String, PathBuf)> {
 pub fn reads_right(file: &Path, kind: &str) -> bool {
     let text = std::fs::read(file).unwrap_or_default();
     let name = mod_name(&mod_of(file));
-    if kind == recipe::ATTACKS {
-        recipe::attack(&name, &stem(file), &text).is_ok()
-    } else {
-        recipe::spell(&name, &stem(file), &text).is_ok()
+    match kind {
+        recipe::ATTACKS => recipe::attack(&name, &stem(file), &text).is_ok(),
+        recipe::SPELLS => recipe::spell(&name, &stem(file), &text).is_ok(),
+        creator::tables::ITEMS => creator::tables::item(&text).is_ok(),
+        _ => creator::tables::text(&text).is_ok(),
     }
 }
 
@@ -352,12 +356,46 @@ fn animation_frames(pointer: Option<&Value>, game: &GameData) -> Option<u32> {
 pub fn summary(sel: &Sel, game: &GameData, mods_dir: &Path) -> (String, Vec<String>) {
     match sel {
         Sel::None => (
-            "Creator Kit".into(),
+            "Studio".into(),
             vec![
-                "Make new attacks and spells for the game without writing files by hand.".into(),
-                format!("Your mods are kept in {}.", mods_dir.display()),
+                "Make new attacks, spells, Keyblade changes and text changes without writing files by hand.".into(),
+                format!("Your projects are kept in {}.", mods_dir.display()),
             ],
         ),
+        Sel::Item(file) => {
+            let v = load(file);
+            let game_of = |key: &str| shown(v.get("game").and_then(|g| g.get(key)));
+            let mut lines = vec![format!(
+                "Changes the game's {} \"{}\".",
+                game_of("kind").to_lowercase(),
+                game_of("name")
+            )];
+            let stats = v.get("stats").and_then(Value::as_object);
+            let changed: Vec<String> = stats
+                .into_iter()
+                .flatten()
+                .map(|(k, n)| format!("{k} {}", shown(Some(n))))
+                .collect();
+            lines.push(if changed.is_empty() {
+                "Its numbers are the game's own.".into()
+            } else {
+                format!("Numbers: {}.", changed.join(", "))
+            });
+            (title(file), lines)
+        }
+        Sel::Text(file) => {
+            let v = load(file);
+            let n = v.get("texts").and_then(Value::as_array).map_or(0, Vec::len);
+            (
+                title(file),
+                vec![
+                    format!(
+                        "Changes {n} of the game's texts (English, in the menus' message file)."
+                    ),
+                    "Each one keeps the game's own words beside it, one Delete away.".into(),
+                ],
+            )
+        }
         Sel::Mod(folder) => {
             let (attacks, spells) = (
                 recipes(folder, recipe::ATTACKS).len(),
@@ -900,6 +938,233 @@ pub fn spell(file: &Path, game: &GameData) -> Vec<Row> {
         "Delete this spell",
         "",
         "Takes the spell out of the mod. Press it twice.",
+        Kind::Do(Act::DeleteFile(file.to_path_buf())),
+    ));
+    rows
+}
+
+/// A new item recipe for one of the game's items: its own values written
+/// in (`game`), so the recipe changes only what is set later.
+pub fn item_recipe(item: &creator::game::ItemInfo) -> Value {
+    json!({
+        "name": item.name,
+        "item": item.id,
+        "description": item.description,
+        "stats": {},
+        "game": {
+            "kind": creator::game::item_kind(item.kind),
+            "name": item.name,
+            "description": item.description,
+            "stat": item.row.as_ref().map_or(0, |r| r[0]),
+            "name_text": item.name_text,
+            "description_text": item.description_text,
+            "row": item.row.clone().unwrap_or_default(),
+        }
+    })
+}
+
+/// The game's own value of a number an item recipe can change.
+pub fn item_base(v: &Value, field: &str) -> Option<i64> {
+    let at = creator::tables::STAT_FIELDS
+        .iter()
+        .position(|f| *f == field)?;
+    v.get("game")?.get("row")?.get(at)?.as_i64()
+}
+
+/// One item recipe: the Keyblade and item editor.
+pub fn item(file: &Path, game: &GameData) -> Vec<Row> {
+    let v = load(file);
+    let mut items: Vec<Opt> = game
+        .items
+        .iter()
+        .filter(|i| i.row.is_some() && !i.name.is_empty())
+        .map(|i| Opt {
+            label: i.name.clone(),
+            detail: creator::game::item_kind(i.kind).to_owned(),
+            value: item_recipe(i),
+        })
+        .collect();
+    items.sort_by_key(|o| (o.detail != "Keyblade", o.label.clone()));
+    let was = |key: &str| shown(v.get("game").and_then(|g| g.get(key)));
+    let mut rows = vec![head("THE ITEM")];
+    rows.push(row(
+        "Item",
+        format!("{} ({})", was("name"), was("kind")),
+        "Which of the game's items this changes. Picking another starts over from that item's own values.",
+        if items.is_empty() {
+            Kind::Head
+        } else {
+            Kind::Pick {
+                title: "WHICH ITEM".into(),
+                options: items,
+                target: Target::Whole(file.to_path_buf()),
+            }
+        },
+    ));
+    rows.push(row(
+        "Name",
+        shown(v.get("name")),
+        format!("The name in the menus. The game's own: {}.", was("name")),
+        Kind::Text(key(file, &[Seg::Key("name")]), 40, false),
+    ));
+    rows.push(row(
+        "Description",
+        shown(v.get("description")),
+        format!(
+            "The line under it in the menus. The game's own: {}",
+            was("description")
+        ),
+        Kind::Text(key(file, &[Seg::Key("description")]), 200, false),
+    ));
+    rows.push(head("NUMBERS"));
+    let numbers = [
+        (
+            "Strength",
+            "strength",
+            "Attack",
+            "How hard it hits: added to Sora's Strength while it is equipped.",
+        ),
+        (
+            "Magic",
+            "magic",
+            "Magic",
+            "Added to Sora's Magic while it is equipped: spells hit harder.",
+        ),
+        (
+            "AP",
+            "ap",
+            "AbilityPoints",
+            "Ability points it adds while equipped.",
+        ),
+    ];
+    for (label, name, field, help) in numbers {
+        let base = item_base(&v, field).unwrap_or(0);
+        let now = v
+            .get("stats")
+            .and_then(|s| s.get(name))
+            .and_then(Value::as_i64);
+        let value = match now {
+            Some(n) if n != base => format!("{n}  (game: {base})"),
+            _ => format!("{base}"),
+        };
+        rows.push(row(
+            label,
+            value,
+            format!("{help} Left and Right change it; Delete puts back the game's {base}."),
+            Kind::Number {
+                target: key(file, &[Seg::Key("stats"), Seg::Key(name)]),
+                step: 1.,
+                range: [0., 255.],
+                whole: true,
+                base: base as f64,
+                clear: true,
+                parent: None,
+            },
+        ));
+    }
+    let base_ability = item_base(&v, "Ability").unwrap_or(0);
+    let ability_now = v
+        .get("stats")
+        .and_then(|s| s.get("ability"))
+        .and_then(Value::as_i64)
+        .unwrap_or(base_ability);
+    let name_of = |id: i64| {
+        if id == 0 {
+            "none".to_owned()
+        } else {
+            game.abilities
+                .iter()
+                .find(|a| i64::from(a.id) == id)
+                .map_or_else(|| format!("ability {id}"), |a| a.name.clone())
+        }
+    };
+    let mut abilities: Vec<Opt> = vec![Opt {
+        label: "No ability".into(),
+        detail: String::new(),
+        value: json!(0),
+    }];
+    abilities.extend(game.abilities.iter().map(|a| Opt {
+        label: a.name.clone(),
+        detail: format!("{} ability, {} AP", a.kind, a.ap),
+        value: json!(a.id),
+    }));
+    rows.push(row(
+        "Ability",
+        if ability_now == base_ability {
+            name_of(ability_now)
+        } else {
+            format!(
+                "{}  (game: {})",
+                name_of(ability_now),
+                name_of(base_ability)
+            )
+        },
+        "The ability it gives while equipped.",
+        Kind::Pick {
+            title: "ABILITY".into(),
+            options: abilities,
+            target: key(file, &[Seg::Key("stats"), Seg::Key("ability")]),
+        },
+    ));
+    rows.push(head("THE RECIPE"));
+    rows.push(row(
+        "Delete this change",
+        "",
+        "Press twice: the item goes back to the game's own.",
+        Kind::Do(Act::DeleteFile(file.to_path_buf())),
+    ));
+    rows
+}
+
+/// One text recipe: the text and menu editor.
+pub fn text(file: &Path, _game: &GameData) -> Vec<Row> {
+    let v = load(file);
+    let mut rows = vec![
+        head("TEXT CHANGES"),
+        row(
+            "Name",
+            shown(v.get("name")),
+            "What this set of changes is called in the Studio.",
+            Kind::Text(key(file, &[Seg::Key("name")]), 40, false),
+        ),
+    ];
+    let texts = v
+        .get("texts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (i, t) in texts.iter().enumerate() {
+        let was = shown(t.get("was"));
+        let label: String = if was.is_empty() {
+            format!("Text {}", shown(t.get("id")))
+        } else {
+            was.chars().take(18).collect()
+        };
+        rows.push(row(
+            &label,
+            shown(t.get("text")),
+            format!(
+                "The game's own: \"{was}\" (text {}). Enter to type the new words; Delete puts back the game's own.",
+                shown(t.get("id"))
+            ),
+            Kind::Text(
+                key(file, &[Seg::Key("texts"), Seg::At(i), Seg::Key("text")]),
+                400,
+                false,
+            ),
+        ));
+    }
+    rows.push(row(
+        "+ Change another text",
+        "",
+        "Search all of the game's text, and pick the one to change.",
+        Kind::Do(Act::AddText(file.to_path_buf())),
+    ));
+    rows.push(head("THE RECIPE"));
+    rows.push(row(
+        "Delete these changes",
+        "",
+        "Press twice: every text here goes back to the game's own.",
         Kind::Do(Act::DeleteFile(file.to_path_buf())),
     ));
     rows

@@ -16,7 +16,7 @@
 //! developer test runs as a child `kh2fm <program> ...` process; this window
 //! waits hidden and comes back when the test closes.
 pub(crate) mod collection_menu;
-mod folder_dialog;
+pub mod folder_dialog;
 pub mod install;
 mod menu_screens;
 pub mod paint;
