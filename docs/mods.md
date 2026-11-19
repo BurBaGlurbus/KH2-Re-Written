@@ -148,26 +148,35 @@ Share only what you made. This repository holds no game files and takes none: do
 
 A mod made for [OpenKH](https://github.com/OpenKH/OpenKh)'s Mods Manager (a folder or ZIP with a `mod.yml` in it) is installed the same way as a `.kh2mod`: drop it in the mods folder. The ZIP that GitHub's "Download ZIP" gives works as it is, and so does the mod's folder. It is listed with its title, author, description and `icon.png`, marked "OpenKH mod", and turned on and off like any other.
 
-Not everything an OpenKH mod can do is applied yet. The Mods screen says, for each mod, how many of its changes were left out and which kind.
+Almost everything an OpenKH mod can do for Kingdom Hearts II is applied. The Mods screen says, for each mod, how many of its changes were left out and why.
 
 | In `mod.yml` | Here |
 | --- | --- |
 | `method: copy` (a whole file, or an HD picture named `remastered/...`) | Applied |
-| `method: binarc` with parts that are `copy` or `binarc`, found by name and type or by `index` | Applied |
+| `method: binarc` with parts of any method below, found by name and type or by `index`, also a BAR inside a BAR | Applied |
 | `multi` (the same change under more names) | Applied |
 | `method: kh2msg` (texts replaced or added in a message file) | Applied, for the International text encoding |
-| `method: listpatch` for the list types `trsr`, `item`, `fmlv`, `lvup`, `bons`, `atkp`, `plrp`, `cmd`, `enmp`, `sklt`, `przt`, `magc`, `btlv`, `vtbl`, `limt` | Applied |
+| `method: listpatch`, every list type OpenKH has: `trsr`, `item`, `fmlv`, `lvup`, `bons`, `atkp`, `plrp`, `cmd`, `enmp`, `sklt`, `przt`, `magc`, `btlv`, `vtbl`, `limt`, `went`, `sstm`, `prty`, `fmab`, `lvpm`, `objentry`, `slct`, `localset`, `jigsaw`, `shop`, `arif`, `place`, `soundinfo`, `libretto`, `memt` | Applied, each merged by OpenKH's own rule |
+| `method: synthpatch` (`recipe`, `condition`, `level` in `mixdata.bar`) | Applied |
+| `method: spawnpoint` (an area's spawn set from YAML) | Applied |
+| `method: areadatascript` (an area's script programs from OpenKH's text; the programs it names are replaced or added, the rest kept) | Applied |
+| `method: bdscript` (an enemy or area AI script from OpenKH's assembly text) | Applied |
+| `method: imgd`, `imgz`, `fac` (PS2 pictures from PNG files: 4- or 8-bit palette, or 8-bit RGBA; `isSwizzled` honoured) | Applied |
 | `type: internal` (one of the game's own files in another's place) | Applied |
 | A method OpenKH does not know | Treated as `copy`, as OpenKH does |
 | `platform: ps2`, or a `game` other than `kh2` | Skipped, as OpenKH skips them on PC |
-| `listpatch` for other list types, `areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`, `fac`, `synthpatch` | Left out: they build game data from text or pictures, which is not written here yet |
+| `bbsarc`, `kh1ardresource` (methods for other games) | Left out |
 | `kh2msg` with `language: jp`, `je` or `tr` | Left out (the Japanese and Turkish encodings are not written) |
 | Names under `raw/` | Left out |
-| `scripts/` (Lua) and `dlls/` | Never run. Nothing in a mod is ever run by this game |
+| `scripts/` (Lua) and `dlls/` | Never run, and never will be: see below |
 | `collectionOptional` parts | Left off, as they are in OpenKH until chosen; there is no screen to choose them here |
 | `dependencies` | Named on the Mods screen; you install them yourself |
 
-So a mod that swaps files (models, textures, sounds, whole archives or entries inside them), changes text, or edits the tables listed above (treasures, items, levels, bonuses, attacks, commands, enemy and party stats and more) works in full. A mod that edits room scripts or enemy placement, or needs Lua, does not yet, and says so.
+So a mod that swaps files (models, textures, sounds, whole archives or entries inside them), changes text, edits any of the game's tables (treasures, items, levels, bonuses, attacks, commands, shops, party and enemy stats, movement, rooms' music and more), places enemies, rewrites room or AI scripts, or replaces pictures works in full. Where OpenKH's own behaviour is odd (a float where it wants a whole number is refused, a palette's alpha is halved but a 32-bit picture's is not), the same thing happens here, so a mod comes out as OpenKH would build it.
+
+### Lua mods do not work here
+
+Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), or asked for as a feature of this game.
 
 Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 
@@ -192,7 +201,7 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 
 ## For developers
 
-- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer) and `source/data/src/yaml_subset.rs`.
+- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer), `source/data/src/yaml_subset.rs`, and the writers for OpenKH's methods: `source/data/src/message_write.rs` (`kh2msg`), `game_lists.rs` (`listpatch`, `synthpatch`, `spawnpoint`), `area_script_write.rs` (`areadatascript`), `bdscript_write.rs` (`bdscript`) and `imgd_write.rs` (`imgd`, `imgz`, `fac`). The `list_roundtrip`, `area_script_roundtrip`, `bdscript_roundtrip` and `imgd_roundtrip` examples check them on the installed files.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.

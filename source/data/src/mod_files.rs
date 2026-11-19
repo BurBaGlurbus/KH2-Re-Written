@@ -131,6 +131,36 @@ pub enum Change {
     /// `listpatch`: it is one of the game's tables; these YAML lists (each
     /// with its list type) merged in (`game_lists`).
     Lists(Vec<(Source, String)>),
+    /// `areadatascript`: it is an area's script entry; the programs these
+    /// texts describe put in place of the ones with their ids, or added
+    /// (`area_script_write`).
+    Scripts(Vec<Source>),
+    /// `bdscript`: an enemy script assembled, whole, from this text
+    /// (`bdscript_write`).
+    Bdscript(Source),
+    /// `imgd`, `imgz`, `fac`: pictures made from the mod's PNG (or IMGD)
+    /// files (`imgd_write`).
+    Pictures(PictureMethod, Vec<PictureSource>),
+}
+
+/// Which picture method a `Change::Pictures` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureMethod {
+    /// The entry is one picture, from the first source.
+    Imgd,
+    /// The entry is an IMGZ pack; each source replaces or adds a picture.
+    Imgz,
+    /// The entry is the sources' pictures on 0x800-byte steps.
+    Fac,
+}
+
+/// One picture source of a picture method: the mod's file, whether to
+/// swizzle it (`isSwizzled`), and its place in an IMGZ pack (`index`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureSource {
+    pub file: Source,
+    pub swizzled: bool,
+    pub index: i64,
 }
 
 /// `old` (the file or entry as it is; nothing for a new one) with `change`
@@ -177,6 +207,44 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
                     .map_err(|e| invalid(format!("{name}: {e}")))?;
             }
             Ok(table)
+        }
+        Change::Scripts(texts) => {
+            let mut script = old.to_vec();
+            for text in texts {
+                let name = text.describe();
+                let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
+                let programs = crate::area_script_write::compile(&source)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))?;
+                script = crate::area_script_write::patch(&script, &programs)?;
+            }
+            Ok(script)
+        }
+        Change::Pictures(method, sources) => {
+            use crate::imgd_write;
+            let mut pictures = Vec::new();
+            for source in sources {
+                let name = source.file.describe();
+                let picture = imgd_write::from_source(&source.file.read(limit)?, source.swizzled)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))?;
+                pictures.push((source.index, picture));
+            }
+            match method {
+                PictureMethod::Imgd => {
+                    pictures.into_iter().next().map(|(_, p)| p).ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, "imgd with no source")
+                    })
+                }
+                PictureMethod::Imgz => Ok(imgd_write::patch_imgz(old, &pictures)),
+                PictureMethod::Fac => Ok(imgd_write::fac(
+                    &pictures.into_iter().map(|(_, p)| p).collect::<Vec<_>>(),
+                )),
+            }
+        }
+        Change::Bdscript(text) => {
+            let name = text.describe();
+            let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
+            crate::bdscript_write::assemble(&source)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
         }
     }
 }

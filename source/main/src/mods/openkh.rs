@@ -13,28 +13,35 @@
 //! - `copy`: the source file in place of the game's file, or of one of its
 //!   remastered pictures when the name starts with `remastered/`;
 //! - `binarc` (or `bar`): entries of the game's BAR file replaced or added,
-//!   by name and type or by index, from sources that are themselves `copy`
-//!   or `binarc` (`data::mod_files::BarEdit`).
-//!
+//!   by name and type or by index, from sources of any method here
+//!   (`data::mod_files::BarEdit`);
 //! - `kh2msg`: messages replaced or added in a message file, from the
 //!   mod's lists of texts (`data::message_write`), in the International
 //!   encoding;
-//! - `listpatch`: the game's tables changed from the mod's YAML lists, for
-//!   the list types `data::game_lists` knows;
+//! - `listpatch` (every list type), `synthpatch` and `spawnpoint`: the
+//!   game's tables changed, or a spawn set written, from the mod's YAML
+//!   (`data::game_lists`);
+//! - `areadatascript`: an area's script programs from OpenKH's text
+//!   (`data::area_script_write`);
+//! - `bdscript`: an AI script from OpenKH's assembly (`data::bdscript_write`);
+//! - `imgd`, `imgz`, `fac`: PS2 pictures from PNG files
+//!   (`data::imgd_write`);
 //! - a source of type `internal`: one of the game's own files, as
 //!   installed, in another's place;
 //! - a method the patcher does not know, as `copy` (its own fallback).
 //!
-//! What is not: the other methods that build game data from text or
-//! pictures (`areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`,
-//! `fac`, `synthpatch`, list types not yet known), Japanese and Turkish message
-//! text, `raw/` files, and `scripts/` and `dlls/` (nothing of a mod is
-//! ever run). Those are left out and the Mods screen says how
-//! many and which. Assets for `platform: ps2` or another game are skipped as
-//! OpenKH skips them on PC; `collectionOptional` assets stay off, as they
-//! are in OpenKH until the player turns them on.
+//! What is not: the other games' methods (`bbsarc`, `kh1ardresource`),
+//! Japanese and Turkish message text, `raw/` files, and `scripts/` and
+//! `dlls/`: Lua mods poke the original exe's memory, which this game does
+//! not have, and nothing of a mod is ever run. Those are left out and the
+//! Mods screen says how many and which. Assets for `platform: ps2` or
+//! another game are skipped as OpenKH skips them on PC;
+//! `collectionOptional` assets stay off, as they are in OpenKH until the
+//! player turns them on.
 use super::{Contents, Entry, Mod, ModEdits, ModFile, clean, find, own_path};
-use data::mod_files::{BarEdit, Change, Source, Target, bar_entry_type};
+use data::mod_files::{
+    BarEdit, Change, PictureMethod, PictureSource, Source, Target, bar_entry_type,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -106,17 +113,7 @@ fn source_file(
 }
 
 /// The methods OpenKH's patcher knows that are not built here.
-const NOT_BUILT: [&str; 9] = [
-    "areadatascript",
-    "bdscript",
-    "imgd",
-    "imd",
-    "imgz",
-    "imz",
-    "fac",
-    "bbsarc",
-    "kh1ardresource",
-];
+const NOT_BUILT: [&str; 2] = ["bbsarc", "kh1ardresource"];
 
 /// What `method` with its `sources` does to a file or a BAR entry; None,
 /// with the reason noted, when it cannot be done here.
@@ -174,11 +171,49 @@ fn change(
             }
             (!lists.is_empty()).then_some(Change::Lists(lists))
         }
-        // The whole spawn set, from the first source's YAML.
-        "spawnpoint" => match sources.first() {
+        // Pictures from the mod's PNG (or IMGD) files.
+        "imgd" | "imd" | "imgz" | "imz" | "fac" => {
+            let kind = match method {
+                "imgd" | "imd" => PictureMethod::Imgd,
+                "imgz" | "imz" => PictureMethod::Imgz,
+                _ => PictureMethod::Fac,
+            };
+            let mut pictures = Vec::new();
+            for source in sources {
+                let written = text(source, "name");
+                match own_path(written).and_then(|p| find(contents, &p).cloned()) {
+                    Some(file) => pictures.push(PictureSource {
+                        file,
+                        swizzled: yes(source, "isSwizzled"),
+                        index: text(source, "index").parse().unwrap_or(0),
+                    }),
+                    None => out.missing.push(written.to_owned()),
+                }
+                if kind == PictureMethod::Imgd {
+                    break;
+                }
+            }
+            (!pictures.is_empty()).then_some(Change::Pictures(kind, pictures))
+        }
+        // Room script programs from OpenKH's text, every source in turn.
+        "areadatascript" => {
+            let mut texts = Vec::new();
+            for source in sources {
+                let written = text(source, "name");
+                match own_path(written).and_then(|p| find(contents, &p).cloned()) {
+                    Some(file) => texts.push(file),
+                    None => out.missing.push(written.to_owned()),
+                }
+            }
+            (!texts.is_empty()).then_some(Change::Scripts(texts))
+        }
+        // The whole spawn set from the first source's YAML; the whole enemy
+        // script from the first source's assembly.
+        "spawnpoint" | "bdscript" => match sources.first() {
             Some(first) => {
                 let written = text(first, "name");
                 match own_path(written).and_then(|p| find(contents, &p).cloned()) {
+                    Some(file) if method == "bdscript" => Some(Change::Bdscript(file)),
                     Some(file) => Some(Change::Lists(vec![(file, "spawnpoint".to_owned())])),
                     None => {
                         out.missing.push(written.to_owned());

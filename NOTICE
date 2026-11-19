@@ -169,6 +169,17 @@ The game tables changed by the `listpatch` method (data/src/game_lists.rs:
 record layouts, field and enum member names, merge rules) follow BaseTable.cs,
 the record classes under OpenKh.Kh2/SystemData and OpenKh.Kh2/Battle, and
 PatchList in PatcherProcessor.cs at the same commit (T733).
+The other list types, the synthesis lists and spawn sets (data/src/game_lists.rs)
+follow the remaining record classes under OpenKh.Kh2 (SystemData, Pref, Battle,
+Mixdata, Ard/SpawnPoint.cs, Objentry, Slct, Localset, Jigsaw, Place, Soundinfo,
+Libretto) with PatchList, PatchSynth and PatchSpawnPoint; area scripts
+(data/src/area_script_write.rs) follow Ard/AreaDataScript.cs; the AI script
+assembler (data/src/bdscript_write.rs, its instruction table generated from
+BdxInstructionDescs.cs) follows OpenKh.Command.Bdxio (BdxScript.g4,
+BdxEncoder.cs, BdxAsciiModel.cs, BdxHeader.cs, BdxInstruction.cs); the picture
+writer (data/src/imgd_write.rs, with the PS2 swizzle tables) follows
+OpenKh.Imaging/PngImage.cs, Imgd.cs, Imgd.Create.cs, Imgz.cs and
+Ps2.Reform{4,8,32}.cs and Ps2.Repl.cs, all at the same commit (T734, T735).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

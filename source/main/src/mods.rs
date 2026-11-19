@@ -1017,6 +1017,58 @@ mod tests {
             "MemtEntries:\n- Index: 0\n  CheckStoryFlag: 3\n  FlagForWorld: Twilight Town\n";
         let party = patch("memt", &[], &yaml(party)).unwrap();
         assert_eq!((party.len(), party[10], party[11]), (88, 3, 8));
+        // A room script program from OpenKH's text, an `If` block holding
+        // its indented command.
+        use data::area_script_write::{compile, patch as put_programs};
+        let text =
+            "Program 0x7C\nParty DEFAULT\nBgm Default Default\nIf Entrance 2\n\tCapacity 5\n";
+        let script = put_programs(&[], &compile(text).unwrap()).unwrap();
+        assert_eq!(
+            (
+                script.len(),
+                script[2],
+                script[4],
+                script[20],
+                script[24],
+                script[28]
+            ),
+            (40, 36, 0x0f, 0x1c, 2, 4)
+        );
+        // An enemy script assembled: a label, a branch back to it.
+        let ai =
+            "---\nName: x\nWorkSize: 4\n---\nsection .text\nstart:\n push 5\n b start\n exit\n";
+        let ai = data::bdscript_write::assemble(ai).unwrap();
+        assert_eq!(
+            (ai.len(), ai[0], ai[16], ai[42], ai[44], ai[45], ai[46]),
+            (48, b'x', 4, 7, 0xfb, 0xff, 0x49)
+        );
+        // A 2x1 palette PNG (stored, not compressed) made into an IMGD: the
+        // indices as they are, palette alpha halved for the PS2.
+        let chunk = |kind: &[u8], body: &[u8]| {
+            let mut c = (body.len() as u32).to_be_bytes().to_vec();
+            c.extend(kind);
+            c.extend(body);
+            c.extend([0; 4]);
+            c
+        };
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 3, 0, 0, 0]));
+        png.extend(chunk(b"PLTE", &[10, 20, 30, 40, 50, 60]));
+        png.extend(chunk(b"tRNS", &[100]));
+        let zlib = [0x78, 1, 1, 3, 0, 0xfc, 0xff, 0, 1, 0, 0, 5, 0, 2];
+        png.extend(chunk(b"IDAT", &zlib));
+        png.extend(chunk(b"IEND", &[]));
+        let picture = data::imgd_write::from_source(&png, false).unwrap();
+        assert_eq!(
+            (
+                picture.len(),
+                picture[0x26],
+                &picture[0x40..0x42],
+                picture[0x45],
+                picture[0x49]
+            ),
+            (64 + 2 + 1024, 0x13, &[1u8, 0][..], 50, 128)
+        );
 
         // The first launch's files: made once, and what is there is kept.
         let fresh = root.join("fresh");
