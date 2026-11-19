@@ -31,6 +31,7 @@ pub mod menu_font;
 pub mod menu_layout;
 pub mod message;
 pub mod message_text;
+pub mod message_write;
 pub mod mixdata;
 pub mod mod_files;
 pub mod model_geometry;

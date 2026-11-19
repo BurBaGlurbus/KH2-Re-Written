@@ -155,14 +155,20 @@ Not everything an OpenKH mod can do is applied yet. The Mods screen says, for ea
 | `method: copy` (a whole file, or an HD picture named `remastered/...`) | Applied |
 | `method: binarc` with parts that are `copy` or `binarc`, found by name and type or by `index` | Applied |
 | `multi` (the same change under more names) | Applied |
+| `method: kh2msg` (texts replaced or added in a message file) | Applied, for the International text encoding |
+| `type: internal` (one of the game's own files in another's place) | Applied |
+| A method OpenKH does not know | Treated as `copy`, as OpenKH does |
 | `platform: ps2`, or a `game` other than `kh2` | Skipped, as OpenKH skips them on PC |
-| `listpatch`, `kh2msg`, `areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`, `fac`, `synthpatch` | Left out: they build game data from text or pictures, which is not written here yet |
-| `type: internal` (a copy of another game file), names under `raw/` | Left out |
+| `listpatch`, `areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`, `fac`, `synthpatch` | Left out: they build game data from text or pictures, which is not written here yet |
+| `kh2msg` with `language: jp`, `je` or `tr` | Left out (the Japanese and Turkish encodings are not written) |
+| Names under `raw/` | Left out |
 | `scripts/` (Lua) and `dlls/` | Never run. Nothing in a mod is ever run by this game |
 | `collectionOptional` parts | Left off, as they are in OpenKH until chosen; there is no screen to choose them here |
 | `dependencies` | Named on the Mods screen; you install them yourself |
 
-So a mod that only swaps files (models, textures, sounds, whole archives or entries inside them) works in full. A mod that edits the game's tables or text, or needs Lua, does not yet, and says so.
+So a mod that swaps files (models, textures, sounds, whole archives or entries inside them) or changes text works in full. A mod that edits the game's tables or room scripts, or needs Lua, does not yet, and says so.
+
+Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 
 The reading follows OpenKH's own patcher at a fixed commit (see `source/main/src/mods/openkh.rs`). `mod.yml` is read by a small YAML reader written for it: the usual block layout, quoted and multi-line text, comments and one-line `[ ]` and `{ }` are understood; anchors and tags are refused with the line number.
 

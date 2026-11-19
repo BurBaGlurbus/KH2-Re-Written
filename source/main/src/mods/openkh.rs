@@ -16,16 +16,23 @@
 //!   by name and type or by index, from sources that are themselves `copy`
 //!   or `binarc` (`data::mod_files::BarEdit`).
 //!
-//! What is not: the methods that build game data from text or pictures
-//! (`listpatch`, `kh2msg`, `areadatascript`, `spawnpoint`, `bdscript`,
-//! `imgd`, `imgz`, `fac`, `synthpatch`), sources of type `internal` (a copy
-//! of another game file), `raw/` files, and `scripts/` and `dlls/` (nothing
-//! of a mod is ever run). Those are left out and the Mods screen says how
+//! - `kh2msg`: messages replaced or added in a message file, from the
+//!   mod's lists of texts (`data::message_write`), in the International
+//!   encoding;
+//! - a source of type `internal`: one of the game's own files, as
+//!   installed, in another's place;
+//! - a method the patcher does not know, as `copy` (its own fallback).
+//!
+//! What is not: the other methods that build game data from text or
+//! pictures (`listpatch`, `areadatascript`, `spawnpoint`, `bdscript`,
+//! `imgd`, `imgz`, `fac`, `synthpatch`), Japanese and Turkish message
+//! text, `raw/` files, and `scripts/` and `dlls/` (nothing of a mod is
+//! ever run). Those are left out and the Mods screen says how
 //! many and which. Assets for `platform: ps2` or another game are skipped as
 //! OpenKH skips them on PC; `collectionOptional` assets stay off, as they
 //! are in OpenKH until the player turns them on.
 use super::{Contents, Entry, Mod, ModEdits, ModFile, clean, find, own_path};
-use data::mod_files::{BarContent, BarEdit, Target, bar_entry_type};
+use data::mod_files::{BarEdit, Change, Source, Target, bar_entry_type};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -70,26 +77,91 @@ impl LeftOut {
     }
 }
 
-/// The mod's file a `source` entry names, when it can be used as it is.
+/// The mod's file a `source` entry names (or the game's own file, for a
+/// source of type `internal`), when it can be used as it is.
 fn source_file(
     contents: &Contents,
     sources: &[&Map<String, Value>],
     out: &mut LeftOut,
-) -> Option<data::mod_files::Source> {
+) -> Option<Source> {
     let Some(first) = sources.first() else {
         out.add("an entry with no source");
         return None;
     };
-    if text(first, "type").eq_ignore_ascii_case("internal") {
-        out.add("copies of the game's own files");
-        return None;
-    }
     let written = text(first, "name");
+    if text(first, "type").eq_ignore_ascii_case("internal") {
+        let path = own_path(written);
+        if path.is_none() {
+            out.add("a path outside the game's files");
+        }
+        return path.map(Source::Installed);
+    }
     let found = own_path(written).and_then(|path| find(contents, &path).cloned());
     if found.is_none() {
         out.missing.push(written.to_owned());
     }
     found
+}
+
+/// The methods OpenKH's patcher knows that are not built here.
+const NOT_BUILT: [&str; 12] = [
+    "listpatch",
+    "areadatascript",
+    "spawnpoint",
+    "bdscript",
+    "imgd",
+    "imd",
+    "imgz",
+    "imz",
+    "fac",
+    "synthpatch",
+    "bbsarc",
+    "kh1ardresource",
+];
+
+/// What `method` with its `sources` does to a file or a BAR entry; None,
+/// with the reason noted, when it cannot be done here.
+fn change(
+    method: &str,
+    contents: &Contents,
+    sources: &[&Map<String, Value>],
+    out: &mut LeftOut,
+) -> Option<Change> {
+    match method {
+        "binarc" | "bar" => {
+            let edits = bar_edits(contents, sources, out);
+            (!edits.is_empty()).then_some(Change::Bar(edits))
+        }
+        "kh2msg" => {
+            let mut lists = Vec::new();
+            for source in sources {
+                let language = text(source, "language");
+                if language.is_empty() {
+                    out.add("kh2msg with no language");
+                    return None;
+                }
+                // (The patcher's other encoders: Japanese and Turkish.)
+                if ["jp", "je", "tr"].contains(&language.to_ascii_lowercase().as_str()) {
+                    out.add("Japanese or Turkish message text");
+                    return None;
+                }
+                let written = text(source, "name");
+                let Some(file) = own_path(written).and_then(|p| find(contents, &p).cloned()) else {
+                    out.missing.push(written.to_owned());
+                    return None;
+                };
+                lists.push((file, language.to_owned()));
+            }
+            (!lists.is_empty()).then_some(Change::Messages(lists))
+        }
+        other if NOT_BUILT.contains(&other) => {
+            out.add(other);
+            None
+        }
+        // `copy`, and any method the patcher does not know: it falls back
+        // to `copy` too.
+        _ => source_file(contents, sources, out).map(Change::Replace),
+    }
 }
 
 /// The edits a `binarc` asset's sources make; what cannot be made is
@@ -106,17 +178,9 @@ fn bar_edits(
             out.add(&format!("entry type \"{kind}\""));
             continue;
         };
-        let inner = list(source, "source");
-        let content = match text(source, "method").to_ascii_lowercase().as_str() {
-            "copy" | "" => match source_file(contents, &inner, out) {
-                Some(file) => BarContent::Replace(file),
-                None => continue,
-            },
-            "binarc" | "bar" => BarContent::Edits(bar_edits(contents, &inner, out)),
-            other => {
-                out.add(other);
-                continue;
-            }
+        let method = text(source, "method").to_ascii_lowercase();
+        let Some(content) = change(&method, contents, &list(source, "source"), out) else {
+            continue;
         };
         edits.push(BarEdit {
             name: text(source, "name").to_owned(),
@@ -196,26 +260,26 @@ pub(super) fn read(
             let before = out.reasons.values().sum::<usize>();
             let path = own_path(name).unwrap_or_default();
             let lower = path.to_ascii_lowercase();
-            match method.as_str() {
-                _ if path.is_empty() => out.add("a path outside the game's files"),
-                _ if lower.starts_with("scripts/") || lower.starts_with("dlls/") => {
-                    out.add("scripts and DLLs, which are never run");
-                }
-                _ if lower.starts_with("raw/") => out.add("raw files"),
-                "copy" | "" => {
-                    if let (Some(source), Some(target)) =
-                        (source_file(contents, &sources, &mut out), Target::of(&path))
-                    {
-                        files.push(ModFile { target, source });
+            if path.is_empty() {
+                out.add("a path outside the game's files");
+            } else if lower.starts_with("scripts/") || lower.starts_with("dlls/") {
+                out.add("scripts and DLLs, which are never run");
+            } else if lower.starts_with("raw/") {
+                out.add("raw files");
+            } else {
+                match change(&method, contents, &sources, &mut out) {
+                    // A whole file, or one remastered picture, replaced.
+                    Some(Change::Replace(source)) => {
+                        if let Some(target) = Target::of(&path) {
+                            files.push(ModFile { target, source });
+                        }
                     }
-                }
-                "binarc" | "bar" if !lower.starts_with("remastered/") => {
-                    let made = bar_edits(contents, &sources, &mut out);
-                    if !made.is_empty() {
-                        edits.push(ModEdits { path, edits: made });
+                    Some(_) if lower.starts_with("remastered/") => {
+                        out.add("edits inside a remastered picture");
                     }
+                    Some(change) => edits.push(ModEdits { path, change }),
+                    None => {}
                 }
-                other => out.add(other),
             }
             if out.reasons.values().sum::<usize>() > before {
                 unsupported += 1;

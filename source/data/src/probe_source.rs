@@ -280,6 +280,36 @@ impl Seek for SourceReader {
     }
 }
 
+/// The folder and manifest of the session bound last.
+static LAST_BOUND: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+/// The packages opened for `read_installed`, and the folder and manifest
+/// they were opened from.
+type InstalledLibrary = ((PathBuf, PathBuf), crate::path_lookup::Library);
+static INSTALLED: Mutex<Option<InstalledLibrary>> = Mutex::new(None);
+
+/// The installed file at `path` (the game's own bytes, whatever mods are
+/// on), from the source this process bound last, bound and admitted again
+/// for this reader. For a mod that puts one game file in another's place.
+pub(crate) fn read_installed(path: &str, limit: u32) -> std::io::Result<Vec<u8>> {
+    let other = |e: Box<dyn std::error::Error>| std::io::Error::other(e.to_string());
+    let key = LAST_BOUND
+        .lock()
+        .ok()
+        .and_then(|b| b.clone())
+        .ok_or_else(|| std::io::Error::other("no game source is bound yet"))?;
+    let mut installed = INSTALLED
+        .lock()
+        .map_err(|_| std::io::Error::other("the installed-file reader is unavailable"))?;
+    if installed.as_ref().is_none_or(|(k, _)| *k != key) {
+        let source = ProbeSource::bind_session(&key.0, &key.1).map_err(other)?;
+        source.verify_session().map_err(other)?;
+        let library = crate::path_lookup::Library::open(&source).map_err(other)?;
+        *installed = Some((key, library));
+    }
+    let (_, library) = installed.as_mut().expect("set above");
+    crate::mod_files::as_installed(|| library.read_limited(path, limit)).map_err(other)
+}
+
 impl ProbeSource {
     pub fn bind(root: &Path, manifest_path: &Path) -> ProbeResult<Self> {
         let root = fs::canonicalize(root)?;
@@ -332,6 +362,14 @@ impl ProbeSource {
     pub fn bind_session(root: &Path, manifest_path: &Path) -> ProbeResult<Self> {
         let mut source = Self::bind(root, manifest_path)?;
         source.session = Some(std::sync::OnceLock::new());
+        // Where `read_installed` reads from, should a mod ask for one of
+        // the game's own files.
+        if let Ok(mut bound) = LAST_BOUND.lock() {
+            let key = (root.to_path_buf(), manifest_path.to_path_buf());
+            if bound.as_ref() != Some(&key) {
+                *bound = Some(key);
+            }
+        }
         Ok(source)
     }
 

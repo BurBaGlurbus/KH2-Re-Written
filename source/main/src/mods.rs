@@ -22,7 +22,7 @@
 //! takes effect at the next start (the screen offers to restart). Unattended
 //! runs (captures, tours) load no mods unless `KH2RW_MODS_DIR` names a
 //! folder, so evidence runs stay on the installed files.
-use data::mod_files::{BarEdit, ModFiles, Source, Target};
+use data::mod_files::{Change, ModFiles, Source, Target};
 use data::zip_archive;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -80,13 +80,13 @@ pub struct ModFile {
     pub source: Source,
 }
 
-/// A mod's edits inside one of the game's BAR files (an OpenKH mod's
-/// `binarc`).
+/// A mod's change to one of the game's files as it is read (an OpenKH
+/// mod's `binarc`, `kh2msg` and the like).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModEdits {
     /// The game's path of the file.
     pub path: String,
-    pub edits: Vec<BarEdit>,
+    pub change: Change,
 }
 
 /// A mod read from its `.kh2mod` or its folder.
@@ -693,7 +693,7 @@ pub fn active_files(
         _ => None,
     }) {
         for e in &m.edits {
-            files.add_edits(&e.path, e.edits.clone());
+            files.add_change(&e.path, e.change.clone());
         }
     }
     (files, lost)
@@ -943,7 +943,7 @@ mod tests {
             items: vec![item(b"atkp", b"old"), item(b"enmp", b"kept as it was")],
             layout: None,
         });
-        let edited = data::mod_files::apply_edits(&base, &open.edits[0].edits, 1 << 20).unwrap();
+        let edited = data::mod_files::apply_change(&base, &open.edits[0].change, 1 << 20).unwrap();
         let after = data::bar::parse_bar(&edited).unwrap();
         assert_eq!(after.items.len(), 2);
         assert_eq!(after.items[0].data, BarData::Bytes(b"new atkp".to_vec()));
@@ -951,6 +951,26 @@ mod tests {
             after.items[1].data,
             BarData::Bytes(b"kept as it was".to_vec())
         );
+
+        // A message in OpenKH's text syntax, written into a new message
+        // file: the colour command's four bytes, a tab, the end.
+        use data::message_write::{encode_text, patch_messages};
+        let message = encode_text("A{:color #01020304}\tB").unwrap();
+        assert_eq!(
+            (message.len(), &message[1..6], message[8]),
+            (9, &[7, 1, 2, 3, 4][..], 0)
+        );
+        let file = patch_messages(&[], &[(5, message.clone())]).unwrap();
+        assert_eq!(
+            file[..16],
+            [1, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 16, 0, 0, 0]
+        );
+        assert_eq!(file[16..], message[..]);
+        // The same id again replaces it; another is added in id order.
+        let again = patch_messages(&file, &[(5, vec![0]), (2, vec![0])]).unwrap();
+        assert_eq!(again[4..12], [2, 0, 0, 0, 2, 0, 0, 0]);
+        assert_eq!(again.len(), 8 + 16 + 2);
+        assert!(encode_text("\u{1f600}").is_err() && encode_text("{:nothing}").is_err());
 
         // The first launch's files: made once, and what is there is kept.
         let fresh = root.join("fresh");

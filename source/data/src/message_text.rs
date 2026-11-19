@@ -242,6 +242,42 @@ const INTERNATIONAL: [CharacterMapping; 224] = [
     Unsupported(0xff),
 ];
 
+/// The byte of character `c` in the International system encoding (space
+/// and line break included), for writing messages (`message_write`).
+pub(crate) fn character_code(c: char) -> Option<u8> {
+    static CHARACTERS: OnceLock<HashMap<char, u8>> = OnceLock::new();
+    CHARACTERS
+        .get_or_init(|| {
+            let mut map: HashMap<char, u8> = HashMap::new();
+            for (index, mapping) in INTERNATIONAL.iter().enumerate() {
+                if let Text(character) = mapping {
+                    map.entry(*character).or_insert((index + 0x20) as u8);
+                }
+            }
+            map.insert(' ', 1);
+            map.insert('\n', 2);
+            map
+        })
+        .get(&c)
+        .copied()
+}
+
+/// The byte of the symbol written `{text}`.
+pub(crate) fn complex_code(text: &str) -> Option<u8> {
+    INTERNATIONAL
+        .iter()
+        .position(|mapping| matches!(mapping, Complex(value) if *value == text))
+        .map(|index| (index + 0x20) as u8)
+}
+
+/// The byte of a tab.
+pub(crate) fn tabulation_code() -> Option<u8> {
+    INTERNATIONAL
+        .iter()
+        .position(|mapping| matches!(mapping, Tabulation))
+        .map(|index| (index + 0x20) as u8)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum InternationalContent {
     Text(String),

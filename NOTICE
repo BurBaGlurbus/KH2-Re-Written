@@ -160,8 +160,11 @@ Reading OpenKH mods (main/src/mods/openkh.rs, the BAR entry type names and
 the entry edits in data/src/mod_files.rs) follows OpenKH Metadata.cs,
 PatcherProcessor.cs (PatchBinarc, CopyFile and the asset filters) and Bar.cs
 at commit 41ac7b5fc542e92aa56b6b9b89973360877a5d96 under Apache-2.0 (T731).
-Only the `copy` and `binarc` methods are implemented; the code is written
-for this project in Rust, and no OpenKH mod or data is included.
+The code is written for this project in Rust, and no OpenKH mod or data is
+included. Writing messages for the `kh2msg` method (data/src/message_write.rs:
+the text syntax, the command names with their argument forms and the icon
+names) follows MsgSerializer.Text.cs, MsgSerializer.cs,
+InternationalSystemEncode.cs and Msg.cs at the same commit (T732).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

@@ -40,6 +40,10 @@ pub enum Source {
         archive: PathBuf,
         entry: zip_archive::Entry,
     },
+    /// One of the installed game's own files, by its path, as installed
+    /// (an OpenKH mod's `type: internal` source: one game file in another's
+    /// place).
+    Installed(String),
 }
 
 impl Source {
@@ -69,6 +73,9 @@ impl Source {
                 let mut file = std::io::BufReader::new(std::fs::File::open(archive)?);
                 zip_archive::read(&mut file, entry, limit)
             }
+            Source::Installed(path) => {
+                crate::probe_source::read_installed(path, u32::try_from(limit).unwrap_or(u32::MAX))
+            }
         }
     }
 
@@ -79,29 +86,83 @@ impl Source {
             Source::Packed { archive, entry } => {
                 format!("{} in {}", entry.name, archive.display())
             }
+            Source::Installed(path) => format!("the game's own {path}"),
         }
     }
 }
 
+thread_local! {
+    /// This thread is reading the installed game's own bytes for a mod: no
+    /// mod's file or edit applies to that read.
+    static AS_INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `read` with every mod set aside on this thread.
+pub(crate) fn as_installed<T>(read: impl FnOnce() -> T) -> T {
+    let before = AS_INSTALLED.replace(true);
+    let out = read();
+    AS_INSTALLED.set(before);
+    out
+}
+
 /// One change to a BAR archive's entries: the entry named `name` of type
-/// `entry_type` (or, with no name, the entry at `index`) gets new bytes,
-/// and is added at the end when the archive has none such (OpenKH's
-/// PatchBinarc).
+/// `entry_type` (or, with no name, the entry at `index`) is changed, and is
+/// added at the end when the archive has none such (OpenKH's PatchBinarc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BarEdit {
     pub name: String,
     pub index: usize,
     pub entry_type: u16,
-    pub content: BarContent,
+    pub content: Change,
 }
 
-/// What a `BarEdit` puts in its entry.
+/// What a mod does to a file, or to one entry of a BAR file: OpenKH's
+/// asset methods.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BarContent {
-    /// A file of the mod, whole.
+pub enum Change {
+    /// `copy`: a file of the mod, whole.
     Replace(Source),
-    /// The entry is a BAR itself: these edits inside it.
-    Edits(Vec<BarEdit>),
+    /// `binarc`: it is a BAR; these edits inside it.
+    Bar(Vec<BarEdit>),
+    /// `kh2msg`: it is a message file; the messages of these lists (each a
+    /// YAML list of `id` and texts by language, and the language to take)
+    /// replaced or added.
+    Messages(Vec<(Source, String)>),
+}
+
+/// `old` (the file or entry as it is; nothing for a new one) with `change`
+/// made, each of the mod's files read at most `limit` bytes.
+pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<Vec<u8>> {
+    match change {
+        Change::Replace(source) => source.read(limit),
+        Change::Bar(edits) => apply_edits(old, edits, limit),
+        Change::Messages(lists) => {
+            let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+            let mut changes = Vec::new();
+            for (list, language) in lists {
+                let name = list.describe();
+                let text = String::from_utf8_lossy(&list.read(limit)?).into_owned();
+                let parsed = crate::yaml_subset::parse(&text)
+                    .map_err(|e| invalid(format!("{name}: {e}")))?;
+                for message in parsed.as_array().map(Vec::as_slice).unwrap_or_default() {
+                    let field = |key: &str| message.get(key).and_then(|v| v.as_str());
+                    let id = field("id")
+                        .and_then(crate::message_write::message_id)
+                        .ok_or_else(|| {
+                            invalid(format!("{name}: a message has no id from 0 to 65535"))
+                        })?;
+                    // A message with no text in this language is left alone.
+                    if message.get(language.as_str()).is_none() {
+                        continue;
+                    }
+                    let encoded = crate::message_write::encode_text(field(language).unwrap_or(""))
+                        .map_err(|e| invalid(format!("{name}: message {id}: {e}")))?;
+                    changes.push((id, encoded));
+                }
+            }
+            crate::message_write::patch_messages(old, &changes)
+        }
+    }
 }
 
 /// The number of a BAR entry type by OpenKH's name for it (any capitals),
@@ -158,16 +219,11 @@ pub fn apply_edits(bytes: &[u8], edits: &[BarEdit], limit: u64) -> std::io::Resu
                 item.entry_type == edit.entry_type && &item.name_bytes[..end] == name
             })
         };
-        let content = match &edit.content {
-            BarContent::Replace(source) => source.read(limit)?,
-            BarContent::Edits(inner) => {
-                let old = match at.map(|i| &archive.items[i].data) {
-                    Some(BarData::Bytes(old)) => old.as_slice(),
-                    _ => &[],
-                };
-                apply_edits(old, inner, limit)?
-            }
+        let old = match at.map(|i| &archive.items[i].data) {
+            Some(BarData::Bytes(old)) => old.as_slice(),
+            _ => &[],
         };
+        let content = apply_change(old, &edit.content, limit)?;
         match at {
             Some(i) => archive.items[i].data = BarData::Bytes(content),
             None => {
@@ -196,9 +252,9 @@ pub struct ModFiles {
     /// A remastered picture, by the MD5 of its file's path and its own name
     /// (lowercase).
     remastered: HashMap<([u8; 16], String), Source>,
-    /// Edits inside a BAR file, by the MD5 of its path, in the order they
-    /// are made (each mod's on top of the ones before).
-    edits: HashMap<[u8; 16], Vec<(String, Vec<BarEdit>)>>,
+    /// Changes made to a file as it is read, by the MD5 of its path, in the
+    /// order they are made (each mod's on top of the ones before).
+    edits: HashMap<[u8; 16], Vec<(String, Change)>>,
 }
 
 /// What a mod file replaces.
@@ -271,13 +327,12 @@ impl ModFiles {
         }
     }
 
-    /// Adds `edits` to the BAR file at `path`, after the ones already
-    /// there.
-    pub fn add_edits(&mut self, path: &str, edits: Vec<BarEdit>) {
+    /// Adds `change` to the file at `path`, after the ones already there.
+    pub fn add_change(&mut self, path: &str, change: Change) {
         self.edits
             .entry(crate::path_lookup::md5(path.as_bytes()))
             .or_default()
-            .push((path.to_owned(), edits));
+            .push((path.to_owned(), change));
     }
 
     /// How many files are replaced or edited.
@@ -309,6 +364,9 @@ pub fn active_count() -> usize {
 }
 
 fn active() -> Option<Arc<ModFiles>> {
+    if AS_INSTALLED.get() {
+        return None;
+    }
     ACTIVE.read().ok()?.clone()
 }
 
@@ -344,8 +402,8 @@ pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>>
     let active = active()?;
     let sets = active.edits.get(name_hash)?;
     let mut out: Option<Vec<u8>> = None;
-    for (path, edits) in sets {
-        let result = apply_edits(out.as_deref().unwrap_or(bytes), edits, u64::from(limit))
+    for (path, change) in sets {
+        let result = apply_change(out.as_deref().unwrap_or(bytes), change, u64::from(limit))
             .and_then(|new| {
                 if new.len() as u64 > u64::from(limit) {
                     Err(std::io::Error::new(
