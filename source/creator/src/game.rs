@@ -36,6 +36,13 @@ fn settings_folders() -> Vec<PathBuf> {
     folders
 }
 
+/// The folder the launcher's settings (`launcher.json`) were found in.
+pub fn settings_folder() -> Option<PathBuf> {
+    settings_folders()
+        .into_iter()
+        .find(|dir| dir.join("launcher.json").is_file())
+}
+
 impl Game {
     /// Finds and opens the game the launcher last used (or the one the
     /// environment names). The reason, in words, when there is none.
@@ -442,6 +449,12 @@ pub struct AnimationInfo {
     pub rate: f32,
     /// The ids of the attacks that play it.
     pub attacks: Vec<u8>,
+    /// The weapon's own hit windows in it, the windows in which the next
+    /// combo press is taken, and those from which the character can act
+    /// again: first and last frame each.
+    pub hits: Vec<[u32; 2]>,
+    pub combo: Vec<[u32; 2]>,
+    pub free: Vec<[u32; 2]>,
 }
 
 impl AnimationInfo {
@@ -496,10 +509,35 @@ pub fn animations(
         if rate.is_nan() || rate <= 0. || last <= first {
             continue;
         }
+        let frames = ((last - first.max(0.)) * 60. / rate).round() as u32;
+        // The windows a slot's triggers give (an end of -1 is the motion's).
+        let windows = |set: &[u8], table: &data::bar::BarInventory, wanted: &[u8]| {
+            let mut found: Vec<[u32; 2]> = Vec::new();
+            let slot = filled(table, number).and_then(|(at, size)| set.get(at..at + size));
+            for triggers in slot
+                .and_then(|anb| data::motion_trigger::inspect_anb(anb).ok())
+                .unwrap_or_default()
+            {
+                for range in &triggers.records.ranges {
+                    if wanted.contains(&range.trigger) {
+                        let end = if range.end_frame < 0 {
+                            frames
+                        } else {
+                            range.end_frame as u32
+                        };
+                        found.push([range.start_frame.max(0) as u32, end]);
+                    }
+                }
+            }
+            found
+        };
         out.push(AnimationInfo {
             number: number as u16,
-            frames: ((last - first.max(0.)) * 60. / rate).round() as u32,
+            frames,
             rate,
+            hits: windows(&weapon, &weapon_slots, &[10]),
+            combo: windows(&body, &slots, &[11]),
+            free: windows(&body, &slots, &[0, 1, 2]),
             attacks: attacks
                 .iter()
                 .filter(|a| usize::from(a.animation) == number)

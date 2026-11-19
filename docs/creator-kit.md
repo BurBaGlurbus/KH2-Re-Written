@@ -7,7 +7,8 @@ Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2c
 `add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
 unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
 an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741);
-the window, `KH2RW Creator Kit.exe` (T742). **Plan:** everything else on this page. Sections marked
+the window, `KH2RW Creator Kit.exe` (T742), laid out as a workspace with a timeline and "Test in game" (T743).
+**Plan:** everything else on this page. Sections marked
 **Plan** are not built.
 
 ## Who it is for
@@ -136,14 +137,21 @@ a spell earned through an item, Donald's spells.
 Its own program beside the launcher (`source/main/src/creator_app.rs`), built by `build-creator-tools.bat`. It edits the same
 recipe files the command and the game read, so nothing made in it is out of reach of a text editor or an assistant.
 
-- The first page lists the folder mods of the game's mods folder, and makes a new one.
-- A mod's page changes its name, author and description, lists its attacks and spells, adds new ones, starts the
-  game with only that mod on, packs it, and opens its folder.
-- An attack's page and a spell's page have a row for each field. A field that points at something of the game opens
-  a pick-list read from the installed game, narrowed by typing; a number steps with Left and Right or is typed;
-  Delete puts a field back to what the copied thing has.
+It is one workspace (T743):
+
+- **Toolbar**: "Test in game" (also F5), "New attack", "New spell", "Pack", "Open folder".
+- **Explorer**, on the left: the folder mods of the game's mods folder, each opened to its attacks and spells. A
+  recipe that does not read right carries a mark.
+- **Properties**, on the right: a row for each field of what is selected (a mod, an attack, one of its hits, a
+  spell). A field that points at something of the game opens a pick-list read from the installed game and narrowed
+  by typing; a number steps with Left and Right or is typed; Delete puts a field back to what the copied thing has.
+- **The middle**: what the selection is, in words, and its check; under it, for an attack, the **timeline**: the
+  animation's length in frames, the copied animation's own hit and combo windows for reference, and a bar for each
+  hit, dragged whole or by an end.
 - Each change is written at once and checked: as written straight away, and built against the installed game a
-  moment later. The line under the rows says "Good: the game takes it." or the mistake.
+  moment later ("Good: the game takes it." or the mistake).
+- "Test in game" starts the game in the test room, an arena with an enemy, with a copy of the mod as its only mod
+  and its new abilities turned on.
 
 It draws as the launcher does, with the system's fonts and no picture of the game, and it applies no mod to itself.
 

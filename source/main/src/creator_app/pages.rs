@@ -1,6 +1,7 @@
-//! The Creator Kit window's pages as rows: what each page lists, and the
-//! recipe files (plain JSON) the rows read and change.
-use super::{Act, GameData, Kind, Opt, Page, Row, Seg, Target};
+//! The Creator Kit window's properties as rows: what is listed for a mod,
+//! an attack, a hit and a spell, and the recipe files (plain JSON) the rows
+//! read and change.
+use super::{Act, GameData, Kind, Opt, Row, Seg, Sel, Target};
 use creator::recipe;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -249,8 +250,8 @@ pub fn mod_name(folder: &Path) -> String {
     shown(load(&folder.join("mod.json")).get("name"))
 }
 
-/// The folder mods of the mods folder: each with its name.
-pub fn mods(dir: &Path) -> Vec<Row> {
+/// The folder mods of the mods folder, each with its name, in name order.
+pub fn mod_folders(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -264,43 +265,29 @@ pub fn mods(dir: &Path) -> Vec<Row> {
         })
         .collect();
     found.sort_by_key(|(name, _)| name.to_lowercase());
-    let mut rows = vec![head("YOUR MODS")];
-    for (name, folder) in found {
-        let made = recipes(&folder, recipe::ATTACKS).len() + recipes(&folder, recipe::SPELLS).len();
-        rows.push(row(
-            &name,
-            match made {
-                0 => "nothing made yet".to_owned(),
-                1 => "1 creation".to_owned(),
-                n => format!("{n} creations"),
-            },
-            format!("Open this mod. Its folder is {}.", folder.display()),
-            Kind::Go(Page::Mod(folder)),
-        ));
-    }
-    rows.push(row(
-        "+ New mod",
-        "",
-        format!(
-            "Makes a new mod in {} with a starter attack and the guide.",
-            dir.display()
-        ),
-        Kind::Do(Act::NewMod),
-    ));
-    rows
+    found
 }
 
-/// A mod: what the Mods screen shows of it, its creations, and what can be
-/// done with it.
+/// Whether a recipe file reads right as written.
+pub fn reads_right(file: &Path, kind: &str) -> bool {
+    let text = std::fs::read(file).unwrap_or_default();
+    let name = mod_name(&mod_of(file));
+    if kind == recipe::ATTACKS {
+        recipe::attack(&name, &stem(file), &text).is_ok()
+    } else {
+        recipe::spell(&name, &stem(file), &text).is_ok()
+    }
+}
+
+/// A mod: what the game's Mods screen shows of it.
 pub fn one_mod(folder: &Path) -> Vec<Row> {
     let file = folder.join("mod.json");
     let about = load(&file);
-    let name = shown(about.get("name"));
-    let mut rows = vec![
-        head("ON THE MODS SCREEN"),
+    vec![
+        head("ON THE GAME'S MODS SCREEN"),
         row(
             "Name",
-            name.clone(),
+            shown(about.get("name")),
             "The mod's name on the game's Mods screen.",
             Kind::Text(key(&file, &[Seg::Key("name")]), 40, false),
         ),
@@ -311,78 +298,18 @@ pub fn one_mod(folder: &Path) -> Vec<Row> {
             Kind::Text(key(&file, &[Seg::Key("author")]), 40, false),
         ),
         row(
+            "Version",
+            shown(about.get("version")),
+            "The mod's version, as you number it.",
+            Kind::Text(key(&file, &[Seg::Key("version")]), 12, false),
+        ),
+        row(
             "Description",
             shown(about.get("description")),
             "One or two sentences on what the mod adds.",
             Kind::Text(key(&file, &[Seg::Key("description")]), 200, false),
         ),
-        head("ATTACKS"),
-    ];
-    for file in recipes(folder, recipe::ATTACKS) {
-        let text = std::fs::read(&file).unwrap_or_default();
-        let problem = recipe::attack(&name, &stem(&file), &text).err();
-        let label = shown(load(&file).get("name"));
-        let label = if label.is_empty() { stem(&file) } else { label };
-        rows.push(row(
-            &label,
-            if problem.is_some() {
-                "has a mistake"
-            } else {
-                ""
-            },
-            problem.map_or_else(|| "Open this attack.".to_owned(), |p| p.sentence()),
-            Kind::Go(Page::Attack(file)),
-        ));
-    }
-    rows.push(row(
-        "+ New attack",
-        "",
-        "Adds a new attack, starting as a stronger copy of Sora's first swing.",
-        Kind::Do(Act::NewAttack(folder.to_path_buf())),
-    ));
-    rows.push(head("SPELLS"));
-    for file in recipes(folder, recipe::SPELLS) {
-        let text = std::fs::read(&file).unwrap_or_default();
-        let problem = recipe::spell(&name, &stem(&file), &text).err();
-        let label = shown(load(&file).get("name"));
-        let label = if label.is_empty() { stem(&file) } else { label };
-        rows.push(row(
-            &label,
-            if problem.is_some() {
-                "has a mistake"
-            } else {
-                ""
-            },
-            problem.map_or_else(|| "Open this spell.".to_owned(), |p| p.sentence()),
-            Kind::Go(Page::Spell(file)),
-        ));
-    }
-    rows.push(row(
-        "+ New spell",
-        "",
-        "Adds a new spell to the Magic menu, starting as a stronger, dearer Fire.",
-        Kind::Do(Act::NewSpell(folder.to_path_buf())),
-    ));
-    rows.push(head("THIS MOD"));
-    rows.push(row(
-        "Try it in the game",
-        "",
-        "Starts the game with only this mod turned on. In the test rooms its new abilities start turned on.",
-        Kind::Do(Act::Preview(folder.to_path_buf())),
-    ));
-    rows.push(row(
-        "Pack into one file",
-        "",
-        "Writes the mod as one .kh2mod file beside its folder, to share.",
-        Kind::Do(Act::Pack(folder.to_path_buf())),
-    ));
-    rows.push(row(
-        "Open the folder",
-        "",
-        format!("Shows {} in the file manager.", folder.display()),
-        Kind::Do(Act::OpenFolder(folder.to_path_buf())),
-    ));
-    rows
+    ]
 }
 
 /// An attack's line in a pick-list.
@@ -398,8 +325,11 @@ fn attack_detail(a: &creator::game::AttackInfo) -> String {
     )
 }
 
-/// How long the animation a recipe names is, when the game's lists say.
-fn animation_frames(pointer: Option<&Value>, game: &GameData) -> Option<u32> {
+/// The animation a recipe names, when the game's lists have it.
+pub fn animation_of<'a>(
+    pointer: Option<&Value>,
+    game: &'a GameData,
+) -> Option<&'a creator::game::AnimationInfo> {
     let number = match pointer? {
         Value::String(name) => {
             game.attacks
@@ -409,17 +339,114 @@ fn animation_frames(pointer: Option<&Value>, game: &GameData) -> Option<u32> {
         }
         other => other.as_u64()? as u16,
     };
-    game.animations
-        .iter()
-        .find(|a| a.number == number)
-        .map(|a| a.frames)
+    game.animations.iter().find(|a| a.number == number)
+}
+
+/// How long the animation a recipe names is, when the game's lists say.
+fn animation_frames(pointer: Option<&Value>, game: &GameData) -> Option<u32> {
+    animation_of(pointer, game).map(|a| a.frames)
+}
+
+/// The selection in words, for the middle of the window: its name, and a
+/// few lines on what it is.
+pub fn summary(sel: &Sel, game: &GameData, mods_dir: &Path) -> (String, Vec<String>) {
+    match sel {
+        Sel::None => (
+            "Creator Kit".into(),
+            vec![
+                "Make new attacks and spells for the game without writing files by hand.".into(),
+                format!("Your mods are kept in {}.", mods_dir.display()),
+            ],
+        ),
+        Sel::Mod(folder) => {
+            let (attacks, spells) = (
+                recipes(folder, recipe::ATTACKS).len(),
+                recipes(folder, recipe::SPELLS).len(),
+            );
+            let count = |n: usize, one: &str| match n {
+                1 => format!("1 {one}"),
+                n => format!("{n} {one}s"),
+            };
+            let name = mod_name(folder);
+            (
+                if name.is_empty() { stem(folder) } else { name },
+                vec![
+                    format!(
+                        "A mod with {} and {}.",
+                        count(attacks, "attack"),
+                        count(spells, "spell")
+                    ),
+                    format!("Its folder is {}.", folder.display()),
+                    "Test in game starts the game in a test room with only this mod turned on."
+                        .into(),
+                ],
+            )
+        }
+        Sel::Attack(file) | Sel::Hit(file, _) => {
+            let v = load(file);
+            let mut lines = Vec::new();
+            let frames = animation_frames(v.get("animation"), game)
+                .map_or_else(String::new, |f| format!(", {f} frames long"));
+            lines.push(format!(
+                "Plays a copy of the animation {}{frames}.",
+                shown(v.get("animation"))
+            ));
+            let like = shown(v.get("like"));
+            let detail = game
+                .attacks
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(&like))
+                .map_or_else(String::new, |a| format!(" ({})", attack_detail(a)));
+            lines.push(format!(
+                "Behaves like {like}{detail}, and is tried just before it."
+            ));
+            lines.push(match v.get("unlock").filter(|u| u.is_object()) {
+                Some(unlock) => format!(
+                    "Needs the new ability {} (AP {}).",
+                    shown(unlock.get("ability")),
+                    shown(unlock.get("ap").or(Some(&json!(1))))
+                ),
+                None => "Needs no ability: it is used by everyone with the mod on.".into(),
+            });
+            (title(file), lines)
+        }
+        Sel::Spell(file) => {
+            let v = load(file);
+            let like = shown(v.get("like"));
+            let tier = v.get("tier").and_then(Value::as_u64).unwrap_or(1) as u8;
+            let copied = game
+                .spells
+                .iter()
+                .find(|s| s.like.eq_ignore_ascii_case(&like) && s.tier == tier);
+            let mut lines = vec![match copied {
+                Some(s) => format!(
+                    "A new entry of the Magic menu that behaves and looks like {} ({like} tier {tier}).",
+                    s.name
+                ),
+                None => format!(
+                    "A new entry of the Magic menu that behaves and looks like {like} tier {tier}."
+                ),
+            }];
+            let cost = match (v.get("cost"), copied) {
+                (Some(cost), _) => shown(Some(cost)),
+                (None, Some(s)) if s.cost == 255 => "all".to_owned(),
+                (None, Some(s)) => s.cost.to_string(),
+                (None, None) => "the copied spell's".to_owned(),
+            };
+            lines.push(format!(
+                "Costs {cost} MP and hits at {}% of that spell's power.",
+                shown(v.get("power").or(Some(&json!(100))))
+            ));
+            (title(file), lines)
+        }
+    }
 }
 
 fn tri(target: Target, at: Option<&Value>, label: &str, words: [&str; 2], help: &str) -> Row {
     row(
         label,
         match at.and_then(Value::as_bool) {
-            None => "as the attack it is like",
+            None => "as copied",
             Some(true) => words[0],
             Some(false) => words[1],
         },
@@ -481,7 +508,7 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
             format!(
                 "{}{}",
                 shown(v.get("animation")),
-                frames.map_or_else(String::new, |f| format!("  ({f} frames long)"))
+                frames.map_or_else(String::new, |f| format!("  ({f} frames)"))
             ),
             "The animation it plays a copy of: another attack's, or any animation by number.",
             pick_or_type("ANIMATION", animations, key(file, &[Seg::Key("animation")])),
@@ -495,7 +522,7 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
         row(
             "Speed",
             match v.get("speed").and_then(Value::as_f64) {
-                Some(speed) => format!("{} times the game's", number(speed)),
+                Some(speed) => format!("{} x the game's", number(speed)),
                 None => "the game's".to_owned(),
             },
             "How fast the animation plays. Left and Right change it; Delete goes back to the game's speed. The hit frames move with it.",
@@ -513,14 +540,14 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
             key(file, &[Seg::Key("when"), Seg::Key("air")]),
             get(&v, &[Seg::Key("when"), Seg::Key("air")]),
             "In the air",
-            ["only in the air", "only on the ground"],
+            ["in the air", "on the ground"],
             "Whether it is an air attack. Left and Right change it.",
         ),
         tri(
             key(file, &[Seg::Key("when"), Seg::Key("finisher")]),
             get(&v, &[Seg::Key("when"), Seg::Key("finisher")]),
             "Combo finisher",
-            ["only as a combo's last hit", "only before the last hit"],
+            ["a combo's last hit", "before the last hit"],
             "Whether it ends a combo. Left and Right change it.",
         ),
     ];
@@ -533,7 +560,7 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
             label,
             match get(&v, &path) {
                 Some(d) => shown(Some(d)),
-                None => "as the attack it is like".to_owned(),
+                None => "as copied".to_owned(),
             },
             "How near and how far the target may be for this attack to be used. Delete goes back to the copied attack's.",
             Kind::Number {
@@ -561,15 +588,13 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
         rows.push(row(
             &format!("Hit {}", i + 1),
             format!(
-                "frames {} to {}, like {}{}",
+                "{} to {}, like {}",
                 frame(0),
                 frame(1),
                 shown(hit.get("like")),
-                hit.get("power")
-                    .map_or_else(String::new, |p| format!(", power {}", shown(Some(p))))
             ),
             "Open this hit: when it lands, what it copies and how strong it is.",
-            Kind::Go(Page::Hit(file.to_path_buf(), i)),
+            Kind::Go(Sel::Hit(file.to_path_buf(), i)),
         ));
     }
     rows.push(row(
@@ -581,7 +606,7 @@ pub fn attack(file: &Path, game: &GameData) -> Vec<Row> {
     rows.push(head("ABILITY"));
     let unlock = v.get("unlock").filter(|u| u.is_object());
     rows.push(row(
-        "Needs a new ability",
+        "New ability",
         if unlock.is_some() { "yes" } else { "no" },
         "Yes: the mod adds an ability to the Abilities menu, and the attack is only used while the player has it turned on. No: the attack is always used.",
         Kind::Do(Act::ToggleUnlock(file.to_path_buf())),
@@ -821,7 +846,7 @@ pub fn spell(file: &Path, game: &GameData) -> Vec<Row> {
         row(
             "Power",
             match v.get("power") {
-                Some(power) => format!("{}% of the copied spell's", shown(Some(power))),
+                Some(power) => format!("{}% of the copied", shown(Some(power))),
                 None => "as copied".to_owned(),
             },
             "Its damage (or healing) against the copied spell's: 200 is twice as strong. Delete goes back to 100.",
@@ -851,7 +876,7 @@ pub fn spell(file: &Path, game: &GameData) -> Vec<Row> {
                 name,
                 match (get(&v, &path), games) {
                     (Some(own), Some(games)) => {
-                        format!("{}  (the game's: {})", shown(Some(own)), number(games))
+                        format!("{}  (game: {})", shown(Some(own)), number(games))
                     }
                     (Some(own), None) => shown(Some(own)),
                     (None, Some(games)) => format!("as copied ({})", number(games)),

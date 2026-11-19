@@ -1,15 +1,19 @@
 //! The Creator Kit's window (docs/creator-kit.md): its own program, for
 //! making a mod's attacks and spells without writing the recipe files by
-//! hand. It lists the mods of the game's mods folder, a mod's creations,
-//! and each creation's fields with pick-lists read from the installed game;
-//! every change is written to the recipe file at once and checked, as
-//! written and against the game. It draws as the launcher does, with the
-//! system's fonts and no game picture, and runs nothing from a mod.
-//! [rewrite design: the original has no such tool]
+//! hand. It is laid out as a workspace: a toolbar on top, the explorer (the
+//! mods of the game's mods folder with their attacks and spells) on the
+//! left, the selected thing's properties on the right, and in the middle
+//! what it is in words and, for an attack, a timeline of its animation
+//! with the hit windows as bars to drag. Pick-lists are read from the
+//! installed game; every change is written to the recipe file at once and
+//! checked, as written and against the game. "Test in game" starts the
+//! game in a test room with only that mod on. It draws with the launcher's
+//! painter (the system's fonts, no game picture) and runs nothing from a
+//! mod. [rewrite design: the original has no such tool]
+mod draw;
 mod pages;
 
-use crate::launcher::paint::{self, Face, Paint, rgba};
-use crate::launcher::{ACCENT, ACCENT_DEEP, GOLD, MUTED, TEXT};
+use crate::launcher::paint::{self, Paint};
 use bevy::app::AppExit;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -55,19 +59,14 @@ pub struct Opt {
     pub value: Value,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Page {
-    Mods,
+/// What is selected: its properties are shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sel {
+    None,
     Mod(PathBuf),
     Attack(PathBuf),
     Hit(PathBuf, usize),
     Spell(PathBuf),
-    Pick {
-        title: String,
-        options: Vec<Opt>,
-        target: Target,
-        filter: String,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,7 +74,7 @@ pub enum Act {
     NewMod,
     NewAttack(PathBuf),
     NewSpell(PathBuf),
-    Preview(PathBuf),
+    Test(PathBuf),
     Pack(PathBuf),
     OpenFolder(PathBuf),
     AddHit(PathBuf),
@@ -90,7 +89,7 @@ pub enum Act {
 pub enum Kind {
     /// A heading; the cursor passes over it.
     Head,
-    Go(Page),
+    Go(Sel),
     Do(Act),
     /// Typed text of at most so many characters; with the flag, text that
     /// is a whole number is kept as a number.
@@ -132,6 +131,48 @@ pub struct GameData {
     pub spells: Vec<SpellInfo>,
 }
 
+/// One line of the explorer.
+struct Node {
+    depth: u8,
+    label: String,
+    kind: NodeKind,
+    /// The recipe does not read right as written.
+    mistake: bool,
+}
+
+enum NodeKind {
+    /// A mod, open or shut.
+    Mod(PathBuf, bool),
+    Group,
+    Open(Sel),
+    Do(Act),
+}
+
+/// An open pick-list.
+struct Pick {
+    title: String,
+    options: Vec<Opt>,
+    target: Target,
+    filter: String,
+    cursor: usize,
+    scroll: usize,
+}
+
+impl Pick {
+    /// The choices the typed text leaves.
+    fn shown(&self) -> Vec<&Opt> {
+        let wanted = self.filter.to_lowercase();
+        self.options
+            .iter()
+            .filter(|o| {
+                wanted.is_empty()
+                    || o.label.to_lowercase().contains(&wanted)
+                    || o.detail.to_lowercase().contains(&wanted)
+            })
+            .collect()
+    }
+}
+
 /// What is being typed, and for what.
 struct Typing {
     text: String,
@@ -147,6 +188,42 @@ enum Purpose {
     NewSpell(PathBuf),
 }
 
+impl Purpose {
+    /// The question a new thing's name is asked with (none: the text goes
+    /// into the properties row).
+    fn asks(&self) -> Option<&'static str> {
+        match self {
+            Purpose::NewMod => Some("Name of the new mod"),
+            Purpose::NewAttack(_) => Some("Name of the new attack"),
+            Purpose::NewSpell(_) => Some("Name of the new spell"),
+            _ => None,
+        }
+    }
+}
+
+/// A hit's bar held by the mouse on the timeline: its start, its end or
+/// the whole bar.
+struct Drag {
+    file: PathBuf,
+    index: usize,
+    part: u8,
+    /// Frames from the bar's start to where it was taken.
+    grab: f32,
+    frames: [i32; 2],
+    moved: bool,
+}
+
+/// The mouse this frame, in the 1280x720 design space.
+#[derive(Clone, Copy, Default)]
+struct Mouse {
+    at: Option<[f32; 2]>,
+    pressed: bool,
+    down: bool,
+    released: bool,
+    right: bool,
+    wheel: f32,
+}
+
 /// A recipe for the worker to check against the game: its number (the
 /// newest asked wins), kind, mod name, file stem and text.
 type CheckJob = (u64, &'static str, String, String, Vec<u8>);
@@ -159,11 +236,18 @@ enum FromWorker {
 #[derive(Resource)]
 struct Kit {
     mods_dir: PathBuf,
-    /// The pages opened, the shown one last, each with its cursor.
-    pages: Vec<(Page, usize)>,
+    /// The mods shown open in the explorer.
+    open: Vec<PathBuf>,
+    sel: Sel,
+    tree: Vec<Node>,
+    tree_scroll: usize,
+    /// The selected thing's properties, and the cursor among them.
     rows: Vec<Row>,
+    cursor: usize,
     scroll: usize,
+    pick: Option<Pick>,
     typing: Option<Typing>,
+    drag: Option<Drag>,
     /// What the last action said.
     said: String,
     /// The game's lists, or why there are none (yet).
@@ -177,103 +261,322 @@ struct Kit {
     checking: bool,
     /// A delete pressed once.
     armed: Option<PathBuf>,
+    /// The game started by "Test in game", while it runs.
+    test: Option<std::process::Child>,
     now: f32,
     repeat: Option<(i32, i32, f32)>,
-    mouse: Option<Vec2>,
+    mouse: Mouse,
     paint: Option<Paint>,
-    /// [Test] Keys played by themselves (`KH2RW_CREATOR_KEYS`), and when
-    /// the next is due.
+    /// [Test] Keys and clicks played by themselves (`KH2RW_CREATOR_KEYS`),
+    /// and when the next is due.
     script: Vec<String>,
     script_at: f32,
-    shots: u32,
 }
 
-const ROW_X: f32 = 80.;
-const ROW_W: f32 = 1120.;
-const ROW_TOP: f32 = 104.;
-const ROW_H: f32 = 34.;
-const ROW_STEP: f32 = 38.;
-const ROWS: usize = 11;
-const VALUE_X: f32 = 470.;
-const HELP_Y: f32 = 540.;
+type Rect = [f32; 4];
 
-fn cursor(k: &Kit) -> usize {
-    k.pages.last().map_or(0, |p| p.1)
+fn inside(r: Rect, at: [f32; 2]) -> bool {
+    at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
 }
 
-fn page(k: &Kit) -> &Page {
-    &k.pages.last().expect("a page is always open").0
+// The workspace, in the 1280x720 design space.
+const TOOLBAR_H: f32 = 56.;
+const STATUS_Y: f32 = 696.;
+const EXPLORER_W: f32 = 250.;
+const PROPS_X: f32 = 900.;
+const TREE_TOP: f32 = 90.;
+const TREE_ROW: f32 = 26.;
+const TREE_ROWS: usize = 23;
+const PROP_TOP: f32 = 90.;
+const PROP_ROW: f32 = 28.;
+const PROP_ROWS: usize = 16;
+const PROP_VALUE_X: f32 = PROPS_X + 150.;
+const HELP_Y: f32 = PROP_TOP + PROP_ROWS as f32 * PROP_ROW + 14.;
+const CARD_H: f32 = 250.;
+const TIMELINE_Y: f32 = TOOLBAR_H + CARD_H;
+const BARS_X: f32 = EXPLORER_W + 130.;
+const BARS_W: f32 = PROPS_X - BARS_X - 16.;
+const TRACK_TOP: f32 = TIMELINE_Y + 62.;
+const TRACK_STEP: f32 = 30.;
+const TRACK_H: f32 = 22.;
+const PICK: Rect = [330., 100., 620., 520.];
+const PICK_TOP: f32 = PICK[1] + 74.;
+const PICK_ROW: f32 = 26.;
+const PICK_ROWS: usize = 16;
+
+/// The mod a selection belongs to.
+fn mod_of(sel: &Sel) -> Option<PathBuf> {
+    match sel {
+        Sel::None => None,
+        Sel::Mod(folder) => Some(folder.clone()),
+        Sel::Attack(file) | Sel::Hit(file, _) | Sel::Spell(file) => Some(pages::mod_of(file)),
+    }
 }
 
-/// The recipe file a page edits, and its kind.
-fn recipe_of(page: &Page) -> Option<(&Path, &'static str)> {
-    match page {
-        Page::Attack(file) | Page::Hit(file, _) => Some((file, recipe::ATTACKS)),
-        Page::Spell(file) => Some((file, recipe::SPELLS)),
-        Page::Pick { target, .. } => {
-            let file = target.file();
-            let kind = file.parent()?.file_name()?.to_str()?;
-            match kind {
-                "attacks" => Some((file, recipe::ATTACKS)),
-                "magic" => Some((file, recipe::SPELLS)),
-                _ => None,
-            }
-        }
+/// The recipe file a selection edits, and its kind.
+fn recipe_of(sel: &Sel) -> Option<(&Path, &'static str)> {
+    match sel {
+        Sel::Attack(file) | Sel::Hit(file, _) => Some((file, recipe::ATTACKS)),
+        Sel::Spell(file) => Some((file, recipe::SPELLS)),
         _ => None,
     }
 }
 
-/// Builds the shown page's rows again, keeps the cursor on a row it can
-/// rest on, and asks for the shown recipe to be checked.
-fn refresh(k: &mut Kit) {
-    k.rows = match page(k) {
-        Page::Mods => pages::mods(&k.mods_dir),
-        Page::Mod(folder) => pages::one_mod(folder),
-        Page::Attack(file) => pages::attack(file, &k.game),
-        Page::Hit(file, index) => pages::hit(file, *index, &k.game),
-        Page::Spell(file) => pages::spell(file, &k.game),
-        Page::Pick {
-            options,
-            target,
-            filter,
-            ..
-        } => {
-            let wanted = filter.to_lowercase();
-            options
-                .iter()
-                .filter(|o| {
-                    wanted.is_empty()
-                        || o.label.to_lowercase().contains(&wanted)
-                        || o.detail.to_lowercase().contains(&wanted)
-                })
-                .map(|o| Row {
-                    label: o.label.clone(),
-                    value: o.detail.clone(),
-                    help: String::new(),
-                    kind: Kind::Do(Act::Choose(target.clone(), o.value.clone())),
+/// A toolbar button: where it is, its words, what it does (none: there is
+/// no mod to do it to) and whether it is the test button.
+struct Button {
+    rect: Rect,
+    label: String,
+    act: Option<Act>,
+    test: bool,
+}
+
+fn buttons(k: &Kit) -> Vec<Button> {
+    let folder = mod_of(&k.sel);
+    let testing = k.test.is_some();
+    let made = |label: &str, act: fn(PathBuf) -> Act, test: bool| {
+        (label.to_owned(), folder.clone().map(act), test)
+    };
+    let all = [
+        made(
+            if testing {
+                "Stop the test"
+            } else {
+                "Test in game"
+            },
+            Act::Test,
+            true,
+        ),
+        made("New attack", Act::NewAttack, false),
+        made("New spell", Act::NewSpell, false),
+        made("Pack", Act::Pack, false),
+        made("Open folder", Act::OpenFolder, false),
+    ];
+    let mut x = EXPLORER_W + 12.;
+    all.into_iter()
+        .map(|(label, act, test)| {
+            let w = if test { 168. } else { 118. };
+            let rect = [x, 11., w, 34.];
+            x += w + 10.;
+            Button {
+                rect,
+                label,
+                act,
+                test,
+            }
+        })
+        .collect()
+}
+
+/// The timeline of the selected attack: how many frames it shows, and each
+/// track's name, bars (first and last frame) and what it is.
+struct Timeline {
+    frames: f32,
+    /// The animation's own length, when the game's lists give it.
+    length: Option<u32>,
+    speed: f32,
+    tracks: Vec<Track>,
+}
+
+struct Track {
+    label: String,
+    bars: Vec<[f32; 2]>,
+    /// The hit of the recipe this track is (none: a track for reference).
+    hit: Option<usize>,
+    /// The animation's own bar.
+    whole: bool,
+}
+
+impl Timeline {
+    fn x(&self, frame: f32) -> f32 {
+        BARS_X + frame / self.frames * BARS_W
+    }
+
+    fn frame(&self, x: f32) -> f32 {
+        (x - BARS_X) / BARS_W * self.frames
+    }
+
+    fn bar(&self, track: usize, bar: [f32; 2]) -> Rect {
+        let y = TRACK_TOP + track as f32 * TRACK_STEP;
+        let (a, b) = (self.x(bar[0]), self.x(bar[1].max(bar[0])));
+        [a, y, (b - a).max(4.), TRACK_H]
+    }
+}
+
+fn timeline(k: &Kit) -> Option<Timeline> {
+    let (file, kind) = recipe_of(&k.sel)?;
+    if kind != recipe::ATTACKS {
+        return None;
+    }
+    let v = pages::load(file);
+    let animation = pages::animation_of(v.get("animation"), &k.game);
+    let mut hits: Vec<[f32; 2]> = v
+        .get("hits")
+        .and_then(Value::as_array)
+        .map(|hits| {
+            hits.iter()
+                .map(|hit| {
+                    let frame = |i: usize| {
+                        pages::get(hit, &[Seg::Key("frames"), Seg::At(i)])
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.) as f32
+                    };
+                    [frame(0), frame(1)]
                 })
                 .collect()
+        })
+        .unwrap_or_default();
+    if let Some(d) = k.drag.as_ref().filter(|d| d.file == file)
+        && let Some(hit) = hits.get_mut(d.index)
+    {
+        *hit = [d.frames[0] as f32, d.frames[1] as f32];
+    }
+    let length = animation.map(|a| a.frames);
+    let last = hits.iter().map(|h| h[1]).fold(0., f32::max);
+    let frames = (length.unwrap_or(0) as f32).max(last + 4.).max(40.);
+    let mut tracks = Vec::new();
+    if let Some(length) = length {
+        tracks.push(Track {
+            label: "Animation".into(),
+            bars: vec![[0., length as f32]],
+            hit: None,
+            whole: true,
+        });
+    }
+    // The copied animation's own windows, for reference (left out when the
+    // attack's own hits need the room).
+    if let Some(a) = animation {
+        let ghosts = [
+            ("Game's hits", &a.hits, 9),
+            ("Next press", &a.combo, 7),
+            ("Can act again", &a.free, 6),
+        ];
+        for (label, windows, room) in ghosts {
+            if !windows.is_empty() && hits.len() < room {
+                tracks.push(Track {
+                    label: label.into(),
+                    bars: windows.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
+                    hit: None,
+                    whole: false,
+                });
+            }
         }
+    }
+    for (i, hit) in hits.iter().enumerate() {
+        tracks.push(Track {
+            label: format!("Hit {}", i + 1),
+            bars: vec![*hit],
+            hit: Some(i),
+            whole: false,
+        });
+    }
+    Some(Timeline {
+        frames,
+        length,
+        speed: v.get("speed").and_then(Value::as_f64).unwrap_or(1.) as f32,
+        tracks,
+    })
+}
+
+/// Builds the explorer and the selected thing's rows again, keeps the
+/// cursor on a row it can rest on, and asks for the shown recipe's check.
+fn refresh(k: &mut Kit) {
+    // A selection whose file is gone is no selection.
+    let gone = match &k.sel {
+        Sel::None => false,
+        Sel::Mod(folder) => !folder.join("mod.json").is_file(),
+        Sel::Attack(file) | Sel::Hit(file, _) | Sel::Spell(file) => !file.is_file(),
+    };
+    if gone {
+        k.sel = mod_of(&k.sel)
+            .filter(|folder| folder.join("mod.json").is_file())
+            .map_or(Sel::None, Sel::Mod);
+    }
+    let mut tree = Vec::new();
+    for (name, folder) in pages::mod_folders(&k.mods_dir) {
+        let open = k.open.contains(&folder);
+        tree.push(Node {
+            depth: 0,
+            label: name,
+            kind: NodeKind::Mod(folder.clone(), open),
+            mistake: false,
+        });
+        if !open {
+            continue;
+        }
+        let groups = [
+            (
+                "Attacks",
+                recipe::ATTACKS,
+                "+ New attack",
+                Act::NewAttack(folder.clone()),
+            ),
+            (
+                "Spells",
+                recipe::SPELLS,
+                "+ New spell",
+                Act::NewSpell(folder.clone()),
+            ),
+        ];
+        for (group, kind, add, act) in groups {
+            tree.push(Node {
+                depth: 1,
+                label: group.into(),
+                kind: NodeKind::Group,
+                mistake: false,
+            });
+            for file in pages::recipes(&folder, kind) {
+                tree.push(Node {
+                    depth: 2,
+                    label: pages::title(&file),
+                    mistake: !pages::reads_right(&file, kind),
+                    kind: NodeKind::Open(if kind == recipe::ATTACKS {
+                        Sel::Attack(file)
+                    } else {
+                        Sel::Spell(file)
+                    }),
+                });
+            }
+            tree.push(Node {
+                depth: 2,
+                label: add.into(),
+                kind: NodeKind::Do(act),
+                mistake: false,
+            });
+        }
+    }
+    tree.push(Node {
+        depth: 0,
+        label: "+ New mod".into(),
+        kind: NodeKind::Do(Act::NewMod),
+        mistake: false,
+    });
+    k.tree = tree;
+    k.tree_scroll = k.tree_scroll.min(k.tree.len().saturating_sub(TREE_ROWS));
+    k.rows = match &k.sel {
+        Sel::None => Vec::new(),
+        Sel::Mod(folder) => pages::one_mod(folder),
+        Sel::Attack(file) => pages::attack(file, &k.game),
+        Sel::Hit(file, index) => pages::hit(file, *index, &k.game),
+        Sel::Spell(file) => pages::spell(file, &k.game),
     };
     let last = k.rows.len().saturating_sub(1);
-    let mut at = cursor(k).min(last);
+    let mut at = k.cursor.min(last);
     if k.rows.get(at).is_some_and(|r| r.kind == Kind::Head) {
         at = (at..=last)
             .chain((0..at).rev())
             .find(|&i| k.rows[i].kind != Kind::Head)
             .unwrap_or(at);
     }
-    if let Some(p) = k.pages.last_mut() {
-        p.1 = at;
-    }
+    k.cursor = at;
     keep_visible(k);
     check(k);
 }
 
 fn keep_visible(k: &mut Kit) {
-    let at = cursor(k);
+    let at = k.cursor;
     // A heading just above the cursor stays in view with it.
-    let first = if at > 0 && k.rows[at - 1].kind == Kind::Head {
+    let first = if at > 0 && k.rows.get(at - 1).is_some_and(|r| r.kind == Kind::Head) {
         at - 1
     } else {
         at
@@ -281,10 +584,26 @@ fn keep_visible(k: &mut Kit) {
     if first < k.scroll {
         k.scroll = first;
     }
-    if at >= k.scroll + ROWS {
-        k.scroll = at + 1 - ROWS;
+    if at >= k.scroll + PROP_ROWS {
+        k.scroll = at + 1 - PROP_ROWS;
     }
-    k.scroll = k.scroll.min(k.rows.len().saturating_sub(ROWS));
+    k.scroll = k.scroll.min(k.rows.len().saturating_sub(PROP_ROWS));
+}
+
+/// Selects something: its mod opens in the explorer.
+fn select(k: &mut Kit, sel: Sel) {
+    if let Some(folder) = mod_of(&sel)
+        && !k.open.contains(&folder)
+    {
+        k.open.push(folder);
+    }
+    if k.sel != sel {
+        k.cursor = 0;
+        k.scroll = 0;
+    }
+    k.sel = sel;
+    k.armed = None;
+    refresh(k);
 }
 
 /// The shown recipe as written; when that is right, the worker builds it
@@ -293,7 +612,7 @@ fn check(k: &mut Kit) {
     k.asked += 1;
     k.checking = false;
     k.problem = None;
-    let Some((file, kind)) = recipe_of(page(k)) else {
+    let Some((file, kind)) = recipe_of(&k.sel) else {
         return;
     };
     let text = std::fs::read(file).unwrap_or_default();
@@ -382,7 +701,7 @@ fn say(k: &mut Kit, result: Result<String, String>) {
     k.said = result.unwrap_or_else(|why| format!("That did not work: {why}"));
 }
 
-/// A new recipe of `kind` named `name` in the mod, opened.
+/// A new recipe of `kind` named `name` in the mod, selected.
 fn add_recipe(k: &mut Kit, folder: &Path, kind: &'static str, name: &str) {
     let name = name.trim();
     if name.is_empty() {
@@ -397,14 +716,82 @@ fn add_recipe(k: &mut Kit, folder: &Path, kind: &'static str, name: &str) {
         Ok(_) => {
             let file = folder.join(kind).join(format!("{}.json", kit::slug(name)));
             k.said = format!("Made {name}.");
-            let page = if kind == recipe::ATTACKS {
-                Page::Attack(file)
-            } else {
-                Page::Spell(file)
-            };
-            k.pages.push((page, 0));
+            select(
+                k,
+                if kind == recipe::ATTACKS {
+                    Sel::Attack(file)
+                } else {
+                    Sel::Spell(file)
+                },
+            );
         }
         Err(why) => k.said = format!("That did not work: {why}"),
+    }
+}
+
+/// The game's arguments for the test room (the arena with an enemy, as the
+/// launcher's own tests set it up) on the game folder the launcher uses.
+fn room_args() -> Result<Vec<std::ffi::OsString>, String> {
+    use crate::launcher::install;
+    let dir = install::data_dir();
+    let settings = install::load_settings(&dir);
+    let folder = settings
+        .game_folder
+        .ok_or("the launcher has not found the game yet")?;
+    let bound =
+        install::quick_check(&dir, &folder, settings.manifest.as_deref()).map_err(|e| match e {
+            install::CheckError::NeedsScan => {
+                "the game's files changed since the launcher last checked them".to_owned()
+            }
+            install::CheckError::Rejected(why) => why,
+        })?;
+    let config = install::made_config(&dir, &bound, "room")?;
+    Ok(vec![
+        "room".into(),
+        bound.folder.into(),
+        bound.manifest.into(),
+        config.into(),
+    ])
+}
+
+/// "Test in game": the game in a test room with an enemy, only this mod
+/// on and its new abilities turned on. A test still running is closed
+/// first; pressed while one runs, it only closes it.
+fn test_in_game(k: &mut Kit, folder: &Path) {
+    if let Some(mut running) = k.test.take() {
+        let _ = running.kill();
+        let _ = running.wait();
+        k.said = "The test is closed.".into();
+        return;
+    }
+    // [Test] A scripted run starts the game only as a run with nobody
+    // there (its own arguments given), never as a window for the owner.
+    let flags = std::env::var("KH2RW_CREATOR_TEST_FLAGS").ok();
+    if !k.script.is_empty() && flags.is_none() {
+        k.said = "A scripted run does not start the game.".into();
+        return;
+    }
+    let found = kit::check(folder);
+    if let Some((file, problem)) = found.problems.first() {
+        k.said = format!("Fix this first, in {file}: {}", problem.sentence());
+        return;
+    }
+    // The test room; where it cannot be set up, the game from its start.
+    let room = room_args();
+    let mut args = room.clone().unwrap_or_default();
+    // [Test] More arguments for the game, for a run with nobody there.
+    if let Some(more) = flags {
+        args.extend(more.split('|').map(Into::into));
+    }
+    match kit::start_game(folder, &args) {
+        Ok(running) => {
+            k.test = Some(running);
+            k.said = match room {
+                Ok(_) => "The game is starting in the test room with only this mod on. Close its window to come back.".into(),
+                Err(why) => format!("The game is starting from its title with only this mod on (no test room: {why})."),
+            };
+        }
+        Err(why) => k.said = format!("The game could not be started: {why}"),
     }
 }
 
@@ -416,10 +803,7 @@ fn act(k: &mut Kit, act: Act) {
         Act::NewMod => start_typing(k, "", 40, Purpose::NewMod),
         Act::NewAttack(folder) => start_typing(k, "", 24, Purpose::NewAttack(folder)),
         Act::NewSpell(folder) => start_typing(k, "", 16, Purpose::NewSpell(folder)),
-        Act::Preview(folder) => {
-            let result = kit::preview(&folder, &[]);
-            say(k, result);
-        }
+        Act::Test(folder) => test_in_game(k, &folder),
         Act::Pack(folder) => {
             let result = kit::pack(&folder, None);
             say(k, result);
@@ -457,27 +841,29 @@ fn act(k: &mut Kit, act: Act) {
                 let index = hits.len() - 1;
                 let saved = pages::save(&file, &block);
                 say(k, saved.map(|()| format!("Added hit {}.", index + 1)));
-                k.pages.push((Page::Hit(file, index), 0));
+                select(k, Sel::Hit(file, index));
+                return;
             }
         }
         Act::DeleteHit(file, index) => {
             let done = put(
-                &Target::Key(file, vec![Seg::Key("hits"), Seg::At(index)]),
+                &Target::Key(file.clone(), vec![Seg::Key("hits"), Seg::At(index)]),
                 None,
             );
             say(k, done.map(|()| format!("Hit {} is gone.", index + 1)));
-            k.pages.pop();
+            select(k, Sel::Attack(file));
+            return;
         }
         Act::DeleteFile(file) => {
             if k.armed.as_ref() == Some(&file) {
                 let done = std::fs::remove_file(&file).map_err(|e| e.to_string());
                 say(k, done.map(|()| "Deleted.".to_owned()));
                 k.armed = None;
-                k.pages.pop();
-            } else {
-                k.said = "Press it once more to delete. Anything else keeps it.".into();
-                k.armed = Some(file);
+                select(k, Sel::Mod(pages::mod_of(&file)));
+                return;
             }
+            k.said = "Press it once more to delete. Anything else keeps it.".into();
+            k.armed = Some(file);
         }
         Act::ToggleUnlock(file) => {
             let block = pages::load(&file);
@@ -498,7 +884,7 @@ fn act(k: &mut Kit, act: Act) {
         Act::Choose(target, value) => {
             let done = put(&target, Some(value));
             say(k, done.map(|()| String::new()));
-            k.pages.pop();
+            k.pick = None;
         }
     }
     refresh(k);
@@ -512,19 +898,16 @@ fn start_typing(k: &mut Kit, text: &str, most: usize, purpose: Purpose) {
     });
 }
 
-/// Enter, or a click, on the row under the cursor.
+/// Enter, or a click, on the properties row under the cursor.
 fn decide(k: &mut Kit) {
-    let Some(row) = k.rows.get(cursor(k)).cloned() else {
+    let Some(row) = k.rows.get(k.cursor).cloned() else {
         return;
     };
     match row.kind {
         Kind::Head => {}
-        Kind::Go(page) => {
-            k.armed = None;
+        Kind::Go(sel) => {
             k.said.clear();
-            k.pages.push((page, 0));
-            k.scroll = 0;
-            refresh(k);
+            select(k, sel);
         }
         Kind::Do(action) => act(k, action),
         Kind::Text(target, most, numbers) => {
@@ -539,24 +922,21 @@ fn decide(k: &mut Kit) {
             };
             start_typing(k, &now, most, Purpose::Field(target, numbers));
         }
-        Kind::Number { .. } => start_typing(k, "", 12, Purpose::Number(cursor(k))),
+        Kind::Number { .. } => start_typing(k, "", 12, Purpose::Number(k.cursor)),
         Kind::Tri(_) => step(k, 1),
         Kind::Pick {
             title,
             options,
             target,
         } => {
-            k.pages.push((
-                Page::Pick {
-                    title,
-                    options,
-                    target,
-                    filter: String::new(),
-                },
-                0,
-            ));
-            k.scroll = 0;
-            refresh(k);
+            k.pick = Some(Pick {
+                title,
+                options,
+                target,
+                filter: String::new(),
+                cursor: 0,
+                scroll: 0,
+            });
         }
     }
 }
@@ -592,7 +972,7 @@ fn set_number(k: &mut Kit, at: usize, wanted: f64) {
 
 /// Left (-1) or Right (+1) on the row under the cursor.
 fn step(k: &mut Kit, by: i32) {
-    let at = cursor(k);
+    let at = k.cursor;
     match k.rows.get(at).map(|r| r.kind.clone()) {
         Some(Kind::Number {
             target, step, base, ..
@@ -623,7 +1003,7 @@ fn step(k: &mut Kit, by: i32) {
 
 /// Delete on the row under the cursor: back to what the game has.
 fn clear(k: &mut Kit) {
-    match k.rows.get(cursor(k)).map(|r| r.kind.clone()) {
+    match k.rows.get(k.cursor).map(|r| r.kind.clone()) {
         Some(Kind::Number {
             target,
             clear: true,
@@ -648,13 +1028,17 @@ fn clear(k: &mut Kit) {
     }
 }
 
+/// Esc: out of a hit to its attack, out of a creation to its mod.
 fn back(k: &mut Kit) {
     k.armed = None;
-    if k.pages.len() > 1 {
-        k.pages.pop();
+    let up = match &k.sel {
+        Sel::Hit(file, _) => Some(Sel::Attack(file.clone())),
+        Sel::Attack(file) | Sel::Spell(file) => Some(Sel::Mod(pages::mod_of(file))),
+        _ => None,
+    };
+    if let Some(up) = up {
         k.said.clear();
-        k.scroll = 0;
-        refresh(k);
+        select(k, up);
     }
 }
 
@@ -663,13 +1047,11 @@ fn move_cursor(k: &mut Kit, by: i32) {
     if count == 0 {
         return;
     }
-    let mut at = cursor(k) as i32;
+    let mut at = k.cursor as i32;
     for _ in 0..count {
         at = (at + by).clamp(0, count - 1);
         if k.rows[at as usize].kind != Kind::Head {
-            if let Some(p) = k.pages.last_mut() {
-                p.1 = at as usize;
-            }
+            k.cursor = at as usize;
             break;
         }
         if at == 0 || at == count - 1 {
@@ -708,46 +1090,307 @@ fn typed(k: &mut Kit) {
                 let good = made.is_ok();
                 say(k, made.map(|_| format!("Made the mod {text}.")));
                 if good {
-                    k.pages.push((Page::Mod(folder), 0));
+                    select(k, Sel::Mod(folder));
                 }
             }
         }
         Purpose::NewAttack(folder) => add_recipe(k, &folder, recipe::ATTACKS, &text),
         Purpose::NewSpell(folder) => add_recipe(k, &folder, recipe::SPELLS, &text),
     }
-    k.scroll = 0;
     refresh(k);
 }
 
-/// One key of the unattended script (`KH2RW_CREATOR_KEYS`): `up`, `down`,
-/// `left`, `right`, `enter`, `esc`, `del`, `type:<text>`, `shot:<file>`.
+/// The pick-list's keys: Up and Down, Enter takes the choice.
+fn pick_move(k: &mut Kit, by: i32) {
+    if let Some(pick) = k.pick.as_mut() {
+        let count = pick.shown().len();
+        if count > 0 {
+            pick.cursor = (pick.cursor as i32 + by).clamp(0, count as i32 - 1) as usize;
+            if pick.cursor < pick.scroll {
+                pick.scroll = pick.cursor;
+            }
+            if pick.cursor >= pick.scroll + PICK_ROWS {
+                pick.scroll = pick.cursor + 1 - PICK_ROWS;
+            }
+        }
+    }
+}
+
+fn pick_take(k: &mut Kit) {
+    let chosen = k.pick.as_ref().and_then(|pick| {
+        pick.shown()
+            .get(pick.cursor)
+            .map(|o| (pick.target.clone(), o.value.clone()))
+    });
+    if let Some((target, value)) = chosen {
+        act(k, Act::Choose(target, value));
+    }
+}
+
+/// The mouse on the workspace: the pick-list when one is open, else the
+/// toolbar, the explorer, the properties and the timeline.
+fn pointer(k: &mut Kit, m: Mouse) {
+    let Some(at) = m.at else {
+        return;
+    };
+    // A name being asked for takes everything until Enter or Esc.
+    if k.typing
+        .as_ref()
+        .is_some_and(|t| t.purpose.asks().is_some())
+    {
+        return;
+    }
+    if let Some(pick) = k.pick.as_mut() {
+        let count = pick.shown().len();
+        if m.wheel != 0. {
+            let by = if m.wheel > 0. { -3 } else { 3 };
+            pick.scroll =
+                (pick.scroll as i32 + by).clamp(0, count.saturating_sub(PICK_ROWS) as i32) as usize;
+        }
+        let row = ((at[1] - PICK_TOP) / PICK_ROW).floor();
+        let over = (inside(PICK, at) && row >= 0. && row < PICK_ROWS as f32)
+            .then(|| pick.scroll + row as usize)
+            .filter(|&i| i < count);
+        if let Some(i) = over {
+            pick.cursor = i;
+            if m.pressed {
+                pick_take(k);
+            }
+        } else if (m.pressed && !inside(PICK, at)) || m.right {
+            k.pick = None;
+        }
+        return;
+    }
+    // A hit's bar held on the timeline follows the mouse until let go.
+    if let Some(mut d) = k.drag.take() {
+        if let Some(t) = timeline(k) {
+            let frame = t.frame(at[0]);
+            let most = t.frames.max(d.frames[1] as f32).round() as i32 + 600;
+            let was = d.frames;
+            match d.part {
+                0 => d.frames[0] = (frame.round() as i32).clamp(0, d.frames[1]),
+                1 => d.frames[1] = (frame.round() as i32).clamp(d.frames[0], most),
+                _ => {
+                    let long = d.frames[1] - d.frames[0];
+                    let start = ((frame - d.grab).round() as i32).clamp(0, most - long);
+                    d.frames = [start, start + long];
+                }
+            }
+            d.moved |= d.frames != was;
+        }
+        if m.down && !m.released {
+            k.drag = Some(d);
+        } else {
+            if d.moved {
+                let target = Target::Key(
+                    d.file.clone(),
+                    vec![Seg::Key("hits"), Seg::At(d.index), Seg::Key("frames")],
+                );
+                let done = put(&target, Some(json!(d.frames)));
+                say(
+                    k,
+                    done.map(|()| {
+                        format!(
+                            "Hit {} is on frames {} to {}.",
+                            d.index + 1,
+                            d.frames[0],
+                            d.frames[1]
+                        )
+                    }),
+                );
+            }
+            refresh(k);
+        }
+        return;
+    }
+    if m.right {
+        back(k);
+        return;
+    }
+    // The toolbar.
+    if at[1] < TOOLBAR_H {
+        if m.pressed
+            && let Some(act) = buttons(k)
+                .into_iter()
+                .find(|b| inside(b.rect, at))
+                .and_then(|b| b.act)
+        {
+            self::act(k, act);
+        }
+        return;
+    }
+    if at[1] >= STATUS_Y {
+        return;
+    }
+    // The explorer.
+    if at[0] < EXPLORER_W {
+        if m.wheel != 0. {
+            let by = if m.wheel > 0. { -3 } else { 3 };
+            k.tree_scroll = (k.tree_scroll as i32 + by)
+                .clamp(0, k.tree.len().saturating_sub(TREE_ROWS) as i32)
+                as usize;
+        }
+        let row = ((at[1] - TREE_TOP) / TREE_ROW).floor();
+        if m.pressed && row >= 0. && row < TREE_ROWS as f32 {
+            let i = k.tree_scroll + row as usize;
+            match k.tree.get(i).map(|n| &n.kind) {
+                Some(NodeKind::Mod(folder, open)) => {
+                    let folder = folder.clone();
+                    // A click on the selected mod shuts or opens it.
+                    if k.sel == Sel::Mod(folder.clone()) && *open {
+                        k.open.retain(|f| *f != folder);
+                        refresh(k);
+                    } else {
+                        k.said.clear();
+                        select(k, Sel::Mod(folder));
+                    }
+                }
+                Some(NodeKind::Open(sel)) => {
+                    let sel = sel.clone();
+                    k.said.clear();
+                    select(k, sel);
+                }
+                Some(NodeKind::Do(action)) => {
+                    let action = action.clone();
+                    act(k, action);
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    // The properties.
+    if at[0] >= PROPS_X {
+        if m.wheel != 0. {
+            let by = if m.wheel > 0. { -1 } else { 1 };
+            for _ in 0..3 {
+                move_cursor(k, by);
+            }
+        }
+        let row = ((at[1] - PROP_TOP) / PROP_ROW).floor();
+        if m.pressed && row >= 0. && row < PROP_ROWS as f32 {
+            let i = k.scroll + row as usize;
+            if k.rows.get(i).is_some_and(|r| r.kind != Kind::Head) {
+                k.cursor = i;
+                decide(k);
+            }
+        }
+        return;
+    }
+    // The timeline: a press on a hit's bar selects the hit and takes the
+    // bar by an end (the outer 7 points) or by its middle.
+    if m.pressed
+        && let Some(t) = timeline(k)
+        && let Some((file, _)) = recipe_of(&k.sel).map(|(f, kind)| (f.to_path_buf(), kind))
+    {
+        for (row, track) in t.tracks.iter().enumerate() {
+            let Some(index) = track.hit else { continue };
+            let bar = track.bars[0];
+            let r = t.bar(row, bar);
+            if !inside([r[0] - 4., r[1], r[2] + 8., r[3]], at) {
+                continue;
+            }
+            let part = if at[0] < r[0] + 7. && r[2] > 18. {
+                0
+            } else if at[0] > r[0] + r[2] - 7. {
+                1
+            } else {
+                2
+            };
+            select(k, Sel::Hit(file.clone(), index));
+            k.drag = Some(Drag {
+                file,
+                index,
+                part,
+                grab: t.frame(at[0]) - bar[0],
+                frames: [bar[0] as i32, bar[1] as i32],
+                moved: false,
+            });
+            return;
+        }
+    }
+}
+
+/// One step of the unattended script (`KH2RW_CREATOR_KEYS`): `up`, `down`,
+/// `left`, `right`, `enter`, `esc`, `del`, `f5`, `type:<text>`,
+/// `shot:<file>`, `click:<x>;<y>` and `drag:<x>;<y>;<x>;<y>` (design
+/// space).
 fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
+    let point = |text: &str| -> Vec<f32> {
+        text.split(';')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect()
+    };
     match key.split_once(':') {
         Some(("type", text)) => {
             if let Some(t) = k.typing.as_mut() {
                 t.text.push_str(text);
-            } else if let Some(Page::Pick { filter, .. }) = k.pages.last_mut().map(|p| &mut p.0) {
-                filter.push_str(text);
-                refresh(k);
+            } else if let Some(pick) = k.pick.as_mut() {
+                pick.filter.push_str(text);
+                pick.cursor = 0;
+                pick.scroll = 0;
             }
         }
         Some(("shot", file)) => {
-            k.shots += 1;
             commands
                 .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
                 .observe(bevy::render::view::screenshot::save_to_disk(PathBuf::from(
                     file,
                 )));
         }
+        Some(("click", at)) => {
+            if let [x, y] = point(at)[..] {
+                k.mouse = Mouse {
+                    at: Some([x, y]),
+                    pressed: true,
+                    down: true,
+                    ..default()
+                };
+                pointer(k, k.mouse);
+                k.mouse.pressed = false;
+                k.mouse.down = false;
+                k.mouse.released = true;
+                pointer(k, k.mouse);
+            }
+        }
+        Some(("drag", ends)) => {
+            if let [x, y, to_x, to_y] = point(ends)[..] {
+                k.mouse = Mouse {
+                    at: Some([x, y]),
+                    pressed: true,
+                    down: true,
+                    ..default()
+                };
+                pointer(k, k.mouse);
+                k.mouse = Mouse {
+                    at: Some([to_x, to_y]),
+                    down: true,
+                    ..default()
+                };
+                pointer(k, k.mouse);
+                k.mouse.down = false;
+                k.mouse.released = true;
+                pointer(k, k.mouse);
+            }
+        }
         _ => match key {
+            "up" if k.pick.is_some() => pick_move(k, -1),
+            "down" if k.pick.is_some() => pick_move(k, 1),
             "up" => move_cursor(k, -1),
             "down" => move_cursor(k, 1),
             "left" => step(k, -1),
             "right" => step(k, 1),
             "del" => clear(k),
+            "f5" => {
+                if let Some(folder) = mod_of(&k.sel) {
+                    act(k, Act::Test(folder));
+                }
+            }
             "esc" if k.typing.is_some() => k.typing = None,
+            "esc" if k.pick.is_some() => k.pick = None,
             "esc" => back(k),
             "enter" if k.typing.is_some() => typed(k),
+            "enter" if k.pick.is_some() => pick_take(k),
             "enter" => decide(k),
             _ => {}
         },
@@ -759,7 +1402,7 @@ fn update(
     mut k: ResMut<Kit>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    buttons: Res<ButtonInput<MouseButton>>,
     mut key_events: MessageReader<KeyboardInput>,
     mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -793,7 +1436,15 @@ fn update(
             FromWorker::Checked(..) => {}
         }
     }
-    // [Test] The script plays a key every quarter second, once the game's
+    // A test that was closed is over.
+    if k.test
+        .as_mut()
+        .is_some_and(|t| !matches!(t.try_wait(), Ok(None)))
+    {
+        k.test = None;
+        k.said = "The test is over.".into();
+    }
+    // [Test] The script plays a step every quarter second, once the game's
     // lists are in (or known to be missing), and closes the window after.
     // The owner's own keys and mouse are left alone meanwhile.
     if !k.script.is_empty() {
@@ -801,13 +1452,17 @@ fn update(
         if k.now >= k.script_at && !waiting && !k.checking {
             let key = k.script.remove(0);
             if key == "quit" {
+                // A test started by the script ends with it.
+                if let Some(mut running) = k.test.take() {
+                    let _ = running.wait();
+                }
                 exit.write(AppExit::Success);
                 return;
             }
             scripted(k, &key, &mut commands);
             k.script_at = k.now + 0.25;
-            // After the last key the window stays a moment (a picture asked
-            // for is written), then closes.
+            // After the last step the window stays a moment (a picture
+            // asked for is written), then closes.
             if k.script.is_empty() {
                 k.script_at = k.now + 1.5;
                 k.script.push("quit".into());
@@ -827,6 +1482,29 @@ fn update(
         .filter(|c| !c.is_control())
         .collect();
     let enter = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    // The mouse, in the design space of the 16:9 picture.
+    let mut m = Mouse {
+        pressed: buttons.just_pressed(MouseButton::Left),
+        down: buttons.pressed(MouseButton::Left),
+        released: buttons.just_released(MouseButton::Left),
+        right: buttons.just_pressed(MouseButton::Right),
+        ..default()
+    };
+    for w in wheel.read() {
+        m.wheel += match w.unit {
+            MouseScrollUnit::Line => w.y,
+            MouseScrollUnit::Pixel => w.y / 40.,
+        };
+    }
+    if let Ok(window) = windows.single()
+        && let Some(pos) = window.physical_cursor_position()
+        && let Some(picture) = visual::overlay::picture_rect(window.physical_size())
+    {
+        let at = pos - picture.min.as_vec2();
+        let size = picture.size().as_vec2();
+        m.at = Some([at.x * paint::W / size.x, at.y * paint::H / size.y]);
+    }
+    k.mouse = m;
     // Typing takes the keyboard.
     if let Some(typing) = k.typing.as_mut() {
         for c in typed_chars {
@@ -844,21 +1522,33 @@ fn update(
         }
         return;
     }
+    let up_down = keys.just_pressed(KeyCode::ArrowDown) as i32
+        - keys.just_pressed(KeyCode::ArrowUp) as i32
+        + (keys.just_pressed(KeyCode::PageDown) as i32 - keys.just_pressed(KeyCode::PageUp) as i32)
+            * 10;
     // A pick-list narrows as its name is typed.
-    if let Some(Page::Pick { filter, .. }) = k.pages.last_mut().map(|p| &mut p.0) {
-        let before = filter.len();
-        filter.extend(typed_chars.iter().filter(|c| **c != ' ' || before > 0));
-        if keys.just_pressed(KeyCode::Backspace) && !filter.is_empty() {
-            filter.pop();
+    if let Some(pick) = k.pick.as_mut() {
+        let before = pick.filter.len();
+        pick.filter
+            .extend(typed_chars.iter().filter(|c| **c != ' ' || before > 0));
+        if keys.just_pressed(KeyCode::Backspace) {
+            pick.filter.pop();
         }
-        if filter.len() != before {
-            if let Some(p) = k.pages.last_mut() {
-                p.1 = 0;
-            }
-            k.scroll = 0;
-            refresh(k);
-            return;
+        if pick.filter.len() != before {
+            pick.cursor = 0;
+            pick.scroll = 0;
         }
+        if up_down != 0 {
+            pick_move(k, up_down);
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            k.pick = None;
+        } else if enter {
+            pick_take(k);
+        } else {
+            pointer(k, m);
+        }
+        return;
     }
     // Up and Down, Left and Right: once, then repeating while held.
     let held = (
@@ -883,69 +1573,37 @@ fn update(
             h
         }
     };
-    let mut lines = 0.;
-    for w in wheel.read() {
-        lines += match w.unit {
-            MouseScrollUnit::Line => w.y,
-            MouseScrollUnit::Pixel => w.y / 40.,
-        };
-    }
-    let page_keys =
-        keys.just_pressed(KeyCode::PageDown) as i32 - keys.just_pressed(KeyCode::PageUp) as i32;
-    let by = moved.0 + page_keys * ROWS as i32
-        - if lines > 0. {
-            1
-        } else if lines < 0. {
-            -1
-        } else {
-            0
-        };
-    if by != 0 {
-        for _ in 0..by.abs() {
-            move_cursor(k, by.signum());
-        }
+    let by = moved.0
+        + (keys.just_pressed(KeyCode::PageDown) as i32 - keys.just_pressed(KeyCode::PageUp) as i32)
+            * PROP_ROWS as i32;
+    for _ in 0..by.abs() {
+        move_cursor(k, by.signum());
     }
     if moved.1 != 0 {
         step(k, moved.1);
     }
-    // The mouse: moving it picks the row under it, a click decides, the
-    // right button goes back.
-    let mut clicked = false;
-    if let Ok(window) = windows.single() {
-        let pos = window.physical_cursor_position();
-        let moved_mouse = k.mouse.is_some() && pos.is_some() && pos != k.mouse;
-        k.mouse = pos;
-        if let Some(pos) = pos
-            && let Some(picture) = visual::overlay::picture_rect(window.physical_size())
-        {
-            let at = pos - picture.min.as_vec2();
-            let size = picture.size().as_vec2();
-            let (x, y) = (at.x * paint::W / size.x, at.y * paint::H / size.y);
-            let row = ((y - ROW_TOP) / ROW_STEP).floor();
-            let over = ((ROW_X..=ROW_X + ROW_W).contains(&x) && (0. ..ROWS as f32).contains(&row))
-                .then(|| k.scroll + row as usize)
-                .filter(|&i| k.rows.get(i).is_some_and(|r| r.kind != Kind::Head));
-            if let Some(i) = over {
-                if (moved_mouse || mouse.just_pressed(MouseButton::Left))
-                    && let Some(p) = k.pages.last_mut()
-                {
-                    p.1 = i;
-                }
-                clicked = mouse.just_pressed(MouseButton::Left);
-            }
-        }
-    }
     if keys.just_pressed(KeyCode::Delete) {
         clear(k);
     }
-    if keys.just_pressed(KeyCode::Escape) || mouse.just_pressed(MouseButton::Right) {
+    if keys.just_pressed(KeyCode::F5)
+        && let Some(folder) = mod_of(&k.sel)
+    {
+        act(k, Act::Test(folder));
+    }
+    if keys.just_pressed(KeyCode::Escape) {
         back(k);
-    } else if enter || clicked {
+    } else if enter {
         decide(k);
+    } else {
+        pointer(k, m);
     }
 }
 
-fn draw(mut k: ResMut<Kit>, mut frame: ResMut<Ui2dFrame>, mut images: ResMut<Assets<Image>>) {
+fn draw_system(
+    mut k: ResMut<Kit>,
+    mut frame: ResMut<Ui2dFrame>,
+    mut images: ResMut<Assets<Image>>,
+) {
     let k = &mut *k;
     if k.paint.is_none() {
         match Paint::new(&mut images, &mut frame) {
@@ -957,251 +1615,30 @@ fn draw(mut k: ResMut<Kit>, mut frame: ResMut<Ui2dFrame>, mut images: ResMut<Ass
         }
     }
     let mut paint = k.paint.take().expect("paint");
-    let (p, f) = (&mut paint, &mut *frame);
-    let (top, bottom) = (rgba(0x0b0f1a, 1.), rgba(0x05070c, 1.));
-    p.rect(
-        f,
-        [0., 0., paint::W, paint::H],
-        [top, top, bottom, bottom],
-        false,
-    );
-    // The heading: where this page is.
-    let heading = match page(k) {
-        Page::Mods => "CREATOR KIT".to_owned(),
-        Page::Mod(folder) => pages::mod_name(folder).to_uppercase(),
-        Page::Attack(file) => format!("ATTACK: {}", pages::title(file).to_uppercase()),
-        Page::Hit(file, index) => format!(
-            "ATTACK: {} - HIT {}",
-            pages::title(file).to_uppercase(),
-            index + 1
-        ),
-        Page::Spell(file) => format!("SPELL: {}", pages::title(file).to_uppercase()),
-        Page::Pick { title, filter, .. } if filter.is_empty() => {
-            format!("{title} - type to search")
-        }
-        Page::Pick { title, filter, .. } => format!("{title} - \"{filter}\""),
-    };
-    let heading = p.fit(Face::Heading, 24., &heading, 1000.);
-    let wide = (p.measure(Face::Heading, 24., &heading) + 150.).max(420.);
-    p.plate(
-        f,
-        [0., 34., wide, 40.],
-        8.,
-        0.,
-        [rgba(ACCENT_DEEP, 1.); 4],
-        false,
-    );
-    p.text(
-        f,
-        Face::Heading,
-        24.,
-        [ROW_X, 40.],
-        0.,
-        &heading,
-        [rgba(TEXT, 1.); 2],
-        0.,
-    );
-    // The rows.
-    let at = cursor(k);
-    for (shown, i) in (k.scroll..(k.scroll + ROWS).min(k.rows.len())).enumerate() {
-        let row = &k.rows[i];
-        let y = ROW_TOP + shown as f32 * ROW_STEP;
-        if row.kind == Kind::Head {
-            p.text(
-                f,
-                Face::Body,
-                15.,
-                [ROW_X + 4., y + 14.],
-                0.,
-                &row.label,
-                [rgba(MUTED, 1.); 2],
-                0.,
-            );
-            continue;
-        }
-        let on = i == at;
-        if on {
-            p.plate(
-                f,
-                [ROW_X, y, ROW_W, ROW_H],
-                6.,
-                0.,
-                [rgba(ACCENT, 1.); 4],
-                false,
-            );
-            p.plate(
-                f,
-                [ROW_X + 2., y + 2., ROW_W - 4., ROW_H - 4.],
-                5.,
-                0.,
-                [rgba(ACCENT_DEEP, 1.); 4],
-                false,
-            );
-        }
-        let ink = if on { TEXT } else { 0xe8e2d0 };
-        let label = p.fit(Face::Body, 19., &row.label, VALUE_X - ROW_X - 40.);
-        p.text(
-            f,
-            Face::Body,
-            19.,
-            [ROW_X + 22., y + 4.],
-            0.,
-            &label,
-            [rgba(ink, 1.); 2],
-            0.,
-        );
-        // The value, or what is being typed into this row.
-        let typing = k.typing.as_ref().filter(|_| on);
-        let value = match typing {
-            Some(t) => format!(
-                "{}{}",
-                t.text,
-                if (k.now * 2.) as i32 % 2 == 0 {
-                    "_"
-                } else {
-                    " "
-                }
-            ),
-            None => row.value.clone(),
-        };
-        let value = p.fit(Face::Body, 19., &value, ROW_X + ROW_W - VALUE_X - 20.);
-        p.text(
-            f,
-            Face::Body,
-            19.,
-            [VALUE_X, y + 4.],
-            0.,
-            &value,
-            [rgba(if typing.is_some() || on { GOLD } else { MUTED }, 1.); 2],
-            0.,
-        );
-    }
-    if k.scroll > 0 {
-        p.text(
-            f,
-            Face::Body,
-            15.,
-            [ROW_X + ROW_W, ROW_TOP - 20.],
-            1.,
-            "more above",
-            [rgba(MUTED, 1.); 2],
-            0.,
-        );
-    }
-    if k.scroll + ROWS < k.rows.len() {
-        p.text(
-            f,
-            Face::Body,
-            15.,
-            [ROW_X + ROW_W, ROW_TOP + ROWS as f32 * ROW_STEP],
-            1.,
-            "more below",
-            [rgba(MUTED, 1.); 2],
-            0.,
-        );
-    }
-    // Below the rows: the row's help, the recipe's check, what was said.
-    let mut y = HELP_Y;
-    let help = k.rows.get(at).map_or("", |r| r.help.as_str());
-    for line in crate::launcher::wrap(p, Face::Body, 17., help, ROW_W)
-        .into_iter()
-        .take(2)
-    {
-        p.text(
-            f,
-            Face::Body,
-            17.,
-            [ROW_X, y],
-            0.,
-            &line,
-            [rgba(0xe8e2d0, 1.); 2],
-            0.,
-        );
-        y += 23.;
-    }
-    y = HELP_Y + 54.;
-    if recipe_of(page(k)).is_some() && !matches!(page(k), Page::Pick { .. }) {
-        let (line, ink) = match (&k.problem, k.checking) {
-            (Some(problem), _) => (format!("Mistake: {problem}"), 0xf0a070),
-            (None, true) => ("Checking against the game...".to_owned(), MUTED),
-            (None, false) if k.game.attacks.is_empty() => (
-                "Reads right. Not checked against the game.".to_owned(),
-                MUTED,
-            ),
-            (None, false) => ("Good: the game takes it.".to_owned(), 0x8fd08f),
-        };
-        for line in crate::launcher::wrap(p, Face::Body, 17., &line, ROW_W)
-            .into_iter()
-            .take(2)
-        {
-            p.text(
-                f,
-                Face::Body,
-                17.,
-                [ROW_X, y],
-                0.,
-                &line,
-                [rgba(ink, 1.); 2],
-                0.,
-            );
-            y += 23.;
-        }
-    }
-    let said = if k.said.is_empty() {
-        k.game_note.clone()
-    } else {
-        k.said.clone()
-    };
-    if let Some(line) = crate::launcher::wrap(p, Face::Body, 17., &said, ROW_W).first() {
-        p.text(
-            f,
-            Face::Body,
-            17.,
-            [ROW_X, 650.],
-            0.,
-            line,
-            [rgba(GOLD, 1.); 2],
-            0.,
-        );
-    }
-    let hints = if k.typing.is_some() {
-        "Type, then Enter to keep it  |  Esc to leave it as it was"
-    } else {
-        match page(k) {
-            Page::Pick { .. } => {
-                "Up / Down or the mouse to choose  |  Enter to take it  |  Esc to go back"
-            }
-            Page::Mods => "Up / Down or the mouse to choose  |  Enter to open",
-            _ => {
-                "Up / Down to choose  |  Enter to open or type  |  Left / Right to change  |  Delete: as the game has it  |  Esc to go back"
-            }
-        }
-    };
-    p.text(
-        f,
-        Face::Body,
-        15.,
-        [ROW_X, 688.],
-        0.,
-        hints,
-        [rgba(MUTED, 1.); 2],
-        0.,
-    );
-    p.flush(&mut images, f);
+    draw::workspace(k, &mut paint, &mut frame);
+    paint.flush(&mut images, &mut frame);
     k.paint = Some(paint);
 }
 
-/// The window's close button ends the program.
+/// The window's close button ends the program (and a test it started).
 fn close(
+    mut k: ResMut<Kit>,
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if closed.read().count() > 0 {
+        if let Some(mut running) = k.test.take() {
+            let _ = running.kill();
+        }
         exit.write(AppExit::Success);
     }
 }
 
 fn part() -> crate::host::Part {
+    // The launcher's own folder, where its settings were found.
+    if let Some(dir) = creator::game::settings_folder() {
+        crate::launcher::set_data_dir(dir);
+    }
     let mods_dir = crate::mods::mods_dir();
     let _ = std::fs::create_dir_all(&mods_dir);
     let (to_worker, jobs) = channel();
@@ -1215,10 +1652,16 @@ fn part() -> crate::host::Part {
         .unwrap_or_default();
     let mut kit = Kit {
         mods_dir,
-        pages: vec![(Page::Mods, 0)],
+        open: Vec::new(),
+        sel: Sel::None,
+        tree: Vec::new(),
+        tree_scroll: 0,
         rows: Vec::new(),
+        cursor: 0,
         scroll: 0,
+        pick: None,
         typing: None,
+        drag: None,
         said: String::new(),
         game: GameData::default(),
         game_note: String::new(),
@@ -1228,15 +1671,19 @@ fn part() -> crate::host::Part {
         problem: None,
         checking: false,
         armed: None,
+        test: None,
         now: 0.,
         repeat: None,
-        mouse: None,
+        mouse: Mouse::default(),
         paint: None,
         script,
         script_at: 1.,
-        shots: 0,
     };
-    refresh(&mut kit);
+    // The first mod opens, so the window does not start empty.
+    match pages::mod_folders(&kit.mods_dir).into_iter().next() {
+        Some((_, folder)) => select(&mut kit, Sel::Mod(folder)),
+        None => refresh(&mut kit),
+    }
     crate::host::Part::new(
         format!(
             "Kingdom Hearts II Re:Written Creator Kit {}",
@@ -1248,7 +1695,7 @@ fn part() -> crate::host::Part {
                 .insert_resource(visual::frame_limit::FrameLimit::new(
                     visual::frame_limit::ORIGINAL_FPS,
                 ))
-                .add_systems(Update, ((update, draw).chain(), close));
+                .add_systems(Update, ((update, draw_system).chain(), close));
         },
     )
 }

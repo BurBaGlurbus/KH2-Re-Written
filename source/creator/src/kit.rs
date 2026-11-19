@@ -355,16 +355,12 @@ fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Starts the game with a copy of the mod as its only mod, turned on, and
-/// the abilities it creates turned on. `game_args` (after `--`) go to the
-/// game as they are, for an unattended run; the command then waits for it.
-pub fn preview(folder: &Path, game_args: &[String]) -> Result<String, String> {
-    let found = check(folder);
-    if let Some((file, problem)) = found.problems.first() {
-        return Err(format!(
-            "the mod has problems, the first in {file}: {} (run: kh2create check)",
-            problem.sentence()
-        ));
-    }
+/// the abilities it creates turned on, and returns at once. `game_args` go
+/// to the game as they are.
+pub fn start_game(
+    folder: &Path,
+    game_args: &[std::ffi::OsString],
+) -> Result<std::process::Child, String> {
     let program = game_program()?;
     let mods = std::env::temp_dir().join("kh2create-preview");
     let _ = fs::remove_dir_all(&mods);
@@ -376,9 +372,23 @@ pub fn preview(folder: &Path, game_args: &[String]) -> Result<String, String> {
     if let Some(home) = program.parent() {
         game.current_dir(home);
     }
-    let mut running = game
-        .spawn()
-        .map_err(|e| format!("{}: {e}", program.display()))?;
+    game.spawn()
+        .map_err(|e| format!("{}: {e}", program.display()))
+}
+
+/// Checks the mod, then starts the game with it (`start_game`).
+/// `game_args` (after `--`) are for an unattended run; the command then
+/// waits for the game.
+pub fn preview(folder: &Path, game_args: &[String]) -> Result<String, String> {
+    let found = check(folder);
+    if let Some((file, problem)) = found.problems.first() {
+        return Err(format!(
+            "the mod has problems, the first in {file}: {} (run: kh2create check)",
+            problem.sentence()
+        ));
+    }
+    let args: Vec<std::ffi::OsString> = game_args.iter().map(Into::into).collect();
+    let mut running = start_game(folder, &args)?;
     if game_args.is_empty() {
         return Ok(
             "The game is starting with only this mod on. Its new abilities are turned on in the test rooms; \
