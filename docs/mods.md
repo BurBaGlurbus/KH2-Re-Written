@@ -16,6 +16,8 @@ To remove a mod, turn it Off, or delete its file.
 
 A mod that came as a `.zip` works the same way, without renaming it. Only `.7z` and `.rar` files have to be unpacked first.
 
+Mods made for OpenKH's Mods Manager go in the same folder; see [OpenKH mods](#openkh-mods).
+
 ### Where the mods folder is
 
 The game makes the folder the first time it is opened, with a short note in it.
@@ -142,6 +144,30 @@ Up to 200 mods are read from the mods folder, and 20,000 files or 16 folders dee
 
 Share only what you made. This repository holds no game files and takes none: do not open a pull request that adds a mod containing files taken from the game.
 
+## OpenKH mods
+
+A mod made for [OpenKH](https://github.com/OpenKH/OpenKh)'s Mods Manager (a folder or ZIP with a `mod.yml` in it) is installed the same way as a `.kh2mod`: drop it in the mods folder. The ZIP that GitHub's "Download ZIP" gives works as it is, and so does the mod's folder. It is listed with its title, author, description and `icon.png`, marked "OpenKH mod", and turned on and off like any other.
+
+Not everything an OpenKH mod can do is applied yet. The Mods screen says, for each mod, how many of its changes were left out and which kind.
+
+| In `mod.yml` | Here |
+| --- | --- |
+| `method: copy` (a whole file, or an HD picture named `remastered/...`) | Applied |
+| `method: binarc` with parts that are `copy` or `binarc`, found by name and type or by `index` | Applied |
+| `multi` (the same change under more names) | Applied |
+| `platform: ps2`, or a `game` other than `kh2` | Skipped, as OpenKH skips them on PC |
+| `listpatch`, `kh2msg`, `areadatascript`, `spawnpoint`, `bdscript`, `imgd`, `imgz`, `fac`, `synthpatch` | Left out: they build game data from text or pictures, which is not written here yet |
+| `type: internal` (a copy of another game file), names under `raw/` | Left out |
+| `scripts/` (Lua) and `dlls/` | Never run. Nothing in a mod is ever run by this game |
+| `collectionOptional` parts | Left off, as they are in OpenKH until chosen; there is no screen to choose them here |
+| `dependencies` | Named on the Mods screen; you install them yourself |
+
+So a mod that only swaps files (models, textures, sounds, whole archives or entries inside them) works in full. A mod that edits the game's tables or text, or needs Lua, does not yet, and says so.
+
+The reading follows OpenKH's own patcher at a fixed commit (see `source/main/src/mods/openkh.rs`). `mod.yml` is read by a small YAML reader written for it: the usual block layout, quoted and multi-line text, comments and one-line `[ ]` and `{ }` are understood; anchors and tags are refused with the line number.
+
+A mod with both a `mod.json` and a `mod.yml` is read by its `mod.json`.
+
 ## What the first launch makes
 
 The first time the launcher is opened it makes what the game keeps, where it is missing. Nothing that already exists is changed.
@@ -159,7 +185,7 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 
 ## For developers
 
-- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask) and `source/data/src/zip_archive.rs` (the ZIP reader and writer).
+- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer) and `source/data/src/yaml_subset.rs`.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.

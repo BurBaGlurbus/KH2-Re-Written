@@ -91,9 +91,13 @@ pub fn read_original_limited<R: Read + Seek>(
     let mut seed = [0; 16];
     reader.read_exact(&mut seed)?;
     let header = read_asset_header(&seed, entry.stored_length)?;
-    // An enabled mod's file in place of the installed bytes (`mod_files`);
-    // the entry's own header is kept for its remastered pictures.
-    if let Some(bytes) = crate::mod_files::original(&entry.name_hash, limit) {
+    // An enabled mod's file in place of the installed bytes (`mod_files`),
+    // with the mods' edits inside it; the entry's own header is kept for
+    // its remastered pictures.
+    if let Some(mut bytes) = crate::mod_files::original(&entry.name_hash, limit) {
+        if let Some(edited) = crate::mod_files::edited(&entry.name_hash, &bytes, limit) {
+            bytes = edited;
+        }
         return Ok(DecodedOriginal {
             header: AssetHeader {
                 decompressed_length: bytes.len() as u32,
@@ -126,6 +130,18 @@ pub fn read_original_limited<R: Read + Seek>(
         bytes,
         limit,
     )?;
+    // The enabled mods' edits inside the installed file.
+    if let Some(bytes) = crate::mod_files::edited(&entry.name_hash, &bytes, limit) {
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                compression_tag: -1,
+                ..header
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
     Ok(DecodedOriginal {
         header,
         bytes,

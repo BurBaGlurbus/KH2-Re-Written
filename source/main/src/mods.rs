@@ -7,6 +7,9 @@
 //! each on or off (`screen`); what is on is remembered in `mods.json` beside
 //! the launcher's settings. [rewrite design: the original has no mods]
 //!
+//! An OpenKH mod (a folder or archive with a `mod.yml`) is taken the same
+//! way; `openkh` reads it and says what of it cannot be applied.
+//!
 //! A mod is data only: nothing in it is run. Its files are read in place of
 //! the game's own by `data::mod_files` (a file by the path the game uses, a
 //! remastered picture by its name under that path); the installed game is
@@ -19,7 +22,7 @@
 //! takes effect at the next start (the screen offers to restart). Unattended
 //! runs (captures, tours) load no mods unless `KH2RW_MODS_DIR` names a
 //! folder, so evidence runs stay on the installed files.
-use data::mod_files::{ModFiles, Source, Target};
+use data::mod_files::{BarEdit, ModFiles, Source, Target};
 use data::zip_archive;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,6 +31,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod openkh;
 pub mod screen;
 
 /// The folder mods go in, beside the game's executable.
@@ -76,6 +80,15 @@ pub struct ModFile {
     pub source: Source,
 }
 
+/// A mod's edits inside one of the game's BAR files (an OpenKH mod's
+/// `binarc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModEdits {
+    /// The game's path of the file.
+    pub path: String,
+    pub edits: Vec<BarEdit>,
+}
+
 /// A mod read from its `.kh2mod` or its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mod {
@@ -86,6 +99,8 @@ pub struct Mod {
     pub place: PathBuf,
     /// A `.kh2mod` (or `.zip`), read in place.
     pub packed: bool,
+    /// An OpenKH mod (`mod.yml`).
+    pub openkh: bool,
     pub name: String,
     pub author: String,
     pub version: String,
@@ -94,6 +109,7 @@ pub struct Mod {
     pub logo: Option<Source>,
     pub enabled_by_default: bool,
     pub files: Vec<ModFile>,
+    pub edits: Vec<ModEdits>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -328,14 +344,15 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
 /// The folder holding `mod.json`: `dir`, or its one subfolder that has it
 /// (an archive unpacked into a folder of the same name).
 fn manifest_dir(dir: &Path) -> Option<PathBuf> {
-    if dir.join(MANIFEST).is_file() {
+    let has = |p: &Path| p.join(MANIFEST).is_file() || p.join(openkh::MANIFEST).is_file();
+    if has(dir) {
         return Some(dir.to_path_buf());
     }
     let mut inner = fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.join(MANIFEST).is_file());
+        .filter(|p| has(p));
     let first = inner.next()?;
     inner.next().is_none().then_some(first)
 }
@@ -384,7 +401,10 @@ fn read_folder(id: String, folder: &Path) -> Entry {
     let Some(dir) = manifest_dir(folder) else {
         return Entry::Broken {
             id,
-            why: format!("There is no {MANIFEST} in this folder."),
+            why: format!(
+                "There is no {MANIFEST} (or OpenKH {}) in this folder.",
+                openkh::MANIFEST
+            ),
         };
     };
     let mut contents = Contents::new();
@@ -407,20 +427,30 @@ fn read_packed(id: String, archive: &Path) -> Entry {
         Err(e) => return broken(format!("This file could not be read as a mod: {e}.")),
     };
     // Where the mod starts inside the archive.
-    let at_top = entries
-        .iter()
-        .any(|e| e.name.eq_ignore_ascii_case(MANIFEST));
+    let is_manifest = |name: &str| {
+        name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(openkh::MANIFEST)
+    };
+    let at_top = entries.iter().any(|e| is_manifest(&e.name));
     let prefix = if at_top {
         String::new()
     } else {
-        let mut inner = entries.iter().filter_map(|e| {
-            let (folder, rest) = e.name.split_once('/')?;
-            rest.eq_ignore_ascii_case(MANIFEST)
-                .then(|| format!("{folder}/"))
-        });
-        match (inner.next(), inner.next()) {
-            (Some(one), None) => one,
-            _ => return broken(format!("There is no {MANIFEST} in this file.")),
+        // (A mod downloaded from its repository as a ZIP is one folder in.)
+        let mut inner: Vec<String> = entries
+            .iter()
+            .filter_map(|e| {
+                let (folder, rest) = e.name.split_once('/')?;
+                is_manifest(rest).then(|| format!("{folder}/"))
+            })
+            .collect();
+        inner.dedup();
+        match inner.as_slice() {
+            [one] => one.clone(),
+            _ => {
+                return broken(format!(
+                    "There is no {MANIFEST} (or OpenKH {}) in this file.",
+                    openkh::MANIFEST
+                ));
+            }
         }
     };
     let mut contents = Contents::new();
@@ -457,6 +487,10 @@ fn read_mod(
     contents: &Contents,
     complete: bool,
 ) -> Entry {
+    // An OpenKH mod, when it has no description of this game's own.
+    if find(contents, MANIFEST).is_none() && find(contents, openkh::MANIFEST).is_some() {
+        return openkh::read(id, place, packed, contents, complete);
+    }
     let broken = |why: String| Entry::Broken {
         id: id.clone(),
         why,
@@ -565,6 +599,7 @@ fn read_mod(
         id,
         place,
         packed,
+        openkh: false,
         name,
         author,
         version,
@@ -572,6 +607,7 @@ fn read_mod(
         logo,
         enabled_by_default,
         files,
+        edits: Vec::new(),
         warnings,
     }))
 }
@@ -587,7 +623,7 @@ pub fn export(folder: &Path, name: &str, out_dir: &Path) -> Result<PathBuf, Stri
             "the mod has more than {MAX_FILES} files, or folders more than {MAX_DEPTH} deep"
         ));
     }
-    if find(&contents, MANIFEST).is_none() {
+    if find(&contents, MANIFEST).is_none() && find(&contents, openkh::MANIFEST).is_none() {
         return Err(format!("there is no {MANIFEST} in the folder"));
     }
     let stem: String = name
@@ -650,6 +686,16 @@ pub fn active_files(
             }
         }
     }
+    // Edits inside a file build on one another: the lowest mod's first, so
+    // the highest mod's are made last and stand.
+    for m in entries.iter().rev().filter_map(|e| match e {
+        Entry::Mod(m) if state.on(m) => Some(m),
+        _ => None,
+    }) {
+        for e in &m.edits {
+            files.add_edits(&e.path, e.edits.clone());
+        }
+    }
     (files, lost)
 }
 
@@ -658,18 +704,20 @@ pub fn active_files(
 pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
     for e in entries {
         let Entry::Mod(m) = e else { continue };
-        let missing: Vec<&ModFile> = m
+        let paths = m
             .files
             .iter()
-            .filter(|f| !known.contains(&f.target.name_hash()))
+            .map(|f| f.target.path())
+            .chain(m.edits.iter().map(|e| e.path.as_str()));
+        let missing: Vec<&str> = paths
+            .filter(|p| !known.contains(&data::path_lookup::md5(p.as_bytes())))
             .collect();
         if let Some(first) = missing.first() {
             let n = missing.len();
             m.warnings.push(format!(
-                "{n} file{} match{} nothing in the game, e.g. {}. Names must match the game's exactly, capitals included.",
+                "{n} file{} match{} nothing in the game, e.g. {first}. Names must match the game's exactly, capitals included.",
                 if n == 1 { "" } else { "s" },
                 if n == 1 { "es" } else { "" },
-                first.target.path()
             ));
         }
     }
@@ -742,7 +790,8 @@ mod tests {
     /// mod's folder, things that are not mods, and two mods replacing the
     /// same file. Nothing crashes, the bad ones are named, a packed mod's
     /// files are read out of it, the first mod in the list keeps a contested
-    /// file, and an exported folder mod reads back the same.
+    /// file, an exported folder mod reads back the same, and an OpenKH mod's
+    /// copies and BAR edits are read.
     #[test]
     fn mods_folder_is_read_and_bad_mods_are_left_out() {
         let root = std::env::temp_dir().join(format!("kh2rw-mods-{}", std::process::id()));
@@ -850,6 +899,58 @@ mod tests {
         };
         assert_eq!((packed.name.as_str(), packed.files.len()), ("Good", 2));
         assert_eq!(packed.files[0].source.read(100).unwrap(), b"first");
+
+        // An OpenKH mod, written as its Mods Manager writes them: a file
+        // copied under two names, an entry replaced inside a BAR, and the
+        // parts that cannot be applied counted.
+        put(
+            "okh/k-openkh/mod.yml",
+            b"title: Open Mod # a comment\noriginalAuthor: 'Some''one'\ndescription: >\n  First line\n  goes on.\nassets:\n- name: obj/TEST.mdlx\n  multi:\n    - name: obj/TEST2.mdlx\n  method: copy\n  source:\n  - name: files/model.bin\n- method: binarc\n  name: 00battle.bin\n  source:\n  - method: copy\n    name: atkp\n    type: List\n    source:\n    - name: files/atkp.bin\n  - index: 1 #by its place\n    method: listpatch\n    type: List\n    source:\n    - name: list.yml\n      type: localset\n- name: scripts/x.lua\n  method: copy\n  source: [{name: x.lua}]\n",
+        );
+        put("okh/k-openkh/files/model.bin", b"model");
+        put("okh/k-openkh/files/atkp.bin", b"new atkp");
+        let okh = scan(&root.join("okh"));
+        let [Entry::Mod(open)] = okh.as_slice() else {
+            panic!("the OpenKH folder is one mod: {okh:?}")
+        };
+        assert!(open.openkh);
+        assert_eq!(
+            (
+                open.name.as_str(),
+                open.author.as_str(),
+                open.description.as_str()
+            ),
+            ("Open Mod", "Some'one", "First line goes on.")
+        );
+        assert_eq!((open.files.len(), open.edits.len()), (2, 1));
+        assert!(
+            open.warnings[0].starts_with("2 of its 4 changes"),
+            "{:?}",
+            open.warnings
+        );
+        // Its edit made on a BAR of synthetic bytes: the named entry gets
+        // the mod's bytes, the other stays.
+        use data::bar::{Bar, BarData, BarItem};
+        let item = |name: &[u8; 4], bytes: &[u8]| BarItem {
+            entry_type: 2,
+            index: 0,
+            name_bytes: *name,
+            data: BarData::Bytes(bytes.to_vec()),
+        };
+        let base = data::bar::write_bar(&Bar {
+            header_field_8: 0,
+            header_field_12: 0,
+            items: vec![item(b"atkp", b"old"), item(b"enmp", b"kept as it was")],
+            layout: None,
+        });
+        let edited = data::mod_files::apply_edits(&base, &open.edits[0].edits, 1 << 20).unwrap();
+        let after = data::bar::parse_bar(&edited).unwrap();
+        assert_eq!(after.items.len(), 2);
+        assert_eq!(after.items[0].data, BarData::Bytes(b"new atkp".to_vec()));
+        assert_eq!(
+            after.items[1].data,
+            BarData::Bytes(b"kept as it was".to_vec())
+        );
 
         // The first launch's files: made once, and what is there is kept.
         let fresh = root.join("fresh");

@@ -11,10 +11,15 @@
 //! A mod's file is a file on disk (a mod kept as a folder) or one file of
 //! a `.kh2mod` archive, read straight out of it (`zip_archive`).
 //!
+//! An OpenKH mod may also change single entries inside one of the game's
+//! BAR archives (its `binarc` method): those edits are applied to the
+//! file's bytes, the installed ones or a mod's replacement, as it is read.
+//!
 //! The installed source is still bound and verified as always; nothing of
 //! it is written. A replacement that cannot be read is skipped with a
 //! warning and the game's own bytes are used. With no table set (the
 //! default, and every unattended run) the readers behave exactly as before.
+use crate::bar::{self, Bar, BarData, BarItem};
 use crate::zip_archive;
 use std::collections::HashMap;
 use std::io::Read;
@@ -78,6 +83,111 @@ impl Source {
     }
 }
 
+/// One change to a BAR archive's entries: the entry named `name` of type
+/// `entry_type` (or, with no name, the entry at `index`) gets new bytes,
+/// and is added at the end when the archive has none such (OpenKH's
+/// PatchBinarc).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarEdit {
+    pub name: String,
+    pub index: usize,
+    pub entry_type: u16,
+    pub content: BarContent,
+}
+
+/// What a `BarEdit` puts in its entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BarContent {
+    /// A file of the mod, whole.
+    Replace(Source),
+    /// The entry is a BAR itself: these edits inside it.
+    Edits(Vec<BarEdit>),
+}
+
+/// The number of a BAR entry type by OpenKH's name for it (any capitals),
+/// or written as a number. The names follow OpenKH's `Bar.EntryType`
+/// (OpenKh.Kh2/Bar.cs, commit 41ac7b5fc542e92aa56b6b9b89973360877a5d96;
+/// Apache-2.0, see NOTICE).
+pub fn bar_entry_type(name: &str) -> Option<u16> {
+    #[rustfmt::skip]
+    const TYPES: [(&str, u16); 46] = [
+        ("Dummy", 0), ("Binary", 1), ("List", 2), ("Bdx", 3), ("Model", 4),
+        ("DrawOctalTree", 5), ("CollisionOctalTree", 6), ("ModelTexture", 7),
+        ("Dpx", 8), ("Motion", 9), ("Tim2", 10), ("CameraOctalTree", 11),
+        ("AreaDataSpawn", 12), ("AreaDataScript", 13), ("FogColor", 14),
+        ("ColorOctalTree", 15), ("MotionTriggers", 16), ("Anb", 17), ("Pax", 18),
+        ("MapCollision2", 19), ("Motionset", 20), ("BgObjPlacement", 21),
+        ("Event", 22), ("ModelCollision", 23), ("Imgd", 24), ("Seqd", 25),
+        ("Layout", 28), ("Imgz", 29), ("AnimationMap", 30), ("Seb", 31),
+        ("Wd", 32), ("Unknown33", 33), ("IopVoice", 34), ("RawBitmap", 36),
+        ("MemoryCard", 37), ("WrappedCollisionData", 38), ("Unknown39", 39),
+        ("Unknown40", 40), ("Unknown41", 41), ("Minigame", 42), ("JimiData", 43),
+        ("Progress", 44), ("Synthesis", 45), ("BarUnknown", 46),
+        ("Vibration", 47), ("Vag", 48),
+    ];
+    let name = name.trim();
+    if let Ok(number) = name.parse::<u16>() {
+        return Some(number);
+    }
+    TYPES
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, id)| *id)
+}
+
+/// `bytes` (a BAR archive, or nothing: a new one) with `edits` made, each
+/// replacement at most `limit` bytes.
+pub fn apply_edits(bytes: &[u8], edits: &[BarEdit], limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut archive = if bytes.is_empty() {
+        Bar {
+            header_field_8: 0,
+            header_field_12: 0,
+            items: Vec::new(),
+            layout: None,
+        }
+    } else {
+        bar::parse_bar(bytes)?
+    };
+    for edit in edits {
+        let name = edit.name.as_bytes();
+        let at = if name.is_empty() {
+            (edit.index < archive.items.len()).then_some(edit.index)
+        } else {
+            archive.items.iter().position(|item| {
+                let end = item.name_bytes.iter().position(|&b| b == 0).unwrap_or(4);
+                item.entry_type == edit.entry_type && &item.name_bytes[..end] == name
+            })
+        };
+        let content = match &edit.content {
+            BarContent::Replace(source) => source.read(limit)?,
+            BarContent::Edits(inner) => {
+                let old = match at.map(|i| &archive.items[i].data) {
+                    Some(BarData::Bytes(old)) => old.as_slice(),
+                    _ => &[],
+                };
+                apply_edits(old, inner, limit)?
+            }
+        };
+        match at {
+            Some(i) => archive.items[i].data = BarData::Bytes(content),
+            None => {
+                let mut name_bytes = [0; 4];
+                let n = name.len().min(4);
+                name_bytes[..n].copy_from_slice(&name[..n]);
+                archive.items.push(BarItem {
+                    entry_type: edit.entry_type,
+                    index: 0,
+                    name_bytes,
+                    data: BarData::Bytes(content),
+                });
+            }
+        }
+    }
+    // Entries changed size: the recorded layout no longer holds them.
+    archive.layout = None;
+    Ok(bar::write_bar(&archive))
+}
+
 /// The enabled mods' files, by what they replace.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ModFiles {
@@ -86,6 +196,9 @@ pub struct ModFiles {
     /// A remastered picture, by the MD5 of its file's path and its own name
     /// (lowercase).
     remastered: HashMap<([u8; 16], String), Source>,
+    /// Edits inside a BAR file, by the MD5 of its path, in the order they
+    /// are made (each mod's on top of the ones before).
+    edits: HashMap<[u8; 16], Vec<(String, Vec<BarEdit>)>>,
 }
 
 /// What a mod file replaces.
@@ -158,8 +271,18 @@ impl ModFiles {
         }
     }
 
+    /// Adds `edits` to the BAR file at `path`, after the ones already
+    /// there.
+    pub fn add_edits(&mut self, path: &str, edits: Vec<BarEdit>) {
+        self.edits
+            .entry(crate::path_lookup::md5(path.as_bytes()))
+            .or_default()
+            .push((path.to_owned(), edits));
+    }
+
+    /// How many files are replaced or edited.
     pub fn len(&self) -> usize {
-        self.originals.len() + self.remastered.len()
+        self.originals.len() + self.remastered.len() + self.edits.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -211,6 +334,42 @@ fn read(file: &Source, limit: u64) -> Option<Vec<u8>> {
 pub fn original(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
     let active = active()?;
     read(active.originals.get(name_hash)?, u64::from(limit))
+}
+
+/// `bytes` (the file whose path hashes to `name_hash`, as read) with the
+/// enabled mods' edits inside it made; None when there are none. A set of
+/// edits that cannot be made, or leaves the file over `limit` bytes, is
+/// left out with a warning.
+pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>> {
+    let active = active()?;
+    let sets = active.edits.get(name_hash)?;
+    let mut out: Option<Vec<u8>> = None;
+    for (path, edits) in sets {
+        let result = apply_edits(out.as_deref().unwrap_or(bytes), edits, u64::from(limit))
+            .and_then(|new| {
+                if new.len() as u64 > u64::from(limit) {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "the edited file is over its size limit",
+                    ))
+                } else {
+                    Ok(new)
+                }
+            });
+        match result {
+            Ok(new) => out = Some(new),
+            Err(e) => {
+                let name = format!("edits to {path}");
+                if let Ok(mut warned) = WARNED.lock()
+                    && !warned.contains(&name)
+                {
+                    eprintln!("Mod change skipped: {name}: {e}");
+                    warned.push(name);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The enabled mods' bytes for the remastered picture `name` (a package

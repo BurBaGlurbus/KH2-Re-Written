@@ -624,13 +624,16 @@ fn details(
             1,
         );
     }
-    let mut files = match e.files.len() {
-        0 => "Replaces no files".to_owned(),
-        1 => "Replaces 1 file".to_owned(),
-        n => format!("Replaces {n} files"),
+    let mut files = match e.files.len() + e.edits.len() {
+        0 => "Changes no files".to_owned(),
+        1 => "Changes 1 file".to_owned(),
+        n => format!("Changes {n} files"),
     };
+    if e.openkh {
+        files.push_str("      OpenKH mod");
+    }
     if !e.packed {
-        files.push_str("      Folder mod");
+        files.push_str("      Folder");
     }
     let (state, colour) = if on { ("On", GOLD) } else { ("Off", DIM) };
     art.text(f, state, [x, top + 58.], 15., 0, colour, 1);
@@ -644,11 +647,15 @@ fn details(
     if let Some(Err(why)) = logo {
         warnings.push(format!("The logo could not be shown: {why}."));
     }
-    if e.files.is_empty() {
-        warnings.push(format!(
-            "There is nothing in its \"{}\" folder, so it changes nothing.",
-            super::FILES
-        ));
+    if e.files.is_empty() && e.edits.is_empty() {
+        warnings.push(if e.openkh {
+            "Nothing of it can be applied here, so it changes nothing.".to_owned()
+        } else {
+            format!(
+                "There is nothing in its \"{}\" folder, so it changes nothing.",
+                super::FILES
+            )
+        });
     }
     if let Some((winner, n)) = m.lost.get(&e.id).filter(|_| on) {
         warnings.push(format!(

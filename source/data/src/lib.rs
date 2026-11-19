@@ -75,6 +75,7 @@ pub mod vif;
 pub mod vpu;
 pub mod weapon_entry;
 pub mod world_map;
+pub mod yaml_subset;
 pub mod zip_archive;
 
 pub const RECORD_SIZE: usize = 32;

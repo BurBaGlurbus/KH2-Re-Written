@@ -156,6 +156,13 @@ No code or data from that project is copied. It was reviewed and used only as a
 cross-check for the variable-height jump and the Square-button moves (T105).
 The ported behaviour follows the decompiled exe routines cited in the code.
 
+Reading OpenKH mods (main/src/mods/openkh.rs, the BAR entry type names and
+the entry edits in data/src/mod_files.rs) follows OpenKH Metadata.cs,
+PatcherProcessor.cs (PatchBinarc, CopyFile and the asset filters) and Bar.cs
+at commit 41ac7b5fc542e92aa56b6b9b89973360877a5d96 under Apache-2.0 (T731).
+Only the `copy` and `binarc` methods are implemented; the code is written
+for this project in Rust, and no OpenKH mod or data is included.
+
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no
 code ported from kingdom-hearts-x-elden-ring and no KH3 data. Its earlier local
