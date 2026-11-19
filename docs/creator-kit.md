@@ -131,7 +131,8 @@ a spell earned through an item, Donald's spells.
 
 ## The command: `kh2create`
 
-A small program with no window (`source/creator`, built with `cargo build -p creator`):
+A small program with no window (`source/creator`). `build.bat` builds it with the launcher and leaves
+`kh2create.exe` beside `KH2RW Launcher.exe`; `cargo build -p creator` builds it alone:
 
 | Command | What it does | Built |
 | --- | --- | --- |

@@ -339,11 +339,12 @@ fn pack(folder: &Path, out: Option<&Path>) -> Result<String, String> {
     }
 }
 
-/// The game's program: beside this one.
+/// The game's program: beside this one, under the name Cargo builds it with
+/// or the launcher's product name.
 fn game_program() -> Result<PathBuf, String> {
     let here = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = here.parent().unwrap_or(Path::new("."));
-    ["KH2RW.exe", "KH2RW"]
+    ["KH2RW.exe", "KH2RW", "KH2RW Launcher.exe"]
         .iter()
         .map(|name| folder.join(name))
         .find(|path| path.is_file())

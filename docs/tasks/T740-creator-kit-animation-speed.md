@@ -43,6 +43,18 @@ The full suite was not run, per the project's instruction.
 | The retimed attack looked at on screen; a speed below 1; an animation stored frame by frame (the refusal's wording) | NOT RUN |
 | The synthetic test extended for `speed` | NOT RUN (the project keeps the suite to one or two tests; the retime was checked against the installed motion instead) |
 
+## The command beside the launcher (added the same day)
+
+`tools/Build-Launcher.ps1` (what `build.bat` runs) now also builds `kh2create` with the launcher's profile and
+keeps `kh2create.exe` when it clears the output folder's other programs. `kh2create preview` finds the game beside
+it as `KH2RW.exe` or as `KH2RW Launcher.exe`.
+
+| Check | Result |
+| --- | --- |
+| `tools\Build-Launcher.ps1 -Debug`: the output folder holds `KH2RW Launcher.exe` and `kh2create.exe` and no other program | PASS |
+| `kh2create preview` from that folder, unattended: the launcher starts with only the test mod on and casts its spell | PASS |
+| `build.bat` itself (the release build with the Skate 3 feature) | NOT RUN (a long build) |
+
 ## Uncertainty
 
 - The retime moves key times and tangents only. A motion whose expressions read time, or whose effects and sounds
@@ -50,5 +62,5 @@ The full suite was not run, per the project's instruction.
 - Trigger parameters that are themselves lengths of time (a command lockout's ticks) are not scaled.
 - The effect and sound triggers move with the frames, but a sound or effect keeps its own length.
 
-Next: `kh2create` beside the launcher in `build.bat`; names in place of numbers in attack recipes; joining and
-importing animations (a writer for the motion's key tables).
+Next: names in place of numbers in attack recipes; joining and importing animations (a writer for the motion's
+key tables).

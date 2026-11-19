@@ -4,7 +4,9 @@
 # game and the model/image viewers run inside the launcher executable (it
 # restarts itself with a program name). Other executables that earlier Cargo
 # builds left in the output folder are removed; `cargo build`/`cargo run`
-# writes them again from its cache when asked for them.
+# writes them again from its cache when asked for them. The Creator Kit's
+# command, `kh2create.exe` (docs/creator-kit.md), is built too and stays
+# beside the launcher.
 param([switch]$Debug, [switch]$Skate3, [switch]$Timings)
 
 $ErrorActionPreference = 'Stop'
@@ -28,8 +30,10 @@ try {
     $outputDirectory = Split-Path $launcherArtifact.executable -Parent
     $launcherOutputPath = Join-Path $outputDirectory 'KH2RW Launcher.exe'
     Move-Item -LiteralPath $launcherArtifact.executable -Destination $launcherOutputPath -Force
+    & cargo build -p creator --bin kh2create --profile $launcherProfile --locked
+    if ($LASTEXITCODE -ne 0) { throw 'Creator Kit command build failed.' }
     Get-ChildItem -LiteralPath $outputDirectory -Filter '*.exe' -File |
-        Where-Object { $_.Name -ne 'KH2RW Launcher.exe' } |
+        Where-Object { $_.Name -ne 'KH2RW Launcher.exe' -and $_.Name -ne 'kh2create.exe' } |
         ForEach-Object {
             try {
                 foreach ($companion in '.pdb', '.d') {
