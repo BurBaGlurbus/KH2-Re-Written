@@ -530,5 +530,27 @@ pub fn remastered(name_hash: &[u8; 16], name: &[u8; 32], limit: u32) -> Option<V
         .remastered
         .get(&(*name_hash, name))
         .or_else(|| active.remastered.get(&(*name_hash, last)))?;
-    read(file, u64::from(limit))
+    let mut bytes = read(file, u64::from(limit))?;
+    bytes.truncate(png_end(&bytes).unwrap_or(bytes.len()));
+    Some(bytes)
+}
+
+/// Where a PNG's `IEND` chunk ends, when `bytes` is a PNG with one.
+/// Patches made with KHPCPatchManager pad their pictures (with 0xCD bytes,
+/// to a multiple of 16), as the package stores them; the picture is what
+/// comes before.
+fn png_end(bytes: &[u8]) -> Option<usize> {
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    let mut at = 8usize;
+    while at + 8 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let end = at.checked_add(12)?.checked_add(length)?;
+        if &bytes[at + 4..at + 8] == b"IEND" {
+            return (end <= bytes.len()).then_some(end);
+        }
+        at = end;
+    }
+    None
 }

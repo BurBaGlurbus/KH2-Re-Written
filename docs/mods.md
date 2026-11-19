@@ -16,7 +16,7 @@ To remove a mod, turn it Off, or delete its file.
 
 A mod that came as a `.zip` works the same way, without renaming it. Only `.7z` and `.rar` files have to be unpacked first.
 
-Mods made for OpenKH's Mods Manager go in the same folder; see [OpenKH mods](#openkh-mods).
+Mods made for OpenKH's Mods Manager go in the same folder; see [OpenKH mods](#openkh-mods). So do `.kh2pcpatch` patches made with KHPCPatchManager; see [PC patches](#pc-patches-kh2pcpatch).
 
 ### Where the mods folder is
 
@@ -184,6 +184,12 @@ The reading follows OpenKH's own patcher at a fixed commit (see `source/main/src
 
 A mod with both a `mod.json` and a `mod.yml` is read by its `mod.json`.
 
+## PC patches (`.kh2pcpatch`)
+
+A `.kh2pcpatch` made with KHPCPatchManager (often shared on Nexus Mods for the PC release) is installed the same way: drop the file in the mods folder as it is. It is read in place, never unpacked, and listed by its file name.
+
+Inside, a patch has a folder for each of the game's packages it changes (`kh2_first`, `kh2_second`, ...). Its `original/<game path>` files replace those files, and its `remastered/<game path>/<picture name>` files replace HD pictures, exactly as a `.kh2mod`'s `files/` does. Files for another game of the collection (`kh1_...`, `bbs_...` and so on) are left out, and the Mods screen says how many. A file the patch names that this game does not have (some patches carry spare copies under other paths) is listed as matching nothing.
+
 ## What the first launch makes
 
 The first time the launcher is opened it makes what the game keeps, where it is missing. Nothing that already exists is changed.
@@ -201,7 +207,7 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 
 ## For developers
 
-- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer), `source/data/src/yaml_subset.rs`, and the writers for OpenKH's methods: `source/data/src/message_write.rs` (`kh2msg`), `game_lists.rs` (`listpatch`, `synthpatch`, `spawnpoint`), `area_script_write.rs` (`areadatascript`), `bdscript_write.rs` (`bdscript`) and `imgd_write.rs` (`imgd`, `imgz`, `fac`). The `list_roundtrip`, `area_script_roundtrip`, `bdscript_roundtrip` and `imgd_roundtrip` examples check them on the installed files.
+- The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/pcpatch.rs` (`.kh2pcpatch`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer), `source/data/src/yaml_subset.rs`, and the writers for OpenKH's methods: `source/data/src/message_write.rs` (`kh2msg`), `game_lists.rs` (`listpatch`, `synthpatch`, `spawnpoint`), `area_script_write.rs` (`areadatascript`), `bdscript_write.rs` (`bdscript`) and `imgd_write.rs` (`imgd`, `imgz`, `fac`). The `list_roundtrip`, `area_script_roundtrip`, `bdscript_roundtrip` and `imgd_roundtrip` examples check them on the installed files.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.

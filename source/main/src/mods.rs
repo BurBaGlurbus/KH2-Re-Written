@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub mod openkh;
+pub mod pcpatch;
 pub mod screen;
 
 /// The folder mods go in, beside the game's executable.
@@ -69,7 +70,8 @@ Put .kh2mod files in this folder, then choose MODS on the title screen\r\n\
 to turn each one on or off. A mod shows up in the list as soon as it is\r\n\
 here; a change takes effect when the game restarts.\r\n\
 \r\n\
-A mod kept as a plain folder (with a mod.json in it) works here too.\r\n\
+A mod kept as a plain folder (with a mod.json in it) works here too, and\r\n\
+so do OpenKH mods (with a mod.yml) and .kh2pcpatch patches.\r\n\
 The \"exported\" folder is where the Mods screen writes the .kh2mod of a\r\n\
 folder mod; nothing in it is loaded.\r\n";
 
@@ -324,6 +326,8 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
                 // A `.zip` that holds a mod is the same thing by another
                 // name.
                 Some(read_packed(id, &path))
+            } else if is(pcpatch::EXTENSION) {
+                Some(pcpatch::read(id, &path))
             } else if is("7z") || is("rar") {
                 Some(Entry::Broken {
                     id,
@@ -928,6 +932,31 @@ mod tests {
             "{:?}",
             open.warnings
         );
+        // A KHPCPatchManager patch: an HD picture and a file of KH2's
+        // packages, another game's file counted and left out.
+        let mut pc_patch = zip_archive::Writer::new(Vec::new());
+        pc_patch
+            .add(
+                "kh2_first/remastered/menu/us/title.2ld/US_title_2ld7.png",
+                b"hd",
+            )
+            .unwrap();
+        pc_patch
+            .add("kh2_first/original/obj/TEST.mdlx", b"model")
+            .unwrap();
+        pc_patch.add("kh1_first/original/x.bin", b"other").unwrap();
+        put("pcp/Title.kh2pcpatch", &pc_patch.finish().unwrap());
+        let pcp = scan(&root.join("pcp"));
+        let [Entry::Mod(title)] = pcp.as_slice() else {
+            panic!("the patch is one mod: {pcp:?}")
+        };
+        assert_eq!((title.name.as_str(), title.files.len()), ("Title", 2));
+        assert!(title.files.iter().any(|f| f.target
+            == Target::Remastered {
+                path: "menu/us/title.2ld".into(),
+                name: "US_title_2ld7.png".into()
+            }));
+        assert!(title.warnings[0].starts_with("1 of its files are for another game"));
         // Its edit made on a BAR of synthetic bytes: the named entry gets
         // the mod's bytes, the other stays.
         use data::bar::{Bar, BarData, BarItem};
