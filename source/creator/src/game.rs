@@ -336,3 +336,136 @@ pub fn abilities(game: &Game) -> io::Result<Vec<AbilityInfo>> {
         })
         .collect())
 }
+
+/// One tier of one of the game's spells, as a creator needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpellInfo {
+    /// The spell a recipe names with `like`, and the tier.
+    pub like: &'static str,
+    pub tier: u8,
+    pub name: String,
+    pub cost: u8,
+    /// The attack rows its program hits with, each with its power.
+    pub attacks: Vec<(u16, Option<u16>)>,
+    /// The numbers a recipe can change: name, this tier's value, meaning.
+    pub numbers: Vec<(&'static str, f32, &'static str)>,
+}
+
+impl SpellInfo {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "like": self.like, "tier": self.tier, "name": self.name, "cost": self.cost,
+            "attacks": self.attacks.iter().map(|(row, power)| serde_json::json!({
+                "row": row, "power": power})).collect::<Vec<_>>(),
+            "numbers": self.numbers.iter().map(|(name, value, meaning)| serde_json::json!({
+                "name": name, "value": value, "meaning": meaning})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Lines for a person.
+    pub fn lines(&self) -> String {
+        let attacks: Vec<String> = self
+            .attacks
+            .iter()
+            .map(|(row, power)| match power {
+                Some(power) => format!("row {row} (power {power})"),
+                None => format!("row {row}"),
+            })
+            .collect();
+        let mut out = format!(
+            "{} tier {}: {}, MP {}; hits with {}",
+            self.like,
+            self.tier,
+            self.name,
+            if self.cost == 255 {
+                "all".to_owned()
+            } else {
+                self.cost.to_string()
+            },
+            attacks.join(", ")
+        );
+        for (name, value, meaning) in &self.numbers {
+            out.push_str(&format!("\n    {name} = {value}: {meaning}"));
+        }
+        out
+    }
+}
+
+/// The game's spells a new one can be like: each of the six at each tier,
+/// with the values of the numbers a recipe can change.
+pub fn spells(game: &Game) -> io::Result<Vec<SpellInfo>> {
+    let battle = game.read("00battle.bin")?;
+    let system = game.read("03system.bin")?;
+    let (magc, atkp) = (bar_entry(&battle, b"magc")?, bar_entry(&battle, b"atkp")?);
+    let commands = data::command_table::read(bar_entry(&system, b"cmd\0")?)?;
+    let magi = bar_entry(bar_entry(&system, b"pref")?, b"magi")?;
+    let text = messages(game)?;
+    let word = |bytes: &[u8], at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    // A numbers row by its place (an empty place reads the first row).
+    let row = |index: usize| -> Option<&[u8]> {
+        let count = word(magi, 0)? as usize;
+        let offset = |i: usize| word(magi, 4 + i * 4).map(|o| o as usize);
+        let at = (index < count)
+            .then(|| offset(index))
+            .flatten()
+            .filter(|o| *o != 0)
+            .or_else(|| offset(0))?;
+        magi.get(at..at + 124)
+    };
+    let rows = word(atkp, 4).unwrap_or(0) as usize;
+    // An attack's power at a tier: the row of that id whose sub-number is
+    // the tier's place (2 x tier - 2), else the id's first row.
+    let power = |id: u16, tier: u8| {
+        let of_id = || {
+            (0..rows)
+                .filter_map(|i| atkp.get(8 + i * 48..8 + (i + 1) * 48))
+                .filter(move |r| u16::from_le_bytes([r[2], r[3]]) == id)
+        };
+        let place = 2 * u16::from(tier) - 2;
+        of_id()
+            .find(|r| u16::from_le_bytes([r[0], r[1]]) == place)
+            .or_else(|| of_id().next())
+            .map(|r| u16::from_le_bytes([r[6], r[7]]))
+    };
+    let count = word(magc, 4).unwrap_or(0) as usize;
+    let mut out = Vec::new();
+    for behaviour in &crate::recipe::BEHAVIOURS {
+        for tier in 1..=3u8 {
+            let Some(record) = (0..count)
+                .filter_map(|i| magc.get(8 + i * 0x38..8 + (i + 1) * 0x38))
+                .find(|r| r[0] == behaviour.magic_type && r[1] == tier && r[2] == 0)
+            else {
+                continue;
+            };
+            let command = u16::from_le_bytes([record[0x26], record[0x27]]);
+            let command = commands.iter().find(|c| c.id == command);
+            let numbers = row(2 * usize::from(tier) - 2);
+            out.push(SpellInfo {
+                like: behaviour.name,
+                tier,
+                name: command
+                    .and_then(|c| text.get(&(c.name as u16 & 0x7fff)).cloned())
+                    .unwrap_or_default(),
+                cost: command.map_or(0, |c| c.cost),
+                attacks: behaviour
+                    .attacks
+                    .iter()
+                    .map(|&id| (id, power(id, tier)))
+                    .collect(),
+                numbers: behaviour
+                    .numbers
+                    .iter()
+                    .filter_map(|&(name, field, meaning)| {
+                        let bits = word(numbers?, field * 4)?;
+                        Some((name, f32::from_bits(bits), meaning))
+                    })
+                    .collect(),
+            });
+        }
+    }
+    Ok(out)
+}

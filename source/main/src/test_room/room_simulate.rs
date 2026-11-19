@@ -1293,7 +1293,7 @@ pub fn simulate(
     if let Some(t) = cast
         && !talking
         && matches!(
-            t,
+            game.magic.as_ref().map_or(t, |m| m.program(t)),
             magic::FIRE | magic::BLIZZARD | magic::THUNDER | magic::MAGNET
         )
         && game

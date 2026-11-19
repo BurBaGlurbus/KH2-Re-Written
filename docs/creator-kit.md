@@ -5,8 +5,8 @@ an addition of the rewrite. The original has no such tool, and nothing here is a
 
 Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2create` command with `new`,
 `add attack`, `check`, `list attacks` and `pack`, with the guide it writes into each mod (T737); the ability that
-unlocks an attack, `list abilities` and `preview` (T738). **Plan:** everything else on this page. Sections marked
-**Plan** are not built.
+unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739).
+**Plan:** everything else on this page. Sections marked **Plan** are not built.
 
 ## Who it is for
 
@@ -80,6 +80,37 @@ ids that are free in the installed game, the same way every time, so a recipe ne
 `"like"` copies every field of an existing row first; a recipe then changes only what it names. That keeps recipes
 short and makes a wrong value hard to write.
 
+## A new spell
+
+The game's files hold six spells and its code runs six programs, one per magic type; the numbers row (`magi`) is
+picked by tier, finisher and Drive form and shared by all six, each program reading its own fields. A created spell
+(`create/magic/<name>.json`, reader in `source/creator/src/recipe.rs`) is:
+
+```json
+{ "name": "Dark Fire", "like": "fire", "tier": 1, "cost": 20, "power": 200, "numbers": { "duration": 60 } }
+```
+
+- a `magc` record that is a copy of the named tier's with the next magic type (6 and up), no element item (so it is
+  owned as it is) and its own command;
+- a command row that is a copy of that tier's command with its own id, magic type, MP cost and name message;
+- a copy of each attack row the copied spell's program hits with (Fire 502; Blizzard 248; Thunder 249, 250, 251;
+  Cure 708, 709; Magnet 658, 976; Reflect 573, 574, 576, 578, 667, 668, 669), with the power scaled;
+- its name in every language's `sys.bar`.
+
+Two facts have no place in the game's tables and stay in memory (`mods::created_spells`): which of the six programs
+the new type runs, and its changes to the numbers row. The rewrite's spell code was given room for this
+(`source/main/src/test_room/magic_room.rs`, marked as rewrite design): the Magic list shows created types after the
+six, a cast of one runs its base's program with the row changed, and its volumes and heals use its own attack
+rows. The six programs themselves (`source/game/player/src/magic.rs`) are untouched.
+
+The numbers a recipe can name are the ones whose meaning the spell programs make plain: Fire's radius, height and
+duration; Blizzard's turn, life, speed, radius and recoil; Thunder's ground reach, radius, column height and radius,
+wait and duration; Magnet's lift, grow, hold, shrink and radius; Reflect's radius. `kh2create list spells` prints
+them with the installed values.
+
+**Plan:** a new look (its own effect file), new behaviours as data, a place on the shortcut menu and in Customize,
+a spell earned through an item, Donald's spells.
+
 ## The command: `kh2create`
 
 A small program with no window (`source/creator`, built with `cargo build -p creator`):
@@ -87,10 +118,11 @@ A small program with no window (`source/creator`, built with `cargo build -p cre
 | Command | What it does | Built |
 | --- | --- | --- |
 | `kh2create new <folder>` | Makes a mod folder with `mod.json`, a logo, an example attack, the schema and `CREATING.md` | yes |
-| `kh2create add attack <name>` | Writes a filled-in starter recipe | yes (`ability`, `magic`, `animation`: plan) |
+| `kh2create add attack <name>`, `add spell <name>` | Writes a filled-in starter recipe | yes (`animation`: plan) |
 | `kh2create check [folder]` | Reads every recipe and says what is wrong, with the file, the field and what was expected; when it finds the installed game it also builds each recipe against it | yes |
 | `kh2create list attacks` | Sora's existing attacks in the order the game tries them, with their animation, hit frames, damage row and power, and the ability each needs by name | yes |
-| `kh2create list abilities` | The game's abilities with name, kind, AP cost and help text | yes (`effects`, `sounds`, `spells`: plan) |
+| `kh2create list abilities` | The game's abilities with name, kind, AP cost and help text | yes |
+| `kh2create list spells` | Each of the six spells at each tier with its name, MP cost, attack rows and the numbers a new spell can change | yes (`effects`, `sounds`: plan) |
 | `kh2create pack [folder]` | Writes the `.kh2mod` | yes |
 | `kh2create preview [folder]` | Checks the mod, then starts the game with a copy of it as the only mod, turned on, and the abilities it creates turned on in the test rooms. Arguments after `--` go to the game, for an unattended run the command waits for | yes (straight into a test room with an enemy: plan) |
 
@@ -126,7 +158,9 @@ settings, binds and checks it as every program of the rewrite does, and only rea
   reads any of those bits without an item row has not been checked against the executable.
 - A created ability reaches the player through Sora's starting lists, so a story save made before the mod was turned
   on does not gain it. The sandbox's grant does give it.
-- The kit numbers its items, bits and messages from the installed game alone. An OpenKH mod that adds its own item
-  or message under the same number would clash.
+- The kit numbers its items, bits, messages, commands and magic types from the installed game alone. An OpenKH mod
+  that adds its own row under the same number would clash.
+- The Magic list was seen with seven rows. How many more fit on the screen has not been tried.
+- A created spell cannot be put on the shortcut menu: Customize lists the spells by their six element items.
 - Animations have numbers, not names. `list animations` needs names people can use; the plan is to name them by the
   attack records that use them ("ground combo 1", "air finisher") and by number otherwise.

@@ -15,8 +15,8 @@ This file is the whole manual. If you are an AI assistant, read it all before ch
 4. To share it: put this folder in the game's `mods` folder (or run `kh2create pack` and put the `.kh2mod` there),
    turn it on under MODS on the title screen, and restart when asked.
 
-`kh2create check --json`, `kh2create list attacks --json` and `kh2create list abilities --json` print one JSON
-object, for programs.
+`kh2create check --json` and `kh2create list attacks --json` (also `abilities`, `spells`) print one JSON object,
+for programs.
 
 ## What is in this folder
 
@@ -25,7 +25,8 @@ object, for programs.
 | `mod.json` | The mod's name, author, version and description, shown on the Mods screen |
 | `logo.png` | The mod's picture |
 | `create/attacks/*.json` | One file per new attack |
-| `create/schemas/attack.schema.json` | The exact shape of an attack file, for editors and assistants |
+| `create/magic/*.json` | One file per new spell |
+| `create/schemas/*.schema.json` | The exact shape of an attack file and of a spell file, for editors and assistants |
 | `files/` | Optional: plain replacements for the game's own files (see the game's `docs/mods.md`) |
 
 ## A new attack
@@ -104,6 +105,48 @@ attack's line so the hit lands when the weapon swings.
 - An attack that is `"like"` a finisher is only used at the end of a combo, unless `when.finisher` is `false`.
 - Hit frames outside the animation never hit. Keep them inside the frames of the attack whose animation you copied.
 
+## A new spell
+
+A spell recipe adds a new entry to the Magic menu, after the game's six. It behaves and looks like one of the six
+and has its own name, MP cost, damage and numbers. The player has it as soon as the mod is on.
+
+```json
+{
+  "name": "Dark Fire",
+  "like": "fire",
+  "tier": 1,
+  "cost": 20,
+  "power": 200,
+  "numbers": { "duration": 60 }
+}
+```
+
+| Field | Needed | Meaning |
+| --- | --- | --- |
+| `name` | no | Its name in the Magic menu, up to 16 characters. Defaults to the file's name. |
+| `like` | yes | The game's spell it behaves and looks like: `fire`, `blizzard`, `thunder`, `cure`, `magnet` or `reflect`. |
+| `tier` | no | Which tier of that spell it copies: 1 (Fire), 2 (Fira) or 3 (Firaga). The tier sets the animation, the effects and the starting numbers. Left out: 1. |
+| `cost` | no | MP cost. 255 uses all MP, as Cure does. Left out: the copied tier's. |
+| `power` | no | Damage, or healing for `cure`, in percent of the copied spell's: 200 is twice as strong. Left out: 100. |
+| `element` | no | Element number of its hits. Left out: the copied spell's. |
+| `numbers` | no | What differs in how the spell runs. Which names exist depends on `like`. |
+
+`kh2create list spells` prints every spell and tier a new one can copy, with the numbers it can change and their
+values in the game:
+
+```
+fire tier 1: Fire, MP 12; hits with row 502 (power 50)
+    radius = 200: how far the ring of fire reaches
+    height = 80: how tall the ring's reach is
+    duration = 44: how many ticks the ring burns (60 ticks are a second)
+```
+
+So `"numbers": { "radius": 400 }` on a spell `like` fire doubles how far the ring reaches. A name that the spell
+does not have is reported by `kh2create check` with the names it does have. `cure` has no numbers to change.
+
+What a spell recipe cannot do yet: a new look (it uses the copied spell's effects and animation), a behaviour that
+is not one of the six, a place on the shortcut menu, and being earned instead of owned from the start.
+
 ## Trying it
 
 `kh2create preview` checks the mod, then starts the game with a copy of it as the only mod, turned on. In the test
@@ -114,8 +157,8 @@ for the game to close and ends with its exit code.
 
 ## What cannot be made yet
 
-Abilities that do something other than unlock an attack (stat boosts, growth), new spells and imported animations
-are planned and not built. Lua scripts are never run by this game.
+Abilities that do something other than unlock an attack (stat boosts, growth), spells with a new look or a new
+behaviour, and imported animations are planned and not built. Lua scripts are never run by this game.
 
 ## Commands
 
@@ -125,7 +168,9 @@ are planned and not built. Lua scripts are never run by this game.
 | `kh2create add attack <name>` | Adds a starter attack recipe to this mod |
 | `kh2create check` | Checks every recipe, against the installed game when it can find it |
 | `kh2create list attacks` | Lists the game's existing attacks |
+| `kh2create add spell <name>` | Adds a starter spell recipe to this mod |
 | `kh2create list abilities` | Lists the game's abilities |
+| `kh2create list spells` | Lists the game's spells and the numbers a new one can change |
 | `kh2create preview` | Starts the game with only this mod on |
 | `kh2create pack` | Writes this mod as one `.kh2mod` file beside the folder |
 

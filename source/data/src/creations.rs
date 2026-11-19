@@ -55,6 +55,9 @@ const ABILITY_BITS: u16 = 256;
 const MEMBER_ROW: usize = 0x80;
 const MEMBER_ABILITIES: usize = 0xc;
 const MEMBER_SLOTS: usize = 32;
+/// A `magc` record's size and a command row's.
+const SPELL_ROW: usize = 0x38;
+const COMMAND_ROW: usize = 0x30;
 const FLAG_AIR: u32 = 1;
 const FLAG_FINISHER: u32 = 4;
 
@@ -118,6 +121,51 @@ pub struct AttackCreation {
 // (Its numbers are plain values read from a recipe.)
 impl Eq for AttackCreation {}
 
+/// One spell a mod adds: a new entry of the Magic menu that runs the
+/// program of one of the game's spells with its own name, cost, damage
+/// rows and numbers. [rewrite design: the game's files hold six spells and
+/// its code runs six programs; the rewrite reads the extra records and is
+/// told which program each runs (`SpellNumbers`)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpellCreation {
+    /// For messages: the mod and the recipe.
+    pub name: String,
+    /// Its name in the Magic menu, in the game's message syntax.
+    pub label: String,
+    /// The files with `magc` and `atkp`, with the command table, and every
+    /// language's system messages.
+    pub battle_file: String,
+    pub system_file: String,
+    pub message_files: Vec<String>,
+    /// The spell whose program it runs (its magic type), and the tier of
+    /// it whose record, animations and effects it copies.
+    pub base: u8,
+    pub tier: u8,
+    /// MP cost (none: the copied tier's).
+    pub cost: Option<u8>,
+    /// The attack rows the base program uses; each is copied for the spell.
+    pub attacks: Vec<u16>,
+    /// The copies' power in percent of the originals' (none: the same).
+    pub power: Option<u16>,
+    pub element: Option<u8>,
+    /// Changes to the program's numbers: a field of the `magi` row and the
+    /// value's bits.
+    pub numbers: Vec<(usize, u32)>,
+}
+
+/// The numbers given to a new spell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpellNumbers {
+    pub magic_type: u8,
+    pub command: u16,
+    /// The command it is a copy of (the copied tier's).
+    pub like_command: u16,
+    /// Its name's message id.
+    pub name: u16,
+    /// Each attack row of the base program with this spell's copy.
+    pub attacks: Vec<(u16, u16)>,
+}
+
 /// The numbers given to a new ability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbilityNumbers {
@@ -145,8 +193,12 @@ pub struct Numbers {
 #[derive(Debug, Default)]
 pub struct Set {
     pub attacks: Vec<AttackCreation>,
-    numbers: OnceLock<Result<Vec<Numbers>, String>>,
+    pub spells: Vec<SpellCreation>,
+    numbers: OnceLock<Result<Numbered, String>>,
 }
+
+/// Every creation's numbers: the attacks', then the spells'.
+type Numbered = (Vec<Numbers>, Vec<SpellNumbers>);
 
 fn word(bytes: &[u8], at: usize) -> io::Result<u32> {
     bytes
@@ -237,25 +289,43 @@ fn attack_rows(atkp: &[u8]) -> io::Result<(usize, u16)> {
 /// `atkp` with a copy of every row of attack `like` added under the id
 /// `id`, with the hit's changes.
 fn add_attack(atkp: &[u8], hit: &Hit, id: u16) -> io::Result<Vec<u8>> {
+    copy_rows(
+        atkp,
+        hit.like,
+        id,
+        &|old| hit.power.unwrap_or(old),
+        hit.element,
+    )
+}
+
+/// `atkp` with a copy of every row of attack `like` added under the id
+/// `id`, each with the power `power` makes of its own and, when given,
+/// another element.
+fn copy_rows(
+    atkp: &[u8],
+    like: u16,
+    id: u16,
+    power: &dyn Fn(u16) -> u16,
+    element: Option<u8>,
+) -> io::Result<Vec<u8>> {
     let (count, _) = attack_rows(atkp)?;
     let end = 8 + count * ATTACK_ROW;
     let mut rows: Vec<u8> = Vec::new();
     for row in atkp[8..end].as_chunks::<ATTACK_ROW>().0 {
-        if u16::from_le_bytes([row[2], row[3]]) != hit.like {
+        if u16::from_le_bytes([row[2], row[3]]) != like {
             continue;
         }
         let mut new = row.to_vec();
         new[2..4].copy_from_slice(&id.to_le_bytes());
-        if let Some(power) = hit.power {
-            new[6..8].copy_from_slice(&power.to_le_bytes());
-        }
-        if let Some(element) = hit.element {
+        let old = u16::from_le_bytes([row[6], row[7]]);
+        new[6..8].copy_from_slice(&power(old).to_le_bytes());
+        if let Some(element) = element {
             new[9] = element;
         }
         rows.extend(new);
     }
     if rows.is_empty() {
-        return Err(invalid(format!("the game has no attack row {}", hit.like)));
+        return Err(invalid(format!("the game has no attack row {like}")));
     }
     let added = rows.len() / ATTACK_ROW;
     let mut out = Vec::with_capacity(atkp.len() + rows.len());
@@ -363,9 +433,10 @@ fn retime_hits(slot: &[u8], hits: &[(&Hit, u16)]) -> io::Result<Vec<u8>> {
 }
 
 impl Set {
-    pub fn new(attacks: Vec<AttackCreation>) -> Self {
+    pub fn new(attacks: Vec<AttackCreation>, spells: Vec<SpellCreation>) -> Self {
         Self {
             attacks,
+            spells,
             numbers: OnceLock::new(),
         }
     }
@@ -387,22 +458,138 @@ impl Set {
                 }
             }
         }
+        for s in &self.spells {
+            for path in [&s.battle_file, &s.system_file]
+                .into_iter()
+                .chain(&s.message_files)
+            {
+                if !files.contains(path) {
+                    files.push(path.clone());
+                }
+            }
+        }
         files
     }
 
     /// Gives every creation its numbers from the installed game's files
     /// (`read`: a file by its path), once; later calls return the same.
     pub fn number(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<&[Numbers], String> {
+        self.all_numbers(read).map(|n| n.0.as_slice())
+    }
+
+    /// The same for the spells.
+    pub fn number_spells(
+        &self,
+        read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+    ) -> Result<&[SpellNumbers], String> {
+        self.all_numbers(read).map(|n| n.1.as_slice())
+    }
+
+    fn all_numbers(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<&Numbered, String> {
         self.numbers
             .get_or_init(|| self.pick(read).map_err(|e| e.to_string()))
-            .as_deref()
+            .as_ref()
             .map_err(Clone::clone)
     }
 
     /// The numbers, when they have been given (a game file the creations
     /// change has been read).
     pub fn numbered(&self) -> Option<&[Numbers]> {
-        self.numbers.get()?.as_deref().ok()
+        Some(self.numbers.get()?.as_ref().ok()?.0.as_slice())
+    }
+
+    /// The spells' numbers, when they have been given.
+    pub fn numbered_spells(&self) -> Option<&[SpellNumbers]> {
+        Some(self.numbers.get()?.as_ref().ok()?.1.as_slice())
+    }
+
+    /// The next free message id: above every language's highest message in
+    /// the files the creations add text to, so one id is free in all.
+    fn first_message(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<u16> {
+        let unlocks = self.attacks.iter().filter_map(|a| a.unlock.as_ref());
+        let named = unlocks
+            .flat_map(|u| &u.message_files)
+            .chain(self.spells.iter().flat_map(|s| &s.message_files));
+        let mut next = 0u16;
+        let mut files: Vec<&String> = Vec::new();
+        for file in named {
+            if files.contains(&file) {
+                continue;
+            }
+            files.push(file);
+            let Ok(bytes) = read(file) else { continue };
+            let archive = bar::parse_bar(&bytes)?;
+            let highest = message::read_messages(messages_of(&archive)?)?
+                .entries
+                .iter()
+                .map(|m| m.id as u16 & 0x7fff)
+                .max()
+                .unwrap_or(0);
+            next = next.max(highest + 1);
+        }
+        if next == 0 && !files.is_empty() {
+            return Err(invalid("the game's message files could not be read"));
+        }
+        Ok(next)
+    }
+
+    /// The numbers of the new spells: magic types after the game's, command
+    /// ids after its highest, an attack row id per copied row.
+    fn pick_spells(
+        &self,
+        read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+        next_attack: &mut u16,
+        next_message: &mut u16,
+    ) -> io::Result<Vec<SpellNumbers>> {
+        let Some(first) = self.spells.first() else {
+            return Ok(Vec::new());
+        };
+        let battle = bar::parse_bar(&read(&first.battle_file)?)?;
+        let magc = entry(&battle, b"magc")?;
+        let spells = spell_rows(magc)?;
+        *next_attack = (*next_attack).max(attack_rows(entry(&battle, b"atkp")?)?.1 + 1);
+        let first_type = spells.iter().map(|r| r[0]).max().unwrap_or(0) as usize + 1;
+        let system = bar::parse_bar(&read(&first.system_file)?)?;
+        let first_command = command_rows(entry(&system, b"cmd\0")?)?
+            .iter()
+            .map(|r| u16::from_le_bytes([r[0], r[1]]))
+            .max()
+            .unwrap_or(0) as usize
+            + 1;
+        let mut out = Vec::with_capacity(self.spells.len());
+        for (index, s) in self.spells.iter().enumerate() {
+            let like = spells
+                .iter()
+                .find(|r| r[0] == s.base && r[1] == s.tier && r[2] == 0)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "{}: the game has no tier {} of that spell",
+                        s.name, s.tier
+                    ))
+                })?;
+            let magic_type = u8::try_from(first_type + index)
+                .map_err(|_| invalid(format!("{}: no spell number is left", s.name)))?;
+            let command = u16::try_from(first_command + index)
+                .ok()
+                .filter(|_| *next_message < 0x7fff)
+                .ok_or_else(|| invalid(format!("{}: no command or message id is left", s.name)))?;
+            let mut attacks = Vec::with_capacity(s.attacks.len());
+            for &row in &s.attacks {
+                attacks.push((row, *next_attack));
+                *next_attack = next_attack
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("no attack row id is left"))?;
+            }
+            out.push(SpellNumbers {
+                magic_type,
+                command,
+                like_command: u16::from_le_bytes([like[0x26], like[0x27]]),
+                name: *next_message,
+                attacks,
+            });
+            *next_message += 1;
+        }
+        Ok(out)
     }
 
     /// The numbers of the new abilities, one per ability: attacks of one
@@ -410,6 +597,7 @@ impl Set {
     fn pick_abilities(
         &self,
         read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+        next_message: &mut u16,
     ) -> io::Result<Vec<Option<AbilityNumbers>>> {
         let unlocks: Vec<&Unlock> = self
             .attacks
@@ -429,27 +617,6 @@ impl Set {
             .max()
             .unwrap_or(0)
             + 1;
-        // Above every language's highest message, so one id is free in all.
-        let mut next_message = 0u16;
-        let mut files: Vec<&String> = Vec::new();
-        for file in unlocks.iter().flat_map(|u| &u.message_files) {
-            if files.contains(&file) {
-                continue;
-            }
-            files.push(file);
-            let Ok(bytes) = read(file) else { continue };
-            let archive = bar::parse_bar(&bytes)?;
-            let highest = message::read_messages(messages_of(&archive)?)?
-                .entries
-                .iter()
-                .map(|m| m.id as u16 & 0x7fff)
-                .max()
-                .unwrap_or(0);
-            next_message = next_message.max(highest + 1);
-        }
-        if next_message == 0 {
-            return Err(invalid("the game's message files could not be read"));
-        }
         let mut given: Vec<((&str, &str), AbilityNumbers)> = Vec::new();
         let mut out = Vec::with_capacity(self.attacks.len());
         for a in &self.attacks {
@@ -469,7 +636,7 @@ impl Set {
                     given.len()
                 )));
             }
-            if next_item >= 0x8000 || next_message >= 0x7ffe {
+            if next_item >= 0x8000 || *next_message >= 0x7ffe {
                 return Err(invalid(format!(
                     "{}: no item or message id is left",
                     a.name
@@ -478,20 +645,21 @@ impl Set {
             let numbers = AbilityNumbers {
                 item: next_item,
                 bit: next_bit,
-                name: next_message,
-                help: next_message + 1,
+                name: *next_message,
+                help: *next_message + 1,
             };
             next_item += 1;
             next_bit += 1;
-            next_message += 2;
+            *next_message += 2;
             given.push((key, numbers));
             out.push(Some(numbers));
         }
         Ok(out)
     }
 
-    fn pick(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<Vec<Numbers>> {
-        let mut abilities = self.pick_abilities(read)?.into_iter();
+    fn pick(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<Numbered> {
+        let mut next_message = self.first_message(read)?;
+        let mut abilities = self.pick_abilities(read, &mut next_message)?.into_iter();
         let mut next_motion = 0usize;
         let mut next_attack = 0u16;
         let mut seen: Vec<&str> = Vec::new();
@@ -547,7 +715,8 @@ impl Set {
                 ability: abilities.next().flatten(),
             });
         }
-        Ok(out)
+        let spells = self.pick_spells(read, &mut next_attack, &mut next_message)?;
+        Ok((out, spells))
     }
 
     /// The game file at `path` (`old`: its bytes as read, other mods'
@@ -572,7 +741,8 @@ impl Set {
                     out = system_with(&out, u, ability).map_err(named)?;
                 }
                 if u.message_files.iter().any(|file| file == path) {
-                    out = messages_with(&out, u, ability).map_err(named)?;
+                    let texts = [(ability.name, &u.ability), (ability.help, &u.help)];
+                    out = messages_with(&out, &texts).map_err(named)?;
                 }
                 if path == a.battle_file {
                     out = member_with(&out, u, ability).map_err(named)?;
@@ -591,6 +761,19 @@ impl Set {
                     retime_hits(slot, &hits)
                 })
                 .map_err(named)?;
+            }
+        }
+        let spells = self.number_spells(read).map_err(invalid)?;
+        for (s, n) in self.spells.iter().zip(spells) {
+            let named = |e: io::Error| invalid(format!("{}: {e}", s.name));
+            if path == s.battle_file {
+                out = spell_battle_with(&out, s, n).map_err(named)?;
+            }
+            if path == s.system_file {
+                out = spell_system_with(&out, s, n).map_err(named)?;
+            }
+            if s.message_files.iter().any(|file| file == path) {
+                out = messages_with(&out, &[(n.name, &s.label)]).map_err(named)?;
             }
         }
         Ok(out)
@@ -704,15 +887,100 @@ fn system_with(system: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<
     Ok(with_entry(archive, Some(b"item"), out))
 }
 
-/// A system message file with the new ability's name and help text.
-fn messages_with(file: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<u8>> {
+/// A system message file with new messages: each an id and its text.
+fn messages_with(file: &[u8], texts: &[(u16, &String)]) -> io::Result<Vec<u8>> {
     let archive = bar::parse_bar(file)?;
-    let changes = [
-        (n.name, message_write::encode_text(&u.ability)?),
-        (n.help, message_write::encode_text(&u.help)?),
-    ];
+    let mut changes = Vec::with_capacity(texts.len());
+    for (id, text) in texts {
+        changes.push((*id, message_write::encode_text(text)?));
+    }
     let list = message_write::patch_messages(messages_of(&archive)?, &changes)?;
     Ok(with_entry(archive, None, list))
+}
+
+/// The records of a `magc` table.
+fn spell_rows(magc: &[u8]) -> io::Result<&[[u8; SPELL_ROW]]> {
+    let count = word(magc, 4)? as usize;
+    magc.get(8..8 + count * SPELL_ROW)
+        .map(|rows| rows.as_chunks::<SPELL_ROW>().0)
+        .ok_or_else(|| invalid("the spell table is cut short"))
+}
+
+/// The rows of a command table.
+fn command_rows(cmd: &[u8]) -> io::Result<&[[u8; COMMAND_ROW]]> {
+    let count = word(cmd, 4)? as usize;
+    cmd.get(8..8 + count * COMMAND_ROW)
+        .map(|rows| rows.as_chunks::<COMMAND_ROW>().0)
+        .ok_or_else(|| invalid("the command table is cut short"))
+}
+
+/// A table of a count at +4 and rows from +8 with `row` added after its
+/// last row.
+fn with_row(table: &[u8], size: usize, row: &[u8]) -> io::Result<Vec<u8>> {
+    let count = word(table, 4)? as usize;
+    let end = 8 + count * size;
+    if end > table.len() {
+        return Err(invalid("a table's count runs past its end"));
+    }
+    let mut out = Vec::with_capacity(table.len() + size);
+    out.extend(&table[..end]);
+    out.extend(row);
+    out.extend(&table[end..]);
+    out[4..8].copy_from_slice(&(count as u32 + 1).to_le_bytes());
+    Ok(out)
+}
+
+/// `00battle.bin` with the new spell's record (the copied tier's with its
+/// own magic type and command, owned without an element item) and its
+/// copies of the base program's attack rows.
+fn spell_battle_with(battle: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::Result<Vec<u8>> {
+    let mut archive = bar::parse_bar(battle)?;
+    let magc = entry(&archive, b"magc")?;
+    let mut record = *spell_rows(magc)?
+        .iter()
+        .find(|r| r[0] == s.base && r[1] == s.tier && r[2] == 0)
+        .ok_or_else(|| invalid(format!("the game has no tier {} of that spell", s.tier)))?;
+    record[0] = n.magic_type;
+    record[0x24..0x26].copy_from_slice(&0u16.to_le_bytes());
+    record[0x26..0x28].copy_from_slice(&n.command.to_le_bytes());
+    let magc = with_row(magc, SPELL_ROW, &record)?;
+    let mut atkp = entry(&archive, b"atkp")?.to_vec();
+    let percent = u32::from(s.power.unwrap_or(100));
+    for &(like, id) in &n.attacks {
+        let power = |old: u16| (u32::from(old) * percent / 100).min(u32::from(u16::MAX)) as u16;
+        atkp = copy_rows(&atkp, like, id, &power, s.element)?;
+    }
+    for item in &mut archive.items {
+        match &item.name_bytes {
+            b"atkp" => item.data = BarData::Bytes(atkp.clone()),
+            b"magc" => item.data = BarData::Bytes(magc.clone()),
+            _ => {}
+        }
+    }
+    archive.layout = None;
+    Ok(bar::write_bar(&archive))
+}
+
+/// `03system.bin` with the new spell's command: the copied tier's with its
+/// own id, magic type, name and cost.
+fn spell_system_with(system: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::Result<Vec<u8>> {
+    let archive = bar::parse_bar(system)?;
+    let cmd = entry(&archive, b"cmd\0")?;
+    let mut row = *command_rows(cmd)?
+        .iter()
+        .find(|r| u16::from_le_bytes([r[0], r[1]]) == n.like_command)
+        .ok_or_else(|| invalid(format!("the game has no command {}", n.like_command)))?;
+    row[0..2].copy_from_slice(&n.command.to_le_bytes());
+    row[4..6].copy_from_slice(&i16::from(n.magic_type).to_le_bytes());
+    // (The name keeps the bits above the message's number.)
+    let name =
+        (u32::from_le_bytes([row[8], row[9], row[10], row[11]]) & !0x7fff) | u32::from(n.name);
+    row[8..12].copy_from_slice(&name.to_le_bytes());
+    if let Some(cost) = s.cost {
+        row[0x1c] = cost;
+    }
+    let cmd = with_row(cmd, COMMAND_ROW, &row)?;
+    Ok(with_entry(archive, Some(b"cmd\0"), cmd))
 }
 
 /// `00battle.bin` with the new ability in the first free place of each of

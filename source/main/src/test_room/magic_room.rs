@@ -39,6 +39,11 @@ pub struct MagicSource {
     /// by the `magc` record's file name, and the resident common textures.
     pub paxes: HashMap<String, Arc<object_effect::Pax>>,
     pub texcommon: Option<Arc<object_effect::Dpd>>,
+    /// The spells the enabled mods created, by their own magic type: each
+    /// runs the program of one of the six with its own attack rows and
+    /// numbers. [rewrite design, docs/creator-kit.md: the game has six
+    /// spells and nothing like this]
+    pub created: HashMap<u8, Arc<crate::mods::CreatedSpell>>,
 }
 
 /// `magc` (00battle), `pref/magi` and the `cmd` table.
@@ -96,6 +101,10 @@ pub fn load(
         heal_lift: 105.,
         paxes: HashMap::new(),
         texcommon: None,
+        created: crate::mods::created_spells()
+            .into_iter()
+            .map(|spell| (spell.magic_type, Arc::new(spell)))
+            .collect(),
     })
 }
 
@@ -179,6 +188,11 @@ pub struct MagicRt {
     pub barrier_count: u32,
     /// The effect container of each spell's serial (for `Fx::Start`).
     pax_of: HashMap<u64, Arc<object_effect::Pax>>,
+    /// The created spell behind a running spell's serial.
+    created_of: HashMap<u64, Arc<crate::mods::CreatedSpell>>,
+    /// [Test] The unattended tour casts a created spell in place of the
+    /// spell it is like (`KH2RW_TOUR_CREATED`).
+    tour_created: bool,
     /// Hit sparks started (their handles).
     sparks: u64,
 }
@@ -227,16 +241,34 @@ impl MagicRt {
             barrier: None,
             barrier_count: 0,
             pax_of: HashMap::new(),
+            created_of: HashMap::new(),
+            tour_created: std::env::var_os("KH2RW_TOUR_CREATED").is_some(),
             sparks: 0,
         }
     }
 
-    /// FUN_1403c59d0: the record in force for a magic type.
+    /// The spell whose program `magic_type` runs: itself for the game's
+    /// six, the one a created spell is like.
+    pub fn program(&self, magic_type: u8) -> u8 {
+        self.src
+            .created
+            .get(&magic_type)
+            .map_or(magic_type, |spell| spell.base)
+    }
+
+    /// Camp Customize's "Don't MP Charge" for a magic type (the game's six
+    /// have a bit each).
+    fn keeps_mp(&self, magic_type: u8) -> bool {
+        magic_type < 8 && self.dont_charge >> magic_type & 1 != 0
+    }
+
+    /// FUN_1403c59d0: the record in force for a magic type. (A created
+    /// spell has no element item and is owned as it is.)
     pub fn current(&self, magic_type: u8) -> Option<&magic::Record> {
         magic::Record::current(
             &self.src.records,
             magic_type,
-            self.levels[magic_type as usize],
+            self.levels.get(magic_type as usize).copied().unwrap_or(0),
             WORLD,
         )
     }
@@ -278,7 +310,11 @@ impl MagicRt {
     /// FUN_1403f2910: the Magic submenu's entries in magic-type order, each
     /// with its menu colour.
     pub fn menu_list(&self, mp: &magic::Mp) -> Vec<(u8, usize)> {
+        // The created spells follow the six, in the order they were made.
+        let mut created: Vec<u8> = self.src.created.keys().copied().collect();
+        created.sort_unstable();
         (0..6u8)
+            .chain(created)
             .filter_map(|t| self.colour(t, mp).map(|c| (t, c)))
             .collect()
     }
@@ -290,7 +326,7 @@ impl MagicRt {
         Some(magic::colour(
             cmd.cost,
             mp,
-            self.dont_charge >> magic_type & 1 != 0,
+            self.keeps_mp(magic_type),
             false,
         ))
     }
@@ -356,18 +392,29 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         player.mp = magic::Mp::new(player.mp.max);
         player.mp_charging = false;
     }
+    // [Test] The tour's casts become the created spell that is like them.
+    let magic_type = if *magic_tour && m.tour_created {
+        let mut like: Vec<u8> = m
+            .src
+            .created
+            .values()
+            .filter(|spell| spell.base == magic_type)
+            .map(|spell| spell.magic_type)
+            .collect();
+        like.sort_unstable();
+        like.first().copied().unwrap_or(magic_type)
+    } else {
+        magic_type
+    };
+    // The program it runs: a created spell's is the spell it is like.
+    let program = m.program(magic_type);
     let Some(rec) = m.current(magic_type).cloned() else {
         return false;
     };
     let Some(cmd) = m.src.commands.get(&rec.command).copied() else {
         return false;
     };
-    let colour = magic::colour(
-        cmd.cost,
-        &player.mp,
-        m.dont_charge >> magic_type & 1 != 0,
-        false,
-    );
+    let colour = magic::colour(cmd.cost, &player.mp, m.keeps_mp(magic_type), false);
     // The command's form mask (cmd +0x2c) is checked against the form 0.
     if colour >= 4 {
         sound_queue.push((SE_ERROR, "magic_denied"));
@@ -376,7 +423,7 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     // Cure on a shortcut targets Sora himself; from the menu, the member
     // picked in the target list.
     let cure_target = std::mem::take(cure_target);
-    let target_is_self = magic_type == magic::CURE && cure_target == 0;
+    let target_is_self = program == magic::CURE && cure_target == 0;
     // obj+0xde0: the Drive form picks the variant row (Wisdom +10, Master
     // +20, Final +30).
     let form = drive.as_ref().map_or(0, |d| d.form);
@@ -418,7 +465,7 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     if let Some(p) = &pax {
         m.pax_of.insert(m.serial, p.clone());
     }
-    for fx in magic::cast_effects(magic_type, start.row, magic::cast_key(m.serial)) {
+    for fx in magic::cast_effects(program, start.row, magic::cast_key(m.serial)) {
         fx_calls.push(Call {
             pax: pax.clone(),
             fx,
@@ -427,14 +474,14 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     m.cast = Some(CastFx {
         serial: m.serial,
         released: false,
-        magic_type,
+        magic_type: program,
         level: rec.level,
         pax,
         target: cure_target,
     });
     // Leaf Bracer (ability 114): Cure on oneself gives 60 ticks of
     // invulnerability and a super guard from the cast's start.
-    let leaf = magic_type == magic::CURE && player.abilities.has(114);
+    let leaf = program == magic::CURE && player.abilities.has(114);
     if leaf {
         m.serial += 1;
         let ctx_party = [player.position];
@@ -590,15 +637,27 @@ pub fn tick(game: &mut Game, tick: u64) {
             if let Some(p) = &pax {
                 m.pax_of.insert(m.serial, p.clone());
             }
-            let row = m
+            let mut row = m
                 .src
                 .rows
                 .get(r.row)
                 .or(m.src.rows.first())
                 .copied()
                 .unwrap_or_default();
+            // A created spell runs the program it is like with its own
+            // numbers.
+            let created = m.src.created.get(&r.magic_type).cloned();
+            let program = created.as_ref().map_or(r.magic_type, |spell| spell.base);
+            if let Some(spell) = created {
+                for &(field, bits) in &spell.numbers {
+                    if let Some(word) = row.0.get_mut(field) {
+                        *word = bits;
+                    }
+                }
+                m.created_of.insert(m.serial, spell);
+            }
             let c = ctx(r.airborne, true, m.barrier, m.barrier_count);
-            let spell = Spell::new(m.serial, r.magic_type, r.level, r.row, row, r.form, &c)
+            let spell = Spell::new(m.serial, program, r.level, r.row, row, r.form, &c)
                 .with_cast(magic::cast_key(cast_serial), r.volley)
                 .with_target(cure_slot);
             m.spells.push(spell);
@@ -635,7 +694,23 @@ pub fn tick(game: &mut Game, tick: u64) {
         let casting = matches!(action, Action::Cast(_) | Action::AirCast(_));
         let (mut barrier, mut barrier_count) = (m.barrier, m.barrier_count);
         for s in m.spells.iter_mut() {
-            let out = s.tick(&ctx(airborne, casting, barrier, barrier_count), &fb);
+            let mut out = s.tick(&ctx(airborne, casting, barrier, barrier_count), &fb);
+            // A created spell hits and heals with its own attack rows.
+            if let Some(spell) = m.created_of.get(&s.serial()) {
+                let own = |row: u16| {
+                    spell
+                        .attacks
+                        .iter()
+                        .find(|(like, _)| *like == row)
+                        .map_or(row, |(_, own)| *own)
+                };
+                for v in &mut out.volumes {
+                    v.atkp = own(v.atkp);
+                }
+                for st in &mut out.strikes {
+                    st.atkp = own(st.atkp);
+                }
+            }
             volumes.extend(out.volumes);
             strikes.extend(out.strikes);
             for fx in out.fx {
@@ -660,6 +735,10 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         (m.barrier, m.barrier_count) = (barrier, barrier_count);
         m.spells.retain(|s| !s.finished());
+        if !m.created_of.is_empty() {
+            let live: Vec<u64> = m.spells.iter().map(Spell::serial).collect();
+            m.created_of.retain(|serial, _| live.contains(serial));
+        }
         // Serials of long finished spells no longer start effects.
         let newest = m.serial;
         m.pax_of.retain(|&k, _| k + 64 > newest);

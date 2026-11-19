@@ -13,9 +13,11 @@ const HELP: &str = "kh2create - make things for Kingdom Hearts II Re:Written
 
   kh2create new <folder> [--name <mod name>]   make a new mod folder with an example and a guide
   kh2create add attack <name> [folder]         add a starter attack recipe
+  kh2create add spell <name> [folder]          add a starter spell recipe
   kh2create check [folder] [--json]            check every recipe; exit code 1 when something is wrong
   kh2create list attacks [--json]              list the game's existing attacks to build from
   kh2create list abilities [--json]            list the game's abilities
+  kh2create list spells [--json]               list the game's spells and the numbers a new one can change
   kh2create preview [folder]                   start the game with only this mod on and its new abilities turned on
   kh2create pack [folder] [--out <file>]       write the mod as one .kh2mod file
 
@@ -79,6 +81,10 @@ fn new(folder: &Path, name: Option<&str>) -> Result<String, String> {
         recipe::ATTACK_SCHEMA.as_bytes(),
     )?;
     write_new(
+        &folder.join("create/schemas/spell.schema.json"),
+        recipe::SPELL_SCHEMA.as_bytes(),
+    )?;
+    write_new(
         &folder.join("create/attacks/example-attack.json"),
         recipe::starter_attack("Example Attack").as_bytes(),
     )?;
@@ -89,27 +95,27 @@ fn new(folder: &Path, name: Option<&str>) -> Result<String, String> {
     ))
 }
 
-fn add_attack(folder: &Path, name: &str) -> Result<String, String> {
+/// Writes a starter recipe (`text`) named `name` into the mod's folder of
+/// that kind of recipe (`kind`).
+fn add(folder: &Path, kind: &str, name: &str, text: &str) -> Result<String, String> {
     if !folder.join("mod.json").is_file() {
         return Err(format!(
             "{} is not a mod folder (no mod.json); make one with: kh2create new <folder>",
             folder.display()
         ));
     }
-    let file = folder
-        .join(recipe::ATTACKS)
-        .join(format!("{}.json", slug(name)));
-    write_new(&file, recipe::starter_attack(name).as_bytes())?;
+    let file = folder.join(kind).join(format!("{}.json", slug(name)));
+    write_new(&file, text.as_bytes())?;
     Ok(format!(
         "Wrote {}. Edit it, then run: kh2create check",
         file.display()
     ))
 }
 
-/// The attack recipes of a mod folder: each file's path from the folder
-/// and its text.
-fn recipes(folder: &Path) -> Vec<(String, Vec<u8>)> {
-    let dir = folder.join(recipe::ATTACKS);
+/// The recipes of one kind (`kind`: their folder) in a mod folder: each
+/// file's path from the folder and its text.
+fn recipes(folder: &Path, kind: &str) -> Vec<(String, Vec<u8>)> {
+    let dir = folder.join(kind);
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .into_iter()
         .flatten()
@@ -125,7 +131,7 @@ fn recipes(folder: &Path) -> Vec<(String, Vec<u8>)> {
         .into_iter()
         .filter_map(|p| {
             let name = p.file_name()?.to_string_lossy().into_owned();
-            Some((format!("{}/{name}", recipe::ATTACKS), fs::read(&p).ok()?))
+            Some((format!("{kind}/{name}"), fs::read(&p).ok()?))
         })
         .collect()
 }
@@ -191,16 +197,32 @@ fn check(folder: &Path) -> Checked {
             }
         }
     };
-    let mut made = Vec::new();
-    for (file, text) in recipes(folder) {
-        let stem = file
-            .rsplit('/')
+    // Each recipe that reads, as a set of its own and by name.
+    let mut made: Vec<(String, data::creations::Set, String)> = Vec::new();
+    let stem = |file: &str| {
+        file.rsplit('/')
             .next()
-            .unwrap_or(&file)
+            .unwrap_or(file)
             .trim_end_matches(".json")
-            .to_owned();
-        match recipe::attack(&mod_name, &stem, &text) {
-            Ok(creation) => made.push((file, creation)),
+            .to_owned()
+    };
+    for (file, text) in recipes(folder, recipe::ATTACKS) {
+        match recipe::attack(&mod_name, &stem(&file), &text) {
+            Ok(creation) => {
+                let name = creation.name.clone();
+                let set = data::creations::Set::new(vec![creation], Vec::new());
+                made.push((file, set, name));
+            }
+            Err(problem) => problems.push((file, problem)),
+        }
+    }
+    for (file, text) in recipes(folder, recipe::SPELLS) {
+        match recipe::spell(&mod_name, &stem(&file), &text) {
+            Ok(creation) => {
+                let name = creation.name.clone();
+                let set = data::creations::Set::new(Vec::new(), vec![creation]);
+                made.push((file, set, name));
+            }
             Err(problem) => problems.push((file, problem)),
         }
     }
@@ -209,8 +231,7 @@ fn check(folder: &Path) -> Checked {
     let against_game = match Game::find() {
         Err(why) => Err(why),
         Ok(game) => {
-            for (file, creation) in &made {
-                let set = data::creations::Set::new(vec![creation.clone()]);
+            for (file, set, name) in &made {
                 let read = |path: &str| game.read(path);
                 for path in set.files() {
                     // (A language the installed game does not have.)
@@ -220,16 +241,14 @@ fn check(folder: &Path) -> Checked {
                     let built = read(&path).and_then(|old| set.apply(&path, &old, &read));
                     if let Err(e) = built {
                         let text = e.to_string();
-                        let text = text
-                            .strip_prefix(&format!("{}: ", creation.name))
-                            .unwrap_or(&text);
+                        let text = text.strip_prefix(&format!("{name}: ")).unwrap_or(&text);
                         problems.push((
                             file.clone(),
                             Problem {
                                 field: String::new(),
                                 problem: text.to_owned(),
                                 expected:
-                                    "numbers the installed game has (see: kh2create list attacks)"
+                                    "numbers the installed game has (see: kh2create list attacks, kh2create list spells)"
                                         .into(),
                             },
                         ));
@@ -243,7 +262,7 @@ fn check(folder: &Path) -> Checked {
     Checked {
         creations: made
             .into_iter()
-            .map(|(file, c)| format!("{file}: {}", c.name))
+            .map(|(file, _, name)| format!("{file}: {name}"))
             .collect(),
         problems,
         against_game,
@@ -408,7 +427,37 @@ fn main() -> ExitCode {
     let folder = |at: usize| PathBuf::from(words.get(at).copied().unwrap_or("."));
     let said = match words.as_slice() {
         ["new", path] => new(Path::new(path), name.as_deref()),
-        ["add", "attack", attack, ..] => add_attack(&folder(3), attack),
+        ["add", "attack", attack, ..] => add(
+            &folder(3),
+            recipe::ATTACKS,
+            attack,
+            &recipe::starter_attack(attack),
+        ),
+        ["add", "spell", spell, ..] => add(
+            &folder(3),
+            recipe::SPELLS,
+            spell,
+            &recipe::starter_spell(spell),
+        ),
+        ["list", "spells"] => {
+            match Game::find().and_then(|g| game::spells(&g).map_err(|e| e.to_string())) {
+                Ok(list) => {
+                    if as_json {
+                        println!(
+                            "{}",
+                            json!({"spells": list.iter().map(game::SpellInfo::json).collect::<Vec<_>>()})
+                        );
+                    } else {
+                        println!("The game's spells a new one can be like:");
+                        for s in &list {
+                            println!("{}", s.lines());
+                        }
+                    }
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => Err(e),
+            }
+        }
         ["pack", ..] => pack(&folder(1), out.as_deref().map(Path::new)),
         ["preview", ..] => preview(&folder(1), &game_args),
         ["check", ..] => {

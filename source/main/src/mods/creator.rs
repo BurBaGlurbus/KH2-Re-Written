@@ -23,7 +23,7 @@
 //! recipe holds none of the new numbers; `data::creations` picks them.
 //! A recipe with a mistake is left out and the Mods screen says why.
 use super::Contents;
-use data::creations::AttackCreation;
+use data::creations::{AttackCreation, SpellCreation};
 
 const RECIPE_LIMIT: u64 = 256 << 10;
 
@@ -34,11 +34,44 @@ pub(super) fn read(
     contents: &Contents,
     warnings: &mut Vec<String>,
 ) -> Vec<AttackCreation> {
+    read_kind(
+        mod_name,
+        contents,
+        "create/attacks/",
+        &::creator::recipe::attack,
+        warnings,
+    )
+}
+
+/// The same for the spells of `create/magic`.
+pub(super) fn read_spells(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<SpellCreation> {
+    read_kind(
+        mod_name,
+        contents,
+        "create/magic/",
+        &::creator::recipe::spell,
+        warnings,
+    )
+}
+
+type Reader<T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem>;
+
+fn read_kind<T>(
+    mod_name: &str,
+    contents: &Contents,
+    folder: &str,
+    reader: &Reader<T>,
+    warnings: &mut Vec<String>,
+) -> Vec<T> {
     let mut recipes: Vec<(&String, &data::mod_files::Source)> = contents
         .iter()
         .filter(|(path, _)| {
             let lower = path.to_ascii_lowercase();
-            lower.starts_with("create/attacks/") && lower.ends_with(".json")
+            lower.starts_with(folder) && lower.ends_with(".json")
         })
         .map(|(path, source)| (path, source))
         .collect();
@@ -50,7 +83,7 @@ pub(super) fn read(
             .read(RECIPE_LIMIT)
             .map_err(|e| format!("it could not be read: {e}"))
             .and_then(|text| {
-                ::creator::recipe::attack(mod_name, file.trim_end_matches(".json"), &text)
+                reader(mod_name, file.trim_end_matches(".json"), &text)
                     .map_err(|problem| problem.sentence())
             });
         match made {
@@ -113,8 +146,10 @@ mod tests {
     /// one it is modelled on, its damage row is a changed copy, and the
     /// weapon's copy of the motion hits with that row. Its `unlock` becomes
     /// a new ability row with the next free item, bit and messages, in the
-    /// member's starting abilities, and the record needs that bit. A recipe
-    /// with a mistake is left out with the reason.
+    /// member's starting abilities, and the record needs that bit. A spell
+    /// recipe becomes a record with the next magic type, a command and a
+    /// name of its own, and a copy of the attack row its program uses. A
+    /// recipe with a mistake is left out with the reason.
     #[test]
     fn an_attack_recipe_becomes_rows_and_motion_slots() {
         let source = |text: &str| {
@@ -181,11 +216,29 @@ mod tests {
         member[2] = 1;
         member[0xc] = 5;
         plrp.extend(member);
+        // Spells: one record, magic type 0 at tier 1, cast by command 9
+        // and owned through item 0x15.
+        let mut magc = vec![1, 0, 0, 0, 1, 0, 0, 0];
+        let mut fire = [0u8; 0x38];
+        fire[1] = 1;
+        fire[0x24] = 0x15;
+        fire[0x26] = 9;
+        magc.extend(fire);
         let battle = archive(vec![
             (2, b"atkp", atkp),
             (2, b"ptya", ptya),
             (2, b"plrp", plrp),
+            (2, b"magc", magc),
         ]);
+        // Commands: command 9 casts magic type 0 for 12 MP, named by
+        // message 3.
+        let mut cmd = vec![2, 0, 0, 0, 1, 0, 0, 0];
+        let mut cast = [0u8; 0x30];
+        cast[0] = 9;
+        cast[2] = 2;
+        cast[8..12].copy_from_slice(&0x8003u32.to_le_bytes());
+        cast[0x1c] = 12;
+        cmd.extend(cast);
         // 03system: an item table of a potion and one action ability
         // (item 5, bit 9, 2 AP, messages 3 and 4), then the stat table.
         let mut items = vec![6, 0, 0, 0, 2, 0, 0, 0];
@@ -197,7 +250,7 @@ mod tests {
         items.extend(potion);
         items.extend(ability);
         items.extend(b"stat");
-        let system = archive(vec![(2, b"item", items)]);
+        let system = archive(vec![(2, b"item", items), (2, b"cmd\0", cmd)]);
         let words = |text: &str| data::message_write::encode_text(text).unwrap();
         let sys = archive(vec![(
             2,
@@ -216,7 +269,20 @@ mod tests {
             }
         };
 
-        let made = data::creations::Set::new(creations);
+        // A spell like Fire at twice the power for 20 MP; the synthetic
+        // attack table's row 9 stands for the row Fire's program uses.
+        let mut spell = ::creator::recipe::spell(
+            "Mod",
+            "dark",
+            br#"{"name":"Dark","like":"fire","cost":20,"power":200,"numbers":{"duration":60}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (spell.base, &spell.numbers[..]),
+            (0, &[(2usize, 60f32.to_bits())][..])
+        );
+        spell.attacks = vec![9];
+        let made = data::creations::Set::new(creations, vec![spell]);
         let numbers = made.number(&installed).unwrap();
         assert_eq!(
             (
@@ -239,8 +305,39 @@ mod tests {
             _ => panic!("an entry lost its bytes"),
         };
         let (atkp, ptya) = (bytes(0), bytes(1));
-        // Three rows now; the new one is row 7's copy with its own id and power.
-        assert_eq!(atkp[4], 3);
+        // Four rows now; the attack's is row 7's copy with its own id and
+        // power, the spell's row 9's with the next id and twice the power.
+        assert_eq!(atkp[4], 4);
+        assert_eq!(
+            (
+                &atkp[8 + 144 + 2..8 + 144 + 4],
+                &atkp[8 + 144 + 6..8 + 144 + 8]
+            ),
+            (&[11u8, 0][..], &[20u8, 0][..])
+        );
+        // The spell: magic type 1, command 10, named by message 7 (the
+        // ability took 5 and 6); its record is the copied one, owned with
+        // no item.
+        let spell = &made.number_spells(&installed).unwrap()[0];
+        assert_eq!(
+            (
+                spell.magic_type,
+                spell.command,
+                spell.name,
+                &spell.attacks[..]
+            ),
+            (1, 10, 7, &[(9u16, 11u16)][..])
+        );
+        let magc = bytes(3);
+        assert_eq!(
+            (
+                magc[4],
+                magc[8 + 0x38],
+                magc[8 + 0x38 + 0x24],
+                magc[8 + 0x38 + 0x26]
+            ),
+            (2, 1, 0, 10)
+        );
         assert_eq!(
             (&atkp[8 + 96 + 2..8 + 96 + 4], &atkp[8 + 96 + 6..8 + 96 + 8]),
             (&[10u8, 0][..], &[0xf4u8, 1][..])
@@ -272,6 +369,16 @@ mod tests {
             (3, &[6u8, 0, 0x13, 0, 10, 0, 2, 3, 5, 0x80, 6, 0x80][..])
         );
         assert!(items.ends_with(b"stat"));
+        // The command table: the spell's command casts magic type 1 for
+        // 20 MP under its own name.
+        let BarData::Bytes(cmd) = &new.items[1].data else {
+            panic!("the command table lost its bytes")
+        };
+        let row = &cmd[8 + 0x30..8 + 0x60];
+        assert_eq!(
+            (cmd[4], row[0], row[4], &row[8..12], row[0x1c]),
+            (2, 10, 1, &[7u8, 0x80, 0, 0][..], 20)
+        );
         // The messages: the name and the help text under the new ids.
         let new = bar::parse_bar(&made.apply("msg/us/sys.bar", &sys, &installed).unwrap()).unwrap();
         let BarData::Bytes(list) = &new.items[0].data else {
@@ -283,7 +390,7 @@ mod tests {
             .iter()
             .map(|m| m.id)
             .collect();
-        assert_eq!(ids, [3, 4, 5, 6]);
+        assert_eq!(ids, [3, 4, 5, 6, 7]);
         assert_eq!(
             f32::from_le_bytes(new_record[0x24..0x28].try_into().unwrap()),
             300.

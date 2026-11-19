@@ -837,6 +837,11 @@ impl Spell {
         self.magic_type
     }
 
+    /// The number its release was given.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
     fn key(&self, slot: u8) -> u64 {
         self.serial << 8 | slot as u64
     }

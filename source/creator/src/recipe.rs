@@ -364,3 +364,238 @@ pub const ATTACK_SCHEMA: &str = r#"{
   }
 }
 "#;
+
+/// Where a mod's spell recipes are.
+pub const SPELLS: &str = "create/magic";
+
+/// One of the game's six spells as a new spell can behave: the program it
+/// runs (its magic type), the attack rows that program hits with, and the
+/// numbers of the program a recipe can change (name, field of the game's
+/// `magi` row, meaning), as `source/game/player/src/magic.rs` reads them.
+pub struct Behaviour {
+    pub name: &'static str,
+    pub magic_type: u8,
+    pub attacks: &'static [u16],
+    pub numbers: &'static [(&'static str, usize, &'static str)],
+}
+
+pub const BEHAVIOURS: [Behaviour; 6] = [
+    Behaviour {
+        name: "fire",
+        magic_type: 0,
+        attacks: &[502],
+        numbers: &[
+            ("radius", 0, "how far the ring of fire reaches"),
+            ("height", 1, "how tall the ring's reach is"),
+            (
+                "duration",
+                2,
+                "how many ticks the ring burns (60 ticks are a second)",
+            ),
+        ],
+    },
+    Behaviour {
+        name: "blizzard",
+        magic_type: 1,
+        attacks: &[248],
+        numbers: &[
+            ("turn", 3, "how fast a shard turns toward its target"),
+            ("life", 4, "how many ticks a shard flies"),
+            ("speed", 5, "how far a shard flies each tick"),
+            ("radius", 6, "the size of a shard's hit"),
+            ("recoil", 7, "how hard the cast pushes the caster back"),
+        ],
+    },
+    Behaviour {
+        name: "thunder",
+        magic_type: 2,
+        attacks: &[249, 250, 251],
+        numbers: &[
+            (
+                "ground_reach",
+                8,
+                "how far above the ground a bolt still strikes the ground",
+            ),
+            ("radius", 9, "the size of a bolt's hit"),
+            ("column_height", 10, "how tall the bolt's column is"),
+            ("column_radius", 11, "how wide the bolt's column is"),
+            ("wait", 12, "how many ticks pass before a bolt hits"),
+            ("duration", 13, "how many ticks a bolt hits for"),
+        ],
+    },
+    Behaviour {
+        name: "cure",
+        magic_type: 3,
+        attacks: &[708, 709],
+        numbers: &[],
+    },
+    Behaviour {
+        name: "magnet",
+        magic_type: 4,
+        attacks: &[658, 976],
+        numbers: &[
+            ("lift", 15, "how high above the ground the sphere sits"),
+            ("grow", 16, "how many ticks the sphere grows"),
+            ("hold", 17, "how many ticks the sphere stays"),
+            ("shrink", 18, "how many ticks the sphere shrinks"),
+            ("radius", 19, "the size of the sphere's hit"),
+        ],
+    },
+    Behaviour {
+        name: "reflect",
+        magic_type: 5,
+        attacks: &[573, 574, 576, 578, 667, 668, 669],
+        numbers: &[("radius", 20, "the size of the barrier")],
+    },
+];
+
+/// A spell recipe's text as a creation, `create/magic/<name>.json`:
+///
+/// ```json
+/// {
+///   "name": "Dark Firaga",
+///   "like": "fire",
+///   "tier": 3,
+///   "cost": 30,
+///   "power": 150,
+///   "numbers": { "radius": 300, "duration": 80 }
+/// }
+/// ```
+///
+/// `like` is the spell whose program, animations and effects it uses,
+/// `tier` which of that spell's three tiers it copies, `power` the damage
+/// in percent of that tier's, and `numbers` what differs in the program.
+pub fn spell(
+    mod_name: &str,
+    file: &str,
+    recipe: &[u8],
+) -> Result<data::creations::SpellCreation, Problem> {
+    let recipe = recipe.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(recipe);
+    let value: Value = serde_json::from_slice(recipe).map_err(|e| {
+        Problem::new(
+            "",
+            &format!("the file is not valid JSON: {e}"),
+            "one { ... } block",
+        )
+    })?;
+    let map = value
+        .as_object()
+        .ok_or_else(|| Problem::new("", "the file is not a { ... } block", "one { ... } block"))?;
+    let label = match map.get("name") {
+        None | Some(Value::Null) => {
+            data::message_write::encode_text(file).map_err(|_| {
+                Problem::new(
+                    "name",
+                    "is missing",
+                    "the spell's name in the Magic menu, 1 to 16 characters",
+                )
+            })?;
+            file.to_owned()
+        }
+        Some(_) => text(map, "", "name", 16, true)?,
+    };
+    let known: Vec<&str> = BEHAVIOURS.iter().map(|b| b.name).collect();
+    let expected = format!("one of: {}", known.join(", "));
+    let like = map
+        .get("like")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Problem::new("like", "is missing", &expected))?;
+    let behaviour = BEHAVIOURS
+        .iter()
+        .find(|b| b.name.eq_ignore_ascii_case(like.trim()))
+        .ok_or_else(|| {
+            Problem::new(
+                "like",
+                &format!("names \"{like}\", which is not one of the game's spells"),
+                &expected,
+            )
+        })?;
+    let mut numbers = Vec::new();
+    match map.get("numbers") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(given)) => {
+            let names: Vec<&str> = behaviour.numbers.iter().map(|n| n.0).collect();
+            for (key, value) in given {
+                let field = format!("numbers.{key}");
+                let Some((_, at, _)) = behaviour.numbers.iter().find(|n| n.0 == key) else {
+                    return Err(Problem::new(
+                        &field,
+                        &format!("is not a number of {}", behaviour.name),
+                        &if names.is_empty() {
+                            format!("no numbers: {} has none to change", behaviour.name)
+                        } else {
+                            format!("one of: {}", names.join(", "))
+                        },
+                    ));
+                };
+                let value = value
+                    .as_f64()
+                    .filter(|v| (0. ..=100_000.).contains(v))
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &field,
+                            "is not a number in range",
+                            "a number from 0 to 100000",
+                        )
+                    })?;
+                numbers.push((*at, (value as f32).to_bits()));
+            }
+        }
+        Some(_) => {
+            return Err(Problem::new(
+                "numbers",
+                "is not a { ... } block",
+                "a block like { \"radius\": 300 }",
+            ));
+        }
+    }
+    let character = &CHARACTERS[0];
+    Ok(data::creations::SpellCreation {
+        name: format!("{mod_name}: {label}"),
+        label,
+        battle_file: character.battle_file.to_owned(),
+        system_file: character.system_file.to_owned(),
+        message_files: LANGUAGES
+            .iter()
+            .map(|code| format!("msg/{code}/sys.bar"))
+            .collect(),
+        base: behaviour.magic_type,
+        tier: number(map, "", "tier", (1, 3), false)?.unwrap_or(1) as u8,
+        cost: number(map, "", "cost", (0, 255), false)?.map(|v| v as u8),
+        attacks: behaviour.attacks.to_vec(),
+        power: number(map, "", "power", (0, 1000), false)?.map(|v| v as u16),
+        element: number(map, "", "element", (0, 255), false)?.map(|v| v as u8),
+        numbers,
+    })
+}
+
+/// A starter spell recipe: a stronger, dearer copy of the first Fire.
+pub fn starter_spell(name: &str) -> String {
+    let name = serde_json::to_string(name).unwrap_or_else(|_| "\"New Spell\"".into());
+    format!(
+        "{{\n  \"name\": {name},\n  \"like\": \"fire\",\n  \"tier\": 1,\n  \"cost\": 20,\n  \"power\": 200,\n  \"numbers\": {{ \"duration\": 60 }}\n}}\n"
+    )
+}
+
+/// The JSON Schema of a spell recipe.
+pub const SPELL_SCHEMA: &str = r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Creator Kit spell recipe",
+  "type": "object",
+  "required": ["like"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 16, "description": "The spell's name in the Magic menu. Defaults to the file's name." },
+    "like": { "enum": ["fire", "blizzard", "thunder", "cure", "magnet", "reflect"], "description": "The game's spell it behaves and looks like." },
+    "tier": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Which tier of that spell it copies (1 Fire, 2 Fira, 3 Firaga). Left out: 1." },
+    "cost": { "type": "integer", "minimum": 0, "maximum": 255, "description": "MP cost; 255 uses all MP, as Cure does. Left out: the copied tier's." },
+    "power": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Damage (or healing) in percent of the copied spell's. Left out: 100." },
+    "element": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Element number of its hits. Left out: the copied spell's." },
+    "numbers": {
+      "type": "object",
+      "description": "What differs in how the spell runs. The names depend on `like`; see `kh2create list spells` for each spell's numbers and their values.",
+      "additionalProperties": { "type": "number", "minimum": 0, "maximum": 100000 }
+    }
+  }
+}
+"#;

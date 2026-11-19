@@ -113,6 +113,8 @@ pub struct Mod {
     pub edits: Vec<ModEdits>,
     /// What it adds to the game with the Creator Kit (`creator`).
     pub creations: Vec<data::creations::AttackCreation>,
+    /// The spells it creates (`create/magic`).
+    pub spells: Vec<data::creations::SpellCreation>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -599,6 +601,7 @@ fn read_mod(
         ));
     }
     let creations = creator::read(&name, contents, &mut warnings);
+    let spells = creator::read_spells(&name, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -613,6 +616,7 @@ fn read_mod(
         files,
         edits: Vec::new(),
         creations,
+        spells,
         warnings,
     }))
 }
@@ -681,6 +685,37 @@ pub fn created_abilities() -> Vec<u16> {
     items
 }
 
+/// A spell the enabled mods created, as the game's spell code needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreatedSpell {
+    /// Its own magic type (after the game's six).
+    pub magic_type: u8,
+    /// The spell whose program it runs.
+    pub base: u8,
+    /// Each attack row the program names with this spell's own.
+    pub attacks: Vec<(u16, u16)>,
+    /// Its changes to the program's numbers: field and bits.
+    pub numbers: Vec<(usize, u32)>,
+}
+
+/// The spells the enabled mods created, known once the game has read a
+/// file the creations change.
+pub fn created_spells() -> Vec<CreatedSpell> {
+    let Some(set) = CREATED.get() else {
+        return Vec::new();
+    };
+    set.spells
+        .iter()
+        .zip(set.numbered_spells().unwrap_or_default())
+        .map(|(s, n)| CreatedSpell {
+            magic_type: n.magic_type,
+            base: s.base,
+            attacks: n.attacks.clone(),
+            numbers: s.numbers.clone(),
+        })
+        .collect()
+}
+
 pub fn active_files(
     entries: &[Entry],
     state: &State,
@@ -729,9 +764,18 @@ pub fn active_files(
         })
         .flatten()
         .collect();
-    if !creations.is_empty() {
-        let set =
-            data::mod_files::Creations(std::sync::Arc::new(data::creations::Set::new(creations)));
+    let spells: Vec<data::creations::SpellCreation> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(m.spells.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !creations.is_empty() || !spells.is_empty() {
+        let set = data::mod_files::Creations(std::sync::Arc::new(data::creations::Set::new(
+            creations, spells,
+        )));
         let _ = CREATED.set(set.0.clone());
         for path in set.0.files() {
             files.add_change(&path, Change::Creations(set.clone(), path.clone()));
