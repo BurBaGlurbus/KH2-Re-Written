@@ -167,6 +167,11 @@ pub struct TableRows {
     pub maps: Vec<String>,
     pub music: Vec<String>,
     pub sounds: Vec<String>,
+    /// Spell effect files (`magc` +0x04), battle voice banks and item
+    /// pictures, for the asset Explorer.
+    pub effects: Vec<String>,
+    pub voices: Vec<String>,
+    pub pictures: Vec<String>,
     /// Sora's weapon models by an item's weapon entry (item +4): the
     /// amount and the model's name (`obj/NAME.mdlx`).
     pub weapon_models: Vec<(u16, String)>,
@@ -414,6 +419,14 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
                 rows.spell_motions
                     .push((r[0], r[1], i16::from_le_bytes([r[0x28], r[0x29]])));
             }
+            let file: String = r[4..0x24]
+                .iter()
+                .take_while(|b| **b != 0)
+                .map(|b| *b as char)
+                .collect();
+            if !file.is_empty() && !rows.effects.contains(&file) {
+                rows.effects.push(file);
+            }
         }
     }
     // The forms' items (kind 21) name their commands.
@@ -461,6 +474,18 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
         let path = format!("se/se{n:03}.win32.scd");
         if game.exists(&path) {
             rows.sounds.push(path);
+        }
+        let path = format!("itempic/item-{n:03}.imd");
+        if game.exists(&path) {
+            rows.pictures.push(path);
+        }
+    }
+    for (code, _) in WORLDS {
+        for who in ["sora", "donald", "goofy", "mickey", "riku", "kairi"] {
+            let path = format!("voice/us/battle/{code}0_{who}.win32.scd");
+            if game.exists(&path) {
+                rows.voices.push(path);
+            }
         }
     }
     Ok(rows)

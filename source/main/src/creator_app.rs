@@ -2481,6 +2481,14 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 flow::import_animation(k, &f.file, Path::new(path));
             }
         }
+        Some(("assets", kind)) => {
+            actions::run(k, Ui::Browse(kind.parse().ok()));
+        }
+        Some(("asset", n)) => {
+            if let Ok(n) = n.parse::<usize>() {
+                actions::run(k, Ui::AssetPick(n));
+            }
+        }
         Some(("step", n)) => {
             if let Ok(n) = n.parse::<usize>() {
                 actions::run(k, Ui::FlowStep(n));
@@ -2626,7 +2634,11 @@ fn update(
         let want = if k.place == Place::Studio && k.tool == Tool::Project {
             flow::preview_want(k)
         } else {
-            k.preview.picked.clone().unwrap_or_default()
+            if k.place == Place::Studio && k.tool == Tool::Assets {
+                tools::picked(k).unwrap_or_default()
+            } else {
+                k.preview.picked.clone().unwrap_or_default()
+            }
         };
         if want != k.preview.want {
             k.preview.want = want;

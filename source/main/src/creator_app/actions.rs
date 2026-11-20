@@ -489,8 +489,8 @@ fn palette(k: &Kit) -> Vec<Choice> {
             Ui::Use(Template::Text),
         ),
         choice(
-            "Asset browser",
-            "The game's assets",
+            "Asset Explorer",
+            "Every model, animation, effect, sound, map of the game",
             Icon::Search,
             Ui::Browse(None),
         ),

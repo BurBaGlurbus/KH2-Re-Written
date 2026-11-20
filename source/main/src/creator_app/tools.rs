@@ -1,6 +1,9 @@
-//! The KH2 asset browser, in the centre: the game's attacks, animations,
-//! spells, abilities, items and texts, read from the install, searched,
-//! previewed and turned into a part of the open project. The game's log
+//! The KH2 asset Explorer, in the centre: the game's attacks, animations
+//! and movesets, spells, abilities, items, texts, models (characters,
+//! enemies, weapons, objects), effects, sounds and voices, music, maps and
+//! pictures, read from the install once a run, searched, shown in the
+//! live preview and turned into a part of the open project; and the
+//! project's own imports. The game's log
 //! goes to the Output panel; how worrying each of its lines is is judged
 //! here.
 use super::theme::{self, Btn, Ctx, Icon};
@@ -10,13 +13,17 @@ use serde_json::{Value, json};
 
 const ROW: f32 = 28.;
 
+/// The kinds column's width.
+const KINDS_W: f32 = 176.;
+
 /// The list's left, width and first row, and how many rows it shows.
 fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
     let m = Layout::of(k).center;
-    let w = (m[2] * 0.44).round().max(260.);
-    let top = m[1] + 104.;
+    let x = m[0] + KINDS_W;
+    let w = ((m[2] - KINDS_W) * 0.42).round().max(240.);
+    let top = m[1] + 54.;
     let rows = ((m[1] + m[3] - top - 26.) / ROW).max(1.) as usize;
-    (m[0], w, top, rows)
+    (x, w, top, rows)
 }
 
 /// One thing of the game the browser lists.
@@ -25,22 +32,179 @@ pub struct Asset {
     pub name: String,
     pub detail: String,
     pub lines: Vec<String>,
+    /// The install's file it is (Show more), when it is one.
+    pub file: String,
+    /// What the live preview shows for it.
+    pub preview: Option<super::preview::Want>,
 }
 
-const KINDS: [(u8, &str, Icon); 6] = [
-    (0, "Attacks", Icon::Attack),
+const KINDS: [(u8, &str, Icon); 15] = [
+    (14, "My imports", Icon::Plus),
+    (6, "Characters", Icon::Star),
+    (7, "Enemies", Icon::Attack),
+    (8, "Weapons", Icon::Keyblade),
+    (9, "Objects", Icon::Box),
     (1, "Animations", Icon::Studio),
+    (0, "Attacks", Icon::Attack),
     (2, "Spells", Icon::Spell),
+    (10, "Effects", Icon::Spell),
+    (11, "Sounds & voices", Icon::Text),
+    (12, "Music", Icon::Text),
+    (13, "Maps", Icon::Box),
+    (15, "Pictures", Icon::Box),
     (3, "Abilities", Icon::Star),
     (4, "Keyblades & items", Icon::Keyblade),
-    (5, "Text", Icon::Text),
 ];
+
+/// Text is listed after the rest (its own chip).
+const TEXT: (u8, &str, Icon) = (5, "Text", Icon::Text);
 
 fn kind_icon(kind: u8) -> Icon {
     KINDS
         .iter()
+        .chain([&TEXT])
         .find(|(k, ..)| *k == kind)
         .map_or(Icon::Box, |(_, _, i)| *i)
+}
+
+fn kind_name(kind: u8) -> &'static str {
+    KINDS
+        .iter()
+        .chain([&TEXT])
+        .find(|(k, ..)| *k == kind)
+        .map_or("", |(_, n, _)| *n)
+}
+
+/// A game model's preview: standing, with its first motion when it has a
+/// set.
+fn model_want(model: &str, set: Option<&str>) -> super::preview::Want {
+    super::preview::Want::Model {
+        model: model.to_owned(),
+        motion: set.map(|s| (format!("obj/{s}"), 0)),
+        weapon: None,
+        imported_weapon: None,
+        clip: None,
+    }
+}
+
+/// The models, movesets, effects, sounds, music, maps and pictures of
+/// the install, and the open project's own imports.
+fn files(k: &Kit, out: &mut Vec<Asset>) {
+    let t = &k.game.tables;
+    let mut seen: Vec<&str> = Vec::new();
+    for (id, kind, model, set) in &t.objects {
+        if model.is_empty() || seen.contains(&model.as_str()) {
+            continue;
+        }
+        seen.push(model);
+        let group = match model.get(..2).unwrap_or("") {
+            "P_" | "N_" | "H_" => 6,
+            "M_" | "B_" | "E_" => 7,
+            "W_" => 8,
+            _ => 9,
+        };
+        let set = (!set.is_empty()).then_some(set.as_str());
+        out.push(Asset {
+            kind: group,
+            name: model.clone(),
+            detail: format!("object {id}"),
+            lines: vec![format!(
+                "Object {id} of type {kind}{}.",
+                set.map_or_else(String::new, |s| format!(", moves from {s}"))
+            )],
+            file: format!("obj/{model}.mdlx"),
+            preview: Some(model_want(model, set)),
+        });
+        if let Some(s) = set
+            && group != 8
+        {
+            out.push(Asset {
+                kind: 1,
+                name: format!("{model} moveset"),
+                detail: "moveset".into(),
+                lines: vec![format!(
+                    "Every motion {model} plays; the preview plays its first."
+                )],
+                file: format!("obj/{s}"),
+                preview: Some(model_want(model, Some(s))),
+            });
+        }
+    }
+    let plain = |kind: u8, list: &[String], what: &str, out: &mut Vec<Asset>| {
+        for path in list {
+            let name = path
+                .rsplit('/')
+                .next()
+                .unwrap_or(path)
+                .split('.')
+                .next()
+                .unwrap_or(path)
+                .to_owned();
+            out.push(Asset {
+                kind,
+                name,
+                detail: what.to_owned(),
+                lines: vec![format!("{what} of the game.")],
+                file: path.clone(),
+                preview: None,
+            });
+        }
+    };
+    let effects: Vec<String> = t.effects.iter().map(|e| format!("magic/{e}")).collect();
+    plain(10, &effects, "Spell effect file", out);
+    plain(11, &t.sounds, "Sound bank", out);
+    plain(11, &t.voices, "Battle voices", out);
+    plain(12, &t.music, "Music", out);
+    plain(13, &t.maps, "Map", out);
+    plain(15, &t.pictures, "Item picture", out);
+    // The project's own imports.
+    if let Some(folder) = super::mod_of(&k.sel).or_else(|| super::current_project(k)) {
+        for (sub, what) in [("models", "Your model"), ("animations", "Your animation")] {
+            let Ok(dir) = std::fs::read_dir(folder.join(sub)) else {
+                continue;
+            };
+            for e in dir.flatten() {
+                let path = e.path();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let preview = if sub == "models" {
+                    super::preview::Want::Imported(super::preview::Imported {
+                        file: path.clone(),
+                        scale: 100.,
+                        rotate: [0.; 3],
+                        offset: [0.; 3],
+                    })
+                } else {
+                    super::preview::Want::Model {
+                        model: "P_EX100".into(),
+                        motion: None,
+                        weapon: None,
+                        imported_weapon: None,
+                        clip: Some(super::preview::ClipWant {
+                            file: path.clone(),
+                            name: None,
+                            map: Vec::new(),
+                        }),
+                    }
+                };
+                out.push(Asset {
+                    kind: 14,
+                    name,
+                    detail: what.to_owned(),
+                    lines: vec![format!(
+                        "{what}, imported into this project ({sub} folder)."
+                    )],
+                    file: format!(
+                        "{sub}/{}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    preview: Some(preview),
+                });
+            }
+        }
+    }
 }
 
 /// Everything the browser can show, before the search.
@@ -68,6 +232,8 @@ fn all(k: &Kit) -> Vec<Asset> {
                     if a.hits.len() == 1 { "" } else { "s" }
                 ),
             ],
+            file: String::new(),
+            preview: Some(sora_motion(a.animation)),
         });
     }
     for n in &g.animations {
@@ -93,6 +259,8 @@ fn all(k: &Kit) -> Vec<Asset> {
                     format!("Played by {}.", names.join(", "))
                 },
             ],
+            file: "obj/P_EX100.mset".into(),
+            preview: Some(sora_motion(n.number)),
         });
     }
     for s in &g.spells {
@@ -115,6 +283,8 @@ fn all(k: &Kit) -> Vec<Asset> {
                     if s.attacks.len() == 1 { "" } else { "s" }
                 ),
             ],
+            file: String::new(),
+            preview: None,
         });
     }
     for a in &g.abilities {
@@ -123,6 +293,8 @@ fn all(k: &Kit) -> Vec<Asset> {
             name: a.name.clone(),
             detail: format!("{}, {} AP", a.kind, a.ap),
             lines: vec![a.help.clone()],
+            file: String::new(),
+            preview: None,
         });
     }
     for i in g
@@ -144,6 +316,8 @@ fn all(k: &Kit) -> Vec<Asset> {
                     row.get(5).copied().unwrap_or(0)
                 ),
             ],
+            file: String::new(),
+            preview: None,
         });
     }
     for (id, text) in &g.texts {
@@ -152,9 +326,31 @@ fn all(k: &Kit) -> Vec<Asset> {
             name: text.lines().next().unwrap_or("").to_owned(),
             detail: format!("text {id}"),
             lines: vec![text.clone()],
+            file: String::new(),
+            preview: None,
         });
     }
+    files(k, &mut out);
     out
+}
+
+/// Sora playing a motion of his set, with the Kingdom Key.
+fn sora_motion(number: impl TryInto<u16>) -> super::preview::Want {
+    super::preview::Want::Model {
+        model: "P_EX100".into(),
+        motion: number
+            .try_into()
+            .ok()
+            .map(|n| ("obj/P_EX100.mset".to_owned(), n)),
+        weapon: Some("W_EX010".into()),
+        imported_weapon: None,
+        clip: None,
+    }
+}
+
+/// What the live preview shows for the Explorer's chosen line.
+pub fn picked(k: &Kit) -> Option<super::preview::Want> {
+    shown(k).get(k.asset_cursor)?.preview.clone()
 }
 
 /// What the search and the kind leave.
@@ -167,6 +363,7 @@ pub fn shown(k: &Kit) -> Vec<Asset> {
             wanted.is_empty()
                 || a.name.to_lowercase().contains(&wanted)
                 || a.detail.to_lowercase().contains(&wanted)
+                || a.file.to_lowercase().contains(&wanted)
         })
         .collect()
 }
@@ -256,6 +453,10 @@ pub fn use_asset(k: &mut Kit, i: usize) {
             );
             return;
         }
+        6..=15 => {
+            use_file(k, asset);
+            return;
+        }
         4 => {
             let Some(item) = k
                 .game
@@ -308,6 +509,47 @@ pub fn use_asset(k: &mut Kit, i: usize) {
     }
 }
 
+/// A model, moveset, effect, sound, music, map or picture "used": it goes
+/// into the open thing where a field takes it (a map into a map recipe,
+/// music or a sound bank into a sound recipe), else its file name is
+/// copied for a recipe's text.
+fn use_file(k: &mut Kit, asset: &Asset) {
+    let open = k.flow.as_ref().map(|f| (f.make, f.file.clone()));
+    let placed = match (asset.kind, &open) {
+        (13, Some((super::flow::Make::Map, file))) => Some((file.clone(), "replaces")),
+        (11 | 12, Some((super::flow::Make::Sound, file))) => Some((file.clone(), "replaces")),
+        _ => None,
+    };
+    if let Some((file, field)) = placed {
+        super::act(
+            k,
+            Act::Choose(
+                Target::Key(file, vec![super::Seg::Key(field)]),
+                json!(asset.file),
+            ),
+        );
+        super::actions::toast(
+            k,
+            format!("{} is now this thing's {field}.", asset.name),
+            Some(super::Undo::Studio),
+        );
+        return;
+    }
+    let copied = super::actions::copy_text(&asset.file);
+    super::actions::toast(
+        k,
+        if copied {
+            format!(
+                "Copied {} - paste it into a recipe field that takes a file.",
+                asset.file
+            )
+        } else {
+            format!("Its file is {}.", asset.file)
+        },
+        None,
+    );
+}
+
 /// How worrying a line of the game's log is: 0 fine, 1 a warning, 2 an
 /// error.
 pub fn severity(line: &str) -> u8 {
@@ -334,6 +576,51 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let (list_x, list_w, list_top, rows) = list_geometry(k);
     let (top, bottom) = (m[1], m[1] + m[3]);
     let h = bottom - top;
+    // The kinds, one a line, with their counts.
+    c.fill([m[0], top, KINDS_W, h], theme::BG_LOW, 1.);
+    c.fill([m[0] + KINDS_W - 1., top, 1., h], theme::LINE, 1.);
+    c.label([m[0] + 14., top + 14.], "Game assets");
+    let everything = all(k);
+    let count = |kind: Option<u8>| {
+        everything
+            .iter()
+            .filter(|a| kind.is_none_or(|kk| a.kind == kk))
+            .count()
+    };
+    let mut kinds: Vec<(Option<u8>, &str)> = vec![(None, "All")];
+    kinds.extend(
+        KINDS
+            .iter()
+            .chain([&TEXT])
+            .map(|(kind, name, _)| (Some(*kind), *name)),
+    );
+    let line_h = ((h - 44.) / kinds.len() as f32).clamp(20., 28.);
+    for (n, (kind, name)) in kinds.into_iter().enumerate() {
+        let r = [
+            m[0] + 6.,
+            top + 38. + n as f32 * line_h,
+            KINDS_W - 12.,
+            line_h - 2.,
+        ];
+        let (hot, _) = c.hit(r, Ui::AssetKind(kind), 6.);
+        if k.asset_kind == kind {
+            c.round(r, 6., theme::SELECT, 1.);
+        } else if hot {
+            c.round(r, 6., theme::RAISED, 1.);
+        }
+        let ty = r[1] + (r[3] - 13.) / 2. - 1.;
+        c.write(Face::Plain, 13., [r[0] + 10., ty], 0., name, theme::INK, 1.);
+        c.write(
+            Face::Plain,
+            11.5,
+            [r[0] + r[2] - 8., ty + 1.],
+            1.,
+            &count(kind).to_string(),
+            theme::FAINT,
+            1.,
+        );
+    }
+    // The search and the list.
     c.fill([list_x, top, list_w, h], theme::PANEL, 1.);
     c.fill([list_x + list_w - 1., top, 1., h], theme::LINE, 1.);
     let typing = k
@@ -345,29 +632,11 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         [list_x + 12., top + 12., list_w - 24., 30.],
         "",
         &k.asset_filter,
-        "Search the game's content",
+        "Search names and files",
         typing,
         Ui::Type(Field::AssetSearch),
         false,
     );
-    let mut x = list_x + 12.;
-    let mut y = top + 50.;
-    let mut kinds: Vec<(Option<u8>, &str)> = vec![(None, "All")];
-    kinds.extend(KINDS.iter().map(|(kind, name, _)| (Some(*kind), *name)));
-    for (kind, name) in kinds {
-        let w = c.chip_width(name) - 6.;
-        if x + w > list_x + list_w - 10. {
-            x = list_x + 12.;
-            y += 28.;
-        }
-        c.chip(
-            [x, y, w, 24.],
-            name,
-            k.asset_kind == kind,
-            Some(Ui::AssetKind(kind)),
-        );
-        x += w + 4.;
-    }
     let list = shown(k);
     if k.game.attacks.is_empty() {
         let note = if k.game_note.is_empty() {
@@ -385,14 +654,19 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             3,
         );
     } else if list.is_empty() {
+        let note = if k.asset_kind == Some(14) {
+            "Nothing imported yet. A Keyblade's Basics step imports a model; an ability's Animation step imports an animation."
+        } else {
+            "Nothing by that name. Try fewer letters, or All."
+        };
         c.para(
             Face::Plain,
             14.,
             [list_x + 16., list_top + 10.],
             list_w - 32.,
-            "Nothing by that name. Try fewer letters, or All.",
+            note,
             theme::SOFT,
-            3,
+            4,
         );
     }
     for (line, i) in (k.asset_scroll..(k.asset_scroll + rows).min(list.len())).enumerate() {
@@ -426,7 +700,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             theme::INK,
             1.,
         );
-        let detail = c.fit(Face::Plain, 12., &a.detail, r[2] * 0.3);
+        let detail = c.fit(Face::Plain, 12., &a.detail, r[2] * 0.32);
         c.write(
             Face::Plain,
             12.,
@@ -442,7 +716,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         12.,
         [list_x + 14., bottom - 20.],
         0.,
-        &format!("{} shown · arrows move · Enter adds it", list.len()),
+        &format!("{} shown · arrows move · Enter uses it", list.len()),
         theme::FAINT,
         1.,
     );
@@ -451,72 +725,58 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let Some(a) = list.get(k.asset_cursor) else {
         return;
     };
-    c.round([x + 24., top + 20., 56., 56.], 8., theme::PANEL, 1.);
-    c.icon(kind_icon(a.kind), [x + 52., top + 48.], 26., theme::SKY, 1.);
-    let name = c.fit(Face::Bold, 20., &a.name, w - 120.);
-    c.write(
-        Face::Bold,
-        20.,
-        [x + 94., top + 22.],
-        0.,
-        &name,
-        theme::INK,
-        1.,
-    );
-    let kind = KINDS
-        .iter()
-        .find(|(kk, ..)| *kk == a.kind)
-        .map_or("", |(_, n, _)| *n);
+    let mut y = top + 16.;
+    if a.preview.is_some() {
+        let ph = ((h * 0.52).round()).clamp(200., 420.);
+        super::flow::draw_preview_in(k, c, [x + 16., y, w - 32., ph]);
+        y += ph + 12.;
+    }
+    let name = c.fit(Face::Bold, 18., &a.name, w - 48.);
+    c.write(Face::Bold, 18., [x + 24., y], 0., &name, theme::INK, 1.);
     c.write(
         Face::Plain,
-        13.5,
-        [x + 94., top + 52.],
+        13.,
+        [x + 24., y + 26.],
         0.,
-        &format!("{kind} · {}", a.detail),
+        &format!("{} · {}", kind_name(a.kind), a.detail),
         theme::SOFT,
         1.,
     );
-    let mut y = top + 96.;
+    y += 52.;
     for line in &a.lines {
-        if y > bottom - 150. {
+        if y > bottom - 110. {
             break;
         }
-        y += c.para(Face::Plain, 14., [x + 24., y], w - 48., line, theme::INK, 4) + 6.;
+        y += c.para(
+            Face::Plain,
+            13.5,
+            [x + 24., y],
+            w - 48.,
+            line,
+            theme::INK,
+            3,
+        ) + 4.;
     }
-    y = y.max(top + 150.) + 8.;
-    c.fill([x + 24., y, w - 48., 1.], theme::LINE, 1.);
-    c.label([x + 24., y + 12.], "Use it");
-    let what = match a.kind {
-        0 => {
-            "A new attack that starts as a copy of this one: its animation, its conditions, its first hit."
-        }
-        1 => "A new attack that plays this animation, with one hit to place on its timeline.",
-        2 => "A new spell that behaves like this one, with its own name, cost and power.",
-        3 => "Abilities are made by an attack's Unlock in this version.",
-        4 => "A change to this item: its name, description, Strength, Magic, AP and ability.",
-        _ => "A text change: new words in place of these, wherever the game shows them.",
-    };
-    let used = c.para(
-        Face::Plain,
-        13.5,
-        [x + 24., y + 32.],
-        w - 48.,
-        what,
-        theme::SOFT,
-        3,
-    );
+    if !a.file.is_empty() && y < bottom - 96. {
+        let file = c.fit(Face::Plain, 12., &format!("File: {}", a.file), w - 48.);
+        c.write(Face::Plain, 12., [x + 24., y], 0., &file, theme::FAINT, 1.);
+        y += 20.;
+    }
     let project = super::mod_of(&k.sel).or_else(|| super::current_project(k));
-    let label = match &project {
-        Some(_) => "Add to project",
-        None => "Make a project first",
+    let (label, usable) = match (a.kind, &project) {
+        (3, _) => ("Made by an attack's Unlock", false),
+        (14, _) => ("In this project", false),
+        (6..=15, _) => ("Use in this mod", true),
+        (_, Some(_)) => ("Add to project", true),
+        (_, None) => ("Make a project first", false),
     };
-    let by = (y + 40. + used).min(bottom - 44.);
+    let by = (y + 8.).min(bottom - 46.);
     c.button(
         [x + 24., by, 190., 36.],
         label,
         Some(Icon::Plus),
         Btn::Primary,
-        (a.kind != 3 && project.is_some()).then_some(Ui::AssetUse(k.asset_cursor)),
+        usable.then_some(Ui::AssetUse(k.asset_cursor)),
     );
     if let Some(p) = project {
         let words = c.fit(
