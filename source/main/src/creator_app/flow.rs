@@ -268,7 +268,10 @@ impl Make {
             (Keyblade, Animation) => Reach::Not(
                 "a Keyblade swings with Sora's own animations; new swings are made as Abilities",
             ),
-            (Enemy | Character | Drive | Limit | Summon, Basics | Stats) => Reach::Untried,
+            // T748: a Shadow's HP and Sora's starting HP and MP, seen in
+            // the test room's log with a mod made of these recipes.
+            (Enemy | Character, Basics | Stats) => Reach::Game,
+            (Drive | Limit | Summon, Basics | Stats) => Reach::Untried,
             (Enemy | Drive, Effects) => Reach::Untried,
             (Character, Effects) => Reach::Untried,
             (Limit | Summon, Effects) => Reach::Not(

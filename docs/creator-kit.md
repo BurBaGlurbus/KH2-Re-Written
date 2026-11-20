@@ -9,9 +9,10 @@ unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add sp
 an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741);
 the window, `KH2RW Creator Kit.exe` (T742), laid out as a workspace with a timeline and "Test in game" (T743);
 item and text recipes (T744); the window as KH2 Mod Studio, `KH2 Mod Studio.exe`, a mod maker (not a mod manager)
-laid out with a ribbon, a sidebar, an Explorer, Properties and an Output (T744, follow-up of 2026-11-20).
-**Plan:** everything else on this page. Sections marked
-**Plan** are not built.
+laid out with a ribbon, a sidebar, an Explorer, Properties and an Output (T744, follow-up of 2026-11-20); one
+linear creation flow for thirteen kinds of thing, enemies, characters, Drives, limits, summons, maps, sounds and
+cutscene plans among them (T748). **Plan:** sections marked **Plan** are not built; the build order at the end
+says what comes next and why.
 
 ## Who it is for
 
@@ -154,40 +155,102 @@ the wordmark of picture 7 put together, picture 4's painting and picture 3's ske
 out; `creator_app/art.rs`). None of it is in the repository or written to disk. Without the install the sidebar says
 "KH2 MOD STUDIO" in plain letters and the landing page keeps its drawn night sky.
 
-### The layout (after a game-making studio)
+### The layout
 
-- **Ribbon** along the top: tabs **Home**, **Model**, **Test**, **View** and **Plugins**, each with groups of
-  buttons. Every button does something real; a button that cannot act now (Redo with nothing to redo, Stop with no
-  game) is gray. Ideas with no meaning here (terrain, collisions, team test) are left out.
-  - Home: Project (New, Open, Files), Edit (Undo, Redo, History, Duplicate, Delete the selected part), Insert
-    (Attack, Spell, Item, Text), Test (Play, Stop), Package (Export), Settings (Game Settings).
-  - Model: Weapons (Change item, All items), Movesets (New attack, Attacks, Animations), Characters (Sora & party,
-    Models, Enemies: "coming later" pages), Import (Import 3D: "coming later").
-  - Test: Play (in the test room), From title, Stop, Reload (changes: the game reads mods only as it starts, so it
-    restarts), Check (every part of the project against the recipe rules, into the Output), Output, Copy log, Game
-    Settings, Find game.
-  - View: Explorer, Properties, Output (show or hide each), Reset; Smaller and Larger text, Raw data, Less motion.
-  - Plugins: Plugins, Tutorials, Docs, About.
-- **Sidebar** on the left: the logo, Home, New Project (templates), Open Project (the Projects page), Recent
-  Projects (a menu of the last eight), Plugins, Settings, About; with a project open, its parts: Overview, Attacks &
-  movesets, Spells, Items & weapons, Text, Package & export.
-- **Centre**: the landing page, the Projects page, the editor, the asset browser, Export, Settings, or the plain
-  pages (Tutorials, Plugins, About, "coming later").
-- **Explorer** (right, top): the open project (Attacks & movesets, Spells, Items & weapons, Text, each with its
-  parts and a "+ New" line; Abilities, Characters, Enemies & bosses, Effects and Audio marked "later") and **Game
-  assets** read from the install (attacks, animations, spells, abilities, items and weapons, text, with counts; a
-  click opens the asset browser on that kind). A filter box keeps the lines with its letters.
-- **Properties** (right, below): the selected part's fields with plain labels, a filter box, the help of the row
-  under the cursor, and a Raw data button (the recipe's own text).
-- **Output** (bottom): timestamped lines of what the Studio did, checks, problems (red) and warnings (amber), and
-  everything the game says while Play runs. **All Messages** and **All Contexts** menus, a filter box, Copy and
-  Clear.
-- Panels close with their X and come back from View; which are shown is kept in `kh2-mod-studio.json`. Export and
-  Settings are whole pages: the panels step aside for them.
+One linear path in the middle, few panels around it:
+
+```
++---------------------------------------------------------------------------------+
+| Home  View  Help                                    Project name  [Search...]   |
+| [New][Open][Files] | [Add a thing][Things] | [Undo][Redo][History] | [Play][Stop]  |
++-------------+-------------------------------------------------------------------+
+| KH2 logo    |  New Ability                                  All things  [Play]  |
+| MOD STUDIO  |  Abilities · a new ability and its move                           |
+|             |  (1 Basics) > 2 Stats > 3 Effects > 4 Animation > 5 Hitboxes >     |
+| Home        |  6 Test > 7 Publish                                               |
+| New Project |  -------------------------------------------------------------    |
+| Open        |  Basics   What it is and what it is called.                       |
+| Recent      |  v Works in the game                                              |
+| Settings    |  | Move's name     New Ability                                   |  |
+| About       |  | Ability name    New Ability                                   |  |
+| ----------- |  | AP cost         2                                    [-] [+]  |  |
+| Things      |                                                                   |
+|  New Ability|  [Show more (3)]   help of the row under the cursor              |
+|  Add another|  v Ready: the installed game's files take it                      |
+|  Publish    |  [Back]                 Step 1 of 7                  [Next: Stats] |
++-------------+-------------------------------------------------------------------+
+| Game found · Auto-saved                                    Ctrl+K · F5 play     |
++---------------------------------------------------------------------------------+
+```
+
+- **Ribbon**, three tabs. Home: Project (New, Open, Files), Make (Add a thing, Things), Edit (Undo, Redo, History),
+  Test (Play, Stop, Check), Publish, Settings. View: Panels (Explorer, Properties, Output, Reset), Editor (Classic
+  editor, Game assets), Display (Smaller and Larger text, Raw data, Less motion). Help: Tutorials, Docs, Plugins,
+  About.
+- **Sidebar**: the logo, Home, New Project, Open Project, Recent Projects, Settings, About; with a project open, its
+  things, Add another and Publish.
+- **Centre**: the landing page, the Projects page, the creation flow (below), the asset browser, Publish's full
+  page, Settings, or the plain pages (Tutorials, Plugins, About).
+- **Explorer, Properties, Output** start hidden and come back from View; the Output opens itself on an error. The
+  Properties show the same rows as the step on screen. Which are shown is kept in `kh2-mod-studio.json` (an older
+  file has them hidden once, `flow_layout`).
 - **Status bar**: whether the game was found, "Auto-saved" (it flashes once on each save), and the running game.
 - **First run**: three steps: the game's folder (Steam installs found by themselves, or Browse), the launcher's own
-  check that the files are the original build (the Studio never writes them), and **Make my first mod** (an attack
-  template).
+  check that the files are the original build (the Studio never writes them), and **Make my first mod**.
+
+### The universal creation flow
+
+Every kind of thing goes the same way: **choose a type** ("What do you want to make?", a card per kind), **fill in
+each step** in order, **test**, then **publish**. Learning one kind teaches all of them.
+
+- **The steps**: Basics, Stats, Effects, Animation, Hitboxes (only where something hits: abilities and magic),
+  Test, Publish. A step bar shows them all; Back and Next walk them; a click on the bar jumps.
+- **Show more**: each step shows the few rows a beginner needs; "Show more (n)" adds every detailed control of that
+  step, the recipe file itself last. The rows are the same controls the classic editor's Properties show: Enter or a
+  click changes a row, minus and plus (or Left and Right) step a number, Delete puts back the game's own where a
+  row allows it.
+- **Play** stays on every step (Stop and Reload while the game runs). Test is a page of its own: Play in the test
+  room, Play from title, Check the project, and the log.
+- **Publish** is the export checklist on one page (title, description, cover, tags, version and its note) and
+  Export .kh2mod; Show more opens the full Publish page. Publishing means writing a file; nothing is uploaded.
+- **Honest steps**: each step says whether what it sets *works in the game* (seen in a test), *goes into the game's
+  files* (the loader applies it and the Studio's check builds it against the install, not watched in play yet), is
+  *not in the game yet* (and why), or has *nothing to set* for that kind.
+- **Smart starts**: a new thing is a copy of a sensible original of the game, so only what is meant changes.
+- A project holds any number of things: the list of things in the mod, with Add another, each opening its own flow.
+
+| Kind | Made as | Start | Recipe | Basics | Stats | Effects | Animation | Hitboxes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Items & potions | takes the place of a game item | Potion | `create/items` | name, description; icon and picture (more) | Strength, Magic, AP, or a potion's effect amount; prices (more) | the ability it gives, or the command it runs | not in game: no animation of its own in the tables | – |
+| Keyblades | takes the place of a game Keyblade | Kingdom Key | `create/items` | name, description, model (another Keyblade's); icon, picture (more) | Strength, Magic; AP (more) | the ability it gives; make a custom ability (more) | not in game: it swings with Sora's own | – |
+| Abilities | new ability and move | a ground swing | `create/attacks` | move and ability names, help, AP | ground or air, finisher; distances, the attack it copies (more) | each hit's power; the hit it copies (more) | the animation and its speed | the timeline: each hit's frames |
+| Magic | new spell | Fire | `create/magic` | name, the spell it works like (tier = level) | MP cost, power | not in game: the copied spell's effects and sounds | not in game: the copied spell's | reach and size; timing (more) |
+| Enemies & bosses | changes a game enemy | the Shadow | `create/enemies` (`enmp`) | which enemy | HP, level, EXP; damage cap and floor, more HP bars (more) | weaknesses; drops (more) | not in game: AI and motion files | – |
+| Characters & forms | changes a starting record | Sora | `create/characters` (`plrp`) | which character or form record | HP, MP, Strength, Magic, Defense, AP; slots (more) | what it starts with | not in game: model and motions | – |
+| Drives | changes a form's levels | Valor | `create/drives` (`fmlv`) | which form | each level's EXP; growth level (more) | each level's ability | not in game: the form's motion set | – |
+| Limits | changes a limit's command | the first limit | `create/limits` (`cmd`) | name, which limit | cost; time, priority (more) | not in game: its attack rows are not mapped | not in game | – |
+| Summons | changes a summon's team attack command | the first summon | `create/summons` (`cmd`) | name, which summon | cost; time, priority (more) | not in game | not in game | – |
+| Maps | your `.map` in place of a room's | the first room | `create/maps` + `files/` | which room, your file | – | – | – | – |
+| Music & sound effects | your `.scd` in place of a track or bank | the first track | `create/sounds` + `files/` | which track or bank, your file | – | – | – | – |
+| Cutscenes | a plan; nothing reaches the game | – | `create/cutscenes` | name, where, what happens | not in game: no event-script writer | not in game | not in game | – |
+| Menus & text | changes the game's words | – | `create/text` | every text changed, + Change another text | – | – | – | – |
+
+What a mod holds for these, all of it read past by a loader that does not know it (`.kh2mod` is unchanged):
+
+- `create/enemies`, `create/characters`, `create/drives`, `create/limits`, `create/summons`: a *table recipe*,
+  `{ "name", "list", "records", "game", "texts" }`. `records` is a copy of the game's record (every field by
+  OpenKH's name) with the changes in place; `game` the game's own, for Before and Delete; `texts` the name's
+  message, when it changes. The game makes it into the `listpatch` an OpenKH mod would carry (`tables::list_edit`).
+- Item recipes' `entry`: changes to the item's own record (`Items` of the `item` list). Absent: the record is the
+  game's.
+- `create/maps` and `create/sounds`: `{ "name", "replaces", "file" }`; the file itself is under `files/` at the
+  game's path, the ordinary replacement every mod can make.
+- `create/cutscenes`: `{ "name", "where", "notes" }`, the creator's own plan.
+
+### The classic editor
+
+View > Classic editor puts back the many-panel editor of T743/T744 (Explorer, Properties, Before and After, the
+attack timeline), working on the same recipes.
 
 ### Landing page
 
@@ -205,9 +268,9 @@ folder keeps its name) and **Delete** (after a question; the folder is moved to 
 `.deleted-projects/<time>/`, not erased). **New Project** offers the templates: Blank, Attack, Spell, Keyblade tweak,
 Menu text; a project is named and saved at once.
 
-### The editor
+### The classic editor's centre
 
-The open project in the centre: what the selected part is, its check against the game, and a live preview.
+What the selected part is, its check against the game, and a live preview.
 
 - **Before / After** (an attack's timeline with only the animation's own windows, or with your hits; an item's name
   and numbers as the game has them, or as yours; a text's old words or new ones), **Undo / Redo** (Ctrl+Z, Ctrl+Y)
@@ -231,7 +294,7 @@ game" did: the project is copied to a temporary mods folder and the game is poin
 `mods.json` and other mods are not touched. From title starts it from the title the same way. A card offers Reload
 changes, Stop and the Output; a game that closes on an error opens a card with its last word.
 
-### Export
+### Publish (export)
 
 A checklist (title, description, author, cover, screenshots, tags, version and its one-line note, what it needs,
 private or public) beside the mod's page as a player would see it, updating as it is typed. **Export .kh2mod** stays
@@ -243,12 +306,14 @@ both visibility choices export a file.
 The page's fields that the game does not read (`tags`, `screenshots`, `changelog`, `dependencies`, `visibility`)
 are kept in `mod.json`, which the game reads past ("Anything else in the file is ignored", docs/mods.md).
 
-### Coming later
+### Not in the game yet
 
-Each has a page saying what is missing and what works today instead: character editing, Sora and party
-customization, the model viewer, Import 3D, enemy and boss configuration, abilities on their own (today an attack's
-Unlock makes one), effects, and audio. **Plugins**: there is no plugin system yet, and the Plugins page says so; no
-network hub.
+Every step that cannot reach the game says so where it is shown. Gathered here: a spell's own effects, sounds and
+animation; an item's animation and sound; a Keyblade's own swings (new swings are Abilities); a custom ability tied
+to a Keyblade (its item number is given only as the game loads the mod); an enemy's moves, a character's look, a
+form's moves; limit and summon damage; cutscenes. Items and Keyblades take the place of a game item: an item's count
+lives in the save, and no free place for a new one is known. **Plugins**: there is no plugin system yet, and the
+Plugins page says so; no network hub.
 
 ### Look and feel
 
@@ -291,16 +356,27 @@ settings, binds and checks it as every program of the rewrite does, and only rea
 - `list --json` is how an assistant finds real names instead of guessing them.
 - Nothing in a mod is ever run, so an assistant cannot make a mod that harms the player's computer.
 
-## Order of work
+## Build order
 
-1. **Attacks** from recipes, reusing animations the game has. (in progress)
-2. **Abilities**: the unlock items, and recipes that only change numbers (stat boosts).
-3. `kh2create` with `new`, `add`, `check`, `list`, `pack`; then `preview`.
-4. **Magic**: new spells on the six existing behaviours.
-5. **Animation**: retiming and joining existing animations; then import from Blender (glTF), which needs a writer for
-   the game's motion format.
-6. New spell behaviours as data (projectile, ring, area, pull, heal, shield patterns).
-7. A window over the same recipes. (built: `KH2 Mod Studio.exe`; earlier `Mythril Workshop.exe`, `KH2RW Creator Kit.exe`)
+One list, in the order the pieces depend on each other; there is no separate "later".
+
+1. **Built: the recipe loader, the checker and the step flow.** Every kind rides on them.
+2. **Built: the kinds the data writers already cover**: abilities (attack recipes with their unlock), magic (spells
+   on the six behaviours), items and Keyblades (their numbers, texts and record), menus and text.
+3. **Built: the kinds that are one table record**: enemies (`enmp`), characters and forms (`plrp`), Drives
+   (`fmlv`), limits and summons (`cmd`); maps and sounds as files.
+4. **Pickers of effects, sounds and animations by name**: an effect file (`.pax`), a sound bank and an animation
+   listed and previewed. Needed by everything below that changes how a thing looks or sounds.
+5. **A spell's own effect file and sounds**, and new spell behaviours as data (projectile, ring, area, pull, heal,
+   shield), on top of 4.
+6. **A writer for the motion format** (key tables), then joining and cutting animations, then glTF import from
+   Blender with the skeleton matched. Needed by 7 and 8.
+7. **Model import** (the model format's writer, textures), on top of 6: new Keyblade models, characters' looks.
+8. **Enemies' and forms' moves** (their motion sets and the AI's attack table), on top of 6 and 4.
+9. **New items in free places**: which item counts of the save are free, then a new item row, its numbers and
+   messages, then a Keyblade with its own model (on 7) and a custom ability tied to it.
+10. **Maps** beyond a whole file (collision and placement editing, on 7), and **cutscenes** (a writer for event
+    scripts and their camera and motion lists, on 6 and 7).
 
 ## Open questions
 
