@@ -277,6 +277,8 @@ impl Make {
             // T749: Comet started at the recipe's cost in the party limit
             // tour.
             (Limit, Stats) => Reach::Game,
+            // T749: Limit Form taken at a recipe's Drive cost of 1.
+            (Drive, Stats) => Reach::Game,
             (Drive | Limit | Summon, Basics | Stats) => Reach::Untried,
             (Enemy | Drive, Effects) => Reach::Untried,
             (Character, Effects) => Reach::Untried,
@@ -444,13 +446,22 @@ fn new_enemy_row(v: &mut Value, folder: &Path, game: &GameData, keep: Option<i64
 }
 
 /// A Drive recipe for one form of the game's Drive table.
-fn drive_recipe(name: &str, form: &str, levels: &[Map<String, Value>]) -> Value {
-    json!({
+fn drive_recipe(game: &GameData, name: &str, form: &str, levels: &[Map<String, Value>]) -> Value {
+    let mut v = json!({
         "name": name,
         "list": "fmlv",
         "records": { form: levels },
         "game": { form: levels },
-    })
+    });
+    // The form's command, whose cost is the Drive gauge it takes.
+    if let Some((_, command)) = game.tables.form_commands.iter().find(|(f, _)| f == form) {
+        v["also"] = json!([{
+            "list": "cmd",
+            "records": [command.record],
+            "game": [command.record],
+        }]);
+    }
+    v
 }
 
 /// The game's own record of an item, for the item editor's Show more.
@@ -552,6 +563,7 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
                 .or_else(|| t.forms.first())
                 .ok_or_else(missing)?;
             drive_recipe(
+                game,
                 &free_name(folder, kind, &format!("{form} levels")),
                 form,
                 levels,
@@ -1773,7 +1785,7 @@ fn drive_rows(
                 .map(|(f, levels)| Opt {
                     label: f.clone(),
                     detail: format!("{} levels", levels.len()),
-                    value: drive_recipe(&format!("{f} levels"), f, levels),
+                    value: drive_recipe(game, &format!("{f} levels"), f, levels),
                 })
                 .collect();
             (
@@ -1794,8 +1806,39 @@ fn drive_rows(
             )
         }
         Step::Stats => (
-            (0..levels.len())
-                .map(|i| {
+            {
+                let path = [
+                    Seg::Key("also"),
+                    Seg::At(0),
+                    Seg::Key("records"),
+                    Seg::At(0),
+                    Seg::Key("Cost"),
+                ];
+                let now = pages::get(v, &path).and_then(Value::as_i64);
+                let was = pages::get(
+                    v,
+                    &[
+                        Seg::Key("also"),
+                        Seg::At(0),
+                        Seg::Key("game"),
+                        Seg::At(0),
+                        Seg::Key("Cost"),
+                    ],
+                )
+                .and_then(Value::as_i64);
+                let mut rows: Vec<Row> = Vec::new();
+                if let Some(now) = now {
+                    rows.push(row(
+                        "Drive cost",
+                        match was {
+                            Some(w) if w != now => format!("{now}  (game: {w})"),
+                            _ => now.to_string(),
+                        },
+                        "How much of the Drive gauge the form takes (its command's cost). Left and Right change it.",
+                        number(key(file, &path), 1., [0., 9.], now as f64),
+                    ));
+                }
+                rows.extend((0..levels.len()).map(|i| {
                     level_number(
                         i,
                         format!("Level {} EXP", i + 1),
@@ -1804,8 +1847,9 @@ fn drive_rows(
                         10.,
                         "The form EXP this level needs.",
                     )
-                })
-                .collect(),
+                }));
+                rows
+            },
             (0..levels.len())
                 .map(|i| {
                     level_number(

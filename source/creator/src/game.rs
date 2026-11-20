@@ -154,6 +154,9 @@ pub struct TableRows {
     /// Each form of the Drive table by OpenKH's name for it, with its
     /// levels' records in the table's order.
     pub forms: Vec<(String, Vec<Record>)>,
+    /// Each Drive form's command (its item's), by OpenKH's form name: its
+    /// cost is the Drive gauge the form takes.
+    pub form_commands: Vec<(String, TableRow)>,
     /// Limits and summons: the command record each runs.
     pub limits: Vec<TableRow>,
     pub summons: Vec<TableRow>,
@@ -363,6 +366,35 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
         }
     }
     rows.items = records("item", bar_entry(&system, b"item")?)?;
+    // The forms' items (kind 21) name their commands.
+    for item in data::item_table::read(bar_entry(&system, b"item")?)?
+        .into_iter()
+        .filter(|i| i.kind == 21)
+    {
+        let Some(name) = say(i64::from(item.name)) else {
+            continue;
+        };
+        let Some(form) = FORMS
+            .iter()
+            .find(|f| name.to_lowercase().starts_with(&f.to_lowercase()))
+        else {
+            continue;
+        };
+        if let Some(record) = commands
+            .iter()
+            .find(|c| int(c, "Id") == i64::from(item.command) && item.command != 0)
+        {
+            rows.form_commands.push((
+                (*form).to_owned(),
+                TableRow {
+                    label: name.clone(),
+                    detail: format!("Drive {}", int(record, "Cost")),
+                    record: record.clone(),
+                    text: None,
+                },
+            ));
+        }
+    }
     for (code, _) in WORLDS {
         for room in 0..100 {
             let path = format!("map/{code}{room:02}.map");

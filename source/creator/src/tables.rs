@@ -484,6 +484,9 @@ pub struct TableChange {
     pub yaml: String,
     /// Message id and text, for `msg/us/sys.bar`.
     pub texts: Vec<(u16, String)>,
+    /// Changes to other tables made with it (`also`: a Drive's form command
+    /// beside its levels), each read as a recipe of its own.
+    pub also: Vec<TableChange>,
 }
 
 /// One value of a record as YAML: a number, quoted text, or a one-line list.
@@ -586,6 +589,26 @@ pub fn new_enemy(text: &[u8]) -> Result<Option<(u16, u16)>, Problem> {
 /// A table recipe as written.
 pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
     let v = read_json(text)?;
+    let mut also = Vec::new();
+    for (i, more) in v
+        .get("also")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let mut block = more.clone();
+        if let Some(map) = block.as_object_mut() {
+            map.remove("also");
+            map.entry("name")
+                .or_insert_with(|| v.get("name").cloned().unwrap_or_default());
+        }
+        let change = table(block.to_string().as_bytes()).map_err(|p| Problem {
+            field: format!("also[{i}].{}", p.field),
+            ..p
+        })?;
+        also.push(change);
+    }
     let list = v
         .get("list")
         .and_then(Value::as_str)
@@ -658,6 +681,7 @@ pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
         list: (*list).to_owned(),
         yaml,
         texts,
+        also,
     })
 }
 

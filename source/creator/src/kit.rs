@@ -455,6 +455,12 @@ fn table_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
         Err(problem) => return Some(problem),
     };
     let read = read?;
+    std::iter::once(change.clone())
+        .chain(change.also.iter().cloned())
+        .find_map(|c| one_table_problem(&c, read))
+}
+
+fn one_table_problem(change: &crate::tables::TableChange, read: &Read) -> Option<Problem> {
     let wrong = |problem: String| {
         Some(Problem {
             field: String::new(),
@@ -471,7 +477,7 @@ fn table_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
             ));
         }
     };
-    let edit = crate::tables::list_edit(&change, &change.name);
+    let edit = crate::tables::list_edit(change, &change.name);
     let new = match data::mod_files::apply_change(&old, &edit, 1 << 20) {
         Ok(new) => new,
         Err(e) => return wrong(format!("the game's {} does not take it: {e}", change.list)),
@@ -517,6 +523,7 @@ fn item_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
         list: "item".into(),
         yaml,
         texts: Vec::new(),
+        also: Vec::new(),
     };
     let read = read?;
     let old = match read(&as_table.file) {

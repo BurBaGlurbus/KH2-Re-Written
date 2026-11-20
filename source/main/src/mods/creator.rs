@@ -134,13 +134,15 @@ pub(super) fn read_edits(
             &|_: &str, _: &str, text: &[u8]| tables::table(text),
             warnings,
         ) {
-            let what = format!("{mod_name}: {} recipe {}", change.list, change.name);
-            out.push(super::ModEdits {
-                path: change.file.clone(),
-                change: tables::list_edit(&change, &what),
-            });
-            if !change.texts.is_empty() {
-                out.push(message_edit(what, "sys", &change.texts));
+            for change in std::iter::once(&change).chain(&change.also) {
+                let what = format!("{mod_name}: {} recipe {}", change.list, change.name);
+                out.push(super::ModEdits {
+                    path: change.file.clone(),
+                    change: tables::list_edit(change, &what),
+                });
+                if !change.texts.is_empty() {
+                    out.push(message_edit(what, "sys", &change.texts));
+                }
             }
         }
     }
