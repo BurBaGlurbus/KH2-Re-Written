@@ -595,8 +595,75 @@ pub fn spell(
             ));
         }
     }
+    // Another spell's look, moves or voice: { "like": "blizzard", "tier": 2 }.
+    let borrowed = |key: &str| -> Result<Option<(u8, u8)>, Problem> {
+        let Some(block) = map.get(key).filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let block = block.as_object().ok_or_else(|| {
+            Problem::new(
+                key,
+                "is not a { ... } block",
+                "{ \"like\": \"blizzard\", \"tier\": 2 }",
+            )
+        })?;
+        let name = block.get("like").and_then(Value::as_str).unwrap_or("");
+        let other = BEHAVIOURS
+            .iter()
+            .find(|b| b.name.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| {
+                Problem::new(
+                    &format!("{key}.like"),
+                    "is not one of the game's spells",
+                    &expected,
+                )
+            })?;
+        let tier = number(block, &format!("{key}."), "tier", (1, 3), false)?.unwrap_or(1) as u8;
+        Ok(Some((other.magic_type, tier)))
+    };
+    let mut tiers: Vec<(u8, Option<u8>, Option<u16>)> = Vec::new();
+    match map.get("tiers") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list)) => {
+            for (i, t) in list.iter().enumerate() {
+                let at = format!("tiers[{i}].");
+                let t = t.as_object().ok_or_else(|| {
+                    Problem::new(
+                        &format!("tiers[{i}]"),
+                        "is not a { ... } block",
+                        "{ \"tier\": 2, \"cost\": 30, \"power\": 250 }",
+                    )
+                })?;
+                let tier = number(t, &at, "tier", (1, 3), true)?.unwrap_or(1) as u8;
+                if tiers.iter().any(|(n, ..)| *n == tier) {
+                    return Err(Problem::new(
+                        &format!("{at}tier"),
+                        "is named twice",
+                        "each tier once",
+                    ));
+                }
+                tiers.push((
+                    tier,
+                    number(t, &at, "cost", (0, 255), false)?.map(|v| v as u8),
+                    number(t, &at, "power", (0, 1000), false)?.map(|v| v as u16),
+                ));
+            }
+            tiers.sort_by_key(|t| t.0);
+        }
+        Some(_) => {
+            return Err(Problem::new(
+                "tiers",
+                "is not a list",
+                "[ { \"tier\": 1, \"cost\": 20 }, ... ]",
+            ));
+        }
+    }
     let character = &CHARACTERS[0];
     Ok(data::creations::SpellCreation {
+        look: borrowed("looks_like")?,
+        moves: borrowed("moves_like")?,
+        voice: borrowed("sounds_like")?,
+        tiers,
         name: format!("{mod_name}: {label}"),
         label,
         battle_file: character.battle_file.to_owned(),

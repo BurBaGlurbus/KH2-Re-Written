@@ -166,6 +166,25 @@ pub(super) fn read_items(
     .collect()
 }
 
+/// The new enemies of a mod's enemy recipes (`"new": true`): the game's
+/// row each is based on (`base`) and its own (its record's `Id`).
+pub(super) fn read_enemies(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<(u16, u16)> {
+    read_kind(
+        mod_name,
+        contents,
+        "create/enemies/",
+        &|_: &str, _: &str, text: &[u8]| ::creator::tables::new_enemy(text),
+        warnings,
+    )
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 type Reader<T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem>;
 
 fn read_kind<T>(

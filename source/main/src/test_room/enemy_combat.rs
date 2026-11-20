@@ -30,7 +30,8 @@ pub struct EnmpSheets {
 
 impl enemy::world::SheetSource for EnmpSheets {
     fn sheet(&self, id: i32) -> Option<enemy::world::Sheet> {
-        let e = battle_tables::enemy_or_fallback(&self.enmp, u16::try_from(id).ok()?).ok()?;
+        let id = crate::mods::enemy_stand_in(u16::try_from(id).ok()?);
+        let e = battle_tables::enemy_or_fallback(&self.enmp, id).ok()?;
         let level = if e.level == 0 {
             self.battle_level
         } else {
@@ -424,8 +425,9 @@ impl EnemyCombat {
             .collect::<Result<Vec<_>>>()?;
         let spheres = camera_spheres(&collision);
         let battle = super::enemy_prepare::read(source, "00battle.bin")?;
-        let enemy = battle_tables::enemy(payload(&battle, b"enmp")?, binding.enmp_id)
-            .map_err(|e| e.to_string())?;
+        let enmp_id = crate::mods::enemy_stand_in(binding.enmp_id);
+        let enemy =
+            battle_tables::enemy(payload(&battle, b"enmp")?, enmp_id).map_err(|e| e.to_string())?;
         let level = if enemy.level == 0 {
             battle_level
         } else {

@@ -160,7 +160,7 @@ impl Make {
             Make::Item => "Name, description, icon, numbers and a potion's effect",
             Make::Keyblade => "Name, model, Strength, Magic and the ability it gives",
             Make::Ability => "A new ability with its own move: when, how hard, animation, hits",
-            Make::Magic => "A new spell: MP cost, power, reach and size",
+            Make::Magic => "A new spell: cost, power, tiers, reach, effect, animation, voice",
             Make::Enemy => "HP, level, weaknesses, EXP and drops",
             Make::Character => "Starting HP, MP, Strength, Magic, Defense, slots",
             Make::Drive => "Each level's EXP and the ability it gives",
@@ -217,7 +217,7 @@ impl Make {
             Make::Item | Make::Keyblade => {
                 "A new item of its own, or a change to one of the game's"
             }
-            Make::Enemy => "Changes one of the game's enemies wherever it appears",
+            Make::Enemy => "A new enemy of its own, or a change to one of the game's",
             Make::Character => "Changes a character's starting record",
             Make::Drive => "Changes a Drive form's levels",
             Make::Limit => "Changes a limit's command: its name and cost",
@@ -257,12 +257,10 @@ impl Make {
             (_, Test | Publish) => Reach::Game,
             // T736-T740: made, chosen and hitting in the test rooms.
             (Ability, _) => Reach::Game,
-            (Magic, Basics | Stats) => Reach::Game,
+            // T749: a created spell cast with Thunder's pose, Blizzard's
+            // effect file and its tier 3 cost.
+            (Magic, Basics | Stats | Effects | Animation) => Reach::Game,
             (Magic, Hitboxes) => Reach::Untried,
-            (Magic, Effects) => Reach::Not(
-                "a spell plays the effects and sounds of the spell it copies; a spell's own effect file is not built yet",
-            ),
-            (Magic, Animation) => Reach::Not("a spell plays the animation of the spell it copies"),
             // T749: a new Keyblade equipped in the test room with its own
             // Strength and an ability a mod's attack makes.
             (Keyblade, Basics | Stats | Effects) => Reach::Game,
@@ -276,6 +274,9 @@ impl Make {
             // T748: a Shadow's HP and Sora's starting HP and MP, seen in
             // the test room's log with a mod made of these recipes.
             (Enemy | Character, Basics | Stats) => Reach::Game,
+            // T749: Comet started at the recipe's cost in the party limit
+            // tour.
+            (Limit, Stats) => Reach::Game,
             (Drive | Limit | Summon, Basics | Stats) => Reach::Untried,
             (Enemy | Drive, Effects) => Reach::Untried,
             (Character, Effects) => Reach::Untried,
@@ -300,7 +301,8 @@ impl Make {
             (Cutscene, _) => Reach::Not(
                 "the Studio has no writer for the game's event scripts yet; this keeps your plan with the project",
             ),
-            (Text, Basics) => Reach::Untried,
+            // T749: "Attack" read "Strike" in the command menu.
+            (Text, Basics) => Reach::Game,
             (Text, _) => Reach::Unused("a text change has no numbers, effects or animation"),
             (_, Hitboxes) => Reach::Unused("nothing of this kind hits"),
         }
@@ -406,6 +408,41 @@ fn table_recipe(name: &str, list: &str, row: &TableRow) -> Value {
     v
 }
 
+/// Makes an enemy recipe a new enemy: based on its record's row, with a
+/// row of its own after the game's highest and the project's other new
+/// enemies' (`keep`: the row it already has).
+fn new_enemy_row(v: &mut Value, folder: &Path, game: &GameData, keep: Option<i64>) {
+    let base = v
+        .get("game")
+        .and_then(|g| g.get(0))
+        .and_then(|r| r.get("Id"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let taken: Vec<i64> = pages::recipes(folder, tables::ENEMIES)
+        .iter()
+        .filter_map(|f| {
+            pages::get(
+                &pages::load(f),
+                &[Seg::Key("records"), Seg::At(0), Seg::Key("Id")],
+            )?
+            .as_i64()
+        })
+        .chain(
+            game.tables
+                .enemies
+                .iter()
+                .filter_map(|r| r.record.get("Id")?.as_i64()),
+        )
+        .collect();
+    let id = keep.unwrap_or_else(|| {
+        let first = taken.iter().copied().max().unwrap_or(0) + 1;
+        (first..).find(|n| !taken.contains(n)).unwrap_or(first)
+    });
+    v["new"] = json!(true);
+    v["base"] = json!(base);
+    v["records"][0]["Id"] = json!(id);
+}
+
 /// A Drive recipe for one form of the game's Drive table.
 fn drive_recipe(name: &str, form: &str, levels: &[Map<String, Value>]) -> Value {
     json!({
@@ -491,11 +528,13 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
                 .find(|r| r.record.get("Id").and_then(Value::as_i64) == Some(34))
                 .or_else(|| t.enemies.first())
                 .ok_or_else(missing)?;
-            table_recipe(
+            let mut v = table_recipe(
                 &free_name(folder, kind, &format!("New {}", row.label)),
                 "enmp",
                 row,
-            )
+            );
+            new_enemy_row(&mut v, folder, game, None);
+            v
         }
         Make::Character => {
             let row = t.characters.first().ok_or_else(missing)?;
@@ -844,14 +883,133 @@ fn magic_rows(
             vec![delete, raw],
         ),
         Step::Stats => {
-            let tier = v.get("tier").and_then(Value::as_u64).unwrap_or(1);
-            let level = row(
-                "Level",
-                format!("tier {tier}"),
-                "A spell is one tier (Fire, Fira, Firaga). For a spell that grows, make one per tier with Behaves and looks like set to each tier.",
-                Kind::Head,
-            );
-            (takes(&all, &["MP cost", "Power"]), vec![level])
+            // Level scaling: its own cost and power at each tier.
+            let like = v.get("like").and_then(Value::as_str).unwrap_or("fire");
+            let tiers = v
+                .get("tiers")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut more = Vec::new();
+            if tiers.is_empty() {
+                let available: Vec<Value> = game
+                    .spells
+                    .iter()
+                    .filter(|s| s.like.eq_ignore_ascii_case(like))
+                    .map(|s| json!({ "tier": s.tier }))
+                    .collect();
+                more.push(row(
+                    "+ Grow in tiers",
+                    "",
+                    "Gives it a tier for each of the copied spell's (like Fire, Fira, Firaga), each with its own MP cost and power. It casts the tier the copied spell has reached.",
+                    Kind::Do(Act::Choose(
+                        key(file, &[Seg::Key("tiers")]),
+                        Value::Array(available),
+                    )),
+                ));
+            } else {
+                for (i, t) in tiers.iter().enumerate() {
+                    let tier = t.get("tier").and_then(Value::as_u64).unwrap_or(1);
+                    let shown = |k: &str| {
+                        t.get(k)
+                            .map_or_else(|| "as the spell's".to_owned(), |n| pages::shown(Some(n)))
+                    };
+                    more.push(row(
+                        &format!("Tier {tier} MP cost"),
+                        shown("cost"),
+                        "What a cast of this tier costs.",
+                        number(
+                            key(file, &[Seg::Key("tiers"), Seg::At(i), Seg::Key("cost")]),
+                            1.,
+                            [0., 255.],
+                            v.get("cost").and_then(Value::as_f64).unwrap_or(10.),
+                        ),
+                    ));
+                    more.push(row(
+                        &format!("Tier {tier} power"),
+                        shown("power"),
+                        "This tier's damage against the copied tier's, in percent.",
+                        number(
+                            key(file, &[Seg::Key("tiers"), Seg::At(i), Seg::Key("power")]),
+                            10.,
+                            [0., 1000.],
+                            v.get("power").and_then(Value::as_f64).unwrap_or(100.),
+                        ),
+                    ));
+                }
+                more.push(row(
+                    "One tier only",
+                    "",
+                    "Takes the tiers away: one tier, with the cost and power above.",
+                    Kind::Do(Act::Choose(key(file, &[Seg::Key("tiers")]), Value::Null)),
+                ));
+            }
+            (takes(&all, &["MP cost", "Power"]), more)
+        }
+        Step::Effects | Step::Animation => {
+            // Another spell's effect file, cast animations or voice.
+            let pick = |label: &str, field: &'static str, help: &str| {
+                let options: Vec<Opt> = game
+                    .spells
+                    .iter()
+                    .map(|s| Opt {
+                        label: s.name.clone(),
+                        detail: format!("{} tier {}", s.like, s.tier),
+                        value: json!({ "like": s.like, "tier": s.tier }),
+                    })
+                    .collect();
+                let now = v.get(field).filter(|b| b.is_object());
+                let shown = now.map_or_else(
+                    || "the copied spell's".to_owned(),
+                    |b| {
+                        let like = b.get("like").and_then(Value::as_str).unwrap_or("");
+                        let tier = b.get("tier").and_then(Value::as_u64).unwrap_or(1) as u8;
+                        game.spells
+                            .iter()
+                            .find(|s| s.like.eq_ignore_ascii_case(like) && s.tier == tier)
+                            .map_or_else(
+                                || format!("{like} tier {tier}"),
+                                |s| format!("{}'s", s.name),
+                            )
+                    },
+                );
+                row(
+                    label,
+                    shown,
+                    help,
+                    Kind::Pick {
+                        title: label.to_uppercase(),
+                        options,
+                        target: key(file, &[Seg::Key(field)]),
+                    },
+                )
+            };
+            if step == Step::Effects {
+                (
+                    vec![pick(
+                        "Visual effect",
+                        "looks_like",
+                        "The effect file it plays: any of the game's spells'. Its program asks the file for its effects by number, so an effect made for another program may look different.",
+                    )],
+                    vec![raw],
+                )
+            } else {
+                (
+                    vec![
+                        pick(
+                            "Cast animation",
+                            "moves_like",
+                            "The animations Sora casts it with (on the ground, as a finisher, in the air): any of the game's spells'.",
+                        ),
+                        pick(
+                            "Voice",
+                            "sounds_like",
+                            "The lines Sora says as he casts it: any of the game's spells'.",
+                        ),
+                    ],
+                    Vec::new(),
+                )
+            }
         }
         Step::Hitboxes => (
             numbers.iter().filter(|r| is_shape(r)).cloned().collect(),
@@ -1237,22 +1395,72 @@ fn enemy_rows(
 ) -> (Vec<Row>, Vec<Row>) {
     let rec = |field: &'static str| vec![Seg::At(0), Seg::Key(field)];
     match step {
-        Step::Basics => (
-            vec![
-                name_row(file, v, 40, "What this change is called in the Studio."),
-                row(
-                    "Enemy",
-                    first_record_label(v, &game.tables.enemies),
-                    "Which of the game's enemies this changes. Picking another starts over from that enemy's own numbers.",
-                    Kind::Pick {
-                        title: "WHICH ENEMY".into(),
-                        options: table_options(&game.tables.enemies, "enmp", ""),
-                        target: Target::Whole(file.to_path_buf()),
-                    },
-                ),
-            ],
-            vec![delete, raw],
-        ),
+        Step::Basics => {
+            let new = v.get("new").and_then(Value::as_bool).unwrap_or(false);
+            let own = pages::get(v, &[Seg::Key("records"), Seg::At(0), Seg::Key("Id")])
+                .and_then(Value::as_i64);
+            let folder = pages::mod_of(file);
+            // Another base starts over from its numbers, a new enemy
+            // keeping its own row and name.
+            let mut options = table_options(&game.tables.enemies, "enmp", "");
+            for o in &mut options {
+                if new {
+                    o.value["name"] = v.get("name").cloned().unwrap_or(json!("New enemy"));
+                    new_enemy_row(&mut o.value, &folder, game, own);
+                }
+            }
+            let mut made = v.clone();
+            new_enemy_row(&mut made, &folder, game, None);
+            let mut changed = v.clone();
+            if let Some(map) = changed.as_object_mut() {
+                map.remove("new");
+                map.remove("base");
+            }
+            if let Some(base) = v.get("base").cloned() {
+                changed["records"][0]["Id"] = base;
+            }
+            let made_as = row(
+                "Made as",
+                if new {
+                    format!("a new enemy of its own (row {})", own.unwrap_or(0))
+                } else {
+                    "a change to the game's enemy".to_owned()
+                },
+                "A new enemy has a row of its own in the game's enemy table, with the model, moves and AI of the enemy it is based on. The game's scripts bind their own enemies' rows, so it fights where a test of the mod puts it (the test room's Shadow for a Shadow-based enemy, an enemy summoned from the debug menu for others). A change alters the game's enemy everywhere it appears.",
+                Kind::Pick {
+                    title: "MADE AS".into(),
+                    options: vec![
+                        Opt {
+                            label: "A new enemy of its own".into(),
+                            detail: "its own row".into(),
+                            value: made,
+                        },
+                        Opt {
+                            label: "A change to the game's enemy".into(),
+                            detail: "everywhere it appears".into(),
+                            value: changed,
+                        },
+                    ],
+                    target: Target::Whole(file.to_path_buf()),
+                },
+            );
+            (
+                vec![
+                    name_row(file, v, 40, "What this enemy is called in the Studio."),
+                    row(
+                        if new { "Based on" } else { "Enemy" },
+                        first_record_label(v, &game.tables.enemies),
+                        "The game's enemy whose model, moves and AI it has, and whose numbers it starts from. Picking another starts over from that one's numbers.",
+                        Kind::Pick {
+                            title: "BASED ON".into(),
+                            options,
+                            target: Target::Whole(file.to_path_buf()),
+                        },
+                    ),
+                ],
+                vec![made_as, delete, raw],
+            )
+        }
         Step::Stats => {
             let mut more = vec![
                 table_number(

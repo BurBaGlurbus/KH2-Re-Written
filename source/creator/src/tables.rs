@@ -558,6 +558,31 @@ pub fn list_edit(change: &TableChange, what: &str) -> data::mod_files::Change {
     }])
 }
 
+/// A new enemy's rows, from an enemy recipe with `"new": true`: the game's
+/// row it is based on (`base`) and its own (`records[0].Id`). None for a
+/// recipe that changes one of the game's enemies.
+pub fn new_enemy(text: &[u8]) -> Result<Option<(u16, u16)>, Problem> {
+    let v = read_json(text)?;
+    if !v.get("new").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(None);
+    }
+    let base = whole(v.get("base").unwrap_or(&Value::Null), "base", 0xffff)? as u16;
+    let id = v
+        .get("records")
+        .and_then(|r| r.get(0))
+        .and_then(|r| r.get("Id"))
+        .ok_or_else(|| problem("records[0].Id", "is missing", "the new enemy's own row"))?;
+    let id = whole(id, "records[0].Id", 0xffff)? as u16;
+    if id == base {
+        return Err(problem(
+            "records[0].Id",
+            "is the row it is based on",
+            "a row of its own",
+        ));
+    }
+    Ok(Some((base, id)))
+}
+
 /// A table recipe as written.
 pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
     let v = read_json(text)?;

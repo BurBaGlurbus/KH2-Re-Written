@@ -380,7 +380,10 @@ pub fn load_enemy(
         hit_sounds.insert(*id, a.hit_sound);
         rows.insert(*id, a);
     }
-    let enemy = battle_tables::enemy(bar_entry(battle, b"enmp")?, config.enmp_id)?;
+    let enemy = battle_tables::enemy(
+        bar_entry(battle, b"enmp")?,
+        crate::mods::enemy_stand_in(config.enmp_id),
+    )?;
     let level = if enemy.level == 0 {
         config.battle_level
     } else {

@@ -117,6 +117,8 @@ pub struct Mod {
     pub spells: Vec<data::creations::SpellCreation>,
     /// New items, and abilities made by the mod given to items.
     pub items: Vec<data::creations::ItemCreation>,
+    /// New enemies: the game's row each is based on, and its own row.
+    pub enemies: Vec<(u16, u16)>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -606,6 +608,7 @@ fn read_mod(
     let spells = creator::read_spells(&name, contents, &mut warnings);
     let edits = creator::read_edits(&name, contents, &mut warnings);
     let items = creator::read_items(&name, contents, &mut warnings);
+    let enemies = creator::read_enemies(&name, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -622,6 +625,7 @@ fn read_mod(
         creations,
         spells,
         items,
+        enemies,
         warnings,
     }))
 }
@@ -688,6 +692,24 @@ pub fn created_abilities() -> Vec<u16> {
         .collect();
     items.dedup();
     items
+}
+
+/// The new enemies of the enabled mods: (the row each is based on, its own).
+static NEW_ENEMIES: std::sync::OnceLock<Vec<(u16, u16)>> = std::sync::OnceLock::new();
+
+/// The enemy row the test room uses for `row`: in a test of a mod's
+/// creations (`KH2RW_EQUIP_CREATED`), the first new enemy based on it, so
+/// an enemy whose script binds `row` fights with the new one's numbers;
+/// else `row`. [rewrite design for testing: the game's own scripts bind
+/// their own rows, and a new row is reached only this way]
+pub fn enemy_stand_in(row: u16) -> u16 {
+    if std::env::var_os("KH2RW_EQUIP_CREATED").is_none() {
+        return row;
+    }
+    NEW_ENEMIES
+        .get()
+        .and_then(|all| all.iter().find(|(base, _)| *base == row))
+        .map_or(row, |(_, new)| *new)
 }
 
 /// The new items the enabled mods created, known once the game has read a
@@ -791,6 +813,15 @@ pub fn active_files(
         })
         .flatten()
         .collect();
+    let enemies: Vec<(u16, u16)> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(m.enemies.iter().copied()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let _ = NEW_ENEMIES.set(enemies);
     let items: Vec<data::creations::ItemCreation> = entries
         .iter()
         .filter_map(|e| match e {

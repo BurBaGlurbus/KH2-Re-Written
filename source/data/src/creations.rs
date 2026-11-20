@@ -171,6 +171,33 @@ pub struct SpellCreation {
     /// Changes to the program's numbers: a field of the `magi` row and the
     /// value's bits.
     pub numbers: Vec<(usize, u32)>,
+    /// The game's spell (magic type, tier) whose effect file it plays,
+    /// whose cast animations it plays, and whose voice lines (none: the
+    /// copied tier's own).
+    pub look: Option<(u8, u8)>,
+    pub moves: Option<(u8, u8)>,
+    pub voice: Option<(u8, u8)>,
+    /// Its tiers, each with its own cost and power: one record and command
+    /// per tier of the base spell named (empty: the one tier `tier`).
+    /// [rewrite design: the rewrite casts a created spell's tier by how far
+    /// the spell it is like has grown]
+    pub tiers: Vec<(u8, Option<u8>, Option<u16>)>,
+}
+
+/// The magc record's effect file, cast animations and voice lines.
+const SPELL_FILE: std::ops::Range<usize> = 0x04..0x24;
+const SPELL_MOTIONS: std::ops::Range<usize> = 0x28..0x34;
+const SPELL_VOICES: std::ops::Range<usize> = 0x34..0x37;
+
+impl SpellCreation {
+    /// The tiers it has, with each one's cost and power.
+    pub fn tier_list(&self) -> Vec<(u8, Option<u8>, Option<u16>)> {
+        if self.tiers.is_empty() {
+            vec![(self.tier, self.cost, self.power)]
+        } else {
+            self.tiers.clone()
+        }
+    }
 }
 
 /// The numbers given to a new spell.
@@ -184,6 +211,8 @@ pub struct SpellNumbers {
     pub name: u16,
     /// Each attack row of the base program with this spell's copy.
     pub attacks: Vec<(u16, u16)>,
+    /// Each tier: the tier, its own command, and the command it copies.
+    pub tiers: Vec<(u8, u16, u16)>,
 }
 
 /// The numbers given to a new ability.
@@ -372,7 +401,13 @@ fn attack_rows(atkp: &[u8]) -> io::Result<(usize, u16)> {
 /// `atkp` with a copy of every row of attack `like` added under the id
 /// `id`, with the hit's changes.
 fn add_attack(atkp: &[u8], hit: &Hit, like: u16, id: u16) -> io::Result<Vec<u8>> {
-    copy_rows(atkp, like, id, &|old| hit.power.unwrap_or(old), hit.element)
+    copy_rows(
+        atkp,
+        like,
+        id,
+        &|_, old| hit.power.unwrap_or(old),
+        hit.element,
+    )
 }
 
 /// `atkp` with a copy of every row of attack `like` added under the id
@@ -382,7 +417,7 @@ fn copy_rows(
     atkp: &[u8],
     like: u16,
     id: u16,
-    power: &dyn Fn(u16) -> u16,
+    power: &dyn Fn(u16, u16) -> u16,
     element: Option<u8>,
 ) -> io::Result<Vec<u8>> {
     let (count, _) = attack_rows(atkp)?;
@@ -395,7 +430,8 @@ fn copy_rows(
         let mut new = row.to_vec();
         new[2..4].copy_from_slice(&id.to_le_bytes());
         let old = u16::from_le_bytes([row[6], row[7]]);
-        new[6..8].copy_from_slice(&power(old).to_le_bytes());
+        let sub = u16::from_le_bytes([row[0], row[1]]);
+        new[6..8].copy_from_slice(&power(sub, old).to_le_bytes());
         if let Some(element) = element {
             new[9] = element;
         }
@@ -663,7 +699,7 @@ impl Set {
         *next_attack = (*next_attack).max(attack_rows(entry(&battle, b"atkp")?)?.1 + 1);
         let first_type = spells.iter().map(|r| r[0]).max().unwrap_or(0) as usize + 1;
         let system = bar::parse_bar(&read(&first.system_file)?)?;
-        let first_command = command_rows(entry(&system, b"cmd\0")?)?
+        let mut next_command = command_rows(entry(&system, b"cmd\0")?)?
             .iter()
             .map(|r| u16::from_le_bytes([r[0], r[1]]))
             .max()
@@ -682,10 +718,27 @@ impl Set {
                 })?;
             let magic_type = u8::try_from(first_type + index)
                 .map_err(|_| invalid(format!("{}: no spell number is left", s.name)))?;
-            let command = u16::try_from(first_command + index)
-                .ok()
-                .filter(|_| *next_message < 0x7fff)
-                .ok_or_else(|| invalid(format!("{}: no command or message id is left", s.name)))?;
+            let mut tiers = Vec::new();
+            for (tier, ..) in s.tier_list() {
+                let row = spells
+                    .iter()
+                    .find(|r| r[0] == s.base && r[1] == tier && r[2] == 0)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{}: the game has no tier {tier} of that spell",
+                            s.name
+                        ))
+                    })?;
+                let command = u16::try_from(next_command)
+                    .ok()
+                    .filter(|_| *next_message < 0x7fff)
+                    .ok_or_else(|| {
+                        invalid(format!("{}: no command or message id is left", s.name))
+                    })?;
+                next_command += 1;
+                tiers.push((tier, command, u16::from_le_bytes([row[0x26], row[0x27]])));
+            }
+            let command = tiers[0].1;
             let mut attacks = Vec::with_capacity(s.attacks.len());
             for &row in &s.attacks {
                 attacks.push((row, *next_attack));
@@ -699,6 +752,7 @@ impl Set {
                 like_command: u16::from_le_bytes([like[0x26], like[0x27]]),
                 name: *next_message,
                 attacks,
+                tiers,
             });
             *next_message += 1;
         }
@@ -1264,18 +1318,42 @@ fn with_row(table: &[u8], size: usize, row: &[u8]) -> io::Result<Vec<u8>> {
 fn spell_battle_with(battle: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::Result<Vec<u8>> {
     let mut archive = bar::parse_bar(battle)?;
     let magc = entry(&archive, b"magc")?;
-    let mut record = *spell_rows(magc)?
-        .iter()
-        .find(|r| r[0] == s.base && r[1] == s.tier && r[2] == 0)
-        .ok_or_else(|| invalid(format!("the game has no tier {} of that spell", s.tier)))?;
-    record[0] = n.magic_type;
-    record[0x24..0x26].copy_from_slice(&0u16.to_le_bytes());
-    record[0x26..0x28].copy_from_slice(&n.command.to_le_bytes());
-    let magc = with_row(magc, SPELL_ROW, &record)?;
+    let rows = spell_rows(magc)?;
+    let find = |(base, tier): (u8, u8)| {
+        rows.iter()
+            .find(|r| r[0] == base && r[1] == tier && r[2] == 0)
+            .ok_or_else(|| invalid(format!("the game has no tier {tier} of spell {base}")))
+    };
+    let mut magc = magc.to_vec();
+    for &(tier, command, _) in &n.tiers {
+        let mut record = *find((s.base, tier))?;
+        record[0] = n.magic_type;
+        record[0x24..0x26].copy_from_slice(&0u16.to_le_bytes());
+        record[0x26..0x28].copy_from_slice(&command.to_le_bytes());
+        for (from, range) in [
+            (s.look, SPELL_FILE),
+            (s.moves, SPELL_MOTIONS),
+            (s.voice, SPELL_VOICES),
+        ] {
+            if let Some(other) = from {
+                let other = find(other)?;
+                record[range.clone()].copy_from_slice(&other[range]);
+            }
+        }
+        magc = with_row(&magc, SPELL_ROW, &record)?;
+    }
     let mut atkp = entry(&archive, b"atkp")?.to_vec();
-    let percent = u32::from(s.power.unwrap_or(100));
+    // A row's tier is its sub-number's place: 2 x tier - 2.
+    let tiers = s.tier_list();
+    let percent = |sub: u16| {
+        let tier = (sub / 2 + 1) as u8;
+        let own = tiers.iter().find(|t| t.0 == tier).and_then(|t| t.2);
+        u32::from(own.or(s.power).unwrap_or(100))
+    };
     for &(like, id) in &n.attacks {
-        let power = |old: u16| (u32::from(old) * percent / 100).min(u32::from(u16::MAX)) as u16;
+        let power = |sub: u16, old: u16| {
+            (u32::from(old) * percent(sub) / 100).min(u32::from(u16::MAX)) as u16
+        };
         atkp = copy_rows(&atkp, like, id, &power, s.element)?;
     }
     for item in &mut archive.items {
@@ -1289,25 +1367,33 @@ fn spell_battle_with(battle: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::
     Ok(bar::write_bar(&archive))
 }
 
-/// `03system.bin` with the new spell's command: the copied tier's with its
-/// own id, magic type, name and cost.
+/// `03system.bin` with the new spell's commands, one per tier: each the
+/// copied tier's with its own id, magic type, name and cost.
 fn spell_system_with(system: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::Result<Vec<u8>> {
     let archive = bar::parse_bar(system)?;
-    let cmd = entry(&archive, b"cmd\0")?;
-    let mut row = *command_rows(cmd)?
-        .iter()
-        .find(|r| u16::from_le_bytes([r[0], r[1]]) == n.like_command)
-        .ok_or_else(|| invalid(format!("the game has no command {}", n.like_command)))?;
-    row[0..2].copy_from_slice(&n.command.to_le_bytes());
-    row[4..6].copy_from_slice(&i16::from(n.magic_type).to_le_bytes());
-    // (The name keeps the bits above the message's number.)
-    let name =
-        (u32::from_le_bytes([row[8], row[9], row[10], row[11]]) & !0x7fff) | u32::from(n.name);
-    row[8..12].copy_from_slice(&name.to_le_bytes());
-    if let Some(cost) = s.cost {
-        row[0x1c] = cost;
+    let mut cmd = entry(&archive, b"cmd\0")?.to_vec();
+    let tiers = s.tier_list();
+    for &(tier, command, like_command) in &n.tiers {
+        let mut row = *command_rows(&cmd)?
+            .iter()
+            .find(|r| u16::from_le_bytes([r[0], r[1]]) == like_command)
+            .ok_or_else(|| invalid(format!("the game has no command {like_command}")))?;
+        row[0..2].copy_from_slice(&command.to_le_bytes());
+        row[4..6].copy_from_slice(&i16::from(n.magic_type).to_le_bytes());
+        // (The name keeps the bits above the message's number.)
+        let name =
+            (u32::from_le_bytes([row[8], row[9], row[10], row[11]]) & !0x7fff) | u32::from(n.name);
+        row[8..12].copy_from_slice(&name.to_le_bytes());
+        let cost = tiers
+            .iter()
+            .find(|t| t.0 == tier)
+            .and_then(|t| t.1)
+            .or(s.cost);
+        if let Some(cost) = cost {
+            row[0x1c] = cost;
+        }
+        cmd = with_row(&cmd, COMMAND_ROW, &row)?;
     }
-    let cmd = with_row(cmd, COMMAND_ROW, &row)?;
     Ok(with_entry(archive, Some(b"cmd\0"), cmd))
 }
 

@@ -265,10 +265,18 @@ impl MagicRt {
     /// FUN_1403c59d0: the record in force for a magic type. (A created
     /// spell has no element item and is owned as it is.)
     pub fn current(&self, magic_type: u8) -> Option<&magic::Record> {
+        // A created spell with tiers casts the tier the spell it is like
+        // has reached (its first tier while that one is not owned).
+        // [rewrite design]
+        let grows_with = self
+            .src
+            .created
+            .get(&magic_type)
+            .map_or(magic_type, |spell| spell.base);
         magic::Record::current(
             &self.src.records,
             magic_type,
-            self.levels.get(magic_type as usize).copied().unwrap_or(0),
+            self.levels.get(grows_with as usize).copied().unwrap_or(0),
             WORLD,
         )
     }
