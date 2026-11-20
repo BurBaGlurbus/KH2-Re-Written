@@ -7,7 +7,7 @@ use super::output::{self, From, Level};
 use super::workshop;
 use super::{
     Act, Choice, Chooser, ErrorCard, Field, GameRun, Kit, Panel, Place, Purpose, Sel, Template,
-    Toast, Tool, Typing, Ui, Undo, pages, recipe, select, setup, tables, theme::Icon,
+    Toast, Tool, Typing, Ui, Undo, pages, select, setup, tables, theme::Icon,
 };
 use creator::kit;
 use serde_json::{Value, json};
@@ -335,6 +335,7 @@ pub fn tick(k: &mut Kit) {
 fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
     match purpose {
         Ui::SetupBrowse => setup::chosen(k, path),
+        Ui::FlowOpen(file) => super::flow::chosen_file(k, &file, &path),
         Ui::ShareCover => {
             if let Some(folder) = k.share_project.clone() {
                 let target = folder.join("logo.png");
@@ -491,6 +492,28 @@ fn palette(k: &Kit) -> Vec<Choice> {
             Icon::Search,
             Ui::Browse(None),
         ),
+        choice(
+            "What do you want to make?",
+            "Add a thing to the project",
+            Icon::Plus,
+            Ui::FlowPick,
+        ),
+        choice(
+            "Things in this mod",
+            "The project's list",
+            Icon::List,
+            Ui::FlowList,
+        ),
+        choice(
+            if k.store.classic {
+                "Step-by-step flow"
+            } else {
+                "Classic editor"
+            },
+            "View",
+            Icon::Grid,
+            Ui::Classic,
+        ),
         choice("Undo", "Editor (Ctrl+Z)", Icon::Undo, Ui::Undo),
         choice("History", "Editor", Icon::History, Ui::History),
         choice(
@@ -543,6 +566,14 @@ fn palette(k: &Kit) -> Vec<Choice> {
             Ui::OpenModsFolder,
         ),
     ];
+    for make in super::flow::ALL {
+        all.push(choice(
+            format!("Make: {}", make.title()),
+            make.one(),
+            make.icon(),
+            Ui::FlowNew(make),
+        ));
+    }
     for p in &k.projects {
         all.push(choice(
             p.name.clone(),
@@ -803,12 +834,18 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
         fail(k, "The project could not be made.", why, None);
         return;
     }
+    // The command's example attack is for a mod made by hand; a project of
+    // the Studio starts with only what is chosen for it.
+    let _ = std::fs::remove_file(folder.join("create/attacks/example-attack.json"));
     k.place = Place::Studio;
     k.tool = Tool::Project;
     select(k, Sel::Mod(folder.clone()));
     match template {
-        Template::Attack => super::add_recipe(k, &folder, recipe::ATTACKS, "Sky Breaker"),
-        Template::Spell => super::add_recipe(k, &folder, recipe::SPELLS, "Dark Fire"),
+        Template::Attack => super::flow::create(k, super::flow::Make::Ability),
+        Template::Spell => super::flow::create(k, super::flow::Make::Magic),
+        Template::Keyblade if !k.game.tables.items.is_empty() => {
+            super::flow::create(k, super::flow::Make::Keyblade)
+        }
         Template::Keyblade => {
             let first = k
                 .game
@@ -834,7 +871,7 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
             }
         }
         Template::Text => super::act(k, Act::NewText(folder.clone())),
-        Template::Blank => {}
+        Template::Blank => k.picker = true,
     }
     reload_projects(k);
     toast(
@@ -1432,7 +1469,11 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::Select(sel) => {
             k.place = Place::Studio;
             k.tool = Tool::Project;
-            select(k, sel);
+            let file = super::recipe_of(&sel).map(|(f, _)| f.to_path_buf());
+            match file.and_then(|f| super::flow::make_of(&f).map(|m| (m, f))) {
+                Some((make, file)) if !k.store.classic => super::flow::open(k, make, file, 0),
+                _ => select(k, sel),
+            }
         }
         Ui::Duplicate => {
             let Some((file, kind)) =
@@ -1694,6 +1735,59 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::ErrorFix(fix) => {
             k.error = None;
             run(k, *fix);
+        }
+        Ui::FlowPick => {
+            k.flow = None;
+            k.picker = true;
+            k.place = Place::Studio;
+            k.tool = Tool::Project;
+            if let Some(folder) = super::current_project(k) {
+                select(k, Sel::Mod(folder));
+            }
+            k.picker = true;
+        }
+        Ui::FlowNew(make) => {
+            k.place = Place::Studio;
+            k.tool = Tool::Project;
+            super::flow::create(k, make);
+        }
+        Ui::FlowOpen(file) => match super::flow::make_of(&file) {
+            Some(make) => super::flow::open(k, make, file, 0),
+            None => fail(
+                k,
+                "That is not a thing the Studio knows.",
+                file.display().to_string(),
+                None,
+            ),
+        },
+        Ui::FlowStep(step) => super::flow::go(k, step),
+        Ui::FlowMore => {
+            if let Some(f) = k.flow.as_mut() {
+                f.more = !f.more;
+            }
+            super::refresh(k);
+        }
+        Ui::FlowList => super::flow::leave(k),
+        Ui::Row(i) => {
+            if k.rows.get(i).is_some_and(|r| r.kind != super::Kind::Head) {
+                k.cursor = i;
+                super::decide(k);
+            }
+        }
+        Ui::RowStep(i, by) => {
+            if k.rows.get(i).is_some() {
+                k.cursor = i;
+                super::step(k, by);
+            }
+        }
+        Ui::Classic => {
+            // The classic editor needs its panels; the flow does without.
+            let classic = !k.store.classic;
+            k.store.classic = classic;
+            k.store.show_explorer = classic;
+            k.store.show_properties = classic;
+            let _ = k.store.save(&k.state_dir);
+            super::refresh(k);
         }
     }
 }

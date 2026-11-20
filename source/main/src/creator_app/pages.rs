@@ -192,7 +192,7 @@ pub fn number(value: f64) -> String {
 }
 
 /// A value as a row shows it.
-fn shown(value: Option<&Value>) -> String {
+pub fn shown(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(n)) => number(n.as_f64().unwrap_or(0.)),
@@ -279,7 +279,11 @@ pub fn reads_right(file: &Path, kind: &str) -> bool {
         recipe::ATTACKS => recipe::attack(&name, &stem(file), &text).is_ok(),
         recipe::SPELLS => recipe::spell(&name, &stem(file), &text).is_ok(),
         creator::tables::ITEMS => creator::tables::item(&text).is_ok(),
-        _ => creator::tables::text(&text).is_ok(),
+        creator::tables::TEXTS => creator::tables::text(&text).is_ok(),
+        kind if creator::tables::TABLE_KINDS.contains(&kind) => {
+            creator::tables::table(&text).is_ok()
+        }
+        _ => super::flow::plain_problem(&text).is_none(),
     }
 }
 
@@ -382,6 +386,15 @@ pub fn summary(sel: &Sel, game: &GameData, mods_dir: &Path) -> (String, Vec<Stri
                 format!("Numbers: {}.", changed.join(", "))
             });
             (title(file), lines)
+        }
+        Sel::Made(file) => {
+            let make = super::flow::make_of(file);
+            (
+                title(file),
+                vec![make.map_or_else(String::new, |m| {
+                    format!("{}: {}.", m.title(), m.made_as())
+                })],
+            )
         }
         Sel::Text(file) => {
             let v = load(file);

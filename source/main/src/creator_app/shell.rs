@@ -8,9 +8,9 @@
 //! with Undo, the palette and menus, problem cards and the name prompts.
 use super::theme::{self, Btn, Ctx, Icon, grow};
 use super::{
-    Act, Feature, Kit, Layout, PANEL_HEAD, Panel, Place, Ribbon, SIDE_W, STATUS_Y, Sel, TABS_H,
-    TOP_H, Tool, Ui, actions, covered, draw, home, info_pages, output, pages, projects, recipe,
-    settings, setup, share, tables, tools,
+    Act, Kit, Layout, PANEL_HEAD, Panel, Place, Ribbon, SIDE_W, STATUS_Y, TABS_H, TOP_H, Tool, Ui,
+    actions, covered, draw, flow, home, info_pages, output, pages, projects, settings, setup,
+    share, tools,
 };
 use crate::launcher::paint::{self, Face};
 use bevy::prelude::*;
@@ -37,14 +37,13 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             Place::Home => home::draw(k, c),
             Place::Projects => projects::draw(k, c),
             Place::Studio => match k.tool {
-                Tool::Project => draw::middle(k, c),
+                Tool::Project if k.store.classic => draw::middle(k, c),
+                Tool::Project => flow::draw(k, c),
                 Tool::Assets => tools::draw(k, c),
             },
             Place::Share => share::draw(k, c),
             Place::Settings => settings::draw(k, c),
-            Place::Plugins | Place::About | Place::Tutorials | Place::Later(_) => {
-                info_pages::draw(k, c)
-            }
+            Place::Plugins | Place::About | Place::Tutorials => info_pages::draw(k, c),
             Place::Setup => {}
         }
         draw::explorer(k, c);
@@ -178,10 +177,8 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
     c.fill([0., TOP_H - 1., paint::W, 1.], theme::LINE, 1.);
     let tabs = [
         (Ribbon::Home, "Home"),
-        (Ribbon::Model, "Model"),
-        (Ribbon::Test, "Test"),
         (Ribbon::View, "View"),
-        (Ribbon::Plugins, "Plugins"),
+        (Ribbon::Help, "Help"),
     ];
     let mut x = 12.;
     for (tab, word) in tabs {
@@ -250,11 +247,9 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
     let has = folder.is_some();
     let running = k.run.is_some();
     let history = super::HISTORY.lock().map(|h| h.len()).unwrap_or(0);
-    let selected_recipe = super::recipe_of(&k.sel).is_some();
     let play = (has && !running).then_some(Ui::Play);
     let stop = running.then_some(Ui::StopGame);
     let on = |b: bool| u8::from(b);
-    let later = |f: Feature| Some(Ui::Go(Place::Later(f)));
     let x = 4.;
     match k.ribbon {
         Ribbon::Home => {
@@ -266,6 +261,25 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                     ("New", Icon::Plus, Some(Ui::NewProject), 0),
                     ("Open", Icon::Folder, Some(Ui::Go(Place::Projects)), 0),
                     ("Files", Icon::Box, in_project(Act::OpenFolder), 0),
+                ],
+            );
+            let x = group(
+                c,
+                x,
+                "Make",
+                vec![
+                    (
+                        "Add a thing",
+                        Icon::Plus,
+                        has.then_some(Ui::FlowPick),
+                        on(k.picker),
+                    ),
+                    (
+                        "Things",
+                        Icon::List,
+                        has.then_some(Ui::FlowList),
+                        on(k.place == Place::Studio && k.flow.is_none() && !k.picker),
+                    ),
                 ],
             );
             let x = group(
@@ -286,42 +300,28 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                         Some(Ui::History),
                         on(k.history_open),
                     ),
-                    (
-                        "Duplicate",
-                        Icon::Copy,
-                        selected_recipe.then_some(Ui::Duplicate),
-                        0,
-                    ),
-                    (
-                        "Delete",
-                        Icon::Close,
-                        selected_recipe.then_some(Ui::DeleteSel),
-                        0,
-                    ),
-                ],
-            );
-            let x = group(
-                c,
-                x,
-                "Insert",
-                vec![
-                    ("Attack", Icon::Attack, in_project(Act::NewAttack), 0),
-                    ("Spell", Icon::Spell, in_project(Act::NewSpell), 0),
-                    ("Item", Icon::Keyblade, in_project(Act::NewItem), 0),
-                    ("Text", Icon::Text, in_project(Act::NewText), 0),
                 ],
             );
             let x = group(
                 c,
                 x,
                 "Test",
-                vec![("Play", Icon::Play, play, 2), ("Stop", Icon::Stop, stop, 0)],
+                vec![
+                    ("Play", Icon::Play, play, 2),
+                    ("Stop", Icon::Stop, stop, 0),
+                    ("Check", Icon::Shield, has.then_some(Ui::CheckProject), 0),
+                ],
             );
             let x = group(
                 c,
                 x,
-                "Package",
-                vec![("Export", Icon::Export, Some(Ui::Go(Place::Share)), 0)],
+                "Publish",
+                vec![(
+                    "Publish",
+                    Icon::Export,
+                    Some(Ui::Go(Place::Share)),
+                    on(k.place == Place::Share),
+                )],
             );
             group(
                 c,
@@ -333,95 +333,6 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                     Some(Ui::Go(Place::Settings)),
                     0,
                 )],
-            );
-        }
-        Ribbon::Model => {
-            let x = group(
-                c,
-                x,
-                "Weapons",
-                vec![
-                    ("Change item", Icon::Keyblade, in_project(Act::NewItem), 0),
-                    ("All items", Icon::Search, Some(Ui::Browse(Some(4))), 0),
-                ],
-            );
-            let x = group(
-                c,
-                x,
-                "Movesets",
-                vec![
-                    ("New attack", Icon::Attack, in_project(Act::NewAttack), 0),
-                    ("Attacks", Icon::Search, Some(Ui::Browse(Some(0))), 0),
-                    ("Animations", Icon::Studio, Some(Ui::Browse(Some(1))), 0),
-                ],
-            );
-            let x = group(
-                c,
-                x,
-                "Characters",
-                vec![
-                    ("Sora & party", Icon::Outfit, later(Feature::Party), 0),
-                    ("Models", Icon::Model, later(Feature::Models), 0),
-                    ("Enemies", Icon::Boss, later(Feature::Enemies), 0),
-                ],
-            );
-            group(
-                c,
-                x,
-                "Import",
-                vec![("Import 3D", Icon::Export, later(Feature::Import3d), 0)],
-            );
-        }
-        Ribbon::Test => {
-            let x = group(
-                c,
-                x,
-                "Play",
-                vec![
-                    ("Play", Icon::Play, play, 2),
-                    (
-                        "From title",
-                        Icon::Home,
-                        (has && !running).then_some(Ui::PlayTitle),
-                        0,
-                    ),
-                    ("Stop", Icon::Stop, stop, 0),
-                    (
-                        "Reload",
-                        Icon::Restore,
-                        running.then_some(Ui::ReloadGame),
-                        0,
-                    ),
-                ],
-            );
-            let x = group(
-                c,
-                x,
-                "Debug",
-                vec![
-                    ("Check", Icon::Shield, has.then_some(Ui::CheckProject), 0),
-                    (
-                        "Output",
-                        Icon::Log,
-                        Some(Ui::Panel(Panel::Output)),
-                        on(k.store.show_output),
-                    ),
-                    ("Copy log", Icon::Copy, Some(Ui::OutCopy), 0),
-                ],
-            );
-            group(
-                c,
-                x,
-                "Game",
-                vec![
-                    (
-                        "Game Settings",
-                        Icon::Settings,
-                        Some(Ui::Go(Place::Settings)),
-                        0,
-                    ),
-                    ("Find game", Icon::Search, Some(Ui::RerunSetup), 0),
-                ],
             );
         }
         Ribbon::View => {
@@ -451,6 +362,25 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                         on(s.show_output),
                     ),
                     ("Reset", Icon::Restore, Some(Ui::ResetLayout), 0),
+                ],
+            );
+            let x = group(
+                c,
+                x,
+                "Editor",
+                vec![
+                    (
+                        "Classic editor",
+                        Icon::Studio,
+                        Some(Ui::Classic),
+                        on(s.classic),
+                    ),
+                    (
+                        "Game assets",
+                        Icon::Search,
+                        Some(Ui::Browse(None)),
+                        on(k.place == Place::Studio && k.tool == Tool::Assets),
+                    ),
                 ],
             );
             group(
@@ -484,18 +414,7 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                 ],
             );
         }
-        Ribbon::Plugins => {
-            let x = group(
-                c,
-                x,
-                "Plugins",
-                vec![(
-                    "Plugins",
-                    Icon::Box,
-                    Some(Ui::Go(Place::Plugins)),
-                    on(k.place == Place::Plugins),
-                )],
-            );
+        Ribbon::Help => {
             group(
                 c,
                 x,
@@ -508,6 +427,12 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                         on(k.place == Place::Tutorials),
                     ),
                     ("Docs", Icon::Text, Some(Ui::Docs), 0),
+                    (
+                        "Plugins",
+                        Icon::Box,
+                        Some(Ui::Go(Place::Plugins)),
+                        on(k.place == Place::Plugins),
+                    ),
                     (
                         "About",
                         Icon::Info,
@@ -606,12 +531,6 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
         ),
         (Icon::History, "Recent Projects", Ui::Recent, false),
         (
-            Icon::Box,
-            "Plugins",
-            Ui::Go(Place::Plugins),
-            k.place == Place::Plugins,
-        ),
-        (
             Icon::Settings,
             "Settings",
             Ui::Go(Place::Settings),
@@ -642,56 +561,40 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
     c.write(Face::Body, 13.5, [14., y], 0., &name, theme::INK, 1.);
     y += 24.;
     let studio = k.place == Place::Studio && k.tool == Tool::Project;
-    let part = |kind: &str, make: Act, sel: fn(PathBuf) -> Sel| match pages::recipes(&folder, kind)
-        .into_iter()
-        .next()
-    {
-        Some(file) => Ui::Select(sel(file)),
-        None => Ui::Kit(make),
-    };
-    let parts = [
-        (
-            Icon::Box,
-            "Overview",
-            Ui::Select(Sel::Mod(folder.clone())),
-            studio && k.sel == Sel::Mod(folder.clone()),
-        ),
-        (
-            Icon::Attack,
-            "Attacks & movesets",
-            part(recipe::ATTACKS, Act::NewAttack(folder.clone()), Sel::Attack),
-            studio && matches!(k.sel, Sel::Attack(_) | Sel::Hit(..)),
-        ),
-        (
-            Icon::Spell,
-            "Spells",
-            part(recipe::SPELLS, Act::NewSpell(folder.clone()), Sel::Spell),
-            studio && matches!(k.sel, Sel::Spell(_)),
-        ),
-        (
-            Icon::Keyblade,
-            "Items & weapons",
-            part(tables::ITEMS, Act::NewItem(folder.clone()), Sel::Item),
-            studio && matches!(k.sel, Sel::Item(_)),
-        ),
-        (
-            Icon::Text,
-            "Text",
-            part(tables::TEXTS, Act::NewText(folder.clone()), Sel::Text),
-            studio && matches!(k.sel, Sel::Text(_)),
-        ),
-        (
-            Icon::Export,
-            "Package & export",
-            Ui::Go(Place::Share),
-            k.place == Place::Share,
-        ),
-    ];
-    for item in parts {
+    let things = flow::things(&folder);
+    let mut parts = vec![(
+        Icon::List,
+        "Things in this mod".to_owned(),
+        Ui::FlowList,
+        studio && k.flow.is_none() && !k.picker,
+    )];
+    let room = ((STATUS_Y - y - 27. * 3.) / 27.).max(0.) as usize;
+    for (make, file) in things.iter().take(room) {
+        let on = studio && k.flow.as_ref().is_some_and(|f| f.file == *file);
+        parts.push((
+            make.icon(),
+            pages::title(file),
+            Ui::FlowOpen(file.clone()),
+            on,
+        ));
+    }
+    parts.push((
+        Icon::Plus,
+        "Add another".to_owned(),
+        Ui::FlowPick,
+        studio && k.picker,
+    ));
+    parts.push((
+        Icon::Export,
+        "Publish".to_owned(),
+        Ui::Go(Place::Share),
+        k.place == Place::Share,
+    ));
+    for (icon, word, act, on) in parts {
         if y + 27. > STATUS_Y {
             break;
         }
-        side_item(c, y, 27., item);
+        side_item(c, y, 27., (icon, &word, act, on));
         y += 27.;
     }
 }
@@ -1098,7 +1001,11 @@ pub fn load_pictures(k: &mut Kit, images: &mut Assets<Image>, f: &mut Ui2dFrame)
             }
         }
     }
-    if k.place == Place::Share
+    let publishing = k
+        .flow
+        .as_ref()
+        .is_some_and(|f| f.step() == flow::Step::Publish);
+    if (k.place == Place::Share || (k.place == Place::Studio && publishing))
         && let Some(folder) = actions::share_project(k)
     {
         let m = pages::load(&folder.join("mod.json"));

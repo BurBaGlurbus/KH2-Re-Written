@@ -1,0 +1,2960 @@
+//! The universal creation flow (docs/creator-kit.md): one linear path for
+//! every kind of thing a mod can hold. Choose a kind, then walk the same
+//! steps for each one (Basics, Stats, Effects, Animation, Hitboxes where
+//! they apply, Test, Publish), each a short page with "Show more" for every
+//! detailed control. Play stays one click away on every step. Each step
+//! says plainly whether what it sets reaches the game.
+//! [rewrite design: the original has no such tool]
+use super::theme::{self, Btn, Ctx, Icon, grow};
+use super::{
+    Act, Field, GameData, Kind, Kit, Layout, Opt, Purpose, Rect, Row, Seg, Sel, Target, Ui, inside,
+    pages, recipe, tables,
+};
+use crate::launcher::paint::Face;
+use creator::game::TableRow;
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+/// Room replacements (`create/maps/<name>.json`: the room and the file put
+/// in the mod's `files` for it).
+pub const MAPS: &str = "create/maps";
+/// Music and sound replacements, the same way.
+pub const SOUNDS: &str = "create/sounds";
+/// Cutscene plans: nothing of them reaches the game yet.
+pub const CUTSCENES: &str = "create/cutscenes";
+
+/// The kinds of thing a mod can make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Make {
+    Item,
+    Keyblade,
+    Ability,
+    Magic,
+    Enemy,
+    Character,
+    Drive,
+    Limit,
+    Summon,
+    Map,
+    Cutscene,
+    Sound,
+    Text,
+}
+
+/// Every kind, in the type picker's order.
+pub const ALL: [Make; 13] = [
+    Make::Item,
+    Make::Keyblade,
+    Make::Ability,
+    Make::Magic,
+    Make::Enemy,
+    Make::Character,
+    Make::Drive,
+    Make::Limit,
+    Make::Summon,
+    Make::Map,
+    Make::Sound,
+    Make::Cutscene,
+    Make::Text,
+];
+
+/// The steps every kind shares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Basics,
+    Stats,
+    Effects,
+    Animation,
+    Hitboxes,
+    Test,
+    Publish,
+}
+
+impl Step {
+    pub fn word(self) -> &'static str {
+        match self {
+            Step::Basics => "Basics",
+            Step::Stats => "Stats",
+            Step::Effects => "Effects",
+            Step::Animation => "Animation",
+            Step::Hitboxes => "Hitboxes",
+            Step::Test => "Test",
+            Step::Publish => "Publish",
+        }
+    }
+}
+
+/// Whether what a step sets reaches the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Seen working in the game in a test.
+    Game,
+    /// The game's loader makes it into the game's files and the Studio's
+    /// check builds it against the install; not watched in play yet.
+    Untried,
+    /// Kept in the project, not in the game yet: why.
+    Not(&'static str),
+    /// Nothing of this kind is set at this step: why.
+    Unused(&'static str),
+}
+
+/// The flow open on one thing of the project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    pub make: Make,
+    pub file: PathBuf,
+    /// The place in `make.steps()`.
+    pub step: usize,
+    /// "Show more" is open.
+    pub more: bool,
+}
+
+impl Flow {
+    pub fn step(&self) -> Step {
+        let steps = self.make.steps();
+        steps[self.step.min(steps.len() - 1)]
+    }
+}
+
+impl Make {
+    pub fn title(self) -> &'static str {
+        match self {
+            Make::Item => "Items & potions",
+            Make::Keyblade => "Keyblades",
+            Make::Ability => "Abilities",
+            Make::Magic => "Magic",
+            Make::Enemy => "Enemies & bosses",
+            Make::Character => "Characters & forms",
+            Make::Drive => "Drives",
+            Make::Limit => "Limits",
+            Make::Summon => "Summons",
+            Make::Map => "Maps",
+            Make::Cutscene => "Cutscenes",
+            Make::Sound => "Music & sound effects",
+            Make::Text => "Menus & text",
+        }
+    }
+
+    /// One thing of the kind, in words.
+    pub fn one(self) -> &'static str {
+        match self {
+            Make::Item => "item",
+            Make::Keyblade => "Keyblade",
+            Make::Ability => "ability",
+            Make::Magic => "spell",
+            Make::Enemy => "enemy",
+            Make::Character => "character",
+            Make::Drive => "Drive form",
+            Make::Limit => "limit",
+            Make::Summon => "summon",
+            Make::Map => "map",
+            Make::Cutscene => "cutscene",
+            Make::Sound => "sound",
+            Make::Text => "text change",
+        }
+    }
+
+    /// The line on its card in the type picker.
+    pub fn line(self) -> &'static str {
+        match self {
+            Make::Item => "Name, description, icon, numbers and a potion's effect",
+            Make::Keyblade => "Name, model, Strength, Magic and the ability it gives",
+            Make::Ability => "A new ability with its own move: when, how hard, animation, hits",
+            Make::Magic => "A new spell: MP cost, power, reach and size",
+            Make::Enemy => "HP, level, weaknesses, EXP and drops",
+            Make::Character => "Starting HP, MP, Strength, Magic, Defense, slots",
+            Make::Drive => "Each level's EXP and the ability it gives",
+            Make::Limit => "Name and MP cost of a team attack",
+            Make::Summon => "Name and cost of a summon's command",
+            Make::Map => "Put your own map file in place of a room",
+            Make::Sound => "Put your own track or sound bank in place of one",
+            Make::Cutscene => "Plan a scene: the Studio cannot write one yet",
+            Make::Text => "Any word of the menus, names and help",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Make::Item => Icon::Box,
+            Make::Keyblade => Icon::Keyblade,
+            Make::Ability => Icon::Star,
+            Make::Magic => Icon::Spell,
+            Make::Enemy => Icon::Boss,
+            Make::Character => Icon::Outfit,
+            Make::Drive => Icon::Shield,
+            Make::Limit => Icon::Attack,
+            Make::Summon => Icon::Profile,
+            Make::Map => Icon::Map,
+            Make::Cutscene => Icon::Image,
+            Make::Sound => Icon::Audio,
+            Make::Text => Icon::Text,
+        }
+    }
+
+    /// The recipe folder of the kind.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Make::Item | Make::Keyblade => tables::ITEMS,
+            Make::Ability => recipe::ATTACKS,
+            Make::Magic => recipe::SPELLS,
+            Make::Enemy => tables::ENEMIES,
+            Make::Character => tables::CHARACTERS,
+            Make::Drive => tables::DRIVES,
+            Make::Limit => tables::LIMITS,
+            Make::Summon => tables::SUMMONS,
+            Make::Map => MAPS,
+            Make::Cutscene => CUTSCENES,
+            Make::Sound => SOUNDS,
+            Make::Text => tables::TEXTS,
+        }
+    }
+
+    /// What making one does to the game, in words.
+    pub fn made_as(self) -> &'static str {
+        match self {
+            Make::Ability => "A new ability and its move, added to the game",
+            Make::Magic => "A new spell, added to the Magic menu",
+            Make::Item | Make::Keyblade => "Takes the place of one of the game's items",
+            Make::Enemy => "Changes one of the game's enemies wherever it appears",
+            Make::Character => "Changes a character's starting record",
+            Make::Drive => "Changes a Drive form's levels",
+            Make::Limit => "Changes a limit's command: its name and cost",
+            Make::Summon => "Changes the command of a summon's team attack: its name and cost",
+            Make::Map | Make::Sound => "Your file in place of the game's, through the mod's files",
+            Make::Cutscene => "A plan kept in the project; nothing of it reaches the game yet",
+            Make::Text => "Changes the game's own words",
+        }
+    }
+
+    /// The card's mark: how much of it reaches the game.
+    pub fn badge(self) -> (&'static str, u32) {
+        match self {
+            Make::Ability | Make::Magic => ("New, works in game", theme::GOOD),
+            Make::Cutscene => ("Plan only", theme::FAINT),
+            Make::Map | Make::Sound => ("Your file", theme::SKY),
+            _ => ("Changes the game's", theme::SKY),
+        }
+    }
+
+    /// Its steps; Hitboxes only where something hits.
+    pub fn steps(self) -> Vec<Step> {
+        let mut steps = vec![Step::Basics, Step::Stats, Step::Effects, Step::Animation];
+        if matches!(self, Make::Ability | Make::Magic) {
+            steps.push(Step::Hitboxes);
+        }
+        steps.extend([Step::Test, Step::Publish]);
+        steps
+    }
+
+    /// Whether what `step` sets reaches the game, from what has been tried
+    /// (docs/creator-kit.md, the task records).
+    pub fn reach(self, step: Step) -> Reach {
+        use Make::*;
+        use Step::*;
+        match (self, step) {
+            (_, Test | Publish) => Reach::Game,
+            // T736-T740: made, chosen and hitting in the test rooms.
+            (Ability, _) => Reach::Game,
+            (Magic, Basics | Stats) => Reach::Game,
+            (Magic, Hitboxes) => Reach::Untried,
+            (Magic, Effects) => Reach::Not(
+                "a spell plays the effects and sounds of the spell it copies; a spell's own effect file is not built yet",
+            ),
+            (Magic, Animation) => Reach::Not("a spell plays the animation of the spell it copies"),
+            (Item | Keyblade, Basics | Stats | Effects) => Reach::Untried,
+            (Item, Animation) => Reach::Not(
+                "an item has no animation or sound of its own in the game's tables; using one plays the game's",
+            ),
+            (Keyblade, Animation) => Reach::Not(
+                "a Keyblade swings with Sora's own animations; new swings are made as Abilities",
+            ),
+            (Enemy | Character | Drive | Limit | Summon, Basics | Stats) => Reach::Untried,
+            (Enemy | Drive, Effects) => Reach::Untried,
+            (Character, Effects) => Reach::Untried,
+            (Limit | Summon, Effects) => Reach::Not(
+                "its damage is in the attack rows its program hits with, and which rows each one uses is not mapped yet",
+            ),
+            (Enemy, Animation) => Reach::Not(
+                "an enemy's moves are its AI script and motion files, which the Studio does not write yet",
+            ),
+            (Character, Animation) => Reach::Not(
+                "a character's look and moves are its model and motion files; model import is not built yet",
+            ),
+            (Drive, Animation) => Reach::Not(
+                "a form's moves are its own motion set, which the Studio does not write yet",
+            ),
+            (Limit | Summon, Animation) => {
+                Reach::Not("a limit's or summon's animation is part of its own program")
+            }
+            (Map | Sound, Basics) => Reach::Untried,
+            (Map, _) => Reach::Unused("a map is one file made in another program"),
+            (Sound, _) => Reach::Unused("a sound is one file made in another program"),
+            (Cutscene, _) => Reach::Not(
+                "the Studio has no writer for the game's event scripts yet; this keeps your plan with the project",
+            ),
+            (Text, Basics) => Reach::Untried,
+            (Text, _) => Reach::Unused("a text change has no numbers, effects or animation"),
+            (_, Hitboxes) => Reach::Unused("nothing of this kind hits"),
+        }
+    }
+}
+
+/// The kind of a recipe file, from its folder (and, for items, whether the
+/// game's own item is a Keyblade).
+pub fn make_of(file: &Path) -> Option<Make> {
+    let folder = file.parent()?.file_name()?.to_str()?.to_owned();
+    let kind = format!("create/{folder}");
+    if kind == tables::ITEMS {
+        let v = pages::load(file);
+        let keyblade = v
+            .get("game")
+            .and_then(|g| g.get("kind"))
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.eq_ignore_ascii_case("keyblade"));
+        return Some(if keyblade { Make::Keyblade } else { Make::Item });
+    }
+    ALL.iter()
+        .copied()
+        .filter(|m| *m != Make::Keyblade)
+        .find(|m| m.folder() == kind)
+}
+
+/// The recipe kind (folder) of a file, as the Studio's checks name it.
+pub fn kind_of(file: &Path) -> Option<&'static str> {
+    make_of(file).map(Make::folder)
+}
+
+/// The selection a thing is shown as.
+pub fn sel_of(make: Make, file: PathBuf) -> Sel {
+    match make {
+        Make::Ability => Sel::Attack(file),
+        Make::Magic => Sel::Spell(file),
+        Make::Item | Make::Keyblade => Sel::Item(file),
+        Make::Text => Sel::Text(file),
+        _ => Sel::Made(file),
+    }
+}
+
+/// Every thing of a project, kind by kind.
+pub fn things(folder: &Path) -> Vec<(Make, PathBuf)> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for make in ALL {
+        let kind = make.folder();
+        if seen.contains(&kind) {
+            continue;
+        }
+        seen.push(kind);
+        for file in pages::recipes(folder, kind) {
+            if let Some(make) = make_of(&file) {
+                out.push((make, file));
+            }
+        }
+    }
+    out
+}
+
+/// A plan or replacement recipe as written: a block with a name.
+pub fn plain_problem(text: &[u8]) -> Option<String> {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    match serde_json::from_slice::<Value>(text) {
+        Ok(Value::Object(map)) if map.get("name").and_then(Value::as_str).is_some() => None,
+        Ok(_) => Some("The recipe needs a \"name\".".into()),
+        Err(e) => Some(format!("The recipe is not JSON as written ({e}).")),
+    }
+}
+
+/// A free name for a new thing: "New Ability", then "New Ability 2"...
+fn free_name(folder: &Path, kind: &str, base: &str) -> String {
+    let taken = |name: &str| {
+        folder
+            .join(kind)
+            .join(format!("{}.json", creator::kit::slug(name)))
+            .exists()
+    };
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_else(|| base.to_owned())
+}
+
+/// A table recipe that starts as a copy of `row`.
+fn table_recipe(name: &str, list: &str, row: &TableRow) -> Value {
+    let mut v = json!({
+        "name": name,
+        "list": list,
+        "records": [row.record],
+        "game": [row.record],
+    });
+    if let Some((id, text)) = &row.text {
+        v["texts"] = json!([{ "id": id, "text": text, "was": text }]);
+    }
+    v
+}
+
+/// A Drive recipe for one form of the game's Drive table.
+fn drive_recipe(name: &str, form: &str, levels: &[Map<String, Value>]) -> Value {
+    json!({
+        "name": name,
+        "list": "fmlv",
+        "records": { form: levels },
+        "game": { form: levels },
+    })
+}
+
+/// The game's own record of an item, for the item editor's Show more.
+fn item_entry(game: &GameData, id: u16) -> Option<Value> {
+    game.tables
+        .items
+        .iter()
+        .find(|r| r.get("Id").and_then(Value::as_u64) == Some(u64::from(id)))
+        .map(|r| Value::Object(r.clone()))
+}
+
+/// A new item recipe for one of the game's items, with its whole record.
+pub fn item_value(game: &GameData, item: &creator::game::ItemInfo) -> Value {
+    let mut v = pages::item_recipe(item);
+    if let Some(entry) = item_entry(game, item.id) {
+        v["game"]["entry"] = entry;
+        v["entry"] = json!({});
+    }
+    v
+}
+
+/// The first thing of a kind, made from a sensible original of the game
+/// so a beginner changes only what they mean to. The new file, or why not.
+pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, String> {
+    let missing = || "the game's lists are not read yet (or the game was not found)".to_owned();
+    let kind = make.folder();
+    let t = &game.tables;
+    Ok(match make {
+        Make::Ability => {
+            let name = free_name(folder, kind, "New Ability");
+            let mut v: Value =
+                serde_json::from_str(&recipe::starter_attack(&name)).map_err(|e| e.to_string())?;
+            v["unlock"] = json!({ "ability": name, "help": "A new move of your own.", "ap": 2 });
+            v
+        }
+        Make::Magic => {
+            let name = free_name(folder, kind, "New Spell");
+            let name: String = name.chars().take(16).collect();
+            serde_json::from_str(&recipe::starter_spell(&name)).map_err(|e| e.to_string())?
+        }
+        Make::Item | Make::Keyblade => {
+            let (wanted, keyblade) = if make == Make::Keyblade {
+                ("Kingdom Key", true)
+            } else {
+                ("Potion", false)
+            };
+            let is_keyblade = |i: &&creator::game::ItemInfo| {
+                creator::game::item_kind(i.kind).eq_ignore_ascii_case("keyblade")
+            };
+            let item = game
+                .items
+                .iter()
+                .find(|i| i.name == wanted)
+                .or_else(|| {
+                    game.items
+                        .iter()
+                        .filter(|i| !i.name.is_empty())
+                        .find(|i| is_keyblade(i) == keyblade)
+                })
+                .ok_or_else(missing)?;
+            item_value(game, item)
+        }
+        Make::Text => json!({
+            "name": free_name(folder, kind, "Text changes"),
+            "file": "sys",
+            "texts": [],
+        }),
+        Make::Enemy => {
+            let row = t
+                .enemies
+                .iter()
+                .find(|r| r.record.get("Id").and_then(Value::as_i64) == Some(34))
+                .or_else(|| t.enemies.first())
+                .ok_or_else(missing)?;
+            table_recipe(
+                &free_name(folder, kind, &format!("New {}", row.label)),
+                "enmp",
+                row,
+            )
+        }
+        Make::Character => {
+            let row = t.characters.first().ok_or_else(missing)?;
+            table_recipe(
+                &free_name(folder, kind, &format!("{} changes", row.label)),
+                "plrp",
+                row,
+            )
+        }
+        Make::Drive => {
+            let (form, levels) = t
+                .forms
+                .iter()
+                .find(|(f, _)| f == "Valor")
+                .or_else(|| t.forms.first())
+                .ok_or_else(missing)?;
+            drive_recipe(
+                &free_name(folder, kind, &format!("{form} levels")),
+                form,
+                levels,
+            )
+        }
+        Make::Limit | Make::Summon => {
+            let rows = if make == Make::Limit {
+                &t.limits
+            } else {
+                &t.summons
+            };
+            let row = rows.first().ok_or_else(missing)?;
+            table_recipe(&free_name(folder, kind, &row.label), "cmd", row)
+        }
+        Make::Map => {
+            let room = t.maps.first().ok_or_else(missing)?;
+            json!({ "name": free_name(folder, kind, "New map"), "replaces": room })
+        }
+        Make::Sound => {
+            let track = t.music.first().or(t.sounds.first()).ok_or_else(missing)?;
+            json!({ "name": free_name(folder, kind, "New music"), "replaces": track })
+        }
+        Make::Cutscene => json!({
+            "name": free_name(folder, kind, "New cutscene"),
+            "where": "",
+            "notes": "",
+        }),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The rows of a step.
+
+fn row(label: &str, value: impl Into<String>, help: impl Into<String>, kind: Kind) -> Row {
+    Row {
+        label: label.to_owned(),
+        value: value.into(),
+        help: help.into(),
+        kind,
+    }
+}
+
+fn head(label: &str) -> Row {
+    row(label, "", "", Kind::Head)
+}
+
+fn key(file: &Path, path: &[Seg]) -> Target {
+    Target::Key(file.to_path_buf(), path.to_vec())
+}
+
+fn number(target: Target, step: f64, range: [f64; 2], base: f64) -> Kind {
+    Kind::Number {
+        target,
+        step,
+        range,
+        whole: true,
+        base,
+        clear: false,
+        parent: None,
+    }
+}
+
+/// The row labelled `label` of an editor's rows.
+fn take(rows: &[Row], label: &str) -> Option<Row> {
+    rows.iter().find(|r| r.label == label).cloned()
+}
+
+fn takes(rows: &[Row], labels: &[&str]) -> Vec<Row> {
+    labels.iter().filter_map(|l| take(rows, l)).collect()
+}
+
+fn relabel(mut row: Row, label: String) -> Row {
+    row.label = label;
+    row
+}
+
+/// The game's own value and the recipe's for one field of a table record.
+fn table_value(v: &Value, path: &[Seg]) -> (Option<i64>, Option<i64>) {
+    let at = |root: &str| {
+        let mut full = vec![Seg::Key(match root {
+            "records" => "records",
+            _ => "game",
+        })];
+        full.extend_from_slice(path);
+        pages::get(v, &full).and_then(Value::as_i64)
+    };
+    (at("records"), at("game"))
+}
+
+/// A number of a table record: the recipe's value, and the game's beside it
+/// when they differ.
+fn table_number(
+    file: &Path,
+    v: &Value,
+    label: &str,
+    path: Vec<Seg>,
+    range: [f64; 2],
+    step: f64,
+    help: &str,
+) -> Row {
+    let (now, was) = table_value(v, &path);
+    let value = match (now, was) {
+        (Some(n), Some(w)) if n != w => format!("{n}  (game: {w})"),
+        (Some(n), _) => n.to_string(),
+        _ => "not set".into(),
+    };
+    let mut full = vec![Seg::Key("records")];
+    full.extend(path);
+    row(
+        label,
+        value,
+        format!("{help} Left and Right change it."),
+        number(
+            key(file, &full),
+            step,
+            range,
+            now.or(was).unwrap_or(0) as f64,
+        ),
+    )
+}
+
+/// The options of one of the game's tables to start a recipe from.
+fn table_options(rows: &[TableRow], list: &str, name: &str) -> Vec<Opt> {
+    rows.iter()
+        .map(|r| Opt {
+            label: r.label.clone(),
+            detail: r.detail.clone(),
+            value: {
+                let mut v = table_recipe(name, list, r);
+                if name.is_empty() {
+                    v["name"] = json!(r.label);
+                }
+                v
+            },
+        })
+        .collect()
+}
+
+fn ability_options(game: &GameData, none: bool) -> Vec<Opt> {
+    let mut out = Vec::new();
+    if none {
+        out.push(Opt {
+            label: "No ability".into(),
+            detail: String::new(),
+            value: json!(0),
+        });
+    }
+    out.extend(game.abilities.iter().map(|a| Opt {
+        label: a.name.clone(),
+        detail: format!("{} ability, {} AP", a.kind, a.ap),
+        value: json!(a.id),
+    }));
+    out
+}
+
+fn ability_name(game: &GameData, id: i64) -> String {
+    if id == 0 {
+        return "none".into();
+    }
+    game.abilities
+        .iter()
+        .find(|a| i64::from(a.id) == id)
+        .map(|a| a.name.clone())
+        .or_else(|| {
+            game.items
+                .iter()
+                .find(|i| i64::from(i.id) == id)
+                .map(|i| i.name.clone())
+        })
+        .unwrap_or_else(|| format!("item {id}"))
+}
+
+/// The rows of one step of one thing: the simple ones, and those "Show
+/// more" adds.
+pub fn step_rows(make: Make, step: Step, file: &Path, game: &GameData) -> (Vec<Row>, Vec<Row>) {
+    let v = pages::load(file);
+    let delete = row(
+        &format!("Delete this {}", make.one()),
+        "",
+        "Takes it out of the project. Press it twice.",
+        Kind::Do(Act::DeleteFile(file.to_path_buf())),
+    );
+    let raw = row(
+        "Open the recipe file",
+        "",
+        "Opens the recipe as text in your editor: every field, as the game reads it.",
+        Kind::Do(Act::OpenFolder(file.to_path_buf())),
+    );
+    match make {
+        Make::Ability => ability_rows(step, file, &v, game, delete, raw),
+        Make::Magic => magic_rows(step, file, &v, game, delete, raw),
+        Make::Item | Make::Keyblade => item_rows(make, step, file, &v, game, delete, raw),
+        Make::Text => match step {
+            Step::Basics => {
+                let all = pages::text(file, game);
+                let simple: Vec<Row> = all
+                    .iter()
+                    .filter(|r| r.kind != Kind::Head && !r.label.starts_with("Delete"))
+                    .cloned()
+                    .collect();
+                (simple, vec![delete, raw])
+            }
+            _ => (Vec::new(), Vec::new()),
+        },
+        Make::Enemy => enemy_rows(step, file, &v, game, delete, raw),
+        Make::Character => character_rows(step, file, &v, game, delete, raw),
+        Make::Drive => drive_rows(step, file, &v, game, delete, raw),
+        Make::Limit | Make::Summon => command_rows(make, step, file, &v, game, delete, raw),
+        Make::Map | Make::Sound => replace_rows(make, step, file, &v, game, delete, raw),
+        Make::Cutscene => match step {
+            Step::Basics => (
+                vec![
+                    row(
+                        "Name",
+                        pages::shown(v.get("name")),
+                        "What the plan is called in the Studio.",
+                        Kind::Text(key(file, &[Seg::Key("name")]), 40, false),
+                    ),
+                    row(
+                        "Where it plays",
+                        pages::shown(v.get("where")),
+                        "The world and room you mean it for, in your own words.",
+                        Kind::Text(key(file, &[Seg::Key("where")]), 80, false),
+                    ),
+                    row(
+                        "What happens",
+                        pages::shown(v.get("notes")),
+                        "The scene in a few lines: who is there, what is said and done.",
+                        Kind::Text(key(file, &[Seg::Key("notes")]), 400, false),
+                    ),
+                ],
+                vec![delete, raw],
+            ),
+            _ => (Vec::new(), Vec::new()),
+        },
+    }
+}
+
+fn name_row(file: &Path, v: &Value, most: usize, help: &str) -> Row {
+    row(
+        "Name",
+        pages::shown(v.get("name")),
+        help,
+        Kind::Text(key(file, &[Seg::Key("name")]), most, false),
+    )
+}
+
+fn ability_rows(
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let all = pages::attack(file, game);
+    let hits = v.get("hits").and_then(Value::as_array).map_or(0, Vec::len);
+    let per_hit = |labels: &[&str]| -> Vec<Row> {
+        (0..hits)
+            .flat_map(|i| {
+                let rows = pages::hit(file, i, game);
+                labels
+                    .iter()
+                    .filter_map(|l| take(&rows, l))
+                    .map(|r| {
+                        let label = format!("Hit {} · {}", i + 1, r.label.to_lowercase());
+                        relabel(r, label)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    match step {
+        Step::Basics => {
+            let mut simple = takes(&all, &["Ability name", "Help text", "AP cost"]);
+            simple.insert(
+                0,
+                relabel(
+                    take(&all, "Name").unwrap_or_else(|| name_row(file, v, 24, "")),
+                    "Move's name".into(),
+                ),
+            );
+            let mut more = takes(&all, &["New ability"]);
+            more.push(delete);
+            more.push(raw);
+            (simple, more)
+        }
+        Step::Stats => (
+            takes(&all, &["In the air", "Combo finisher"]),
+            takes(&all, &["Nearest target", "Farthest target", "Behaves like"]),
+        ),
+        Step::Effects => (per_hit(&["Power"]), per_hit(&["Copies the hit of"])),
+        Step::Animation => (takes(&all, &["Animation", "Speed"]), vec![raw]),
+        Step::Hitboxes => {
+            let mut simple = per_hit(&["First frame", "Last frame"]);
+            simple.extend(takes(&all, &["+ Add a hit"]));
+            (simple, per_hit(&["Delete this hit"]))
+        }
+        Step::Test | Step::Publish => (Vec::new(), Vec::new()),
+    }
+}
+
+fn magic_rows(
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let all = pages::spell(file, game);
+    // The numbers under "How it runs": the ones of reach and size are its
+    // hitbox; the rest are timing and motion.
+    let numbers: Vec<Row> = all
+        .iter()
+        .skip_while(|r| r.label != "HOW IT RUNS")
+        .skip(1)
+        .take_while(|r| r.kind != Kind::Head)
+        .cloned()
+        .collect();
+    let is_shape = |r: &Row| {
+        ["radius", "reach", "height", "grow"]
+            .iter()
+            .any(|w| r.label.to_lowercase().contains(w))
+    };
+    match step {
+        Step::Basics => (
+            takes(&all, &["Name", "Behaves and looks like"]),
+            vec![delete, raw],
+        ),
+        Step::Stats => {
+            let tier = v.get("tier").and_then(Value::as_u64).unwrap_or(1);
+            let level = row(
+                "Level",
+                format!("tier {tier}"),
+                "A spell is one tier (Fire, Fira, Firaga). For a spell that grows, make one per tier with Behaves and looks like set to each tier.",
+                Kind::Head,
+            );
+            (takes(&all, &["MP cost", "Power"]), vec![level])
+        }
+        Step::Hitboxes => (
+            numbers.iter().filter(|r| is_shape(r)).cloned().collect(),
+            numbers.iter().filter(|r| !is_shape(r)).cloned().collect(),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn item_rows(
+    make: Make,
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let all = pages::item(file, game);
+    let equipment = v
+        .get("game")
+        .and_then(|g| g.get("row"))
+        .and_then(Value::as_array)
+        .is_some_and(|r| !r.is_empty());
+    let has_entry = v.get("game").and_then(|g| g.get("entry")).is_some();
+    let entry = |field: &'static str| -> (i64, Option<i64>) {
+        let was = v
+            .get("game")
+            .and_then(|g| g.get("entry"))
+            .and_then(|e| e.get(field))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let now = v
+            .get("entry")
+            .and_then(|e| e.get(field))
+            .and_then(Value::as_i64);
+        (was, now)
+    };
+    let entry_number = |label: &str, field: &'static str, most: f64, help: &str| {
+        let (was, now) = entry(field);
+        row(
+            label,
+            match now {
+                Some(n) if n != was => format!("{n}  (game: {was})"),
+                _ => was.to_string(),
+            },
+            format!("{help} Left and Right change it."),
+            number(
+                key(file, &[Seg::Key("entry"), Seg::Key(field)]),
+                1.,
+                [0., most],
+                now.unwrap_or(was) as f64,
+            ),
+        )
+    };
+    // Another item's look, by picking that item: the value shown is the
+    // first item (this one first) that looks that way.
+    let own_kind = v
+        .get("game")
+        .and_then(|g| g.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let own_id = v.get("item").and_then(Value::as_u64);
+    let look_of = |label: &str, fields: &[&'static str], same_kind: bool, help: &str| {
+        let now: Map<String, Value> = fields
+            .iter()
+            .map(|f| {
+                let (was, now) = entry(f);
+                ((*f).to_owned(), json!(now.unwrap_or(was)))
+            })
+            .collect();
+        let mut options: Vec<Opt> = game
+            .tables
+            .items
+            .iter()
+            .filter_map(|r| {
+                let id = r.get("Id").and_then(Value::as_u64)? as u16;
+                let item = game
+                    .items
+                    .iter()
+                    .find(|i| i.id == id && !i.name.is_empty())?;
+                let kind = creator::game::item_kind(item.kind);
+                if same_kind && !kind.eq_ignore_ascii_case(&own_kind) {
+                    return None;
+                }
+                let mut value = Map::new();
+                for f in fields {
+                    value.insert((*f).to_owned(), r.get(*f).cloned().unwrap_or(json!(0)));
+                }
+                Some(Opt {
+                    label: item.name.clone(),
+                    detail: kind.to_owned(),
+                    value: Value::Object(value),
+                })
+            })
+            .collect();
+        // This item first, so its own look is the one named.
+        if let Some(at) = options.iter().position(|o| {
+            game.items
+                .iter()
+                .any(|i| Some(u64::from(i.id)) == own_id && i.name == o.label)
+        }) {
+            let own = options.remove(at);
+            options.insert(0, own);
+        }
+        let shown = options
+            .iter()
+            .find(|o| o.value.as_object() == Some(&now))
+            .map_or_else(
+                || {
+                    now.values()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                },
+                |o| format!("{}'s", o.label),
+            );
+        row(
+            label,
+            shown,
+            help,
+            Kind::Pick {
+                title: label.to_uppercase(),
+                options,
+                target: Target::MergeAt(file.to_path_buf(), vec![Seg::Key("entry")]),
+            },
+        )
+    };
+    let mut which = relabel(
+        take(&all, "Item").unwrap_or_else(|| head("")),
+        if make == Make::Keyblade {
+            "Starts from".into()
+        } else {
+            "Takes the place of".into()
+        },
+    );
+    which.help = format!(
+        "{} Your item takes this one's place: every item needs a count of its own in the save, and no free one is known yet, so a brand-new item cannot be added.",
+        which.help
+    );
+    match step {
+        Step::Basics => {
+            let mut simple = takes(&all, &["Name", "Description"]);
+            simple.insert(0, which);
+            let mut more = Vec::new();
+            if has_entry {
+                if make == Make::Keyblade {
+                    simple.push(look_of(
+                        "Model",
+                        &["Flag1", "Rank"],
+                        true,
+                        "Which Keyblade's model it shows: pick a Keyblade to use its model (the weapon entry an item points at).",
+                    ));
+                }
+                more.push(look_of(
+                    "Icon",
+                    &["Icon1"],
+                    false,
+                    "The small mark before its name in the menus: pick an item to use its mark.",
+                ));
+                more.push(look_of(
+                    "Picture",
+                    &["Picture"],
+                    false,
+                    "The picture the menus show of it (itempic): pick an item to use its picture.",
+                ));
+            } else {
+                more.push(row(
+                    "Icon, picture and model",
+                    "pick the item again",
+                    "This recipe was made before the Studio kept the item's whole record. Pick the item again under Takes the place of to change its icon, picture or model.",
+                    Kind::Head,
+                ));
+            }
+            more.push(delete);
+            more.push(raw);
+            (simple, more)
+        }
+        Step::Stats => {
+            if equipment {
+                let simple = if make == Make::Keyblade {
+                    takes(&all, &["Strength", "Magic"])
+                } else {
+                    takes(&all, &["Strength", "Magic", "AP"])
+                };
+                let more = if make == Make::Keyblade {
+                    takes(&all, &["AP"])
+                } else {
+                    Vec::new()
+                };
+                (simple, more)
+            } else if has_entry {
+                (
+                    vec![entry_number(
+                        "Effect amount",
+                        "Flag1",
+                        255.,
+                        "How much using it does: for a potion, how much it heals (the item's amount the game's item use reads).",
+                    )],
+                    vec![
+                        entry_number(
+                            "Effect amount, x256",
+                            "Rank",
+                            255.,
+                            "The high byte of the same amount, for amounts over 255.",
+                        ),
+                        entry_number(
+                            "Price to buy",
+                            "ShopBuy",
+                            65535.,
+                            "What a shop asks for it.",
+                        ),
+                        entry_number(
+                            "Price to sell",
+                            "ShopSell",
+                            65535.,
+                            "What a shop pays for it.",
+                        ),
+                    ],
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        }
+        Step::Effects => {
+            if equipment {
+                let mut more = Vec::new();
+                if make == Make::Keyblade {
+                    more.push(row(
+                        "+ Make a custom ability",
+                        "",
+                        "Starts a new Ability in this project. A made ability is turned on from the Abilities menu; tying it to this Keyblade needs its item number, which is given only as the game loads the mod, so that link is not built yet.",
+                        Kind::Do(Act::Make(Make::Ability)),
+                    ));
+                }
+                (takes(&all, &["Ability"]), more)
+            } else if has_entry {
+                (
+                    Vec::new(),
+                    vec![entry_number(
+                        "Command it runs",
+                        "Command",
+                        65535.,
+                        "The command using it runs (a number of the game's command table).",
+                    )],
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// The record of a table recipe whose first record is `records[0]`.
+fn first_record_label(v: &Value, game_rows: &[TableRow]) -> String {
+    let id = |r: &Value| (r.get("Id").cloned(), r.get("Character").cloned());
+    let now = v.get("game").and_then(|g| g.get(0)).map(id);
+    game_rows
+        .iter()
+        .find(|r| Some(id(&Value::Object(r.record.clone()))) == now)
+        .map_or_else(|| "the game's record".to_owned(), |r| r.label.clone())
+}
+
+fn enemy_rows(
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let rec = |field: &'static str| vec![Seg::At(0), Seg::Key(field)];
+    match step {
+        Step::Basics => (
+            vec![
+                name_row(file, v, 40, "What this change is called in the Studio."),
+                row(
+                    "Enemy",
+                    first_record_label(v, &game.tables.enemies),
+                    "Which of the game's enemies this changes. Picking another starts over from that enemy's own numbers.",
+                    Kind::Pick {
+                        title: "WHICH ENEMY".into(),
+                        options: table_options(&game.tables.enemies, "enmp", ""),
+                        target: Target::Whole(file.to_path_buf()),
+                    },
+                ),
+            ],
+            vec![delete, raw],
+        ),
+        Step::Stats => {
+            let mut more = vec![
+                table_number(
+                    file,
+                    v,
+                    "Damage cap",
+                    rec("MaxDamage"),
+                    [0., 65535.],
+                    100.,
+                    "The most one hit can take, per 10000 of its HP.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Least damage",
+                    rec("MinDamage"),
+                    [0., 65535.],
+                    10.,
+                    "The least one hit takes, per 10000 of its HP.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Bonus level",
+                    rec("BonusLevel"),
+                    [0., 65535.],
+                    1.,
+                    "The bonus row its defeat grants.",
+                ),
+            ];
+            for pool in 1..4 {
+                more.push(table_number(
+                    file,
+                    v,
+                    &format!("HP pool {}", pool + 1),
+                    vec![Seg::At(0), Seg::Key("Health"), Seg::At(pool)],
+                    [0., 65535.],
+                    10.,
+                    "Another HP bar, for an enemy with several (percent of its level's HP).",
+                ));
+            }
+            (
+                vec![
+                    table_number(
+                        file,
+                        v,
+                        "HP",
+                        vec![Seg::At(0), Seg::Key("Health"), Seg::At(0)],
+                        [0., 65535.],
+                        10.,
+                        "Its HP as percent of the HP its level gives (100 is the game's usual).",
+                    ),
+                    table_number(
+                        file,
+                        v,
+                        "Level",
+                        rec("Level"),
+                        [0., 99.],
+                        1.,
+                        "Its level; 0 takes the world's battle level.",
+                    ),
+                    table_number(
+                        file,
+                        v,
+                        "EXP",
+                        rec("Experience"),
+                        [0., 65535.],
+                        1.,
+                        "How many times its level's EXP a defeat gives.",
+                    ),
+                ],
+                more,
+            )
+        }
+        Step::Effects => {
+            let weak = |label: &str, field: &'static str| {
+                table_number(
+                    file,
+                    v,
+                    label,
+                    rec(field),
+                    [0., 1000.],
+                    10.,
+                    "Percent of a hit of this kind it takes: 100 normal, 0 immune, 200 double.",
+                )
+            };
+            (
+                vec![
+                    weak("Physical", "PhysicalWeakness"),
+                    weak("Fire", "FireWeakness"),
+                    weak("Blizzard", "IceWeakness"),
+                    weak("Thunder", "ThunderWeakness"),
+                ],
+                vec![
+                    weak("Dark", "DarkWeakness"),
+                    weak("Light", "LightWeakness"),
+                    weak("Everything else", "GeneralWeakness"),
+                    table_number(
+                        file,
+                        v,
+                        "Drops (prize table)",
+                        rec("Prize"),
+                        [0., 65535.],
+                        1.,
+                        "The prize table its defeat scatters (orbs and items); 0 drops nothing.",
+                    ),
+                ],
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+fn character_rows(
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let rec = |field: &'static str| vec![Seg::At(0), Seg::Key(field)];
+    match step {
+        Step::Basics => (
+            vec![
+                name_row(file, v, 40, "What this change is called in the Studio."),
+                row(
+                    "Character",
+                    first_record_label(v, &game.tables.characters),
+                    "Whose starting record this changes. Picking another starts over from that record.",
+                    Kind::Pick {
+                        title: "WHICH CHARACTER".into(),
+                        options: table_options(&game.tables.characters, "plrp", ""),
+                        target: Target::Whole(file.to_path_buf()),
+                    },
+                ),
+            ],
+            vec![delete, raw],
+        ),
+        Step::Stats => (
+            vec![
+                table_number(file, v, "HP", rec("Hp"), [1., 255.], 5., "HP at the start."),
+                table_number(file, v, "MP", rec("Mp"), [0., 255.], 5., "MP at the start."),
+                table_number(
+                    file,
+                    v,
+                    "Strength",
+                    rec("Strength"),
+                    [0., 255.],
+                    1.,
+                    "Strength at the start.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Magic",
+                    rec("Magic"),
+                    [0., 255.],
+                    1.,
+                    "Magic at the start.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Defense",
+                    rec("Defense"),
+                    [0., 255.],
+                    1.,
+                    "Defense at the start.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "AP",
+                    rec("Ap"),
+                    [0., 255.],
+                    1.,
+                    "Ability points at the start.",
+                ),
+            ],
+            vec![
+                table_number(
+                    file,
+                    v,
+                    "Armor slots",
+                    rec("ArmorSlotMax"),
+                    [0., 8.],
+                    1.,
+                    "How many armor slots.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Accessory slots",
+                    rec("AccessorySlotMax"),
+                    [0., 8.],
+                    1.,
+                    "How many accessory slots.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Item slots",
+                    rec("ItemSlotMax"),
+                    [0., 8.],
+                    1.,
+                    "How many item slots.",
+                ),
+            ],
+        ),
+        Step::Effects => {
+            let list = pages::get(v, &[Seg::Key("records"), Seg::At(0), Seg::Key("Items")])
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut options = ability_options(game, true);
+            options.extend(
+                game.items
+                    .iter()
+                    .filter(|i| !i.name.is_empty() && i.kind != data::creations::ABILITY_KIND)
+                    .map(|i| Opt {
+                        label: i.name.clone(),
+                        detail: creator::game::item_kind(i.kind).to_owned(),
+                        value: json!(i.id),
+                    }),
+            );
+            let mut simple = Vec::new();
+            let mut first_empty = true;
+            for (i, item) in list.iter().enumerate() {
+                let id = item.as_i64().unwrap_or(0);
+                if id == 0 {
+                    if !first_empty {
+                        continue;
+                    }
+                    first_empty = false;
+                }
+                simple.push(row(
+                    &format!("Starts with {}", i + 1),
+                    if id == 0 {
+                        "+ add".into()
+                    } else {
+                        ability_name(game, id)
+                    },
+                    "An ability or item it has from the start.",
+                    Kind::Pick {
+                        title: "STARTS WITH".into(),
+                        options: options.clone(),
+                        target: key(
+                            file,
+                            &[
+                                Seg::Key("records"),
+                                Seg::At(0),
+                                Seg::Key("Items"),
+                                Seg::At(i),
+                            ],
+                        ),
+                    },
+                ));
+            }
+            let (more, simple) = if simple.len() > 6 {
+                let rest = simple.split_off(6);
+                (rest, simple)
+            } else {
+                (Vec::new(), simple)
+            };
+            (simple, more)
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// The form of a Drive recipe, by the name the table uses.
+fn drive_form(v: &Value) -> Option<&'static str> {
+    let records = v.get("records")?.as_object()?;
+    let name = records.keys().next()?;
+    creator::game::FORMS.iter().copied().find(|f| f == name)
+}
+
+fn drive_rows(
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let form = drive_form(v);
+    let levels = form
+        .and_then(|f| v.get("records")?.get(f)?.as_array().cloned())
+        .unwrap_or_default();
+    let level_number =
+        |i: usize, label: String, field: &'static str, most: f64, step: f64, help: &str| {
+            let form = form.unwrap_or("Valor");
+            table_number_at(
+                file,
+                v,
+                &label,
+                vec![Seg::Key(form), Seg::At(i), Seg::Key(field)],
+                [0., most],
+                step,
+                help,
+            )
+        };
+    match step {
+        Step::Basics => {
+            let options = game
+                .tables
+                .forms
+                .iter()
+                .map(|(f, levels)| Opt {
+                    label: f.clone(),
+                    detail: format!("{} levels", levels.len()),
+                    value: drive_recipe(&format!("{f} levels"), f, levels),
+                })
+                .collect();
+            (
+                vec![
+                    name_row(file, v, 40, "What this change is called in the Studio."),
+                    row(
+                        "Form",
+                        form.unwrap_or("?"),
+                        "Which Drive form's levels this changes (Summon is the summons' levels). Picking another starts over from that form's own.",
+                        Kind::Pick {
+                            title: "WHICH FORM".into(),
+                            options,
+                            target: Target::Whole(file.to_path_buf()),
+                        },
+                    ),
+                ],
+                vec![delete, raw],
+            )
+        }
+        Step::Stats => (
+            (0..levels.len())
+                .map(|i| {
+                    level_number(
+                        i,
+                        format!("Level {} EXP", i + 1),
+                        "Experience",
+                        1_000_000.,
+                        10.,
+                        "The form EXP this level needs.",
+                    )
+                })
+                .collect(),
+            (0..levels.len())
+                .map(|i| {
+                    level_number(
+                        i,
+                        format!("Level {} growth", i + 1),
+                        "GrowthAbilityLevel",
+                        255.,
+                        1.,
+                        "The level of the growth ability this form level gives.",
+                    )
+                })
+                .collect(),
+        ),
+        Step::Effects => (
+            (0..levels.len())
+                .map(|i| {
+                    let path = [
+                        Seg::Key("records"),
+                        Seg::Key(form.unwrap_or("Valor")),
+                        Seg::At(i),
+                        Seg::Key("Ability"),
+                    ];
+                    let id = pages::get(v, &path).and_then(Value::as_i64).unwrap_or(0);
+                    row(
+                        &format!("Level {} ability", i + 1),
+                        ability_name(game, id),
+                        "The ability reaching this level gives.",
+                        Kind::Pick {
+                            title: format!("LEVEL {} ABILITY", i + 1),
+                            options: ability_options(game, true),
+                            target: key(file, &path),
+                        },
+                    )
+                })
+                .collect(),
+            Vec::new(),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// A number of a table recipe at any path under `records`.
+fn table_number_at(
+    file: &Path,
+    v: &Value,
+    label: &str,
+    path: Vec<Seg>,
+    range: [f64; 2],
+    step: f64,
+    help: &str,
+) -> Row {
+    table_number(file, v, label, path, range, step, help)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn command_rows(
+    make: Make,
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    let rows = if make == Make::Limit {
+        &game.tables.limits
+    } else {
+        &game.tables.summons
+    };
+    let rec = |field: &'static str| vec![Seg::At(0), Seg::Key(field)];
+    match step {
+        Step::Basics => {
+            let mut simple = Vec::new();
+            if v.get("texts").and_then(|t| t.get(0)).is_some() {
+                let was = pages::shown(pages::get(
+                    v,
+                    &[Seg::Key("texts"), Seg::At(0), Seg::Key("was")],
+                ));
+                simple.push(row(
+                    "Name",
+                    pages::shown(pages::get(
+                        v,
+                        &[Seg::Key("texts"), Seg::At(0), Seg::Key("text")],
+                    )),
+                    format!("Its name in the command menu. The game's own: {was}."),
+                    Kind::Text(
+                        key(file, &[Seg::Key("texts"), Seg::At(0), Seg::Key("text")]),
+                        40,
+                        false,
+                    ),
+                ));
+            }
+            simple.push(row(
+                if make == Make::Limit {
+                    "Limit"
+                } else {
+                    "Summon"
+                },
+                first_record_label(v, rows),
+                "Which one this changes. Picking another starts over from its own.",
+                Kind::Pick {
+                    title: format!("WHICH {}", make.one().to_uppercase()),
+                    options: table_options(rows, "cmd", ""),
+                    target: Target::Whole(file.to_path_buf()),
+                },
+            ));
+            (simple, vec![delete, raw])
+        }
+        Step::Stats => (
+            vec![table_number(
+                file,
+                v,
+                "Cost",
+                rec("Cost"),
+                [0., 255.],
+                1.,
+                "What it costs to use (MP for a limit, as the command table has it).",
+            )],
+            vec![
+                table_number(
+                    file,
+                    v,
+                    "Time",
+                    rec("Time"),
+                    [0., 65535.],
+                    30.,
+                    "A limit's gauge time, in 60ths of a second.",
+                ),
+                table_number(
+                    file,
+                    v,
+                    "Priority",
+                    rec("Priority"),
+                    [0., 255.],
+                    1.,
+                    "Its place among commands offered at once.",
+                ),
+            ],
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// A room's file in words.
+fn room_words(path: &str) -> String {
+    let stem = path.trim_start_matches("map/").trim_end_matches(".map");
+    let (code, room) = stem.split_at(stem.len().min(2));
+    creator::game::WORLDS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map_or_else(|| path.to_owned(), |(_, w)| format!("{w}, room {room}"))
+}
+
+/// A music or sound file in words.
+fn sound_words(path: &str) -> String {
+    if let Some(n) = path
+        .strip_prefix("bgm/music")
+        .and_then(|r| r.strip_suffix(".win32.scd"))
+    {
+        format!("Music {n}")
+    } else if let Some(n) = path
+        .strip_prefix("se/se")
+        .and_then(|r| r.strip_suffix(".win32.scd"))
+    {
+        format!("Sound bank {n}")
+    } else {
+        path.to_owned()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_rows(
+    make: Make,
+    step: Step,
+    file: &Path,
+    v: &Value,
+    game: &GameData,
+    delete: Row,
+    raw: Row,
+) -> (Vec<Row>, Vec<Row>) {
+    if step != Step::Basics {
+        return (Vec::new(), Vec::new());
+    }
+    let replaces = pages::shown(v.get("replaces"));
+    let (paths, words): (Vec<String>, fn(&str) -> String) = if make == Make::Map {
+        (game.tables.maps.clone(), room_words)
+    } else {
+        (
+            game.tables
+                .music
+                .iter()
+                .chain(&game.tables.sounds)
+                .cloned()
+                .collect(),
+            sound_words,
+        )
+    };
+    let options = paths
+        .iter()
+        .map(|p| Opt {
+            label: words(p),
+            detail: p.clone(),
+            value: json!(p),
+        })
+        .collect();
+    let own = v.get("file").and_then(Value::as_str);
+    let expected = format!("{}/{replaces}", crate::mods::FILES);
+    let own_words = match own {
+        None => "none yet".to_owned(),
+        Some(f) if f != expected => "chosen for another one: choose it again".to_owned(),
+        Some(f) => f.rsplit('/').next().unwrap_or(f).to_owned(),
+    };
+    (
+        vec![
+            name_row(file, v, 40, "What this is called in the Studio."),
+            row(
+                "Replaces",
+                words(&replaces),
+                "The game's file yours takes the place of.",
+                Kind::Pick {
+                    title: "REPLACES".into(),
+                    options,
+                    target: key(file, &[Seg::Key("replaces")]),
+                },
+            ),
+            row(
+                "Your file",
+                own_words,
+                if make == Make::Map {
+                    "Choose your .map file, made in another program. The Studio copies it into the project under the game's own path."
+                } else {
+                    "Choose your .scd file (the PC version's sound format), made in another program. The Studio copies it into the project under the game's own path."
+                },
+                Kind::Do(Act::PickFile(file.to_path_buf())),
+            ),
+        ],
+        vec![
+            row(
+                "Game's path",
+                replaces.clone(),
+                "Where the game keeps the file yours replaces.",
+                Kind::Head,
+            ),
+            delete,
+            raw,
+        ],
+    )
+}
+
+/// The rows the flow shows now: the step's simple rows, with the more rows
+/// under a heading when "Show more" is open.
+pub fn rows(k: &Kit) -> Vec<Row> {
+    let Some(f) = &k.flow else {
+        return Vec::new();
+    };
+    let step = f.step();
+    if step == Step::Publish {
+        return match super::mod_of(&k.sel) {
+            Some(folder) => pages::one_mod(&folder)
+                .into_iter()
+                .filter(|r| r.kind != Kind::Head)
+                .collect(),
+            None => Vec::new(),
+        };
+    }
+    let (mut simple, more) = step_rows(f.make, step, &f.file, &k.game);
+    if f.more && !more.is_empty() {
+        simple.push(head("MORE"));
+        simple.extend(more);
+    }
+    simple
+}
+
+/// How many "Show more" rows the step has.
+pub fn more_count(k: &Kit) -> usize {
+    k.flow.as_ref().map_or(0, |f| {
+        if matches!(f.step(), Step::Test | Step::Publish) {
+            0
+        } else {
+            step_rows(f.make, f.step(), &f.file, &k.game).1.len()
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Making and moving.
+
+/// Opens the flow on a thing, at a step.
+pub fn open(k: &mut Kit, make: Make, file: PathBuf, step: usize) {
+    k.picker = false;
+    k.flow = Some(Flow {
+        make,
+        file: file.clone(),
+        step,
+        more: false,
+    });
+    k.place = super::Place::Studio;
+    k.tool = super::Tool::Project;
+    super::select(k, sel_of(make, file));
+}
+
+/// A new thing of a kind in the open project, made from its starter and
+/// opened at Basics.
+pub fn create(k: &mut Kit, make: Make) {
+    let Some(folder) = super::current_project(k) else {
+        super::actions::fail(
+            k,
+            "There is no project to add to.",
+            "Make or open a project first.",
+            Some(("New Project".into(), Ui::NewProject)),
+        );
+        return;
+    };
+    let value = match starter(make, &folder, &k.game) {
+        Ok(value) => value,
+        Err(why) => {
+            super::actions::fail(
+                k,
+                &format!("A new {} could not be made.", make.one()),
+                why,
+                None,
+            );
+            return;
+        }
+    };
+    let kind = make.folder();
+    let before = pages::recipes(&folder, kind);
+    let done = super::put(&Target::Create(folder.clone(), kind), Some(value));
+    let made = pages::recipes(&folder, kind)
+        .into_iter()
+        .find(|f| !before.contains(f));
+    match (done, made) {
+        (Ok(()), Some(file)) => {
+            let name = pages::title(&file);
+            super::output::say(
+                k,
+                super::output::Level::Info,
+                super::output::From::Studio,
+                format!("Made {name} ({}).", make.title()),
+            );
+            open(k, make, file, 0);
+        }
+        (Err(why), _) => super::actions::fail(k, "It could not be saved.", why, None),
+        (Ok(()), None) => {}
+    }
+}
+
+/// To a step of the open flow.
+pub fn go(k: &mut Kit, step: usize) {
+    let Some(f) = k.flow.as_mut() else {
+        return;
+    };
+    let last = f.make.steps().len() - 1;
+    f.step = step.min(last);
+    f.more = false;
+    k.cursor = 0;
+    k.scroll = 0;
+    if f.step() == Step::Publish {
+        k.share_project = super::mod_of(&k.sel);
+    }
+    super::refresh(k);
+}
+
+/// Back to the list of the project's things.
+pub fn leave(k: &mut Kit) {
+    k.flow = None;
+    k.picker = false;
+    if let Some(folder) = super::current_project(k) {
+        super::select(k, Sel::Mod(folder));
+    }
+}
+
+/// The chosen file copied into the project in place of the game's.
+pub fn chosen_file(k: &mut Kit, file: &Path, chosen: &Path) {
+    let v = pages::load(file);
+    let Some(replaces) = v.get("replaces").and_then(Value::as_str).map(str::to_owned) else {
+        return;
+    };
+    let wanted = if replaces.ends_with(".map") {
+        "map"
+    } else {
+        "scd"
+    };
+    let right = chosen
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(wanted));
+    if !right {
+        super::actions::fail(
+            k,
+            "That is not the right kind of file.",
+            format!("{replaces} can only be replaced by a .{wanted} file."),
+            None,
+        );
+        return;
+    }
+    let folder = pages::mod_of(file);
+    let relative = format!("{}/{replaces}", crate::mods::FILES);
+    let target = folder.join(&relative);
+    if let Some(dir) = target.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    super::remember(&target);
+    match std::fs::copy(chosen, &target) {
+        Ok(_) => {
+            let done = super::put(&key(file, &[Seg::Key("file")]), Some(json!(relative)));
+            super::say(k, done.map(|()| "Your file is in the project.".to_owned()));
+            super::refresh(k);
+        }
+        Err(e) => super::actions::fail(k, "The file could not be copied.", e.to_string(), None),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing.
+
+/// A row's height on a step page.
+pub const ROW_H: f32 = 34.;
+
+/// Where the parts of a flow page are: the content's rectangle, the first
+/// row's top, and how many rows fit.
+pub struct Page {
+    pub area: Rect,
+    pub rows_top: f32,
+    pub rows: usize,
+}
+
+const HEAD_H: f32 = 104.;
+const FOOT_H: f32 = 56.;
+
+pub fn page(k: &Kit) -> Page {
+    let m = Layout::of(k).center;
+    let area = [m[0], m[1] + HEAD_H, m[2], m[3] - HEAD_H - FOOT_H];
+    let mut top = area[1] + 66.;
+    if let Some(t) = timeline_box(k) {
+        top = t[1] + t[3] + 10.;
+    }
+    // The help line and the Show more button under the rows.
+    let room = area[1] + area[3] - top - 64.;
+    Page {
+        area,
+        rows_top: top,
+        rows: (room / ROW_H).max(1.) as usize,
+    }
+}
+
+/// The timeline's place on an ability's Hitboxes step (the centre's frame
+/// the timeline is laid out in: its top is `CARD_H` above the bars).
+pub fn timeline_box(k: &Kit) -> Option<Rect> {
+    let f = k.flow.as_ref()?;
+    if f.make != Make::Ability || f.step() != Step::Hitboxes || k.store.classic {
+        return None;
+    }
+    let m = Layout::of(k).center;
+    let v = pages::load(&f.file);
+    let hits = v.get("hits").and_then(Value::as_array).map_or(0, Vec::len);
+    // The tracks `timeline` lays out: the animation, the copied
+    // animation's own windows where there is room, then the hits.
+    let mut tracks = hits;
+    if let Some(a) = pages::animation_of(v.get("animation"), &k.game) {
+        tracks += 1;
+        for (windows, room) in [(&a.hits, 9), (&a.combo, 7), (&a.free, 6)] {
+            if !windows.is_empty() && hits < room {
+                tracks += 1;
+            }
+        }
+    }
+    let top = m[1] + HEAD_H + 62.;
+    Some([
+        m[0] + 12.,
+        top,
+        m[2] - 24.,
+        58. + tracks.max(1) as f32 * super::TRACK_STEP + 24.,
+    ])
+}
+
+/// The centre's frame the timeline code lays itself out in, so its own
+/// drawing and dragging land in `timeline_box`.
+pub fn timeline_frame(k: &Kit) -> Option<Rect> {
+    timeline_box(k).map(|b| [b[0], b[1] - super::CARD_H, b[2], b[3] + super::CARD_H])
+}
+
+pub fn draw(k: &Kit, c: &mut Ctx) {
+    let m = Layout::of(k).center;
+    c.fill(m, theme::BG, 1.);
+    match &k.flow {
+        Some(f) => flow_page(k, c, f, m),
+        None if k.picker || super::current_project(k).is_some_and(|p| things(&p).is_empty()) => {
+            picker(k, c, m)
+        }
+        None => match super::current_project(k) {
+            Some(folder) => list(k, c, m, &folder),
+            None => nothing_open(c, m),
+        },
+    }
+}
+
+fn nothing_open(c: &mut Ctx, m: Rect) {
+    let cx = m[0] + m[2] / 2.;
+    c.icon(Icon::Studio, [cx, m[1] + 150.], 48., theme::SKY, 0.5);
+    c.write(
+        Face::Bold,
+        20.,
+        [cx, m[1] + 196.],
+        0.5,
+        "No project open",
+        theme::INK,
+        1.,
+    );
+    c.write(
+        Face::Plain,
+        14.,
+        [cx, m[1] + 226.],
+        0.5,
+        "Make a project, then choose what to make in it.",
+        theme::SOFT,
+        1.,
+    );
+    c.button(
+        [cx - 80., m[1] + 260., 160., 38.],
+        "New Project",
+        Some(Icon::Plus),
+        Btn::Primary,
+        Some(Ui::NewProject),
+    );
+}
+
+/// "What do you want to make?": a card for every kind.
+fn picker(k: &Kit, c: &mut Ctx, m: Rect) {
+    let x = m[0] + 24.;
+    c.write(
+        Face::Bold,
+        22.,
+        [x, m[1] + 18.],
+        0.,
+        "What do you want to make?",
+        theme::INK,
+        1.,
+    );
+    c.write(
+        Face::Plain,
+        13.5,
+        [x, m[1] + 52.],
+        0.,
+        "Every kind walks the same steps: Basics, Stats, Effects, Animation, Hitboxes where it hits, Test, Publish.",
+        theme::SOFT,
+        1.,
+    );
+    if super::current_project(k).is_some_and(|p| !things(&p).is_empty()) {
+        c.button(
+            [m[0] + m[2] - 150., m[1] + 16., 126., 32.],
+            "Back to list",
+            Some(Icon::List),
+            Btn::Quiet,
+            Some(Ui::FlowList),
+        );
+    }
+    let cols = 4.;
+    let gap = 12.;
+    let w = ((m[2] - 48. - gap * (cols - 1.)) / cols).floor();
+    let h = 104.;
+    for (i, make) in ALL.iter().enumerate() {
+        let (col, line) = ((i % 4) as f32, (i / 4) as f32);
+        let r = [x + col * (w + gap), m[1] + 86. + line * (h + gap), w, h];
+        let (hot, _) = c.hit(r, Ui::FlowNew(*make), theme::CORNER);
+        c.panel(r, if hot { theme::RAISED } else { theme::PANEL });
+        c.icon(make.icon(), [r[0] + 26., r[1] + 28.], 22., theme::SKY, 1.);
+        c.write(
+            Face::Bold,
+            15.,
+            [r[0] + 48., r[1] + 17.],
+            0.,
+            make.title(),
+            theme::INK,
+            1.,
+        );
+        c.para(
+            Face::Plain,
+            12.5,
+            [r[0] + 14., r[1] + 46.],
+            w - 28.,
+            make.line(),
+            theme::SOFT,
+            2,
+        );
+        let (badge, colour) = make.badge();
+        c.write(
+            Face::Body,
+            11.5,
+            [r[0] + w - 12., r[1] + h - 20.],
+            1.,
+            badge,
+            colour,
+            1.,
+        );
+    }
+}
+
+/// The project's things, each opening its own flow, and Add another.
+fn list(k: &Kit, c: &mut Ctx, m: Rect, folder: &Path) {
+    let x = m[0] + 24.;
+    let name = c.fit(Face::Bold, 22., &pages::mod_name(folder), m[2] - 420.);
+    c.write(Face::Bold, 22., [x, m[1] + 18.], 0., &name, theme::INK, 1.);
+    c.write(
+        Face::Plain,
+        13.5,
+        [x, m[1] + 52.],
+        0.,
+        "Things in this mod",
+        theme::SOFT,
+        1.,
+    );
+    let right = m[0] + m[2] - 24.;
+    play_buttons(k, c, right, m[1] + 16.);
+    c.button(
+        [right - 380., m[1] + 16., 150., 34.],
+        "Add another",
+        Some(Icon::Plus),
+        Btn::Plain,
+        Some(Ui::FlowPick),
+    );
+    let all = things(folder);
+    let first = k.list_scroll.min(all.len().saturating_sub(1));
+    let mut y = m[1] + 84.;
+    let bottom = m[1] + m[3] - 20.;
+    let count = all.len();
+    for (n, (make, file)) in all.into_iter().enumerate().skip(first) {
+        if y + 48. > bottom {
+            let more = count - n;
+            c.write(
+                Face::Plain,
+                12.,
+                [m[0] + m[2] - 24., bottom - 4.],
+                1.,
+                &format!("{more} more below: scroll"),
+                theme::FAINT,
+                1.,
+            );
+            break;
+        }
+        let r = [x, y, m[2] - 48., 46.];
+        let (hot, _) = c.hit(r, Ui::FlowOpen(file.clone()), theme::CORNER);
+        c.panel(r, if hot { theme::RAISED } else { theme::PANEL });
+        c.icon(make.icon(), [r[0] + 24., r[1] + 23.], 16., theme::SKY, 1.);
+        let title = c.fit(Face::Body, 15., &pages::title(&file), r[2] * 0.45);
+        c.write(
+            Face::Body,
+            15.,
+            [r[0] + 46., c.mid(r[1], r[3], 15.)],
+            0.,
+            &title,
+            theme::INK,
+            1.,
+        );
+        c.write(
+            Face::Plain,
+            13.,
+            [r[0] + r[2] * 0.52, c.mid(r[1], r[3], 13.)],
+            0.,
+            make.title(),
+            theme::SOFT,
+            1.,
+        );
+        let good = reads_right(make, &file);
+        let (icon, colour, words) = if good {
+            (Icon::Check, theme::GOOD, "Reads right")
+        } else {
+            (Icon::Warn, theme::WARN, "Needs a fix")
+        };
+        c.icon(icon, [r[0] + r[2] - 110., r[1] + 23.], 11., colour, 1.);
+        c.write(
+            Face::Plain,
+            12.5,
+            [r[0] + r[2] - 98., c.mid(r[1], r[3], 12.5)],
+            0.,
+            words,
+            colour,
+            1.,
+        );
+        y += 54.;
+    }
+}
+
+/// Whether a thing's recipe reads right as written.
+pub fn reads_right(make: Make, file: &Path) -> bool {
+    match make {
+        Make::Ability => pages::reads_right(file, recipe::ATTACKS),
+        Make::Magic => pages::reads_right(file, recipe::SPELLS),
+        Make::Item | Make::Keyblade => pages::reads_right(file, tables::ITEMS),
+        Make::Text => pages::reads_right(file, tables::TEXTS),
+        Make::Map | Make::Sound | Make::Cutscene => {
+            plain_problem(&std::fs::read(file).unwrap_or_default()).is_none()
+        }
+        _ => tables::table(&std::fs::read(file).unwrap_or_default()).is_ok(),
+    }
+}
+
+/// Play (or Stop while the game runs), right-aligned at `right`.
+fn play_buttons(k: &Kit, c: &mut Ctx, right: f32, y: f32) {
+    if k.run.is_some() {
+        c.button(
+            [right - 100., y, 100., 34.],
+            "Stop",
+            Some(Icon::Stop),
+            Btn::Plain,
+            Some(Ui::StopGame),
+        );
+        c.button(
+            [right - 222., y, 114., 34.],
+            "Reload",
+            Some(Icon::Restore),
+            Btn::Quiet,
+            Some(Ui::ReloadGame),
+        );
+    } else {
+        c.button(
+            [right - 100., y, 100., 34.],
+            "Play",
+            Some(Icon::Play),
+            Btn::Primary,
+            Some(Ui::Play),
+        );
+    }
+}
+
+fn reach_words(reach: Reach) -> (Icon, u32, String) {
+    match reach {
+        Reach::Game => (Icon::Check, theme::GOOD, "Works in the game".into()),
+        Reach::Untried => (
+            Icon::Info,
+            theme::SKY,
+            "Goes into the game's files; not watched in play yet".into(),
+        ),
+        Reach::Not(why) => (
+            Icon::Warn,
+            theme::WARN,
+            format!("Not in the game yet: {why}."),
+        ),
+        Reach::Unused(why) => (
+            Icon::Info,
+            theme::FAINT,
+            format!("Nothing to set here: {why}."),
+        ),
+    }
+}
+
+fn step_words(make: Make, step: Step) -> &'static str {
+    match step {
+        Step::Basics => "What it is and what it is called.",
+        Step::Stats => match make {
+            Make::Ability => {
+                "When it is used: on the ground or in the air, and how far the target is."
+            }
+            _ => "Its numbers.",
+        },
+        Step::Effects => match make {
+            Make::Ability => {
+                "How hard each hit lands, and the hit it copies (knockback, element, effect)."
+            }
+            Make::Enemy => "What hurts it, and what it drops.",
+            Make::Character => "What it has from the start.",
+            Make::Drive => "The ability each level gives.",
+            Make::Keyblade | Make::Item => "What it gives or does.",
+            _ => "What it does.",
+        },
+        Step::Animation => match make {
+            Make::Ability => "The animation it plays and how fast.",
+            _ => "How it moves.",
+        },
+        Step::Hitboxes => match make {
+            Make::Ability => "When the weapon hits: drag the blue bars, or set the frames below.",
+            _ => "How far it reaches and how big it is.",
+        },
+        Step::Test => "Play it in the game with only this project on.",
+        Step::Publish => "Make one file players can put in their mods folder.",
+    }
+}
+
+fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
+    let x = m[0] + 24.;
+    let right = m[0] + m[2] - 24.;
+    let steps = f.make.steps();
+    let step = f.step();
+    // The thing and its kind.
+    let title = c.fit(Face::Bold, 20., &pages::title(&f.file), m[2] - 460.);
+    c.write(Face::Bold, 20., [x, m[1] + 12.], 0., &title, theme::INK, 1.);
+    let what = c.fit(
+        Face::Plain,
+        12.5,
+        &format!("{} · {}", f.make.title(), f.make.made_as()),
+        m[2] - 420.,
+    );
+    c.write(
+        Face::Plain,
+        12.5,
+        [x, m[1] + 40.],
+        0.,
+        &what,
+        theme::FAINT,
+        1.,
+    );
+    play_buttons(k, c, right, m[1] + 12.);
+    c.button(
+        [right - 340., m[1] + 12., 106., 34.],
+        "All things",
+        Some(Icon::List),
+        Btn::Quiet,
+        Some(Ui::FlowList),
+    );
+    // The step bar.
+    let mut sx = x;
+    let sy = m[1] + 64.;
+    for (i, s) in steps.iter().enumerate() {
+        let word = format!("{}  {}", i + 1, s.word());
+        let w = c.measure(Face::Body, 13., &word) + 26.;
+        let r = [sx, sy, w, 28.];
+        let (hot, _) = c.hit(r, Ui::FlowStep(i), 14.);
+        let on = i == f.step;
+        let fill = if on {
+            theme::SELECT
+        } else if hot {
+            theme::RAISED
+        } else {
+            theme::PANEL
+        };
+        c.round(
+            r,
+            14.,
+            if on { theme::SKY } else { theme::LINE },
+            if on { 0.9 } else { 1. },
+        );
+        c.round(grow(r, -1.), 13., fill, 1.);
+        let ink = if on {
+            theme::INK
+        } else if i < f.step {
+            theme::SOFT
+        } else {
+            theme::FAINT
+        };
+        c.write(
+            Face::Body,
+            13.,
+            [r[0] + w / 2., c.mid(r[1], r[3], 13.)],
+            0.5,
+            &word,
+            ink,
+            1.,
+        );
+        sx += w;
+        if i + 1 < steps.len() {
+            c.icon(Icon::Right, [sx + 9., sy + 14.], 8., theme::FAINT, 1.);
+            sx += 18.;
+        }
+    }
+    c.fill([m[0], m[1] + HEAD_H - 1., m[2], 1.], theme::LINE, 1.);
+    // The step's heading and whether it reaches the game.
+    let p = page(k);
+    let a = p.area;
+    c.write(
+        Face::Bold,
+        17.,
+        [x, a[1] + 12.],
+        0.,
+        step.word(),
+        theme::INK,
+        1.,
+    );
+    let sw = c.measure(Face::Bold, 17., step.word());
+    c.write(
+        Face::Plain,
+        13.5,
+        [x + sw + 14., a[1] + 15.],
+        0.,
+        step_words(f.make, step),
+        theme::SOFT,
+        1.,
+    );
+    if !matches!(step, Step::Test | Step::Publish) {
+        let (icon, colour, words) = reach_words(f.make.reach(step));
+        c.icon(icon, [x + 7., a[1] + 48.], 11., colour, 1.);
+        let words = c.fit(Face::Plain, 12.5, &words, a[2] - 70.);
+        c.write(
+            Face::Plain,
+            12.5,
+            [x + 20., a[1] + 40.],
+            0.,
+            &words,
+            colour,
+            1.,
+        );
+    }
+    match step {
+        Step::Test => test_page(k, c, f, &p),
+        Step::Publish => publish_page(k, c, &p),
+        _ => {
+            if let Some(b) = timeline_box(k) {
+                c.panel(b, theme::BG_LOW);
+                super::draw::timeline_view(k, c);
+            }
+            rows_page(k, c, f, &p);
+        }
+    }
+    // Back and Next.
+    let fy = m[1] + m[3] - FOOT_H + 10.;
+    c.fill([m[0], fy - 10., m[2], 1.], theme::LINE, 1.);
+    c.button(
+        [x, fy, 110., 36.],
+        "Back",
+        None,
+        Btn::Plain,
+        (f.step > 0).then_some(Ui::FlowStep(f.step.saturating_sub(1))),
+    );
+    let note = format!("Step {} of {} · {}", f.step + 1, steps.len(), step.word());
+    c.write(
+        Face::Plain,
+        12.5,
+        [m[0] + m[2] / 2., c.mid(fy, 36., 12.5)],
+        0.5,
+        &note,
+        theme::FAINT,
+        1.,
+    );
+    if f.step + 1 < steps.len() {
+        let next = format!("Next: {}", steps[f.step + 1].word());
+        let w = c.measure(Face::Body, 14., &next) + 40.;
+        c.button(
+            [right - w, fy, w, 36.],
+            &next,
+            None,
+            Btn::Primary,
+            Some(Ui::FlowStep(f.step + 1)),
+        );
+    } else {
+        c.button(
+            [right - 150., fy, 150., 36.],
+            "Done",
+            Some(Icon::Check),
+            Btn::Plain,
+            Some(Ui::FlowList),
+        );
+    }
+}
+
+/// A step's rows as a short form: label, value, and its control.
+fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
+    let a = p.area;
+    let x = a[0] + 24.;
+    let w = a[2] - 48.;
+    let value_x = x + (w * 0.36).round();
+    let first = k.scroll.min(k.rows.len());
+    let mouse = c.mouse;
+    if k.rows.is_empty() {
+        let words = match f.make.reach(f.step()) {
+            Reach::Not(_) | Reach::Unused(_) => "Nothing to set on this step. Next goes on.",
+            _ => "Nothing to set here yet.",
+        };
+        c.write(
+            Face::Plain,
+            14.,
+            [x, p.rows_top + 6.],
+            0.,
+            words,
+            theme::SOFT,
+            1.,
+        );
+    }
+    for (line, i) in (first..k.rows.len()).take(p.rows).enumerate() {
+        let r = &k.rows[i];
+        let y = p.rows_top + line as f32 * ROW_H;
+        let rr = [x, y, w, ROW_H - 4.];
+        if r.kind == Kind::Head {
+            if r.value.is_empty() {
+                c.label([x + 4., y + 12.], &r.label);
+            } else {
+                c.write(
+                    Face::Plain,
+                    13.5,
+                    [x + 12., c.mid(y, ROW_H - 4., 13.5)],
+                    0.,
+                    &r.label,
+                    theme::SOFT,
+                    1.,
+                );
+                c.write(
+                    Face::Body,
+                    13.5,
+                    [value_x, c.mid(y, ROW_H - 4., 13.5)],
+                    0.,
+                    &r.value,
+                    theme::FAINT,
+                    1.,
+                );
+            }
+            continue;
+        }
+        let on = i == k.cursor;
+        let (hot, _) = c.hit(rr, Ui::Row(i), 6.);
+        if on {
+            c.round(rr, 6., theme::SELECT, 1.);
+            c.fill([rr[0], rr[1] + 6., 3., rr[3] - 12.], theme::SKY, 1.);
+        } else if hot || mouse.is_some_and(|mm| inside(rr, mm)) {
+            c.round(rr, 6., theme::RAISED, 1.);
+        } else {
+            c.round(rr, 6., theme::PANEL, 1.);
+        }
+        let ty = c.mid(y, ROW_H - 4., 14.);
+        let action = matches!(r.kind, Kind::Do(_)) && r.value.is_empty();
+        let label = c.fit(Face::Plain, 14., &r.label, value_x - x - 24.);
+        c.write(
+            Face::Plain,
+            14.,
+            [x + 14., ty],
+            0.,
+            &label,
+            if action { theme::SKY } else { theme::SOFT },
+            1.,
+        );
+        let typing = k
+            .typing
+            .as_ref()
+            .filter(|t| on && t.purpose.asks().is_none() && !matches!(t.purpose, Purpose::Ws(_)));
+        let value = match typing {
+            Some(t) => format!(
+                "{}{}",
+                t.text,
+                if (k.now * 2.) as i32 % 2 == 0 {
+                    "|"
+                } else {
+                    " "
+                }
+            ),
+            None => r.value.clone(),
+        };
+        let numberish = matches!(r.kind, Kind::Number { .. } | Kind::Tri(_));
+        let room = w - (value_x - x) - if numberish { 90. } else { 40. };
+        let value = c.fit(Face::Body, 14., &value, room);
+        c.write(
+            Face::Body,
+            14.,
+            [value_x, ty],
+            0.,
+            &value,
+            if typing.is_some() {
+                theme::SKY
+            } else {
+                theme::INK
+            },
+            1.,
+        );
+        let end = x + w;
+        match r.kind {
+            Kind::Number { .. } | Kind::Tri(_) => {
+                for (n, (word, by)) in [("-", -1), ("+", 1)].into_iter().enumerate() {
+                    let b = [end - 72. + n as f32 * 36., y + 3., 30., ROW_H - 10.];
+                    let (hot, _) = c.hit(b, Ui::RowStep(i, by), 5.);
+                    c.round(b, 5., if hot { 0x46464c } else { theme::RAISED }, 1.);
+                    c.write(
+                        Face::Bold,
+                        15.,
+                        [b[0] + 15., c.mid(b[1], b[3], 15.)],
+                        0.5,
+                        word,
+                        theme::INK,
+                        1.,
+                    );
+                }
+            }
+            Kind::Pick { .. } => c.icon(
+                Icon::Down,
+                [end - 18., y + (ROW_H - 4.) / 2.],
+                9.,
+                theme::SOFT,
+                1.,
+            ),
+            Kind::Do(_) if !r.value.is_empty() => c.icon(
+                Icon::Folder,
+                [end - 18., y + (ROW_H - 4.) / 2.],
+                12.,
+                theme::SOFT,
+                1.,
+            ),
+            Kind::Text(..) => c.icon(
+                Icon::Code,
+                [end - 18., y + (ROW_H - 4.) / 2.],
+                11.,
+                theme::FAINT,
+                1.,
+            ),
+            _ => {}
+        }
+    }
+    let shown_end = first + p.rows;
+    let bottom = a[1] + a[3];
+    if shown_end < k.rows.len() {
+        c.write(
+            Face::Plain,
+            11.5,
+            [x + w, bottom - 62.],
+            1.,
+            "more below: scroll",
+            theme::FAINT,
+            1.,
+        );
+    }
+    // Show more.
+    let more = more_count(k);
+    if more > 0 {
+        let words = if f.more {
+            "Show less".to_owned()
+        } else {
+            format!("Show more ({more})")
+        };
+        c.button(
+            [x, bottom - 58., 170., 30.],
+            &words,
+            Some(if f.more { Icon::Up } else { Icon::Down }),
+            Btn::Quiet,
+            Some(Ui::FlowMore),
+        );
+    }
+    // The help of the row under the cursor, and the check.
+    let help = k.rows.get(k.cursor).map_or("", |r| r.help.as_str());
+    c.para(
+        Face::Plain,
+        12.5,
+        [x + 190., bottom - 56.],
+        w - 190.,
+        help,
+        theme::SOFT,
+        2,
+    );
+    let (icon, colour, line) = match (&k.problem, k.checking) {
+        (Some(problem), _) => (Icon::Warn, theme::WARN, format!("Needs a fix: {problem}")),
+        (None, true) => (
+            Icon::History,
+            theme::SOFT,
+            "Checking against the game...".to_owned(),
+        ),
+        (None, false) => {
+            let against = k
+                .flow
+                .as_ref()
+                .and_then(|f| kind_of(&f.file))
+                .is_some_and(|kind| {
+                    kind == recipe::ATTACKS
+                        || kind == tables::ITEMS
+                        || kind == recipe::SPELLS
+                        || tables::TABLE_KINDS.contains(&kind)
+                });
+            let line = if against && !k.game.attacks.is_empty() {
+                "Ready: the installed game's files take it"
+            } else {
+                "Reads right"
+            };
+            (Icon::Check, theme::GOOD, line.to_owned())
+        }
+    };
+    c.icon(icon, [x + 7., bottom - 12.], 10., colour, 1.);
+    let line = c.fit(Face::Plain, 12., &line, w - 30.);
+    c.write(
+        Face::Plain,
+        12.,
+        [x + 20., bottom - 20.],
+        0.,
+        &line,
+        colour,
+        1.,
+    );
+}
+
+/// What to look for in the game, kind by kind.
+fn test_words(make: Make, file: &Path) -> String {
+    match make {
+        Make::Ability => "Play opens the test room with your ability turned on. Attack the Shadow: your move is tried just before the one it behaves like.".into(),
+        Make::Magic => "Play opens the test room. Open Magic in the command menu: your spell is listed after the game's six.".into(),
+        Make::Item | Make::Keyblade => "Play opens the test room. Open the menu to see the item's name, numbers and look.".into(),
+        Make::Enemy => {
+            let v = pages::load(file);
+            let shadow = pages::get(&v, &[Seg::Key("game"), Seg::At(0), Seg::Key("Id")])
+                .and_then(Value::as_i64)
+                == Some(34);
+            if shadow {
+                "Play opens the test room, whose enemy is a Shadow: fight it to feel your change.".into()
+            } else {
+                "The test room's enemy is a Shadow. Your enemy is changed wherever it appears in the game; Play from title to meet it.".into()
+            }
+        }
+        Make::Character => "Play opens the test room. Sora's own starting record shows in the HP and MP gauges.".into(),
+        Make::Drive => "Play opens the test room; Drive into the form and gain EXP to reach the changed levels.".into(),
+        Make::Limit | Make::Summon => "Play opens the test room; the command shows its name and cost where the game offers it.".into(),
+        Make::Map => "Play from title and walk to the room you replaced.".into(),
+        Make::Sound => "Play from title and go where the track or sound plays.".into(),
+        Make::Cutscene => "Nothing of a cutscene plan reaches the game yet, so there is nothing to see in play.".into(),
+        Make::Text => "Play opens the test room. Open the menus to read your words.".into(),
+    }
+}
+
+fn test_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
+    let a = p.area;
+    let x = a[0] + 24.;
+    let w = a[2] - 48.;
+    let y = a[1] + 72.;
+    c.para(
+        Face::Plain,
+        14.5,
+        [x, y],
+        w,
+        &test_words(f.make, &f.file),
+        theme::INK,
+        3,
+    );
+    let by = y + 54.;
+    if k.run.is_some() {
+        c.button(
+            [x, by, 150., 40.],
+            "Stop",
+            Some(Icon::Stop),
+            Btn::Plain,
+            Some(Ui::StopGame),
+        );
+        c.button(
+            [x + 160., by, 170., 40.],
+            "Reload changes",
+            Some(Icon::Restore),
+            Btn::Plain,
+            Some(Ui::ReloadGame),
+        );
+    } else {
+        c.button(
+            [x, by, 150., 40.],
+            "Play",
+            Some(Icon::Play),
+            Btn::Primary,
+            Some(Ui::Play),
+        );
+        c.button(
+            [x + 160., by, 170., 40.],
+            "Play from title",
+            Some(Icon::Home),
+            Btn::Plain,
+            Some(Ui::PlayTitle),
+        );
+    }
+    c.button(
+        [x + 340., by, 190., 40.],
+        "Check the project",
+        Some(Icon::Shield),
+        Btn::Quiet,
+        Some(Ui::CheckProject),
+    );
+    // The thing's own check.
+    let (icon, colour, line) = match (&k.problem, k.checking) {
+        (Some(problem), _) => (
+            Icon::Warn,
+            theme::WARN,
+            format!("Needs a fix first: {problem}"),
+        ),
+        (None, true) => (
+            Icon::History,
+            theme::SOFT,
+            "Checking against the game...".to_owned(),
+        ),
+        (None, false) => (Icon::Check, theme::GOOD, "This one reads right.".to_owned()),
+    };
+    c.icon(icon, [x + 7., by + 66.], 11., colour, 1.);
+    c.para(
+        Face::Plain,
+        13.5,
+        [x + 22., by + 58.],
+        w - 30.,
+        &line,
+        colour,
+        2,
+    );
+    // The log.
+    let ly = by + 100.;
+    c.label([x, ly], "Log");
+    let log = [x, ly + 20., w, a[1] + a[3] - ly - 30.];
+    c.panel(log, theme::BG_LOW);
+    let lines: Vec<&super::output::Line> = k.output.lines.iter().rev().take(40).collect();
+    let fits = ((log[3] - 16.) / 17.).max(0.) as usize;
+    let shown: Vec<&&super::output::Line> = lines.iter().take(fits).collect();
+    for (n, line) in shown.iter().rev().enumerate() {
+        let colour = match line.level {
+            super::output::Level::Error => theme::BAD,
+            super::output::Level::Warn => theme::WARN,
+            super::output::Level::Good => theme::GOOD,
+            _ => theme::SOFT,
+        };
+        let text = format!("{}  {}", line.from.word(), line.text);
+        let text = c.fit(Face::Mono, 11.5, &text, log[2] - 24.);
+        c.write(
+            Face::Mono,
+            11.5,
+            [log[0] + 12., log[1] + 8. + n as f32 * 17.],
+            0.,
+            &text,
+            colour,
+            1.,
+        );
+    }
+    c.button(
+        [log[0] + log[2] - 210., ly - 6., 100., 24.],
+        "Copy log",
+        None,
+        Btn::Quiet,
+        Some(Ui::OutCopy),
+    );
+    c.button(
+        [log[0] + log[2] - 104., ly - 6., 104., 24.],
+        "Full Output",
+        None,
+        Btn::Quiet,
+        Some(Ui::Panel(super::Panel::Output)),
+    );
+}
+
+fn publish_page(k: &Kit, c: &mut Ctx, p: &Page) {
+    let a = p.area;
+    let x = a[0] + 24.;
+    let Some(folder) = super::mod_of(&k.sel) else {
+        return;
+    };
+    let m = pages::load(&folder.join("mod.json"));
+    let text = |key: &str| m.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    let typing = |field: Field| {
+        k.typing
+            .as_ref()
+            .filter(|t| matches!(t.purpose, Purpose::Ws(f) if f == field))
+            .map(|t| t.text.clone())
+    };
+    let left = super::share::left_to_do(k, &folder);
+    let mut y = a[1] + 76.;
+    let lx = x + 130.;
+    let fw = (a[2] * 0.56).min(560.);
+    let mark = |c: &mut Ctx, y: f32, ok: bool| {
+        let (icon, colour) = if ok {
+            (Icon::Check, theme::GOOD)
+        } else {
+            (Icon::Warn, theme::WARN)
+        };
+        c.icon(icon, [x + 6., y + 9.], 11., colour, 1.);
+    };
+    let field = |c: &mut Ctx, y: f32, label: &str, key: &str, hint: &str, f: Field, ok: bool| {
+        mark(c, y, ok);
+        c.write(Face::Body, 13.5, [x + 20., y], 0., label, theme::SOFT, 1.);
+        c.field(
+            [lx, y - 7., fw, 30.],
+            "",
+            &text(key),
+            hint,
+            typing(f).as_deref(),
+            Ui::Type(f),
+            false,
+        );
+    };
+    field(
+        c,
+        y,
+        "Title",
+        "name",
+        "What players will see",
+        Field::ShareTitle,
+        !text("name").trim().is_empty(),
+    );
+    y += 40.;
+    field(
+        c,
+        y,
+        "Description",
+        "description",
+        "One or two sentences on what it changes",
+        Field::ShareDescription,
+        text("description").trim().len() >= 12,
+    );
+    y += 40.;
+    let logo = folder.join(m.get("logo").and_then(Value::as_str).unwrap_or("logo.png"));
+    let cover = k.pictures.get(&logo).copied().flatten();
+    mark(
+        c,
+        y,
+        logo.is_file() && !k.pictures.get(&logo).is_some_and(Option::is_none),
+    );
+    c.write(Face::Body, 13.5, [x + 20., y], 0., "Cover", theme::SOFT, 1.);
+    if let Some((sheet, size)) = cover {
+        c.picture([lx, y - 8., 54., 32.], sheet, size);
+    }
+    c.button(
+        [lx + 64., y - 7., 150., 30.],
+        "Choose picture",
+        Some(Icon::Image),
+        Btn::Plain,
+        Some(Ui::ShareCover),
+    );
+    y += 40.;
+    let tags: Vec<String> = m
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|t| {
+            t.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    mark(c, y, !tags.is_empty());
+    c.write(Face::Body, 13.5, [x + 20., y], 0., "Tags", theme::SOFT, 1.);
+    let mut tx = lx;
+    for tag in super::share::TAGS {
+        let w = c.chip_width(tag);
+        c.chip(
+            [tx, y - 5., w, 26.],
+            tag,
+            tags.iter().any(|t| t == tag),
+            Some(Ui::ShareTagToggle(tag.to_owned())),
+        );
+        tx += w + 6.;
+    }
+    y += 40.;
+    let version = text("version");
+    let has_note = !left.iter().any(|l| l.contains("changelog"));
+    field(
+        c,
+        y,
+        "Version",
+        "version",
+        "1.0",
+        Field::ShareVersion,
+        !version.is_empty() && has_note,
+    );
+    c.button(
+        [lx + fw + 10., y - 7., 150., 30.],
+        if has_note {
+            "New version"
+        } else {
+            "Write its note"
+        },
+        Some(Icon::Plus),
+        Btn::Plain,
+        Some(Ui::ShareBump),
+    );
+    y += 56.;
+    let ready = left.is_empty();
+    c.button(
+        [x, y, 180., 42.],
+        "Export .kh2mod",
+        Some(Icon::Export),
+        Btn::Primary,
+        ready.then_some(Ui::ShareExport),
+    );
+    let (icon, colour, words) = match left.first() {
+        Some(first) => (Icon::Warn, theme::WARN, format!("Still to do: {first}")),
+        None => (
+            Icon::Check,
+            theme::GOOD,
+            "Ready: the file goes to the mods folder's exported folder.".to_owned(),
+        ),
+    };
+    c.icon(icon, [x + 200., y + 21.], 11., colour, 1.);
+    c.write(
+        Face::Plain,
+        13.5,
+        [x + 214., c.mid(y, 42., 13.5)],
+        0.,
+        &words,
+        colour,
+        1.,
+    );
+    if let Some(done) = &k.exported {
+        let words = format!("Last export: {}", done.display());
+        let words = c.fit(Face::Plain, 12., &words, a[2] - 60.);
+        c.write(Face::Plain, 12., [x, y + 54.], 0., &words, theme::FAINT, 1.);
+    }
+    c.button(
+        [x, a[1] + a[3] - 40., 240., 30.],
+        "Show more: the full page",
+        Some(Icon::Down),
+        Btn::Quiet,
+        Some(Ui::Go(super::Place::Share)),
+    );
+}

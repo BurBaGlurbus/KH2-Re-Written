@@ -66,6 +66,10 @@ pub struct ItemChange {
     pub row: Option<Vec<i64>>,
     /// Message id and text, for `msg/us/sys.bar`.
     pub texts: Vec<(u16, String)>,
+    /// The item's own record (`Items` of the `item` list) as YAML, when the
+    /// recipe's `entry` changes it: a potion's effect amount, the icon, the
+    /// picture, a weapon's model entry. Absent in recipes made before.
+    pub entry: Option<String>,
 }
 
 /// What a text recipe changes.
@@ -182,14 +186,53 @@ pub fn item(text: &[u8]) -> Result<ItemChange, Problem> {
             Some(row)
         }
     };
-    if row.is_none() && texts.is_empty() {
+    // The item's own record, whole, when it differs from the game's.
+    let entry = match v.get("entry") {
+        None | Some(Value::Null) => None,
+        Some(entry) if Some(entry) == game.get("entry") => None,
+        Some(Value::Object(map)) => {
+            let Some(Value::Object(was)) = game.get("entry") else {
+                return Err(problem(
+                    "game.entry",
+                    "is missing",
+                    "the game's own record of the item, which the Studio writes",
+                ));
+            };
+            let mut whole = was.clone();
+            for (key, value) in map {
+                if !was.contains_key(key) {
+                    return Err(problem(
+                        &format!("entry.{key}"),
+                        "is not a field of the item's record",
+                        "a field of game.entry",
+                    ));
+                }
+                whole.insert(key.clone(), value.clone());
+            }
+            let mut yaml = String::from(
+                "Items:
+",
+            );
+            records_yaml(&[Value::Object(whole)], "entry", &mut yaml)?;
+            Some(yaml)
+        }
+        Some(_) => {
+            return Err(problem("entry", "is not a block", "{ \"Icon1\": 1, ... }"));
+        }
+    };
+    if row.is_none() && texts.is_empty() && entry.is_none() {
         return Err(problem(
             "",
             "changes nothing",
             "a new name, description or number",
         ));
     }
-    Ok(ItemChange { name, row, texts })
+    Ok(ItemChange {
+        name,
+        row,
+        texts,
+        entry,
+    })
 }
 
 /// A text recipe as written.
@@ -252,6 +295,16 @@ pub fn messages_yaml(texts: &[(u16, String)]) -> String {
         .collect()
 }
 
+/// What an item recipe changes in the `item` list, as OpenKH's YAML: the
+/// item's record and its numbers row, each when it changes.
+pub fn item_yaml(change: &ItemChange) -> Option<String> {
+    let mut out = change.entry.clone().unwrap_or_default();
+    if let Some(row) = &change.row {
+        out.push_str(&stats_yaml(row));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// An item's numbers row as OpenKH's `item` list.
 pub fn stats_yaml(row: &[i64]) -> String {
     let mut out = String::from("Stats:\n");
@@ -262,9 +315,233 @@ pub fn stats_yaml(row: &[i64]) -> String {
     out
 }
 
+// Recipes that start from a copy of one record of one of the game's tables
+// (KH2 Mod Studio's enemies, characters and forms, Drives, limits and
+// summons): the whole record as the game has it, with the creator's changes
+// in place, given to the game as the change an OpenKH `listpatch` of that
+// table makes. [rewrite design]
+//
+// ```json
+// { "name": "Tough Shadow", "list": "enmp",
+//   "records": [ { "Id": 34, "Level": 1, "Health": [300, ...], ... } ],
+//   "game":    [ { "Id": 34, "Level": 1, "Health": [100, ...], ... } ],
+//   "texts":   [ { "id": 12345, "text": "Cure-all", "was": "Curaga" } ] }
+// ```
+//
+// A Drive form's levels (`"list": "fmlv"`) are a map from the form to its
+// levels, as OpenKH writes them: `{ "Valor": [ { "FormLevel": 2,
+// "Ability": 98, "Experience": 80, "GrowthAbilityLevel": 1 } ] }`.
+
+pub const ENEMIES: &str = "create/enemies";
+pub const CHARACTERS: &str = "create/characters";
+pub const DRIVES: &str = "create/drives";
+pub const LIMITS: &str = "create/limits";
+pub const SUMMONS: &str = "create/summons";
+/// The folders of table recipes.
+pub const TABLE_KINDS: [&str; 5] = [ENEMIES, CHARACTERS, DRIVES, LIMITS, SUMMONS];
+
+/// The tables a table recipe may change, and the game file each is in.
+pub const TABLES: [(&str, &str); 4] = [
+    ("enmp", "00battle.bin"),
+    ("plrp", "00battle.bin"),
+    ("fmlv", "00battle.bin"),
+    ("cmd", "03system.bin"),
+];
+
+/// What a table recipe changes, ready for the game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableChange {
+    pub name: String,
+    /// The game file (`00battle.bin`) and its table (`enmp`).
+    pub file: String,
+    pub list: String,
+    /// The records as an OpenKH `listpatch` list.
+    pub yaml: String,
+    /// Message id and text, for `msg/us/sys.bar`.
+    pub texts: Vec<(u16, String)>,
+}
+
+/// One value of a record as YAML: a number, quoted text, or a one-line list.
+fn yaml_scalar(value: &Value, field: &str) -> Result<String, Problem> {
+    Ok(match value {
+        Value::Number(n) => n.to_string(),
+        Value::String(text) => quoted(text),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "0".to_owned(),
+        Value::Array(items) => {
+            let mut parts = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                if item.is_array() || item.is_object() {
+                    return Err(problem(
+                        &format!("{field}[{i}]"),
+                        "is a list or block",
+                        "a number or text",
+                    ));
+                }
+                parts.push(yaml_scalar(item, field)?);
+            }
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(_) => {
+            return Err(problem(field, "is a block", "a number, text or a list"));
+        }
+    })
+}
+
+/// A list of records as YAML, each record's fields on lines of their own.
+fn records_yaml(records: &[Value], field: &str, out: &mut String) -> Result<(), Problem> {
+    for (i, record) in records.iter().enumerate() {
+        let at = format!("{field}[{i}]");
+        let map = record
+            .as_object()
+            .filter(|m| !m.is_empty())
+            .ok_or_else(|| problem(&at, "is not a block of named values", "{ \"Id\": 1, ... }"))?;
+        for (n, (key, value)) in map.iter().enumerate() {
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(problem(
+                    &format!("{at}.{key}"),
+                    "is not a field name",
+                    "letters and digits",
+                ));
+            }
+            out.push_str(if n == 0 { "- " } else { "  " });
+            out.push_str(key);
+            out.push_str(": ");
+            out.push_str(&yaml_scalar(value, &format!("{at}.{key}"))?);
+            out.push('\n');
+        }
+    }
+    Ok(())
+}
+
+/// The change the game makes for a table recipe: its records as a
+/// `listpatch` of the table's entry (a list, type 2) in the game file.
+/// `what` names it in the game's messages.
+pub fn list_edit(change: &TableChange, what: &str) -> data::mod_files::Change {
+    use data::mod_files::{BarEdit, Change, Source};
+    Change::Bar(vec![BarEdit {
+        name: change.list.clone(),
+        index: 0,
+        entry_type: 2,
+        content: Change::Lists(vec![(
+            Source::Made {
+                name: what.to_owned(),
+                bytes: std::sync::Arc::new(change.yaml.clone().into_bytes()),
+            },
+            change.list.clone(),
+        )]),
+    }])
+}
+
+/// A table recipe as written.
+pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
+    let v = read_json(text)?;
+    let list = v
+        .get("list")
+        .and_then(Value::as_str)
+        .ok_or_else(|| problem("list", "is missing", "the table's name, such as enmp"))?;
+    let Some((list, file)) = TABLES.iter().find(|(l, _)| *l == list) else {
+        return Err(problem(
+            "list",
+            "is not a table the Studio changes",
+            "enmp, plrp, fmlv or cmd",
+        ));
+    };
+    let records = v.get("records").ok_or_else(|| {
+        problem(
+            "records",
+            "is missing",
+            "the records as the game is to have them",
+        )
+    })?;
+    let mut yaml = String::new();
+    match (records, *list) {
+        (Value::Object(forms), "fmlv") => {
+            for (form, levels) in forms {
+                let levels = levels.as_array().ok_or_else(|| {
+                    problem(
+                        &format!("records.{form}"),
+                        "is not a list",
+                        "the form's levels",
+                    )
+                })?;
+                yaml.push_str(&format!("{form}:\n"));
+                records_yaml(levels, &format!("records.{form}"), &mut yaml)?;
+            }
+        }
+        (Value::Array(records), list) if list != "fmlv" => {
+            records_yaml(records, "records", &mut yaml)?;
+        }
+        _ => {
+            return Err(problem(
+                "records",
+                "is not written the way this table takes it",
+                "a list of records (a map of form to levels for fmlv)",
+            ));
+        }
+    }
+    if yaml.is_empty() {
+        return Err(problem("records", "is empty", "at least one record"));
+    }
+    let mut texts = Vec::new();
+    for (i, entry) in v
+        .get("texts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let id = entry
+            .get("id")
+            .ok_or_else(|| problem(&format!("texts[{i}].id"), "is missing", "a message number"))?;
+        let id = whole(id, &format!("texts[{i}].id"), 0x7fff)? as u16;
+        let words = entry.get("text").unwrap_or(&Value::Null);
+        texts.push((id, text_of(words, &format!("texts[{i}].text"))?));
+    }
+    Ok(TableChange {
+        name: v
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Change")
+            .to_owned(),
+        file: (*file).to_owned(),
+        list: (*list).to_owned(),
+        yaml,
+        texts,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table recipe of a synthetic enemy row comes back from the game's
+    /// own list reader with the changed number and the rest as it was.
+    #[test]
+    fn table_recipe_changes_one_record() {
+        // A two-row enmp table: version 2, count 2, rows of 0x5c bytes.
+        let mut old = vec![2, 0, 0, 0, 2, 0, 0, 0];
+        for id in [33u16, 34] {
+            let mut row = vec![0u8; 0x5c];
+            row[0..2].copy_from_slice(&id.to_le_bytes());
+            row[2] = 1;
+            row[4] = 100;
+            row[0x56] = 7;
+            old.extend(row);
+        }
+        let mut record = data::game_lists::records("enmp", &old).unwrap()[1].clone();
+        record["Health"][0] = serde_json::json!(300);
+        let recipe = serde_json::json!({ "name": "Tough", "list": "enmp", "records": [record] });
+        let change = table(recipe.to_string().as_bytes()).unwrap();
+        assert_eq!(change.file, "00battle.bin");
+        let parsed = data::yaml_subset::parse(&change.yaml).unwrap();
+        let new = data::game_lists::patch("enmp", &old, &parsed).unwrap();
+        assert_eq!(new.len(), old.len());
+        let rows = data::game_lists::records("enmp", &new).unwrap();
+        assert_eq!(rows[1]["Health"][0], 300);
+        assert_eq!(rows[1]["Experience"], 7);
+        assert_eq!(rows[0]["Health"][0], 100);
+    }
 
     /// An item recipe of synthetic numbers keeps the game's row but for the
     /// numbers it names, and its texts become a message list.

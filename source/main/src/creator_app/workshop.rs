@@ -55,6 +55,12 @@ pub struct Store {
     pub show_properties: bool,
     #[serde(default = "yes")]
     pub show_output: bool,
+    /// The panels were hidden once for the linear creation flow.
+    #[serde(default)]
+    pub flow_layout: bool,
+    /// The many-panel editor in place of the flow (View, Classic editor).
+    #[serde(default)]
+    pub classic: bool,
 }
 
 fn yes() -> bool {
@@ -75,9 +81,11 @@ impl Default for Store {
             tips_dismissed: Vec::new(),
             last_project: None,
             text_scale: 100,
-            show_explorer: true,
-            show_properties: true,
-            show_output: true,
+            show_explorer: false,
+            show_properties: false,
+            show_output: false,
+            flow_layout: true,
+            classic: false,
         }
     }
 }

@@ -93,17 +93,14 @@ pub(super) fn read_edits(
         warnings,
     ) {
         let what = format!("{mod_name}: item recipe {}", item.name);
-        if let Some(row) = &item.row {
+        if let Some(yaml) = tables::item_yaml(&item) {
             out.push(super::ModEdits {
                 path: "03system.bin".to_owned(),
                 change: Change::Bar(vec![BarEdit {
                     name: "item".to_owned(),
                     index: 0,
                     entry_type: 2,
-                    content: Change::Lists(vec![(
-                        made(what.clone(), tables::stats_yaml(row)),
-                        "item".to_owned(),
-                    )]),
+                    content: Change::Lists(vec![(made(what.clone(), yaml), "item".to_owned())]),
                 }]),
             });
         }
@@ -120,6 +117,28 @@ pub(super) fn read_edits(
     ) {
         let what = format!("{mod_name}: text recipe {}", text.name);
         out.push(message_edit(what, &text.file, &text.texts));
+    }
+    // Enemies, characters and forms, Drives, limits and summons: a copy of
+    // one of the game's records with the creator's changes, as the
+    // `listpatch` of that table. A mod without these folders reads as
+    // before.
+    for folder in tables::TABLE_KINDS {
+        for change in read_kind(
+            mod_name,
+            contents,
+            &format!("{folder}/"),
+            &|_: &str, _: &str, text: &[u8]| tables::table(text),
+            warnings,
+        ) {
+            let what = format!("{mod_name}: {} recipe {}", change.list, change.name);
+            out.push(super::ModEdits {
+                path: change.file.clone(),
+                change: tables::list_edit(&change, &what),
+            });
+            if !change.texts.is_empty() {
+                out.push(message_edit(what, "sys", &change.texts));
+            }
+        }
     }
     out
 }

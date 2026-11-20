@@ -121,6 +121,267 @@ impl Game {
         )?;
         Ok((d.width, d.height, d.pixels_rgba))
     }
+
+    /// Whether the game has a file at `path` (found by its name, not read).
+    pub fn exists(&self, path: &str) -> bool {
+        self.library
+            .lock()
+            .is_ok_and(|library| library.find(path).is_some())
+    }
+}
+
+type Record = serde_json::Map<String, serde_json::Value>;
+
+/// One record of one of the game's tables that a creation of KH2 Mod Studio
+/// starts from a copy of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableRow {
+    pub label: String,
+    pub detail: String,
+    pub record: Record,
+    /// The name of the row's command (limits and summons): its message id
+    /// and words.
+    pub text: Option<(u16, String)>,
+}
+
+/// The game's records that KH2 Mod Studio's enemies, characters and forms,
+/// Drives, limits and summons start from, and the files that its maps and
+/// sounds replace.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TableRows {
+    pub enemies: Vec<TableRow>,
+    pub characters: Vec<TableRow>,
+    /// Each form of the Drive table by OpenKH's name for it, with its
+    /// levels' records in the table's order.
+    pub forms: Vec<(String, Vec<Record>)>,
+    /// Limits and summons: the command record each runs.
+    pub limits: Vec<TableRow>,
+    pub summons: Vec<TableRow>,
+    /// The game's items, every field (for the item editor's Show more).
+    pub items: Vec<Record>,
+    /// Rooms (`map/<world><room>.map`), music (`bgm/musicNNN.win32.scd`)
+    /// and sound banks (`se/seNNN.win32.scd`) the install has.
+    pub maps: Vec<String>,
+    pub music: Vec<String>,
+    pub sounds: Vec<String>,
+}
+
+/// The enemy rows the rewrite's own code names (`test_room/enemy_battle.rs`:
+/// an ordinary enemy's init binds its own row; Sephiroth's binds 140).
+pub const ENEMY_NAMES: [(i64, &str); 4] = [
+    (33, "Soldier"),
+    (34, "Shadow"),
+    (41, "Dusk"),
+    (140, "Sephiroth"),
+];
+
+/// The party members by their number in the game's tables.
+pub const MEMBERS: [&str; 16] = [
+    "",
+    "Sora",
+    "Donald",
+    "Goofy",
+    "Mickey",
+    "Auron",
+    "Mulan",
+    "Aladdin",
+    "Jack Sparrow",
+    "Beast",
+    "Jack Skellington",
+    "Simba",
+    "Tron",
+    "Riku",
+    "Roxas",
+    "Ping",
+];
+
+/// The Drive table's forms by OpenKH's names (`fmlv`: the high four bits of
+/// a level's first byte).
+pub const FORMS: [&str; 7] = [
+    "Summon", "Valor", "Wisdom", "Limit", "Master", "Final", "AntiForm",
+];
+
+/// The summons' characters in the limit table (`limt`).
+const SUMMON_CHARACTERS: [(i64, &str); 4] = [
+    (200, "Stitch"),
+    (201, "Genie"),
+    (202, "Peter Pan"),
+    (204, "Chicken Little"),
+];
+
+/// The world codes of room files, in the game's world order.
+pub const WORLDS: [(&str, &str); 19] = [
+    ("zz", "World ZZ"),
+    ("es", "Dark World"),
+    ("tt", "Twilight Town"),
+    ("di", "Destiny Islands"),
+    ("hb", "Hollow Bastion"),
+    ("bb", "Beast's Castle"),
+    ("he", "Olympus Coliseum"),
+    ("al", "Agrabah"),
+    ("mu", "The Land of Dragons"),
+    ("po", "100 Acre Wood"),
+    ("lk", "Pride Lands"),
+    ("lm", "Atlantica"),
+    ("dc", "Disney Castle"),
+    ("wi", "Timeless River"),
+    ("nm", "Halloween Town"),
+    ("wm", "World Map"),
+    ("ca", "Port Royal"),
+    ("tr", "Space Paranoids"),
+    ("eh", "The World That Never Was"),
+];
+
+fn int(record: &Record, key: &str) -> i64 {
+    record
+        .get(key)
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+}
+
+/// The records and files KH2 Mod Studio's table creations start from.
+pub fn table_rows(game: &Game) -> io::Result<TableRows> {
+    use data::game_lists::records;
+    let battle = game.read("00battle.bin")?;
+    let system = game.read("03system.bin")?;
+    let text = messages(game)?;
+    let say = |id: i64| text.get(&((id & 0x7fff) as u16)).cloned();
+    let mut rows = TableRows::default();
+    for record in records("enmp", bar_entry(&battle, b"enmp")?)? {
+        let id = int(&record, "Id");
+        let name = ENEMY_NAMES
+            .iter()
+            .find(|(n, _)| *n == id)
+            .map_or_else(|| format!("Enemy row {id}"), |(_, name)| (*name).to_owned());
+        let hp = record
+            .get("Health")
+            .and_then(|h| h.get(0))
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        rows.enemies.push(TableRow {
+            label: name,
+            detail: format!(
+                "row {id}, level {}, HP {hp}%, EXP x{}",
+                int(&record, "Level"),
+                int(&record, "Experience")
+            ),
+            record,
+            text: None,
+        });
+    }
+    for record in records("plrp", bar_entry(&battle, b"plrp")?)? {
+        let (who, id) = (int(&record, "Character"), int(&record, "Id"));
+        let label = if who & 0x80 != 0 {
+            format!("Drive form record {} ({id})", who & 0x7f)
+        } else {
+            let name = MEMBERS
+                .get(who as usize)
+                .copied()
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| format!("Character {who}"), str::to_owned);
+            if id == 0 {
+                name
+            } else {
+                format!("{name} (record {id})")
+            }
+        };
+        rows.characters.push(TableRow {
+            label,
+            detail: format!(
+                "HP {}, MP {}, Strength {}, Magic {}, Defense {}, AP {}",
+                int(&record, "Hp"),
+                int(&record, "Mp"),
+                int(&record, "Strength"),
+                int(&record, "Magic"),
+                int(&record, "Defense"),
+                int(&record, "Ap")
+            ),
+            record,
+            text: None,
+        });
+    }
+    for record in records("fmlv", bar_entry(&battle, b"fmlv")?)? {
+        let form = (int(&record, "Unk0") >> 4) as usize;
+        let Some(name) = FORMS.get(form) else {
+            continue;
+        };
+        let level = serde_json::json!({
+            "Ability": int(&record, "Ability"),
+            "Experience": int(&record, "Exp"),
+            "GrowthAbilityLevel": int(&record, "Unk1"),
+        });
+        let level = level.as_object().cloned().unwrap_or_default();
+        match rows.forms.iter_mut().find(|(n, _)| n == name) {
+            Some((_, levels)) => levels.push(level),
+            None => rows.forms.push(((*name).to_owned(), vec![level])),
+        }
+    }
+    for (_, levels) in &mut rows.forms {
+        for (i, level) in levels.iter_mut().enumerate() {
+            level.insert("FormLevel".into(), serde_json::json!(i + 1));
+        }
+    }
+    let commands = records("cmd", bar_entry(&system, b"cmd\0")?)?;
+    for limit in records("limt", bar_entry(&battle, b"limt")?)? {
+        let command = int(&limit, "Command");
+        let Some(record) = commands
+            .iter()
+            .find(|c| int(c, "Id") == command && command != 0)
+            .cloned()
+        else {
+            continue;
+        };
+        let message = int(&record, "MessageId");
+        let name = say(message).filter(|n| !n.trim().is_empty());
+        let summon = int(&limit, "Summon");
+        let member = int(&limit, "Character");
+        let who = SUMMON_CHARACTERS
+            .iter()
+            .find(|(n, _)| *n == summon)
+            .map(|(_, n)| (*n).to_owned())
+            .or_else(|| {
+                MEMBERS
+                    .get(member as usize)
+                    .filter(|n| !n.is_empty())
+                    .map(|n| (*n).to_owned())
+            })
+            .unwrap_or_else(|| "nobody named".into());
+        let row = TableRow {
+            label: name.clone().unwrap_or_else(|| format!("Command {command}")),
+            detail: format!("{who}, MP {}, command {command}", int(&record, "Cost")),
+            text: name.map(|n| ((message & 0x7fff) as u16, n)),
+            record,
+        };
+        let summons = SUMMON_CHARACTERS.iter().any(|(n, _)| *n == summon);
+        let list = if summons {
+            &mut rows.summons
+        } else {
+            &mut rows.limits
+        };
+        if !list.iter().any(|r| r.record == row.record) {
+            list.push(row);
+        }
+    }
+    rows.items = records("item", bar_entry(&system, b"item")?)?;
+    for (code, _) in WORLDS {
+        for room in 0..100 {
+            let path = format!("map/{code}{room:02}.map");
+            if game.exists(&path) {
+                rows.maps.push(path);
+            }
+        }
+    }
+    for n in 0..1000 {
+        let path = format!("bgm/music{n:03}.win32.scd");
+        if game.exists(&path) {
+            rows.music.push(path);
+        }
+        let path = format!("se/se{n:03}.win32.scd");
+        if game.exists(&path) {
+            rows.sounds.push(path);
+        }
+    }
+    Ok(rows)
 }
 
 /// One hit window of an existing attack.

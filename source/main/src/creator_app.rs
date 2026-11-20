@@ -16,6 +16,7 @@
 mod actions;
 mod art;
 mod draw;
+mod flow;
 mod home;
 mod info_pages;
 mod output;
@@ -63,6 +64,9 @@ pub enum Target {
     Push(PathBuf, &'static str),
     /// A new recipe of this kind in this mod, made from the choice.
     Create(PathBuf, &'static str),
+    /// Keys laid over the block at a place in the file (a pick that sets
+    /// several fields of one record).
+    MergeAt(PathBuf, Vec<Seg>),
 }
 
 impl Target {
@@ -72,7 +76,8 @@ impl Target {
             | Target::Merge(file)
             | Target::Whole(file)
             | Target::Push(file, _)
-            | Target::Create(file, _) => file,
+            | Target::Create(file, _)
+            | Target::MergeAt(file, _) => file,
         }
     }
 }
@@ -95,6 +100,9 @@ pub enum Sel {
     Spell(PathBuf),
     Item(PathBuf),
     Text(PathBuf),
+    /// A thing of one of the flow's other kinds (enemies, characters,
+    /// Drives, limits, summons, maps, sounds, cutscenes).
+    Made(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +123,12 @@ pub enum Act {
     AddText(PathBuf),
     /// A pick-list's choice.
     Choose(Target, Value),
+    /// A new thing of a kind, in the open project's flow.
+    Make(flow::Make),
+    /// A file of the user's own for a map or sound recipe.
+    PickFile(PathBuf),
+    /// The type picker.
+    Pick,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +178,8 @@ pub struct GameData {
     pub abilities: Vec<creator::game::AbilityInfo>,
     pub items: Vec<creator::game::ItemInfo>,
     pub texts: Vec<(u16, String)>,
+    /// The records and files the flow's table kinds start from.
+    pub tables: creator::game::TableRows,
 }
 
 /// One line of the explorer.
@@ -182,8 +198,6 @@ enum NodeKind {
     Group(Icon),
     Open(Sel),
     Do(Act),
-    /// A part the Studio cannot change yet: its "coming later" page.
-    Later(Feature, Icon),
     /// "Game assets", open or shut.
     Assets(bool),
     /// One kind of the game's assets: the browser shows it.
@@ -295,22 +309,8 @@ struct Mouse {
 type CheckJob = (u64, &'static str, String, String, Vec<u8>);
 
 enum FromWorker {
-    Game(Result<GameData, String>),
+    Game(Box<Result<GameData, String>>),
     Checked(u64, Option<String>),
-}
-
-/// What the Studio cannot do yet: each has a "coming later" page that says
-/// so plainly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feature {
-    Characters,
-    Party,
-    Models,
-    Import3d,
-    Enemies,
-    Abilities,
-    Effects,
-    Audio,
 }
 
 /// The Studio's places (the centre of the window).
@@ -326,7 +326,6 @@ pub enum Place {
     Plugins,
     About,
     Tutorials,
-    Later(Feature),
 }
 
 /// What the centre of the Studio shows.
@@ -342,10 +341,8 @@ pub enum Tool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ribbon {
     Home,
-    Model,
-    Test,
     View,
-    Plugins,
+    Help,
 }
 
 /// A start from a template.
@@ -456,6 +453,21 @@ pub enum Ui {
     ToastUndo,
     ErrorCopy,
     ErrorFix(Box<Ui>),
+    // The creation flow.
+    /// "What do you want to make?"
+    FlowPick,
+    FlowNew(flow::Make),
+    FlowOpen(PathBuf),
+    FlowStep(usize),
+    FlowMore,
+    /// Back to the list of the project's things.
+    FlowList,
+    /// A step's row: the cursor goes there and it is pressed.
+    Row(usize),
+    /// A number row's minus or plus.
+    RowStep(usize, i32),
+    /// The many-panel editor in place of the flow (View).
+    Classic,
 }
 
 /// One choice of the palette or a menu.
@@ -638,6 +650,12 @@ struct Kit {
     art: art::Art,
     /// The last export written.
     exported: Option<PathBuf>,
+    /// The creation flow open on one thing of the project.
+    flow: Option<flow::Flow>,
+    /// The type picker is shown.
+    picker: bool,
+    /// How far the list of the project's things is scrolled.
+    list_scroll: usize,
 }
 
 /// The Studio's history (every save of a recipe or `mod.json`, newest
@@ -779,7 +797,8 @@ fn mod_of(sel: &Sel) -> Option<PathBuf> {
         | Sel::Hit(file, _)
         | Sel::Spell(file)
         | Sel::Item(file)
-        | Sel::Text(file) => Some(pages::mod_of(file)),
+        | Sel::Text(file)
+        | Sel::Made(file) => Some(pages::mod_of(file)),
     }
 }
 
@@ -790,6 +809,7 @@ fn recipe_of(sel: &Sel) -> Option<(&Path, &'static str)> {
         Sel::Spell(file) => Some((file, recipe::SPELLS)),
         Sel::Item(file) => Some((file, tables::ITEMS)),
         Sel::Text(file) => Some((file, tables::TEXTS)),
+        Sel::Made(file) => flow::kind_of(file).map(|kind| (file.as_path(), kind)),
         _ => None,
     }
 }
@@ -811,7 +831,7 @@ struct Timeline {
 
 /// The editor's middle: the centre's rectangle.
 fn middle_rect(k: &Kit) -> Rect {
-    Layout::of(k).center
+    flow::timeline_frame(k).unwrap_or_else(|| Layout::of(k).center)
 }
 
 struct Track {
@@ -930,9 +950,11 @@ fn refresh(k: &mut Kit) {
         | Sel::Hit(file, _)
         | Sel::Spell(file)
         | Sel::Item(file)
-        | Sel::Text(file) => !file.is_file(),
+        | Sel::Text(file)
+        | Sel::Made(file) => !file.is_file(),
     };
     if gone {
+        k.flow = None;
         k.sel = mod_of(&k.sel)
             .filter(|folder| folder.join("mod.json").is_file())
             .map_or(Sel::None, Sel::Mod);
@@ -940,7 +962,14 @@ fn refresh(k: &mut Kit) {
     k.tree = explorer_tree(k);
     let rows = Layout::of(k).tree().1.max(1);
     k.tree_scroll = k.tree_scroll.min(k.tree.len().saturating_sub(rows));
+    // The flow keeps to the selected thing.
+    if let Some(f) = &k.flow
+        && recipe_of(&k.sel).map(|(file, _)| file) != Some(f.file.as_path())
+    {
+        k.flow = None;
+    }
     k.rows = match &k.sel {
+        _ if k.flow.is_some() && !k.store.classic => flow::rows(k),
         Sel::None => Vec::new(),
         Sel::Mod(folder) => pages::one_mod(folder),
         Sel::Attack(file) => pages::attack(file, &k.game),
@@ -948,6 +977,10 @@ fn refresh(k: &mut Kit) {
         Sel::Spell(file) => pages::spell(file, &k.game),
         Sel::Item(file) => pages::item(file, &k.game),
         Sel::Text(file) => pages::text(file, &k.game),
+        Sel::Made(file) => match flow::make_of(file) {
+            Some(make) => flow::step_rows(make, flow::Step::Basics, file, &k.game).0,
+            None => Vec::new(),
+        },
     };
     if let Some(folder) = mod_of(&k.sel)
         && k.store.last_project.as_ref() != Some(&folder)
@@ -988,7 +1021,15 @@ fn keep_visible(k: &mut Kit) {
 
 /// How many property rows the Properties panel shows now.
 fn prop_rows(k: &Kit) -> usize {
+    if flow_rows(k) {
+        return flow::page(k).rows.max(1);
+    }
     Layout::of(k).prop_rows().1.max(1)
+}
+
+/// The rows are a flow step's, laid out in the centre.
+fn flow_rows(k: &Kit) -> bool {
+    k.flow.is_some() && !k.store.classic && k.place == Place::Studio && k.tool == Tool::Project
 }
 
 /// The project the Explorer and the sidebar show: the selection's, else the
@@ -1066,16 +1107,21 @@ fn explorer_tree(k: &Kit) -> Vec<Node> {
                     }
                     tree.push(node(2, add, NodeKind::Do(act)));
                 }
-                let later = [
-                    ("Abilities", Feature::Abilities, Icon::Star),
-                    ("Characters", Feature::Characters, Icon::Outfit),
-                    ("Enemies & bosses", Feature::Enemies, Icon::Boss),
-                    ("Effects", Feature::Effects, Icon::Spell),
-                    ("Audio", Feature::Audio, Icon::Audio),
-                ];
-                for (label, feature, icon) in later {
-                    tree.push(node(1, label, NodeKind::Later(feature, icon)));
+                // Enemies, characters, Drives, limits, summons, maps,
+                // sounds and cutscene plans.
+                tree.push(node(1, "Other things", NodeKind::Group(Icon::Box)));
+                for (make, file) in flow::things(&folder) {
+                    if !matches!(flow::sel_of(make, file.clone()), Sel::Made(_)) {
+                        continue;
+                    }
+                    tree.push(Node {
+                        depth: 2,
+                        label: format!("{} ({})", pages::title(&file), make.one()),
+                        mistake: !flow::reads_right(make, &file),
+                        kind: NodeKind::Open(Sel::Made(file)),
+                    });
                 }
+                tree.push(node(2, "+ Add another", NodeKind::Do(Act::Pick)));
             }
         }
         None => tree.push(node(0, "+ New project", NodeKind::Do(Act::NewMod))),
@@ -1163,15 +1209,21 @@ fn check(k: &mut Kit) {
         recipe::ATTACKS => recipe::attack(&name, &stem, &text).err(),
         recipe::SPELLS => recipe::spell(&name, &stem, &text).err(),
         tables::ITEMS => tables::item(&text).err(),
-        _ => tables::text(&text).err(),
+        tables::TEXTS => tables::text(&text).err(),
+        kind if tables::TABLE_KINDS.contains(&kind) => tables::table(&text).err(),
+        _ => {
+            // Maps, sounds and cutscene plans: a block with a name.
+            k.problem = flow::plain_problem(&text);
+            return;
+        }
     };
     if let Some(problem) = written {
         k.problem = Some(problem.sentence());
         return;
     }
-    // Item and text recipes change rows the game has: as written is all
-    // there is to check.
-    if kind == tables::ITEMS || kind == tables::TEXTS {
+    // Text recipes change words the game has: as written is all there is
+    // to check. Item recipes are made into the game's item table.
+    if kind == tables::TEXTS {
         return;
     }
     if let Ok(to) = k.to_worker.lock()
@@ -1187,7 +1239,7 @@ fn worker(jobs: Receiver<CheckJob>, out: Sender<FromWorker>) {
     let game = match Game::find() {
         Ok(game) => game,
         Err(why) => {
-            let _ = out.send(FromWorker::Game(Err(why)));
+            let _ = out.send(FromWorker::Game(Box::new(Err(why))));
             // Recipes are still checked as written; nothing more here.
             for (asked, ..) in jobs {
                 let _ = out.send(FromWorker::Checked(asked, None));
@@ -1204,9 +1256,10 @@ fn worker(jobs: Receiver<CheckJob>, out: Sender<FromWorker>) {
             abilities: creator::game::abilities(&game)?,
             items: creator::game::items(&game)?,
             texts: creator::game::texts(&game)?,
+            tables: creator::game::table_rows(&game).unwrap_or_default(),
         })
     })();
-    let _ = out.send(FromWorker::Game(lists.map_err(|e| e.to_string())));
+    let _ = out.send(FromWorker::Game(Box::new(lists.map_err(|e| e.to_string()))));
     // The game's files, read once each.
     let files: Mutex<std::collections::HashMap<String, Vec<u8>>> = Mutex::default();
     let read = |path: &str| -> std::io::Result<Vec<u8>> {
@@ -1264,6 +1317,17 @@ fn put(target: &Target, value: Option<Value>) -> Result<(), String> {
             }
         }
         Target::Key(_, path) => pages::set(&mut block, path, value),
+        Target::MergeAt(_, path) => {
+            let mut at = pages::get(&block, path)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if let (Some(map), Some(Value::Object(new))) = (at.as_object_mut(), value) {
+                for (key, value) in new {
+                    map.insert(key, value);
+                }
+            }
+            pages::set(&mut block, path, Some(at));
+        }
         Target::Merge(_) => {
             if let (Some(map), Some(Value::Object(new))) = (block.as_object_mut(), value) {
                 for (key, value) in new {
@@ -1588,15 +1652,18 @@ fn act(k: &mut Kit, act: Act) {
                 .into_iter()
                 .find(|f| !before.contains(f));
             if let Some(file) = made {
-                select(
-                    k,
-                    match kind {
-                        recipe::ATTACKS => Sel::Attack(file),
-                        recipe::SPELLS => Sel::Spell(file),
-                        tables::ITEMS => Sel::Item(file),
-                        _ => Sel::Text(file),
-                    },
-                );
+                match flow::make_of(&file) {
+                    Some(make) if !k.store.classic => flow::open(k, make, file, 0),
+                    _ => select(
+                        k,
+                        match kind {
+                            recipe::ATTACKS => Sel::Attack(file),
+                            recipe::SPELLS => Sel::Spell(file),
+                            tables::ITEMS => Sel::Item(file),
+                            _ => Sel::Text(file),
+                        },
+                    ),
+                }
                 return;
             }
         }
@@ -1604,6 +1671,30 @@ fn act(k: &mut Kit, act: Act) {
             let done = put(&target, Some(value));
             say(k, done.map(|()| String::new()));
             k.pick = None;
+        }
+        Act::Make(make) => {
+            flow::create(k, make);
+            return;
+        }
+        Act::Pick => {
+            actions::run(k, Ui::FlowPick);
+            return;
+        }
+        Act::PickFile(file) => {
+            let map = pages::load(&file)
+                .get("replaces")
+                .and_then(Value::as_str)
+                .is_some_and(|r| r.ends_with(".map"));
+            let (title, label, kind) = if map {
+                ("Choose your map file", "KH2 map", "map")
+            } else {
+                ("Choose your sound file", "PC sound (.scd)", "scd")
+            };
+            k.dialog = Some((
+                Ui::FlowOpen(file),
+                crate::launcher::folder_dialog::open_file_named(title, None, label, &[kind]),
+            ));
+            return;
         }
     }
     refresh(k);
@@ -1760,11 +1851,17 @@ fn clear(k: &mut Kit) {
 /// Esc: out of a hit to its attack, out of a creation to its mod.
 fn back(k: &mut Kit) {
     k.armed = None;
+    if k.flow.is_some() || k.picker {
+        flow::leave(k);
+        return;
+    }
     let up = match &k.sel {
         Sel::Hit(file, _) => Some(Sel::Attack(file.clone())),
-        Sel::Attack(file) | Sel::Spell(file) | Sel::Item(file) | Sel::Text(file) => {
-            Some(Sel::Mod(pages::mod_of(file)))
-        }
+        Sel::Attack(file)
+        | Sel::Spell(file)
+        | Sel::Item(file)
+        | Sel::Text(file)
+        | Sel::Made(file) => Some(Sel::Mod(pages::mod_of(file))),
         _ => None,
     };
     if let Some(up) = up {
@@ -2053,16 +2150,16 @@ fn explorer_click(k: &mut Kit, i: usize) {
             k.said.clear();
             k.place = Place::Studio;
             k.tool = Tool::Project;
-            select(k, sel);
+            let file = recipe_of(&sel).map(|(f, _)| f.to_path_buf());
+            match file.and_then(|f| flow::make_of(&f).map(|m| (m, f))) {
+                Some((make, file)) if !k.store.classic => flow::open(k, make, file, 0),
+                _ => select(k, sel),
+            }
         }
         NodeKind::Do(action) => {
             let action = action.clone();
             k.place = Place::Studio;
             act(k, action);
-        }
-        NodeKind::Later(feature, _) => {
-            let feature = *feature;
-            actions::run(k, Ui::Go(Place::Later(feature)));
         }
         NodeKind::Assets(open) => {
             k.assets_open = !*open;
@@ -2147,6 +2244,25 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
             tools::wheel(k, m.wheel);
             return;
         }
+        let listing = k.place == Place::Studio
+            && k.tool == Tool::Project
+            && k.flow.is_none()
+            && !k.picker
+            && !k.store.classic;
+        if listing && inside(l.center, at) {
+            let count = current_project(k).map_or(0, |p| flow::things(&p).len());
+            let by: i32 = if m.wheel > 0. { -2 } else { 2 };
+            k.list_scroll =
+                (k.list_scroll as i32 + by).clamp(0, count.saturating_sub(1) as i32) as usize;
+            return;
+        }
+        if flow_rows(k) && inside(l.center, at) {
+            let by = if m.wheel > 0. { -1 } else { 1 };
+            for _ in 0..3 {
+                move_cursor(k, by);
+            }
+            return;
+        }
     }
     if k.place != Place::Setup && !covered(k) {
         pointer(k, m);
@@ -2227,20 +2343,31 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 "plugins" => Place::Plugins,
                 "about" => Place::About,
                 "tutorials" => Place::Tutorials,
-                "later" => Place::Later(Feature::Characters),
                 _ => Place::Setup,
             };
             actions::run(k, Ui::Go(place));
         }
         Some(("ribbon", tab)) => {
             let tab = match tab {
-                "model" => Ribbon::Model,
-                "test" => Ribbon::Test,
                 "view" => Ribbon::View,
-                "plugins" => Ribbon::Plugins,
+                "help" => Ribbon::Help,
                 _ => Ribbon::Home,
             };
             actions::run(k, Ui::Tab(tab));
+        }
+        Some(("make", kind)) => {
+            let wanted = kind.to_lowercase();
+            if let Some(make) = flow::ALL
+                .iter()
+                .find(|m| m.title().to_lowercase().starts_with(&wanted))
+            {
+                actions::run(k, Ui::FlowNew(*make));
+            }
+        }
+        Some(("step", n)) => {
+            if let Ok(n) = n.parse::<usize>() {
+                actions::run(k, Ui::FlowStep(n));
+            }
         }
         Some(("click", at)) => {
             if let [x, y] = point(at)[..] {
@@ -2301,6 +2428,9 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             "undo" => actions::run(k, Ui::Undo),
             "palette" => actions::run(k, Ui::Palette),
             "f5" => actions::run(k, Ui::Play),
+            "more" => actions::run(k, Ui::FlowMore),
+            "picker" => actions::run(k, Ui::FlowPick),
+            "list" => actions::run(k, Ui::FlowList),
             "esc" if k.typing.is_some() => k.typing = None,
             "esc" if covered(k) => actions::close_overlay(k),
             "esc" => back(k),
@@ -2352,16 +2482,18 @@ fn update(
         .unwrap_or_default();
     for answer in answers {
         match answer {
-            FromWorker::Game(Ok(lists)) => {
-                k.game = lists;
-                k.game_note.clear();
-                refresh(k);
-            }
-            FromWorker::Game(Err(why)) => {
-                k.game_note = format!(
-                    "The game's lists are missing ({why}), so names and numbers are typed by hand."
-                );
-            }
+            FromWorker::Game(lists) => match *lists {
+                Ok(lists) => {
+                    k.game = lists;
+                    k.game_note.clear();
+                    refresh(k);
+                }
+                Err(why) => {
+                    k.game_note = format!(
+                        "The game's lists are missing ({why}), so names and numbers are typed by hand."
+                    );
+                }
+            },
             FromWorker::Checked(asked, problem) if asked == k.asked => {
                 k.checking = false;
                 k.problem = problem;
@@ -2744,7 +2876,16 @@ fn part() -> crate::host::Part {
     let script: Vec<String> = std::env::var("KH2RW_CREATOR_KEYS")
         .map(|keys| keys.split(',').map(str::to_owned).collect())
         .unwrap_or_default();
-    let store = workshop::Store::load(&state_dir);
+    let mut store = workshop::Store::load(&state_dir);
+    // The linear flow's layout, once: the panels start hidden (View brings
+    // each back).
+    if !store.flow_layout {
+        store.flow_layout = true;
+        store.show_explorer = false;
+        store.show_properties = false;
+        store.show_output = false;
+        let _ = store.save(&state_dir);
+    }
     let os_reduce = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     read_os_motion(os_reduce.clone());
     let place = if store.first_run_done {
@@ -2819,6 +2960,9 @@ fn part() -> crate::host::Part {
         pictures: std::collections::HashMap::new(),
         art: art::Art::default(),
         exported: None,
+        flow: None,
+        picker: false,
+        list_scroll: 0,
     };
     // The last project opens (else the first), so the Studio does not start
     // empty.

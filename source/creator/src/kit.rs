@@ -211,11 +211,27 @@ pub fn check(folder: &Path) -> Checked {
             Err(problem) => problems.push((file, problem)),
         }
     }
+    // Table recipes (enemies, characters, Drives, limits, summons).
+    let mut tables_made: Vec<(String, Vec<u8>)> = Vec::new();
+    for kind in crate::tables::TABLE_KINDS {
+        for (file, text) in recipes(folder, kind) {
+            match crate::tables::table(&text) {
+                Ok(_) => tables_made.push((file, text)),
+                Err(problem) => problems.push((file, problem)),
+            }
+        }
+    }
     // Against the installed game: every recipe built alone, so a problem
     // names its file.
     let against_game = match Game::find() {
         Err(why) => Err(why),
         Ok(game) => {
+            let read = |path: &str| game.read(path);
+            for (file, text) in &tables_made {
+                if let Some(problem) = table_problem(text, Some(&read)) {
+                    problems.push((file.clone(), problem));
+                }
+            }
             for (file, set, name) in &made {
                 let read = |path: &str| game.read(path);
                 for path in set.files() {
@@ -406,10 +422,109 @@ pub fn preview(folder: &Path, game_args: &[String]) -> Result<String, String> {
 /// A game file's bytes by its path.
 pub type Read<'a> = dyn Fn(&str) -> std::io::Result<Vec<u8>> + 'a;
 
-/// What is wrong with one recipe (`kind`: `recipe::ATTACKS` or
-/// `recipe::SPELLS`): its first mistake as written, else, with the game's
-/// files (`read`), why it does not build against them. A language's
-/// message file the game does not have is passed over.
+/// A table recipe as written, then (with the game) made into the game's
+/// table the way the game makes it: the table must take it, and it must
+/// change the table's own entry rather than add one beside it.
+fn table_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
+    let change = match crate::tables::table(text) {
+        Ok(change) => change,
+        Err(problem) => return Some(problem),
+    };
+    let read = read?;
+    let wrong = |problem: String| {
+        Some(Problem {
+            field: String::new(),
+            problem,
+            expected: "a record the installed game's table takes".into(),
+        })
+    };
+    let old = match read(&change.file) {
+        Ok(old) => old,
+        Err(e) => {
+            return wrong(format!(
+                "the game's file {} could not be read: {e}",
+                change.file
+            ));
+        }
+    };
+    let edit = crate::tables::list_edit(&change, &change.name);
+    let new = match data::mod_files::apply_change(&old, &edit, 1 << 20) {
+        Ok(new) => new,
+        Err(e) => return wrong(format!("the game's {} does not take it: {e}", change.list)),
+    };
+    let entries = |bytes: &[u8]| data::bar::parse_bar(bytes).map(|b| b.items.len()).ok();
+    if entries(&old) != entries(&new) {
+        return wrong(format!(
+            "the game's file has no list {} of the kind the Studio writes",
+            change.list
+        ));
+    }
+    None
+}
+
+/// An item recipe as written, then (with the game) its record and numbers
+/// made into the game's item table the way the game makes them.
+fn item_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
+    let change = match crate::tables::item(text) {
+        Ok(change) => change,
+        Err(problem) => return Some(problem),
+    };
+    let yaml = crate::tables::item_yaml(&change)?;
+    let as_table = crate::tables::TableChange {
+        name: change.name.clone(),
+        file: "03system.bin".into(),
+        list: "item".into(),
+        yaml,
+        texts: Vec::new(),
+    };
+    let read = read?;
+    let old = match read(&as_table.file) {
+        Ok(old) => old,
+        Err(e) => {
+            return Some(Problem {
+                field: String::new(),
+                problem: format!("the game's file {} could not be read: {e}", as_table.file),
+                expected: "the installed game's files".into(),
+            });
+        }
+    };
+    let edit = crate::tables::list_edit(&as_table, &as_table.name);
+    let size = |bytes: &[u8]| {
+        data::bar::parse_bar(bytes)
+            .map(|b| {
+                b.items
+                    .iter()
+                    .map(|i| match &i.data {
+                        data::bar::BarData::Bytes(b) => b.len(),
+                        _ => 0,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .ok()
+    };
+    match data::mod_files::apply_change(&old, &edit, 1 << 20) {
+        // Every entry keeps its size: the item's own row was changed in
+        // place, nothing was added.
+        Ok(new) if size(&old) == size(&new) => None,
+        Ok(_) => Some(Problem {
+            field: "entry".into(),
+            problem: "would add a row to the game's item table instead of changing the item's own"
+                .into(),
+            expected: "the item's own record, as the Studio writes it".into(),
+        }),
+        Err(e) => Some(Problem {
+            field: String::new(),
+            problem: format!("the game's item table does not take it: {e}"),
+            expected: "numbers the item's fields hold".into(),
+        }),
+    }
+}
+
+/// What is wrong with one recipe (`kind`: `recipe::ATTACKS`,
+/// `recipe::SPELLS` or one of `tables::TABLE_KINDS`): its first mistake as
+/// written, else, with the game's files (`read`), why it does not build
+/// against them. A language's message file the game does not have is
+/// passed over.
 pub fn recipe_problem(
     kind: &str,
     mod_name: &str,
@@ -417,6 +532,12 @@ pub fn recipe_problem(
     text: &[u8],
     read: Option<&Read>,
 ) -> Option<Problem> {
+    if crate::tables::TABLE_KINDS.contains(&kind) {
+        return table_problem(text, read);
+    }
+    if kind == crate::tables::ITEMS {
+        return item_problem(text, read);
+    }
     let (set, name) = if kind == recipe::ATTACKS {
         match recipe::attack(mod_name, stem, text) {
             Ok(a) => {

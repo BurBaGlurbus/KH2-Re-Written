@@ -122,6 +122,10 @@ fn clock(at: i64) -> String {
 
 /// One line into the Output.
 pub fn say(k: &mut Kit, level: Level, from: From, text: impl Into<String>) {
+    // The Output opens itself on an error (it starts hidden).
+    if level == Level::Error {
+        k.store.show_output = true;
+    }
     let text = text.into();
     if text.trim().is_empty() {
         return;

@@ -746,6 +746,50 @@ const LIMT: &[Fd] = &[
     n("Padding", K::U8, 18),
 ];
 
+/// The kinds `records` reads: tables a creation of KH2 Mod Studio starts
+/// from a copy of one record of (docs/creator-kit.md).
+pub const RECORD_KINDS: [&str; 6] = ["enmp", "plrp", "cmd", "limt", "fmlv", "item"];
+
+/// The records of a table of kind `kind` (one of `RECORD_KINDS`), each with
+/// every field by the name a mod's YAML uses, so a record changed and
+/// given back to `patch` comes out as the same bytes but for what changed.
+/// Fixed-length text comes out as text (up to its first zero).
+pub fn records(kind: &str, bytes: &[u8]) -> io::Result<Vec<Map<String, Value>>> {
+    let (fields, version) = match kind {
+        "enmp" => (ENMP, 2),
+        "plrp" => (PLRP, 1),
+        "cmd" => (CMD, 2),
+        "limt" => (LIMT, 2),
+        "fmlv" => (FMLV, 2),
+        // The items; their numbers rows after them are left out.
+        "item" => (ITEM, 6),
+        other => {
+            return Err(invalid(format!(
+                "the list type \"{other}\" is not read as records"
+            )));
+        }
+    };
+    let table = read_table(bytes, fields, false, version)?;
+    Ok(table
+        .records
+        .into_iter()
+        .map(|mut rec| {
+            for fd in fields.iter().filter(|fd| matches!(fd.kind, K::Text)) {
+                if let Some(Value::Array(bytes)) = rec.get(fd.name) {
+                    let bytes: Vec<u8> = bytes
+                        .iter()
+                        .map(|b| b.as_i64().unwrap_or(0) as u8)
+                        .take_while(|b| *b != 0)
+                        .collect();
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    rec.insert(fd.name.to_owned(), Value::String(text));
+                }
+            }
+            rec
+        })
+        .collect())
+}
+
 /// The kinds of list `patch` knows.
 pub const KINDS: [&str; 30] = [
     "trsr",

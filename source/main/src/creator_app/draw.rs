@@ -102,6 +102,7 @@ pub fn explorer(k: &Kit, c: &mut Ctx) {
                     Sel::Spell(_) => Icon::Spell,
                     Sel::Item(_) => Icon::Keyblade,
                     Sel::Text(_) => Icon::Text,
+                    Sel::Made(file) => super::flow::make_of(file).map_or(Icon::Box, |m| m.icon()),
                     _ => Icon::Attack,
                 };
                 c.icon(icon, [x + 6., cy], 11., theme::SOFT, 1.);
@@ -111,19 +112,6 @@ pub fn explorer(k: &Kit, c: &mut Ctx) {
                 }
             }
             NodeKind::Do(_) => text(c, x, Face::Plain, &node.label, theme::SKY),
-            NodeKind::Later(_, icon) => {
-                c.icon(*icon, [x + 6., cy], 12., theme::FAINT, 1.);
-                text(c, x + 18., Face::Plain, &node.label, theme::FAINT);
-                c.write(
-                    Face::Plain,
-                    11.,
-                    [r[0] + r[2] - 12., ty + 1.],
-                    1.,
-                    "later",
-                    theme::FAINT,
-                    1.,
-                );
-            }
             NodeKind::Asset(_, icon, count) => {
                 c.icon(*icon, [x + 6., cy], 12., theme::SOFT, 1.);
                 text(c, x + 18., Face::Plain, &node.label, theme::INK);
@@ -165,6 +153,9 @@ pub fn properties(k: &Kit, c: &mut Ctx) {
         Sel::Spell(_) => " · spell".into(),
         Sel::Item(_) => " · item".into(),
         Sel::Text(_) => " · text".into(),
+        Sel::Made(file) => {
+            super::flow::make_of(file).map_or_else(String::new, |m| format!(" · {}", m.one()))
+        }
     };
     super::shell::panel_frame(c, r, &format!("Properties{what}"), Some(Panel::Properties));
     c.icon_button(
@@ -665,7 +656,7 @@ fn text_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
     let _ = tables::TEXTS;
 }
 
-fn timeline_view(k: &Kit, c: &mut Ctx) {
+pub fn timeline_view(k: &Kit, c: &mut Ctx) {
     let m = super::middle_rect(k);
     let (x, w) = (m[0], m[2]);
     let (tl, bottom) = (m[1] + CARD_H, m[1] + m[3]);

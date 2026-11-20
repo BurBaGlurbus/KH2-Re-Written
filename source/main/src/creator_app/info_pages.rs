@@ -4,7 +4,7 @@
 //! each part the Studio cannot change yet, saying what is missing and what
 //! works today instead.
 use super::theme::{self, Btn, Ctx, Icon};
-use super::{Feature, Kit, Layout, Place, Ribbon, Template, Ui};
+use super::{Kit, Layout, Place, Template, Ui};
 use crate::launcher::paint::Face;
 
 pub fn draw(k: &Kit, c: &mut Ctx) {
@@ -12,7 +12,6 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Place::Tutorials => tutorials(k, c),
         Place::Plugins => plugins(k, c),
         Place::About => about(k, c),
-        Place::Later(f) => later(k, c, f),
         _ => {}
     }
 }
@@ -44,14 +43,14 @@ pub struct Guide {
 pub fn guides() -> Vec<Guide> {
     vec![
         Guide {
-            name: "Your first attack",
-            line: "A new move for Sora, tested in a room with an enemy.",
+            name: "Your first ability",
+            line: "A new ability with its own move, tested in a room with an enemy.",
             steps: &[
-                "Press Start: a new project opens with an attack in it.",
-                "In the Properties panel, give the attack a name and choose the animation it plays.",
-                "Below the preview, drag a hit's bar on the timeline to the frames where it should land.",
-                "Change the hit's power and what it does to the enemy in the Properties.",
-                "Press Play (F5): the game opens in a test room with only this project on.",
+                "Press Start: a new project opens on a new ability, at its Basics step.",
+                "Basics: name the move and the ability. Stats: when it is used. Effects: how hard it hits.",
+                "Animation: the animation it plays and how fast. Hitboxes: drag the blue bars to the frames where it lands.",
+                "Each step has Show more for every detailed control. Next moves on; the step bar jumps anywhere.",
+                "Test: Play (F5) opens the game in a test room with only this project on.",
             ],
             start: ("Start", Ui::Use(Template::Attack)),
         },
@@ -59,11 +58,11 @@ pub fn guides() -> Vec<Guide> {
             name: "Change a Keyblade",
             line: "Strength, Magic, its ability, its name and description.",
             steps: &[
-                "Press Start: a new project opens with the first Keyblade of the game in it.",
-                "Pick another item with Item in the Properties if you like.",
-                "Change Strength and Magic with Left and Right, or type a number.",
-                "The middle shows the numbers before and after, as the menus would.",
-                "Play, then equip it from the menu to see the change.",
+                "Press Start: a new project opens on a Keyblade, at its Basics step.",
+                "Basics: its name, description and the Keyblade whose model it shows.",
+                "Stats: Strength and Magic with the minus and plus, or type a number.",
+                "Effects: the ability it gives while equipped.",
+                "Test: Play, then equip it from the menu to see the change.",
             ],
             start: ("Start", Ui::Use(Template::Keyblade)),
         },
@@ -73,7 +72,7 @@ pub fn guides() -> Vec<Guide> {
             steps: &[
                 "Press Start: a text change opens with a search of all the game's text.",
                 "Type a few words you see in the game and pick the line.",
-                "Type the new words in the Properties.",
+                "Type the new words on the Basics step; + Change another text adds more.",
                 "Delete on a line puts the game's own words back.",
             ],
             start: ("Start", Ui::Use(Template::Text)),
@@ -82,9 +81,10 @@ pub fn guides() -> Vec<Guide> {
             name: "A new spell",
             line: "A new entry of the Magic menu that works like one you choose.",
             steps: &[
-                "Press Start: a new project opens with a spell in it.",
-                "Choose the spell it works like, then its name, cost and power.",
-                "Play: the spell is on the Magic menu in the test room.",
+                "Press Start: a new project opens on a new spell, at its Basics step.",
+                "Basics: its name and the spell it works like. Stats: MP cost and power.",
+                "Hitboxes: how far it reaches and how big it is.",
+                "Test: Play, and the spell is on the Magic menu in the test room.",
             ],
             start: ("Start", Ui::Use(Template::Spell)),
         },
@@ -92,8 +92,8 @@ pub fn guides() -> Vec<Guide> {
             name: "Package and share",
             line: "One .kh2mod file holding only your changes.",
             steps: &[
-                "Open Package & export from the sidebar (or Export on the Home ribbon).",
-                "Fill in the checklist: title, description, cover, version.",
+                "Go to the Publish step of any thing (or Publish on the Home ribbon).",
+                "Fill in the checklist: title, description, cover, tags, version.",
                 "Export writes one .kh2mod into the mods folder's exported folder.",
                 "Send that file to a friend; they drop it into their own mods folder.",
             ],
@@ -240,90 +240,5 @@ fn about(k: &Kit, c: &mut Ctx) {
         Some(Icon::Text),
         Btn::Plain,
         Some(Ui::Docs),
-    );
-}
-
-/// What each "coming later" part is, why it is not here yet, and what works
-/// today instead.
-fn later_words(f: Feature) -> (&'static str, &'static str, Vec<(&'static str, Ui)>) {
-    match f {
-        Feature::Characters => (
-            "Character editing",
-            "Changing a character's model, outfit or numbers needs the game's model drawing inside this window, which the Studio does not have yet.",
-            vec![("Browse animations", Ui::Browse(Some(1)))],
-        ),
-        Feature::Party => (
-            "Sora and party customization",
-            "Choosing outfits, stats and weapons for Sora, Donald, Goofy and the guests is not built yet. Today a Keyblade or staff can be changed as an item, and Sora can be given new attacks.",
-            vec![
-                ("Change an item", Ui::Browse(Some(4))),
-                ("New attack", Ui::Use(Template::Attack)),
-            ],
-        ),
-        Feature::Models => (
-            "Model viewer",
-            "Spinning a model and putting a new texture on it needs the game's model drawing inside this window, which the Studio does not have yet. A mod can still replace a texture as a file in its files folder.",
-            vec![("Asset browser", Ui::Browse(None))],
-        ),
-        Feature::Import3d => (
-            "Import 3D",
-            "Bringing in a model from a 3D program and turning it into the game's format is not built yet.",
-            vec![("Asset browser", Ui::Browse(None))],
-        ),
-        Feature::Enemies => (
-            "Enemy and boss configuration",
-            "Changing an enemy's or a boss's health, attacks and where it appears is not built yet: their tables are read by the game but the Studio has no editor for them.",
-            vec![("Attacks list", Ui::Browse(Some(0)))],
-        ),
-        Feature::Abilities => (
-            "Abilities",
-            "A new ability on its own is not built yet. Today an attack can carry one: turn on Unlock in the attack's properties and it becomes an ability to equip.",
-            vec![("New attack", Ui::Use(Template::Attack))],
-        ),
-        Feature::Effects => (
-            "Effects",
-            "Changing the game's sparks, trails and spell effects is not built yet.",
-            vec![("Spells list", Ui::Browse(Some(2)))],
-        ),
-        Feature::Audio => (
-            "Audio",
-            "Replacing music, sounds and voices from the Studio is not built yet. A mod can still replace a sound file in its files folder.",
-            vec![("Tutorials", Ui::Go(Place::Tutorials))],
-        ),
-    }
-}
-
-fn later(k: &Kit, c: &mut Ctx, f: Feature) {
-    let m = Layout::of(k).center;
-    let (name, why, instead) = later_words(f);
-    let y = title(c, m, name, Icon::History);
-    let x = m[0] + 28.;
-    let w = (m[2] - 56.).min(640.);
-    c.round([x, y, 110., 24.], 12., theme::SELECT, 1.);
-    c.write(
-        Face::Body,
-        12.5,
-        [x + 55., y + 4.],
-        0.5,
-        "Coming later",
-        theme::SKY,
-        1.,
-    );
-    let mut ly = y + 40.;
-    ly += c.para(Face::Plain, 14.5, [x, ly], w, why, theme::INK, 4) + 16.;
-    c.label([x, ly], "What works today");
-    ly += 22.;
-    let mut bx = x;
-    for (label, act) in instead {
-        let bw = c.measure(Face::Body, 14., label) + 40.;
-        c.button([bx, ly, bw, 34.], label, None, Btn::Plain, Some(act));
-        bx += bw + 10.;
-    }
-    c.button(
-        [bx, ly, 140., 34.],
-        "Model tab",
-        None,
-        Btn::Quiet,
-        Some(Ui::Tab(Ribbon::Model)),
     );
 }
