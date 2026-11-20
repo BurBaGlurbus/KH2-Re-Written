@@ -337,13 +337,18 @@ impl InterpolatedMotion {
                 .ok_or_else(|| invalid("empty sample pool"))?;
             Ok(f32::from_bits(pool[index.min(last)]))
         };
+        // A tangent index past the pool (a motion edited by hand; the
+        // installed ones stay inside) takes the pool's last, as the time
+        // and value indices do; with no pool, a flat tangent.
+        // [rewrite design: the original reads on past the pool]
         let tangent = |index: i16| -> io::Result<f32> {
-            usize::try_from(index)
-                .ok()
-                .and_then(|i| self.tangent_bits.get(i))
-                .copied()
-                .map(f32::from_bits)
-                .ok_or_else(|| invalid("sample tangent index outside pool"))
+            let index =
+                usize::try_from(index).map_err(|_| invalid("negative sample pool index"))?;
+            Ok(self
+                .tangent_bits
+                .get(index)
+                .or(self.tangent_bits.last())
+                .map_or(0.0, |&bits| f32::from_bits(bits)))
         };
         let values = [
             clamped(&self.time_bits, key[0] >> 2)?,
@@ -789,6 +794,13 @@ fn set_bytes<R: std::io::Read + std::io::Seek>(
         selection.name_hash,
         entry.package_offset,
     );
+    // (A read with the mods set aside takes the installed set, and what it
+    // reads is not kept as the set of that name.)
+    if crate::mod_files::set_aside() {
+        return Ok(std::sync::Arc::new(
+            crate::original_payload::read_original(reader, entry)?.bytes,
+        ));
+    }
     if let Some((_, bytes)) = SETS
         .lock()
         .expect("motion set cache")
@@ -813,7 +825,20 @@ pub fn release_motion_sets() {
     SETS.lock().expect("motion set cache").clear();
 }
 
+/// Motions `motion_ids` of the set. A mod's set that lacks one of them, or
+/// holds one that does not read, leaves the game's own set in use for this
+/// read (`mod_files::or_installed`).
 pub fn read_motion_ids(
+    source: &crate::probe_source::ProbeSource,
+    selection: &MotionSetSelection,
+    motion_ids: &[u16],
+) -> Result<Vec<SelectedMotion>, Box<dyn std::error::Error>> {
+    crate::mod_files::or_installed(&selection.name_hash, "motion set", || {
+        read_motion_ids_as_read(source, selection, motion_ids)
+    })
+}
+
+fn read_motion_ids_as_read(
     source: &crate::probe_source::ProbeSource,
     selection: &MotionSetSelection,
     motion_ids: &[u16],

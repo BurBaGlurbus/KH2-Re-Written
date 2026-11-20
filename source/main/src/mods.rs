@@ -768,7 +768,7 @@ pub fn applied() -> &'static [(String, String)] {
 pub fn known_files(source: &data::probe_source::ProbeSource) -> Option<HashSet<[u8; 16]>> {
     let mut known = HashSet::new();
     for index in data::path_lookup::INDEXES {
-        let checked = source.open_index(index).ok()?;
+        let checked = source.open_index_installed(index).ok()?;
         known.extend(checked.inventory.entries.iter().map(|e| e.name_hash));
     }
     Some(known)

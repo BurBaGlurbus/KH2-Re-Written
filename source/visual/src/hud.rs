@@ -100,10 +100,6 @@ fn load_nth_as_read(
     };
     let sequence = sprite_sequence::read(slice(seq_entry)?)?;
     let header = image_structure::read_imgd_header(slice(images[image_slot])?)?;
-    let first_image = replacements
-        .len()
-        .checked_sub(images.len())
-        .ok_or("fewer HD replacements than IMGDs")?;
     let decode = |hd: &replacement_payload::ReplacementSample| {
         hd_image::decode_hd_image(&hd.bytes, hd.metadata.declared_decompressed_length as usize)
             .map(|d| (d.width, d.height, d.pixels_rgba))
@@ -116,9 +112,13 @@ fn load_nth_as_read(
         let (from, size) = (entry.offset as u32 as u64, entry.size as u32 as u64);
         (from..from + size).contains(&at)
     });
-    let indexed = own.unwrap_or(&replacements[first_image + image_slot]);
-    let (width, height, rgba) = match decode(indexed) {
-        Ok(d) => d,
+    // A file an enabled mod changes keeps an HD picture for this IMGD only
+    // where one names it: the pictures the game keeps for its own file are
+    // not taken by their place in the list.
+    let modded = data::mod_files::provides(&name_hash) || data::mod_files::is_added(&name_hash);
+    let hd_pixels = |indexed: &replacement_payload::ReplacementSample| -> Result<(u32, u32, Vec<u8>), Box<dyn std::error::Error>> {
+      match decode(indexed) {
+        Ok(d) => Ok(d),
         // Some archives (a limit file) keep other replacements (a sound
         // bank) after the images: the IMGDs' replacements are then the run
         // of consecutive replacements that upscale every IMGD, in order, by
@@ -150,11 +150,33 @@ fn load_nth_as_read(
                 .rev()
                 .find(|&k| fits(k).is_some())
                 .ok_or(e)?;
-            replacements
+            Ok(replacements
                 .get(start + image_slot)
                 .and_then(|r| decode(r).ok())
-                .ok_or("HUD IMGD absent")?
+                .ok_or("HUD IMGD absent")?)
         }
+      }
+    };
+    let hd = || -> Result<(u32, u32, Vec<u8>), Box<dyn std::error::Error>> {
+        let indexed = match own {
+            Some(own) => own,
+            None if modded => return Err("no HD picture is kept for this IMGD".into()),
+            None => {
+                let first_image = replacements
+                    .len()
+                    .checked_sub(images.len())
+                    .ok_or("fewer HD replacements than IMGDs")?;
+                &replacements[first_image + image_slot]
+            }
+        };
+        hd_pixels(indexed)
+    };
+    let (width, height, rgba) = match hd() {
+        Ok(d) => d,
+        // The IMGD's own pixels, as the PC game draws a picture with no HD
+        // one kept for it (a mod's sheet made for the PS2 game).
+        Err(e) if modded => data::imgd_write::rgba(slice(images[image_slot])?).map_err(|_| e)?,
+        Err(e) => return Err(e),
     };
     let (w, h) = (header.width as u32, header.height as u32);
     if w == 0 || h == 0 {

@@ -121,6 +121,23 @@ pub fn or_installed<T, E: std::fmt::Display>(
     what: &str,
     read: impl Fn() -> Result<T, E>,
 ) -> Result<T, E> {
+    or_installed_any(std::slice::from_ref(name_hash), what, read)
+}
+
+/// Whether this thread is reading with every mod set aside (`or_installed`'s
+/// second read): what a reader keeps between reads is not to be used then.
+pub fn set_aside() -> bool {
+    AS_INSTALLED.get()
+}
+
+/// `or_installed` for a reader of several files: the second read is made
+/// when an enabled mod changes any of them. A file a mod adds has no
+/// installed copy to read; a reader of that alone keeps its failure.
+pub fn or_installed_any<T, E: std::fmt::Display>(
+    name_hashes: &[[u8; 16]],
+    what: &str,
+    read: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
     let first = read();
     let Err(error) = &first else {
         return first;
@@ -128,22 +145,29 @@ pub fn or_installed<T, E: std::fmt::Display>(
     let Some(active) = active() else {
         return first;
     };
-    if !(provides(name_hash) || has_pictures(name_hash)) {
+    let Some(name_hash) = name_hashes
+        .iter()
+        .find(|hash| (provides(hash) || has_pictures(hash)) && !is_added(hash))
+    else {
         return first;
-    }
+    };
     let path = active
         .paths
         .get(name_hash)
         .cloned()
         .unwrap_or_else(|| "a file".to_owned());
-    let name = format!("{path} ({what})");
-    if let Ok(mut warned) = WARNED.lock()
-        && !warned.contains(&name)
-    {
-        eprintln!("Mod file skipped (the game's own is used): {name}: {error}");
-        warned.push(name);
+    // (A read that fails on the game's own file too is not the mod's
+    // trouble: the first failure stands, and nothing is said of the mod.)
+    let second = as_installed(read);
+    if second.is_ok() {
+        left_out(
+            "Mod file skipped (the game's own is used)",
+            format!("{path} ({what})"),
+            error,
+        );
+        return second;
     }
-    as_installed(read)
+    first
 }
 
 /// One change to a BAR archive's entries: the entry named `name` of type
@@ -551,13 +575,89 @@ static ACTIVE: RwLock<Option<Arc<ModFiles>>> = RwLock::new(None);
 /// Files already warned about (one line each, not one a read).
 static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Every part of a mod left out since the last `take_left_out`, newest
+/// last: what a checker, or a screen that tells the player, reads.
+static LEFT_OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Tells that a mod's file or change was left out: a line on the log, once
+/// for each `name`, and a line kept for `take_left_out` every time.
+fn left_out(what: &str, name: String, error: &dyn std::fmt::Display) {
+    if let Ok(mut kept) = LEFT_OUT.lock()
+        && kept.len() < 10_000
+    {
+        kept.push(format!("{name}: {error}"));
+    }
+    if let Ok(mut warned) = WARNED.lock()
+        && !warned.contains(&name)
+    {
+        eprintln!("{what}: {name}: {error}");
+        warned.push(name);
+    }
+}
+
+/// The parts of mods left out since the last call (a file that could not be
+/// read, a change that could not be made, a file the game's own stood in
+/// for), each as `what: why`.
+pub fn take_left_out() -> Vec<String> {
+    LEFT_OUT
+        .lock()
+        .map(|mut kept| std::mem::take(&mut *kept))
+        .unwrap_or_default()
+}
+
+/// Counts the tables set (`set`), so what was worked out for one table is
+/// not used for the next.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The paths the current table brings that no installed package has, by
+/// digest (`set_added`), with the table's count.
+type Added = (u64, Arc<std::collections::HashSet<[u8; 16]>>);
+static ADDED: RwLock<Option<Added>> = RwLock::new(None);
+
 /// The files every read of this process uses from now on; None or an empty
 /// table: the installed game's own.
 pub fn set(files: Option<ModFiles>) {
     let files = files.filter(|f| !f.is_empty()).map(Arc::new);
     if let Ok(mut active) = ACTIVE.write() {
         *active = files;
+        GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// The table's count and every path it brings a file or changes for, by
+/// digest; None with no mods on.
+pub(crate) fn provided() -> Option<(u64, Vec<[u8; 16]>)> {
+    let active = active()?;
+    let mut hashes: Vec<[u8; 16]> = active
+        .originals
+        .keys()
+        .chain(active.edits.keys())
+        .copied()
+        .collect();
+    hashes.sort_unstable();
+    hashes.dedup();
+    Some((GENERATION.load(std::sync::atomic::Ordering::SeqCst), hashes))
+}
+
+/// Which of the table's paths no installed package has (the index opener
+/// works this out, `ProbeSource::open_index`).
+pub(crate) fn set_added(generation: u64, added: std::collections::HashSet<[u8; 16]>) {
+    if let Ok(mut slot) = ADDED.write() {
+        *slot = Some((generation, Arc::new(added)));
+    }
+}
+
+/// Whether the file whose path hashes to `name_hash` is one an enabled mod
+/// adds to the game: no package has it, and it is read from the mod alone.
+pub fn is_added(name_hash: &[u8; 16]) -> bool {
+    if AS_INSTALLED.get() {
+        return false;
+    }
+    let generation = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    ADDED.read().is_ok_and(|slot| {
+        slot.as_ref()
+            .is_some_and(|(of, added)| *of == generation && added.contains(name_hash))
+    })
 }
 
 /// How many files the table set replaces.
@@ -578,13 +678,11 @@ fn read(file: &Source, limit: u64) -> Option<Vec<u8>> {
     match file.read(limit) {
         Ok(bytes) => Some(bytes),
         Err(e) => {
-            let name = file.describe();
-            if let Ok(mut warned) = WARNED.lock()
-                && !warned.contains(&name)
-            {
-                eprintln!("Mod file skipped (the game's own is used): {name}: {e}");
-                warned.push(name);
-            }
+            left_out(
+                "Mod file skipped (the game's own is used)",
+                file.describe(),
+                &e,
+            );
             None
         }
     }
@@ -697,13 +795,7 @@ pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>>
         match result {
             Ok(new) => out = Some(new),
             Err(e) => {
-                let name = format!("edits to {path}");
-                if let Ok(mut warned) = WARNED.lock()
-                    && !warned.contains(&name)
-                {
-                    eprintln!("Mod change skipped: {name}: {e}");
-                    warned.push(name);
-                }
+                left_out("Mod change skipped", format!("edits to {path}"), &e);
             }
         }
     }

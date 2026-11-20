@@ -509,6 +509,45 @@ pub fn picture(bytes: &[u8]) -> io::Result<(Picture, bool)> {
     ))
 }
 
+/// The picture an IMGD holds as straight RGBA, with its width and height:
+/// what is drawn for a picture with no HD one kept for it (a mod's picture
+/// made for the PS2 game).
+pub fn rgba(bytes: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
+    let (p, _) = picture(bytes)?;
+    let count = p.width * p.height;
+    let mut out = Vec::with_capacity(count * 4);
+    let colour = |index: usize| -> [u8; 4] {
+        p.clut
+            .get(index * 4..index * 4 + 4)
+            .map_or([0; 4], |c| [c[0], c[1], c[2], c[3]])
+    };
+    match p.psm {
+        PSMT8 => {
+            for &index in p.data.iter().take(count) {
+                out.extend(colour(usize::from(index)));
+            }
+        }
+        PSMT4 => {
+            for k in 0..count {
+                let byte = p.data.get(k / 2).copied().unwrap_or(0);
+                out.extend(colour(usize::from(if k % 2 == 0 {
+                    byte >> 4
+                } else {
+                    byte & 15
+                })));
+            }
+        }
+        // (R, G, B and the PS2's alpha, 0x80 opaque.)
+        _ => {
+            for c in p.data.as_chunks::<4>().0.iter().take(count) {
+                out.extend([c[0], c[1], c[2], (u16::from(c[3]) * 2).min(255) as u8]);
+            }
+        }
+    }
+    out.resize(count * 4, 0);
+    Ok((p.width as u32, p.height as u32, out))
+}
+
 /// A mod's picture source as an IMGD: a PNG made into one, or an IMGD
 /// read and written again (CreateImageImd).
 pub fn from_source(bytes: &[u8], swizzled: bool) -> io::Result<Vec<u8>> {

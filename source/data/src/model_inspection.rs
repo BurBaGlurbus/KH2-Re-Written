@@ -404,7 +404,34 @@ pub fn read_models(
     read_models_profile(source, items, options, true)
 }
 
+/// The models of `items`. When a mod's model, its textures or its HD
+/// pictures cannot be loaded, the game's own are (`mod_files::or_installed`).
 fn read_models_profile(
+    source: &ProbeSource,
+    items: &[ModelItem],
+    options: &ModelOptions,
+    include_replacements: bool,
+) -> Result<Vec<InspectionModel>, Box<dyn std::error::Error>> {
+    let files: Vec<[u8; 16]> = items.iter().map(|item| item.name_hash).collect();
+    // (A mod's archive with no model in it is a mod taking an object out
+    // of sight: that is its answer, and the game's own model does not
+    // stand in for it.)
+    let first = read_models_profile_as_read(source, items, options, include_replacements);
+    if first
+        .as_ref()
+        .is_err_and(|e| e.to_string() == "no admitted inspection models")
+    {
+        return first;
+    }
+    if first.is_ok() {
+        return first;
+    }
+    crate::mod_files::or_installed_any(&files, "model", || {
+        read_models_profile_as_read(source, items, options, include_replacements)
+    })
+}
+
+fn read_models_profile_as_read(
     source: &ProbeSource,
     items: &[ModelItem],
     options: &ModelOptions,
@@ -435,10 +462,20 @@ fn read_models_profile(
                 .ok_or("model entry identity differs from HED")?;
             let original = crate::original_payload::read_original(&mut checked.reader, entry)?;
             storage_bytes += original.bytes.len();
-            if storage_bytes > 128 * 1024 * 1024 {
-                return Err("model storage exceeds 128 MiB".into());
+            if storage_bytes > 1024 * 1024 * 1024 {
+                return Err("model storage exceeds 1 GiB".into());
             }
             let bar = crate::bar::read_bar(&original.bytes)?;
+            // An object archive with no model (the game has some; a mod
+            // makes one to take an object out of sight) has nothing to
+            // load, textures included.
+            if !bar
+                .entries
+                .iter()
+                .any(|e| e.entry_type == 4 && e.offset >= 0 && e.size != 0)
+            {
+                continue;
+            }
             let textures = if options.textures {
                 let replacements = if include_replacements {
                     crate::replacement_payload::read_all_replacements(&mut checked.reader, entry)?
@@ -446,8 +483,8 @@ fn read_models_profile(
                     Vec::new()
                 };
                 storage_bytes += replacements.iter().map(|r| r.bytes.len()).sum::<usize>();
-                if storage_bytes > 128 * 1024 * 1024 {
-                    return Err("model/replacement storage exceeds 128 MiB".into());
+                if storage_bytes > 1024 * 1024 * 1024 {
+                    return Err("model/replacement storage exceeds 1 GiB".into());
                 }
                 let entries: Vec<_> = bar
                     .entries

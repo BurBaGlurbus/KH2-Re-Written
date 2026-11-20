@@ -52,6 +52,18 @@ pub fn load_pax(
     ordinal: usize,
     name_hash: [u8; 16],
 ) -> Result<object_effect::Pax, Box<dyn std::error::Error>> {
+    // (A mod's effects that do not load leave the game's own in use.)
+    data::mod_files::or_installed(&name_hash, "effects", || {
+        load_pax_as_read(source, index, ordinal, name_hash)
+    })
+}
+
+fn load_pax_as_read(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+) -> Result<object_effect::Pax, Box<dyn std::error::Error>> {
     let (archive, hd) = read_entry(source, index, ordinal, name_hash, true)?;
     let table = bar::read_bar(&archive)?;
     let e = table

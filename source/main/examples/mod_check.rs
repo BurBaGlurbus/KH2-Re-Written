@@ -9,6 +9,12 @@
 //! for every mod with the same trouble. Prints names, counts and messages
 //! only, never file bytes.
 //!
+//! Each file is then loaded as the game loads it (`loads`): a model with
+//! its textures and HD pictures bound, a motion set posed on the model
+//! beside it, an object's effects, face and sounds, HUD and menu sheets,
+//! sound banks, the object list. A load the game makes of its own file and
+//! cannot make of the mod's is a gap too.
+//!
 //! cargo run -p main --release --example mod_check --locked -- <Steam-root> <manifest> <mods folder> [--all]
 //!
 //! `--all` also lists the readers that refuse both the installed file and
@@ -36,6 +42,232 @@ fn guarded(read: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// What one load of a file came to: a count worth telling (HD pictures
+/// that bound nothing, motions that fit another skeleton), or why it
+/// failed.
+type Load = Result<usize, String>;
+
+/// `path` loaded as the game loads a file of its kind, with whichever mods
+/// are set: each load by name. Empty for a kind with no loader tried, or a
+/// path nothing has.
+/// (`library`: one opened with those mods set, so it lists what they add.)
+fn loads(
+    source: &ProbeSource,
+    library: &std::cell::RefCell<Library>,
+    path: &str,
+) -> BTreeMap<&'static str, Load> {
+    use data::model_inspection::read_model_at;
+    let mut out = BTreeMap::new();
+    let caught = |load: &dyn Fn() -> Load| -> Load {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)) {
+            Ok(result) => result,
+            Err(_) => Err("the loader PANICKED (this would crash the game)".to_owned()),
+        }
+    };
+    let Some(found) = library.borrow().find(path) else {
+        return out;
+    };
+    let at = (found.index, found.ordinal, found.name_hash);
+    let lower = path.to_ascii_lowercase();
+    let read = std::cell::OnceCell::new();
+    let archive = || -> Result<&Vec<u8>, String> {
+        read.get_or_init(|| library.borrow_mut().read_limited(path, LIMIT).map_err(text))
+            .as_ref()
+            .map_err(Clone::clone)
+    };
+    if lower.ends_with(".mdlx") {
+        out.insert(
+            "model, as the game loads it",
+            caught(&|| {
+                // (An archive with no model in it, the game's or a mod's
+                // way of taking an object out of sight, has none to load.)
+                let holds_model = data::bar::read_bar(archive()?).is_ok_and(|t| {
+                    t.entries
+                        .iter()
+                        .any(|e| e.entry_type == 4 && e.offset >= 0 && e.size != 0)
+                });
+                if !holds_model {
+                    return Ok(0);
+                }
+                let models = read_model_at(source, at.0, at.1, at.2).map_err(text)?;
+                // (An object archive with no model has nothing to load.)
+                let Some(textures) = models.first().and_then(|m| m.textures.as_ref()) else {
+                    return Ok(0);
+                };
+                Ok(textures.links.unmatched_replacement_ordinals.len())
+            }),
+        );
+    }
+    if lower.ends_with(".mset") && archive().is_ok_and(|b| b.starts_with(b"BAR\x01")) {
+        // The model beside the set, when there is one, poses each motion.
+        let model = format!("{}.mdlx", &path[..path.len() - 5]);
+        let bones = library
+            .borrow()
+            .find(&model)
+            .and_then(|f| read_model_at(source, f.index, f.ordinal, f.name_hash).ok())
+            .and_then(|mut models| (!models.is_empty()).then(|| models.remove(0).skinning.bones));
+        out.insert(
+            "motion set, each motion posed on its model",
+            caught(&|| {
+                let bytes = archive()?;
+                let table = data::bar::read_bar(bytes).map_err(text)?;
+                let mut other_skeleton = 0;
+                for (slot, entry) in table.entries.iter().enumerate() {
+                    if entry.offset <= 0 || entry.size == 0 {
+                        continue;
+                    }
+                    let Some(anb) = bytes
+                        .get(entry.offset as usize..entry.offset as usize + entry.size as usize)
+                        .filter(|b| b.starts_with(b"BAR\x01"))
+                    else {
+                        continue;
+                    };
+                    let holds_motion = data::bar::read_bar(anb)
+                        .is_ok_and(|t| t.entries.iter().any(|e| e.entry_type == 9 && e.size > 0));
+                    if !holds_motion {
+                        continue;
+                    }
+                    let motion = data::motion::read_anb(anb, slot)
+                        .map_err(|e| format!("a motion does not read: {e}"))?
+                        .motion;
+                    let Some(bones) = bones.as_ref().filter(|_| motion.raw.is_none()) else {
+                        continue;
+                    };
+                    if motion.bone_count != bones.len() {
+                        other_skeleton += 1;
+                    }
+                    let (start, ..) = motion.frame_window().map_err(text)?;
+                    data::motion_eval::evaluate_shared(bones, &motion, start, bones.len())
+                        .map_err(|e| format!("a motion does not pose its model: {e}"))?;
+                }
+                Ok(other_skeleton)
+            }),
+        );
+    }
+    if lower.contains(".a.") {
+        let table = archive().and_then(|b| data::bar::read_bar(b).map_err(text));
+        let has = |kind: u16, name: Option<&[u8; 4]>| {
+            table.as_ref().is_ok_and(|t| {
+                t.entries.iter().any(|e| {
+                    e.entry_type == kind && e.size > 0 && name.is_none_or(|n| &e.name_bytes == n)
+                })
+            })
+        };
+        if has(18, None) {
+            out.insert(
+                "effects, with their HD pages",
+                caught(&|| {
+                    visual::effects::load_pax(source, at.0, at.1, at.2)
+                        .map(|_| 0)
+                        .map_err(text)
+                }),
+            );
+        }
+        if has(24, Some(b"face")) && has(25, Some(b"face")) {
+            out.insert(
+                "face picture",
+                caught(&|| {
+                    visual::hud::load(source, at.0, at.1, at.2, b"face")
+                        .map(|_| 0)
+                        .map_err(text)
+                }),
+            );
+        }
+        out.insert(
+            "sounds kept with the file",
+            caught(&|| {
+                let kept = library
+                    .borrow_mut()
+                    .read_map_replacements(path)
+                    .map_err(text)?;
+                for sample in kept.iter().filter(|r| {
+                    r.metadata.name_bytes.starts_with(b"se/")
+                        || r.metadata.name_bytes.starts_with(b"voice/")
+                }) {
+                    data::scd::read(&sample.bytes).map_err(text)?;
+                }
+                Ok(0)
+            }),
+        );
+    }
+    if lower.ends_with(".scd") {
+        out.insert(
+            "sound bank",
+            caught(&|| {
+                visual::sound::load_bank(source, at.0, at.1, at.2, None)
+                    .map(|_| 0)
+                    .map_err(text)
+            }),
+        );
+    }
+    if lower.ends_with(".2dd") {
+        out.insert(
+            "HUD sheets, with their HD pictures",
+            caught(&|| {
+                let bytes = archive()?;
+                let table = data::bar::read_bar(bytes).map_err(text)?;
+                let mut seen: HashMap<[u8; 4], usize> = HashMap::new();
+                for entry in table.entries.iter().filter(|e| e.entry_type == 25) {
+                    let nth = seen.entry(entry.name_bytes).or_default();
+                    let name = entry.name_bytes;
+                    visual::hud::load_nth(source, at.0, at.1, at.2, &name, Some(*nth))
+                        .map_err(|e| format!("sheet {}: {e}", String::from_utf8_lossy(&name)))?;
+                    *nth += 1;
+                }
+                Ok(0)
+            }),
+        );
+    }
+    if lower.ends_with(".2ld") {
+        out.insert(
+            "menu, with its HD pictures",
+            caught(&|| {
+                visual::menu_screen::load(source, at.0, at.1, at.2)
+                    .map(|_| 0)
+                    .map_err(text)
+            }),
+        );
+    }
+    if lower.starts_with("msg/") && lower.ends_with(".bar") && !lower.contains("font") {
+        out.insert(
+            "messages",
+            caught(&|| {
+                let bytes = archive()?;
+                let table = data::bar::read_bar(bytes).map_err(text)?;
+                for entry in table
+                    .entries
+                    .iter()
+                    .filter(|e| e.entry_type == 2 && e.size > 0)
+                {
+                    let at = entry.offset as usize;
+                    let messages = bytes
+                        .get(at..at + entry.size as usize)
+                        .ok_or("a message entry runs past the file")?;
+                    data::message::read_messages(messages).map_err(text)?;
+                }
+                Ok(0)
+            }),
+        );
+    }
+    if lower.ends_with(".imd") {
+        out.insert(
+            "picture, as a menu loads it",
+            caught(&|| {
+                visual::menu_screen::load_imgd(source, at.0, path)
+                    .map(|_| 0)
+                    .map_err(text)
+            }),
+        );
+    }
+    if lower.ends_with("00objentry.bin") {
+        out.insert(
+            "object list",
+            caught(&|| data::objentry::read(archive()?).map(|_| 0).map_err(text)),
+        );
+    }
+    out
 }
 
 /// One BAR entry through its reader, by its type; None when no reader is
@@ -221,6 +453,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let known = mods::known_files(&source).ok_or("the package indexes could not be opened")?;
     let mut library = Library::open(&source)?;
     let mut everything = Report::default();
+    let mut telling = Report::default();
     // What the Mods screen would say about each mod, with the numbers and
     // examples taken out so the same note from many mods is one line.
     let mut notes = Report::default();
@@ -319,6 +552,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             originals.insert(e.path.clone());
         }
         let mut absent = 0usize;
+        let mut passed_over: BTreeSet<&String> = BTreeSet::new();
         for path in &originals {
             // A copy of one of the game's own files (`type: internal`) that
             // this install does not have (another region's): OpenKH passes
@@ -338,6 +572,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .any(|f| matches!(&f.target, Target::Original { path: p } if p == path));
             if absent_copy || nothing_to_change {
                 absent += 1;
+                passed_over.insert(path);
                 continue;
             }
             mod_files::set(None);
@@ -473,10 +708,81 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        // Each file loaded as the game loads it, with the mod whole; then
+        // the installed file the same way wherever the mod's failed or had
+        // something to tell, to know whose trouble it is.
+        // (What was passed over above, as OpenKH passes it over, is passed
+        // over here.)
+        let touched: BTreeSet<&String> = originals
+            .iter()
+            .chain(pictures.keys())
+            .filter(|path| !passed_over.contains(*path))
+            .collect();
+        data::motion::release_motion_sets();
+        mod_files::take_left_out();
+        let mut with_mod: Vec<(&String, BTreeMap<&'static str, Load>)> = Vec::new();
+        let modded = std::cell::RefCell::new(Library::open(&source)?);
+        for path in &touched {
+            let mut results = loads(&source, &modded, path);
+            // A load that went through on the game's own file, the mod's
+            // set aside, did not load the mod's.
+            let stood_in = mod_files::take_left_out();
+            if let Some(why) = stood_in.first() {
+                results.insert("the mod's file (the game's own stood in)", Err(why.clone()));
+            }
+            if !results.is_empty() {
+                with_mod.push((*path, results));
+            }
+        }
         mod_files::set(None);
+        data::motion::release_motion_sets();
+        let plain = std::cell::RefCell::new(Library::open(&source)?);
+        let (mut loaded, mut load_total) = (0usize, 0usize);
+        let mut told = Report::default();
+        for (path, results) in &with_mod {
+            let telling = results.values().any(|r| !matches!(r, Ok(0)));
+            let installed = if telling {
+                loads(&source, &plain, path)
+            } else {
+                BTreeMap::new()
+            };
+            for (what, result) in results {
+                load_total += 1;
+                match (result, installed.get(what)) {
+                    (Ok(0), _) => loaded += 1,
+                    (Ok(n), before) => {
+                        loaded += 1;
+                        // (Only what the mod makes worse than the game has it.)
+                        // (HD pictures the game keeps for its own model
+                        // rightly bind nothing on a mod's new one.)
+                        let about_pictures = what.starts_with("model");
+                        if !matches!(before, Some(Ok(b)) if b >= n)
+                            && (!about_pictures || pictures.contains_key(*path))
+                        {
+                            let line = if about_pictures {
+                                "HD pictures that bind to no texture of the model"
+                            } else {
+                                "motions made for another skeleton than the model beside them (posed with what fits)"
+                            };
+                            told.add(line.to_owned(), &format!("{path} ({n})"));
+                        }
+                    }
+                    // (The stand-in has no installed side to compare.)
+                    (Err(why), None) if what.starts_with("the mod's file") => {
+                        gaps.add(format!("{what}: {}", general(why)), path)
+                    }
+                    (Err(why), Some(Err(_))) => both.add(format!("{what}: {why}"), path),
+                    (Err(why), Some(Ok(_))) => gaps.add(format!("{what}: {why}"), path),
+                    (Err(why), None) => gaps.add(
+                        format!("{what} (a file the installed game lacks): {why}"),
+                        path,
+                    ),
+                }
+            }
+        }
 
         println!(
-            "  {} of {} replaced or changed files read cleanly; {hd_ok} of {hd_total} HD pictures decode",
+            "  {} of {} replaced or changed files read cleanly; {hd_ok} of {hd_total} HD pictures decode; {loaded} of {load_total} loads as the game makes them work",
             fine,
             originals.len() - unchecked.values().sum::<usize>()
         );
@@ -508,6 +814,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if homeless > 0 {
             println!("  {homeless} HD picture(s) belong to no file of the game or the mod");
         }
+        told.print("to know (the mod loads; this is how):");
+        for (line, files) in &told.groups {
+            for file in files {
+                telling.add(line.clone(), &format!("{}: {file}", m.name));
+            }
+        }
         gaps.print("GAPS (the installed file reads, the mod's does not):");
         if all {
             both.print("not read either way:");
@@ -526,6 +838,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!();
     println!("{mods_seen} mods read; {mods_clean} with every checked file reading.");
     notes.print("NOTES the Mods screen would show, by kind (count = mods):");
+    telling.print("TO KNOW, across all mods (count = files):");
     if everything.groups.is_empty() {
         println!("No gaps: every checked file of every mod reads.");
     } else {

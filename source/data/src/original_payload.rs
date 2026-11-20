@@ -78,6 +78,23 @@ pub fn read_original_limited<R: Read + Seek>(
     limit: u32,
 ) -> io::Result<DecodedOriginal> {
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    // A file an enabled mod adds to the game (`ProbeSource::open_index`
+    // lists it): the mod's bytes, with every change made; no package
+    // holds anything for it.
+    if crate::mod_files::is_added(&entry.name_hash) {
+        let bytes = crate::mod_files::added(&entry.name_hash, limit)
+            .ok_or_else(|| invalid("the mod's new file could not be read"))?;
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                remastered_asset_count: 0,
+                compression_tag: -1,
+                creation_date: -1,
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
     let package_end = reader.seek(SeekFrom::End(0))?;
     if entry.stored_length < 16
         || entry

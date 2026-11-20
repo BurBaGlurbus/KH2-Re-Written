@@ -40,7 +40,16 @@ pub fn read_all_replacements<R: Read + Seek>(
     reader: &mut R,
     entry: &HedEntry,
 ) -> io::Result<Vec<ReplacementSample>> {
-    read_replacements(reader, entry, Some(Limits::INSPECTION))
+    // (A file the enabled mods change or bring pictures for can hold more
+    // than the game's own ever does: every language's copies in one list.)
+    let limits = if crate::mod_files::has_pictures(&entry.name_hash)
+        || crate::mod_files::provides(&entry.name_hash)
+    {
+        Limits::MAP
+    } else {
+        Limits::INSPECTION
+    };
+    read_replacements(reader, entry, Some(limits))
 }
 
 /// `read_all_replacements` for a field map, whose textures and effects carry
@@ -108,6 +117,20 @@ fn read_replacements_of<R: Read + Seek>(
 ) -> io::Result<Vec<ReplacementSample>> {
     let limits = all.unwrap_or(Limits::INSPECTION);
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    // A file a mod adds has the mod's pictures alone, placed as a mod tool
+    // places them; the game has none by that name.
+    if crate::mod_files::is_added(&entry.name_hash) {
+        if only.is_some() {
+            return Ok(Vec::new());
+        }
+        let file = crate::mod_files::added(&entry.name_hash, MOD_FILE_LIMIT);
+        return Ok(crate::mod_files::patched_pictures(
+            &entry.name_hash,
+            file.as_deref(),
+            Vec::new(),
+            crate::mod_files::PICTURE_LIMIT,
+        ));
+    }
     let package_end = reader.seek(SeekFrom::End(0))?;
     let indexed_end = entry
         .package_offset
