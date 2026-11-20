@@ -167,6 +167,14 @@ pub struct TableRows {
     pub maps: Vec<String>,
     pub music: Vec<String>,
     pub sounds: Vec<String>,
+    /// Sora's weapon models by an item's weapon entry (item +4): the
+    /// amount and the model's name (`obj/NAME.mdlx`).
+    pub weapon_models: Vec<(u16, String)>,
+    /// Each spell tier's cast motion on the ground (`magc` +0x28): magic
+    /// type, tier, motion number.
+    pub spell_motions: Vec<(u8, u8, i16)>,
+    /// Every object of the game: id, type, model name, motion set name.
+    pub objects: Vec<(u32, u8, String, String)>,
 }
 
 /// The enemy rows the rewrite's own code names (`test_room/enemy_battle.rs`:
@@ -366,6 +374,48 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
         }
     }
     rows.items = records("item", bar_entry(&system, b"item")?)?;
+    // The objects, and Sora's weapons by weapon entry.
+    if let Ok(objects) = game
+        .read("00objentry.bin")
+        .and_then(|b| data::objentry::read(&b))
+    {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim_end_matches(' ').to_owned();
+        rows.objects = objects
+            .iter()
+            .map(|o| {
+                (
+                    o.object_id,
+                    o.object_type,
+                    text(&o.model_name),
+                    text(&o.animation_name),
+                )
+            })
+            .collect();
+        let player = objects.iter().find(|o| o.model_name == b"P_EX100");
+        if let (Some(player), Ok(went)) = (player, bar_entry(&system, b"went")) {
+            let set =
+                data::weapon_entry::set(went, usize::from(player.neo_moveset)).unwrap_or_default();
+            for amount in 1..=set.len() as u16 {
+                let Some(id) = data::weapon_entry::object_id(&set, amount) else {
+                    continue;
+                };
+                if let Some(o) = objects.iter().find(|o| o.object_id == id) {
+                    rows.weapon_models.push((amount, text(&o.model_name)));
+                }
+            }
+        }
+    }
+    if let Ok(magc) = bar_entry(&battle, b"magc") {
+        let count = magc
+            .get(4..8)
+            .map_or(0, |w| u32::from_le_bytes(w.try_into().unwrap()) as usize);
+        for r in (0..count).filter_map(|i| magc.get(8 + i * 0x38..8 + (i + 1) * 0x38)) {
+            if r[2] == 0 {
+                rows.spell_motions
+                    .push((r[0], r[1], i16::from_le_bytes([r[0x28], r[0x29]])));
+            }
+        }
+    }
     // The forms' items (kind 21) name their commands.
     for item in data::item_table::read(bar_entry(&system, b"item")?)?
         .into_iter()

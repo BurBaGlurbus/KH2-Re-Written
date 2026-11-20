@@ -2312,10 +2312,11 @@ pub fn timeline_box(k: &Kit) -> Option<Rect> {
         }
     }
     let top = m[1] + HEAD_H + 62.;
+    let right = preview_rect(k).map_or(m[0] + m[2] - 12., |r| r[0] - 14.);
     Some([
         m[0] + 12.,
         top,
-        m[2] - 24.,
+        right - m[0] - 12.,
         58. + tracks.max(1) as f32 * super::TRACK_STEP + 24.,
     ])
 }
@@ -2742,8 +2743,25 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
             if let Some(b) = timeline_box(k) {
                 c.panel(b, theme::BG_LOW);
                 super::draw::timeline_view(k, c);
+                // The preview's frame on the timeline.
+                if let Some(t) = super::timeline(k)
+                    && k.preview.ticks > 0.
+                {
+                    let x = t.x(k.preview.tick.min(t.frames));
+                    c.fill(
+                        [
+                            x - 1.,
+                            t.track_top - 14.,
+                            2.,
+                            b[1] + b[3] - t.track_top - 10.,
+                        ],
+                        theme::SKY,
+                        0.9,
+                    );
+                }
             }
             rows_page(k, c, f, &p);
+            draw_preview(k, c);
         }
     }
     // Back and Next.
@@ -2791,7 +2809,7 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
 fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     let a = p.area;
     let x = a[0] + 24.;
-    let w = a[2] - 48.;
+    let w = rows_right(k, a) - x;
     let value_x = x + (w * 0.36).round();
     let first = k.scroll.min(k.rows.len());
     let mouse = c.mouse;
@@ -3324,5 +3342,268 @@ fn publish_page(k: &Kit, c: &mut Ctx, p: &Page) {
         Some(Icon::Down),
         Btn::Quiet,
         Some(Ui::Go(super::Place::Share)),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The live preview beside the step's rows.
+
+/// Where the preview sits on a step page (right of the rows), when the
+/// thing has something to show.
+pub fn preview_rect(k: &Kit) -> Option<Rect> {
+    let f = k.flow.as_ref()?;
+    if matches!(f.step(), Step::Test | Step::Publish)
+        || k.store.classic
+        || k.preview.want == super::preview::Want::Nothing
+    {
+        return None;
+    }
+    let m = Layout::of(k).center;
+    let top = m[1] + HEAD_H + 12.;
+    let w = (m[2] * 0.42).round();
+    Some([m[0] + m[2] - w - 20., top, w, m[3] - HEAD_H - FOOT_H - 22.])
+}
+
+/// The preview's picture and its scrub bar inside `preview_rect`.
+pub fn picture_rect(r: Rect) -> Rect {
+    [r[0], r[1], r[2], r[3] - 46.]
+}
+
+pub fn scrub_rect(r: Rect) -> Rect {
+    [r[0] + 44., r[1] + r[3] - 30., r[2] - 120., 18.]
+}
+
+/// The right edge of the rows: left of the preview when there is one.
+pub fn rows_right(k: &Kit, area: Rect) -> f32 {
+    preview_rect(k).map_or(area[0] + area[2] - 24., |r| r[0] - 18.)
+}
+
+/// An imported model's file and placement written in a recipe's `model`.
+pub fn imported_of(file: &Path, v: &Value) -> Option<super::preview::Imported> {
+    let m = v.get("model")?;
+    let name = m.get("file")?.as_str()?;
+    let three = |key: &str| -> [f32; 3] {
+        let a = m.get(key).and_then(Value::as_array);
+        std::array::from_fn(|i| {
+            a.and_then(|a| a.get(i))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.) as f32
+        })
+    };
+    Some(super::preview::Imported {
+        file: pages::mod_of(file).join(name),
+        scale: m.get("scale").and_then(Value::as_f64).unwrap_or(100.) as f32,
+        rotate: three("rotate"),
+        offset: three("offset"),
+    })
+}
+
+/// What the preview shows for the open thing: Sora playing an ability's
+/// animation with the Keyblade, a spell's cast pose, a Keyblade, a
+/// character, an enemy; an imported model as placed.
+pub fn preview_want(k: &Kit) -> super::preview::Want {
+    use super::preview::Want;
+    let Some(f) = &k.flow else {
+        return Want::Nothing;
+    };
+    let v = pages::load(&f.file);
+    let sora = |motion: Option<u16>| Want::Model {
+        model: "P_EX100".into(),
+        motion: motion.map(|m| ("obj/P_EX100.mset".to_owned(), m)),
+        weapon: Some("W_EX010".into()),
+        imported_weapon: None,
+    };
+    let model = |name: &str| Want::Model {
+        model: name.to_owned(),
+        motion: None,
+        weapon: None,
+        imported_weapon: None,
+    };
+    match f.make {
+        Make::Ability => {
+            let number = pages::animation_of(v.get("animation"), &k.game).map(|a| a.number);
+            sora(number)
+        }
+        Make::Magic => {
+            let from = v.get("moves_like").filter(|m| m.is_object()).unwrap_or(&v);
+            let like = from.get("like").and_then(Value::as_str).unwrap_or("fire");
+            let tier = from.get("tier").and_then(Value::as_u64).unwrap_or(1) as u8;
+            let base = recipe::BEHAVIOURS
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(like))
+                .map_or(0, |b| b.magic_type);
+            let motion = k
+                .game
+                .tables
+                .spell_motions
+                .iter()
+                .find(|(t, l, _)| *t == base && *l == tier)
+                .and_then(|(_, _, m)| u16::try_from(*m).ok());
+            sora(motion)
+        }
+        Make::Keyblade => {
+            if let Some(user) = imported_of(&f.file, &v) {
+                return Want::Model {
+                    model: "P_EX100".into(),
+                    motion: None,
+                    weapon: None,
+                    imported_weapon: Some(user),
+                };
+            }
+            let field = |key: &str| {
+                v.get("entry")
+                    .and_then(|e| e.get(key))
+                    .or_else(|| {
+                        v.get("game")
+                            .and_then(|g| g.get("entry"))
+                            .and_then(|e| e.get(key))
+                    })
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            let amount = (field("Flag1") + field("Rank") * 256) as u16;
+            k.game
+                .tables
+                .weapon_models
+                .iter()
+                .find(|(a, _)| *a == amount)
+                .map_or(Want::Nothing, |(_, name)| model(name))
+        }
+        Make::Character => {
+            let who = pages::get(
+                &v,
+                &[Seg::Key("records"), Seg::At(0), Seg::Key("Character")],
+            )
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+            match who {
+                1 => sora(None),
+                2 => model("P_EX020"),
+                3 => model("P_EX030"),
+                _ => Want::Nothing,
+            }
+        }
+        Make::Enemy => {
+            // The enemies the rewrite's code names a model for.
+            let base = v.get("base").and_then(Value::as_u64).or_else(|| {
+                pages::get(&v, &[Seg::Key("game"), Seg::At(0), Seg::Key("Id")])
+                    .and_then(Value::as_u64)
+            });
+            match base {
+                Some(34) => model("M_EX020"),
+                _ => Want::Nothing,
+            }
+        }
+        _ => imported_of(&f.file, &v).map_or(Want::Nothing, Want::Imported),
+    }
+}
+
+/// The preview: the picture, its play button and scrub bar with the hit
+/// windows, and what it is doing.
+pub fn draw_preview(k: &Kit, c: &mut Ctx) {
+    let Some(r) = preview_rect(k) else {
+        return;
+    };
+    draw_preview_in(k, c, r);
+}
+
+/// The preview drawn in `r` (a step page's, or the asset browser's).
+pub fn draw_preview_in(k: &Kit, c: &mut Ctx, r: Rect) {
+    let pic = picture_rect(r);
+    c.panel(pic, theme::BG_LOW);
+    let v = &k.preview;
+    if let (Some(sheet), true) = (v.sheet, v.status.is_empty()) {
+        c.picture(grow(pic, -1.), sheet, super::preview::TARGET);
+    } else {
+        let words = if v.status.is_empty() {
+            "Reading the model..."
+        } else {
+            v.status.as_str()
+        };
+        c.para(
+            Face::Plain,
+            13.,
+            [pic[0] + 16., pic[1] + 16.],
+            pic[2] - 32.,
+            words,
+            theme::SOFT,
+            4,
+        );
+    }
+    // A hit landing now.
+    if let Some(i) = v.marks.iter().position(|m| (m[0]..=m[1]).contains(&v.tick)) {
+        c.round([pic[0], pic[1], pic[2], 3.], 1., theme::BAD, 1.);
+        c.round(
+            [pic[0], pic[1] + pic[3] - 3., pic[2], 3.],
+            1.,
+            theme::BAD,
+            1.,
+        );
+        c.round(
+            [pic[0] + 8., pic[1] + 8., 104., 24.],
+            5.,
+            theme::BG_LOW,
+            0.9,
+        );
+        c.write(
+            Face::Bold,
+            13.,
+            [pic[0] + 16., pic[1] + 11.],
+            0.,
+            &format!("Hit {} lands", i + 1),
+            theme::BAD,
+            1.,
+        );
+    }
+    c.write(
+        Face::Plain,
+        11.5,
+        [pic[0] + pic[2] - 10., pic[1] + pic[3] - 20.],
+        1.,
+        "Drag to turn · wheel to zoom",
+        theme::FAINT,
+        1.,
+    );
+    if v.ticks <= 0. {
+        return;
+    }
+    let by = r[1] + r[3] - 36.;
+    c.icon_button(
+        [r[0], by, 32., 30.],
+        if v.playing { Icon::Stop } else { Icon::Play },
+        if v.playing { "Pause" } else { "Play" },
+        false,
+        Some(Ui::PreviewPlay),
+    );
+    let bar = scrub_rect(r);
+    c.round(bar, 9., theme::LINE, 1.);
+    let x = |t: f32| bar[0] + (t / v.ticks).clamp(0., 1.) * bar[2];
+    for m in &v.marks {
+        c.round(
+            [
+                x(m[0]),
+                bar[1] + 4.,
+                (x(m[1]) - x(m[0])).max(3.),
+                bar[3] - 8.,
+            ],
+            3.,
+            theme::BAD,
+            0.85,
+        );
+    }
+    c.round(
+        [x(v.tick) - 2., bar[1] - 3., 4., bar[3] + 6.],
+        2.,
+        theme::SKY,
+        1.,
+    );
+    c.write(
+        Face::Plain,
+        12.,
+        [r[0] + r[2], by + 7.],
+        1.,
+        &format!("{:.0} / {:.0}", v.tick, v.ticks),
+        theme::SOFT,
+        1.,
     );
 }

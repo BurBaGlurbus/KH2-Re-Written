@@ -21,6 +21,7 @@ const HELP: &str = "kh2create - make things for Kingdom Hearts II Re:Written
   kh2create list spells [--json]               list the game's spells and the numbers a new one can change
   kh2create preview [folder]                   start the game with only this mod on and its new abilities turned on
   kh2create pack [folder] [--out <file>]       write the mod as one .kh2mod file
+  kh2create import <file> [--json]             read a model or animation (.glb .gltf; .obj .fbx .blend through Blender)
 
 The folder defaults to the current one. The manual is CREATING.md in every mod `new` makes.";
 
@@ -97,6 +98,24 @@ fn main() -> ExitCode {
             }
         }
         ["pack", ..] => pack(&folder(1), out.as_deref().map(Path::new)),
+        ["import", file] => match creator::import::read_file(Path::new(file), None) {
+            Ok(m) => {
+                let (lo, hi) = m.bounds();
+                let summary = json!({
+                    "parts": m.parts.len(), "triangles": m.triangles(),
+                    "images": m.images.len(), "nodes": m.nodes.len(),
+                    "joints": m.joints.len(), "bounds": [lo, hi],
+                    "clips": m.clips.iter().map(|c| json!({"name": c.name,
+                        "seconds": c.duration, "channels": c.channels.len()})).collect::<Vec<_>>(),
+                });
+                Ok(if as_json {
+                    summary.to_string()
+                } else {
+                    format!("{summary:#}")
+                })
+            }
+            Err(e) => Err(e),
+        },
         ["preview", ..] => preview(&folder(1), &game_args),
         ["check", ..] => {
             let found = check(&folder(1));

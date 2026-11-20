@@ -21,6 +21,7 @@ mod home;
 mod info_pages;
 mod output;
 mod pages;
+mod preview;
 mod projects;
 mod settings;
 mod setup;
@@ -472,6 +473,8 @@ pub enum Ui {
     RowStep(usize, i32),
     /// The many-panel editor in place of the flow (View).
     Classic,
+    /// The preview's Play or Pause.
+    PreviewPlay,
 }
 
 /// One choice of the palette or a menu.
@@ -660,6 +663,17 @@ struct Kit {
     picker: bool,
     /// How far the list of the project's things is scrolled.
     list_scroll: usize,
+    /// The live 3D preview's state.
+    preview: preview::View,
+}
+
+/// Where Blender is, when the owner chose it (Settings); else it is
+/// looked for in the usual places.
+static BLENDER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn blender_path() -> Option<PathBuf> {
+    let chosen = BLENDER.lock().ok().and_then(|b| b.clone());
+    creator::import::find_blender(chosen.as_deref())
 }
 
 /// The Studio's history (every save of a recipe or `mod.json`, newest
@@ -692,6 +706,10 @@ pub type Rect = [f32; 4];
 
 fn inside(r: Rect, at: [f32; 2]) -> bool {
     theme::inside(r, at)
+}
+
+fn grow_rect(r: Rect, by: f32) -> Rect {
+    theme::grow(r, by)
 }
 
 // The shell, in the 1280x720 design space.
@@ -2059,6 +2077,31 @@ fn pointer(k: &mut Kit, m: Mouse) {
         }
         return;
     }
+    if let Some(r) = flow::preview_rect(k).filter(|r| inside(*r, at) || k.preview.drag.is_some()) {
+        let bar = flow::scrub_rect(r);
+        if m.wheel != 0. {
+            k.preview.zoom =
+                (k.preview.zoom * if m.wheel > 0. { 1.15 } else { 1. / 1.15 }).clamp(0.2, 8.);
+        }
+        if m.pressed && inside(grow_rect(bar, 6.), at) && k.preview.ticks > 0. {
+            k.preview.playing = false;
+            k.preview.tick = ((at[0] - bar[0]) / bar[2]).clamp(0., 1.) * k.preview.ticks;
+            return;
+        }
+        if m.pressed && inside(flow::picture_rect(r), at) {
+            k.preview.drag = Some(at);
+        }
+        if let Some(from) = k.preview.drag {
+            if m.down {
+                k.preview.yaw -= (at[0] - from[0]) * 0.012;
+                k.preview.pitch = (k.preview.pitch + (at[1] - from[1]) * 0.01).clamp(-1.2, 1.4);
+                k.preview.drag = Some(at);
+            } else {
+                k.preview.drag = None;
+            }
+        }
+        return;
+    }
     if m.right {
         back(k);
         return;
@@ -2528,6 +2571,34 @@ fn update(
         }
     }
     actions::tick(k);
+    // What the preview shows, looked at four times a second (the recipe
+    // is read from its file).
+    if k.now >= k.preview.check_at {
+        k.preview.check_at = k.now + 0.25;
+        let want = if k.place == Place::Studio && k.tool == Tool::Project {
+            flow::preview_want(k)
+        } else {
+            k.preview.picked.clone().unwrap_or_default()
+        };
+        if want != k.preview.want {
+            k.preview.want = want;
+        }
+        k.preview.marks = match k.flow.as_ref().filter(|f| f.make == flow::Make::Ability) {
+            Some(f) => pages::load(&f.file)
+                .get("hits")
+                .and_then(Value::as_array)
+                .map(|hits| {
+                    hits.iter()
+                        .filter_map(|h| {
+                            let at = |i: usize| h.get("frames")?.get(i)?.as_f64();
+                            Some([at(0)? as f32, at(1)? as f32])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+    }
     // [Test] The script plays a step every quarter second, once the game's
     // lists are in (or known to be missing), and closes the window after.
     // The owner's own keys and mouse are left alone meanwhile.
@@ -2989,6 +3060,7 @@ fn part() -> crate::host::Part {
         flow: None,
         picker: false,
         list_scroll: 0,
+        preview: preview::View::new(),
     };
     // The last project opens (else the first), so the Studio does not start
     // empty.
@@ -3023,7 +3095,11 @@ fn part() -> crate::host::Part {
                 .insert_resource(visual::frame_limit::FrameLimit::new(
                     visual::frame_limit::ORIGINAL_FPS,
                 ))
-                .add_systems(Update, ((update, draw_system).chain(), close));
+                .init_resource::<preview::Preview>()
+                .add_systems(
+                    Update,
+                    ((update, preview::system, draw_system).chain(), close),
+                );
         },
     )
 }

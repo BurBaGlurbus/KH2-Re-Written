@@ -1736,6 +1736,9 @@ pub fn run(k: &mut Kit, ui: Ui) {
             k.error = None;
             run(k, *fix);
         }
+        Ui::PreviewPlay => {
+            k.preview.playing = !k.preview.playing;
+        }
         Ui::FlowPick => {
             k.flow = None;
             k.picker = true;

@@ -5,6 +5,7 @@
 //! [rewrite design: the original has no such tool]
 pub mod game;
 pub mod guide;
+pub mod import;
 pub mod kit;
 pub mod recipe;
 pub mod tables;
