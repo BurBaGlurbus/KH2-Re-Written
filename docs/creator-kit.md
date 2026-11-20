@@ -11,7 +11,7 @@ the window, `KH2RW Creator Kit.exe` (T742), laid out as a workspace with a timel
 item and text recipes (T744); the window as KH2 Mod Studio, `KH2 Mod Studio.exe`, a mod maker (not a mod manager)
 laid out with a ribbon, a sidebar, an Explorer, Properties and an Output (T744, follow-up of 2026-11-20); one
 linear creation flow for thirteen kinds of thing, enemies, characters, Drives, limits, summons, maps, sounds and
-cutscene plans among them (T748). **Plan:** sections marked **Plan** are not built; the build order at the end
+cutscene plans among them (T748); new items, Keyblades and enemies, a made ability on a Keyblade, spells with their own pieces and tiers, a Drive cost (T749). **Plan:** sections marked **Plan** are not built; the build order at the end
 says what comes next and why.
 
 ## Who it is for
@@ -219,33 +219,44 @@ each step** in order, **test**, then **publish**. Learning one kind teaches all 
 - **Smart starts**: a new thing is a copy of a sensible original of the game, so only what is meant changes.
 - A project holds any number of things: the list of things in the mod, with Add another, each opening its own flow.
 
-| Kind | Made as | Start | Recipe | Basics | Stats | Effects | Animation | Hitboxes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Items & potions | takes the place of a game item | Potion | `create/items` | name, description; icon and picture (more) | Strength, Magic, AP, or a potion's effect amount; prices (more) | the ability it gives, or the command it runs | not in game: no animation of its own in the tables | – |
-| Keyblades | takes the place of a game Keyblade | Kingdom Key | `create/items` | name, description, model (another Keyblade's); icon, picture (more) | Strength, Magic; AP (more) | the ability it gives; make a custom ability (more) | not in game: it swings with Sora's own | – |
-| Abilities | new ability and move | a ground swing | `create/attacks` | move and ability names, help, AP | ground or air, finisher; distances, the attack it copies (more) | each hit's power; the hit it copies (more) | the animation and its speed | the timeline: each hit's frames |
-| Magic | new spell | Fire | `create/magic` | name, the spell it works like (tier = level) | MP cost, power | not in game: the copied spell's effects and sounds | not in game: the copied spell's | reach and size; timing (more) |
-| Enemies & bosses | changes a game enemy | the Shadow | `create/enemies` (`enmp`) | which enemy | HP, level, EXP; damage cap and floor, more HP bars (more) | weaknesses; drops (more) | not in game: AI and motion files | – |
-| Characters & forms | changes a starting record | Sora | `create/characters` (`plrp`) | which character or form record | HP, MP, Strength, Magic, Defense, AP; slots (more) | what it starts with | not in game: model and motions | – |
-| Drives | changes a form's levels | Valor | `create/drives` (`fmlv`) | which form | each level's EXP; growth level (more) | each level's ability | not in game: the form's motion set | – |
-| Limits | changes a limit's command | the first limit | `create/limits` (`cmd`) | name, which limit | cost; time, priority (more) | not in game: its attack rows are not mapped | not in game | – |
-| Summons | changes a summon's team attack command | the first summon | `create/summons` (`cmd`) | name, which summon | cost; time, priority (more) | not in game | not in game | – |
-| Maps | your `.map` in place of a room's | the first room | `create/maps` + `files/` | which room, your file | – | – | – | – |
-| Music & sound effects | your `.scd` in place of a track or bank | the first track | `create/sounds` + `files/` | which track or bank, your file | – | – | – | – |
-| Cutscenes | a plan; nothing reaches the game | – | `create/cutscenes` | name, where, what happens | not in game: no event-script writer | not in game | not in game | – |
-| Menus & text | changes the game's words | – | `create/text` | every text changed, + Change another text | – | – | – | – |
+| Kind | New from scratch | Seen in the game | What a step sets | Still blocked, and why |
+| --- | --- | --- | --- | --- |
+| Abilities | yes: a new ability and its move | yes (T736-T740) | names, help, AP; when it is used; each hit's power and the hit it copies; animation and speed; hit frames on a timeline | – |
+| Magic | yes: a new Magic menu entry | yes: cast with another spell's pose and effect file at its tier 3 cost (T749) | name, the spell it behaves like; MP cost and power, per tier (Grow in tiers); its effect file, cast animations and voice from any of the game's spells; reach and size | a new spell program: it runs one of the six (an effect file made for another program may look different) |
+| Keyblades | yes: a new item of its own, or a change to one of the game's | yes: a new Keyblade equipped with its own Strength and a made ability (T749) | name, description, model (another Keyblade's); Strength, Magic, AP; the ability it gives, one of the game's or one this project's Abilities make; icon, picture, treasure box | its own model (needs model import); its own swings (made as Abilities) |
+| Items & potions | yes: a new item of its own, or a change | made and stocked in the test room; a use not watched | name, description; a potion's effect amount; prices; the command it runs; icon, picture, treasure box | an animation or sound of its own (none in the item tables) |
+| Enemies & bosses | yes: a row of its own based on a game enemy, or a change | yes: a Shadow at its new row's HP (T748, T749) | which enemy it is based on; HP, level, EXP, damage cap and floor, more HP bars; weaknesses, drops | its own moves and attack patterns (its AI script and motion files have no writer); the game's own scripts bind their own rows, so a new enemy fights where a test of the mod puts it |
+| Characters & forms | no: changes a starting record | yes: Sora's starting HP and MP (T748) | which record; HP, MP, Strength, Magic, Defense, AP, slots; what it starts with | a new character (needs a model, motions, an AI and a party slot) |
+| Drives | no: changes a form | yes: Limit Form entered at a recipe's Drive cost (T749) | which form; its Drive cost; each level's EXP and growth level; each level's ability | a form's own moves (a form with two weapons needs hit windows on both weapon motion sets; the attack writer handles one) |
+| Limits | no: changes a limit's command | yes: Comet started at a recipe's cost (T749) | name, which limit; cost, gauge time, priority | its damage (which attack rows each limit's program hits with is not mapped) |
+| Summons | no: changes a summon's team attack command | its team attack ran with the mod on; the cost is not logged | name, which summon; cost, time, priority | its damage, as limits |
+| Maps | your `.map` in place of a room's | not tried with a real file | which room, your file | editing a map (needs the model and collision writers) |
+| Music & sound effects | your `.scd` in place of a track or bank | not tried with a real file | which track or bank, your file | making the file (the Studio has no SCD encoder) |
+| Cutscenes | no: a plan kept with the project | – | name, where, what happens | everything: the rewrite reads event scripts but has no writer for them, their cameras or their motion lists |
+| Menus & text | no: changes the game's words | yes: "Attack" read "Strike" in the command menu (T749) | every text changed, + Change another text | other languages and message files than English `sys.bar` |
 
 What a mod holds for these, all of it read past by a loader that does not know it (`.kh2mod` is unchanged):
 
 - `create/enemies`, `create/characters`, `create/drives`, `create/limits`, `create/summons`: a *table recipe*,
-  `{ "name", "list", "records", "game", "texts" }`. `records` is a copy of the game's record (every field by
+  `{ "name", "list", "records", "game", "texts", "also" }`. `records` is a copy of the game's record (every field by
   OpenKH's name) with the changes in place; `game` the game's own, for Before and Delete; `texts` the name's
-  message, when it changes. The game makes it into the `listpatch` an OpenKH mod would carry (`tables::list_edit`).
-- Item recipes' `entry`: changes to the item's own record (`Items` of the `item` list). Absent: the record is the
-  game's.
+  message, when it changes; `also` changes to other tables made with it (a Drive's form command). The game makes
+  each into the `listpatch` an OpenKH mod would carry (`tables::list_edit`). A new enemy adds `"new": true` and
+  `"base"` (the row it is based on); its record has an `Id` of its own.
+- Item recipes' `entry`: changes to the item's own record (`Items` of the `item` list). `"new": true` makes a new
+  item instead (`data::creations::ItemCreation`): the next free item id after the mods' other new items and
+  abilities, a count place in the save that no row of the installed table names (34 are free for all mods
+  together), its own numbers row and messages. `"ability_made"` names an ability an attack recipe of the same mod
+  makes. Absent: the item is the game's.
+- Spell recipes' `looks_like`, `moves_like`, `sounds_like` (`{ "like", "tier" }`) and `tiers`
+  (`[{ "tier", "cost", "power" }]`). A spell with tiers casts the tier the spell it is like has reached.
 - `create/maps` and `create/sounds`: `{ "name", "replaces", "file" }`; the file itself is under `files/` at the
   game's path, the ordinary replacement every mod can make.
 - `create/cutscenes`: `{ "name", "where", "notes" }`, the creator's own plan.
+
+The test room takes a mod's new things when a test asks for them (`KH2RW_EQUIP_CREATED`, which Play sets): its new
+abilities turned on, nine of each new item in stock, every new Keyblade owned like the room's other equipment, and
+an enemy whose script binds a new enemy's base row fighting with the new row (`mods::enemy_stand_in`).
 
 ### The classic editor
 
@@ -308,12 +319,8 @@ are kept in `mod.json`, which the game reads past ("Anything else in the file is
 
 ### Not in the game yet
 
-Every step that cannot reach the game says so where it is shown. Gathered here: a spell's own effects, sounds and
-animation; an item's animation and sound; a Keyblade's own swings (new swings are Abilities); a custom ability tied
-to a Keyblade (its item number is given only as the game loads the mod); an enemy's moves, a character's look, a
-form's moves; limit and summon damage; cutscenes. Items and Keyblades take the place of a game item: an item's count
-lives in the save, and no free place for a new one is known. **Plugins**: there is no plugin system yet, and the
-Plugins page says so; no network hub.
+Every step that cannot reach the game says so where it is shown; the table above gathers them. **Plugins**: there
+is no plugin system yet, and the Plugins page says so; no network hub.
 
 ### Look and feel
 
@@ -361,27 +368,27 @@ settings, binds and checks it as every program of the rewrite does, and only rea
 One list, in the order the pieces depend on each other; there is no separate "later".
 
 1. **Built: the recipe loader, the checker and the step flow.** Every kind rides on them.
-2. **Built: the kinds the data writers already cover**: abilities (attack recipes with their unlock), magic (spells
-   on the six behaviours), items and Keyblades (their numbers, texts and record), menus and text.
-3. **Built: the kinds that are one table record**: enemies (`enmp`), characters and forms (`plrp`), Drives
-   (`fmlv`), limits and summons (`cmd`); maps and sounds as files.
-4. **Pickers of effects, sounds and animations by name**: an effect file (`.pax`), a sound bank and an animation
-   listed and previewed. Needed by everything below that changes how a thing looks or sounds.
-5. **A spell's own effect file and sounds**, and new spell behaviours as data (projectile, ring, area, pull, heal,
-   shield), on top of 4.
-6. **A writer for the motion format** (key tables), then joining and cutting animations, then glTF import from
-   Blender with the skeleton matched. Needed by 7 and 8.
-7. **Model import** (the model format's writer, textures), on top of 6: new Keyblade models, characters' looks.
-8. **Enemies' and forms' moves** (their motion sets and the AI's attack table), on top of 6 and 4.
-9. **New items in free places**: which item counts of the save are free, then a new item row, its numbers and
-   messages, then a Keyblade with its own model (on 7) and a custom ability tied to it.
-10. **Maps** beyond a whole file (collision and placement editing, on 7), and **cutscenes** (a writer for event
-    scripts and their camera and motion lists, on 6 and 7).
+2. **Built: abilities, magic, items and Keyblades, menus and text**, with new items, new Keyblades and an ability a
+   mod makes given to one (T749).
+3. **Built: the kinds that are one table record**: enemies (new rows too), characters and forms, Drives (levels and
+   gauge cost), limits and summons; maps and sounds as files.
+4. **Built: a spell's own effect file, cast animations, voice and tiers, from the game's own** (T749).
+5. **A writer for the motion format** (key tables), then joining and cutting animations, then glTF import from
+   Blender with the skeleton matched. Needed by 6 and 7.
+6. **Model import** (the model format's writer, textures), on top of 5: Keyblade models, characters' looks.
+7. **Moves**: a Drive form's attacks (hit windows on both weapons' motion sets), enemies' attack patterns (the AI's
+   attack table and its motions), on top of 5.
+8. **Damage maps**: which attack rows each limit and summon program hits with, then their power.
+9. **New spell programs** as data (projectile, ring, area, pull, heal, shield), on top of 4.
+10. **Maps** beyond a whole file (collision and placement editing, on 6), and **cutscenes** (a writer for event
+    scripts and their camera and motion lists, on 5 and 6).
 
 ## Open questions
 
 - Each Keyblade has its own motion set for hit timing. A new attack must be added to every one of them, so the kit
   needs the list of weapon models from the object table.
+- New items take count places of the save that no installed row names; whether the original executable ever writes
+  those places has not been checked. Two mods' new enemies may pick the same row: the later one's wins.
 - New abilities take bits above the highest one an item row of the installed game uses. Whether the game's code
   reads any of those bits without an item row has not been checked against the executable.
 - A created ability reaches the player through Sora's starting lists, so a story save made before the mod was turned
