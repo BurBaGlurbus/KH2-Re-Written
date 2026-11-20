@@ -113,8 +113,8 @@ type RibbonButton<'a> = (&'a str, Icon, Option<Ui>, u8);
 
 /// One big ribbon button (an icon over its word); its width.
 fn rbtn(c: &mut Ctx, x: f32, (label, icon, act, state): RibbonButton) -> f32 {
-    let w = (c.measure(Face::Plain, 12., label) + 16.).max(52.);
-    let r = [x, TABS_H + 4., w, 52.];
+    let w = c.measure(Face::Plain, 13., label) + 40.;
+    let r = [x, TABS_H + 6., w, TOP_H - TABS_H - 12.];
     let available = act.is_some();
     let hot = match act {
         Some(a) => c.hit(r, a, 4.).0,
@@ -133,12 +133,13 @@ fn rbtn(c: &mut Ctx, x: f32, (label, icon, act, state): RibbonButton) -> f32 {
     } else {
         theme::SOFT
     };
-    c.icon(icon, [x + w / 2., r[1] + 19.], 22., icon_ink, 1.);
+    c.icon(icon, [x + 17., r[1] + r[3] / 2.], 15., icon_ink, 1.);
+    let ty = c.mid(r[1], r[3], 13.);
     c.write(
         Face::Plain,
-        12.,
-        [x + w / 2., r[1] + 35.],
-        0.5,
+        13.,
+        [x + 31., ty],
+        0.,
         label,
         ink,
         if available { 1. } else { 0.7 },
@@ -154,17 +155,9 @@ fn group(c: &mut Ctx, x: f32, title: &str, buttons: Vec<RibbonButton>) -> f32 {
         bx += rbtn(c, bx, b) + 2.;
     }
     let end = bx + 6.;
-    c.write(
-        Face::Plain,
-        11.,
-        [(x + end) / 2., TOP_H - 17.],
-        0.5,
-        title,
-        theme::FAINT,
-        1.,
-    );
+    let _ = title;
     c.fill(
-        [end, TABS_H + 8., 1., TOP_H - TABS_H - 16.],
+        [end, TABS_H + 12., 1., TOP_H - TABS_H - 24.],
         theme::LINE,
         1.,
     );
@@ -448,7 +441,7 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
 /// The sidebar's logo: the game's own, read from the install, with "MOD
 /// STUDIO" under it; the name in plain letters where it is not found.
 fn logo(k: &Kit, c: &mut Ctx) {
-    let r = [10., TOP_H + 8., SIDE_W - 20., 96.];
+    let r = [30., TOP_H + 10., SIDE_W - 60., 58.];
     match k.art.logo {
         Some((sheet, size)) => c.picture(r, sheet, size),
         None => {
@@ -466,7 +459,7 @@ fn logo(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Bold,
         16.,
-        [SIDE_W / 2., TOP_H + 104.],
+        [SIDE_W / 2., TOP_H + 72.],
         0.5,
         "MOD STUDIO",
         theme::SKY,
@@ -543,7 +536,7 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
             k.place == Place::About,
         ),
     ];
-    let mut y = TOP_H + 132.;
+    let mut y = TOP_H + 100.;
     for item in items {
         side_item(c, y, 32., item);
         y += 32.;

@@ -2270,7 +2270,9 @@ pub fn chosen_file(k: &mut Kit, file: &Path, chosen: &Path) {
 // Drawing.
 
 /// A row's height on a step page.
-pub const ROW_H: f32 = 34.;
+pub const ROW_H: f32 = 44.;
+/// Room under the chosen row for its help.
+const HELP_H: f32 = 40.;
 
 /// Where the parts of a flow page are: the content's rectangle, the first
 /// row's top, and how many rows fit.
@@ -2280,18 +2282,19 @@ pub struct Page {
     pub rows: usize,
 }
 
-const HEAD_H: f32 = 104.;
-const FOOT_H: f32 = 56.;
+const HEAD_H: f32 = 132.;
+const FOOT_H: f32 = 64.;
 
 pub fn page(k: &Kit) -> Page {
     let m = Layout::of(k).center;
     let area = [m[0], m[1] + HEAD_H, m[2], m[3] - HEAD_H - FOOT_H];
-    let mut top = area[1] + 78.;
+    let mut top = area[1] + 84.;
     if let Some(t) = timeline_box(k) {
         top = t[1] + t[3] + 10.;
     }
-    // The Show more line, the help (two lines) and the check under the rows.
-    let room = area[1] + area[3] - top - 106.;
+    // The Show more line and the check under the rows, and the chosen
+    // row's help under it.
+    let room = area[1] + area[3] - top - 76. - HELP_H;
     Page {
         area,
         rows_top: top,
@@ -2633,13 +2636,13 @@ fn step_words(make: Make, step: Step) -> &'static str {
 }
 
 fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
-    let x = m[0] + 24.;
-    let right = m[0] + m[2] - 24.;
+    let x = m[0] + 32.;
+    let right = m[0] + m[2] - 32.;
     let steps = f.make.steps();
     let step = f.step();
     // The thing and its kind.
-    let title = c.fit(Face::Bold, 20., &pages::title(&f.file), m[2] - 460.);
-    c.write(Face::Bold, 20., [x, m[1] + 12.], 0., &title, theme::INK, 1.);
+    let title = c.fit(Face::Bold, 26., &pages::title(&f.file), m[2] - 480.);
+    c.write(Face::Bold, 26., [x, m[1] + 16.], 0., &title, theme::INK, 1.);
     let what = c.fit(
         Face::Plain,
         12.5,
@@ -2648,16 +2651,16 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
     );
     c.write(
         Face::Plain,
-        12.5,
-        [x, m[1] + 40.],
+        13.,
+        [x, m[1] + 52.],
         0.,
         &what,
         theme::FAINT,
         1.,
     );
-    play_buttons(k, c, right, m[1] + 12.);
+    play_buttons(k, c, right, m[1] + 18.);
     c.button(
-        [right - 340., m[1] + 12., 106., 34.],
+        [right - 340., m[1] + 18., 106., 34.],
         "All things",
         Some(Icon::List),
         Btn::Quiet,
@@ -2665,12 +2668,12 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
     );
     // The step bar.
     let mut sx = x;
-    let sy = m[1] + 64.;
+    let sy = m[1] + 82.;
     for (i, s) in steps.iter().enumerate() {
         let word = format!("{}  {}", i + 1, s.word());
-        let w = c.measure(Face::Body, 13., &word) + 26.;
-        let r = [sx, sy, w, 28.];
-        let (hot, _) = c.hit(r, Ui::FlowStep(i), 14.);
+        let w = c.measure(Face::Body, 14., &word) + 34.;
+        let r = [sx, sy, w, 34.];
+        let (hot, _) = c.hit(r, Ui::FlowStep(i), 17.);
         let on = i == f.step;
         let fill = if on {
             theme::SELECT
@@ -2681,11 +2684,11 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
         };
         c.round(
             r,
-            14.,
+            17.,
             if on { theme::SKY } else { theme::LINE },
             if on { 0.9 } else { 1. },
         );
-        c.round(grow(r, -1.), 13., fill, 1.);
+        c.round(grow(r, -1.), 16., fill, 1.);
         let ink = if on {
             theme::INK
         } else if i < f.step {
@@ -2695,8 +2698,8 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
         };
         c.write(
             Face::Body,
-            13.,
-            [r[0] + w / 2., c.mid(r[1], r[3], 13.)],
+            14.,
+            [r[0] + w / 2., c.mid(r[1], r[3], 14.)],
             0.5,
             &word,
             ink,
@@ -2704,8 +2707,8 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
         );
         sx += w;
         if i + 1 < steps.len() {
-            c.icon(Icon::Right, [sx + 9., sy + 14.], 8., theme::FAINT, 1.);
-            sx += 18.;
+            c.icon(Icon::Right, [sx + 12., sy + 17.], 8., theme::FAINT, 1.);
+            sx += 24.;
         }
     }
     c.fill([m[0], m[1] + HEAD_H - 1., m[2], 1.], theme::LINE, 1.);
@@ -2817,7 +2820,7 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
 /// A step's rows as a short form: label, value, and its control.
 fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     let a = p.area;
-    let x = a[0] + 24.;
+    let x = a[0] + 32.;
     let w = rows_right(k, a) - x;
     let value_x = x + (w * 0.36).round();
     let first = k.scroll.min(k.rows.len());
@@ -2837,9 +2840,11 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             1.,
         );
     }
+    let help_h = HELP_H;
     for (line, i) in (first..k.rows.len()).take(p.rows).enumerate() {
         let r = &k.rows[i];
-        let y = p.rows_top + line as f32 * ROW_H;
+        let below = first <= k.cursor && k.cursor < i;
+        let y = p.rows_top + line as f32 * ROW_H + if below { help_h } else { 0. };
         let rr = [x, y, w, ROW_H - 4.];
         if r.kind == Kind::Head {
             if r.value.is_empty() {
@@ -2867,6 +2872,17 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             continue;
         }
         let on = i == k.cursor;
+        if on && !r.help.is_empty() {
+            c.para(
+                Face::Plain,
+                13.,
+                [x + 14., y + ROW_H - 1.],
+                w - 28.,
+                &r.help,
+                theme::SOFT,
+                2,
+            );
+        }
         let (hot, _) = c.hit(rr, Ui::Row(i), 6.);
         if on {
             c.round(rr, 6., theme::SELECT, 1.);
@@ -2876,12 +2892,12 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         } else {
             c.round(rr, 6., theme::PANEL, 1.);
         }
-        let ty = c.mid(y, ROW_H - 4., 14.);
+        let ty = c.mid(y, ROW_H - 4., 15.);
         let action = matches!(r.kind, Kind::Do(_)) && r.value.is_empty();
-        let label = c.fit(Face::Plain, 14., &r.label, value_x - x - 24.);
+        let label = c.fit(Face::Plain, 15., &r.label, value_x - x - 24.);
         c.write(
             Face::Plain,
-            14.,
+            15.,
             [x + 14., ty],
             0.,
             &label,
@@ -2912,7 +2928,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         } else {
             c.fit_lines(
                 Face::Body,
-                14.,
+                15.,
                 [value_x, y],
                 room,
                 ROW_H - 4.,
@@ -2967,10 +2983,10 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     if shown_end < k.rows.len() {
         c.write(
             Face::Plain,
-            11.5,
-            [x + w, bottom - 94.],
+            13.,
+            [x + w, bottom - 62.],
             1.,
-            "more below: scroll",
+            "More below: scroll",
             theme::FAINT,
             1.,
         );
@@ -2984,24 +3000,14 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             format!("Show more ({more})")
         };
         c.button(
-            [x, bottom - 102., 170., 30.],
+            [x, bottom - 70., 180., 34.],
             &words,
             Some(if f.more { Icon::Up } else { Icon::Down }),
             Btn::Quiet,
             Some(Ui::FlowMore),
         );
     }
-    // The help of the row under the cursor, and the check.
-    let help = k.rows.get(k.cursor).map_or("", |r| r.help.as_str());
-    c.para(
-        Face::Plain,
-        12.5,
-        [x + 4., bottom - 66.],
-        w - 4.,
-        help,
-        theme::SOFT,
-        2,
-    );
+    // The check.
     let (icon, colour, line) = match (&k.problem, k.checking) {
         (Some(problem), _) => (Icon::Warn, theme::WARN, format!("Needs a fix: {problem}")),
         (None, true) => (
@@ -3368,14 +3374,14 @@ pub fn preview_rect(k: &Kit) -> Option<Rect> {
         return None;
     }
     let m = Layout::of(k).center;
-    let top = m[1] + HEAD_H + 12.;
-    let share = if f.step() == Step::Hitboxes {
-        0.32
+    let top = m[1] + HEAD_H + 16.;
+    let form = if f.step() == Step::Hitboxes {
+        0.62
     } else {
-        0.42
+        0.5
     };
-    let w = (m[2] * share).round().max(300.);
-    Some([m[0] + m[2] - w - 20., top, w, m[3] - HEAD_H - FOOT_H - 22.])
+    let w = (m[2] - 32. - (m[2] * form).min(640.) - 32.).max(380.);
+    Some([m[0] + m[2] - w - 32., top, w, m[3] - HEAD_H - FOOT_H - 28.])
 }
 
 /// The preview's picture and its scrub bar inside `preview_rect`.
@@ -3389,7 +3395,7 @@ pub fn scrub_rect(r: Rect) -> Rect {
 
 /// The right edge of the rows: left of the preview when there is one.
 pub fn rows_right(k: &Kit, area: Rect) -> f32 {
-    preview_rect(k).map_or(area[0] + area[2] - 24., |r| r[0] - 18.)
+    preview_rect(k).map_or(area[0] + (area[2] - 32.).min(32. + 760.), |r| r[0] - 28.)
 }
 
 /// An imported model's file and placement written in a recipe's `model`.

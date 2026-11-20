@@ -727,7 +727,7 @@ fn grow_rect(r: Rect, by: f32) -> Rect {
 
 // The shell, in the 1280x720 design space.
 pub const TABS_H: f32 = 28.;
-pub const TOP_H: f32 = 104.;
+pub const TOP_H: f32 = 72.;
 pub const SIDE_W: f32 = 188.;
 pub const STATUS_Y: f32 = 700.;
 pub const DOCK_W: f32 = 300.;
@@ -3207,14 +3207,17 @@ pub fn main() -> std::process::ExitCode {
     ))
 }
 
-/// The window is not made smaller than the Studio's pages can lay out in
-/// (a 960 x 560 window; below that rows and panels would squeeze).
+/// The window opens at 1600 x 900 and is not made smaller than 1280 x 720,
+/// below which rows and panels would squeeze.
 fn smallest_window(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
     for mut w in &mut windows {
         w.resize_constraints = bevy::window::WindowResizeConstraints {
-            min_width: 960.,
-            min_height: 560.,
+            min_width: 1280.,
+            min_height: 720.,
             ..default()
         };
+        w.resolution.set(1600., 900.);
+        w.position =
+            bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Current);
     }
 }

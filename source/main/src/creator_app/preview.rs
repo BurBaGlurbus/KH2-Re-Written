@@ -693,10 +693,20 @@ fn show(
             if let Some(user) = &loaded.imported_weapon {
                 spawn_imported(commands, user, hand, meshes, materials, images);
             } else if let Some(pose) = weapon.poses.first() {
+                // The weapon's bind pose places it by its own root joint; in
+                // that joint's space the hand joint's matrix carries it, as
+                // the room places it (`room_spawn`, `weapon_root`).
+                let weapon_root = pose
+                    .matrix_bits
+                    .first()
+                    .map_or(Mat4::IDENTITY, |m| {
+                        Mat4::from_cols_array(&m.map(f32::from_bits))
+                    })
+                    .inverse();
                 let positions: Vec<Vec3> = pose
                     .position_bits
                     .iter()
-                    .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                    .map(|p| weapon_root.transform_point3(Vec3::from_array(p.map(f32::from_bits))))
                     .collect();
                 for (_, entity) in spawn_model(
                     commands, weapon, &positions, hand, meshes, materials, images,

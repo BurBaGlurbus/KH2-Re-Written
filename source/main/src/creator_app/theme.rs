@@ -224,7 +224,23 @@ impl Ctx<'_> {
         } else {
             let small = (size * 0.86).max(10.5);
             let top = at[1] + ((h - small * 2.6) / 2.).max(0.);
-            self.para(face, small, [at[0], top], width, words, ink, 2);
+            if words.contains(' ') {
+                self.para(face, small, [at[0], top], width, words, ink, 2);
+            } else {
+                // One long word (a path): split where the first line fills.
+                let chars: Vec<char> = words.chars().collect();
+                let mut cut = chars.len();
+                while cut > 1
+                    && self.measure(face, small, &chars[..cut].iter().collect::<String>()) > width
+                {
+                    cut -= 1;
+                }
+                let first: String = chars[..cut].iter().collect();
+                let rest: String = chars[cut..].iter().collect();
+                let rest = self.fit(face, small, &rest, width);
+                self.write(face, small, [at[0], top], 0., &first, ink, 1.);
+                self.write(face, small, [at[0], top + small * 1.4], 0., &rest, ink, 1.);
+            }
         }
     }
 

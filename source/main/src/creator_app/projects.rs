@@ -126,9 +126,9 @@ fn card(k: &Kit, c: &mut Ctx, p: &workshop::Project, r: [f32; 4], i: usize, bott
     c.fit_lines(
         Face::Bold,
         15.,
-        [r[0] + 12., r[1] + 96.],
+        [r[0] + 12., r[1] + 90.],
         r[2] - 24.,
-        30.,
+        34.,
         &p.name,
         theme::INK,
     );
@@ -144,7 +144,7 @@ fn card(k: &Kit, c: &mut Ctx, p: &workshop::Project, r: [f32; 4], i: usize, bott
     c.write(
         Face::Plain,
         12.5,
-        [r[0] + 12., r[1] + 126.],
+        [r[0] + 12., r[1] + 130.],
         0.,
         &format!("{edited} · {parts}"),
         theme::SOFT,

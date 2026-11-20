@@ -371,8 +371,8 @@ fn all(k: &Kit) -> Vec<Asset> {
                 let words = text
                     .lines()
                     .map(str::trim)
-                    .find(|l| l.chars().any(char::is_alphanumeric))
-                    .unwrap_or("(no words)");
+                    .find(|l| l.chars().filter(char::is_ascii_alphabetic).count() >= 2)
+                    .unwrap_or("(no words: a code or a symbol)");
                 words.chars().take(80).collect()
             },
             detail: format!("text {id}"),
