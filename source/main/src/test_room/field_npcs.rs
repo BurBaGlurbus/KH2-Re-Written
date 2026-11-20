@@ -546,8 +546,8 @@ pub fn load_npc(
         .ok_or("an NPC needs the menu sources")?;
     let mut models =
         model_inspection::read_selected_models(source, &base.join(&npc.model_selection))?;
-    if models.len() != 1 {
-        return Err("NPC selection requires exactly one model".into());
+    if models.is_empty() {
+        return Err("the NPC's archive holds no model".into());
     }
     let mut model = models.remove(0);
     model.merge_parts_by_texture();

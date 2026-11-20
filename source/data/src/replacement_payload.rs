@@ -53,6 +53,22 @@ pub fn read_map_replacements<R: Read + Seek>(
     read_replacements(reader, entry, Some(Limits::MAP))
 }
 
+/// The installed remaster picture of `entry` named `name` (as its record
+/// names it, any letter case), read alone: the others are passed over
+/// unread. None when the file has no picture of that name. No mod's
+/// picture stands in for it.
+pub fn read_named_replacement<R: Read + Seek>(
+    reader: &mut R,
+    entry: &HedEntry,
+    name: &str,
+) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        read_replacements_of(reader, entry, Some(Limits::MAP), Some(name))?
+            .pop()
+            .map(|sample| sample.bytes),
+    )
+}
+
 /// The most a mod's changed file may hold when it is read again to place its
 /// pictures.
 const MOD_FILE_LIMIT: u32 = 512 << 20;
@@ -79,6 +95,16 @@ fn read_replacements<R: Read + Seek>(
     reader: &mut R,
     entry: &HedEntry,
     all: Option<Limits>,
+) -> io::Result<Vec<ReplacementSample>> {
+    read_replacements_of(reader, entry, all, None)
+}
+
+/// `read_replacements`; with `only`, the one installed picture of that name.
+fn read_replacements_of<R: Read + Seek>(
+    reader: &mut R,
+    entry: &HedEntry,
+    all: Option<Limits>,
+    only: Option<&str>,
 ) -> io::Result<Vec<ReplacementSample>> {
     let limits = all.unwrap_or(Limits::INSPECTION);
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
@@ -132,9 +158,18 @@ fn read_replacements<R: Read + Seek>(
         if padded > MAX_ORIGINAL_BYTES as u64 || expected as u32 > MAX_ORIGINAL_BYTES {
             return Err(invalid("replacement exceeds 32 MiB inspection limit"));
         }
+        let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
+        let wanted = only.is_none_or(|name| {
+            let end = name_bytes.iter().position(|&b| b == 0).unwrap_or(32);
+            String::from_utf8_lossy(&name_bytes[..end])
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(name)
+        });
         // Include both input and output for compressed data, even though the
         // input can be released between entries. Plain output retains padding.
-        total_allocation += padded + if tag >= 0 { expected as u64 } else { 0 };
+        if wanted {
+            total_allocation += padded + if tag >= 0 { expected as u64 } else { 0 };
+        }
         if total_allocation > limits.bytes {
             return Err(invalid("replacement allocation exceeds the limit"));
         }
@@ -147,11 +182,14 @@ fn read_replacements<R: Read + Seek>(
             .checked_add(padded)
             .filter(|end| *end <= indexed_end)
             .ok_or_else(|| invalid("replacement payload exceeds indexed range"))?;
+        if !wanted {
+            payload_start = payload_end;
+            continue;
+        }
         reader.seek(SeekFrom::Start(payload_start))?;
         let mut bytes = vec![0; padded as usize];
         reader.read_exact(&mut bytes)?;
         let (bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
-        let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
         samples.push(ReplacementSample {
             metadata: ReplacementMetadata {
                 ordinal,
@@ -172,7 +210,7 @@ fn read_replacements<R: Read + Seek>(
     // The enabled mods' pictures (`mod_files`), placed as the PC mod tools
     // place them in a patched package. A file the mods change is read
     // again as they leave it, to find where its pictures now are.
-    if crate::mod_files::has_pictures(&entry.name_hash) {
+    if only.is_none() && crate::mod_files::has_pictures(&entry.name_hash) {
         let changed = if all.is_some() && crate::mod_files::provides(&entry.name_hash) {
             Some(
                 crate::original_payload::read_original_limited(reader, entry, MOD_FILE_LIMIT)?
@@ -185,7 +223,7 @@ fn read_replacements<R: Read + Seek>(
             &entry.name_hash,
             changed.as_deref(),
             samples,
-            MAX_ORIGINAL_BYTES,
+            crate::mod_files::PICTURE_LIMIT,
         );
     }
     Ok(samples)

@@ -108,9 +108,26 @@ pub fn load_images(
                 &r.bytes,
                 r.metadata.declared_decompressed_length as usize,
             )?;
+            if w == 0 || h == 0 {
+                return Err("2LD image has no size".into());
+            }
             let scale = d.width / w;
             if scale == 0 || d.width != w * scale || d.height != h * scale {
-                return Err("2LD HD image is not an integer upscale".into());
+                // A mod's HD picture of another size (the game scales it
+                // to the original's frame): resampled to the nearest whole
+                // multiple, as the field HUD's are (`hud::load_nth`).
+                let scale = ((d.width as f32 / w as f32).round() as u32).clamp(1, 16);
+                return Ok(Texture {
+                    size: [w * scale, h * scale],
+                    rgba: crate::hud::resample(
+                        &d.pixels_rgba,
+                        d.width,
+                        d.height,
+                        w * scale,
+                        h * scale,
+                    ),
+                    texel_scale: scale as f32,
+                });
             }
             Ok(Texture {
                 size: [d.width, d.height],
@@ -504,7 +521,16 @@ fn build_with(
                 t.texel_scale = t.size[0] as f32 / size[0] as f32;
                 continue;
             }
-            return Err("2LD HD image is not an integer upscale".into());
+            if size[0] == 0 || size[1] == 0 {
+                return Err("2LD image has no size".into());
+            }
+            // (A mod's picture of another size, as above.)
+            let scale = ((t.size[0] as f32 / size[0] as f32).round() as u32).clamp(1, 16);
+            let to = [size[0] * scale, size[1] * scale];
+            t.rgba = crate::hud::resample(&t.rgba, t.size[0], t.size[1], to[0], to[1]);
+            t.size = to;
+            t.texel_scale = scale as f32;
+            continue;
         }
         t.texel_scale = scale as f32;
     }

@@ -307,6 +307,27 @@ pub(crate) fn read_installed(path: &str, limit: u32) -> std::io::Result<Vec<u8>>
         *installed = Some((key, library));
     }
     let (_, library) = installed.as_mut().expect("set above");
+    // One of the game's own HD pictures, as mod tools name them:
+    // `remastered/<the file's path>/<the picture's name>`.
+    if let Some(rest) = path.strip_prefix("remastered/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        let picture = crate::mod_files::as_installed(|| {
+            (1..parts.len()).rev().find_map(|n| {
+                library
+                    .read_replacement_named(&parts[..n].join("/"), &parts[n..].join("/"))
+                    .transpose()
+            })
+        });
+        return match picture {
+            Some(Ok(bytes)) if bytes.len() as u64 <= u64::from(limit) => Ok(bytes),
+            Some(Ok(_)) => Err(std::io::Error::other("the picture is over its size limit")),
+            Some(Err(e)) => Err(other(e)),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("{path} is not in the installed packages"),
+            )),
+        };
+    }
     crate::mod_files::as_installed(|| library.read_limited(path, limit)).map_err(other)
 }
 

@@ -199,6 +199,30 @@ impl Library {
         self.read_replacements_with(name, crate::replacement_payload::read_map_replacements)
     }
 
+    /// The installed remaster picture `picture` of the installed file
+    /// `name` (`read_named_replacement`); None when the game has no such
+    /// file or picture.
+    pub fn read_replacement_named(&mut self, name: &str, picture: &str) -> Result<Option<Vec<u8>>> {
+        let Some(found) = self.find(name).filter(|found| found.index != MODS) else {
+            return Ok(None);
+        };
+        let (_, checked) = self
+            .indexes
+            .iter_mut()
+            .find(|(i, _)| *i == found.index)
+            .ok_or("index not open")?;
+        let entry = checked
+            .inventory
+            .entries
+            .get(found.ordinal)
+            .ok_or("entry outside index")?;
+        Ok(crate::replacement_payload::read_named_replacement(
+            &mut checked.reader,
+            entry,
+            picture,
+        )?)
+    }
+
     fn read_replacements_with(
         &mut self,
         name: &str,
@@ -219,7 +243,7 @@ impl Library {
                 &found.name_hash,
                 file.as_deref(),
                 Vec::new(),
-                limit,
+                crate::mod_files::PICTURE_LIMIT,
             ));
         }
         let (_, checked) = self

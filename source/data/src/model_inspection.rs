@@ -453,18 +453,22 @@ fn read_models_profile(
                     .entries
                     .iter()
                     .enumerate()
-                    .filter(|(_, e)| e.entry_type == 7)
+                    .filter(|(_, e)| e.entry_type == 7 && e.offset >= 0 && e.size != 0)
                     .collect();
-                if entries.len() != 1
-                    || entries[0].1.name_bytes != *b"tim_"
-                    || entries[0].1.offset < 0
-                    || entries[0].1.size == 0
-                {
+                // The archive's first texture entry with bytes, as the game
+                // finds one by type. The installed models each hold one,
+                // named `tim_`; a mod's can be named otherwise, or have a
+                // second from another mod after it.
+                if entries.is_empty() {
                     return Err(format!(
-                        "textured inspection requires exactly one nonempty tim_ BAR/type-7 entry; found {:?}",
+                        "textured inspection requires a nonempty BAR/type-7 entry; found {:?}",
                         bar.entries
                             .iter()
-                            .map(|e| (e.entry_type, String::from_utf8_lossy(&e.name_bytes).into_owned(), e.size))
+                            .map(|e| (
+                                e.entry_type,
+                                String::from_utf8_lossy(&e.name_bytes).into_owned(),
+                                e.size
+                            ))
                             .collect::<Vec<_>>()
                     )
                     .into());

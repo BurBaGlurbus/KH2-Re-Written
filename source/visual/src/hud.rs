@@ -44,6 +44,21 @@ pub fn load_nth(
     name: &[u8; 4],
     nth: Option<usize>,
 ) -> Result<Sheet, Box<dyn std::error::Error>> {
+    // (A mod's archive without this sheet, or with one that does not read,
+    // leaves the game's own in use.)
+    data::mod_files::or_installed(&name_hash, &String::from_utf8_lossy(name), || {
+        load_nth_as_read(source, index, ordinal, name_hash, name, nth)
+    })
+}
+
+fn load_nth_as_read(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+    name: &[u8; 4],
+    nth: Option<usize>,
+) -> Result<Sheet, Box<dyn std::error::Error>> {
     let invalid = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_owned());
     let mut checked = source.open_index(index)?;
     let entry = checked
@@ -165,7 +180,7 @@ pub fn load_nth(
 }
 
 /// `rgba` (`from_w` x `from_h`) at `to_w` x `to_h`, by bilinear filtering.
-fn resample(rgba: &[u8], from_w: u32, from_h: u32, to_w: u32, to_h: u32) -> Vec<u8> {
+pub(crate) fn resample(rgba: &[u8], from_w: u32, from_h: u32, to_w: u32, to_h: u32) -> Vec<u8> {
     let (fw, fh) = (from_w.max(1) as usize, from_h.max(1) as usize);
     let texel = |x: usize, y: usize, c: usize| -> f32 {
         f32::from(

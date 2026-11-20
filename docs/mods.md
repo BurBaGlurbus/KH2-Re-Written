@@ -34,7 +34,8 @@ The Mods screen's **Open mods folder** row shows the folder's full path.
 
 - A row with **!** is something the game could not use as a mod. Select it to read why: the file is not a readable archive, there is no `mod.json` in it, or the `mod.json` has a mistake (the line is given). The rest of your mods are not affected.
 - Orange lines under a mod's description are warnings: its logo could not be shown, a file of it matches nothing in the game, or another mod replaces the same file. The mod still loads.
-- If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read. Turn mods off on the Mods screen, or move them out of the mods folder, until you find which.
+- When a mod's file cannot be used, the game goes on with its own file where it can, and its log says which mod file was skipped ("Mod file skipped (the game's own is used): ...").
+- If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read and could not stand in for. Turn mods off on the Mods screen, or move them out of the mods folder, until you find which.
 
 ### Is it safe?
 
@@ -143,7 +144,7 @@ Mods are listed in file-name order, and the one higher in the list keeps the fil
 
 ### Limits
 
-Up to 200 mods are read from the mods folder, and 20,000 files or 16 folders deep in one mod. A replacement larger than the game allows for that kind of file (32 MB for most) is skipped, and the game's own file is used. An export holds files of up to 1 GB each and 4 GB in all.
+Up to 200 mods are read from the mods folder, and 20,000 files or 16 folders deep in one mod. A replacement larger than the game allows for that kind of file (32 MB for most, 160 MB for an HD picture) is skipped, and the game's own file is used. An export holds files of up to 1 GB each and 4 GB in all.
 
 ### Sharing
 
@@ -167,11 +168,11 @@ Almost everything an OpenKH mod can do for Kingdom Hearts II is applied. The Mod
 | `method: areadatascript` (an area's script programs from OpenKH's text; the programs it names are replaced or added, the rest kept) | Applied |
 | `method: bdscript` (an enemy or area AI script from OpenKH's assembly text) | Applied |
 | `method: imgd`, `imgz`, `fac` (PS2 pictures from PNG files: 4- or 8-bit palette, or 8-bit RGBA; `isSwizzled` honoured) | Applied |
-| `type: internal` (one of the game's own files in another's place) | Applied |
+| `type: internal` (one of the game's own files in another's place, or one of its own HD pictures named `remastered/<file>/<picture>`) | Applied |
 | A method OpenKH does not know | Treated as `copy`, as OpenKH does |
 | `platform: ps2`, or a `game` other than `kh2` | Skipped, as OpenKH skips them on PC |
 | `bbsarc`, `kh1ardresource` (methods for other games) | Left out |
-| `kh2msg` with `language: jp`, `je` or `tr` | Left out (the Japanese and Turkish encodings are not written) |
+| `kh2msg` with `language: jp`, `je` or `tr` | Left out where a file would have to be written in them (the Japanese and Turkish encodings are not written); changes to files this install does not have are passed over, as in OpenKH |
 | Names under `raw/` | Left out |
 | `scripts/` (Lua) and `dlls/` | Never run, and never will be: see below |
 | `collectionOptional` parts | Left off, as they are in OpenKH until chosen; there is no screen to choose them here |
@@ -185,7 +186,18 @@ Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBack
 
 Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 
-The reading follows OpenKH's own patcher at a fixed commit (see `source/main/src/mods/openkh.rs`). `mod.yml` is read by a small YAML reader written for it: the usual block layout, quoted and multi-line text, comments and one-line `[ ]` and `{ }` are understood; anchors and tags are refused with the line number.
+The reading follows OpenKH's own patcher at a fixed commit (see `source/main/src/mods/openkh.rs`). `mod.yml` is read by a small YAML reader written for it: the usual block layout, quoted text (also over several lines), `|` and `>` text, comments and one-line `[ ]` and `{ }` are understood; anchors and tags are refused with the line number.
+
+### Mods as they are published
+
+This reading was run against 260 public OpenKH mods for Kingdom Hearts II, downloaded from GitHub as players download them (task T750). Every file, change and HD picture of all 260 reads, and the game was run with 25 of them on at a time. What that took is now how any mod is read:
+
+- HD pictures may be PNG or any common DDS: uncompressed, DXT1, DXT3 or DXT5, with or without smaller levels, of any size up to 160 MB.
+- Models, animation sets and effects made with modding tools are read where they differ from the game's own (a blanked shadow model, spare entries, padding, hand-edited animation tables, trigger lists cut short, 16-colour effect textures).
+- A file a mod leaves incomplete does not stop the game: a missing animation is stood in for by the set's first, a HUD file or sound bank that cannot be used is read from the game instead, a menu picture of an odd size is resampled, and when two mods each bring half of a pair (one the model, one its animations) the model is posed with what fits.
+- Changes for files this install does not have (another region's text or voices) are passed over without a warning, as OpenKH passes them over.
+
+A mod that reads can still look wrong if it was made for the PS2 game and never finished for PC; that is the mod's state in the original game too.
 
 A mod with both a `mod.json` and a `mod.yml` is read by its `mod.json`.
 
@@ -214,7 +226,8 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 
 - The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/pcpatch.rs` (`.kh2pcpatch`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer), `source/data/src/yaml_subset.rs`, and the writers for OpenKH's methods: `source/data/src/message_write.rs` (`kh2msg`), `game_lists.rs` (`listpatch`, `synthpatch`, `spawnpoint`), `area_script_write.rs` (`areadatascript`), `bdscript_write.rs` (`bdscript`) and `imgd_write.rs` (`imgd`, `imgz`, `fac`). The `list_roundtrip`, `area_script_roundtrip`, `bdscript_roundtrip` and `imgd_roundtrip` examples check them on the installed files.
 - `source/data/src/hd_asset_scan.rs` is the mod tools' scan of a file for its pictures (`hd_scan_check` compares it with the offsets the installed packages store), and `mod_files::patched_pictures` the HD picture list a patched package would hold.
-- To check a whole mods folder without playing: `cargo run -p main --release --example mod_check --locked -- "<game folder>" "<source manifest>" "<mods folder>"`. Every file a mod replaces, adds or changes and every HD picture goes through the package hooks and the game's own readers; a reader that takes the installed file but refuses the mod's is listed, grouped by cause, so one line stands for every mod with the same trouble. Run it on any batch of mods before fixing anything by hand.
+- To check a whole mods folder without playing: `cargo run -p main --release --example mod_check --locked -- "<game folder>" "<source manifest>" "<mods folder>"`. Every file a mod replaces, adds or changes and every HD picture goes through the package hooks and the game's own readers; a reader that takes the installed file but refuses the mod's is listed, grouped by cause, so one line stands for every mod with the same trouble. Run it on any batch of mods before fixing anything by hand. Its summary also counts the notes the Mods screen would show and how many mods have each kind of gap. It cannot see what only loading shows (a room asking a mod's archive for something it lacks): for that, run a room with the mods on (`KH2RW_MODS_DIR`), several mods at a time.
+- `mod_files::or_installed` wraps a reader of one file: when it fails and a mod changes that file, the read is made again with every mod set aside. Use it where a screen would otherwise refuse to load over one mod file.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.

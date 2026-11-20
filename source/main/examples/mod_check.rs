@@ -13,7 +13,7 @@
 //!
 //! `--all` also lists the readers that refuse both the installed file and
 //! the mod's (what the game does not read yet either way).
-use data::mod_files::{self, ModFiles, Target};
+use data::mod_files::{self, ModFiles, Source, Target};
 use data::path_lookup::Library;
 use data::probe_source::ProbeSource;
 use kh2rw::mods::{self, Entry, Mod, State};
@@ -63,6 +63,10 @@ fn read_entry(kind: u16, bytes: &[u8]) -> Option<(&'static str, Result<(), Strin
             data::bdscript::Program::read(bytes)
                 .map(|_| ())
                 .map_err(text)
+        }),
+        // (A map's model, type 2 at its header, has its own reader.)
+        4 if bytes.get(0x90..0x94) == Some(&[2, 0, 0, 0]) => done("map model", &|| {
+            data::room_geometry::read(bytes).map(|_| ()).map_err(text)
         }),
         4 => done("model", &|| {
             data::model_geometry::read_geometry(bytes)
@@ -217,14 +221,43 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let known = mods::known_files(&source).ok_or("the package indexes could not be opened")?;
     let mut library = Library::open(&source)?;
     let mut everything = Report::default();
+    // What the Mods screen would say about each mod, with the numbers and
+    // examples taken out so the same note from many mods is one line.
+    let mut notes = Report::default();
+    let general = |note: &str| -> String {
+        let note = note.split(", e.g.").next().unwrap_or(note);
+        let mut out = String::new();
+        let mut in_number = false;
+        for c in note.chars() {
+            if c.is_ascii_digit() {
+                if !in_number {
+                    out.push('N');
+                }
+                in_number = true;
+            } else {
+                in_number = false;
+                out.push(c);
+            }
+        }
+        out
+    };
+    let (mut mods_seen, mut mods_clean) = (0usize, 0usize);
+    let mut mods_by_gap: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for entry in mods::scan(&PathBuf::from(&args[2])) {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
         let m = match entry {
             Entry::Broken { id, why } => {
                 println!("{id}: NOT A MOD HERE: {why}");
+                notes.add(format!("not a mod here: {}", general(&why)), &id);
                 continue;
             }
             Entry::Mod(m) => m,
         };
+        mods_seen += 1;
+        for warning in &m.warnings {
+            notes.add(general(warning), &m.name);
+        }
         println!(
             "{} ({}): {} files, {} changes inside files",
             m.name,
@@ -285,7 +318,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             originals.insert(e.path.clone());
         }
+        let mut absent = 0usize;
         for path in &originals {
+            // A copy of one of the game's own files (`type: internal`) that
+            // this install does not have (another region's): OpenKH passes
+            // it over.
+            let absent_copy = m.files.iter().any(|f| {
+                f.target.path() == path
+                    && matches!(&f.target, Target::Original { .. })
+                    && matches!(&f.source, Source::Installed(from) if !in_game(from))
+            });
+            // Changes inside a file this install does not have, with no
+            // whole file from the mod to make them in: OpenKH passes those
+            // over too (`needToCopyOriginalFile` finds nothing to change).
+            let nothing_to_change = !in_game(path)
+                && !m
+                    .files
+                    .iter()
+                    .any(|f| matches!(&f.target, Target::Original { path: p } if p == path));
+            if absent_copy || nothing_to_change {
+                absent += 1;
+                continue;
+            }
             mod_files::set(None);
             let installed = library.read_limited(path, LIMIT).map_err(|e| e.to_string());
             // The mod's whole-file replacement, then each change inside it,
@@ -401,13 +455,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 hd_total += 1;
+                // (As the game reads one: a single picture, else the first
+                // level of a picture with smaller copies of itself.)
                 match guarded(|| {
-                    data::hd_image::decode_hd_image(
-                        &r.bytes,
-                        r.metadata.declared_decompressed_length as usize,
-                    )
-                    .map(|_| ())
-                    .map_err(text)
+                    let length = r.metadata.declared_decompressed_length as usize;
+                    data::hd_image::decode_hd_image(&r.bytes, length)
+                        .map(|_| ())
+                        .or_else(|first| {
+                            data::hd_image::decode_bc3_mip_chain(&r.bytes, length)
+                                .map(|_| ())
+                                .map_err(|_| first)
+                        })
+                        .map_err(text)
                 }) {
                     Ok(()) => hd_ok += 1,
                     Err(why) => gaps.add(format!("HD picture: {why}"), &format!("{path}/{name}")),
@@ -433,6 +492,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 examples.join(", ")
             );
         }
+        if absent > 0 {
+            println!(
+                "  {absent} copies of, or changes to, game files this install does not have (another region's; passed over)"
+            );
+        }
         if sounds > 0 {
             println!("  {sounds} HD sound(s) stored with files (not checked)");
         }
@@ -448,17 +512,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if all {
             both.print("not read either way:");
         }
+        mods_clean += usize::from(gaps.groups.is_empty());
         for (line, files) in gaps.groups {
+            mods_by_gap
+                .entry(line.clone())
+                .or_default()
+                .insert(m.name.clone());
             for file in files {
                 everything.add(line.clone(), &format!("{}: {file}", m.name));
             }
         }
     }
     println!();
+    println!("{mods_seen} mods read; {mods_clean} with every checked file reading.");
+    notes.print("NOTES the Mods screen would show, by kind (count = mods):");
     if everything.groups.is_empty() {
         println!("No gaps: every checked file of every mod reads.");
     } else {
         everything.print("ALL MODS, by kind of gap:");
+        println!("  mods with each kind of gap:");
+        for (line, names) in &mods_by_gap {
+            let examples: Vec<&str> = names.iter().take(4).map(String::as_str).collect();
+            println!(
+                "    {} mod(s): {line}   e.g. {}",
+                names.len(),
+                examples.join(", ")
+            );
+        }
     }
     Ok(())
 }

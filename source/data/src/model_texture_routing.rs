@@ -245,10 +245,12 @@ pub fn associate_geometry_with_uv_pool(
     let mut result = Vec::new();
     let mut corners = 0usize;
     for (part_ordinal, part) in geometry.parts.iter().enumerate() {
-        let environment_ordinal = (part.texture_index as u32 & 0xffff) as usize;
-        if environment_ordinal >= environment_count {
-            return Err(invalid("masked texture index outside environments"));
-        }
+        // A part naming a texture the file does not have (tool-made
+        // models paired with a shorter texture file) draws with the last
+        // one there is. The installed models name none out of range.
+        // [rewrite design: the original reads past its table there]
+        let environment_ordinal =
+            ((part.texture_index as u32 & 0xffff) as usize).min(environment_count - 1);
         let part_corners = part
             .triangles
             .len()

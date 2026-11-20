@@ -734,12 +734,15 @@ pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
                 }
             })
             .map(|f| f.target.path())
-            .chain(
-                m.edits
+            // (A file of a region this install does not have is no
+            // mistake: mods carry every region's copies, and OpenKH passes
+            // them over. Nor is a change inside a file the game lacks, which
+            // OpenKH skips without a word.)
+            .filter(|p| {
+                !["/jp/", "/fm/", "/uk/", ".a.jp", ".a.fm", ".a.uk"]
                     .iter()
-                    .map(|e| e.path.as_str())
-                    .filter(|p| !is_known(p)),
-            )
+                    .any(|region| p.contains(region))
+            })
             .collect();
         if let Some(first) = missing.first() {
             let n = missing.len();
@@ -944,7 +947,7 @@ mod tests {
         // parts that cannot be applied counted.
         put(
             "okh/k-openkh/mod.yml",
-            b"title: Open Mod # a comment\noriginalAuthor: 'Some''one'\ndescription: >\n  First line\n  goes on.\nassets:\n- name: obj/TEST.mdlx\n  multi:\n    - name: obj/TEST2.mdlx\n  method: copy\n  source:\n  - name: files/model.bin\n- method: binarc\n  name: 00battle.bin\n  source:\n  - method: copy\n    name: atkp\n    type: List\n    source:\n    - name: files/atkp.bin\n  - index: 1 #by its place\n    method: listpatch\n    type: List\n    source:\n    - name: list.yml\n      type: localset\n- name: scripts/x.lua\n  method: copy\n  source: [{name: x.lua}]\n",
+            b"title: Open Mod # a comment\noriginalAuthor:\n  'Some''one\n  else'\ndescription: >\n  First line\n  goes on.\nassets:\n- name: obj/TEST.mdlx\n  multi:\n    - name: obj/TEST2.mdlx\n  method: copy\n  source:\n  - name: files/model.bin\n- method: binarc\n  name: 00battle.bin\n  source:\n  - method: copy\n    name: atkp\n    type: List\n    source:\n    - name: files/atkp.bin\n  - index: 1 #by its place\n    method: listpatch\n    type: List\n    source:\n    - name: list.yml\n      type: localset\n- name: scripts/x.lua\n  method: copy\n  source: [{name: x.lua}]\n",
         );
         put("okh/k-openkh/files/model.bin", b"model");
         put("okh/k-openkh/files/atkp.bin", b"new atkp");
@@ -959,7 +962,7 @@ mod tests {
                 open.author.as_str(),
                 open.description.as_str()
             ),
-            ("Open Mod", "Some'one", "First line goes on.")
+            ("Open Mod", "Some'one else", "First line goes on.")
         );
         assert_eq!((open.files.len(), open.edits.len()), (2, 1));
         assert!(

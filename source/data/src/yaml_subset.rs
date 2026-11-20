@@ -77,7 +77,11 @@ fn quoted(text: &str, number: usize) -> Parsed<(String, &str)> {
 /// `key: rest` at the start of a line: the key and what follows the colon.
 fn split_key(text: &str, number: usize) -> Parsed<Option<(String, String)>> {
     if text.starts_with('"') || text.starts_with('\'') {
-        let (key, rest) = quoted(text, number)?;
+        // (A quote that does not close on the line opens a scalar that
+        // runs on below, not a key.)
+        let Ok((key, rest)) = quoted(text, number) else {
+            return Ok(None);
+        };
         let rest = rest.trim_start();
         return Ok(rest
             .strip_prefix(':')
@@ -284,7 +288,9 @@ impl Reader {
         }
         if text.starts_with(['"', '\'']) {
             let mut whole = text.to_owned();
-            // A quoted scalar may run over several lines, folded.
+            // A quoted scalar may run over several lines, folded: a line
+            // end is a space, and each empty line after it a line end.
+            let mut empty = 0;
             loop {
                 match quoted(&whole, number) {
                     Ok((value, _)) => return Ok(Value::String(value)),
@@ -292,9 +298,18 @@ impl Reader {
                         let Some(next) = self.lines.get(self.at) else {
                             return Err(e);
                         };
-                        whole.push(' ');
-                        whole.push_str(next.raw.trim());
                         self.at += 1;
+                        let more = next.raw.trim();
+                        if more.is_empty() {
+                            empty += 1;
+                            continue;
+                        }
+                        if empty == 0 {
+                            whole.push(' ');
+                        }
+                        whole.extend(std::iter::repeat_n('\n', empty));
+                        whole.push_str(more);
+                        empty = 0;
                     }
                 }
             }
@@ -376,7 +391,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
         if raw.starts_with("...") {
             break;
         }
-        if raw.trim_start_matches(' ').starts_with('\t') {
+        // A tab where the indentation would be is no YAML; after the
+        // indentation's spaces it is text (of a `|` scalar, say).
+        if raw.starts_with('\t') && !raw.trim().is_empty() {
             return Err(format!(
                 "line {number}: the line is indented with a tab; use spaces"
             ));
@@ -384,7 +401,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
         let indent = raw.len() - raw.trim_start_matches(' ').len();
         lines.push(Line {
             indent,
-            text: without_comment(&raw[indent..]).trim_end().to_owned(),
+            text: without_comment(&raw[indent..]).trim().to_owned(),
             raw: raw.to_owned(),
             number,
         });

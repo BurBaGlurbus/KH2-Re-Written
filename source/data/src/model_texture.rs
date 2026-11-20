@@ -249,7 +249,19 @@ pub fn read_layout(bytes: &[u8]) -> io::Result<TextureLayout> {
         });
     }
     let mut cursor = palette_base + palette.len();
+    // (Zero bytes where a chunk would start are padding: tool-made textures
+    // are padded out with them, sometimes for kilobytes. They are passed
+    // over eight at a time, as a reader skipping unknown empty chunks
+    // would; fewer than a chunk's header at the very end is padding too.)
     while cursor < bytes.len() {
+        let left = &bytes[cursor..];
+        if left.len() >= 8 && left[..8] == [0; 8] {
+            cursor += 8;
+            continue;
+        }
+        if left.len() < 8 && left.iter().all(|&b| b == 0) {
+            break;
+        }
         if result.footer.len() >= 4096 {
             return Err(invalid("texture footer chunk count exceeds limit"));
         }

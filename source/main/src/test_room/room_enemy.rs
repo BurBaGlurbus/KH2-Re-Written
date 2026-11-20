@@ -194,8 +194,8 @@ pub fn load_enemy(
     use data::battle_tables;
     let mut models =
         model_inspection::read_selected_models(source, &base.join(&config.model_selection))?;
-    if models.len() != 1 {
-        return Err("enemy selection requires exactly one model".into());
+    if models.is_empty() {
+        return Err("the enemy's archive holds no model".into());
     }
     let mut model = models.remove(0);
     model.merge_parts_by_texture();

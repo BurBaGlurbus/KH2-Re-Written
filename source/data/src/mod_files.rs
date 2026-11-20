@@ -91,6 +91,11 @@ impl Source {
     }
 }
 
+/// The most one HD picture of a mod may hold. The game's own are at most
+/// 32 MiB; mods bring 4096 x 4096 uncompressed ones (64 MiB, more with
+/// their smaller levels).
+pub const PICTURE_LIMIT: u32 = 160 << 20;
+
 thread_local! {
     /// This thread is reading the installed game's own bytes for a mod: no
     /// mod's file or edit applies to that read.
@@ -103,6 +108,42 @@ pub(crate) fn as_installed<T>(read: impl FnOnce() -> T) -> T {
     let out = read();
     AS_INSTALLED.set(before);
     out
+}
+
+/// Runs `read`, a reader of the file whose path hashes to `name_hash`
+/// (`what` names the part read, for the note). When it fails and an
+/// enabled mod changes that file or its HD pictures, it is run again with
+/// every mod set aside on this thread: the game's own file is read, and a
+/// note says so, once a file. A mod's file the game cannot use then costs
+/// that mod's change, not the screen that asked for the file.
+pub fn or_installed<T, E: std::fmt::Display>(
+    name_hash: &[u8; 16],
+    what: &str,
+    read: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
+    let first = read();
+    let Err(error) = &first else {
+        return first;
+    };
+    let Some(active) = active() else {
+        return first;
+    };
+    if !(provides(name_hash) || has_pictures(name_hash)) {
+        return first;
+    }
+    let path = active
+        .paths
+        .get(name_hash)
+        .cloned()
+        .unwrap_or_else(|| "a file".to_owned());
+    let name = format!("{path} ({what})");
+    if let Ok(mut warned) = WARNED.lock()
+        && !warned.contains(&name)
+    {
+        eprintln!("Mod file skipped (the game's own is used): {name}: {error}");
+        warned.push(name);
+    }
+    as_installed(read)
 }
 
 /// One change to a BAR archive's entries: the entry named `name` of type
@@ -187,6 +228,11 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
                     // A message with no text in this language is left alone.
                     if message.get(language.as_str()).is_none() {
                         continue;
+                    }
+                    if ["jp", "je", "tr"].contains(&language.as_str()) {
+                        return Err(invalid(format!(
+                            "{name}: Japanese and Turkish message text is not written by this game"
+                        )));
                     }
                     let encoded = crate::message_write::encode_text(field(language).unwrap_or(""))
                         .map_err(|e| invalid(format!("{name}: message {id}: {e}")))?;
@@ -600,6 +646,11 @@ fn widen_nested_bars(bytes: &mut [u8]) {
             return;
         };
         let (offset, size) = (offset as usize, size as usize);
+        // (An entry of no size is an empty slot, whatever lies where it
+        // points: the game's motion sets fill unused slots that way.)
+        if size == 0 {
+            continue;
+        }
         let Some(inner) = bytes.get(offset..).filter(|b| b.starts_with(b"BAR\x01")) else {
             continue;
         };

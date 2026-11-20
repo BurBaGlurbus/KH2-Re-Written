@@ -97,9 +97,9 @@ fn between(start: u32, end: u32, stride: usize) -> io::Result<usize> {
     let length = end
         .checked_sub(start)
         .ok_or_else(|| invalid("motion table order invalid"))? as usize;
-    if !length.is_multiple_of(stride) {
-        return Err(invalid("motion table stride invalid"));
-    }
+    // (Whole records only: a tool-made motion can pad the table's end up
+    // to the next table's alignment, as Motion.cs's integer division
+    // allows for the key table.)
     count((length / stride) as u32)
 }
 fn table(bytes: &[u8], offset: u32, records: usize, stride: usize) -> io::Result<Table> {
@@ -206,8 +206,26 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
     let key_length = h[13]
         .checked_sub(h[12])
         .ok_or_else(|| invalid("motion key table order invalid"))? as usize;
-    let key_count = count((key_length / 8) as u32)?;
-    let key_span = span(body, h[12], key_length)?;
+    let mut key_count = count((key_length / 8) as u32)?;
+    let mut key_span = span(body, h[12], key_length)?;
+    // The game reads a curve's keys by index from the table's start with
+    // no bound (the table's length is in no header word; only the next
+    // table's offset is). A motion edited by hand can have curves whose
+    // keys run past that offset; they are read where the indices point,
+    // as long as the motion holds them.
+    let reached = forward_curves
+        .iter()
+        .chain(&inverse_curves)
+        .map(|curve| usize::from(curve.key_start) + curve.key_count as usize)
+        .max()
+        .unwrap_or(0);
+    let stated = key_count;
+    if reached > key_count
+        && let Ok(longer) = span(body, h[12], reached * 8)
+    {
+        key_count = reached;
+        key_span = longer;
+    }
     let keys = key_span[..key_count * 8]
         .as_chunks::<8>()
         .0
@@ -275,7 +293,11 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         forward_curves,
         inverse_curves,
         keys,
-        key_tail_bytes: key_span[key_count * 8..].to_vec(),
+        key_tail_bytes: if key_count == stated {
+            key_span[key_count * 8..].to_vec()
+        } else {
+            Vec::new()
+        },
         time_bits,
         value_bits,
         tangent_bits,
@@ -866,7 +888,16 @@ pub fn read_motion_ids_optional(
         let anb = original
             .get(entry.offset as usize..entry.offset as usize + entry.size as usize)
             .ok_or("motion slot exceeds set")?;
-        result.push(Some(read_anb(anb, slot)?));
+        match read_anb(anb, slot) {
+            Ok(motion) => result.push(Some(motion)),
+            // A motion of a mod's set that does not read is one the set
+            // does not have: the caller's stand-in plays in its place.
+            Err(error) if crate::mod_files::provides(&selection.name_hash) => {
+                eprintln!("A mod's motion set: slot {slot} (motion {id:#x}) left out: {error}");
+                result.push(None);
+            }
+            Err(error) => return Err(error),
+        }
     }
     checked.verify_unchanged()?;
     Ok(result)

@@ -39,11 +39,6 @@ fn take<'a>(bytes: &'a [u8], cursor: &mut usize, length: usize) -> io::Result<&'
     Ok(result)
 }
 fn parameters(bytes: &[u8], cursor: &mut usize, count: u8) -> io::Result<Vec<i16>> {
-    if count > 4 {
-        return Err(invalid(
-            "trigger parameter count outside sequential profile",
-        ));
-    }
     Ok(take(bytes, cursor, count as usize * 2)?
         .as_chunks::<2>()
         .0
@@ -57,26 +52,54 @@ pub fn read(bytes: &[u8]) -> io::Result<MotionTriggers> {
     }
     let mut cursor = 0;
     let header = take(bytes, &mut cursor, 4)?;
+    // A list that ends before its counts are met keeps the whole records
+    // read up to there. Motion sets made with modding tools state a
+    // trigger entry shorter than its counts need (the game, walking the
+    // file as one block, reads on into the next entry); the installed
+    // lists all hold what they count.
+    // [rewrite design: the cut-off record and those after it are dropped]
     let mut ranges = Vec::new();
+    let mut whole = true;
     for _ in 0..header[0] {
-        let record = take(bytes, &mut cursor, 6)?;
+        let mut next = cursor;
+        let Ok(record) = take(bytes, &mut next, 6) else {
+            whole = false;
+            break;
+        };
+        let Ok(parameters) = parameters(bytes, &mut next, record[5]) else {
+            whole = false;
+            break;
+        };
+        cursor = next;
         ranges.push(RangeTrigger {
             start_frame: i16::from_le_bytes(record[..2].try_into().unwrap()),
             end_frame: i16::from_le_bytes(record[2..4].try_into().unwrap()),
             trigger: record[4],
-            parameters: parameters(bytes, &mut cursor, record[5])?,
+            parameters,
         });
     }
     // Public constructor retains the declared offset but does not seek to it.
     let sequential_frame_offset = cursor;
     let mut frames = Vec::new();
-    for _ in 0..header[1] {
-        let record = take(bytes, &mut cursor, 4)?;
+    for _ in 0..if whole { header[1] } else { 0 } {
+        let mut next = cursor;
+        let Ok(record) = take(bytes, &mut next, 4) else {
+            whole = false;
+            break;
+        };
+        let Ok(parameters) = parameters(bytes, &mut next, record[3]) else {
+            whole = false;
+            break;
+        };
+        cursor = next;
         frames.push(FrameTrigger {
             frame: i16::from_le_bytes(record[..2].try_into().unwrap()),
             trigger: record[2],
-            parameters: parameters(bytes, &mut cursor, record[3])?,
+            parameters,
         });
+    }
+    if !whole {
+        cursor = bytes.len();
     }
     Ok(MotionTriggers {
         declared_frame_offset: i16::from_le_bytes(header[2..4].try_into().unwrap()),
