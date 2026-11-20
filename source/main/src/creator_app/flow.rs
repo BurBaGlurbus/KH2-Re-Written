@@ -856,7 +856,12 @@ fn ability_rows(
             takes(&all, &["Nearest target", "Farthest target", "Behaves like"]),
         ),
         Step::Effects => (per_hit(&["Power"]), per_hit(&["Copies the hit of"])),
-        Step::Animation => (takes(&all, &["Animation", "Speed"]), vec![raw]),
+        Step::Animation => {
+            let (mut simple, mut more) = (takes(&all, &["Animation", "Speed"]), Vec::new());
+            animation_rows(file, v, &mut simple, &mut more);
+            more.push(raw);
+            (simple, more)
+        }
         Step::Hitboxes => {
             let mut simple = per_hit(&["First frame", "Last frame"]);
             simple.extend(takes(&all, &["+ Add a hit"]));
@@ -3402,6 +3407,25 @@ pub fn imported_of(file: &Path, v: &Value) -> Option<super::preview::Imported> {
     })
 }
 
+/// The user's animation an attack recipe imports, for the preview.
+pub fn clip_of(file: &Path, v: &Value) -> Option<super::preview::ClipWant> {
+    let block = v.get("imported_animation")?;
+    let name = block.get("file")?.as_str()?;
+    Some(super::preview::ClipWant {
+        file: pages::mod_of(file).join(name),
+        name: block.get("clip").and_then(Value::as_str).map(str::to_owned),
+        map: block
+            .get("bones")
+            .and_then(Value::as_object)
+            .map(|b| {
+                b.iter()
+                    .filter_map(|(n, v)| Some((n.clone(), v.as_u64()? as usize)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
 /// What the preview shows for the open thing: Sora playing an ability's
 /// animation with the Keyblade, a spell's cast pose, a Keyblade, a
 /// character, an enemy; an imported model as placed.
@@ -3416,17 +3440,23 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         motion: motion.map(|m| ("obj/P_EX100.mset".to_owned(), m)),
         weapon: Some("W_EX010".into()),
         imported_weapon: None,
+        clip: None,
     };
     let model = |name: &str| Want::Model {
         model: name.to_owned(),
         motion: None,
         weapon: None,
         imported_weapon: None,
+        clip: None,
     };
     match f.make {
         Make::Ability => {
             let number = pages::animation_of(v.get("animation"), &k.game).map(|a| a.number);
-            sora(number)
+            let mut want = sora(number);
+            if let (Want::Model { clip, .. }, Some(c)) = (&mut want, clip_of(&f.file, &v)) {
+                *clip = Some(c);
+            }
+            want
         }
         Make::Magic => {
             let from = v.get("moves_like").filter(|m| m.is_object()).unwrap_or(&v);
@@ -3452,6 +3482,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                     motion: None,
                     weapon: None,
                     imported_weapon: Some(user),
+                    clip: None,
                 };
             }
             let field = |key: &str| {
@@ -3753,4 +3784,248 @@ pub fn import_model(k: &mut Kit, file: &Path, chosen: &Path) {
         format!("Imported {} into {relative}.", chosen.display()),
     );
     super::refresh(k);
+}
+
+/// What a user's animation file holds: its clips' names and its joints'
+/// names, read once per file size.
+fn clip_info(path: &Path) -> Option<(Vec<String>, Vec<String>)> {
+    type Cache = std::sync::Mutex<Vec<(PathBuf, u64, Option<(Vec<String>, Vec<String>)>)>>;
+    static CACHE: std::sync::LazyLock<Cache> = std::sync::LazyLock::new(Default::default);
+    let size = std::fs::metadata(path).ok()?.len();
+    let mut cache = CACHE.lock().ok()?;
+    if let Some((_, _, found)) = cache.iter().find(|(p, s, _)| p == path && *s == size) {
+        return found.clone();
+    }
+    let found = std::fs::read(path)
+        .ok()
+        .and_then(|b| creator::import::read_gltf(&b).ok())
+        .map(|m| {
+            (
+                m.clips.iter().map(|c| c.name.clone()).collect(),
+                m.nodes.iter().map(|n| n.name.clone()).collect(),
+            )
+        });
+    cache.push((path.to_path_buf(), size, found.clone()));
+    found
+}
+
+/// The rows of an attack's own animation: import, the clip, Sora's rig,
+/// and (Show more) which joints land on which of Sora's bones.
+fn animation_rows(file: &Path, v: &Value, simple: &mut Vec<Row>, more: &mut Vec<Row>) {
+    let block = v.get("imported_animation").filter(|b| b.is_object());
+    let now = block
+        .and_then(|b| b.get("file"))
+        .and_then(Value::as_str)
+        .map_or_else(
+            || "none: the game's animation".to_owned(),
+            |f| f.rsplit('/').next().unwrap_or(f).to_owned(),
+        );
+    simple.push(row(
+        "Your own animation",
+        now,
+        "Import an animation (.glb, .gltf, .fbx or .blend; the last two need Blender). Make it on Sora's rig (Show more) so each joint lands on his bone. It plays in place of the game's animation; the Keyblade keeps the game swing's path and the hits.",
+        Kind::Do(Act::ImportAnimation(file.to_path_buf())),
+    ));
+    more.push(row(
+        "Get Sora's rig for Blender",
+        "",
+        "Writes Sora's skeleton as a .glb (bone_000, bone_001, ...). Import it in Blender, animate the bones, export a .glb or save the .blend, and import that here.",
+        Kind::Do(Act::ExportRig),
+    ));
+    let Some(block) = block else { return };
+    let Some(path) = block
+        .get("file")
+        .and_then(Value::as_str)
+        .map(|f| pages::mod_of(file).join(f))
+    else {
+        return;
+    };
+    let Some((clips, joints)) = clip_info(&path) else {
+        simple.push(row(
+            "Animation file",
+            "cannot be read",
+            "The file the recipe names is missing from the mod or is not a glTF.",
+            Kind::Head,
+        ));
+        return;
+    };
+    let chosen = block
+        .get("clip")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| clips.first().cloned())
+        .unwrap_or_default();
+    simple.push(row(
+        "Clip",
+        chosen,
+        "Which animation of the file plays.",
+        Kind::Pick {
+            title: "CLIP".into(),
+            options: clips
+                .iter()
+                .map(|c| Opt {
+                    label: c.clone(),
+                    detail: String::new(),
+                    value: json!(c),
+                })
+                .collect(),
+            target: key(file, &[Seg::Key("imported_animation"), Seg::Key("clip")]),
+        },
+    ));
+    let by_hand: Vec<(String, u64)> = block
+        .get("bones")
+        .and_then(Value::as_object)
+        .map(|b| {
+            b.iter()
+                .filter_map(|(n, v)| Some((n.clone(), v.as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let on_bone = |name: &str| {
+        by_hand
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| (*b as usize, "by hand"))
+            .or_else(|| data::clip_import::bone_of(name).map(|b| (b, "by name")))
+    };
+    let matched = joints.iter().filter(|j| on_bone(j).is_some()).count();
+    more.push(row(
+        "Joints on Sora's bones",
+        format!("{matched} of {}", joints.len()),
+        "Joints named bone_000, bone_001, ... land on that bone of Sora. Others can be put on a bone by hand in the recipe's text: \"imported_animation\": { \"bones\": { \"JointName\": 12 } }.",
+        Kind::Head,
+    ));
+    for j in joints.iter().filter(|j| on_bone(j).is_none()).take(12) {
+        more.push(row(
+            &format!("  {j}"),
+            "not on a bone",
+            "This joint moves nothing in the game; give it a bone in the recipe's text.",
+            Kind::Head,
+        ));
+    }
+    more.push(row(
+        "Use the game's animation again",
+        "",
+        "Takes your animation off this attack (the file stays in the mod's animations folder).",
+        Kind::Do(Act::Choose(
+            key(file, &[Seg::Key("imported_animation")]),
+            Value::Null,
+        )),
+    ));
+}
+
+/// A user's animation file read (through Blender when it is not glTF),
+/// checked to have a clip, copied into the mod's `animations` folder as
+/// `.glb` or `.gltf`, and named in the recipe at `file`.
+pub fn import_animation(k: &mut Kit, file: &Path, chosen: &Path) {
+    let ext = chosen
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let bytes = match ext.as_str() {
+        "glb" | "gltf" => std::fs::read(chosen).map_err(|e| e.to_string()),
+        _ => match super::blender_path() {
+            Some(blender) => creator::import::through_blender(&blender, chosen),
+            None => Err(format!(
+                ".{ext} files need Blender (blender.org) installed; or export a .glb from your 3D program"
+            )),
+        },
+    };
+    let checked = bytes.and_then(|b| {
+        let m = creator::import::read_gltf(&b)?;
+        if m.clips.is_empty() {
+            return Err("the file holds no animation".to_owned());
+        }
+        Ok((b, m))
+    });
+    let (bytes, model) = match checked {
+        Ok(found) => found,
+        Err(why) => {
+            super::actions::fail(k, "The animation could not be imported.", why, None);
+            return;
+        }
+    };
+    let folder = pages::mod_of(file);
+    let stem = chosen.file_stem().map_or_else(
+        || "animation".to_owned(),
+        |s| creator::kit::slug(&s.to_string_lossy()),
+    );
+    let out_ext = if ext == "gltf" { "gltf" } else { "glb" };
+    let relative = format!("animations/{stem}.{out_ext}");
+    let target = folder.join(&relative);
+    let _ = std::fs::create_dir_all(folder.join("animations"));
+    super::remember(&target);
+    if let Err(e) = std::fs::write(&target, &bytes) {
+        super::actions::fail(
+            k,
+            "The animation could not be saved in the mod.",
+            e.to_string(),
+            None,
+        );
+        return;
+    }
+    let first = &model.clips[0];
+    let driven = model
+        .nodes
+        .iter()
+        .filter(|n| data::clip_import::bone_of(&n.name).is_some())
+        .count();
+    let block = json!({ "file": relative, "clip": first.name });
+    let done = super::put(&key(file, &[Seg::Key("imported_animation")]), Some(block));
+    super::say(
+        k,
+        done.map(|()| {
+            format!(
+                "Imported {} clips ({:.1} s first); {driven} of {} joints are on Sora's bones.",
+                model.clips.len(),
+                first.duration,
+                model.nodes.len()
+            )
+        }),
+    );
+    super::output::say(
+        k,
+        super::output::Level::Good,
+        super::output::From::Studio,
+        format!("Imported {} into {relative}.", chosen.display()),
+    );
+    super::refresh(k);
+}
+
+/// Sora's rig for 3D programs, written beside the Studio's settings.
+pub fn export_rig(k: &mut Kit) {
+    let made = (|| -> Result<PathBuf, String> {
+        let game = creator::game::Game::find()?;
+        let model = game.read("obj/P_EX100.mdlx").map_err(|e| e.to_string())?;
+        let (parents, rest) =
+            data::clip_import::skeleton_of_file(&model).map_err(|e| e.to_string())?;
+        let folder = creator::game::settings_folder()
+            .ok_or("no settings folder")?
+            .join("rigs");
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let out = folder.join("sora_rig.glb");
+        std::fs::write(&out, creator::import::rig_glb(&parents, &rest))
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    })();
+    match made {
+        Ok(out) => {
+            super::output::say(
+                k,
+                super::output::Level::Good,
+                super::output::From::Studio,
+                format!(
+                    "Sora's rig is at {}. Import it in Blender (File > Import > glTF).",
+                    out.display()
+                ),
+            );
+            super::say(k, Ok(format!("Wrote Sora's rig to {}.", out.display())));
+            #[cfg(windows)]
+            let _ = std::process::Command::new("explorer")
+                .arg("/select,")
+                .arg(&out)
+                .spawn();
+        }
+        Err(why) => super::actions::fail(k, "Sora's rig could not be written.", why, None),
+    }
 }

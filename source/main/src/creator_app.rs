@@ -136,6 +136,10 @@ pub enum Act {
     Pick,
     /// A user's own model for an item recipe (a file dialog).
     ImportModel(PathBuf),
+    /// A user's own animation for an attack recipe (a file dialog).
+    ImportAnimation(PathBuf),
+    /// Sora's rig written out for 3D programs.
+    ExportRig,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -479,6 +483,8 @@ pub enum Ui {
     PreviewPlay,
     /// A file dialog's answer: the user's model for this recipe.
     ImportModelFor(PathBuf),
+    /// A file dialog's answer: the user's animation for this recipe.
+    ImportAnimationFor(PathBuf),
 }
 
 /// One choice of the palette or a menu.
@@ -1740,6 +1746,22 @@ fn act(k: &mut Kit, act: Act) {
             ));
             return;
         }
+        Act::ImportAnimation(file) => {
+            k.dialog = Some((
+                Ui::ImportAnimationFor(file),
+                crate::launcher::folder_dialog::open_file_named(
+                    "Choose your animation",
+                    None,
+                    "Animation (.glb .gltf .fbx .blend)",
+                    &["glb", "gltf", "fbx", "blend"],
+                ),
+            ));
+            return;
+        }
+        Act::ExportRig => {
+            flow::export_rig(k);
+            return;
+        }
         Act::PickFile(file) => {
             let map = pages::load(&file)
                 .get("replaces")
@@ -2452,6 +2474,11 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         Some(("import", path)) => {
             if let Some(f) = k.flow.clone() {
                 flow::import_model(k, &f.file, Path::new(path));
+            }
+        }
+        Some(("animation", path)) => {
+            if let Some(f) = k.flow.clone() {
+                flow::import_animation(k, &f.file, Path::new(path));
             }
         }
         Some(("step", n)) => {

@@ -556,6 +556,307 @@ pub fn read_file(file: &Path, blender: Option<&Path>) -> Result<Imported, String
     read_gltf(&bytes)
 }
 
+/// Game units in a 3D program's metre: the rig is exported in metres and
+/// clips come back in them.
+pub const UNITS_PER_METRE: f32 = 100.;
+
+type Matrix = data::clip_import::Matrix;
+
+/// A column-major matrix from a translation, a rotation (x y z w) and a
+/// scale.
+pub fn trs(t: [f32; 3], q: [f32; 4], s: [f32; 3]) -> Matrix {
+    let [x, y, z, w] = q;
+    [
+        (1. - 2. * (y * y + z * z)) * s[0],
+        2. * (x * y + w * z) * s[0],
+        2. * (x * z - w * y) * s[0],
+        0.,
+        2. * (x * y - w * z) * s[1],
+        (1. - 2. * (x * x + z * z)) * s[1],
+        2. * (y * z + w * x) * s[1],
+        0.,
+        2. * (x * z + w * y) * s[2],
+        2. * (y * z - w * x) * s[2],
+        (1. - 2. * (x * x + y * y)) * s[2],
+        0.,
+        t[0],
+        t[1],
+        t[2],
+        1.,
+    ]
+}
+
+/// A matrix's translation, rotation (x y z w) and scale.
+pub fn untrs(m: &Matrix) -> ([f32; 3], [f32; 4], [f32; 3]) {
+    let len = |c: usize| (m[c * 4].powi(2) + m[c * 4 + 1].powi(2) + m[c * 4 + 2].powi(2)).sqrt();
+    let s = [len(0), len(1), len(2)].map(|v| if v > 1e-8 { v } else { 1. });
+    let r = |row: usize, col: usize| m[col * 4 + row] / s[col];
+    let trace = r(0, 0) + r(1, 1) + r(2, 2);
+    let q = if trace > 0. {
+        let k = (trace + 1.).sqrt() * 2.;
+        [
+            (r(2, 1) - r(1, 2)) / k,
+            (r(0, 2) - r(2, 0)) / k,
+            (r(1, 0) - r(0, 1)) / k,
+            k / 4.,
+        ]
+    } else if r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2) {
+        let k = (1. + r(0, 0) - r(1, 1) - r(2, 2)).sqrt() * 2.;
+        [
+            k / 4.,
+            (r(0, 1) + r(1, 0)) / k,
+            (r(0, 2) + r(2, 0)) / k,
+            (r(2, 1) - r(1, 2)) / k,
+        ]
+    } else if r(1, 1) > r(2, 2) {
+        let k = (1. + r(1, 1) - r(0, 0) - r(2, 2)).sqrt() * 2.;
+        [
+            (r(0, 1) + r(1, 0)) / k,
+            k / 4.,
+            (r(1, 2) + r(2, 1)) / k,
+            (r(0, 2) - r(2, 0)) / k,
+        ]
+    } else {
+        let k = (1. + r(2, 2) - r(0, 0) - r(1, 1)).sqrt() * 2.;
+        [
+            (r(0, 2) + r(2, 0)) / k,
+            (r(1, 2) + r(2, 1)) / k,
+            k / 4.,
+            (r(1, 0) - r(0, 1)) / k,
+        ]
+    };
+    ([m[12], m[13], m[14]], q, s)
+}
+
+/// A channel's value at `time` (seconds): keys interpolated, rotations
+/// along the shorter way and normalised.
+fn sample(channel: &Channel, time: f32) -> Option<Vec<f32>> {
+    let last = channel.times.len().checked_sub(1)?;
+    let after = channel
+        .times
+        .iter()
+        .position(|&t| t >= time)
+        .unwrap_or(last);
+    if after == 0 || channel.times[after] <= time {
+        return channel.values.get(after).cloned();
+    }
+    let (a, b) = (&channel.values[after - 1], &channel.values[after]);
+    let (t0, t1) = (channel.times[after - 1], channel.times[after]);
+    let f = ((time - t0) / (t1 - t0).max(1e-6)).clamp(0., 1.);
+    let rotation = channel.path == "rotation";
+    let flip = if rotation && a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. {
+        -1.
+    } else {
+        1.
+    };
+    let mut v: Vec<f32> = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| x + (y * flip - x) * f)
+        .collect();
+    if rotation {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-8);
+        v.iter_mut().for_each(|x| *x /= n);
+    }
+    Some(v)
+}
+
+/// Clip `index` of a model, sampled at 60 frames a second, as the game
+/// takes it: every node a joint (name, parent), its rest and its local
+/// matrix each frame, translations in game units.
+pub fn clip(model: &Imported, index: usize) -> Result<data::clip_import::Clip, String> {
+    let c = model
+        .clips
+        .get(index)
+        .ok_or_else(|| bad("the file has no animation of that number"))?;
+    let unit = UNITS_PER_METRE;
+    let rest_of = |n: &Node| trs(n.translation.map(|v| v * unit), n.rotation, n.scale);
+    let frames = ((c.duration * 60.).round() as usize).max(1) + 1;
+    let mut out = data::clip_import::Clip {
+        name: c.name.clone(),
+        joints: model
+            .nodes
+            .iter()
+            .map(|n| (n.name.clone(), n.parent))
+            .collect(),
+        rest: model.nodes.iter().map(rest_of).collect(),
+        frames: Vec::with_capacity(frames),
+        map: Vec::new(),
+    };
+    for f in 0..frames {
+        let time = f as f32 / 60.;
+        let frame = model
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let (mut t, mut q, mut s) = (n.translation, n.rotation, n.scale);
+                for ch in c.channels.iter().filter(|ch| ch.node == i) {
+                    let Some(v) = sample(ch, time) else { continue };
+                    match (ch.path.as_str(), v.as_slice()) {
+                        ("translation", [x, y, z]) => t = [*x, *y, *z],
+                        ("rotation", [x, y, z, w]) => q = [*x, *y, *z, *w],
+                        ("scale", [x, y, z]) => s = [*x, *y, *z],
+                        _ => {}
+                    }
+                }
+                trs(t.map(|v| v * unit), q, s)
+            })
+            .collect();
+        out.frames.push(frame);
+    }
+    Ok(out)
+}
+
+/// A rig for 3D programs: a `.glb` with one joint per bone of a skeleton
+/// (`bone_000`, `bone_001`, ...; parents -1 for none, rest model-space
+/// matrices in game units), in metres, skinned to a small marker at each
+/// joint so programs read it as an armature. Clips made on it come back
+/// bone for bone (`clip`, `data::clip_import`).
+pub fn rig_glb(parents: &[i32], rest: &[Matrix]) -> Vec<u8> {
+    use serde_json::json;
+    let unit = UNITS_PER_METRE;
+    let locals = data::clip_import::rest_locals(parents, rest);
+    let bones = rest.len();
+    let mut nodes = Vec::with_capacity(bones + 1);
+    for (i, local) in locals.iter().enumerate() {
+        let (t, q, s) = untrs(local);
+        let children: Vec<usize> = (0..bones).filter(|&c| parents[c] == i as i32).collect();
+        let mut node = json!({
+            "name": format!("bone_{i:03}"),
+            "translation": t.map(|v| v / unit),
+            "rotation": q,
+            "scale": s,
+        });
+        if !children.is_empty() {
+            node["children"] = json!(children);
+        }
+        nodes.push(node);
+    }
+    let roots: Vec<usize> = (0..bones).filter(|&i| parents[i] < 0).collect();
+    // Markers: a small four-sided shape at each joint, all of it on that
+    // joint.
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut joints: Vec<[u16; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let size = 0.015;
+    let corners = [
+        [size, 0., 0.],
+        [-size, 0., size],
+        [-size, 0., -size],
+        [0., size * 2., 0.],
+    ];
+    for (i, m) in rest.iter().enumerate() {
+        let at = [m[12] / unit, m[13] / unit, m[14] / unit];
+        let base = positions.len() as u32;
+        for d in corners {
+            positions.push([at[0] + d[0], at[1] + d[1], at[2] + d[2]]);
+            joints.push([i as u16, 0, 0, 0]);
+        }
+        indices.extend([0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3].map(|k| base + k));
+    }
+    let weights: Vec<[f32; 4]> = vec![[1., 0., 0., 0.]; positions.len()];
+    let inverse_binds: Vec<Matrix> = rest
+        .iter()
+        .map(|m| {
+            let mut metres = *m;
+            for v in &mut metres[12..15] {
+                *v /= unit;
+            }
+            data::clip_import::inverse(&metres).unwrap_or(data::clip_import::IDENTITY)
+        })
+        .collect();
+    let mut bin: Vec<u8> = Vec::new();
+    let mut views = Vec::new();
+    let mut push = |bytes: Vec<u8>, target: Option<u32>| -> usize {
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        let mut view = json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len() });
+        if let Some(t) = target {
+            view["target"] = json!(t);
+        }
+        bin.extend(bytes);
+        views.push(view);
+        views.len() - 1
+    };
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let pos_view = push(floats(&positions.concat()), Some(34962));
+    let joint_view = push(
+        joints
+            .concat()
+            .iter()
+            .flat_map(|j| j.to_le_bytes())
+            .collect(),
+        Some(34962),
+    );
+    let weight_view = push(floats(&weights.concat()), Some(34962));
+    let index_view = push(
+        indices.iter().flat_map(|i| i.to_le_bytes()).collect(),
+        Some(34963),
+    );
+    let ibm_view = push(floats(&inverse_binds.concat()), None);
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &positions {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let count = positions.len();
+    nodes.push(json!({ "name": "markers", "mesh": 0, "skin": 0 }));
+    let mut scene_nodes = roots.clone();
+    scene_nodes.push(bones);
+    let description = json!({
+        "asset": { "version": "2.0", "generator": "KH2 Mod Studio rig" },
+        "scene": 0,
+        "scenes": [{ "nodes": scene_nodes }],
+        "nodes": nodes,
+        "skins": [{
+            "joints": (0..bones).collect::<Vec<_>>(),
+            "inverseBindMatrices": 4,
+            "skeleton": roots.first().copied().unwrap_or(0),
+        }],
+        "meshes": [{ "name": "markers", "primitives": [{
+            "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 },
+            "indices": 3,
+        }] }],
+        "accessors": [
+            { "bufferView": pos_view, "componentType": 5126, "count": count, "type": "VEC3", "min": lo, "max": hi },
+            { "bufferView": joint_view, "componentType": 5123, "count": count, "type": "VEC4" },
+            { "bufferView": weight_view, "componentType": 5126, "count": count, "type": "VEC4" },
+            { "bufferView": index_view, "componentType": 5125, "count": indices.len(), "type": "SCALAR" },
+            { "bufferView": ibm_view, "componentType": 5126, "count": bones, "type": "MAT4" },
+        ],
+        "bufferViews": views,
+        "buffers": [{ "byteLength": bin.len() }],
+    });
+    glb(&description, bin)
+}
+
+/// A binary glTF of a description and its data.
+fn glb(description: &Value, mut bin: Vec<u8>) -> Vec<u8> {
+    let mut text = serde_json::to_vec(description).unwrap_or_default();
+    while !text.len().is_multiple_of(4) {
+        text.push(b' ');
+    }
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let total = 12 + 8 + text.len() + 8 + bin.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend(b"glTF");
+    out.extend(2u32.to_le_bytes());
+    out.extend((total as u32).to_le_bytes());
+    out.extend((text.len() as u32).to_le_bytes());
+    out.extend(b"JSON");
+    out.extend(text);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

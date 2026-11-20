@@ -136,6 +136,10 @@ pub struct AttackCreation {
     /// How many times as fast as the game's the copied animation plays
     /// (none: as fast).
     pub speed: Option<f32>,
+    /// An animation made in a 3D program the character plays in place of
+    /// the copied one (`clip_import`); the weapon's copy keeps the hits.
+    /// [rewrite design]
+    pub clip: Option<crate::clip_import::Clip>,
 }
 
 // (Its numbers are plain values read from a recipe.)
@@ -1027,8 +1031,25 @@ impl Set {
             }
             let speed = a.speed.unwrap_or(1.);
             if path == a.body_set {
-                out = copy_motion(&out, n.animation, n.motion, &|slot| respeed(slot, speed))
-                    .map_err(named)?;
+                match &a.clip {
+                    Some(clip) => {
+                        let model = a.body_set.replace(".mset", ".mdlx");
+                        let (parents, rest) =
+                            crate::clip_import::skeleton_of_file(&read(&model)?).map_err(named)?;
+                        let frames = crate::clip_import::on_skeleton(clip, &parents, &rest)
+                            .map_err(named)?;
+                        let payload = crate::clip_import::raw_motion(&frames).map_err(named)?;
+                        out = copy_motion(&out, n.animation, n.motion, &|slot| {
+                            crate::clip_import::with_motion(slot, &payload)
+                        })
+                        .map_err(named)?;
+                    }
+                    None => {
+                        out =
+                            copy_motion(&out, n.animation, n.motion, &|slot| respeed(slot, speed))
+                                .map_err(named)?;
+                    }
+                }
             }
             if path == a.weapon_set {
                 let hits: Vec<(&Hit, u16)> = a.hits.iter().zip(n.attacks.iter().copied()).collect();

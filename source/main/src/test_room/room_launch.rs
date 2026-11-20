@@ -807,7 +807,9 @@ impl ScheduledTour {
             Crowd => crowd::CAPTURES.to_vec(),
             Piece => piece::CAPTURES.to_vec(),
             Prize => prize_room::CAPTURES.to_vec(),
-            Growth => level_growth::CAPTURES.to_vec(),
+            Growth => capture_at
+                .cloned()
+                .unwrap_or_else(|| level_growth::CAPTURES.to_vec()),
             GameOver => game_over::CAPTURES.to_vec(),
             Sephiroth => sephiroth::tour_captures(),
             EnemyBattle => enemy_battle_tour::captures(),

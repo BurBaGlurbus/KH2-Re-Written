@@ -42,7 +42,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(field: &str, problem: &str, expected: &str) -> Self {
+    pub fn new(field: &str, problem: &str, expected: &str) -> Self {
         Self {
             field: field.to_owned(),
             problem: problem.to_owned(),
@@ -332,6 +332,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
         hits,
         unlock: unlock(map, mod_name, character)?,
+        clip: None,
         speed: match map.get("speed") {
             None | Some(Value::Null) => None,
             Some(value) => Some(

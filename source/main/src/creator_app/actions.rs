@@ -337,6 +337,7 @@ fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
         Ui::SetupBrowse => setup::chosen(k, path),
         Ui::FlowOpen(file) => super::flow::chosen_file(k, &file, &path),
         Ui::ImportModelFor(file) => super::flow::import_model(k, &file, &path),
+        Ui::ImportAnimationFor(file) => super::flow::import_animation(k, &file, &path),
         Ui::ShareCover => {
             if let Some(folder) = k.share_project.clone() {
                 let target = folder.join("logo.png");
@@ -1740,7 +1741,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::PreviewPlay => {
             k.preview.playing = !k.preview.playing;
         }
-        Ui::ImportModelFor(_) => {}
+        Ui::ImportModelFor(_) | Ui::ImportAnimationFor(_) => {}
         Ui::FlowPick => {
             k.flow = None;
             k.picker = true;

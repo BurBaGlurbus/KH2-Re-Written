@@ -116,6 +116,23 @@ fn main() -> ExitCode {
             }
             Err(e) => Err(e),
         },
+        ["rig", out] => Game::find().and_then(|g| {
+            let model = g.read("obj/P_EX100.mdlx").map_err(|e| e.to_string())?;
+            let (parents, rest) =
+                data::clip_import::skeleton_of_file(&model).map_err(|e| e.to_string())?;
+            std::fs::write(out, creator::import::rig_glb(&parents, &rest))
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Wrote Sora's rig ({} bones) to {out}.",
+                parents.len()
+            ))
+        }),
+        ["clip", file, rest @ ..] => {
+            let index: usize = rest.first().and_then(|i| i.parse().ok()).unwrap_or(0);
+            creator::import::read_file(Path::new(file), None)
+                .and_then(|m| creator::import::clip(&m, index))
+                .and_then(|c| clip_summary(&c))
+        }
         ["preview", ..] => preview(&folder(1), &game_args),
         ["check", ..] => {
             let found = check(&folder(1));
@@ -217,4 +234,38 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What an imported clip does on Sora's skeleton: its frames, how many
+/// bones it drives, and how far the bones move from the rest pose.
+fn clip_summary(c: &data::clip_import::Clip) -> Result<String, String> {
+    let g = Game::find()?;
+    let model = g.read("obj/P_EX100.mdlx").map_err(|e| e.to_string())?;
+    let (parents, rest) = data::clip_import::skeleton_of_file(&model).map_err(|e| e.to_string())?;
+    let driven = data::clip_import::drivers(c, parents.len())
+        .iter()
+        .filter(|d| d.is_some())
+        .count();
+    let frames = data::clip_import::on_skeleton(c, &parents, &rest).map_err(|e| e.to_string())?;
+    let payload = data::clip_import::raw_motion(&frames).map_err(|e| e.to_string())?;
+    let moved: Vec<f32> = frames
+        .iter()
+        .map(|f| {
+            f.iter()
+                .zip(&rest)
+                .map(|(a, b)| {
+                    a.iter()
+                        .zip(b)
+                        .map(|(x, y)| (x - y).abs())
+                        .fold(0., f32::max)
+                })
+                .fold(0., f32::max)
+        })
+        .collect();
+    Ok(
+        json!({"name": c.name, "frames": frames.len(), "joints": c.joints.len(),
+        "bones": parents.len(), "driven": driven, "bytes": payload.len(),
+        "first_moved": moved.first(), "most_moved": moved.iter().copied().fold(0., f32::max)})
+        .to_string(),
+    )
 }

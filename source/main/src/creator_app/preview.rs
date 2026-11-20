@@ -36,9 +36,20 @@ pub enum Want {
         weapon: Option<String>,
         /// The weapon is the user's own model.
         imported_weapon: Option<Imported>,
+        /// The body plays a user's animation in place of the motion.
+        clip: Option<ClipWant>,
     },
     /// A user's model file alone.
     Imported(Imported),
+}
+
+/// A user's animation: its file, the clip's name (none: the first) and
+/// joints put on bones by hand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipWant {
+    pub file: PathBuf,
+    pub name: Option<String>,
+    pub map: Vec<(String, usize)>,
 }
 
 /// A user's model and how it is placed.
@@ -103,6 +114,8 @@ struct Loaded {
     weapon: Option<(InspectionModel, usize)>,
     imported: Option<(creator::import::Imported, Imported)>,
     imported_weapon: Option<(creator::import::Imported, Imported)>,
+    /// A user's animation on the model's skeleton: each frame's matrices.
+    clip: Option<Vec<Vec<[[f32; 4]; 4]>>>,
 }
 
 struct Shown {
@@ -230,6 +243,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
         weapon: None,
         imported: None,
         imported_weapon: None,
+        clip: None,
     };
     match want {
         Want::Nothing => {}
@@ -242,10 +256,14 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             motion,
             weapon,
             imported_weapon,
+            clip,
         } => {
             loaded.model = Some(read_model(game, &format!("obj/{model}.mdlx"))?);
             if let Some((set, id)) = motion {
                 loaded.motion = Some(read_motion(game, set, *id)?);
+            }
+            if let (Some(c), Some(m)) = (clip, &loaded.model) {
+                loaded.clip = Some(read_clip(c, &m.skinning, blender.as_deref())?);
             }
             let joint = weapon_joint(game, model);
             if let Some(i) = imported_weapon {
@@ -286,10 +304,52 @@ fn worker(jobs: Receiver<Want>, out: Sender<Answer>) {
     }
 }
 
+/// A user's animation on a model's skeleton, frame by frame, as the game
+/// will play it (data::clip_import).
+fn read_clip(
+    c: &ClipWant,
+    skin: &data::model_pose::Skinning,
+    blender: Option<&std::path::Path>,
+) -> Result<Vec<Vec<[[f32; 4]; 4]>>, String> {
+    let m = creator::import::read_file(&c.file, blender)?;
+    let index = match &c.name {
+        Some(name) => m.clips.iter().position(|x| &x.name == name).unwrap_or(0),
+        None => 0,
+    };
+    let mut clip = creator::import::clip(&m, index)?;
+    clip.map = c.map.clone();
+    let parents: Vec<i32> = skin.bones.iter().map(|b| b.header_i32[1]).collect();
+    let rest: Vec<[f32; 16]> = skin
+        .bind_pose(data::model_pose::PoseProfile::Legacy)
+        .map_err(|e| e.to_string())?
+        .matrix_bits
+        .iter()
+        .map(|m| m.map(f32::from_bits))
+        .collect();
+    let frames =
+        data::clip_import::on_skeleton(&clip, &parents, &rest).map_err(|e| e.to_string())?;
+    Ok(frames
+        .into_iter()
+        .map(|f| {
+            f.into_iter()
+                .map(|m| std::array::from_fn(|c| std::array::from_fn(|r| m[c * 4 + r])))
+                .collect()
+        })
+        .collect())
+}
+
 /// The positions of a game model's vertices at `tick` of its motion (its
 /// bind pose without one), and the bone matrices.
 fn pose(l: &Loaded, tick: f32) -> Option<(Vec<Vec3>, Vec<Mat4>)> {
     let model = l.model.as_ref()?;
+    if let Some(frames) = &l.clip {
+        let frame = frames.get((tick as usize).min(frames.len().checked_sub(1)?))?;
+        let positions = model.skinning.positions_with(frame).ok()?;
+        return Some((
+            positions.into_iter().map(Vec3::from_array).collect(),
+            frame.iter().map(Mat4::from_cols_array_2d).collect(),
+        ));
+    }
     let (positions, matrices) = match &l.motion {
         Some((m, start, _)) => {
             let (pose, evaluated) = model
@@ -448,7 +508,10 @@ pub fn system(
         match result {
             Ok(loaded) => {
                 k.preview.status.clear();
-                k.preview.ticks = loaded.motion.as_ref().map_or(0., |m| m.2);
+                k.preview.ticks = match &loaded.clip {
+                    Some(frames) => frames.len() as f32,
+                    None => loaded.motion.as_ref().map_or(0., |m| m.2),
+                };
                 let shown = show(
                     loaded,
                     &mut commands,
