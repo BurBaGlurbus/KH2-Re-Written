@@ -587,11 +587,25 @@ pub fn play(k: &mut Kit, i: usize) {
             if count == 0 {
                 return Err("the bank holds no sound".into());
             }
-            let n = index % count;
-            let pcm = bank
-                .decode(n)
-                .map_err(|e| e.to_string())?
-                .ok_or("that sound has no samples")?;
+            // The next sound from `index` that has samples (some slots are
+            // empty; music is Vorbis).
+            let (n, pcm) = (0..count)
+                .map(|step| (index + step) % count)
+                .find_map(|n| {
+                    let pcm = match bank.decode(n) {
+                        Ok(Some(pcm)) => Some(pcm),
+                        _ => bank
+                            .vorbis(n)
+                            .ok()
+                            .flatten()
+                            .and_then(|v| data::scd::decode_vorbis(&v).ok()),
+                    }?;
+                    (!pcm.samples.is_empty()).then_some((n, pcm))
+                })
+                .ok_or("none of its sounds could be decoded")?;
+            if let Ok(mut p) = PLAYED.lock() {
+                p.1 = n + 1;
+            }
             let channels = pcm.channels.max(1) as usize;
             let keep = (pcm.rate as usize * 30 * channels).min(pcm.samples.len());
             let wav = wave_file(&pcm.samples[..keep], pcm.channels.max(1), pcm.rate);
