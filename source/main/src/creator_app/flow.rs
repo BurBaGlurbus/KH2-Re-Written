@@ -2286,7 +2286,7 @@ const FOOT_H: f32 = 56.;
 pub fn page(k: &Kit) -> Page {
     let m = Layout::of(k).center;
     let area = [m[0], m[1] + HEAD_H, m[2], m[3] - HEAD_H - FOOT_H];
-    let mut top = area[1] + 66.;
+    let mut top = area[1] + 78.;
     if let Some(t) = timeline_box(k) {
         top = t[1] + t[3] + 10.;
     }
@@ -2734,15 +2734,15 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
     if !matches!(step, Step::Test | Step::Publish) {
         let (icon, colour, words) = reach_words(f.make.reach(step));
         c.icon(icon, [x + 7., a[1] + 48.], 11., colour, 1.);
-        let words = c.fit(Face::Plain, 12.5, &words, a[2] - 70.);
-        c.write(
+        let room = rows_right(k, a) - x - 24.;
+        c.para(
             Face::Plain,
-            12.5,
+            12.,
             [x + 20., a[1] + 40.],
-            0.,
+            room,
             &words,
             colour,
-            1.,
+            2,
         );
     }
     match step {
@@ -2906,20 +2906,20 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         };
         let numberish = matches!(r.kind, Kind::Number { .. } | Kind::Tri(_));
         let room = w - (value_x - x) - if numberish { 90. } else { 40. };
-        let value = c.fit(Face::Body, 14., &value, room);
-        c.write(
-            Face::Body,
-            14.,
-            [value_x, ty],
-            0.,
-            &value,
-            if typing.is_some() {
-                theme::SKY
-            } else {
-                theme::INK
-            },
-            1.,
-        );
+        if typing.is_some() {
+            let value = c.fit(Face::Body, 14., &value, room);
+            c.write(Face::Body, 14., [value_x, ty], 0., &value, theme::SKY, 1.);
+        } else {
+            c.fit_lines(
+                Face::Body,
+                14.,
+                [value_x, y],
+                room,
+                ROW_H - 4.,
+                &value,
+                theme::INK,
+            );
+        }
         let end = x + w;
         match r.kind {
             Kind::Number { .. } | Kind::Tri(_) => {
@@ -3369,7 +3369,12 @@ pub fn preview_rect(k: &Kit) -> Option<Rect> {
     }
     let m = Layout::of(k).center;
     let top = m[1] + HEAD_H + 12.;
-    let w = (m[2] * 0.42).round();
+    let share = if f.step() == Step::Hitboxes {
+        0.32
+    } else {
+        0.42
+    };
+    let w = (m[2] * share).round().max(300.);
     Some([m[0] + m[2] - w - 20., top, w, m[3] - HEAD_H - FOOT_H - 22.])
 }
 

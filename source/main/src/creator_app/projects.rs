@@ -123,15 +123,14 @@ fn card(k: &Kit, c: &mut Ctx, p: &workshop::Project, r: [f32; 4], i: usize, bott
             1.,
         ),
     }
-    let name = c.fit(Face::Bold, 15., &p.name, r[2] - 24.);
-    c.write(
+    c.fit_lines(
         Face::Bold,
         15.,
-        [r[0] + 12., r[1] + 104.],
-        0.,
-        &name,
+        [r[0] + 12., r[1] + 96.],
+        r[2] - 24.,
+        30.,
+        &p.name,
         theme::INK,
-        1.,
     );
     let edited = p.edited.map_or_else(
         || "Not edited yet".to_owned(),

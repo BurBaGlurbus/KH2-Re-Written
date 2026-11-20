@@ -204,6 +204,30 @@ impl Ctx<'_> {
         self.p.fit(face, size, words, width)
     }
 
+    /// Words in a band `h` high at `at` (left, top): one line when they fit
+    /// `width`, else two smaller lines (cut with "…" only past two). Long
+    /// values, names and paths take this rather than one cut line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_lines(
+        &mut self,
+        face: Face,
+        size: f32,
+        at: [f32; 2],
+        width: f32,
+        h: f32,
+        words: &str,
+        ink: u32,
+    ) {
+        if self.measure(face, size, words) <= width {
+            let y = self.mid(at[1], h, size);
+            self.write(face, size, [at[0], y], 0., words, ink, 1.);
+        } else {
+            let small = (size * 0.86).max(10.5);
+            let top = at[1] + ((h - small * 2.6) / 2.).max(0.);
+            self.para(face, small, [at[0], top], width, words, ink, 2);
+        }
+    }
+
     /// Words wrapped to `width`, at most `lines` lines (the last cut with
     /// "…"); the height used.
     #[allow(clippy::too_many_arguments)]

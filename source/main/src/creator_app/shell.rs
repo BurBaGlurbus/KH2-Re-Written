@@ -557,9 +557,21 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
     y += 10.;
     c.label([14., y], "Open project");
     y += 18.;
-    let name = c.fit(Face::Body, 13.5, &pages::mod_name(&folder), SIDE_W - 28.);
-    c.write(Face::Body, 13.5, [14., y], 0., &name, theme::INK, 1.);
-    y += 24.;
+    let name = pages::mod_name(&folder);
+    if c.measure(Face::Body, 13.5, &name) <= SIDE_W - 28. {
+        c.write(Face::Body, 13.5, [14., y], 0., &name, theme::INK, 1.);
+        y += 24.;
+    } else {
+        y += c.para(
+            Face::Body,
+            12.5,
+            [14., y],
+            SIDE_W - 28.,
+            &name,
+            theme::INK,
+            2,
+        ) + 6.;
+    }
     let studio = k.place == Place::Studio && k.tool == Tool::Project;
     let things = flow::things(&folder);
     let mut parts = vec![(

@@ -737,7 +737,7 @@ pub const PANEL_HEAD: f32 = 26.;
 // The editor.
 pub const STUDIO_Y: f32 = TOP_H;
 pub const TREE_ROW: f32 = 22.;
-pub const PROP_ROW: f32 = 25.;
+pub const PROP_ROW: f32 = 32.;
 pub const CARD_H: f32 = 196.;
 pub const TRACK_STEP: f32 = 26.;
 pub const TRACK_H: f32 = 19.;

@@ -108,7 +108,7 @@ fn tutorials(k: &Kit, c: &mut Ctx) {
     let list = guides();
     let left = [m[0] + 28., y, 250., m[1] + m[3] - y - 16.];
     for (i, g) in list.iter().enumerate() {
-        let r = [left[0], left[1] + i as f32 * 46., left[2], 42.];
+        let r = [left[0], left[1] + i as f32 * 60., left[2], 56.];
         let on = i == k.tutorial;
         let (hot, _) = c.hit(r, Ui::Tutorial(i), 5.);
         if on {
@@ -125,15 +125,14 @@ fn tutorials(k: &Kit, c: &mut Ctx) {
             if on { theme::INK } else { theme::SOFT },
             1.,
         );
-        let line = c.fit(Face::Plain, 11.5, g.line, r[2] - 20.);
-        c.write(
+        c.para(
             Face::Plain,
             11.5,
-            [r[0] + 12., r[1] + 24.],
-            0.,
-            &line,
+            [r[0] + 12., r[1] + 23.],
+            r[2] - 20.,
+            g.line,
             theme::FAINT,
-            1.,
+            2,
         );
     }
     let Some(g) = list.into_iter().nth(k.tutorial) else {

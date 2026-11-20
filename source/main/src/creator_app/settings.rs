@@ -86,14 +86,14 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Ui::Sound(!k.store.sound),
         "sound",
     );
-    c.write(
+    c.para(
         Face::Plain,
-        13.,
-        [x + 176., y + 4.],
-        0.,
+        12.5,
+        [x + 176., y - 2.],
+        col - 200.,
         "A soft chime on export, a tick on switches. Off by default.",
         theme::SOFT,
-        1.,
+        2,
     );
     y += 40.;
     c.write(Face::Body, 14., [x, y + 3.], 0., "Advanced", theme::INK, 1.);
@@ -132,8 +132,15 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         theme::FAINT,
         1.,
     );
-    let game = c.fit(Face::Plain, 13.5, &game, r[2] - 36.);
-    c.write(Face::Plain, 13.5, [x, y + 17.], 0., &game, theme::INK, 1.);
+    c.fit_lines(
+        Face::Plain,
+        13.5,
+        [x, y + 14.],
+        r[2] - 36.,
+        28.,
+        &game,
+        theme::INK,
+    );
     c.write(
         Face::Plain,
         12.5,
@@ -143,13 +150,15 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         theme::FAINT,
         1.,
     );
-    let mods = c.fit(
+    c.fit_lines(
         Face::Plain,
         13.5,
-        &k.mods_dir.display().to_string(),
+        [x, y + 60.],
         r[2] - 36.,
+        28.,
+        &k.mods_dir.display().to_string(),
+        theme::INK,
     );
-    c.write(Face::Plain, 13.5, [x, y + 63.], 0., &mods, theme::INK, 1.);
     c.button(
         [x, y + 98., 168., 34.],
         "Find the game again",

@@ -246,20 +246,20 @@ pub fn properties(k: &Kit, c: &mut Ctx) {
             None => row.value.clone(),
         };
         let room = r[0] + r[2] - value_x - 24.;
-        let value = c.fit(Face::Body, 13., &value, room);
-        c.write(
-            Face::Body,
-            13.,
-            [value_x, ty],
-            0.,
-            &value,
-            if typing.is_some() {
-                theme::SKY
-            } else {
-                theme::INK
-            },
-            1.,
-        );
+        if typing.is_some() {
+            let value = c.fit(Face::Body, 13., &value, room);
+            c.write(Face::Body, 13., [value_x, ty], 0., &value, theme::SKY, 1.);
+        } else {
+            c.fit_lines(
+                Face::Body,
+                13.,
+                [value_x, y],
+                room,
+                PROP_ROW - 2.,
+                &value,
+                theme::INK,
+            );
+        }
         let (cx, cy) = (r[0] + r[2] - 14., y + PROP_ROW / 2. - 1.);
         match row.kind {
             Kind::Pick { .. } => c.icon(Icon::Down, [cx, cy], 8., theme::SOFT, 1.),

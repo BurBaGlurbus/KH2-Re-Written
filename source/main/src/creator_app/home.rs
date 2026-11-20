@@ -227,15 +227,14 @@ fn recent(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
                 1.,
             ),
         }
-        let name = c.fit(Face::Bold, 14., &p.name, cr[2] - 84.);
-        c.write(
+        c.fit_lines(
             Face::Bold,
             14.,
-            [cr[0] + 72., cr[1] + 14.],
-            0.,
-            &name,
+            [cr[0] + 72., cr[1] + 4.],
+            cr[2] - 84.,
+            30.,
+            &p.name,
             theme::INK,
-            1.,
         );
         let line = c.fit(Face::Plain, 12., &line, cr[2] - 84.);
         c.write(

@@ -367,7 +367,14 @@ fn all(k: &Kit) -> Vec<Asset> {
     for (id, text) in &g.texts {
         out.push(Asset {
             kind: 5,
-            name: text.lines().next().unwrap_or("").to_owned(),
+            name: {
+                let words = text
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| l.chars().any(char::is_alphanumeric))
+                    .unwrap_or("(no words)");
+                words.chars().take(80).collect()
+            },
             detail: format!("text {id}"),
             lines: vec![text.clone()],
             file: String::new(),
@@ -1068,7 +1075,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             Face::Plain,
             12.5,
             &format!("Into {}", pages::mod_name(&p)),
-            w - 250.,
+            w - 300.,
         );
         c.write(
             Face::Plain,
