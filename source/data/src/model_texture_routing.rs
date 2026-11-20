@@ -161,6 +161,13 @@ pub fn read_links(
         }
         animations = remaining;
     }
+    // Pictures of a file a mod replaced carry no position (-1): they go to
+    // the targets in order, the order the targets' offsets are counted in.
+    if !replacements.is_empty() && replacements.iter().all(|r| r.original_asset_offset == -1) {
+        for (target, replacement) in result.ordered_targets.iter_mut().zip(replacements) {
+            target.matching_replacement_ordinals = vec![replacement.ordinal];
+        }
+    }
     let mut seen = HashSet::new();
     let mut duplicate_seen = HashSet::new();
     let mut matched = HashSet::<u32>::new();

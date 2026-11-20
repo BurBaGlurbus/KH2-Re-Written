@@ -42,11 +42,19 @@ pub fn read_bar(bytes: &[u8]) -> io::Result<BarInventory> {
         if offset < -1 || size < 0 {
             return Err(invalid("invalid signed BAR range"));
         }
+        let mut size = size;
         if offset == -1 {
             absent_offsets += 1;
         } else {
-            if offset as u64 + size as u64 > bytes.len() as u64 {
+            if offset as u64 > bytes.len() as u64 {
                 return Err(invalid("BAR payload range exceeds original"));
+            }
+            // An entry running past the end keeps what is there. Modded
+            // motion sets carry a tag entry just past an animation's own
+            // BAR (the game reads on into the bytes after it); the installed
+            // archives have none.
+            if offset as u64 + size as u64 > bytes.len() as u64 {
+                size = (bytes.len() - offset as usize) as i32;
             }
             if size != 0 && (offset as u64) < table_end {
                 table_overlapping_entries += 1;

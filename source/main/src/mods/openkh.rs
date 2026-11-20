@@ -334,7 +334,13 @@ pub(super) fn read(
             let lower = path.to_ascii_lowercase();
             if path.is_empty() {
                 out.add("a path outside the game's files");
-            } else if lower.starts_with("scripts/") || lower.starts_with("dlls/") {
+            } else if lower.starts_with("scripts/")
+                || lower.starts_with("dlls/")
+                // (Mods that load their own DLL into the original game put
+                // it under `dll/`.)
+                || lower.starts_with("dll/")
+                || lower.ends_with(".dll")
+            {
                 out.add("scripts and DLLs, which are never run");
             } else if lower.starts_with("raw/") {
                 out.add("raw files");

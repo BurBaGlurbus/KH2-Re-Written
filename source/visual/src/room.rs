@@ -641,11 +641,16 @@ fn hd_textures(
 ) -> Vec<Option<DecodedTexture>> {
     let none = || textures.iter().map(|_| None).collect::<Vec<_>>();
     // The replacements of this bank's bytes.
+    // (A file a mod replaced: its pictures carry no position and are all
+    // taken, in order.)
+    let unplaced = replacements
+        .iter()
+        .all(|r| r.metadata.original_asset_offset == -1);
     let inside: Vec<&ReplacementSample> = replacements
         .iter()
         .filter(|r| {
             let at = (r.metadata.original_asset_offset & 0x1fff_ffff) as usize;
-            (bank_offset..bank_offset + bank.len()).contains(&at)
+            unplaced || (bank_offset..bank_offset + bank.len()).contains(&at)
         })
         .collect();
     if inside.is_empty() {

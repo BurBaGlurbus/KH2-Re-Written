@@ -356,6 +356,9 @@ impl Reader {
 /// `text` as a tree of maps, lists and text.
 pub fn parse(text: &str) -> Result<Value, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // A line ends at `\n`, `\r\n` or a lone `\r` (old Mac files, which some
+    // mods are), as YAML has it.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = Vec::new();
     let mut documents = 0;
     for (i, raw) in text.lines().enumerate() {

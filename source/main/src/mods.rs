@@ -769,8 +769,17 @@ pub fn apply_at_start(unattended: bool) {
         })
         .collect();
     for e in &entries {
-        if let Entry::Broken { id, why } = e {
-            eprintln!("\"{id}\" in the mods folder left out: {why}");
+        match e {
+            Entry::Broken { id, why } => {
+                eprintln!("\"{id}\" in the mods folder left out: {why}");
+            }
+            // What the Mods screen says about a mod that is on, in the log too.
+            Entry::Mod(m) if state.on(m) => {
+                for warning in &m.warnings {
+                    eprintln!("Mod \"{}\": {warning}", m.name);
+                }
+            }
+            Entry::Mod(_) => {}
         }
     }
     if !names.is_empty() {

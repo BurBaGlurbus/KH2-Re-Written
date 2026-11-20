@@ -142,16 +142,53 @@ pub fn load_nth(
         }
     };
     let (w, h) = (header.width as u32, header.height as u32);
-    let scale = width / w;
-    if scale == 0 || width != w * scale || height != h * scale {
-        return Err("HD replacement is not an integer upscale of the IMGD".into());
+    if w == 0 || h == 0 {
+        return Err("HUD IMGD has no size".into());
     }
+    let scale = width / w;
+    let (width, height, rgba, scale) = if scale > 0 && width == w * scale && height == h * scale {
+        (width, height, rgba, scale)
+    } else {
+        // A mod's HD picture of another size (the game scales it to the
+        // IMGD's frame): resampled to the nearest whole multiple, so the
+        // sheet's frames still land on it.
+        let scale = ((width as f32 / w as f32).round() as u32).clamp(1, 16);
+        let rgba = resample(&rgba, width, height, w * scale, h * scale);
+        (w * scale, h * scale, rgba, scale)
+    };
     Ok(Sheet {
         sequence,
         texture_size: [width, height],
         texture_rgba: rgba,
         texel_scale: scale,
     })
+}
+
+/// `rgba` (`from_w` x `from_h`) at `to_w` x `to_h`, by bilinear filtering.
+fn resample(rgba: &[u8], from_w: u32, from_h: u32, to_w: u32, to_h: u32) -> Vec<u8> {
+    let (fw, fh) = (from_w.max(1) as usize, from_h.max(1) as usize);
+    let texel = |x: usize, y: usize, c: usize| -> f32 {
+        f32::from(
+            rgba.get((x.min(fw - 1) + y.min(fh - 1) * fw) * 4 + c)
+                .copied()
+                .unwrap_or(0),
+        )
+    };
+    let mut out = Vec::with_capacity(to_w as usize * to_h as usize * 4);
+    for y in 0..to_h as usize {
+        let sy = ((y as f32 + 0.5) * fh as f32 / to_h as f32 - 0.5).max(0.0);
+        let (y0, ty) = (sy.floor() as usize, sy.fract());
+        for x in 0..to_w as usize {
+            let sx = ((x as f32 + 0.5) * fw as f32 / to_w as f32 - 0.5).max(0.0);
+            let (x0, tx) = (sx.floor() as usize, sx.fract());
+            for c in 0..4 {
+                let top = texel(x0, y0, c) * (1.0 - tx) + texel(x0 + 1, y0, c) * tx;
+                let bottom = texel(x0, y0 + 1, c) * (1.0 - tx) + texel(x0 + 1, y0 + 1, c) * tx;
+                out.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+            }
+        }
+    }
+    out
 }
 
 /// Sora's starting HP and MP from the battle archive's PLRP table (public

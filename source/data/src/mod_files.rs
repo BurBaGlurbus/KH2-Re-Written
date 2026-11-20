@@ -473,9 +473,63 @@ fn read(file: &Source, limit: u64) -> Option<Vec<u8>> {
 }
 
 /// The enabled mods' bytes for the file whose path hashes to `name_hash`.
+/// Whether an enabled mod replaces the whole file whose path hashes to
+/// `name_hash`.
+pub fn replaces(name_hash: &[u8; 16]) -> bool {
+    active().is_some_and(|a| a.originals.contains_key(name_hash))
+}
+
 pub fn original(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
     let active = active()?;
-    read(active.originals.get(name_hash)?, u64::from(limit))
+    let mut bytes = read(active.originals.get(name_hash)?, u64::from(limit))?;
+    widen_nested_bars(&mut bytes);
+    Some(bytes)
+}
+
+/// A mod's BAR whose entries are BARs reaching past their own size gets
+/// those entries' sizes widened to cover what they point at, when the bytes
+/// are there. Motion sets made with modding tools keep each animation's
+/// trigger list just after the animation's own BAR; the game, reading the
+/// file as one block, finds it there, so a reader handed only the entry's
+/// declared bytes must be handed those too.
+fn widen_nested_bars(bytes: &mut [u8]) {
+    let word = |b: &[u8], at: usize| {
+        b.get(at..at + 4)
+            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+    };
+    if !bytes.starts_with(b"BAR\x01") {
+        return;
+    }
+    let Some(count) = word(bytes, 4).filter(|c| *c < 0x10000) else {
+        return;
+    };
+    for i in 0..count as usize {
+        let record = 16 + i * 16;
+        let (Some(offset), Some(size)) = (word(bytes, record + 8), word(bytes, record + 12)) else {
+            return;
+        };
+        let (offset, size) = (offset as usize, size as usize);
+        let Some(inner) = bytes.get(offset..).filter(|b| b.starts_with(b"BAR\x01")) else {
+            continue;
+        };
+        let Some(inner_count) = word(inner, 4).filter(|c| *c < 0x1000) else {
+            continue;
+        };
+        let mut end = size;
+        for j in 0..inner_count as usize {
+            let (Some(at), Some(length)) =
+                (word(inner, 16 + j * 16 + 8), word(inner, 16 + j * 16 + 12))
+            else {
+                break;
+            };
+            if at != u32::MAX {
+                end = end.max(at as usize + length as usize);
+            }
+        }
+        if end > size && offset + end <= bytes.len() {
+            bytes[record + 12..record + 16].copy_from_slice(&(end as u32).to_le_bytes());
+        }
+    }
 }
 
 /// `bytes` (the file whose path hashes to `name_hash`, as read) with the

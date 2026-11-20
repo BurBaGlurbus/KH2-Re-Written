@@ -164,7 +164,15 @@ fn read_replacements<R: Read + Seek>(
                 ordinal,
                 name_bytes,
                 declared_offset: i32::from_le_bytes(record[32..36].try_into().unwrap()),
-                original_asset_offset: i32::from_le_bytes(record[36..40].try_into().unwrap()),
+                // A file a mod replaces has another layout: where its
+                // pictures belong is not known from the installed record
+                // (-1; `model_texture_routing` then binds them in order, as
+                // a mod tool's rebuilt package would).
+                original_asset_offset: if crate::mod_files::replaces(&entry.name_hash) {
+                    -1
+                } else {
+                    i32::from_le_bytes(record[36..40].try_into().unwrap())
+                },
                 declared_decompressed_length: declared,
                 compression_tag: tag,
                 package_offset: payload_start,
