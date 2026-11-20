@@ -190,6 +190,7 @@ pub fn item(text: &[u8]) -> Result<ItemChange, Problem> {
     let entry = match v.get("entry") {
         None | Some(Value::Null) => None,
         Some(entry) if Some(entry) == game.get("entry") => None,
+        Some(Value::Object(map)) if map.is_empty() => None,
         Some(Value::Object(map)) => {
             let Some(Value::Object(was)) = game.get("entry") else {
                 return Err(problem(

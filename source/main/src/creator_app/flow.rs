@@ -1737,14 +1737,9 @@ pub fn rows(k: &Kit) -> Vec<Row> {
         return Vec::new();
     };
     let step = f.step();
-    if step == Step::Publish {
-        return match super::mod_of(&k.sel) {
-            Some(folder) => pages::one_mod(&folder)
-                .into_iter()
-                .filter(|r| r.kind != Kind::Head)
-                .collect(),
-            None => Vec::new(),
-        };
+    // Test and Publish draw their own buttons and fields.
+    if matches!(step, Step::Test | Step::Publish) {
+        return Vec::new();
     }
     let (mut simple, more) = step_rows(f.make, step, &f.file, &k.game);
     if f.more && !more.is_empty() {
