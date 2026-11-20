@@ -53,6 +53,10 @@ pub fn read_map_replacements<R: Read + Seek>(
     read_replacements(reader, entry, Some(Limits::MAP))
 }
 
+/// The most a mod's changed file may hold when it is read again to place its
+/// pictures.
+const MOD_FILE_LIMIT: u32 = 512 << 20;
+
 /// Count and cumulative allocation bounds of a complete read.
 #[derive(Clone, Copy)]
 struct Limits {
@@ -146,43 +150,43 @@ fn read_replacements<R: Read + Seek>(
         reader.seek(SeekFrom::Start(payload_start))?;
         let mut bytes = vec![0; padded as usize];
         reader.read_exact(&mut bytes)?;
-        let (mut bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
+        let (bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
         let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
-        // An enabled mod's picture in place of this one (`mod_files`), with
-        // its own length and no padding.
-        let mut declared = expected as u32;
-        let mut padding = tag < 0;
-        if let Some(modded) =
-            crate::mod_files::remastered(&entry.name_hash, &name_bytes, MAX_ORIGINAL_BYTES)
-        {
-            declared = modded.len() as u32;
-            padding = false;
-            bytes = modded;
-        }
         samples.push(ReplacementSample {
             metadata: ReplacementMetadata {
                 ordinal,
                 name_bytes,
                 declared_offset: i32::from_le_bytes(record[32..36].try_into().unwrap()),
-                // A file a mod replaces has another layout: where its
-                // pictures belong is not known from the installed record
-                // (-1; `model_texture_routing` then binds them in order, as
-                // a mod tool's rebuilt package would).
-                original_asset_offset: if crate::mod_files::replaces(&entry.name_hash) {
-                    -1
-                } else {
-                    i32::from_le_bytes(record[36..40].try_into().unwrap())
-                },
-                declared_decompressed_length: declared,
+                original_asset_offset: i32::from_le_bytes(record[36..40].try_into().unwrap()),
+                declared_decompressed_length: expected as u32,
                 compression_tag: tag,
                 package_offset: payload_start,
                 padded_stored_length: padded,
                 compressed_bytes_consumed: consumed,
-                uncompressed_padding_retained: padding,
+                uncompressed_padding_retained: tag < 0,
             },
             bytes,
         });
         payload_start = payload_end;
+    }
+    // The enabled mods' pictures (`mod_files`), placed as the PC mod tools
+    // place them in a patched package. A file the mods change is read
+    // again as they leave it, to find where its pictures now are.
+    if crate::mod_files::has_pictures(&entry.name_hash) {
+        let changed = if all.is_some() && crate::mod_files::provides(&entry.name_hash) {
+            Some(
+                crate::original_payload::read_original_limited(reader, entry, MOD_FILE_LIMIT)?
+                    .bytes,
+            )
+        } else {
+            None
+        };
+        samples = crate::mod_files::patched_pictures(
+            &entry.name_hash,
+            changed.as_deref(),
+            samples,
+            MAX_ORIGINAL_BYTES,
+        );
     }
     Ok(samples)
 }

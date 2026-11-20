@@ -96,12 +96,15 @@ The logo is a PNG of any shape, at most 8 MB and 8192 pixels a side; it is shown
 
 ### files
 
-A mod replaces files the game already has. Put each replacement in `files` at the path the game uses for it:
+A mod replaces files the game has, and can add files it does not have. Put each file in `files` at the path the game uses for it:
 
 ```
 files/obj/P_EX100.mdlx        replaces obj/P_EX100.mdlx
 files/msg/us/sys.bar          replaces msg/us/sys.bar
+files/obj/MY_NEW_MODEL.mdlx   a new file, read when something points at it
 ```
+
+A new file is read like any other when something asks for it by that path: a table the mod changes (an object entry naming a new model), or another file of the mod.
 
 The PC version draws its HD pictures over a file's original ones. Those pictures are stored with the file, each under a name of its own. To replace one, put it under `remastered`, then the file's path, then the picture's name:
 
@@ -111,7 +114,9 @@ files/remastered/menu/us/title.2ld/US_title_2ld8.png
 
 A replacement must be the same kind of file as the one it replaces (a `.mdlx` for a `.mdlx`, a PNG for a PNG picture, a DDS for a DDS).
 
-Paths must match the game's exactly, capitals included (`obj/P_EX100.mdlx`, not `obj/p_ex100.mdlx`). The Mods screen warns when a file matches nothing, and names one such file.
+When a mod changes a file itself (a model with its own textures, say) and brings HD pictures for it, the pictures are matched to the new file the way the PC mod tools match them when they patch the original game: the changed file is scanned for its pictures, and the mod's HD pictures fill those places in order (`-0.dds`, `-1.dds`, ... for a file's first, second, ... picture). A mod made for OpenKH's Mods Manager or KHPCPatchManager already follows this. A file's sounds stored the same way (`remastered/<file>/se/...`) are matched by name.
+
+To replace a game file the path must match the game's exactly, capitals included (`obj/P_EX100.mdlx`, not `obj/p_ex100.mdlx`). The Mods screen notes when a file matches nothing in the game, and names one such file: either it is a new file, or its name is misspelt.
 
 To list a file's HD picture names, from a checkout of this repository:
 
@@ -121,12 +126,12 @@ cargo run -p data --release --example replacement_names --locked -- "<game folde
 
 ### What a mod can and cannot change
 
-A mod can replace any file in Kingdom Hearts II's packages (`kh2_first` to `kh2_sixth`), and any HD picture stored with one: models, textures, maps, menus, sounds, music, text and the game's tables.
+A mod can replace any file in Kingdom Hearts II's packages (`kh2_first` to `kh2_sixth`), any HD picture stored with one, and add new files: models, textures, maps, menus, sounds, music, text and the game's tables.
 
 A mod cannot:
 
-- add a file the game does not already have, or remove one;
-- change the game's code, or run a script or program;
+- remove a file;
+- change the game's code, or run a script or program (a mod's DLL or Lua script does nothing here; see [Lua mods do not work here](#lua-mods-do-not-work-here));
 - replace the pre-rendered movies, which are not in the packages;
 - touch the other games of the collection, your saves or your settings.
 
@@ -208,6 +213,8 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 ## For developers
 
 - The code is `source/main/src/mods.rs` (reading the folder and `.kh2mod` files, `mods.json`, the export, applying at start), `source/main/src/mods/openkh.rs` (OpenKH's `mod.yml`), `source/main/src/mods/pcpatch.rs` (`.kh2pcpatch`), `source/main/src/mods/screen.rs` (the screen), `source/data/src/mod_files.rs` (the table the package readers ask, and edits inside BAR files), `source/data/src/zip_archive.rs` (the ZIP reader and writer), `source/data/src/yaml_subset.rs`, and the writers for OpenKH's methods: `source/data/src/message_write.rs` (`kh2msg`), `game_lists.rs` (`listpatch`, `synthpatch`, `spawnpoint`), `area_script_write.rs` (`areadatascript`), `bdscript_write.rs` (`bdscript`) and `imgd_write.rs` (`imgd`, `imgz`, `fac`). The `list_roundtrip`, `area_script_roundtrip`, `bdscript_roundtrip` and `imgd_roundtrip` examples check them on the installed files.
+- `source/data/src/hd_asset_scan.rs` is the mod tools' scan of a file for its pictures (`hd_scan_check` compares it with the offsets the installed packages store), and `mod_files::patched_pictures` the HD picture list a patched package would hold.
+- To check a whole mods folder without playing: `cargo run -p main --release --example mod_check --locked -- "<game folder>" "<source manifest>" "<mods folder>"`. Every file a mod replaces, adds or changes and every HD picture goes through the package hooks and the game's own readers; a reader that takes the installed file but refuses the mod's is listed, grouped by cause, so one line stands for every mod with the same trouble. Run it on any batch of mods before fixing anything by hand.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.

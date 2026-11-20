@@ -703,23 +703,48 @@ pub fn active_files(
     (files, lost)
 }
 
-/// Adds a warning to each mod whose files name nothing the installed game
-/// has (`known`: every path digest of its packages).
+/// Adds a note to each mod whose files name nothing the installed game has
+/// (`known`: every path digest of its packages). Such a file is new to the
+/// game: it is read when something else (a changed table, another file of
+/// the mod) points at it, and a misspelt path replaces nothing. An HD
+/// picture belongs to the file its path starts with (pictures can sit in
+/// folders after their file), or to a file the mod itself adds.
 pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
+    let is_known = |path: &str| known.contains(&data::path_lookup::md5(path.as_bytes()));
     for e in entries {
         let Entry::Mod(m) = e else { continue };
-        let paths = m
+        let own: HashSet<&str> = m
             .files
             .iter()
+            .filter(|f| matches!(f.target, Target::Original { .. }))
             .map(|f| f.target.path())
-            .chain(m.edits.iter().map(|e| e.path.as_str()));
-        let missing: Vec<&str> = paths
-            .filter(|p| !known.contains(&data::path_lookup::md5(p.as_bytes())))
+            .chain(m.edits.iter().map(|e| e.path.as_str()))
+            .collect();
+        let missing: Vec<&str> = m
+            .files
+            .iter()
+            .filter(|f| match &f.target {
+                Target::Original { path } => !is_known(path),
+                Target::Remastered { path, .. } => {
+                    let parts: Vec<&str> = path.split('/').collect();
+                    !(1..=parts.len()).any(|n| {
+                        let file = parts[..n].join("/");
+                        is_known(&file) || own.contains(file.as_str())
+                    })
+                }
+            })
+            .map(|f| f.target.path())
+            .chain(
+                m.edits
+                    .iter()
+                    .map(|e| e.path.as_str())
+                    .filter(|p| !is_known(p)),
+            )
             .collect();
         if let Some(first) = missing.first() {
             let n = missing.len();
             m.warnings.push(format!(
-                "{n} file{} match{} nothing in the game, e.g. {first}. Names must match the game's exactly, capitals included.",
+                "{n} file{} match{} nothing in the game, e.g. {first}. A new file is read when something in the mod points at it; to replace a game file the name must match exactly, capitals included.",
                 if n == 1 { "" } else { "s" },
                 if n == 1 { "es" } else { "" },
             ));
@@ -889,7 +914,8 @@ mod tests {
         save_state(&root, &state).unwrap();
         assert_eq!(load_state(&root), state);
 
-        // Files the game does not have are pointed out.
+        // A file the game does not have is pointed out; its HD picture
+        // belongs to it.
         let known = HashSet::from([data::path_lookup::md5(b"obj/OTHER.mdlx")]);
         check_against(&mut entries, &known);
         let Entry::Mod(good) = &entries[0] else {
@@ -899,7 +925,7 @@ mod tests {
             good.warnings
                 .last()
                 .unwrap()
-                .starts_with("2 files match nothing")
+                .starts_with("1 file matches nothing")
         );
 
         // The folder mod exported, then read as a `.kh2mod`: the same mod.

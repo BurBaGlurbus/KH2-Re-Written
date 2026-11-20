@@ -1,0 +1,473 @@
+//! Checks every mod in a mods folder against the installed game, with no
+//! play: each file a mod replaces, each change it makes inside a file and
+//! each HD picture is read through the same package hooks the game uses and
+//! then through the game's own readers (BAR tables, models, model textures,
+//! motions and their triggers, pictures, sequences, layouts, AI scripts,
+//! spawn sets, area scripts, events, effects). A reader that takes the
+//! installed file but refuses the mod's is a gap in this game, whatever the
+//! mod: the report groups those by reader and message, so one line stands
+//! for every mod with the same trouble. Prints names, counts and messages
+//! only, never file bytes.
+//!
+//! cargo run -p main --release --example mod_check --locked -- <Steam-root> <manifest> <mods folder> [--all]
+//!
+//! `--all` also lists the readers that refuse both the installed file and
+//! the mod's (what the game does not read yet either way).
+use data::mod_files::{self, ModFiles, Target};
+use data::path_lookup::Library;
+use data::probe_source::ProbeSource;
+use kh2rw::mods::{self, Entry, Mod, State};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+
+/// A big file's bound (the largest installed files are under this).
+const LIMIT: u32 = 512 << 20;
+
+/// What one part of a file is to its reader: where it is (entry type, name
+/// and which of that name), and whether it read.
+type Parts = BTreeMap<(u16, String, usize), Result<(), String>>;
+
+fn guarded(read: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)) {
+        Ok(result) => result,
+        Err(_) => Err("the reader PANICKED (this would crash the game)".to_owned()),
+    }
+}
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// One BAR entry through its reader, by its type; None when no reader is
+/// tried for that type.
+fn read_entry(kind: u16, bytes: &[u8]) -> Option<(&'static str, Result<(), String>)> {
+    let done =
+        |name: &'static str, read: &dyn Fn() -> Result<(), String>| Some((name, guarded(read)));
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.starts_with(b"BAR\x01") {
+        let holds_motion = data::bar::read_bar(bytes)
+            .is_ok_and(|t| t.entries.iter().any(|e| e.entry_type == 9 && e.size > 0));
+        if holds_motion {
+            return done("motion", &|| {
+                data::motion::read_anb(bytes, 0).map(|_| ()).map_err(text)
+            });
+        }
+        return done("inner archive", &|| {
+            data::bar::read_bar(bytes).map(|_| ()).map_err(text)
+        });
+    }
+    match kind {
+        3 => done("AI script", &|| {
+            data::bdscript::Program::read(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        4 => done("model", &|| {
+            data::model_geometry::read_geometry(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        7 => done("model texture", &|| {
+            data::model_texture_pixels::decode_images(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        9 => done("motion", &|| {
+            data::motion::read_interpolated(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        12 => done("spawn set", &|| {
+            data::ard::spawn_set(bytes)
+                .map(|_| ())
+                .map_err(|e| e.0.to_owned())
+        }),
+        13 => done("area script", &|| {
+            data::ard::program_ids(bytes)
+                .map(|_| ())
+                .map_err(|e| e.0.to_owned())
+        }),
+        16 => done("motion triggers", &|| {
+            data::motion_trigger::read(bytes).map(|_| ()).map_err(text)
+        }),
+        18 => done("effect", &|| {
+            data::object_effect::read_pax(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        22 => done("event", &|| {
+            data::event_script::read(bytes).map(|_| ()).map_err(text)
+        }),
+        24 => done("picture", &|| {
+            data::image_structure::read_imgd_header(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        25 => done("sequence", &|| {
+            data::sprite_sequence::read(bytes).map(|_| ()).map_err(text)
+        }),
+        28 => done("layout", &|| {
+            data::menu_layout::read_layd(bytes)
+                .map(|_| ())
+                .map_err(text)
+        }),
+        29 => done("picture pack", &|| {
+            for picture in data::menu_layout::read_imgz(bytes).map_err(text)? {
+                data::image_structure::read_imgd_header(picture).map_err(text)?;
+            }
+            Ok(())
+        }),
+        _ => None,
+    }
+}
+
+/// Every part of `bytes` a reader is tried on.
+fn parts(bytes: &[u8]) -> Parts {
+    let mut out = Parts::new();
+    if !bytes.starts_with(b"BAR\x01") {
+        return out;
+    }
+    let table = match guarded(|| data::bar::read_bar(bytes).map(|_| ()).map_err(text)) {
+        Ok(()) => data::bar::read_bar(bytes).expect("read a moment ago"),
+        Err(e) => {
+            out.insert((0, "archive".to_owned(), 0), Err(e));
+            return out;
+        }
+    };
+    out.insert((0, "archive".to_owned(), 0), Ok(()));
+    let mut seen: HashMap<(u16, [u8; 4]), usize> = HashMap::new();
+    for entry in &table.entries {
+        let nth = seen
+            .entry((entry.entry_type, entry.name_bytes))
+            .or_default();
+        let this = *nth;
+        *nth += 1;
+        if entry.offset < 0 {
+            continue;
+        }
+        let Some(slice) =
+            bytes.get(entry.offset as usize..entry.offset as usize + entry.size as usize)
+        else {
+            continue;
+        };
+        if let Some((reader, result)) = read_entry(entry.entry_type, slice) {
+            let name = String::from_utf8_lossy(&entry.name_bytes)
+                .trim_end_matches('\0')
+                .to_owned();
+            out.insert((entry.entry_type, format!("{reader} {name}"), this), result);
+        }
+    }
+    out
+}
+
+/// What the check found, grouped: a line of the report and the files it
+/// was seen in.
+#[derive(Default)]
+struct Report {
+    groups: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Report {
+    fn add(&mut self, line: String, file: &str) {
+        self.groups.entry(line).or_default().insert(file.to_owned());
+    }
+
+    fn print(&self, heading: &str) {
+        if self.groups.is_empty() {
+            return;
+        }
+        println!("  {heading}");
+        let mut lines: Vec<_> = self.groups.iter().collect();
+        lines.sort_by_key(|(_, files)| std::cmp::Reverse(files.len()));
+        for (line, files) in lines {
+            let examples: Vec<&str> = files.iter().take(3).map(String::as_str).collect();
+            println!(
+                "    {} file(s): {line}   e.g. {}",
+                files.len(),
+                examples.join(", ")
+            );
+        }
+    }
+}
+
+fn only(m: &Mod, with_edits: bool) -> ModFiles {
+    let mut one = m.clone();
+    if !with_edits {
+        one.edits.clear();
+    }
+    let mut state = State::default();
+    state.enabled.insert(one.id.clone(), true);
+    mods::active_files(&[Entry::Mod(Box::new(one))], &state).0
+}
+
+fn reader_of(part: &str) -> &str {
+    part.rsplit_once(' ').map_or(part, |(reader, _)| reader)
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() < 3 {
+        return Err("usage: mod_check <Steam-root> <manifest> <mods folder> [--all]".into());
+    }
+    let all = args.iter().any(|a| a == "--all");
+    let source = ProbeSource::bind_session(&PathBuf::from(&args[0]), &PathBuf::from(&args[1]))?;
+    source.verify_full_source()?;
+    let known = mods::known_files(&source).ok_or("the package indexes could not be opened")?;
+    let mut library = Library::open(&source)?;
+    let mut everything = Report::default();
+    for entry in mods::scan(&PathBuf::from(&args[2])) {
+        let m = match entry {
+            Entry::Broken { id, why } => {
+                println!("{id}: NOT A MOD HERE: {why}");
+                continue;
+            }
+            Entry::Mod(m) => m,
+        };
+        println!(
+            "{} ({}): {} files, {} changes inside files",
+            m.name,
+            m.id,
+            m.files.len(),
+            m.edits.len()
+        );
+        for warning in &m.warnings {
+            println!("  note: {warning}");
+        }
+        let (mut gaps, mut both, mut fine) = (Report::default(), Report::default(), 0usize);
+        let mut unchecked: BTreeMap<String, usize> = BTreeMap::new();
+        let in_game = |path: &str| known.contains(&data::path_lookup::md5(path.as_bytes()));
+
+        // Whole files: the mod's against the installed one, part by part.
+        // A file the game does not have is the mod's own (read through the
+        // same hooks); an HD picture belongs to the file its path starts
+        // with.
+        let mut originals: BTreeSet<String> = BTreeSet::new();
+        let mut pictures: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut added = BTreeSet::new();
+        let mut homeless = 0usize;
+        let brought: BTreeSet<&str> = m
+            .files
+            .iter()
+            .filter(|f| matches!(f.target, Target::Original { .. }))
+            .map(|f| f.target.path())
+            .chain(m.edits.iter().map(|e| e.path.as_str()))
+            .collect();
+        for f in &m.files {
+            match &f.target {
+                Target::Original { path } => {
+                    if !in_game(path) {
+                        added.insert(path.clone());
+                    }
+                    originals.insert(path.clone());
+                }
+                Target::Remastered { path, name } => {
+                    let parts: Vec<&str> = path.split('/').collect();
+                    let owner = (1..=parts.len()).rev().find_map(|n| {
+                        let file = parts[..n].join("/");
+                        (in_game(&file) || brought.contains(file.as_str())).then_some((file, n))
+                    });
+                    match owner {
+                        Some((file, n)) => {
+                            let inner: Vec<&str> =
+                                parts[n..].iter().copied().chain([name.as_str()]).collect();
+                            pictures.entry(file).or_default().push(inner.join("/"));
+                        }
+                        None => homeless += 1,
+                    }
+                }
+            }
+        }
+        for e in &m.edits {
+            if !in_game(&e.path) {
+                added.insert(e.path.clone());
+            }
+            originals.insert(e.path.clone());
+        }
+        for path in &originals {
+            mod_files::set(None);
+            let installed = library.read_limited(path, LIMIT).map_err(|e| e.to_string());
+            // The mod's whole-file replacement, then each change inside it,
+            // one by one so a change that cannot be made is named.
+            mod_files::set(Some(only(&m, false)));
+            let mut modded = library.read_limited(path, LIMIT).map_err(|e| e.to_string());
+            for e in m.edits.iter().filter(|e| e.path == *path) {
+                if let Ok(bytes) = &modded {
+                    match guarded(|| {
+                        mod_files::apply_change(bytes, &e.change, u64::from(LIMIT))
+                            .map(|_| ())
+                            .map_err(text)
+                    }) {
+                        Ok(()) => {
+                            modded = mod_files::apply_change(bytes, &e.change, u64::from(LIMIT))
+                                .map_err(text);
+                        }
+                        Err(why) => gaps.add(format!("a change could not be made: {why}"), path),
+                    }
+                }
+            }
+            let modded = match modded {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    gaps.add(format!("the file could not be read: {e}"), path);
+                    continue;
+                }
+            };
+            let after = parts(&modded);
+            if after.is_empty() {
+                let kind = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                *unchecked.entry(kind).or_default() += 1;
+                continue;
+            }
+            let before = installed.map(|b| parts(&b)).unwrap_or_default();
+            let mut clean = true;
+            for (key, result) in &after {
+                let Err(why) = result else { continue };
+                match before.get(key) {
+                    Some(Err(_)) => both.add(format!("{}: {why}", reader_of(&key.1)), path),
+                    Some(Ok(())) => {
+                        clean = false;
+                        gaps.add(format!("{}: {why}", reader_of(&key.1)), path);
+                    }
+                    None => {
+                        clean = false;
+                        gaps.add(
+                            format!(
+                                "{} (a part the installed file lacks): {why}",
+                                reader_of(&key.1)
+                            ),
+                            path,
+                        );
+                    }
+                }
+            }
+            fine += usize::from(clean);
+        }
+
+        // HD pictures: each one decoded as the game decodes it, and each
+        // name looked for among the file's own pictures.
+        mod_files::set(Some(only(&m, true)));
+        let (mut hd_ok, mut hd_total) = (0usize, 0usize);
+        let (mut spare, mut sounds) = (0usize, 0usize);
+        for (path, names) in &pictures {
+            let records = match library.read_map_replacements(path) {
+                Ok(r) => r,
+                Err(e) => {
+                    // (A file whose installed pictures do not read either
+                    // is not the mod's trouble.)
+                    mod_files::set(None);
+                    let installed_reads = library.read_map_replacements(path).is_ok();
+                    mod_files::set(Some(only(&m, true)));
+                    let line = format!("its HD pictures could not be read: {e}");
+                    if installed_reads {
+                        gaps.add(line, path);
+                    } else {
+                        both.add(line, path);
+                    }
+                    continue;
+                }
+            };
+            let record_names: Vec<String> = records
+                .iter()
+                .map(|r| {
+                    let end = r
+                        .metadata
+                        .name_bytes
+                        .iter()
+                        .position(|&b| b == 0)
+                        .unwrap_or(32);
+                    String::from_utf8_lossy(&r.metadata.name_bytes[..end]).to_ascii_lowercase()
+                })
+                .collect();
+            for name in names {
+                let lower = name.to_ascii_lowercase();
+                let found = record_names.iter().position(|r| {
+                    *r == lower || r.rsplit(['/', '\\']).next() == Some(lower.as_str())
+                });
+                // A file takes as many pictures as it has places, the first
+                // ones in the tools' listing order; a mod's spare copies
+                // (every language's names in one folder) go unused in the
+                // real game too.
+                let Some(at) = found else {
+                    spare += 1;
+                    continue;
+                };
+                let r = &records[at];
+                // A sound stored with the file is not a picture.
+                if !(r.bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47]) || r.bytes.starts_with(b"DDS "))
+                {
+                    sounds += 1;
+                    continue;
+                }
+                hd_total += 1;
+                match guarded(|| {
+                    data::hd_image::decode_hd_image(
+                        &r.bytes,
+                        r.metadata.declared_decompressed_length as usize,
+                    )
+                    .map(|_| ())
+                    .map_err(text)
+                }) {
+                    Ok(()) => hd_ok += 1,
+                    Err(why) => gaps.add(format!("HD picture: {why}"), &format!("{path}/{name}")),
+                }
+            }
+        }
+        mod_files::set(None);
+
+        println!(
+            "  {} of {} replaced or changed files read cleanly; {hd_ok} of {hd_total} HD pictures decode",
+            fine,
+            originals.len() - unchecked.values().sum::<usize>()
+        );
+        if !unchecked.is_empty() {
+            let kinds: Vec<String> = unchecked.iter().map(|(k, n)| format!("{n} .{k}")).collect();
+            println!("  not checked (no reader tried): {}", kinds.join(", "));
+        }
+        if !added.is_empty() {
+            let examples: Vec<&str> = added.iter().take(3).map(String::as_str).collect();
+            println!(
+                "  {} file(s) new to the game (read when something points at them): e.g. {}",
+                added.len(),
+                examples.join(", ")
+            );
+        }
+        if sounds > 0 {
+            println!("  {sounds} HD sound(s) stored with files (not checked)");
+        }
+        if spare > 0 {
+            println!(
+                "  {spare} spare HD picture(s) beyond their files' places (unused in the original game too)"
+            );
+        }
+        if homeless > 0 {
+            println!("  {homeless} HD picture(s) belong to no file of the game or the mod");
+        }
+        gaps.print("GAPS (the installed file reads, the mod's does not):");
+        if all {
+            both.print("not read either way:");
+        }
+        for (line, files) in gaps.groups {
+            for file in files {
+                everything.add(line.clone(), &format!("{}: {file}", m.name));
+            }
+        }
+    }
+    println!();
+    if everything.groups.is_empty() {
+        println!("No gaps: every checked file of every mod reads.");
+    } else {
+        everything.print("ALL MODS, by kind of gap:");
+    }
+    Ok(())
+}
+
+fn main() {
+    // A reader's panic is caught and reported; its own message is not needed.
+    std::panic::set_hook(Box::new(|_| {}));
+    if let Err(error) = run() {
+        eprintln!("mod_check: {error}");
+        std::process::exit(1);
+    }
+}

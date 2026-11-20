@@ -21,6 +21,7 @@ pub mod font_cell;
 pub mod game_lists;
 pub mod gummi_stage;
 pub mod gummi_table;
+pub mod hd_asset_scan;
 pub mod hd_image;
 pub mod image_structure;
 pub mod imgd_write;

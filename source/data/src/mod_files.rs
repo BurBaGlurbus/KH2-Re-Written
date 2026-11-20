@@ -336,6 +336,14 @@ pub struct ModFiles {
     /// A remastered picture, by the MD5 of its file's path and its own name
     /// (lowercase).
     remastered: HashMap<([u8; 16], String), Source>,
+    /// The same pictures under every shorter file path their own path
+    /// could mean: a picture can sit in folders after its file
+    /// (`remastered/limit/us/trinity.bar/se/limit/x.scd` belongs to
+    /// `limit/us/trinity.bar` under the name `se/limit/x.scd`), and only the
+    /// installed game says where the file's path ends.
+    nested: HashMap<([u8; 16], String), Source>,
+    /// The path each digest stands for.
+    paths: HashMap<[u8; 16], String>,
     /// Changes made to a file as it is read, by the MD5 of its path, in the
     /// order they are made (each mod's on top of the ones before).
     edits: HashMap<[u8; 16], Vec<(String, Change)>>,
@@ -391,6 +399,21 @@ impl ModFiles {
     /// (the first mod in the list wins); false when it was already taken.
     pub fn add(&mut self, target: &Target, file: Source) -> bool {
         let hash = target.name_hash();
+        self.paths
+            .entry(hash)
+            .or_insert_with(|| target.path().to_owned());
+        if let Target::Remastered { path, name } = target {
+            let parts: Vec<&str> = path.split('/').collect();
+            for split in 1..parts.len() {
+                let owner = parts[..split].join("/");
+                let inner = format!("{}/{name}", parts[split..].join("/")).to_ascii_lowercase();
+                let owner_hash = crate::path_lookup::md5(owner.as_bytes());
+                self.paths.entry(owner_hash).or_insert(owner);
+                self.nested
+                    .entry((owner_hash, inner))
+                    .or_insert_with(|| file.clone());
+            }
+        }
         match target {
             Target::Original { .. } => match self.originals.entry(hash) {
                 std::collections::hash_map::Entry::Occupied(_) => false,
@@ -413,6 +436,9 @@ impl ModFiles {
 
     /// Adds `change` to the file at `path`, after the ones already there.
     pub fn add_change(&mut self, path: &str, change: Change) {
+        self.paths
+            .entry(crate::path_lookup::md5(path.as_bytes()))
+            .or_insert_with(|| path.to_owned());
         self.edits
             .entry(crate::path_lookup::md5(path.as_bytes()))
             .or_default()
@@ -426,6 +452,52 @@ impl ModFiles {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// The HD pictures the mods have for the file whose path hashes to
+    /// `name_hash`: each one's name from that file (lowercase, `/` between
+    /// folders) and its source, in the order a mod tool lists them.
+    fn pictures_for(&self, name_hash: &[u8; 16]) -> Vec<(String, &Source)> {
+        let mut found: Vec<(String, &Source)> = self
+            .remastered
+            .iter()
+            .chain(&self.nested)
+            .filter(|((hash, _), _)| hash == name_hash)
+            .map(|((_, name), source)| (name.clone(), source))
+            .collect();
+        // As the tools' folder listing gives them: a folder's files by
+        // name (capitals aside), then its folders' files.
+        found.sort_by_cached_key(|(name, _)| {
+            let (folder, file) = name.rsplit_once('/').unwrap_or(("", name));
+            (
+                name.matches('/').count(),
+                folder.to_ascii_uppercase(),
+                file.to_ascii_uppercase(),
+            )
+        });
+        // (OpenKH's own fix: pictures named `-N` in number order, `.dds`
+        // before `.png`, when there are more than ten.)
+        let has =
+            |found: &[(String, &Source)], name: &str| found.iter().position(|(n, _)| n == name);
+        if has(&found, "-10.dds").is_some() || has(&found, "-10.png").is_some() {
+            let (mut dds, mut png) = (Vec::new(), Vec::new());
+            for i in 0..found.len() {
+                if has(&found, &format!("-{i}.dds")).is_some() {
+                    dds.push(format!("-{i}.dds"));
+                } else if has(&found, &format!("-{i}.png")).is_some() {
+                    png.push(format!("-{i}.png"));
+                }
+            }
+            let mut ordered = Vec::with_capacity(found.len());
+            for name in dds.iter().chain(&png) {
+                if let Some(at) = has(&found, name) {
+                    ordered.push(found.remove(at));
+                }
+            }
+            ordered.extend(found);
+            found = ordered;
+        }
+        found
     }
 }
 
@@ -472,13 +544,32 @@ fn read(file: &Source, limit: u64) -> Option<Vec<u8>> {
     }
 }
 
-/// The enabled mods' bytes for the file whose path hashes to `name_hash`.
 /// Whether an enabled mod replaces the whole file whose path hashes to
 /// `name_hash`.
 pub fn replaces(name_hash: &[u8; 16]) -> bool {
     active().is_some_and(|a| a.originals.contains_key(name_hash))
 }
 
+/// The file whose path hashes to `name_hash` when the installed game has
+/// none and an enabled mod brings it: the mod's file, or the file its
+/// changes build from nothing (an OpenKH `binarc` of a new archive), with
+/// every change made. A mod's new model, motion set, sound or archive is
+/// read this way.
+pub fn added(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
+    let has_changes = active()?.edits.contains_key(name_hash);
+    match original(name_hash, limit) {
+        Some(bytes) => Some(edited(name_hash, &bytes, limit).unwrap_or(bytes)),
+        None if has_changes => edited(name_hash, &[], limit),
+        None => None,
+    }
+}
+
+/// Whether an enabled mod brings a file for a path, whole or by changes.
+pub fn provides(name_hash: &[u8; 16]) -> bool {
+    active().is_some_and(|a| a.originals.contains_key(name_hash) || a.edits.contains_key(name_hash))
+}
+
+/// The enabled mods' bytes for the file whose path hashes to `name_hash`.
 pub fn original(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
     let active = active()?;
     let mut bytes = read(active.originals.get(name_hash)?, u64::from(limit))?;
@@ -568,25 +659,137 @@ pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>>
     out
 }
 
-/// The enabled mods' bytes for the remastered picture `name` (a package
-/// record's 32 name bytes) of the file whose path hashes to `name_hash`.
-pub fn remastered(name_hash: &[u8; 16], name: &[u8; 32], limit: u32) -> Option<Vec<u8>> {
-    let active = active()?;
-    if active.remastered.is_empty() {
-        return None;
+/// Whether an enabled mod has HD pictures for the file whose path hashes
+/// to `name_hash`.
+pub fn has_pictures(name_hash: &[u8; 16]) -> bool {
+    active().is_some_and(|a| {
+        a.remastered
+            .keys()
+            .chain(a.nested.keys())
+            .any(|(hash, _)| hash == name_hash)
+    })
+}
+
+/// The HD pictures a patched package would hold for the file whose path
+/// hashes to `name_hash`, as the PC mod tools build it (OpenKH's
+/// EgsTools.ReplaceRemasteredAssets; KHPCPatchManager uses the same code).
+/// `installed` are the file's own pictures (none for a file a mod adds);
+/// `new_file` is the file as the mods leave it, when they change it.
+///
+/// A file the mods leave alone keeps its pictures, each replaced by the
+/// mod's picture of the same name. A changed file is scanned for where its
+/// pictures are (`hd_asset_scan`): the list is cut or grown to that count
+/// (new ones named `-N.dds`), the mod's pictures fill it in the tools'
+/// listing order when there are enough of them (by name otherwise), and
+/// each takes the offset the scan found for its place, which is how the
+/// game finds it.
+pub fn patched_pictures(
+    name_hash: &[u8; 16],
+    new_file: Option<&[u8]>,
+    installed: Vec<crate::replacement_payload::ReplacementSample>,
+    limit: u32,
+) -> Vec<crate::replacement_payload::ReplacementSample> {
+    use crate::replacement_payload::{ReplacementMetadata, ReplacementSample};
+    let Some(active) = active() else {
+        return installed;
+    };
+    let pictures = active.pictures_for(name_hash);
+    if pictures.is_empty() {
+        return installed;
     }
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    let name = std::str::from_utf8(&name[..end]).ok()?.to_ascii_lowercase();
-    // A record's name may carry folders of its own; a mod names the picture
-    // by the whole name or by its last part.
-    let last = name.rsplit(['/', '\\']).next().unwrap_or(&name).to_owned();
-    let file = active
-        .remastered
-        .get(&(*name_hash, name))
-        .or_else(|| active.remastered.get(&(*name_hash, last)))?;
-    let mut bytes = read(file, u64::from(limit))?;
-    bytes.truncate(png_end(&bytes).unwrap_or(bytes.len()));
-    Some(bytes)
+    let record_name = |sample: &ReplacementSample| -> String {
+        let name = &sample.metadata.name_bytes;
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        String::from_utf8_lossy(&name[..end])
+            .to_ascii_lowercase()
+            .replace('\\', "/")
+    };
+    // A mod's picture by a record's name: the whole name, or its last part
+    // when the mod keeps it beside the others.
+    let find = |name: &str| -> Option<&Source> {
+        let last = name.rsplit('/').next().unwrap_or(name);
+        pictures
+            .iter()
+            .find(|(n, _)| n == name)
+            .or_else(|| pictures.iter().find(|(n, _)| n == last))
+            .map(|(_, source)| *source)
+    };
+    let scan =
+        new_file.and_then(|bytes| crate::hd_asset_scan::scan(active.paths.get(name_hash)?, bytes));
+    let mut headers: Vec<(String, Option<usize>)> = installed
+        .iter()
+        .enumerate()
+        .map(|(i, sample)| (record_name(sample), Some(i)))
+        .collect();
+    if let Some(scan) = &scan {
+        headers.truncate(scan.count);
+        while headers.len() < scan.count.min(4096) {
+            headers.push((format!("-{}.dds", headers.len()), None));
+        }
+    }
+    let by_listing = scan.is_some() && pictures.len() >= headers.len();
+    let mut out = Vec::with_capacity(headers.len());
+    for (i, (header_name, old)) in headers.iter().enumerate() {
+        let filename = if by_listing {
+            pictures[i].0.clone()
+        } else {
+            header_name.clone()
+        };
+        let old_metadata = old.map(|k| &installed[k].metadata);
+        let old_offset = old_metadata.map_or(0, |m| m.original_asset_offset);
+        let offset = scan
+            .as_ref()
+            .and_then(|scan| scan.offsets.get(i).copied())
+            .unwrap_or(old_offset);
+        let mut name_bytes = [0u8; 32];
+        for (to, from) in name_bytes.iter_mut().zip(filename.bytes()) {
+            *to = from;
+        }
+        let modded = find(&filename).and_then(|source| {
+            let mut bytes = read(source, u64::from(limit))?;
+            bytes.truncate(png_end(&bytes).unwrap_or(bytes.len()));
+            Some(bytes)
+        });
+        // Else the installed picture of that name, as it is.
+        let kept = || {
+            installed
+                .iter()
+                .find(|sample| record_name(sample) == filename)
+        };
+        let (bytes, declared, padding, source_metadata) = match modded {
+            Some(bytes) => {
+                let declared = bytes.len() as u32;
+                (bytes, declared, false, old_metadata)
+            }
+            None => match kept() {
+                Some(sample) => (
+                    sample.bytes.clone(),
+                    sample.metadata.declared_decompressed_length,
+                    sample.metadata.uncompressed_padding_retained,
+                    Some(&sample.metadata),
+                ),
+                None => (Vec::new(), 0, false, old_metadata),
+            },
+        };
+        out.push(ReplacementSample {
+            metadata: ReplacementMetadata {
+                ordinal: i as u32,
+                name_bytes,
+                declared_offset: source_metadata.map_or(0, |m| m.declared_offset),
+                original_asset_offset: offset,
+                declared_decompressed_length: declared,
+                compression_tag: source_metadata.map_or(-1, |m| m.compression_tag),
+                package_offset: source_metadata.map_or(0, |m| m.package_offset),
+                padded_stored_length: source_metadata
+                    .map_or(bytes.len() as u64, |m| m.padded_stored_length),
+                compressed_bytes_consumed: source_metadata
+                    .and_then(|m| m.compressed_bytes_consumed),
+                uncompressed_padding_retained: padding,
+            },
+            bytes,
+        });
+    }
+    out
 }
 
 /// Where a PNG's `IEND` chunk ends, when `bytes` is a PNG with one.
