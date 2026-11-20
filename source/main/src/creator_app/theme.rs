@@ -1,4 +1,4 @@
-//! KH2 Mod Studio's look: its colours, line icons drawn from segments, and
+//! Mythril Studio's look: its colours, line icons drawn from segments, and
 //! the controls every screen shares (buttons, cards, toggles, chips,
 //! fields), each registered as a place to click or reach with Tab. A dark
 //! charcoal studio: flat grey panels a step lighter than the background,

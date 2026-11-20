@@ -31,7 +31,7 @@ try {
     $launcherOutputPath = Join-Path $outputDirectory 'KH2RW Launcher.exe'
     Move-Item -LiteralPath $launcherArtifact.executable -Destination $launcherOutputPath -Force
     Get-ChildItem -LiteralPath $outputDirectory -Filter '*.exe' -File |
-        Where-Object { $_.Name -notin 'KH2RW Launcher.exe', 'KH2RW Creator Kit.exe', 'Mythril Workshop.exe', 'KH2 Mod Studio.exe', 'kh2create.exe' } |
+        Where-Object { $_.Name -notin 'KH2RW Launcher.exe', 'KH2RW Creator Kit.exe', 'Mythril Workshop.exe', 'KH2 Mod Studio.exe', 'Mythril Studio.exe', 'kh2create.exe' } |
         ForEach-Object {
             try {
                 foreach ($companion in '.pdb', '.d') {

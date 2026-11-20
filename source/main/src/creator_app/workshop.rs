@@ -1,4 +1,4 @@
-//! What KH2 Mod Studio keeps besides the projects themselves: its own
+//! What Mythril Studio keeps besides the projects themselves: its own
 //! settings and panel layout (`kh2-mod-studio.json` beside `mods.json`),
 //! and the user's projects: the folder mods in the mods folder that hold a
 //! `mod.json`, with their names, when they were last changed and their

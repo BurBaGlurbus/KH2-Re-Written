@@ -746,7 +746,7 @@ const LIMT: &[Fd] = &[
     n("Padding", K::U8, 18),
 ];
 
-/// The kinds `records` reads: tables a creation of KH2 Mod Studio starts
+/// The kinds `records` reads: tables a creation of Mythril Studio starts
 /// from a copy of one record of (docs/creator-kit.md).
 pub const RECORD_KINDS: [&str; 6] = ["enmp", "plrp", "cmd", "limt", "fmlv", "item"];
 

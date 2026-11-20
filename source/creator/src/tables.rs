@@ -441,7 +441,7 @@ pub fn stats_yaml(row: &[i64]) -> String {
 }
 
 // Recipes that start from a copy of one record of one of the game's tables
-// (KH2 Mod Studio's enemies, characters and forms, Drives, limits and
+// (Mythril Studio's enemies, characters and forms, Drives, limits and
 // summons): the whole record as the game has it, with the creator's changes
 // in place, given to the game as the change an OpenKH `listpatch` of that
 // table makes. [rewrite design]

@@ -45,10 +45,10 @@ pub enum Face {
     Heading,
     /// Menu rows and body text: Segoe UI Semibold.
     Body,
-    /// Plain interface text (KH2 Mod Studio): Segoe UI. Falls back to
+    /// Plain interface text (Mythril Studio): Segoe UI. Falls back to
     /// `Body` where the system lacks it.
     Plain,
-    /// Bold interface headings (KH2 Mod Studio): Segoe UI Bold.
+    /// Bold interface headings (Mythril Studio): Segoe UI Bold.
     Bold,
     /// Raw data and code: Consolas. Falls back to `Body`.
     Mono,

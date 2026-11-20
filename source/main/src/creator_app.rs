@@ -1,4 +1,4 @@
-//! KH2 Mod Studio (docs/creator-kit.md): one window to make mods for the
+//! Mythril Studio (docs/creator-kit.md): one window to make mods for the
 //! game, laid out like a game-making studio. A ribbon of tabs (Home, Model,
 //! Test, View, Plugins) along the top; on the left a sidebar (Home, New,
 //! Open and Recent projects, Plugins, Settings, About, and the open
@@ -2958,7 +2958,7 @@ fn draw_system(
         match Paint::new(&mut images, &mut frame) {
             Ok(p) => k.paint = Some(p),
             Err(e) => {
-                eprintln!("KH2 Mod Studio drawing unavailable: {e}");
+                eprintln!("Mythril Studio drawing unavailable: {e}");
                 return;
             }
         }
@@ -3157,7 +3157,7 @@ fn part() -> crate::host::Part {
         &mut kit,
         output::Level::Good,
         output::From::Studio,
-        "KH2 Mod Studio loaded successfully.",
+        "Mythril Studio loaded successfully.",
     );
     output::say(
         &mut kit,
@@ -3166,7 +3166,7 @@ fn part() -> crate::host::Part {
         "Ready to build your next mod.",
     );
     crate::host::Part::new(
-        format!("KH2 Mod Studio {}", env!("CARGO_PKG_VERSION")),
+        format!("Mythril Studio {}", env!("CARGO_PKG_VERSION")),
         move |app| {
             app.insert_resource(kit)
                 .insert_resource(ClearColor(Color::srgb_u8(0x25, 0x25, 0x26)))
@@ -3184,12 +3184,12 @@ fn part() -> crate::host::Part {
 
 fn no_other_part(request: crate::host::Request) -> crate::host::Prepared {
     Err(format!(
-        "{} is not a part of KH2 Mod Studio",
+        "{} is not a part of Mythril Studio",
         request.program
     ))
 }
 
-/// KH2 Mod Studio's window. With `KH2RW_CREATOR_KEYS` it plays those
+/// Mythril Studio's window. With `KH2RW_CREATOR_KEYS` it plays those
 /// keys by itself behind the owner's windows and closes.
 pub fn main() -> std::process::ExitCode {
     let unattended = std::env::var_os("KH2RW_CREATOR_KEYS").is_some();
@@ -3217,6 +3217,7 @@ fn smallest_window(mut windows: Query<&mut Window, With<bevy::window::PrimaryWin
             ..default()
         };
         w.resolution.set(1600., 900.);
+        w.title = "Mythril Studio".into();
         w.position =
             bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Current);
     }

@@ -1,6 +1,6 @@
 @echo off
-rem Builds KH2 Mod Studio (docs/creator-kit.md): the program
-rem "KH2 Mod Studio.exe" (it was "Mythril Workshop.exe" and before that
+rem Builds Mythril Studio (docs/creator-kit.md): the program
+rem "Mythril Studio.exe" (it was "KH2 Mod Studio.exe", "Mythril Workshop.exe" and before that
 rem "KH2RW Creator Kit.exe") and the command kh2create.exe, in the folder
 rem build.bat puts the launcher in.
 rem   build-creator-tools          the optimized build

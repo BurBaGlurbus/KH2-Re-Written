@@ -8,7 +8,7 @@ Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2c
 unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
 an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741);
 the window, `KH2RW Creator Kit.exe` (T742), laid out as a workspace with a timeline and "Test in game" (T743);
-item and text recipes (T744); the window as KH2 Mod Studio, `KH2 Mod Studio.exe`, a mod maker (not a mod manager)
+item and text recipes (T744); the window as Mythril Studio, `Mythril Studio.exe`, a mod maker (not a mod manager)
 laid out with a ribbon, a sidebar, an Explorer, Properties and an Output (T744, follow-up of 2026-11-20); one
 linear creation flow for thirteen kinds of thing, enemies, characters, Drives, limits, summons, maps, sounds and
 cutscene plans among them (T748); new items, Keyblades and enemies, a made ability on a Keyblade, spells with their own pieces and tiers, a Drive cost (T749). **Plan:** sections marked **Plan** are not built; the build order at the end
@@ -184,7 +184,7 @@ them with the installed values.
 **Plan:** a new look (its own effect file), new behaviours as data, a place on the shortcut menu and in Customize,
 a spell earned through an item, Donald's spells.
 
-## The window: `KH2 Mod Studio.exe`
+## The window: `Mythril Studio.exe`
 
 Its own program beside the launcher (`source/main/src/creator_app.rs` and `creator_app/`), built by
 `build-creator-tools.bat`. It was `KH2RW Creator Kit.exe` until T744 and `Mythril Workshop.exe` in T744 itself.
@@ -202,7 +202,7 @@ unofficial fan project, not affiliated with Square Enix or Disney.
 user's own install while the Studio runs (the title screen's PC pictures after `menu/us/title.2ld`: the heart and
 the wordmark of picture 7 put together, picture 4's painting and picture 3's sketch with their white paper taken
 out; `creator_app/art.rs`). None of it is in the repository or written to disk. Without the install the sidebar says
-"KH2 MOD STUDIO" in plain letters and the landing page keeps its drawn night sky.
+"MYTHRIL STUDIO" in plain letters and the landing page keeps its drawn night sky.
 
 ### The layout
 
@@ -314,7 +314,7 @@ attack timeline), working on the same recipes.
 
 ### Landing page
 
-A page of its own rather than an empty editor: a hero ("Welcome to KH2 Mod Studio", "Create. Modify. Play.") over a
+A page of its own rather than an empty editor: a hero ("Welcome to Mythril Studio", "Create. Modify. Play.") over a
 night sky with the install's title painting, **New Project** and **Open Project**; **Recent Projects** (the newest
 with Continue); **Quick Links**: Documentation (this file), Community (the project's page named in the README),
 Tutorials and Plugins.

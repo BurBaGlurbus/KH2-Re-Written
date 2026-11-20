@@ -61,7 +61,7 @@ fn hero(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
         30.,
         [x, y],
         0.,
-        "KH2 Mod Studio",
+        "Mythril Studio",
         theme::SKY,
         1.,
     );

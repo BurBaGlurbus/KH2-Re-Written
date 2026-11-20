@@ -6,7 +6,7 @@
 //! [rewrite design: the original has no importer]
 //!
 //! A clip's joint is put on the skeleton's bone of the same number when it
-//! is named `bone_NNN` (the names KH2 Mod Studio gives the rig it exports
+//! is named `bone_NNN` (the names Mythril Studio gives the rig it exports
 //! for 3D programs) or `NNN`, or on the bone a mapping gives it; a bone no
 //! joint drives keeps its rest pose. A driven bone takes the joint's change
 //! from the joint's own rest pose (rest⁻¹ · frame) on top of the bone's

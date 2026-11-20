@@ -194,7 +194,7 @@ fn plugins(k: &Kit, c: &mut Ctx) {
         13.5,
         [x + 20., y + 46.],
         w - 40.,
-        "KH2 Mod Studio has no plugin system yet, so there is nothing to install or turn on here. Plugins are coming later: tools other people make that add to the Studio, added by you as files, never downloaded on their own.",
+        "Mythril Studio has no plugin system yet, so there is nothing to install or turn on here. Plugins are coming later: tools other people make that add to the Studio, added by you as files, never downloaded on their own.",
         theme::SOFT,
         4,
     );
@@ -216,12 +216,12 @@ fn plugins(k: &Kit, c: &mut Ctx) {
 
 fn about(k: &Kit, c: &mut Ctx) {
     let m = Layout::of(k).center;
-    let y = title(c, m, "About KH2 Mod Studio", Icon::Info);
+    let y = title(c, m, "About Mythril Studio", Icon::Info);
     let x = m[0] + 28.;
     let w = (m[2] - 56.).min(680.);
     let lines = [
         format!(
-            "KH2 Mod Studio {} · a mod maker for Kingdom Hearts II Final Mix, part of KH2 Re:Written.",
+            "Mythril Studio {} · a mod maker for Kingdom Hearts II Final Mix, part of KH2 Re:Written.",
             env!("CARGO_PKG_VERSION")
         ),
         "An unofficial fan project, not affiliated with Square Enix or Disney.".to_owned(),

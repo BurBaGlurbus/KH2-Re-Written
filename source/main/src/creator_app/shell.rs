@@ -461,7 +461,7 @@ fn logo(k: &Kit, c: &mut Ctx) {
         16.,
         [SIDE_W / 2., TOP_H + 72.],
         0.5,
-        "MOD STUDIO",
+        "MYTHRIL STUDIO",
         theme::SKY,
         1.,
     );

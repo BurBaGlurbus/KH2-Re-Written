@@ -1,6 +1,6 @@
 //! A user's own model (a mod's `.glb`, read by `creator::import`) drawn by
 //! the rewrite: one mesh per part with its picture, placed by the mod's
-//! scale, turn and offset. KH2 Mod Studio's preview and the room's Keyblade
+//! scale, turn and offset. Mythril Studio's preview and the room's Keyblade
 //! both draw it this way. [rewrite design: the original reads only its own
 //! model format; the rewrite draws a mod's glTF directly rather than
 //! writing that format]

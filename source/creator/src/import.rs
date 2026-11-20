@@ -808,7 +808,7 @@ pub fn rig_glb(parents: &[i32], rest: &[Matrix]) -> Vec<u8> {
     let mut scene_nodes = roots.clone();
     scene_nodes.push(bones);
     let description = json!({
-        "asset": { "version": "2.0", "generator": "KH2 Mod Studio rig" },
+        "asset": { "version": "2.0", "generator": "Mythril Studio rig" },
         "scene": 0,
         "scenes": [{ "nodes": scene_nodes }],
         "nodes": nodes,

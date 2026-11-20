@@ -106,7 +106,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         13.,
         [r[0] + 32., r[1] + 26.],
         0.,
-        "KH2 MOD STUDIO · FIRST SETUP",
+        "MYTHRIL STUDIO · FIRST SETUP",
         theme::SKY,
         1.,
     );
@@ -163,7 +163,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 theme::INK,
                 1.,
             );
-            c.para(Face::Plain, 14.5, [x, y + 36.], w, "KH2 Mod Studio makes mods for Kingdom Hearts II Final Mix from KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. It looked for it by itself.", theme::SOFT, 2);
+            c.para(Face::Plain, 14.5, [x, y + 36.], w, "Mythril Studio makes mods for Kingdom Hearts II Final Mix from KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. It looked for it by itself.", theme::SOFT, 2);
             let mut ry = y + 96.;
             if k.setup.found.is_empty() {
                 c.icon(Icon::Warn, [x + 10., ry + 14.], 14., theme::WARN, 1.);
@@ -422,7 +422,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         12.,
         [paint::W / 2., r[1] + r[3] + 18.],
         0.5,
-        "KH2 Mod Studio · an unofficial fan project, not affiliated with Square Enix or Disney",
+        "Mythril Studio · an unofficial fan project, not affiliated with Square Enix or Disney",
         theme::FAINT,
         1.,
     );

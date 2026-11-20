@@ -213,7 +213,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         12.,
         [X, STATUS_Y - 24.],
         0.,
-        "KH2 Mod Studio · an unofficial fan project, not affiliated with Square Enix or Disney. About has more.",
+        "Mythril Studio · an unofficial fan project, not affiliated with Square Enix or Disney. About has more.",
         theme::FAINT,
         1.,
     );

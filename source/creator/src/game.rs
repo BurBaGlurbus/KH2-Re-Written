@@ -138,7 +138,7 @@ impl Game {
 
 type Record = serde_json::Map<String, serde_json::Value>;
 
-/// One record of one of the game's tables that a creation of KH2 Mod Studio
+/// One record of one of the game's tables that a creation of Mythril Studio
 /// starts from a copy of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRow {
@@ -150,7 +150,7 @@ pub struct TableRow {
     pub text: Option<(u16, String)>,
 }
 
-/// The game's records that KH2 Mod Studio's enemies, characters and forms,
+/// The game's records that Mythril Studio's enemies, characters and forms,
 /// Drives, limits and summons start from, and the files that its maps and
 /// sounds replace.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -263,7 +263,7 @@ fn int(record: &Record, key: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// The records and files KH2 Mod Studio's table creations start from.
+/// The records and files Mythril Studio's table creations start from.
 pub fn table_rows(game: &Game) -> io::Result<TableRows> {
     use data::game_lists::records;
     let battle = game.read("00battle.bin")?;
@@ -978,7 +978,7 @@ pub fn item_kind(kind: u8) -> &'static str {
     }
 }
 
-/// One of the game's items, as KH2 Mod Studio's item editor needs it.
+/// One of the game's items, as Mythril Studio's item editor needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemInfo {
     pub id: u16,
