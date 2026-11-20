@@ -70,6 +70,124 @@ pub struct ItemChange {
     /// recipe's `entry` changes it: a potion's effect amount, the icon, the
     /// picture, a weapon's model entry. Absent in recipes made before.
     pub entry: Option<String>,
+    /// A new item (a copy of `item`), made by `item_creation`, not a change
+    /// to the game's own.
+    pub new: bool,
+}
+
+/// The fields of an item's record a new item may change: OpenKH's name,
+/// offset and width (`data::game_lists` ITEM; `data::item_table`).
+pub const ENTRY_FIELDS: [(&str, usize, u8); 8] = [
+    ("Flag1", 4, 1),
+    ("Rank", 5, 1),
+    ("ShopBuy", 0xc, 2),
+    ("ShopSell", 0xe, 2),
+    ("Command", 0x10, 2),
+    ("Picture", 0x14, 2),
+    ("Icon1", 0x16, 1),
+    ("Icon2", 0x17, 1),
+];
+
+/// The numbers an item recipe's `stats` names, and their place in the
+/// numbers row (`data::item_table::Stats`).
+const STAT_OFFSETS: [(&str, usize); 4] = [("strength", 4), ("magic", 5), ("defense", 6), ("ap", 7)];
+
+/// What `item_creation` reads from an item recipe that makes a new item
+/// (`"new": true`) or gives an item an ability an attack of the mod makes
+/// (`"ability_made": "<its name>"`): the creation the game numbers with the
+/// mod's other creations. None: the recipe only changes the game's item.
+pub fn item_creation(
+    mod_name: &str,
+    file: &str,
+    text: &[u8],
+) -> Result<Option<data::creations::ItemCreation>, Problem> {
+    use data::creations::{GivenAbility, ItemCreation};
+    let change = item(text)?;
+    let v = read_json(text)?;
+    let made = match v.get("ability_made") {
+        None | Some(Value::Null) => None,
+        Some(name) => Some(text_of(name, "ability_made")?).filter(|n| !n.trim().is_empty()),
+    };
+    if !change.new && made.is_none() {
+        return Ok(None);
+    }
+    let like = v
+        .get("item")
+        .ok_or_else(|| problem("item", "is missing", "the game's item it starts from"))?;
+    let like = whole(like, "item", 0x7fff)? as u16;
+    let mut stats = Vec::new();
+    let mut ability = made.map(GivenAbility::Made);
+    for (key, value) in v
+        .get("stats")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if key == "ability" {
+            let id = whole(value, "stats.ability", 0x7fff)? as u16;
+            if ability.is_none() && id != 0 {
+                ability = Some(GivenAbility::Game(id));
+            }
+            continue;
+        }
+        if let Some((_, at)) = STAT_OFFSETS.iter().find(|(n, _)| n == key) {
+            stats.push((*at, whole(value, &format!("stats.{key}"), 255)? as u8));
+        }
+    }
+    let mut row = Vec::new();
+    for (key, value) in v
+        .get("entry")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Some((_, at, width)) = ENTRY_FIELDS.iter().find(|(n, ..)| n == key) else {
+            if change.new {
+                return Err(problem(
+                    &format!("entry.{key}"),
+                    "is not a field a new item may change",
+                    "Flag1, Rank, ShopBuy, ShopSell, Command, Picture, Icon1 or Icon2",
+                ));
+            }
+            continue;
+        };
+        let most = if *width == 1 { 255 } else { 65535 };
+        row.push((
+            *at,
+            whole(value, &format!("entry.{key}"), most)? as u16,
+            *width,
+        ));
+    }
+    let game_text = |key: &str| {
+        v.get("game")
+            .and_then(|g| g.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let say = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| game_text(key))
+    };
+    Ok(Some(ItemCreation {
+        name: format!("{mod_name}: {file}"),
+        owner: mod_name.to_owned(),
+        system_file: "03system.bin".into(),
+        message_files: crate::recipe::LANGUAGES
+            .iter()
+            .map(|code| format!("msg/{code}/sys.bar"))
+            .collect(),
+        like,
+        new: change.new,
+        label: say("name"),
+        help: say("description"),
+        row: if change.new { row } else { Vec::new() },
+        stats: if change.new { stats } else { Vec::new() },
+        ability,
+    }))
 }
 
 /// What a text recipe changes.
@@ -221,7 +339,12 @@ pub fn item(text: &[u8]) -> Result<ItemChange, Problem> {
             return Err(problem("entry", "is not a block", "{ \"Icon1\": 1, ... }"));
         }
     };
-    if row.is_none() && texts.is_empty() && entry.is_none() {
+    let new = v.get("new").and_then(Value::as_bool).unwrap_or(false);
+    let made = v
+        .get("ability_made")
+        .and_then(Value::as_str)
+        .is_some_and(|n| !n.trim().is_empty());
+    if row.is_none() && texts.is_empty() && entry.is_none() && !new && !made {
         return Err(problem(
             "",
             "changes nothing",
@@ -233,6 +356,7 @@ pub fn item(text: &[u8]) -> Result<ItemChange, Problem> {
         row,
         texts,
         entry,
+        new,
     })
 }
 

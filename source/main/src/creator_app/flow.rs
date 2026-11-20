@@ -214,7 +214,9 @@ impl Make {
         match self {
             Make::Ability => "A new ability and its move, added to the game",
             Make::Magic => "A new spell, added to the Magic menu",
-            Make::Item | Make::Keyblade => "Takes the place of one of the game's items",
+            Make::Item | Make::Keyblade => {
+                "A new item of its own, or a change to one of the game's"
+            }
             Make::Enemy => "Changes one of the game's enemies wherever it appears",
             Make::Character => "Changes a character's starting record",
             Make::Drive => "Changes a Drive form's levels",
@@ -261,7 +263,10 @@ impl Make {
                 "a spell plays the effects and sounds of the spell it copies; a spell's own effect file is not built yet",
             ),
             (Magic, Animation) => Reach::Not("a spell plays the animation of the spell it copies"),
-            (Item | Keyblade, Basics | Stats | Effects) => Reach::Untried,
+            // T749: a new Keyblade equipped in the test room with its own
+            // Strength and an ability a mod's attack makes.
+            (Keyblade, Basics | Stats | Effects) => Reach::Game,
+            (Item, Basics | Stats | Effects) => Reach::Untried,
             (Item, Animation) => Reach::Not(
                 "an item has no animation or sound of its own in the game's tables; using one plays the game's",
             ),
@@ -469,7 +474,10 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
                         .find(|i| is_keyblade(i) == keyblade)
                 })
                 .ok_or_else(missing)?;
-            item_value(game, item)
+            let mut v = item_value(game, item);
+            v["new"] = json!(true);
+            v["name"] = json!(free_name(folder, kind, &format!("New {}", make.one())));
+            v
         }
         Make::Text => json!({
             "name": free_name(folder, kind, "Text changes"),
@@ -974,23 +982,81 @@ fn item_rows(
             },
         )
     };
-    let mut which = relabel(
-        take(&all, "Item").unwrap_or_else(|| head("")),
-        if make == Make::Keyblade {
-            "Starts from".into()
-        } else {
-            "Takes the place of".into()
+    let new = v.get("new").and_then(Value::as_bool).unwrap_or(false);
+    let base_name = v
+        .get("game")
+        .and_then(|g| g.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    // The item it starts from: another starts over from that one's values,
+    // keeping a new item's own name and description.
+    let mut bases: Vec<Opt> = game
+        .items
+        .iter()
+        .filter(|i| !i.name.is_empty() && (i.row.is_some() || i.kind <= 1))
+        .filter(|i| {
+            let keyblade = creator::game::item_kind(i.kind).eq_ignore_ascii_case("keyblade");
+            keyblade == (make == Make::Keyblade)
+        })
+        .map(|i| {
+            let mut value = item_value(game, i);
+            value["new"] = json!(new);
+            if new {
+                for k in ["name", "description"] {
+                    if let Some(own) = v.get(k) {
+                        value[k] = own.clone();
+                    }
+                }
+            }
+            Opt {
+                label: i.name.clone(),
+                detail: creator::game::item_kind(i.kind).to_owned(),
+                value,
+            }
+        })
+        .collect();
+    bases.sort_by(|a, b| a.label.cmp(&b.label));
+    let which = row(
+        "Starts from",
+        base_name.clone(),
+        "The game's item it starts as a copy of: its numbers, look and use. Picking another starts over from that one's.",
+        Kind::Pick {
+            title: "STARTS FROM".into(),
+            options: bases,
+            target: Target::Whole(file.to_path_buf()),
         },
     );
-    which.help = format!(
-        "{} Your item takes this one's place: every item needs a count of its own in the save, and no free one is known yet, so a brand-new item cannot be added.",
-        which.help
+    let made_as = row(
+        "Made as",
+        if new {
+            "a new item of its own".to_owned()
+        } else {
+            format!("a change to {base_name}")
+        },
+        "A new item is added to the game's item table with its own number and its own count in the save (the save has 34 places no item of the game uses, for all mods together). A change alters the game's own item everywhere it is.",
+        Kind::Pick {
+            title: "MADE AS".into(),
+            options: vec![
+                Opt {
+                    label: "A new item of its own".into(),
+                    detail: "added to the game".into(),
+                    value: json!({ "new": true }),
+                },
+                Opt {
+                    label: format!("A change to {base_name}"),
+                    detail: "the game's own item".into(),
+                    value: json!({ "new": false }),
+                },
+            ],
+            target: Target::Merge(file.to_path_buf()),
+        },
     );
     match step {
         Step::Basics => {
             let mut simple = takes(&all, &["Name", "Description"]);
             simple.insert(0, which);
-            let mut more = Vec::new();
+            let mut more = vec![made_as];
             if has_entry {
                 if make == Make::Keyblade {
                     simple.push(look_of(
@@ -1002,9 +1068,15 @@ fn item_rows(
                 }
                 more.push(look_of(
                     "Icon",
+                    &["Icon2"],
+                    false,
+                    "The small mark before its name in the menus (item +0x17): pick an item to use its mark.",
+                ));
+                more.push(look_of(
+                    "Treasure box",
                     &["Icon1"],
                     false,
-                    "The small mark before its name in the menus: pick an item to use its mark.",
+                    "The treasure box it drops as (item +0x16): pick an item to use its box.",
                 ));
                 more.push(look_of(
                     "Picture",
@@ -1016,7 +1088,7 @@ fn item_rows(
                 more.push(row(
                     "Icon, picture and model",
                     "pick the item again",
-                    "This recipe was made before the Studio kept the item's whole record. Pick the item again under Takes the place of to change its icon, picture or model.",
+                    "This recipe was made before the Studio kept the item's whole record. Pick the item again under Starts from to change its icon, picture or model.",
                     Kind::Head,
                 ));
             }
@@ -1072,16 +1144,61 @@ fn item_rows(
         }
         Step::Effects => {
             if equipment {
+                // The game's abilities and the ones this project's attacks
+                // make, by name.
+                let folder = pages::mod_of(file);
+                let made: Vec<String> = pages::recipes(&folder, recipe::ATTACKS)
+                    .iter()
+                    .filter_map(|f| {
+                        pages::load(f)
+                            .get("unlock")?
+                            .get("ability")?
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                    .collect();
+                let mut options: Vec<Opt> = made
+                    .iter()
+                    .map(|name| Opt {
+                        label: name.clone(),
+                        detail: "made in this mod".into(),
+                        value: json!({ "made": name }),
+                    })
+                    .collect();
+                options.extend(ability_options(game, true));
+                let base = pages::item_base(v, "Ability").unwrap_or(0);
+                let now = v
+                    .get("ability_made")
+                    .and_then(Value::as_str)
+                    .map(|n| format!("{n} (made in this mod)"))
+                    .unwrap_or_else(|| {
+                        let id = v
+                            .get("stats")
+                            .and_then(|s| s.get("ability"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or(base);
+                        ability_name(game, id)
+                    });
+                let given = row(
+                    "Ability",
+                    now,
+                    "The ability it gives while equipped: one of the game's, or one an Ability of this project makes (it gets its number as the game loads the mod).",
+                    Kind::Pick {
+                        title: "ABILITY".into(),
+                        options,
+                        target: Target::Ability(file.to_path_buf()),
+                    },
+                );
                 let mut more = Vec::new();
                 if make == Make::Keyblade {
                     more.push(row(
                         "+ Make a custom ability",
                         "",
-                        "Starts a new Ability in this project. A made ability is turned on from the Abilities menu; tying it to this Keyblade needs its item number, which is given only as the game loads the mod, so that link is not built yet.",
+                        "Starts a new Ability in this project; pick it here afterwards and the Keyblade gives it.",
                         Kind::Do(Act::Make(Make::Ability)),
                     ));
                 }
-                (takes(&all, &["Ability"]), more)
+                (vec![given], more)
             } else if has_entry {
                 (
                     Vec::new(),
@@ -2650,7 +2767,8 @@ fn test_words(make: Make, file: &Path) -> String {
     match make {
         Make::Ability => "Play opens the test room with your ability turned on. Attack the Shadow: your move is tried just before the one it behaves like.".into(),
         Make::Magic => "Play opens the test room. Open Magic in the command menu: your spell is listed after the game's six.".into(),
-        Make::Item | Make::Keyblade => "Play opens the test room. Open the menu to see the item's name, numbers and look.".into(),
+        Make::Keyblade => "Play opens the test room. A new Keyblade is in Sora's Weapons list: equip it and swing.".into(),
+        Make::Item => "Play opens the test room with nine of a new item in stock. Open Items in the menu to see and use it.".into(),
         Make::Enemy => {
             let v = pages::load(file);
             let shadow = pages::get(&v, &[Seg::Key("game"), Seg::At(0), Seg::Key("Id")])

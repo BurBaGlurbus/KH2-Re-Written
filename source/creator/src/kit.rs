@@ -211,6 +211,20 @@ pub fn check(folder: &Path) -> Checked {
             Err(problem) => problems.push((file, problem)),
         }
     }
+    // Item recipes that make new items or give made abilities: built with
+    // the mod's attacks, whose abilities they may name.
+    let mut item_made: Vec<(String, data::creations::ItemCreation)> = Vec::new();
+    for (file, text) in recipes(folder, crate::tables::ITEMS) {
+        match crate::tables::item_creation(&mod_name, &stem(&file), &text) {
+            Ok(Some(creation)) => item_made.push((file, creation)),
+            Ok(None) => {}
+            Err(problem) => problems.push((file, problem)),
+        }
+    }
+    let mod_attacks: Vec<data::creations::AttackCreation> = recipes(folder, recipe::ATTACKS)
+        .iter()
+        .filter_map(|(file, text)| recipe::attack(&mod_name, &stem(file), text).ok())
+        .collect();
     // Table recipes (enemies, characters, Drives, limits, summons).
     let mut tables_made: Vec<(String, Vec<u8>)> = Vec::new();
     for kind in crate::tables::TABLE_KINDS {
@@ -229,6 +243,16 @@ pub fn check(folder: &Path) -> Checked {
             let read = |path: &str| game.read(path);
             for (file, text) in &tables_made {
                 if let Some(problem) = table_problem(text, Some(&read)) {
+                    problems.push((file.clone(), problem));
+                }
+            }
+            for (file, creation) in &item_made {
+                let set = data::creations::Set::with_items(
+                    mod_attacks.clone(),
+                    Vec::new(),
+                    vec![creation.clone()],
+                );
+                if let Some(problem) = set_problem(&set, &read) {
                     problems.push((file.clone(), problem));
                 }
             }
@@ -469,6 +493,23 @@ fn item_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
         Ok(change) => change,
         Err(problem) => return Some(problem),
     };
+    let creation = match crate::tables::item_creation("mod", "recipe", text) {
+        Ok(creation) => creation,
+        Err(problem) => return Some(problem),
+    };
+    if let Some(mut creation) = creation.filter(|c| c.new) {
+        // Alone, an ability another recipe makes cannot be found; the whole
+        // mod's check (`check`) finds it.
+        if matches!(
+            creation.ability,
+            Some(data::creations::GivenAbility::Made(_))
+        ) {
+            creation.ability = None;
+        }
+        let read = read?;
+        let set = data::creations::Set::with_items(Vec::new(), Vec::new(), vec![creation]);
+        return set_problem(&set, read);
+    }
     let yaml = crate::tables::item_yaml(&change)?;
     let as_table = crate::tables::TableChange {
         name: change.name.clone(),
@@ -518,6 +559,34 @@ fn item_problem(text: &[u8], read: Option<&Read>) -> Option<Problem> {
             expected: "numbers the item's fields hold".into(),
         }),
     }
+}
+
+/// Why a set of creations does not build against the game's files, if it
+/// does not.
+fn set_problem(set: &data::creations::Set, read: &Read) -> Option<Problem> {
+    for path in set.files() {
+        let old = match read(&path) {
+            Ok(old) => old,
+            Err(_) if path.starts_with("msg/") => continue,
+            Err(e) => {
+                return Some(Problem {
+                    field: String::new(),
+                    problem: format!("the game's file {path} could not be read: {e}"),
+                    expected: "the installed game's files".into(),
+                });
+            }
+        };
+        if let Err(e) = set.apply(&path, &old, read) {
+            let text = e.to_string();
+            let text = text.split_once(": ").map_or(text.as_str(), |(_, t)| t);
+            return Some(Problem {
+                field: String::new(),
+                problem: text.to_owned(),
+                expected: "items, abilities and numbers the installed game has".into(),
+            });
+        }
+    }
+    None
 }
 
 /// What is wrong with one recipe (`kind`: `recipe::ATTACKS`,

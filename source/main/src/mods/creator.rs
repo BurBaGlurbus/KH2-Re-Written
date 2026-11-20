@@ -92,6 +92,10 @@ pub(super) fn read_edits(
         &|_: &str, _: &str, text: &[u8]| tables::item(text),
         warnings,
     ) {
+        // A new item is a creation (`read_items`), not a change.
+        if item.new {
+            continue;
+        }
         let what = format!("{mod_name}: item recipe {}", item.name);
         if let Some(yaml) = tables::item_yaml(&item) {
             out.push(super::ModEdits {
@@ -141,6 +145,25 @@ pub(super) fn read_edits(
         }
     }
     out
+}
+
+/// The item creations of a mod's item recipes: new items, and abilities
+/// the mod makes given to the game's items.
+pub(super) fn read_items(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<data::creations::ItemCreation> {
+    read_kind(
+        mod_name,
+        contents,
+        "create/items/",
+        &::creator::tables::item_creation,
+        warnings,
+    )
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 type Reader<T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem>;

@@ -98,7 +98,12 @@ pub fn tour(table: &[ItemInfo], owned: &[u16], slots: Vec<u16>, quick: bool) -> 
         .filter(|&k| k != KINGDOM_KEY)
         .collect();
     if quick {
-        targets.truncate(2);
+        // A mod's new Keyblades first, so the quick walk equips them too.
+        // [rewrite design for testing]
+        let created = crate::mods::created_items();
+        targets.sort_by_key(|k| !created.contains(k));
+        let made = targets.iter().filter(|k| created.contains(k)).count();
+        targets.truncate(made.max(2));
     }
     targets.push(KINGDOM_KEY);
     for target in targets {

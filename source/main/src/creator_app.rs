@@ -67,6 +67,9 @@ pub enum Target {
     /// Keys laid over the block at a place in the file (a pick that sets
     /// several fields of one record).
     MergeAt(PathBuf, Vec<Seg>),
+    /// An item recipe's ability: a number (one of the game's) or
+    /// `{"made": name}` (one an attack of the mod makes).
+    Ability(PathBuf),
 }
 
 impl Target {
@@ -77,7 +80,8 @@ impl Target {
             | Target::Whole(file)
             | Target::Push(file, _)
             | Target::Create(file, _)
-            | Target::MergeAt(file, _) => file,
+            | Target::MergeAt(file, _)
+            | Target::Ability(file) => file,
         }
     }
 }
@@ -1317,6 +1321,28 @@ fn put(target: &Target, value: Option<Value>) -> Result<(), String> {
             }
         }
         Target::Key(_, path) => pages::set(&mut block, path, value),
+        Target::Ability(_) => {
+            if let Some(map) = block.as_object_mut() {
+                let made = value.as_ref().and_then(|v| v.get("made")).cloned();
+                match (made, value) {
+                    (Some(name), _) => {
+                        map.insert("ability_made".into(), name);
+                        if let Some(Value::Object(stats)) = map.get_mut("stats") {
+                            stats.remove("ability");
+                        }
+                    }
+                    (None, Some(id)) => {
+                        map.remove("ability_made");
+                        if let Value::Object(stats) =
+                            map.entry("stats").or_insert_with(|| json!({}))
+                        {
+                            stats.insert("ability".into(), id);
+                        }
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
         Target::MergeAt(_, path) => {
             let mut at = pages::get(&block, path)
                 .cloned()

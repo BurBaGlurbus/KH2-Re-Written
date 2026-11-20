@@ -423,6 +423,7 @@ pub(super) fn read(
         edits,
         creations: Vec::new(),
         spells: Vec::new(),
+        items: Vec::new(),
         warnings,
     }))
 }

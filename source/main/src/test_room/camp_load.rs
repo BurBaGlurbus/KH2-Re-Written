@@ -42,6 +42,14 @@ pub fn room_stock() -> std::collections::BTreeMap<u16, u8> {
             *n = n.saturating_sub(1);
         }
     }
+    // A test of a mod's creations (`kh2create preview`, KH2 Mod Studio's
+    // Play) starts with a few of each new item it makes.
+    // [rewrite design for testing]
+    if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
+        for id in crate::mods::created_items() {
+            s.entry(id).or_insert(9);
+        }
+    }
     s
 }
 

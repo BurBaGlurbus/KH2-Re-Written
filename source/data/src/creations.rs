@@ -198,6 +198,63 @@ pub struct AbilityNumbers {
     pub help: u16,
 }
 
+/// The ability an item gives while equipped: one of the game's (its item
+/// number) or one an attack recipe of the same mod makes (its name).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GivenAbility {
+    Game(u16),
+    Made(String),
+}
+
+/// One item a mod adds (`new`), or the ability a mod gives one of the
+/// game's items. A new item is a copy of the game's item `like` with its
+/// own id, its own count in the save, its own numbers row, name and
+/// description, and the recipe's changes to its row and numbers.
+/// [rewrite design: the rewrite keeps the stock by item id and saves each
+/// count at the place the item's row names (item +0x12); a new item takes
+/// a place no row of the installed table names]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemCreation {
+    /// For messages: the mod and the recipe.
+    pub name: String,
+    /// The mod it belongs to (a made ability is looked up in it).
+    pub owner: String,
+    /// The file with the item table, and every language's system messages.
+    pub system_file: String,
+    pub message_files: Vec<String>,
+    /// The game's item it copies (new) or gives the ability to.
+    pub like: u16,
+    pub new: bool,
+    /// A new item's name and description, in the game's message syntax.
+    pub label: String,
+    pub help: String,
+    /// Changes to the item's row: offset, value, width in bytes (1 or 2).
+    pub row: Vec<(usize, u16, u8)>,
+    /// Changes to its numbers row (16 bytes): offset and value.
+    pub stats: Vec<(usize, u8)>,
+    pub ability: Option<GivenAbility>,
+}
+
+/// The numbers given to an item creation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemNumbers {
+    pub item: u16,
+    /// Its count's place in the save.
+    pub slot: u16,
+    /// Its numbers row (equipment only).
+    pub stat: Option<u16>,
+    pub name: u16,
+    pub help: u16,
+    /// The item number of the ability it gives.
+    pub ability: Option<u16>,
+}
+
+/// The save's item counts: this many places, one byte each
+/// (`save::state::ITEM_COUNT_BYTES`).
+pub const SAVE_COUNTS: u16 = 0x140;
+/// An item's numbers row.
+const STAT_ROW: usize = 0x10;
+
 /// The numbers given to one creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbers {
@@ -219,11 +276,12 @@ pub struct Numbers {
 pub struct Set {
     pub attacks: Vec<AttackCreation>,
     pub spells: Vec<SpellCreation>,
+    pub items: Vec<ItemCreation>,
     numbers: OnceLock<Result<Numbered, String>>,
 }
 
-/// Every creation's numbers: the attacks', then the spells'.
-type Numbered = (Vec<Numbers>, Vec<SpellNumbers>);
+/// Every creation's numbers: the attacks', the spells', the items'.
+type Numbered = (Vec<Numbers>, Vec<SpellNumbers>, Vec<ItemNumbers>);
 
 fn word(bytes: &[u8], at: usize) -> io::Result<u32> {
     bytes
@@ -453,9 +511,18 @@ fn retime_hits(slot: &[u8], hits: &[(&Hit, u16)]) -> io::Result<Vec<u8>> {
 
 impl Set {
     pub fn new(attacks: Vec<AttackCreation>, spells: Vec<SpellCreation>) -> Self {
+        Self::with_items(attacks, spells, Vec::new())
+    }
+
+    pub fn with_items(
+        attacks: Vec<AttackCreation>,
+        spells: Vec<SpellCreation>,
+        items: Vec<ItemCreation>,
+    ) -> Self {
         Self {
             attacks,
             spells,
+            items,
             numbers: OnceLock::new(),
         }
     }
@@ -482,6 +549,14 @@ impl Set {
                 .into_iter()
                 .chain(&s.message_files)
             {
+                if !files.contains(path) {
+                    files.push(path.clone());
+                }
+            }
+        }
+        for i in &self.items {
+            let texts = i.message_files.iter().filter(|_| i.new);
+            for path in std::iter::once(&i.system_file).chain(texts) {
                 if !files.contains(path) {
                     files.push(path.clone());
                 }
@@ -522,13 +597,32 @@ impl Set {
         Some(self.numbers.get()?.as_ref().ok()?.1.as_slice())
     }
 
+    /// The items' numbers, when they have been given.
+    pub fn numbered_items(&self) -> Option<&[ItemNumbers]> {
+        Some(self.numbers.get()?.as_ref().ok()?.2.as_slice())
+    }
+
+    /// The same, given now if they are not yet.
+    pub fn number_items(
+        &self,
+        read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+    ) -> Result<&[ItemNumbers], String> {
+        self.all_numbers(read).map(|n| n.2.as_slice())
+    }
+
     /// The next free message id: above every language's highest message in
     /// the files the creations add text to, so one id is free in all.
     fn first_message(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<u16> {
         let unlocks = self.attacks.iter().filter_map(|a| a.unlock.as_ref());
         let named = unlocks
             .flat_map(|u| &u.message_files)
-            .chain(self.spells.iter().flat_map(|s| &s.message_files));
+            .chain(self.spells.iter().flat_map(|s| &s.message_files))
+            .chain(
+                self.items
+                    .iter()
+                    .filter(|i| i.new)
+                    .flat_map(|i| &i.message_files),
+            );
         let mut next = 0u16;
         let mut files: Vec<&String> = Vec::new();
         for file in named {
@@ -617,6 +711,7 @@ impl Set {
         &self,
         read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
         next_message: &mut u16,
+        next_item_out: &mut u16,
     ) -> io::Result<Vec<Option<AbilityNumbers>>> {
         let unlocks: Vec<&Unlock> = self
             .attacks
@@ -673,12 +768,112 @@ impl Set {
             given.push((key, numbers));
             out.push(Some(numbers));
         }
+        *next_item_out = (*next_item_out).max(next_item);
+        Ok(out)
+    }
+
+    /// The numbers of the item creations: new items take ids after every
+    /// other new item and ability, a count place no row of the installed
+    /// table names (from the last down), a numbers row after the highest,
+    /// and two messages; a made ability is found by its mod and name.
+    fn pick_items(
+        &self,
+        read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+        next_message: &mut u16,
+        mut next_item: u16,
+        made: &[((String, String), u16)],
+    ) -> io::Result<Vec<ItemNumbers>> {
+        let Some(first) = self.items.first() else {
+            return Ok(Vec::new());
+        };
+        let system = bar::parse_bar(&read(&first.system_file)?)?;
+        let table = entry(&system, b"item")?;
+        let items = item_table::read(table)?;
+        let stats = item_table::read_stats(table)?;
+        next_item = next_item.max(items.iter().map(|i| i.id).max().unwrap_or(0) + 1);
+        let mut next_stat = stats.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        // The places the save keeps counts at that no row names (key items
+        // keep a bit elsewhere; abilities keep none).
+        let counted = |i: &&item_table::Item| i.flags & 1 == 0 && i.kind != ABILITY_KIND;
+        let used: Vec<u16> = items.iter().filter(counted).map(|i| i.slot).collect();
+        let mut free = (0..SAVE_COUNTS).rev().filter(|s| !used.contains(s));
+        let mut out = Vec::with_capacity(self.items.len());
+        for c in &self.items {
+            let base = items
+                .iter()
+                .find(|i| i.id == c.like)
+                .ok_or_else(|| invalid(format!("{}: the game has no item {}", c.name, c.like)))?;
+            let ability = match &c.ability {
+                None => None,
+                Some(GivenAbility::Game(id)) => Some(*id),
+                Some(GivenAbility::Made(name)) => Some(
+                    made.iter()
+                        .find(|((owner, n), _)| *owner == c.owner && n == name)
+                        .map(|(_, item)| *item)
+                        .ok_or_else(|| {
+                            invalid(format!(
+                                "{}: no attack of this mod makes the ability \"{name}\"",
+                                c.name
+                            ))
+                        })?,
+                ),
+            };
+            if !c.new {
+                out.push(ItemNumbers {
+                    item: base.id,
+                    slot: base.slot,
+                    stat: base.equipment_stats_id(),
+                    name: 0,
+                    help: 0,
+                    ability,
+                });
+                continue;
+            }
+            if next_item >= 0x8000 || *next_message >= 0x7ffe {
+                return Err(invalid(format!(
+                    "{}: no item or message id is left",
+                    c.name
+                )));
+            }
+            let slot = free.next().ok_or_else(|| {
+                invalid(format!(
+                    "{}: the save has no free place left for another new item's count",
+                    c.name
+                ))
+            })?;
+            let stat = base.equipment_stats_id().map(|_| {
+                let id = next_stat;
+                next_stat += 1;
+                id
+            });
+            out.push(ItemNumbers {
+                item: next_item,
+                slot,
+                stat,
+                name: *next_message,
+                help: *next_message + 1,
+                ability,
+            });
+            next_item += 1;
+            *next_message += 2;
+        }
         Ok(out)
     }
 
     fn pick(&self, read: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<Numbered> {
         let mut next_message = self.first_message(read)?;
-        let mut abilities = self.pick_abilities(read, &mut next_message)?.into_iter();
+        let mut next_item = 0;
+        let picked = self.pick_abilities(read, &mut next_message, &mut next_item)?;
+        let made: Vec<((String, String), u16)> = self
+            .attacks
+            .iter()
+            .zip(&picked)
+            .filter_map(|(a, n)| {
+                let u = a.unlock.as_ref()?;
+                Some(((u.owner.clone(), u.ability.clone()), n.as_ref()?.item))
+            })
+            .collect();
+        let mut abilities = picked.into_iter();
         let mut next_motion = 0usize;
         let mut next_attack = 0u16;
         let mut seen: Vec<&str> = Vec::new();
@@ -740,7 +935,8 @@ impl Set {
             });
         }
         let spells = self.pick_spells(read, &mut next_attack, &mut next_message)?;
-        Ok((out, spells))
+        let items = self.pick_items(read, &mut next_message, next_item, &made)?;
+        Ok((out, spells, items))
     }
 
     /// The game file at `path` (`old`: its bytes as read, other mods'
@@ -801,8 +997,115 @@ impl Set {
                 out = messages_with(&out, &[(n.name, &s.label)]).map_err(named)?;
             }
         }
+        let items = self.number_items(read).map_err(invalid)?;
+        for (c, n) in self.items.iter().zip(items) {
+            let named = |e: io::Error| invalid(format!("{}: {e}", c.name));
+            if path == c.system_file {
+                out = item_system_with(&out, c, n).map_err(named)?;
+            }
+            if c.new && c.message_files.iter().any(|file| file == path) {
+                let texts = [(n.name, &c.label), (n.help, &c.help)];
+                out = messages_with(&out, &texts).map_err(named)?;
+            }
+        }
         Ok(out)
     }
+}
+
+/// `03system.bin` with an item creation: a new item's row (a copy of the
+/// item it is like, with its own numbers and changes, after the table's
+/// last row) and its numbers row (after the last), or the ability given to
+/// one of the game's items.
+fn item_system_with(system: &[u8], c: &ItemCreation, n: &ItemNumbers) -> io::Result<Vec<u8>> {
+    let archive = bar::parse_bar(system)?;
+    let table = entry(&archive, b"item")?;
+    let count = word(table, 4)? as usize;
+    let items_end = 8 + count * ITEM_ROW;
+    let stats_count = word(table, items_end + 4)? as usize;
+    let stats_end = items_end + 8 + stats_count * STAT_ROW;
+    if stats_end > table.len() {
+        return Err(invalid("the item table is cut short"));
+    }
+    let rows = table[8..items_end].as_chunks::<ITEM_ROW>().0;
+    let base = rows
+        .iter()
+        .find(|r| u16::from_le_bytes([r[0], r[1]]) == c.like)
+        .ok_or_else(|| invalid(format!("the game has no item {}", c.like)))?;
+    let base_stat = item_table::read(table)?
+        .into_iter()
+        .find(|i| i.id == c.like)
+        .and_then(|i| i.equipment_stats_id());
+    let stat_rows = table[items_end + 8..stats_end].as_chunks::<STAT_ROW>().0;
+    let find_stat = |id: u16| {
+        stat_rows
+            .iter()
+            .position(|r| u16::from_le_bytes([r[0], r[1]]) == id)
+    };
+    let mut out = table.to_vec();
+    if !c.new {
+        // The game's item keeps its row; its numbers row gives the ability.
+        if let (Some(ability), Some(at)) = (n.ability, base_stat.and_then(find_stat)) {
+            let at = items_end + 8 + at * STAT_ROW;
+            out[at + 2..at + 4].copy_from_slice(&ability.to_le_bytes());
+        }
+        return Ok(with_entry(archive, Some(b"item"), out));
+    }
+    let mut row = *base;
+    let stat_field = match row[2] {
+        2..=13 => Some(6),
+        14..=15 => Some(4),
+        _ => None,
+    };
+    for &(at, value, width) in &c.row {
+        if at < 2 || at + usize::from(width) > ITEM_ROW || Some(at) == stat_field {
+            continue;
+        }
+        if width == 1 {
+            row[at] = value as u8;
+        } else {
+            row[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let message =
+        |old: usize, new: u16| (u16::from_le_bytes([row[old], row[old + 1]]) & 0x8000) | new;
+    let (name, help) = (message(8, n.name), message(0xa, n.help));
+    row[0..2].copy_from_slice(&n.item.to_le_bytes());
+    row[8..10].copy_from_slice(&name.to_le_bytes());
+    row[0xa..0xc].copy_from_slice(&help.to_le_bytes());
+    row[0x12..0x14].copy_from_slice(&n.slot.to_le_bytes());
+    if let (Some(field), Some(stat)) = (stat_field, n.stat) {
+        row[field..field + 2].copy_from_slice(&stat.to_le_bytes());
+    }
+    let mut stat_row = None;
+    if let Some(stat) = n.stat {
+        let mut new = base_stat
+            .and_then(find_stat)
+            .map_or([0u8; STAT_ROW], |at| stat_rows[at]);
+        new[0..2].copy_from_slice(&stat.to_le_bytes());
+        for &(at, value) in &c.stats {
+            if (4..STAT_ROW).contains(&at) {
+                new[at] = value;
+            }
+        }
+        if let Some(ability) = n.ability {
+            new[2..4].copy_from_slice(&ability.to_le_bytes());
+        }
+        stat_row = Some(new);
+    }
+    let mut table_out = Vec::with_capacity(table.len() + ITEM_ROW + STAT_ROW);
+    table_out.extend(&table[..items_end]);
+    table_out.extend(row);
+    table_out.extend(&table[items_end..stats_end]);
+    if let Some(new) = stat_row {
+        table_out.extend(new);
+    }
+    table_out.extend(&table[stats_end..]);
+    table_out[4..8].copy_from_slice(&(count as u32 + 1).to_le_bytes());
+    if stat_row.is_some() {
+        let at = items_end + ITEM_ROW + 4;
+        table_out[at..at + 4].copy_from_slice(&(stats_count as u32 + 1).to_le_bytes());
+    }
+    Ok(with_entry(archive, Some(b"item"), table_out))
 }
 
 /// `00battle.bin` with the creation's attack rows and its record.
@@ -1395,4 +1698,82 @@ fn resolve<'a>(
         });
     }
     Ok((animation, like_record, hit_rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A synthetic item table of one Keyblade (id 41, count place 1, numbers
+    /// row 7) and one key item: a new item copied from the Keyblade takes the
+    /// next id, the last free count place, its own numbers row with the
+    /// recipe's Strength and the ability, and keeps the rest.
+    #[test]
+    fn new_item_gets_its_own_row_count_place_and_numbers() {
+        let mut items = vec![1, 0, 0, 0, 2, 0, 0, 0];
+        let mut keyblade = [0u8; ITEM_ROW];
+        keyblade[0] = 41;
+        keyblade[2] = 2;
+        keyblade[4] = 5; // weapon entry (model)
+        keyblade[6] = 7; // numbers row
+        keyblade[0x12] = 1;
+        keyblade[0x14] = 3;
+        let mut key_item = [0u8; ITEM_ROW];
+        key_item[0] = 50;
+        key_item[2] = 17;
+        key_item[3] = 1;
+        key_item[0x12] = (SAVE_COUNTS - 1) as u8; // a bit, not a count
+        items.extend(keyblade);
+        items.extend(key_item);
+        items.extend([0, 0, 0, 0, 1, 0, 0, 0]);
+        let mut stat = [0u8; STAT_ROW];
+        stat[0] = 7;
+        stat[4] = 3;
+        stat[5] = 1;
+        items.extend(stat);
+        let system = bar::write_bar(&bar::Bar {
+            header_field_8: 0,
+            header_field_12: 0,
+            items: vec![BarItem {
+                entry_type: 2,
+                index: 0,
+                name_bytes: *b"item",
+                data: BarData::Bytes(items),
+            }],
+            layout: None,
+        });
+        let creation = ItemCreation {
+            name: "test".into(),
+            owner: "mod".into(),
+            system_file: "03system.bin".into(),
+            message_files: Vec::new(),
+            like: 41,
+            new: true,
+            label: "Sky Key".into(),
+            help: String::new(),
+            row: vec![(4, 9, 1)],
+            stats: vec![(4, 42)],
+            ability: Some(GivenAbility::Game(400)),
+        };
+        let set = Set::with_items(Vec::new(), Vec::new(), vec![creation]);
+        let read = |_: &str| Ok(system.clone());
+        let out = set.apply("03system.bin", &system, &read).unwrap();
+        let table = bar::parse_bar(&out).unwrap();
+        let BarData::Bytes(table) = &table.items[0].data else {
+            panic!("no item table");
+        };
+        let rows = item_table::read(table).unwrap();
+        let stats = item_table::read_stats(table).unwrap();
+        assert_eq!(rows.len(), 3);
+        let new = rows[2];
+        assert_eq!(new.id, 51);
+        assert_eq!(new.slot, SAVE_COUNTS - 1);
+        assert_eq!(new.amount, 9);
+        assert_eq!(new.picture, 3);
+        assert_eq!(new.weapon_stats, 8);
+        assert_eq!(stats.len(), 2);
+        assert_eq!((stats[1].id, stats[1].strength, stats[1].magic), (8, 42, 1));
+        assert_eq!(stats[1].ability, 400);
+        assert_eq!(rows[0], item_table::read(table).unwrap()[0]);
+    }
 }
