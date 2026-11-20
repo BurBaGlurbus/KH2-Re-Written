@@ -1,5 +1,5 @@
-//! Settings: motion, text size, sound, Advanced mode, the game and mods
-//! folders, the safety net, the keys, and what this program is.
+//! Settings (Game Settings on the ribbon): motion, text size, sound,
+//! Advanced mode, the game and mods folders, the panels, and the keys.
 use super::theme::{self, Btn, Ctx, Icon};
 use super::workshop::Motion;
 use super::{Kit, SIDE_W, STATUS_Y, TOP_H, Ui};
@@ -164,24 +164,17 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Btn::Plain,
         Some(Ui::OpenModsFolder),
     );
-    // The safety net.
+    // The panels.
     let r = [left, TOP_H + 300., col, 150.];
-    section(c, r, "Safety net");
+    section(c, r, "Panels");
     let (x, y) = (r[0] + 18., r[1] + 42.);
-    c.para(Face::Plain, 13.5, [x, y], r[2] - 36., "A restore point is made before every change in the Library. Verify checks the game and every mod; Repair puts the mod list back in order. The game's own files are never written.", theme::SOFT, 3);
+    c.para(Face::Plain, 13.5, [x, y], r[2] - 36., "The Explorer, Properties and Output can be closed with their X and brought back from the View tab. Reset puts all three back.", theme::SOFT, 3);
     c.button(
         [x, y + 62., 150., 34.],
-        "Restore points",
+        "Reset layout",
         Some(Icon::Restore),
         Btn::Plain,
-        Some(Ui::Points),
-    );
-    c.button(
-        [x + 160., y + 62., 160., 34.],
-        "Verify & repair",
-        Some(Icon::Shield),
-        Btn::Plain,
-        Some(Ui::Verify),
+        Some(Ui::ResetLayout),
     );
     // Keys.
     let r = [right, TOP_H + 300., col, 150.];
@@ -190,7 +183,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         ("Ctrl+K", "Search and go anywhere"),
         ("F5", "Play"),
         ("Ctrl+Z / Ctrl+Y", "Undo / redo in the Studio"),
-        ("Ctrl+1 to 4", "Home, Library, Studio, Share"),
+        ("Ctrl+1 to 4", "Home, Projects, Editor, Export"),
         ("Tab, Enter, Esc", "Move, press, leave"),
     ];
     for (i, (key, what)) in keys.iter().enumerate() {
@@ -206,30 +199,13 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             1.,
         );
     }
-    // About.
-    let r = [
-        left,
-        TOP_H + 466.,
-        paint::W - X - 32.,
-        STATUS_Y - TOP_H - 482.,
-    ];
-    section(c, r, "About");
-    let lines = [
-        format!("Mythril Workshop {} · \"Mythril Workshop\" is a working title, not checked yet against other tools' names.", env!("CARGO_PKG_VERSION")),
-        "An unofficial fan project, not affiliated with Square Enix or Disney. No logos, art or fonts of theirs are used in this program.".to_owned(),
-        "Mods made here hold only your changes, never the game's files. Everything works offline: sharing means exporting a .kh2mod file.".to_owned(),
-        "Builds mods for the original game through this project's own mod loader, on Windows first.".to_owned(),
-    ];
-    let mut y = r[1] + 40.;
-    for line in lines {
-        y += c.para(
-            Face::Plain,
-            13.5,
-            [r[0] + 18., y],
-            r[2] - 36.,
-            &line,
-            theme::SOFT,
-            2,
-        ) + 2.;
-    }
+    c.write(
+        Face::Plain,
+        12.,
+        [X, STATUS_Y - 24.],
+        0.,
+        "KH2 Mod Studio · an unofficial fan project, not affiliated with Square Enix or Disney. About has more.",
+        theme::FAINT,
+        1.,
+    );
 }

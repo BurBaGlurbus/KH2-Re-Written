@@ -160,7 +160,6 @@ impl ModsMenu {
             super::check_against(&mut self.entries, known);
         }
         self.state = super::load_state(&self.data_dir);
-        self.state.arrange(&mut self.entries);
         self.lost = super::active_files(&self.entries, &self.state).1;
         self.cursor = match chosen.and_then(|id| self.entries.iter().position(|e| e.id() == id)) {
             Some(i) => i,

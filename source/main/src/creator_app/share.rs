@@ -6,13 +6,22 @@
 //! reads) into the mods folder's `exported` folder; nothing is uploaded.
 //! The page's extra fields live in `mod.json`, which the game reads past.
 use super::theme::{self, Btn, Ctx, Icon, grow};
-use super::workshop::TAGS;
 use super::{Field, Kit, Purpose, SIDE_W, STATUS_Y, TOP_H, Ui, actions, pages};
 use crate::launcher::paint::{self, Face};
 use serde_json::Value;
 use std::path::Path;
 
 const X: f32 = SIDE_W + 28.;
+
+/// The kinds a shared mod can say it is (its `mod.json` `tags`).
+pub const TAGS: [&str; 6] = [
+    "Gameplay",
+    "Visual",
+    "Audio",
+    "Text",
+    "Boss",
+    "Quality-of-life",
+];
 const LEFT_W: f32 = 560.;
 const PREVIEW_X: f32 = X + LEFT_W + 24.;
 
@@ -399,7 +408,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         [X, by, 170., 42.],
         "Export .kh2mod",
         Some(Icon::Export),
-        Btn::Gold,
+        Btn::Primary,
         ready.then_some(Ui::ShareExport),
     );
     let (icon, colour, words) = if let Some(first) = left.first() {
@@ -604,30 +613,14 @@ fn preview(
             1.,
         );
     }
-    let by = r[1] + r[3] - 56.;
-    c.button(
-        [x, by, 230., 38.],
-        "Install in Mythril Workshop",
-        Some(Icon::Plus),
-        Btn::Gold,
-        None,
-    );
-    c.write(
+    let by = r[1] + r[3] - 46.;
+    c.para(
         Face::Plain,
-        12.,
-        [x + 244., by + 4.],
-        0.,
-        "Links come later.",
+        12.5,
+        [x, by],
+        r[2] - 48.,
+        "Players add the exported .kh2mod to their mods folder; the game's Mods screen turns it on.",
         theme::FAINT,
-        1.,
-    );
-    c.write(
-        Face::Plain,
-        12.,
-        [x + 244., by + 20.],
-        0.,
-        "For now players get the file.",
-        theme::FAINT,
-        1.,
+        2,
     );
 }

@@ -1,224 +1,101 @@
-//! The Studio's drawing: its tool strip (tools, New, Before/After, Undo,
-//! History, raw data), the explorer on the left, the live preview in the
-//! middle (what the selection is, its check, an attack's timeline, an
-//! item's numbers before and after, a text's old and new words), the
-//! properties on the right, and the pick-list and history over them.
+//! The editor's drawing: the Explorer (the open project's parts and the
+//! game's assets) and the Properties of the selection, docked on the
+//! right; in the centre, what the selection is with its check and a live
+//! preview (an attack's timeline, an item's numbers before and after, a
+//! text's old and new words); the pick-list and history over them.
 use super::theme::{self, Btn, Ctx, Icon, grow};
 use super::{
-    CARD_H, EXPLORER_W, EXPLORER_X, HELP_Y, Kind, Kit, MIDDLE_X, NodeKind, PICK, PICK_ROW,
-    PICK_ROWS, PICK_TOP, PROP_ROW, PROP_ROWS, PROP_TOP, PROP_VALUE_X, PROPS_X, STATUS_Y, STRIP_H,
-    STUDIO_Y, Sel, TIMELINE_Y, TOP_H, TRACK_H, TRACK_STEP, TRACK_TOP, TREE_ROW, TREE_ROWS,
-    TREE_TOP, Tool, Ui, inside, pages, recipe_of, tables, timeline,
+    CARD_H, Field, Kind, Kit, Layout, NodeKind, PANEL_HEAD, PICK, PICK_ROW, PICK_ROWS, PICK_TOP,
+    PROP_ROW, Panel, Purpose, Sel, TRACK_H, TRACK_STEP, TREE_ROW, Ui, inside, pages, recipe_of,
+    tables, timeline,
 };
-use crate::launcher::paint::{self, Face};
+use crate::launcher::paint::Face;
 use serde_json::Value;
 
-/// The Studio's tool tabs, for the strip of every tool.
-pub fn strip(k: &Kit, c: &mut Ctx) {
-    let y = TOP_H;
-    c.fill(
-        [super::SIDE_W, y, paint::W - super::SIDE_W, STRIP_H],
-        theme::PANEL,
-        0.7,
+/// A filter box at the top of a panel.
+fn filter(k: &Kit, c: &mut Ctx, r: [f32; 4], field: Field, value: &str, hint: &str) {
+    let typing = k
+        .typing
+        .as_ref()
+        .filter(|t| matches!(t.purpose, Purpose::Ws(f) if f == field))
+        .map(|t| t.text.as_str());
+    c.field(
+        [r[0] + 6., r[1] + PANEL_HEAD + 5., r[2] - 12., 24.],
+        "",
+        value,
+        hint,
+        typing,
+        Ui::Type(field),
+        false,
     );
-    c.fill(
-        [
-            super::SIDE_W,
-            y + STRIP_H - 1.,
-            paint::W - super::SIDE_W,
-            1.,
-        ],
-        theme::LINE,
-        1.,
-    );
-    let tabs = [
-        (Tool::Project, Icon::Studio, "Project"),
-        (Tool::Assets, Icon::Search, "Assets"),
-        (Tool::Log, Icon::Log, "Play log"),
-        (Tool::Models, Icon::Model, "Models (later)"),
-    ];
-    let mut x = super::SIDE_W + 12.;
-    for (tool, icon, word) in tabs {
-        let w = c.measure(Face::Body, 13.5, word) + 42.;
-        let r = [x, y + 7., w, 30.];
-        let on = k.tool == tool;
-        let (hot, _) = c.hit(r, Ui::Tool(tool), 8.);
-        if on {
-            c.round(r, 8., theme::SELECT, 1.);
-        } else if hot {
-            c.round(r, 8., theme::RAISED, 1.);
-        }
-        c.icon(
-            icon,
-            [r[0] + 16., r[1] + 15.],
-            13.,
-            if on { theme::SKY } else { theme::SOFT },
-            1.,
-        );
-        c.write(
-            Face::Body,
-            13.5,
-            [r[0] + 30., r[1] + 6.],
-            0.,
-            word,
-            if on { theme::INK } else { theme::SOFT },
-            1.,
-        );
-        x += w + 6.;
-    }
-    if k.tool != Tool::Project {
+}
+
+pub fn explorer(k: &Kit, c: &mut Ctx) {
+    let l = Layout::of(k);
+    let Some(r) = l.explorer else {
         return;
-    }
-    // The project's actions, on the right.
-    let has_project = super::mod_of(&k.sel).is_some();
-    let mut x = paint::W - 16.;
-    let mut put = |_: &mut Ctx, w: f32| {
-        x -= w;
-        let r = [x, y + 7., w, 30.];
-        x -= 6.;
-        r
     };
-    if k.store.advanced {
-        let r = put(c, 30.);
-        c.icon_button(
-            r,
-            Icon::Code,
-            if k.raw {
-                "Back to the fields"
-            } else {
-                "Show raw data"
-            },
-            k.raw,
-            Some(Ui::Raw(!k.raw)),
-        );
-    }
-    let history = super::HISTORY.lock().map(|h| h.len()).unwrap_or(0);
-    let r = put(c, 30.);
-    c.icon_button(
+    super::shell::panel_frame(c, r, "Explorer", Some(Panel::Explorer));
+    filter(
+        k,
+        c,
         r,
-        Icon::History,
-        "History",
-        k.history_open,
-        Some(Ui::History),
+        Field::ExplorerFilter,
+        &k.explorer_filter,
+        "Filter the project and assets",
     );
-    let r = put(c, 30.);
-    c.icon_button(
-        r,
-        Icon::Redo,
-        "Redo (Ctrl+Y)",
-        false,
-        (!k.redo.is_empty()).then_some(Ui::Redo),
-    );
-    let r = put(c, 30.);
-    c.icon_button(
-        r,
-        Icon::Undo,
-        "Undo (Ctrl+Z)",
-        false,
-        (history > 0).then_some(Ui::Undo),
-    );
-    // Before / After.
-    let r = put(c, 150.);
-    let half = [r[0], r[1], r[2] / 2., r[3]];
-    c.round(r, 8., theme::LINE, 1.);
-    c.round(grow(r, -1.), 7., theme::BG, 1.);
-    for (i, (word, before)) in [("Before", true), ("After", false)].iter().enumerate() {
-        let rr = [
-            half[0] + i as f32 * half[2] + 2.,
-            half[1] + 2.,
-            half[2] - 4.,
-            half[3] - 4.,
-        ];
-        let on = k.before == *before;
-        c.hit(rr, Ui::Before(*before), 6.);
-        if on {
-            c.round(rr, 6., theme::SELECT, 1.);
-        }
-        let ty = c.mid(rr[1], rr[3], 13.);
-        c.write(
-            Face::Body,
-            13.,
-            [rr[0] + rr[2] / 2., ty],
-            0.5,
-            word,
-            if on { theme::INK } else { theme::SOFT },
-            1.,
-        );
-    }
-    let r = put(c, 84.);
-    c.button(r, "New", Some(Icon::Plus), Btn::Plain, Some(Ui::StudioNew));
-    let _ = has_project;
-}
-
-pub fn workspace(k: &Kit, c: &mut Ctx) {
-    strip(k, c);
-    explorer(k, c);
-    properties(k, c);
-    middle(k, c);
-}
-
-fn explorer(k: &Kit, c: &mut Ctx) {
-    let h = STATUS_Y - STUDIO_Y;
-    c.fill([EXPLORER_X, STUDIO_Y, EXPLORER_W, h], theme::PANEL, 1.);
-    c.fill(
-        [EXPLORER_X + EXPLORER_W - 1., STUDIO_Y, 1., h],
-        theme::LINE,
-        1.,
-    );
-    c.label([EXPLORER_X + 14., STUDIO_Y + 12.], "Your projects");
+    let (top, rows) = l.tree();
     let mouse = c.mouse;
-    for (shown, i) in (k.tree_scroll..(k.tree_scroll + TREE_ROWS).min(k.tree.len())).enumerate() {
+    for (shown, i) in (k.tree_scroll..(k.tree_scroll + rows).min(k.tree.len())).enumerate() {
         let node = &k.tree[i];
-        let y = TREE_TOP + shown as f32 * TREE_ROW;
-        let r = [EXPLORER_X + 6., y, EXPLORER_W - 13., TREE_ROW - 2.];
+        let y = top + shown as f32 * TREE_ROW;
+        let row = [r[0] + 4., y, r[2] - 8., TREE_ROW - 1.];
         let on = match (&node.kind, &k.sel) {
             (NodeKind::Mod(folder, _), Sel::Mod(sel)) => folder == sel,
             (NodeKind::Open(Sel::Attack(file)), Sel::Hit(sel, _)) => file == sel,
             (NodeKind::Open(open), sel) => open == sel,
+            (NodeKind::Asset(kind, ..), _) => {
+                k.place == super::Place::Studio
+                    && k.tool == super::Tool::Assets
+                    && k.asset_kind == Some(*kind)
+            }
             _ => false,
         };
-        let hot = mouse.is_some_and(|m| inside(r, m)) && !matches!(node.kind, NodeKind::Group);
+        let clickable = !matches!(node.kind, NodeKind::Group(_));
+        let hot = clickable && mouse.is_some_and(|m| inside(row, m));
         if on {
-            c.round(r, 7., theme::SELECT, 1.);
+            c.round(row, 3., theme::SELECT, 1.);
         } else if hot {
-            c.round(r, 7., theme::RAISED, 1.);
+            c.round(row, 3., theme::RAISED, 1.);
         }
-        let x = EXPLORER_X + 16. + f32::from(node.depth) * 14.;
-        let ty = c.mid(y, TREE_ROW - 2., 14.);
+        let x = r[0] + 12. + f32::from(node.depth) * 14.;
+        let cy = y + TREE_ROW / 2. - 0.5;
+        let ty = c.mid(y, TREE_ROW - 1., 13.);
+        let room = r[0] + r[2] - x - 40.;
+        let text = |c: &mut Ctx, at: f32, face: Face, words: &str, ink: u32| {
+            let words = c.fit(face, 13., words, room - (at - x));
+            c.write(face, 13., [at, ty], 0., &words, ink, 1.);
+        };
         match &node.kind {
-            NodeKind::Mod(_, open) => {
+            NodeKind::Mod(_, open) | NodeKind::Assets(open) => {
                 c.icon(
                     if *open { Icon::Down } else { Icon::Right },
-                    [x + 4., y + 12.],
-                    9.,
+                    [x + 3., cy],
+                    8.,
                     theme::SOFT,
                     1.,
                 );
-                c.icon(
-                    Icon::Box,
-                    [x + 20., y + 12.],
-                    13.,
-                    if on { theme::SKY } else { theme::SOFT },
-                    1.,
-                );
-                let label = c.fit(
-                    Face::Body,
-                    14.,
-                    &node.label,
-                    EXPLORER_X + EXPLORER_W - x - 44.,
-                );
-                c.write(Face::Body, 14., [x + 32., ty], 0., &label, theme::INK, 1.);
+                let icon = if matches!(node.kind, NodeKind::Mod(..)) {
+                    Icon::Box
+                } else {
+                    Icon::Map
+                };
+                c.icon(icon, [x + 18., cy], 13., theme::SKY, 1.);
+                text(c, x + 30., Face::Body, &node.label, theme::INK);
             }
-            NodeKind::Group => {
-                c.write(
-                    Face::Body,
-                    11.,
-                    [x, ty + 2.],
-                    0.,
-                    &node.label.to_uppercase(),
-                    theme::FAINT,
-                    1.,
-                );
+            NodeKind::Group(icon) => {
+                c.icon(*icon, [x + 6., cy], 12., theme::ACCENT_HI, 1.);
+                text(c, x + 18., Face::Body, &node.label, theme::SOFT);
             }
             NodeKind::Open(sel) => {
                 let icon = match sel {
@@ -227,47 +104,59 @@ fn explorer(k: &Kit, c: &mut Ctx) {
                     Sel::Text(_) => Icon::Text,
                     _ => Icon::Attack,
                 };
-                c.icon(icon, [x + 6., y + 12.], 12., theme::SOFT, 1.);
-                let label = c.fit(
-                    Face::Plain,
-                    14.,
-                    &node.label,
-                    EXPLORER_X + EXPLORER_W - x - 44.,
-                );
-                c.write(Face::Plain, 14., [x + 18., ty], 0., &label, theme::INK, 1.);
+                c.icon(icon, [x + 6., cy], 11., theme::SOFT, 1.);
+                text(c, x + 18., Face::Plain, &node.label, theme::INK);
                 if node.mistake {
-                    c.icon(
-                        Icon::Warn,
-                        [EXPLORER_X + EXPLORER_W - 22., y + 12.],
-                        11.,
-                        theme::WARN,
-                        1.,
-                    );
+                    c.icon(Icon::Warn, [r[0] + r[2] - 18., cy], 11., theme::WARN, 1.);
                 }
             }
-            NodeKind::Do(_) => {
-                c.write(Face::Plain, 13.5, [x, ty], 0., &node.label, theme::SKY, 1.);
+            NodeKind::Do(_) => text(c, x, Face::Plain, &node.label, theme::SKY),
+            NodeKind::Later(_, icon) => {
+                c.icon(*icon, [x + 6., cy], 12., theme::FAINT, 1.);
+                text(c, x + 18., Face::Plain, &node.label, theme::FAINT);
+                c.write(
+                    Face::Plain,
+                    11.,
+                    [r[0] + r[2] - 12., ty + 1.],
+                    1.,
+                    "later",
+                    theme::FAINT,
+                    1.,
+                );
+            }
+            NodeKind::Asset(_, icon, count) => {
+                c.icon(*icon, [x + 6., cy], 12., theme::SOFT, 1.);
+                text(c, x + 18., Face::Plain, &node.label, theme::INK);
+                c.write(
+                    Face::Plain,
+                    11.,
+                    [r[0] + r[2] - 12., ty + 1.],
+                    1.,
+                    &count.to_string(),
+                    theme::FAINT,
+                    1.,
+                );
             }
         }
     }
-    if k.tree.len() <= 1 {
-        let y = TREE_TOP + 40.;
-        c.para(
+    if k.tree_scroll + rows < k.tree.len() {
+        c.write(
             Face::Plain,
-            13.5,
-            [EXPLORER_X + 16., y],
-            EXPLORER_W - 32.,
-            "No projects yet. Start one from Home, or with + New project.",
-            theme::SOFT,
-            4,
+            11.,
+            [r[0] + r[2] - 10., r[1] + r[3] - 16.],
+            1.,
+            "more below",
+            theme::FAINT,
+            1.,
         );
     }
 }
 
-fn properties(k: &Kit, c: &mut Ctx) {
-    let (w, h) = (paint::W - PROPS_X, STATUS_Y - STUDIO_Y);
-    c.fill([PROPS_X, STUDIO_Y, w, h], theme::PANEL, 1.);
-    c.fill([PROPS_X, STUDIO_Y, 1., h], theme::LINE, 1.);
+pub fn properties(k: &Kit, c: &mut Ctx) {
+    let l = Layout::of(k);
+    let Some(r) = l.props else {
+        return;
+    };
     let what = match &k.sel {
         Sel::None => String::new(),
         Sel::Mod(_) => " · project".into(),
@@ -277,24 +166,44 @@ fn properties(k: &Kit, c: &mut Ctx) {
         Sel::Item(_) => " · item".into(),
         Sel::Text(_) => " · text".into(),
     };
-    c.label(
-        [PROPS_X + 14., STUDIO_Y + 12.],
-        &format!("Properties{what}"),
+    super::shell::panel_frame(c, r, &format!("Properties{what}"), Some(Panel::Properties));
+    c.icon_button(
+        [r[0] + r[2] - 54., r[1] + 2., 24., 22.],
+        Icon::Code,
+        if k.raw {
+            "Back to the fields"
+        } else {
+            "Show raw data"
+        },
+        k.raw,
+        Some(Ui::Raw(!k.raw)),
     );
-    if k.raw && k.store.advanced {
-        raw(k, c, w);
+    filter(
+        k,
+        c,
+        r,
+        Field::PropsFilter,
+        &k.props_filter,
+        "Filter properties",
+    );
+    if k.raw {
+        raw(k, c, r);
         return;
     }
+    let (top, rows, help_y) = l.prop_rows();
+    let value_x = r[0] + (r[2] * 0.47).round();
+    let shown = super::shown_props(k);
+    let first = k.scroll.min(shown.len());
     let mouse = c.mouse;
-    for (shown, i) in (k.scroll..(k.scroll + PROP_ROWS).min(k.rows.len())).enumerate() {
+    for (line, &i) in shown.iter().skip(first).take(rows).enumerate() {
         let row = &k.rows[i];
-        let y = PROP_TOP + shown as f32 * PROP_ROW;
-        let r = [PROPS_X + 6., y, w - 12., PROP_ROW - 2.];
+        let y = top + line as f32 * PROP_ROW;
+        let rr = [r[0] + 4., y, r[2] - 8., PROP_ROW - 2.];
         if row.kind == Kind::Head {
             c.write(
                 Face::Body,
                 11.,
-                [PROPS_X + 14., y + 10.],
+                [r[0] + 12., y + 8.],
                 0.,
                 &row.label.to_uppercase(),
                 theme::FAINT,
@@ -304,31 +213,35 @@ fn properties(k: &Kit, c: &mut Ctx) {
         }
         let on = i == k.cursor;
         if on {
-            c.round(r, 7., theme::SELECT, 1.);
-            c.round([r[0], r[1] + 5., 2., r[3] - 10.], 1., theme::SKY, 1.);
-        } else if mouse.is_some_and(|m| inside(r, m)) {
-            c.round(r, 7., theme::RAISED, 1.);
+            c.round(rr, 3., theme::SELECT, 1.);
+            c.fill([rr[0], rr[1] + 4., 2., rr[3] - 8.], theme::SKY, 1.);
+        } else if mouse.is_some_and(|m| inside(rr, m)) {
+            c.round(rr, 3., theme::RAISED, 1.);
         }
         let pressed = matches!(row.kind, Kind::Do(_)) && row.value.is_empty();
-        let ty = c.mid(y, PROP_ROW - 2., 14.);
+        let ty = c.mid(y, PROP_ROW - 2., 13.);
         let room = if pressed {
-            w - 40.
+            r[2] - 30.
         } else {
-            PROP_VALUE_X - PROPS_X - 20.
+            value_x - r[0] - 18.
         };
-        let label = c.fit(Face::Plain, 14., &row.label, room);
+        let label = c.fit(Face::Plain, 13., &row.label, room);
         c.write(
             Face::Plain,
-            14.,
-            [PROPS_X + 14., ty],
+            13.,
+            [r[0] + 12., ty],
             0.,
             &label,
             if pressed { theme::SKY } else { theme::SOFT },
             1.,
         );
-        let typing = k.typing.as_ref().filter(|t| {
-            on && t.purpose.asks().is_none() && !matches!(t.purpose, super::Purpose::Ws(_))
-        });
+        if !pressed {
+            c.fill([value_x - 6., y + 4., 1., PROP_ROW - 10.], theme::LINE, 1.);
+        }
+        let typing = k
+            .typing
+            .as_ref()
+            .filter(|t| on && t.purpose.asks().is_none() && !matches!(t.purpose, Purpose::Ws(_)));
         let value = match typing {
             Some(t) => format!(
                 "{}{}",
@@ -341,85 +254,84 @@ fn properties(k: &Kit, c: &mut Ctx) {
             ),
             None => row.value.clone(),
         };
-        let room = paint::W - PROP_VALUE_X - 30.;
-        let value = c.fit(Face::Body, 14., &value, room);
+        let room = r[0] + r[2] - value_x - 24.;
+        let value = c.fit(Face::Body, 13., &value, room);
         c.write(
             Face::Body,
-            14.,
-            [PROP_VALUE_X, ty],
+            13.,
+            [value_x, ty],
             0.,
             &value,
             if typing.is_some() {
-                theme::GOLD
+                theme::SKY
             } else {
                 theme::INK
             },
             1.,
         );
-        let (cx, cy) = (paint::W - 18., y + PROP_ROW / 2. - 1.);
+        let (cx, cy) = (r[0] + r[2] - 14., y + PROP_ROW / 2. - 1.);
         match row.kind {
-            Kind::Pick { .. } => c.icon(Icon::Down, [cx, cy], 9., theme::SOFT, 1.),
-            Kind::Go(_) => c.icon(Icon::Right, [cx, cy], 9., theme::SOFT, 1.),
+            Kind::Pick { .. } => c.icon(Icon::Down, [cx, cy], 8., theme::SOFT, 1.),
+            Kind::Go(_) => c.icon(Icon::Right, [cx, cy], 8., theme::SOFT, 1.),
             _ => {}
         }
     }
     if k.rows.is_empty() {
         c.para(
             Face::Plain,
-            14.,
-            [PROPS_X + 16., PROP_TOP + 6.],
-            w - 32.,
-            "Choose something on the left to see and change its properties here.",
+            13.,
+            [r[0] + 12., top + 4.],
+            r[2] - 24.,
+            "Select something in the Explorer to see and change its properties here.",
             theme::SOFT,
             4,
         );
-    }
-    if k.scroll > 0 {
-        c.write(
+    } else if shown.is_empty() {
+        c.para(
             Face::Plain,
-            11.5,
-            [paint::W - 14., STUDIO_Y + 12.],
-            1.,
-            "more above",
-            theme::FAINT,
-            1.,
+            13.,
+            [r[0] + 12., top + 4.],
+            r[2] - 24.,
+            "No property by that name.",
+            theme::SOFT,
+            2,
         );
     }
-    if k.scroll + PROP_ROWS < k.rows.len() {
+    if first + rows < shown.len() {
         c.write(
             Face::Plain,
-            11.5,
-            [paint::W - 14., HELP_Y - 14.],
+            11.,
+            [r[0] + r[2] - 10., help_y - 14.],
             1.,
             "more below",
             theme::FAINT,
             1.,
         );
     }
-    c.fill([PROPS_X + 14., HELP_Y, w - 28., 1.], theme::LINE, 1.);
-    let help = k.rows.get(k.cursor).map_or("", |r| r.help.as_str());
+    c.fill([r[0] + 10., help_y, r[2] - 20., 1.], theme::LINE, 1.);
+    let help = k.rows.get(k.cursor).map_or("", |row| row.help.as_str());
     c.para(
         Face::Plain,
-        13.,
-        [PROPS_X + 14., HELP_Y + 10.],
-        w - 28.,
+        12.,
+        [r[0] + 12., help_y + 7.],
+        r[2] - 24.,
         help,
         theme::SOFT,
-        5,
+        3,
     );
     c.write(
         Face::Plain,
-        11.5,
-        [PROPS_X + 14., STATUS_Y - 22.],
+        11.,
+        [r[0] + 12., r[1] + r[3] - 15.],
         0.,
-        "Enter: change  ·  Left/Right: step  ·  Delete: the game's own",
+        "Enter: change  ·  Left/Right: step  ·  Delete: game's own",
         theme::FAINT,
         1.,
     );
 }
 
-/// The recipe as written, for Advanced mode.
-fn raw(k: &Kit, c: &mut Ctx, w: f32) {
+/// The recipe as written (View, Raw data).
+fn raw(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
     let Some(file) = super::recipe_of(&k.sel)
         .map(|(f, _)| f.to_path_buf())
         .or_else(|| super::mod_of(&k.sel).map(|f| f.join("mod.json")))
@@ -427,27 +339,30 @@ fn raw(k: &Kit, c: &mut Ctx, w: f32) {
         return;
     };
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let mut y = PROP_TOP + 4.;
-    for line in text.lines().take(30) {
-        let line = c.fit(Face::Mono, 12., line, w - 28.);
+    let mut y = r[1] + PANEL_HEAD + 38.;
+    for line in text.lines() {
+        if y > r[1] + r[3] - 52. {
+            break;
+        }
+        let line = c.fit(Face::Mono, 11.5, line, r[2] - 24.);
         c.write(
             Face::Mono,
-            12.,
-            [PROPS_X + 14., y],
+            11.5,
+            [r[0] + 12., y],
             0.,
             &line,
             theme::SOFT,
             1.,
         );
-        y += 17.;
+        y += 15.;
     }
     c.para(
         Face::Plain,
-        12.,
-        [PROPS_X + 14., STATUS_Y - 46.],
-        w - 28.,
+        11.5,
+        [r[0] + 12., r[1] + r[3] - 40.],
+        r[2] - 24.,
         &format!(
-            "{} (read only here; Open folder to edit it by hand)",
+            "{} (read only here; Files on the Home tab opens it)",
             file.display()
         ),
         theme::FAINT,
@@ -455,22 +370,57 @@ fn raw(k: &Kit, c: &mut Ctx, w: f32) {
     );
 }
 
+/// Before and After, for a recipe: the game's own or the change.
+fn before_after(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
+    let half = [r[0], r[1], r[2] / 2., r[3]];
+    c.round(r, 5., theme::LINE, 1.);
+    c.round(grow(r, -1.), 4., theme::BG_LOW, 1.);
+    for (i, (word, before)) in [("Before", true), ("After", false)].iter().enumerate() {
+        let rr = [
+            half[0] + i as f32 * half[2] + 2.,
+            half[1] + 2.,
+            half[2] - 4.,
+            half[3] - 4.,
+        ];
+        let on = k.before == *before;
+        c.hit(rr, Ui::Before(*before), 4.);
+        if on {
+            c.round(rr, 4., theme::SELECT, 1.);
+        }
+        let ty = c.mid(rr[1], rr[3], 12.5);
+        c.write(
+            Face::Body,
+            12.5,
+            [rr[0] + rr[2] / 2., ty],
+            0.5,
+            word,
+            if on { theme::INK } else { theme::SOFT },
+            1.,
+        );
+    }
+}
+
 /// The middle: what the selection is, its check, and its live preview.
-fn middle(k: &Kit, c: &mut Ctx) {
-    let (x, w) = (MIDDLE_X, PROPS_X - MIDDLE_X);
+pub fn middle(k: &Kit, c: &mut Ctx) {
+    let m = super::middle_rect(k);
+    let (x, w) = (m[0], m[2]);
+    let (top, tl, bottom) = (m[1], m[1] + CARD_H, m[1] + m[3]);
+    if recipe_of(&k.sel).is_some() {
+        before_after(k, c, [x + w - 174., top + 16., 154., 28.]);
+    }
     let (title, lines) = pages::summary(&k.sel, &k.game, &k.mods_dir);
-    let title = c.fit(Face::Bold, 24., &title, w - 48.);
+    let title = c.fit(Face::Bold, 22., &title, w - 230.);
     c.write(
         Face::Bold,
-        24.,
-        [x + 24., STUDIO_Y + 18.],
+        22.,
+        [x + 24., top + 16.],
         0.,
         &title,
         theme::INK,
         1.,
     );
-    let mut y = STUDIO_Y + 58.;
-    for line in lines.iter().take(4) {
+    let mut y = top + 54.;
+    for line in lines.iter().take(3) {
         y += c.para(
             Face::Plain,
             14.5,
@@ -500,12 +450,12 @@ fn middle(k: &Kit, c: &mut Ctx) {
                 "Ready: the game takes it.".to_owned(),
             ),
         };
-        let y = STUDIO_Y + CARD_H - 50.;
+        let y = tl - 46.;
         c.icon(icon, [x + 32., y + 10.], 13., colour, 1.);
         c.para(Face::Body, 14., [x + 46., y], w - 70., &line, colour, 2);
     }
-    c.fill([x, TIMELINE_Y, w, STATUS_Y - TIMELINE_Y], theme::BG, 0.55);
-    c.fill([x, TIMELINE_Y, w, 1.], theme::LINE, 1.);
+    c.fill([x, tl, w, bottom - tl], theme::BG_LOW, 1.);
+    c.fill([x, tl, w, 1.], theme::LINE, 1.);
     match &k.sel {
         Sel::Item(file) => item_preview(k, c, file),
         Sel::Text(file) => text_preview(k, c, file),
@@ -515,7 +465,9 @@ fn middle(k: &Kit, c: &mut Ctx) {
 
 /// An item as the menus would show it, with its numbers before and after.
 fn item_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
-    let (x, w) = (MIDDLE_X, PROPS_X - MIDDLE_X);
+    let m = super::middle_rect(k);
+    let (x, w) = (m[0], m[2]);
+    let (tl, bottom) = (m[1] + CARD_H, m[1] + m[3]);
     let v = pages::load(file);
     let game = |key: &str| {
         v.get("game")
@@ -525,14 +477,14 @@ fn item_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
             .to_owned()
     };
     c.label(
-        [x + 20., TIMELINE_Y + 12.],
+        [x + 20., tl + 10.],
         if k.before {
             "Preview · before (the game's own)"
         } else {
             "Preview · after (your change)"
         },
     );
-    let r = [x + 24., TIMELINE_Y + 40., w - 48., 300.];
+    let r = [x + 24., tl + 32., w - 48., (bottom - tl - 42.).min(300.)];
     c.panel(r, theme::BG_LOW);
     let (name, description) = if k.before {
         (game("name"), game("description"))
@@ -550,7 +502,7 @@ fn item_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
         Icon::Keyblade,
         [r[0] + 34., r[1] + 34.],
         26.,
-        theme::GOLD,
+        theme::ACCENT,
         1.,
     );
     c.write(
@@ -576,7 +528,7 @@ fn item_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
         ("Magic", "magic", "Magic"),
         ("AP", "ap", "AbilityPoints"),
     ];
-    let mut y = r[1] + 112.;
+    let mut y = r[1] + 96.;
     for (label, key, field) in numbers {
         let base = pages::item_base(&v, field).unwrap_or(0);
         let now = if k.before {
@@ -633,17 +585,21 @@ fn item_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
             theme::INK,
             1.,
         );
-        y += 34.;
+        y += 30.;
     }
-    c.para(Face::Plain, 12.5, [r[0] + 24., r[1] + r[3] - 44.], r[2] - 48., "A white mark shows the game's own value. Before and After switch between the game's item and yours.", theme::FAINT, 2);
+    if y + 30. < r[1] + r[3] {
+        c.para(Face::Plain, 12., [r[0] + 24., r[1] + r[3] - 36.], r[2] - 48., "A white mark shows the game's own value. Before and After switch between the game's item and yours.", theme::FAINT, 2);
+    }
 }
 
 /// A text recipe's words, the game's and the new.
 fn text_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
-    let (x, w) = (MIDDLE_X, PROPS_X - MIDDLE_X);
+    let m = super::middle_rect(k);
+    let (x, w) = (m[0], m[2]);
+    let (tl, bottom) = (m[1] + CARD_H, m[1] + m[3]);
     let v = pages::load(file);
     c.label(
-        [x + 20., TIMELINE_Y + 12.],
+        [x + 20., tl + 10.],
         if k.before {
             "Preview · before (the game's words)"
         } else {
@@ -656,11 +612,14 @@ fn text_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
         .cloned()
         .unwrap_or_default();
     if texts.is_empty() {
-        c.para(Face::Plain, 14., [x + 24., TIMELINE_Y + 44.], w - 48., "No text changed yet. Choose + Change another text on the right and search all of the game's text.", theme::SOFT, 3);
+        c.para(Face::Plain, 14., [x + 24., tl + 40.], w - 48., "No text changed yet. Choose + Change another text on the right and search all of the game's text.", theme::SOFT, 3);
         return;
     }
-    let mut y = TIMELINE_Y + 40.;
+    let mut y = tl + 34.;
     for t in texts.iter().take(8) {
+        if y + 40. > bottom {
+            break;
+        }
         let was = t.get("was").and_then(Value::as_str).unwrap_or("");
         let now = t.get("text").and_then(Value::as_str).unwrap_or("");
         let r = [x + 24., y, w - 48., 40.];
@@ -707,9 +666,11 @@ fn text_preview(k: &Kit, c: &mut Ctx, file: &std::path::Path) {
 }
 
 fn timeline_view(k: &Kit, c: &mut Ctx) {
-    let (x, w) = (MIDDLE_X, PROPS_X - MIDDLE_X);
+    let m = super::middle_rect(k);
+    let (x, w) = (m[0], m[2]);
+    let (tl, bottom) = (m[1] + CARD_H, m[1] + m[3]);
     c.label(
-        [x + 20., TIMELINE_Y + 12.],
+        [x + 20., tl + 10.],
         if k.before {
             "Timeline · before (the copied animation's own)"
         } else {
@@ -731,7 +692,7 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
         c.para(
             Face::Plain,
             14.5,
-            [x + 24., TIMELINE_Y + 44.],
+            [x + 24., tl + 40.],
             w - 48.,
             note,
             theme::SOFT,
@@ -753,7 +714,7 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
         c.write(
             Face::Plain,
             12.,
-            [PROPS_X - 18., TIMELINE_Y + 12.],
+            [x + w - 18., tl + 10.],
             1.,
             &words,
             theme::FAINT,
@@ -773,19 +734,15 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
         .enumerate()
         .filter(|(_, tr)| !k.before || tr.hit.is_none())
         .collect();
-    let bottom = TRACK_TOP + t.tracks.len() as f32 * TRACK_STEP;
+    let last = t.track_top + t.tracks.len() as f32 * TRACK_STEP;
     let mut frame = 0.;
     while frame <= t.frames {
         let at = t.x(frame);
-        c.fill(
-            [at, TIMELINE_Y + 46., 1., bottom - TIMELINE_Y - 46.],
-            theme::LINE,
-            0.8,
-        );
+        c.fill([at, tl + 44., 1., last - tl - 44.], theme::LINE, 0.8);
         c.write(
             Face::Plain,
             11.5,
-            [at + 3., TIMELINE_Y + 32.],
+            [at + 3., tl + 30.],
             0.,
             &pages::number(f64::from(frame)),
             theme::FAINT,
@@ -796,7 +753,10 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
     let held = k.drag.as_ref().map(|d| d.index);
     let mouse = c.mouse;
     for (row, track) in tracks {
-        let y = TRACK_TOP + row as f32 * TRACK_STEP;
+        let y = t.track_top + row as f32 * TRACK_STEP;
+        if y + TRACK_H > bottom - 22. {
+            break;
+        }
         let on = matches!((&k.sel, track.hit), (Sel::Hit(_, index), Some(hit)) if *index == hit);
         c.write(
             Face::Plain,
@@ -814,7 +774,7 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
         for bar in &track.bars {
             let r = t.bar(row, *bar);
             let Some(hit) = track.hit else {
-                c.round(r, 4., if track.whole { 0x2b4370 } else { 0x34406a }, 1.);
+                c.round(r, 3., if track.whole { 0x3a4458 } else { 0x444a58 }, 1.);
                 continue;
             };
             let hot = mouse.is_some_and(|m| inside([r[0] - 4., r[1], r[2] + 8., r[3]], m));
@@ -825,15 +785,15 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
                 r,
                 4.,
                 if hot || on {
-                    theme::GOLD_HI
+                    theme::ACCENT_HI
                 } else {
-                    theme::GOLD
+                    theme::ACCENT
                 },
                 1.,
             );
             if r[2] > 18. {
-                c.fill([r[0] + 3., r[1] + 4., 2., r[3] - 8.], 0x8a6f1e, 1.);
-                c.fill([r[0] + r[2] - 5., r[1] + 4., 2., r[3] - 8.], 0x8a6f1e, 1.);
+                c.fill([r[0] + 3., r[1] + 4., 2., r[3] - 8.], 0x1b4fa8, 1.);
+                c.fill([r[0] + r[2] - 5., r[1] + 4., 2., r[3] - 8.], 0x1b4fa8, 1.);
             }
             let frames = format!("{} - {}", bar[0], bar[1]);
             if c.measure(Face::Body, 11.5, &frames) + 20. < r[2] {
@@ -843,7 +803,7 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
                     [r[0] + r[2] / 2., c.mid(y, TRACK_H, 11.5)],
                     0.5,
                     &frames,
-                    theme::GOLD_INK,
+                    theme::ACCENT_INK,
                     1.,
                 );
             } else {
@@ -862,12 +822,12 @@ fn timeline_view(k: &Kit, c: &mut Ctx) {
     let note = if k.before {
         "Before: the animation's own hits and windows, as the game has them. After shows yours on top."
     } else {
-        "Drag a hit's gold bar to move it, or its ends to change its length. Frames are 60ths of a second."
+        "Drag a hit's blue bar to move it, or its ends to change its length. Frames are 60ths of a second."
     };
     c.write(
         Face::Plain,
         12.,
-        [x + 16., STATUS_Y - 22.],
+        [x + 16., bottom - 20.],
         0.,
         note,
         theme::FAINT,
@@ -979,8 +939,9 @@ pub fn pick_list(k: &Kit, c: &mut Ctx) {
 
 /// The Studio's history: every change, newest first; a click goes back to
 /// just before it.
-pub fn history(_k: &Kit, c: &mut Ctx) {
-    let r = [PROPS_X - 380., STUDIO_Y + 6., 400., 440.];
+pub fn history(k: &Kit, c: &mut Ctx) {
+    let m = super::middle_rect(k);
+    let r = [m[0] + m[2] - 410., m[1] + 6., 400., 440.];
     c.floating(r);
     c.write(
         Face::Bold,

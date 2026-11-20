@@ -1,7 +1,7 @@
 //! The first run, three steps with one decision each: find the game
 //! (Steam installs found by themselves, or Browse), check its files are the
-//! original ones (the launcher's own check; the Workshop never writes
-//! them), and pick a start: a first mod from a template, or the Library.
+//! original ones (the launcher's own check; the Studio never writes them),
+//! and make a first mod from a template.
 use super::theme::{self, Btn, Ctx, Icon};
 use super::{Kit, Place, Setup, Ui};
 use crate::launcher::install;
@@ -106,12 +106,12 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         13.,
         [r[0] + 32., r[1] + 26.],
         0.,
-        "MYTHRIL WORKSHOP · FIRST SETUP",
+        "KH2 MOD STUDIO · FIRST SETUP",
         theme::SKY,
         1.,
     );
     // The three steps.
-    let names = ["Find your game", "Check it's clean", "Pick a start"];
+    let names = ["Find your game", "Check it's clean", "Make my first mod"];
     for (i, name) in names.iter().enumerate() {
         let x = r[0] + 32. + i as f32 * 236.;
         let now = k.setup.step as usize;
@@ -163,7 +163,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 theme::INK,
                 1.,
             );
-            c.para(Face::Plain, 14.5, [x, y + 36.], w, "The Workshop builds mods for Kingdom Hearts II Final Mix from KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. It looked for it by itself.", theme::SOFT, 2);
+            c.para(Face::Plain, 14.5, [x, y + 36.], w, "KH2 Mod Studio makes mods for Kingdom Hearts II Final Mix from KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. It looked for it by itself.", theme::SOFT, 2);
             let mut ry = y + 96.;
             if k.setup.found.is_empty() {
                 c.icon(Icon::Warn, [x + 10., ry + 14.], 14., theme::WARN, 1.);
@@ -236,7 +236,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 [r[0] + r[2] - 162., by, 130., 40.],
                 "Next",
                 Some(Icon::Right),
-                Btn::Gold,
+                Btn::Primary,
                 k.setup.chosen.is_some().then_some(Ui::SetupNext),
             );
         }
@@ -250,7 +250,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 theme::INK,
                 1.,
             );
-            c.para(Face::Plain, 14.5, [x, y + 36.], w, "A quick check reads the game's files and compares them with the build this program knows. The Workshop never writes to them: mods are read in their place, and only while they are on.", theme::SOFT, 3);
+            c.para(Face::Plain, 14.5, [x, y + 36.], w, "A quick check reads the game's files and compares them with the build this program knows. The Studio never writes to them: a mod holds only your changes, read in their place while it is on.", theme::SOFT, 3);
             let ry = y + 120.;
             match (&k.setup.job, &k.setup.result) {
                 (Some(job), _) => {
@@ -341,7 +341,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                         [x, ry, 180., 40.],
                         "Check the files",
                         Some(Icon::Shield),
-                        Btn::Gold,
+                        Btn::Primary,
                         Some(Ui::SetupCheck),
                     );
                 }
@@ -368,7 +368,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 [r[0] + r[2] - 162., by, 130., 40.],
                 "Next",
                 Some(Icon::Right),
-                Btn::Gold,
+                Btn::Primary,
                 passed.then_some(Ui::SetupNext),
             );
         }
@@ -378,56 +378,35 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
                 22.,
                 [x, y],
                 0.,
-                "What would you like to do first?",
+                "Make your first mod",
                 theme::INK,
                 1.,
             );
-            let cards = [
-                (
-                    Icon::Star,
-                    "Make my first mod",
-                    "Opens a template: a new attack you can change and play in a test room.",
-                    Ui::SetupFirstMod,
-                ),
-                (
-                    Icon::Library,
-                    "Manage mods I already have",
-                    "Opens the Library: turn mods on and off, order them, settle conflicts.",
-                    Ui::SetupLibrary,
-                ),
-            ];
-            for (i, (icon, title, line, act)) in cards.into_iter().enumerate() {
-                let rr = [x + i as f32 * (w / 2. + 8.), y + 56., w / 2. - 8., 200.];
-                let (hot, focused) = c.hit(rr, act, theme::CORNER);
-                let lift = c.ease(&format!("start{i}"), if hot || focused { 1. } else { 0. });
-                let rr = [rr[0], rr[1] - lift * 3., rr[2], rr[3]];
-                c.panel(rr, theme::mix(theme::PANEL, theme::RAISED, lift));
-                c.icon(
-                    icon,
-                    [rr[0] + 40., rr[1] + 44.],
-                    30.,
-                    if i == 0 { theme::GOLD } else { theme::SKY },
-                    1.,
-                );
-                c.write(
-                    Face::Bold,
-                    18.,
-                    [rr[0] + 24., rr[1] + 84.],
-                    0.,
-                    title,
-                    theme::INK,
-                    1.,
-                );
-                c.para(
-                    Face::Plain,
-                    14.,
-                    [rr[0] + 24., rr[1] + 116.],
-                    rr[2] - 48.,
-                    line,
-                    theme::SOFT,
-                    3,
-                );
-            }
+            let rr = [x, y + 56., w, 200.];
+            let act = Ui::SetupFirstMod;
+            let (hot, focused) = c.hit(rr, act, theme::CORNER);
+            let lift = c.ease("start0", if hot || focused { 1. } else { 0. });
+            let rr = [rr[0], rr[1] - lift * 3., rr[2], rr[3]];
+            c.panel(rr, theme::mix(theme::PANEL, theme::RAISED, lift));
+            c.icon(Icon::Star, [rr[0] + 40., rr[1] + 44.], 30., theme::SKY, 1.);
+            c.write(
+                Face::Bold,
+                18.,
+                [rr[0] + 24., rr[1] + 84.],
+                0.,
+                "Make my first mod",
+                theme::INK,
+                1.,
+            );
+            c.para(
+                Face::Plain,
+                14.,
+                [rr[0] + 24., rr[1] + 116.],
+                rr[2] - 48.,
+                "Opens a template: a new attack for Sora that you can change, then play in a test room with an enemy.",
+                theme::SOFT,
+                3,
+            );
             let by = r[1] + r[3] - 64.;
             c.button(
                 [x, by, 100., 40.],
@@ -438,5 +417,13 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             );
         }
     }
-    c.write(Face::Plain, 12., [paint::W / 2., r[1] + r[3] + 18.], 0.5, "Mythril Workshop (working title) · an unofficial fan project, not affiliated with Square Enix or Disney", theme::FAINT, 1.);
+    c.write(
+        Face::Plain,
+        12.,
+        [paint::W / 2., r[1] + r[3] + 18.],
+        0.5,
+        "KH2 Mod Studio · an unofficial fan project, not affiliated with Square Enix or Disney",
+        theme::FAINT,
+        1.,
+    );
 }

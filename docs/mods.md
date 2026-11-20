@@ -134,7 +134,7 @@ Replacing a file's original pictures alone usually shows no change, because the 
 
 ### When two mods replace the same file
 
-Mods are listed in file-name order, and the one higher in the list keeps the file. A mod manager can set another order: the Mythril Workshop's Library writes it into `mods.json` as `order` (the mods it names first, in that order, the rest after in name order), and the game and its Mods screen follow it. The mod that lost it says so on the Mods screen, with the winner's name and how many files. Rename a mod's file to change the order; the game then treats it as a new mod, so it goes back to its default On or Off.
+Mods are listed in file-name order, and the one higher in the list keeps the file. The mod that lost it says so on the Mods screen, with the winner's name and how many files. Rename a mod's file to change the order; the game then treats it as a new mod, so it goes back to its default On or Off.
 
 ### Limits
 

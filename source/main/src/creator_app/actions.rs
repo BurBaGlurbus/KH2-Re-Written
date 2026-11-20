@@ -1,11 +1,13 @@
-//! What the Workshop's clicks, keys and palette do: moving between places,
-//! the Library's changes (each after a restore point), profiles, starting
-//! and stopping the game, templates, the Studio's history, Share's fields
-//! and export, and the small notes and problem cards that answer them.
-use super::workshop::{self, Store};
+//! What the Studio's clicks, keys, ribbon and palette do: moving between
+//! places, projects (new, open, duplicate, rename, delete), starting and
+//! stopping the game with the open project, templates, the editor's
+//! history, the panels and the Output, Share's fields and export, and the
+//! small notes and problem cards that answer them.
+use super::output::{self, From, Level};
+use super::workshop;
 use super::{
-    Act, Choice, Chooser, ErrorCard, Field, GameRun, Kit, Place, Purpose, Sel, Template, Toast,
-    Tool, Typing, Ui, Undo, pages, recipe, select, setup, tables, theme::Icon,
+    Act, Choice, Chooser, ErrorCard, Field, GameRun, Kit, Panel, Place, Purpose, Sel, Template,
+    Toast, Tool, Typing, Ui, Undo, pages, recipe, select, setup, tables, theme::Icon,
 };
 use creator::kit;
 use serde_json::{Value, json};
@@ -14,8 +16,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 pub fn toast(k: &mut Kit, text: impl Into<String>, undo: Option<Undo>) {
+    let text = text.into();
+    output::say(k, Level::Info, From::Studio, text.clone());
     k.toast = Some(Toast {
-        text: text.into(),
+        text,
         undo,
         at: k.now,
     });
@@ -23,6 +27,7 @@ pub fn toast(k: &mut Kit, text: impl Into<String>, undo: Option<Undo>) {
 
 pub fn fail(k: &mut Kit, what: &str, why: impl Into<String>, fix: Option<(String, Ui)>) {
     let why = why.into();
+    output::say(k, Level::Error, From::Studio, format!("{what} {why}"));
     k.error = Some(ErrorCard {
         what: what.into(),
         details: format!("{what}\n{why}"),
@@ -31,57 +36,11 @@ pub fn fail(k: &mut Kit, what: &str, why: impl Into<String>, fix: Option<(String
     });
 }
 
-/// The Library read again from the mods folder (the profile learns new
-/// mods), and the Workshop's file saved.
-pub fn reload_library(k: &mut Kit) {
-    k.library = Some(workshop::read_library(&k.mods_dir, &mut k.store));
+/// The project list read again from the mods folder, and the Studio's
+/// file saved.
+pub fn reload_projects(k: &mut Kit) {
+    k.projects = workshop::projects(&k.mods_dir);
     let _ = k.store.save(&k.state_dir);
-}
-
-/// A restore point before a Library change; changes close together share
-/// one. Its file, for Undo.
-fn point(k: &mut Kit, why: &str) -> Option<PathBuf> {
-    let newest = workshop::points(&k.state_dir).into_iter().next();
-    if let Some((file, p)) = &newest
-        && p.why == why
-        && workshop::now_secs().saturating_sub(p.when) < 60
-    {
-        return Some(file.clone());
-    }
-    match workshop::make_point(&k.state_dir, &k.mods_dir, &k.store, why) {
-        Ok(()) => workshop::points(&k.state_dir)
-            .into_iter()
-            .next()
-            .map(|(f, _)| f),
-        Err(e) => {
-            fail(k, "A restore point could not be made.", e, None);
-            None
-        }
-    }
-}
-
-/// The profile saved and carried to the game (`mods.json`).
-fn commit(k: &mut Kit) {
-    if let Err(e) = k.store.save(&k.state_dir) {
-        fail(k, "Your Library could not be saved.", e, None);
-        return;
-    }
-    if let Err(e) = workshop::apply_profile(&k.store, &k.state_dir) {
-        fail(
-            k,
-            "The game's list of mods could not be written.",
-            format!("{e} (in {})", k.state_dir.display()),
-            None,
-        );
-    }
-    reload_library(k);
-}
-
-fn card_name(k: &Kit, id: &str) -> String {
-    k.library
-        .as_ref()
-        .and_then(|l| l.cards.iter().find(|c| c.id == id))
-        .map_or_else(|| id.to_owned(), |c| c.name.clone())
 }
 
 /// A soft sound, when sound is on: `chime` for a finished build, else a
@@ -190,9 +149,8 @@ fn open_folder(path: &Path) {
     let _ = std::process::Command::new(program).arg(path).spawn();
 }
 
-/// Starts the game: with `project` as its only mod (a copy, so editing
-/// goes on), or with the active profile's mods. Its output is kept for the
-/// Studio's log.
+/// Starts the game with `project` as its only mod (a copy, so editing goes
+/// on). What it says goes to the Output.
 pub fn start_game(
     k: &mut Kit,
     project: Option<&Path>,
@@ -256,6 +214,7 @@ pub fn start_game(
         what,
         project: project.map(Path::to_path_buf),
         log,
+        lines: Vec::new(),
         started: k.now,
         card: true,
         args: args.to_vec(),
@@ -267,18 +226,23 @@ pub fn stop_game(k: &mut Kit) {
     if let Some(mut run) = k.run.take() {
         let _ = run.child.kill();
         let _ = run.child.wait();
-        k.last_log = run
-            .log
-            .lock()
-            .map(|l| l.iter().cloned().collect())
-            .unwrap_or_default();
+        k.last_log = run.lines;
     }
 }
 
-/// Play outside the Studio: the game's title with the active profile's
-/// mods on (the launcher's own start where the game cannot be checked).
-fn play_profile(k: &mut Kit) {
-    commit(k);
+/// Play from the game's title (the launcher's own start) with only the
+/// open project on.
+fn play_title(k: &mut Kit, folder: &Path) {
+    let found = kit::check(folder);
+    if let Some((file, problem)) = found.problems.first() {
+        fail(
+            k,
+            "The project cannot be played yet.",
+            format!("In {file}: {}", problem.sentence()),
+            None,
+        );
+        return;
+    }
     let dir = crate::launcher::install::data_dir();
     let settings = crate::launcher::install::load_settings(&dir);
     let args: Vec<std::ffi::OsString> = settings
@@ -290,34 +254,26 @@ fn play_profile(k: &mut Kit) {
         .and_then(|b| crate::launcher::install::test_args(&dir, "title", &b).ok())
         .map(|args| args.into_iter().map(Into::into).collect())
         .unwrap_or_default();
-    let what = format!(
-        "the game with \"{}\"{}",
-        k.store.active,
-        if args.is_empty() {
-            " (from the launcher)"
-        } else {
-            ""
-        }
-    );
-    if let Err(why) = start_game(k, None, &args, what) {
-        fail(
+    let what = format!("{} from the title", pages::mod_name(folder));
+    match start_game(k, Some(folder), &args, what) {
+        Ok(()) => toast(
+            k,
+            "Starting the game from its title with only this project on.",
+            None,
+        ),
+        Err(why) => fail(
             k,
             "The game could not be started.",
             why,
             Some(("Check the game again".into(), Ui::RerunSetup)),
-        );
-    } else {
-        toast(
-            k,
-            format!("Starting the game with the profile \"{}\".", k.store.active),
-            None,
-        );
+        ),
     }
 }
 
 /// The program's steady work each frame: the game started by Play, open
 /// file dialogs, the first run's check, saves to flash, notes to fade.
 pub fn tick(k: &mut Kit) {
+    output::follow(k);
     let saves = super::SAVES.load(Ordering::Relaxed);
     if saves != k.saves_seen {
         k.saves_seen = saves;
@@ -326,16 +282,14 @@ pub fn tick(k: &mut Kit) {
     if let Some(run) = k.run.as_mut()
         && let Ok(Some(status)) = run.child.try_wait()
     {
+        output::follow(k);
         let run = k.run.take().expect("run");
-        let lines: Vec<String> = run
-            .log
-            .lock()
-            .map(|l| l.iter().cloned().collect())
-            .unwrap_or_default();
+        let lines = run.lines.clone();
         k.last_log = lines.clone();
         if status.success() || k.now - run.started < 0.5 {
             toast(k, "The game closed.", None);
         } else {
+            output::say(k, Level::Error, From::Game, "The game closed unexpectedly.");
             let last = lines
                 .iter()
                 .rev()
@@ -346,7 +300,7 @@ pub fn tick(k: &mut Kit) {
             k.error = Some(ErrorCard {
                 what: "The game closed unexpectedly.".into(),
                 why: format!("Its last word: {last}"),
-                fix: Some(("Read the log".into(), Ui::Tool(Tool::Log))),
+                fix: Some(("Show the Output".into(), Ui::Panel(Panel::Output))),
                 details: format!(
                     "{} ({status})\n{}",
                     run.what,
@@ -381,7 +335,6 @@ pub fn tick(k: &mut Kit) {
 fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
     match purpose {
         Ui::SetupBrowse => setup::chosen(k, path),
-        Ui::LibInstall => dropped(k, &path),
         Ui::ShareCover => {
             if let Some(folder) = k.share_project.clone() {
                 let target = folder.join("logo.png");
@@ -423,30 +376,11 @@ fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
     }
 }
 
-/// A file dropped on the window (or chosen, or given when the program was
-/// opened): read for its preview card, which asks one question.
-pub fn dropped(k: &mut Kit, path: &Path) {
-    match workshop::take_in(&k.mods_dir, path) {
-        Ok(incoming) => {
-            k.incoming = Some(incoming);
-            k.chooser = None;
-        }
-        Err(why) => fail(
-            k,
-            "That file could not be added.",
-            why,
-            Some(("Choose another file".into(), Ui::LibInstall)),
-        ),
-    }
-}
-
 pub fn close_overlay(k: &mut Kit) {
     if k.chooser.is_some() {
         k.chooser = None;
     } else if k.pick.is_some() {
         k.pick = None;
-    } else if k.incoming.is_some() {
-        run(k, Ui::InstallNo);
     } else if k.error.is_some() {
         k.error = None;
     } else if k.history_open {
@@ -483,7 +417,7 @@ pub fn chooser_take(k: &mut Kit) {
     }
 }
 
-fn choice(label: impl Into<String>, detail: impl Into<String>, icon: Icon, act: Ui) -> Choice {
+pub fn choice(label: impl Into<String>, detail: impl Into<String>, icon: Icon, act: Ui) -> Choice {
     Choice {
         label: label.into(),
         detail: detail.into(),
@@ -496,11 +430,31 @@ fn choice(label: impl Into<String>, detail: impl Into<String>, icon: Icon, act: 
 fn palette(k: &Kit) -> Vec<Choice> {
     let mut all = vec![
         choice("Home", "Go to", Icon::Home, Ui::Go(Place::Home)),
-        choice("Library", "Go to", Icon::Library, Ui::Go(Place::Library)),
-        choice("Studio", "Go to", Icon::Studio, Ui::Go(Place::Studio)),
-        choice("Share", "Go to", Icon::Share, Ui::Go(Place::Share)),
+        choice(
+            "Projects",
+            "Open a project",
+            Icon::Folder,
+            Ui::Go(Place::Projects),
+        ),
+        choice("Editor", "Go to", Icon::Studio, Ui::Go(Place::Studio)),
+        choice(
+            "Package & export",
+            "Go to",
+            Icon::Export,
+            Ui::Go(Place::Share),
+        ),
         choice("Settings", "Go to", Icon::Settings, Ui::Go(Place::Settings)),
-        choice("Play", "Start the game (F5)", Icon::Play, Ui::Play),
+        choice("Tutorials", "Help", Icon::Play, Ui::Go(Place::Tutorials)),
+        choice("Plugins", "Go to", Icon::Box, Ui::Go(Place::Plugins)),
+        choice("About", "Help", Icon::Info, Ui::Go(Place::About)),
+        choice(
+            "Play",
+            "Test the project in the game (F5)",
+            Icon::Play,
+            Ui::Play,
+        ),
+        choice("Play from the title", "Test", Icon::Play, Ui::PlayTitle),
+        choice("Check the project", "Test", Icon::Shield, Ui::CheckProject),
         choice(
             "New project",
             "Start from nothing",
@@ -532,45 +486,32 @@ fn palette(k: &Kit) -> Vec<Choice> {
             Ui::Use(Template::Text),
         ),
         choice(
-            "Install a mod from a file",
-            "Library",
-            Icon::Export,
-            Ui::LibInstall,
-        ),
-        choice(
             "Asset browser",
-            "Studio tool",
+            "The game's assets",
             Icon::Search,
-            Ui::Tool(Tool::Assets),
+            Ui::Browse(None),
         ),
-        choice("Play log", "Studio tool", Icon::Log, Ui::Tool(Tool::Log)),
-        choice("Undo", "Studio (Ctrl+Z)", Icon::Undo, Ui::Undo),
-        choice("History", "Studio", Icon::History, Ui::History),
+        choice("Undo", "Editor (Ctrl+Z)", Icon::Undo, Ui::Undo),
+        choice("History", "Editor", Icon::History, Ui::History),
         choice(
-            "Restore points",
-            "Library safety net",
-            Icon::Restore,
-            Ui::Points,
-        ),
-        choice(
-            "Verify and repair",
-            "Library safety net",
-            Icon::Shield,
-            Ui::Verify,
-        ),
-        choice("New profile", "Profiles", Icon::Profile, Ui::ProfileNew),
-        choice(
-            "Copy this profile as a code",
-            "Profiles",
-            Icon::Copy,
-            Ui::ProfileExport,
+            "Explorer",
+            "Show or hide the panel",
+            Icon::List,
+            Ui::Panel(Panel::Explorer),
         ),
         choice(
-            "Add a profile from a code",
-            "Profiles",
-            Icon::Profile,
-            Ui::ProfileImport,
+            "Properties",
+            "Show or hide the panel",
+            Icon::Grid,
+            Ui::Panel(Panel::Properties),
         ),
+        choice(
+            "Output",
+            "Show or hide the panel",
+            Icon::Log,
+            Ui::Panel(Panel::Output),
+        ),
+        choice("Reset the layout", "View", Icon::Restore, Ui::ResetLayout),
         choice(
             if k.store.motion == workshop::Motion::Reduced {
                 "Allow motion"
@@ -596,41 +537,19 @@ fn palette(k: &Kit) -> Vec<Choice> {
             Ui::Sound(!k.store.sound),
         ),
         choice(
-            if k.store.advanced {
-                "Advanced mode off"
-            } else {
-                "Advanced mode on"
-            },
-            "Settings: raw data and recipe text",
-            Icon::Code,
-            Ui::Advanced(!k.store.advanced),
-        ),
-        choice(
             "Open the mods folder",
             "Settings",
             Icon::Folder,
             Ui::OpenModsFolder,
         ),
     ];
-    for p in &k.store.profiles {
-        if p.name != k.store.active {
-            all.push(choice(
-                format!("Switch to \"{}\"", p.name),
-                "Profiles",
-                Icon::Profile,
-                Ui::ProfileSwitch(p.name.clone()),
-            ));
-        }
-    }
-    if let Some(lib) = &k.library {
-        for c in &lib.cards {
-            all.push(choice(
-                c.name.clone(),
-                "Mod in your Library",
-                Icon::Library,
-                Ui::LibSelect(c.id.clone()),
-            ));
-        }
+    for p in &k.projects {
+        all.push(choice(
+            p.name.clone(),
+            "Project",
+            Icon::Box,
+            Ui::ProjOpen(p.folder.clone()),
+        ));
     }
     for node in &k.tree {
         if let super::NodeKind::Open(sel) = &node.kind {
@@ -645,7 +564,7 @@ fn palette(k: &Kit) -> Vec<Choice> {
     all
 }
 
-fn open_chooser(
+pub fn open_chooser(
     k: &mut Kit,
     title: &str,
     choices: Vec<Choice>,
@@ -663,7 +582,7 @@ fn open_chooser(
     });
 }
 
-/// Starts typing into one of the Workshop's fields, with what it holds.
+/// Starts typing into one of the Studio's fields, with what it holds.
 pub fn start_field(k: &mut Kit, field: Field) {
     let project = k.share_project.clone();
     let manifest = project
@@ -680,18 +599,23 @@ pub fn start_field(k: &mut Kit, field: Field) {
             .unwrap_or_default()
     };
     let (now, most) = match field {
-        Field::LibrarySearch => (k.lib_search.clone(), 40),
         Field::AssetSearch => (k.asset_filter.clone(), 40),
+        Field::ExplorerFilter => (k.explorer_filter.clone(), 40),
+        Field::PropsFilter => (k.props_filter.clone(), 40),
+        Field::OutputFilter => (k.output.filter.clone(), 60),
+        Field::ProjectRename => (
+            k.renaming
+                .as_deref()
+                .map(pages::mod_name)
+                .unwrap_or_default(),
+            48,
+        ),
         Field::ShareTitle => (text("name"), 48),
         Field::ShareDescription => (text("description"), 600),
         Field::ShareVersion => (text("version"), 16),
         Field::ShareAuthor => (text("author"), 40),
-        Field::ProfileRename => (k.store.active.clone(), 32),
-        Field::ProfileName | Field::ShareTag | Field::ShareDependency | Field::ProjectName => {
-            (String::new(), 40)
-        }
+        Field::ShareTag | Field::ShareDependency | Field::ProjectName => (String::new(), 40),
         Field::ShareChangelog => (String::new(), 120),
-        Field::ProfileCode => (String::new(), 8000),
     };
     k.typing = Some(Typing {
         text: now,
@@ -708,9 +632,18 @@ pub fn live_field(k: &mut Kit, field: Field) {
         .map(|t| t.text.clone())
         .unwrap_or_default();
     match field {
-        Field::LibrarySearch => {
-            k.lib_search = text;
-            k.lib_scroll = 0.;
+        Field::ExplorerFilter => {
+            k.explorer_filter = text;
+            k.tree_scroll = 0;
+            super::refresh(k);
+        }
+        Field::PropsFilter => {
+            k.props_filter = text;
+            k.scroll = 0;
+        }
+        Field::OutputFilter => {
+            k.output.filter = text;
+            k.output.back = 0;
         }
         Field::AssetSearch => {
             k.asset_filter = text;
@@ -742,7 +675,7 @@ fn write_manifest(k: &mut Kit, folder: &Path, key: &'static str, value: Option<V
     if let Err(e) = pages::save(&file, &m) {
         fail(k, "The project's details could not be saved.", e, None);
     }
-    reload_library(k);
+    reload_projects(k);
 }
 
 /// The version after `v`: its last number one higher ("1.0" to "1.1").
@@ -762,13 +695,15 @@ pub fn next_version(v: &str) -> String {
     }
 }
 
-/// Enter in one of the Workshop's fields.
+/// Enter in one of the Studio's fields.
 pub fn typed_field(k: &mut Kit, field: Field, text: String) {
     let text = text.trim().to_owned();
     let project = k.share_project.clone();
     match field {
-        Field::LibrarySearch => k.lib_search = text,
         Field::AssetSearch => k.asset_filter = text,
+        Field::ExplorerFilter | Field::PropsFilter | Field::OutputFilter => {
+            live_field(k, field);
+        }
         Field::ShareTitle | Field::ShareDescription | Field::ShareVersion | Field::ShareAuthor => {
             let key = match field {
                 Field::ShareTitle => "name",
@@ -833,77 +768,24 @@ pub fn typed_field(k: &mut Kit, field: Field, text: String) {
                     Ok(()) => toast(k, format!("Version {version}, noted."), Some(Undo::Studio)),
                     Err(e) => fail(k, "The version could not be saved.", e, None),
                 }
-                reload_library(k);
+                reload_projects(k);
             }
         }
-        Field::ProfileName => {
-            if !text.is_empty() {
-                let at = point(k, "New profile");
-                let name = k.store.free_name(&text);
-                let order = k.store.profile().order.clone();
-                // A new profile starts with every mod off: a clean start.
-                let enabled = order.iter().map(|id| (id.clone(), false)).collect();
-                k.store.profiles.push(workshop::Profile {
-                    name: name.clone(),
-                    enabled,
-                    order,
-                    settled: Vec::new(),
-                });
-                k.store.active = name.clone();
-                commit(k);
-                toast(
-                    k,
-                    format!("Made the profile \"{name}\", every mod off."),
-                    at.map(Undo::Point),
-                );
+        Field::ProjectRename => {
+            if let Some(folder) = k.renaming.take()
+                && !text.is_empty()
+            {
+                super::remember(&folder.join("mod.json"));
+                match workshop::rename(&folder, &text) {
+                    Ok(()) => {
+                        reload_projects(k);
+                        super::refresh(k);
+                        toast(k, format!("Renamed to \"{text}\"."), Some(Undo::Studio));
+                    }
+                    Err(e) => fail(k, "The project could not be renamed.", e, None),
+                }
             }
         }
-        Field::ProfileRename => {
-            if !text.is_empty() && text != k.store.active {
-                let name = k.store.free_name(&text);
-                k.store.profile_mut().name = name.clone();
-                k.store.active = name;
-                commit(k);
-            }
-        }
-        Field::ProfileCode => match workshop::read_code(&text) {
-            Ok(mut p) => {
-                let at = point(k, "Add a profile from a code");
-                p.name = k.store.free_name(&p.name);
-                let missing = p
-                    .order
-                    .iter()
-                    .filter(|id| p.enabled.get(*id) == Some(&true))
-                    .filter(|id| {
-                        !k.library
-                            .as_ref()
-                            .is_some_and(|l| l.cards.iter().any(|c| &c.id == *id))
-                    })
-                    .count();
-                let name = p.name.clone();
-                k.store.profiles.push(p);
-                k.store.active = name.clone();
-                commit(k);
-                let note = if missing > 0 {
-                    format!(
-                        " {missing} of its mods are not in your Library; get them from your friend."
-                    )
-                } else {
-                    String::new()
-                };
-                toast(
-                    k,
-                    format!("Added the profile \"{name}\".{note}"),
-                    at.map(Undo::Point),
-                );
-            }
-            Err(why) => fail(
-                k,
-                "That code could not be read.",
-                why,
-                Some(("Paste it again".into(), Ui::ProfileImport)),
-            ),
-        },
         Field::ProjectName => {
             if !text.is_empty() {
                 new_project(k, &text, Template::Blank);
@@ -912,22 +794,10 @@ pub fn typed_field(k: &mut Kit, field: Field, text: String) {
     }
 }
 
-/// A folder name in the mods folder no mod has.
-fn free_folder(k: &Kit, name: &str) -> PathBuf {
-    let base = kit::slug(name);
-    let mut folder = k.mods_dir.join(&base);
-    let mut n = 2;
-    while folder.exists() {
-        folder = k.mods_dir.join(format!("{base}-{n}"));
-        n += 1;
-    }
-    folder
-}
-
 /// A new project, named at once and saved, from a template; it opens in
 /// the Studio.
 fn new_project(k: &mut Kit, name: &str, template: Template) {
-    let folder = free_folder(k, name);
+    let folder = workshop::free_folder(&k.mods_dir, name);
     super::remember(&folder.join("mod.json"));
     if let Err(why) = kit::new(&folder, Some(name)) {
         fail(k, "The project could not be made.", why, None);
@@ -966,7 +836,7 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
         Template::Text => super::act(k, Act::NewText(folder.clone())),
         Template::Blank => {}
     }
-    reload_library(k);
+    reload_projects(k);
     toast(
         k,
         format!("Made the project \"{name}\". It is saved as you go."),
@@ -1104,7 +974,7 @@ fn undo_studio(k: &mut Kit) -> bool {
                 let folder = change.file.parent().unwrap_or(Path::new(".")).to_path_buf();
                 let aside = k
                     .mods_dir
-                    .join(workshop::SET_ASIDE)
+                    .join(workshop::DELETED)
                     .join(workshop::now_secs().to_string());
                 std::fs::create_dir_all(&aside).and_then(|()| {
                     std::fs::rename(&folder, aside.join(folder.file_name().unwrap_or_default()))
@@ -1140,7 +1010,7 @@ fn undo_studio(k: &mut Kit) -> bool {
     );
     k.pictures.remove(&change.file);
     super::refresh(k);
-    reload_library(k);
+    reload_projects(k);
     true
 }
 
@@ -1164,7 +1034,98 @@ fn redo_studio(k: &mut Kit) {
     }
     k.said = "Made the change again.".into();
     super::refresh(k);
-    reload_library(k);
+    reload_projects(k);
+}
+
+/// The templates New Project offers.
+fn new_project_menu(k: &mut Kit) {
+    let choices = vec![
+        choice(
+            "Blank project",
+            "Start from nothing",
+            Icon::Plus,
+            Ui::Use(Template::Blank),
+        ),
+        choice(
+            "Attack",
+            "A new move for Sora",
+            Icon::Attack,
+            Ui::Use(Template::Attack),
+        ),
+        choice(
+            "Spell",
+            "A new entry of the Magic menu",
+            Icon::Spell,
+            Ui::Use(Template::Spell),
+        ),
+        choice(
+            "Keyblade tweak",
+            "Numbers, ability, name",
+            Icon::Keyblade,
+            Ui::Use(Template::Keyblade),
+        ),
+        choice(
+            "Menu text",
+            "New words anywhere",
+            Icon::Text,
+            Ui::Use(Template::Text),
+        ),
+    ];
+    open_chooser(k, "New Project", choices, false, None);
+}
+
+/// Opens a project in the editor.
+fn open_project(k: &mut Kit, folder: PathBuf) {
+    if !folder.join("mod.json").is_file() {
+        reload_projects(k);
+        fail(
+            k,
+            "That project is not there any more.",
+            folder.display().to_string(),
+            None,
+        );
+        return;
+    }
+    if !k.open.contains(&folder) {
+        k.open.push(folder.clone());
+    }
+    k.tool = Tool::Project;
+    k.place = Place::Studio;
+    select(k, Sel::Mod(folder));
+}
+
+/// Opens a page or file in the system's own program.
+fn open_link(what: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", what])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(what).spawn();
+    }
+}
+
+/// The Studio's documentation: docs/creator-kit.md beside the program or
+/// in the checkout it was built in; the project's page where none is
+/// found.
+fn docs_file() -> Option<PathBuf> {
+    let starts = [
+        std::env::current_exe().ok(),
+        std::env::current_dir().ok().map(|d| d.join("x")),
+    ];
+    starts.into_iter().flatten().find_map(|start| {
+        start
+            .ancestors()
+            .skip(1)
+            .take(5)
+            .map(|up| up.join("docs").join("creator-kit.md"))
+            .find(|f| f.is_file())
+    })
 }
 
 /// Does what a click, Enter or a palette choice asked.
@@ -1173,8 +1134,8 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::Go(place) => {
             k.chooser = None;
             k.history_open = false;
-            if place == Place::Library {
-                reload_library(k);
+            if matches!(place, Place::Projects | Place::Home) {
+                reload_projects(k);
             }
             if place == Place::Share {
                 k.share_project = share_project(k);
@@ -1185,6 +1146,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
             }
             k.place = place;
         }
+        Ui::Tab(tab) => k.ribbon = tab,
         Ui::Play => {
             if k.run.is_some() {
                 if let Some(run) = k.run.as_mut() {
@@ -1197,12 +1159,21 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 );
                 return;
             }
-            if k.place == Place::Studio
-                && let Some(folder) = super::mod_of(&k.sel)
+            match super::current_project(k) {
+                Some(folder) => super::test_in_game(k, &folder),
+                None => fail(
+                    k,
+                    "There is no project to play.",
+                    "Play tests the open project in the game. Make or open a project first.",
+                    Some(("New Project".into(), Ui::NewProject)),
+                ),
+            }
+        }
+        Ui::PlayTitle => {
+            if k.run.is_none()
+                && let Some(folder) = super::current_project(k)
             {
-                super::test_in_game(k, &folder);
-            } else {
-                play_profile(k);
+                play_title(k, &folder);
             }
         }
         Ui::StopGame => {
@@ -1245,76 +1216,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         }
         Ui::Palette => {
             let choices = palette(k);
-            open_chooser(k, "Search the Workshop", choices, true, None);
-        }
-        Ui::ProfileMenu => {
-            let mut choices: Vec<Choice> = k
-                .store
-                .profiles
-                .iter()
-                .map(|p| {
-                    let on = p.enabled.values().filter(|v| **v).count();
-                    choice(
-                        p.name.clone(),
-                        if p.name == k.store.active {
-                            "In use".to_owned()
-                        } else {
-                            format!("{on} mods on")
-                        },
-                        if p.name == k.store.active {
-                            Icon::Check
-                        } else {
-                            Icon::Profile
-                        },
-                        Ui::ProfileSwitch(p.name.clone()),
-                    )
-                })
-                .collect();
-            choices.push(choice(
-                "New profile",
-                "Every mod off",
-                Icon::Plus,
-                Ui::ProfileNew,
-            ));
-            choices.push(choice(
-                "Duplicate this profile",
-                "",
-                Icon::Copy,
-                Ui::ProfileDuplicate,
-            ));
-            choices.push(choice(
-                "Rename this profile",
-                "",
-                Icon::Text,
-                Ui::ProfileRename,
-            ));
-            choices.push(choice(
-                "Copy as a code",
-                "To give a friend",
-                Icon::Export,
-                Ui::ProfileExport,
-            ));
-            choices.push(choice(
-                "Add from a code",
-                "From a friend",
-                Icon::Profile,
-                Ui::ProfileImport,
-            ));
-            if k.store.profiles.len() > 1 {
-                choices.push(choice(
-                    "Delete this profile",
-                    "Undo is offered",
-                    Icon::Close,
-                    Ui::ProfileDelete,
-                ));
-            }
-            open_chooser(
-                k,
-                "Profiles",
-                choices,
-                false,
-                Some([super::shell::PROFILE.0, super::TOP_H - 4.]),
-            );
+            open_chooser(k, "Search the Studio", choices, true, None);
         }
         Ui::Choice(i) => {
             if let Some(ch) = k.chooser.as_mut() {
@@ -1342,10 +1244,6 @@ pub fn run(k: &mut Kit, ui: Ui) {
             setup::finish(k);
             new_project(k, template_name(Template::Attack), Template::Attack);
         }
-        Ui::SetupLibrary => {
-            setup::finish(k);
-            run(k, Ui::Go(Place::Library));
-        }
         Ui::Resume => {
             if let Some(folder) = k
                 .store
@@ -1353,11 +1251,35 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 .clone()
                 .filter(|p| p.join("mod.json").is_file())
             {
-                if super::mod_of(&k.sel).as_ref() != Some(&folder) {
-                    select(k, Sel::Mod(folder));
-                }
-                k.tool = Tool::Project;
-                run(k, Ui::Go(Place::Studio));
+                open_project(k, folder);
+            }
+        }
+        Ui::NewProject => new_project_menu(k),
+        Ui::Recent => {
+            reload_projects(k);
+            let choices: Vec<Choice> = k
+                .projects
+                .iter()
+                .take(8)
+                .map(|p| {
+                    choice(
+                        p.name.clone(),
+                        p.edited.map(workshop::ago).unwrap_or_default(),
+                        Icon::Box,
+                        Ui::ProjOpen(p.folder.clone()),
+                    )
+                })
+                .collect();
+            if choices.is_empty() {
+                toast(k, "No projects yet: New Project starts one.", None);
+            } else {
+                open_chooser(
+                    k,
+                    "Recent Projects",
+                    choices,
+                    false,
+                    Some([super::SIDE_W + 4., 260.]),
+                );
             }
         }
         Ui::Use(template) => {
@@ -1367,278 +1289,66 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 new_project(k, template_name(template), template);
             }
         }
-        Ui::DismissTip(id) => {
-            k.store.tips_dismissed.push(id);
-            let _ = k.store.save(&k.state_dir);
+        Ui::Docs => match docs_file() {
+            Some(file) => open_link(&file.display().to_string()),
+            None => open_link(super::home::COMMUNITY),
+        },
+        Ui::Community => open_link(super::home::COMMUNITY),
+        Ui::Tutorial(i) => {
+            k.tutorial = i;
+            k.place = Place::Tutorials;
         }
-        Ui::LibSelect(id) => {
-            k.place = Place::Library;
-            k.lib_sel = if k.lib_sel.as_deref() == Some(id.as_str()) && k.chooser.is_none() {
-                None
-            } else {
-                Some(id)
-            };
-        }
-        Ui::LibGrab(id) => {
-            let y = k.mouse.at.map_or(0., |m| m[1]);
-            k.lib_drag = Some((id, y));
-        }
-        Ui::LibToggle(id) => {
-            let Some(lib) = &k.library else { return };
-            let Some(card) = lib.cards.iter().find(|c| c.id == id) else {
+        Ui::ProjOpen(folder) => open_project(k, folder),
+        Ui::ProjDuplicate(folder) => {
+            let Some(p) = k.projects.iter().find(|p| p.folder == folder).cloned() else {
                 return;
             };
-            if card.broken.is_some() {
-                fail(
-                    k,
-                    "This mod cannot be turned on.",
-                    card.broken.clone().unwrap_or_default(),
-                    Some(("Remove it".into(), Ui::LibRemove(id))),
-                );
-                return;
-            }
-            let on = !lib.on(card, k.store.profile());
-            let name = card.name.clone();
-            let at = point(k, "Library changes");
-            k.store.profile_mut().enabled.insert(id, on);
-            commit(k);
-            sound(k, false);
-            toast(
-                k,
-                format!(
-                    "{name} is {}. It takes effect the next time you press Play.",
-                    if on { "on" } else { "off" }
-                ),
-                at.map(Undo::Point),
-            );
-        }
-        Ui::LibMove(id, by) => {
-            let order = &mut k.store.profile_mut().order;
-            if let Some(i) = order.iter().position(|x| *x == id) {
-                let j = (i as i32 + by).clamp(0, order.len() as i32 - 1) as usize;
-                if i != j {
-                    let at = point(k, "Library changes");
-                    let order = &mut k.store.profile_mut().order;
-                    let item = order.remove(i);
-                    order.insert(j, item);
-                    commit(k);
-                    let _ = at;
-                    k.focus = Some(Ui::LibMove(id, by));
+            match workshop::duplicate(&k.mods_dir, &p) {
+                Ok(to) => {
+                    reload_projects(k);
+                    toast(
+                        k,
+                        format!("Made \"{} copy\" in {}.", p.name, pages::stem(&to)),
+                        None,
+                    );
                 }
+                Err(e) => fail(k, "The project could not be copied.", e, None),
             }
         }
-        Ui::LibGrid(grid) => {
-            k.store.library_grid = grid;
-            k.lib_scroll = 0.;
-            let _ = k.store.save(&k.state_dir);
+        Ui::ProjRename(folder) => {
+            k.renaming = Some(folder);
+            start_field(k, Field::ProjectRename);
         }
-        Ui::LibFilter(tag) => {
-            k.lib_filter = tag;
-            k.lib_scroll = 0.;
-        }
-        Ui::LibInstall => {
-            let start = dirs_downloads();
-            k.dialog = Some((
-                Ui::LibInstall,
-                crate::launcher::folder_dialog::open_file_named(
-                    "Install a mod",
-                    start.as_deref(),
-                    "Mods (.kh2mod, .zip)",
-                    &["kh2mod", "zip"],
+        Ui::ProjDelete(folder) => {
+            let name = pages::mod_name(&folder);
+            k.error = Some(ErrorCard {
+                what: format!("Delete \"{name}\"?"),
+                why: format!(
+                    "Its folder leaves the mods folder and is kept in {} there, so it can be brought back by hand. Exported .kh2mod files stay.",
+                    workshop::DELETED
                 ),
-            ));
+                fix: Some(("Delete".into(), Ui::ProjDeleteYes(folder))),
+                details: String::new(),
+            });
         }
-        Ui::LibRemove(id) => {
-            let Some(card) = k
-                .library
-                .as_ref()
-                .and_then(|l| l.cards.iter().find(|c| c.id == id))
-                .cloned()
-            else {
-                return;
-            };
-            let at = point(k, &format!("Remove {}", card.name));
-            match workshop::set_aside(&k.mods_dir, &card) {
+        Ui::ProjDeleteYes(folder) => {
+            let name = pages::mod_name(&folder);
+            match workshop::delete(&k.mods_dir, &folder) {
                 Ok(_) => {
-                    k.lib_sel = None;
-                    reload_library(k);
-                    toast(
-                        k,
-                        format!(
-                            "Removed {}. It is kept aside, so Undo brings it back.",
-                            card.name
-                        ),
-                        at.map(Undo::Point),
-                    );
+                    if super::mod_of(&k.sel).as_ref() == Some(&folder) {
+                        k.sel = Sel::None;
+                    }
+                    if k.store.last_project.as_ref() == Some(&folder) {
+                        k.store.last_project = None;
+                    }
+                    k.open.retain(|f| *f != folder);
+                    reload_projects(k);
+                    super::refresh(k);
+                    toast(k, format!("Deleted \"{name}\"."), None);
                 }
-                Err(e) => fail(k, "The mod could not be removed.", e, None),
+                Err(e) => fail(k, "The project could not be deleted.", e, None),
             }
         }
-        Ui::LibOpen(folder) => {
-            select(k, Sel::Mod(folder));
-            k.tool = Tool::Project;
-            run(k, Ui::Go(Place::Studio));
-        }
-        Ui::LibLetWin(winner_now, loser) => {
-            let at = point(k, "Library changes");
-            let p = k.store.profile_mut();
-            if let (Some(w), Some(l)) = (
-                p.order.iter().position(|x| *x == winner_now),
-                p.order.iter().position(|x| *x == loser),
-            ) {
-                let item = p.order.remove(l);
-                let w = if l < w { w - 1 } else { w };
-                p.order.insert(w, item);
-            }
-            p.settled
-                .retain(|[a, b]| !(a == &winner_now && b == &loser));
-            p.settled.push([loser.clone(), winner_now.clone()]);
-            commit(k);
-            let name = card_name(k, &loser);
-            toast(
-                k,
-                format!("{name} wins now. This profile remembers it."),
-                at.map(Undo::Point),
-            );
-        }
-        Ui::LibKeep(winner, loser) => {
-            let p = k.store.profile_mut();
-            p.settled.push([winner.clone(), loser]);
-            commit(k);
-            let name = card_name(k, &winner);
-            toast(
-                k,
-                format!("{name} keeps winning. This profile remembers it."),
-                None,
-            );
-        }
-        Ui::InstallYes(add) => {
-            let Some(incoming) = k.incoming.take() else {
-                return;
-            };
-            let at = point(k, &format!("Install {}", incoming.card.name));
-            match workshop::install(&k.mods_dir, &incoming) {
-                Ok(id) => {
-                    let p = k.store.profile_mut();
-                    p.enabled.insert(id.clone(), add);
-                    p.order.retain(|x| *x != id);
-                    p.order.push(id.clone());
-                    commit(k);
-                    k.lib_sel = Some(id);
-                    k.place = Place::Library;
-                    sound(k, false);
-                    toast(
-                        k,
-                        format!(
-                            "Installed {}{}.",
-                            incoming.card.name,
-                            if add {
-                                ", on in this profile"
-                            } else {
-                                ", off for now"
-                            }
-                        ),
-                        at.map(Undo::Point),
-                    );
-                }
-                Err(e) => fail(k, "The mod could not be installed.", e, None),
-            }
-        }
-        Ui::InstallNo => {
-            k.incoming = None;
-            let _ = std::fs::remove_dir_all(k.mods_dir.join(workshop::INCOMING));
-        }
-        Ui::ProfileSwitch(name) => {
-            if name != k.store.active {
-                let at = point(k, "Switch profile");
-                k.store.active = name.clone();
-                commit(k);
-                toast(
-                    k,
-                    format!("Using the profile \"{name}\"."),
-                    at.map(Undo::Point),
-                );
-            }
-        }
-        Ui::ProfileNew => start_field(k, Field::ProfileName),
-        Ui::ProfileDuplicate => {
-            let at = point(k, "Duplicate profile");
-            let mut p = k.store.profile().clone();
-            p.name = k.store.free_name(&format!("{} copy", p.name));
-            let name = p.name.clone();
-            k.store.profiles.push(p);
-            k.store.active = name.clone();
-            commit(k);
-            toast(k, format!("Made \"{name}\", a copy."), at.map(Undo::Point));
-        }
-        Ui::ProfileRename => start_field(k, Field::ProfileRename),
-        Ui::ProfileDelete => {
-            if k.store.profiles.len() > 1 {
-                let at = point(k, "Delete profile");
-                let gone = k.store.active.clone();
-                k.store.profiles.retain(|p| p.name != gone);
-                k.store.active = k.store.profiles[0].name.clone();
-                commit(k);
-                toast(k, format!("Deleted \"{gone}\"."), at.map(Undo::Point));
-            }
-        }
-        Ui::ProfileExport => {
-            let code = workshop::profile_code(k.store.profile());
-            if copy_text(&code) {
-                toast(
-                    k,
-                    "Profile code copied. Paste it to a friend; they add it with Add from a code.",
-                    None,
-                );
-            } else {
-                fail(k, "The code could not be copied.", code, None);
-            }
-        }
-        Ui::ProfileImport => start_field(k, Field::ProfileCode),
-        Ui::RestorePoint(file) => {
-            let point = std::fs::read(&file)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<workshop::Point>(&b).ok());
-            match point.map(|p| workshop::restore(&k.state_dir, &k.mods_dir, &p)) {
-                Some(Ok(said)) => {
-                    k.store = Store::load(&k.state_dir);
-                    reload_library(k);
-                    toast(k, said, None);
-                }
-                Some(Err(e)) => fail(k, "That restore point could not be used.", e, None),
-                None => fail(
-                    k,
-                    "That restore point could not be read.",
-                    file.display().to_string(),
-                    None,
-                ),
-            }
-        }
-        Ui::Points => {
-            let choices: Vec<Choice> = workshop::points(&k.state_dir)
-                .into_iter()
-                .map(|(file, p)| {
-                    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(p.when);
-                    choice(
-                        format!("Before \"{}\"", p.why),
-                        workshop::ago(when),
-                        Icon::Restore,
-                        Ui::RestorePoint(file),
-                    )
-                })
-                .collect();
-            if choices.is_empty() {
-                toast(
-                    k,
-                    "No restore points yet. One is made before every change in the Library.",
-                    None,
-                );
-            } else {
-                open_chooser(k, "Go back to a restore point", choices, false, None);
-            }
-        }
-        Ui::Verify => verify(k),
-        Ui::Repair => repair(k),
         Ui::Tool(tool) => {
             k.tool = tool;
             k.place = Place::Studio;
@@ -1646,7 +1356,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         }
         Ui::StudioNew => {
             let mut choices = Vec::new();
-            if let Some(folder) = super::mod_of(&k.sel) {
+            if let Some(folder) = super::current_project(k) {
                 choices.push(choice(
                     "Attack",
                     "A new move for Sora",
@@ -1707,15 +1417,77 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 None,
             );
         }
-        Ui::Raw(raw) => k.raw = raw,
+        Ui::Raw(raw) => {
+            k.raw = raw;
+            if raw && !k.store.advanced {
+                k.store.advanced = true;
+                let _ = k.store.save(&k.state_dir);
+            }
+        }
         Ui::Kit(a) => {
             k.place = Place::Studio;
+            k.tool = Tool::Project;
             super::act(k, a);
         }
         Ui::Select(sel) => {
             k.place = Place::Studio;
             k.tool = Tool::Project;
             select(k, sel);
+        }
+        Ui::Duplicate => {
+            let Some((file, kind)) =
+                super::recipe_of(&k.sel).map(|(f, kind)| (f.to_path_buf(), kind))
+            else {
+                return;
+            };
+            let mut v = pages::load(&file);
+            let name = v
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map_or_else(|| pages::stem(&file), str::to_owned);
+            if let Some(map) = v.as_object_mut() {
+                map.insert("name".into(), json!(format!("{name} copy")));
+            }
+            let folder = pages::mod_of(&file);
+            super::act(k, Act::Choose(super::Target::Create(folder, kind), v));
+            toast(k, format!("Made a copy of {name}."), Some(Undo::Studio));
+        }
+        Ui::DeleteSel => {
+            if let Some((file, _)) =
+                super::recipe_of(&k.sel).map(|(f, kind)| (f.to_path_buf(), kind))
+            {
+                k.armed = Some(file.clone());
+                super::act(k, Act::DeleteFile(file));
+                toast(k, "Deleted. Undo brings it back.", Some(Undo::Studio));
+            }
+        }
+        Ui::CheckProject => {
+            let Some(folder) = super::current_project(k) else {
+                return;
+            };
+            let found = kit::check(&folder);
+            let name = pages::mod_name(&folder);
+            if found.problems.is_empty() {
+                output::say(
+                    k,
+                    Level::Good,
+                    From::Check,
+                    format!("{name}: every part reads right."),
+                );
+            } else {
+                for (file, problem) in &found.problems {
+                    output::say(
+                        k,
+                        Level::Warn,
+                        From::Check,
+                        format!("{name}: {file}: {}", problem.sentence()),
+                    );
+                }
+            }
+            if !k.store.show_output {
+                k.store.show_output = true;
+                let _ = k.store.save(&k.state_dir);
+            }
         }
         Ui::AssetPick(i) => k.asset_cursor = i,
         Ui::AssetUse(i) => super::tools::use_asset(k, i),
@@ -1724,10 +1496,60 @@ pub fn run(k: &mut Kit, ui: Ui) {
             k.asset_cursor = 0;
             k.asset_scroll = 0;
         }
-        Ui::CopyLog => {
-            let lines = super::tools::log_lines(k).join("\n");
-            if copy_text(&lines) {
-                toast(k, "The log is copied.", None);
+        Ui::Browse(kind) => {
+            k.asset_kind = kind;
+            k.asset_cursor = 0;
+            k.asset_scroll = 0;
+            k.tool = Tool::Assets;
+            k.place = Place::Studio;
+            k.chooser = None;
+        }
+        Ui::ExplorerOpen(folder) => {
+            match folder {
+                Some(f) => {
+                    if k.open.contains(&f) {
+                        k.open.retain(|x| *x != f);
+                    } else {
+                        k.open.push(f);
+                    }
+                }
+                None => k.assets_open = !k.assets_open,
+            }
+            super::refresh(k);
+        }
+        Ui::Panel(panel) => {
+            let s = &mut k.store;
+            match panel {
+                Panel::Explorer => s.show_explorer = !s.show_explorer,
+                Panel::Properties => s.show_properties = !s.show_properties,
+                Panel::Output => s.show_output = !s.show_output,
+            }
+            let _ = k.store.save(&k.state_dir);
+            super::refresh(k);
+        }
+        Ui::ResetLayout => {
+            k.store.reset_layout();
+            let _ = k.store.save(&k.state_dir);
+            super::refresh(k);
+        }
+        Ui::OutLevelMenu => output::level_menu(k),
+        Ui::OutFromMenu => output::from_menu(k),
+        Ui::OutLevel(level) => {
+            k.output.level = level;
+            k.output.back = 0;
+        }
+        Ui::OutFrom(from) => {
+            k.output.from = from;
+            k.output.back = 0;
+        }
+        Ui::OutClear => {
+            k.output.lines.clear();
+            k.output.back = 0;
+        }
+        Ui::OutCopy => {
+            let text = output::text(k);
+            if copy_text(&text) {
+                toast(k, "The Output's lines are copied.", None);
             }
         }
         Ui::ShareProject(folder) => k.share_project = Some(folder),
@@ -1744,9 +1566,9 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 })
                 .collect();
             if choices.is_empty() {
-                toast(k, "Make a project first: Home, Start something new.", None);
+                toast(k, "Make a project first: New Project.", None);
             } else {
-                open_chooser(k, "Which project to share?", choices, true, None);
+                open_chooser(k, "Which project to export?", choices, true, None);
             }
         }
         Ui::ShareCover => {
@@ -1855,12 +1677,8 @@ pub fn run(k: &mut Kit, ui: Ui) {
         }
         Ui::ToastUndo => {
             let undo = k.toast.take().and_then(|t| t.undo);
-            match undo {
-                Some(Undo::Point(file)) => run(k, Ui::RestorePoint(file)),
-                Some(Undo::Studio) => {
-                    undo_studio(k);
-                }
-                None => {}
+            if let Some(Undo::Studio) = undo {
+                undo_studio(k);
             }
         }
         Ui::ErrorCopy => {
@@ -1878,116 +1696,4 @@ pub fn run(k: &mut Kit, ui: Ui) {
             run(k, *fix);
         }
     }
-}
-
-fn dirs_downloads() -> Option<PathBuf> {
-    std::env::home_dir()
-        .map(|h| h.join("Downloads"))
-        .filter(|p| p.is_dir())
-}
-
-/// Checks the game and the mods: whether the game's files are the build
-/// checked before, whether every mod reads, whether the game's list of mods
-/// is this profile's.
-fn verify(k: &mut Kit) {
-    reload_library(k);
-    let mut problems = Vec::new();
-    let dir = crate::launcher::install::data_dir();
-    let settings = crate::launcher::install::load_settings(&dir);
-    match settings.game_folder.as_deref() {
-        None => problems.push("The game has not been found yet.".to_owned()),
-        Some(folder) => {
-            if let Err(e) =
-                crate::launcher::install::quick_check(&dir, folder, settings.manifest.as_deref())
-            {
-                problems.push(match e {
-                    crate::launcher::install::CheckError::NeedsScan => {
-                        "The game's files changed since they were last checked (an update?)."
-                            .to_owned()
-                    }
-                    crate::launcher::install::CheckError::Rejected(why) => why,
-                });
-            }
-        }
-    }
-    let broken: Vec<String> = k
-        .library
-        .as_ref()
-        .map(|l| {
-            l.cards
-                .iter()
-                .filter(|c| c.broken.is_some())
-                .map(|c| c.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    if !broken.is_empty() {
-        problems.push(format!("{} cannot be read as a mod.", broken.join(", ")));
-    }
-    let state = crate::mods::load_state(&k.state_dir);
-    let p = k.store.profile();
-    if state.enabled != p.enabled || state.order != p.order {
-        problems.push("The game's list of mods is not this profile's.".into());
-    }
-    if problems.is_empty() {
-        toast(
-            k,
-            "All good: the game's files are the ones checked, and every mod reads.",
-            None,
-        );
-    } else {
-        k.error = Some(ErrorCard {
-            what: "Verify found something to fix.".into(),
-            why: problems.join(" "),
-            fix: Some(("Repair".into(), Ui::Repair)),
-            details: problems.join("\n"),
-        });
-    }
-}
-
-/// Puts things back in a clean state without touching the game's files
-/// (they are never written): the game's list of mods from this profile,
-/// unreadable mods set aside, half-written files cleared. A restore point
-/// first.
-fn repair(k: &mut Kit) {
-    let at = point(k, "Repair");
-    let mut done = Vec::new();
-    let broken: Vec<workshop::Card> = k
-        .library
-        .as_ref()
-        .map(|l| {
-            l.cards
-                .iter()
-                .filter(|c| c.broken.is_some())
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    for card in &broken {
-        if workshop::set_aside(&k.mods_dir, card).is_ok() {
-            done.push(format!("set {} aside", card.name));
-        }
-    }
-    let _ = std::fs::remove_dir_all(k.mods_dir.join(workshop::INCOMING));
-    for dir in [k.mods_dir.clone(), k.mods_dir.join(crate::mods::EXPORTED)] {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().ends_with(".part")
-                && std::fs::remove_file(e.path()).is_ok()
-            {
-                done.push("cleared a half-written file".into());
-            }
-        }
-    }
-    commit(k);
-    done.push("wrote the game's list of mods from this profile".into());
-    let dir = crate::launcher::install::data_dir();
-    let settings = crate::launcher::install::load_settings(&dir);
-    let needs_check = settings.game_folder.as_deref().is_none_or(|folder| {
-        crate::launcher::install::quick_check(&dir, folder, settings.manifest.as_deref()).is_err()
-    });
-    let mut said = format!("Repaired: {}.", done.join(", "));
-    if needs_check {
-        said.push_str(" The game itself needs checking again: Settings, Find the game again.");
-    }
-    toast(k, said, at.map(Undo::Point));
 }

@@ -45,7 +45,7 @@ pub enum Source {
     /// place).
     Installed(String),
     /// Text a Creator Kit recipe made when the mod was read (an item or text
-    /// recipe of the Mythril Workshop, written as the list an OpenKH mod
+    /// recipe of KH2 Mod Studio, written as the list an OpenKH mod
     /// would hold): a name for messages, and the bytes.
     Made { name: String, bytes: Arc<Vec<u8>> },
 }

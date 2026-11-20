@@ -1,5 +1,5 @@
-//! Recipes that change what the game already has, made in the Mythril
-//! Workshop's Studio: an item's numbers, name and description
+//! Recipes that change what the game already has, made in KH2 Mod
+//! Studio: an item's numbers, name and description
 //! (`create/items/<name>.json`, the Keyblade and item editor) and texts of a
 //! message file (`create/text/<name>.json`, the text and menu editor).
 //!

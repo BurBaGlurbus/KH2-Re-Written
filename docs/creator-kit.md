@@ -8,8 +8,8 @@ Status: on branch `wt/creator-tool`. **Built:** attack recipes (T736); the `kh2c
 unlocks an attack, `list abilities` and `preview` (T738); spell recipes, `add spell` and `list spells` (T739);
 an attack's animation speed and `list animations` (T740); names in place of numbers in attack recipes (T741);
 the window, `KH2RW Creator Kit.exe` (T742), laid out as a workspace with a timeline and "Test in game" (T743);
-the window as the Mythril Workshop, `Mythril Workshop.exe`: Home, Library, Studio and Share, and item and text
-recipes (T744).
+item and text recipes (T744); the window as KH2 Mod Studio, `KH2 Mod Studio.exe`, a mod maker (not a mod manager)
+laid out with a ribbon, a sidebar, an Explorer, Properties and an Output (T744, follow-up of 2026-11-20).
 **Plan:** everything else on this page. Sections marked
 **Plan** are not built.
 
@@ -134,77 +134,85 @@ them with the installed values.
 **Plan:** a new look (its own effect file), new behaviours as data, a place on the shortcut menu and in Customize,
 a spell earned through an item, Donald's spells.
 
-## The window: `Mythril Workshop.exe`
+## The window: `KH2 Mod Studio.exe`
 
 Its own program beside the launcher (`source/main/src/creator_app.rs` and `creator_app/`), built by
-`build-creator-tools.bat`. Until T744 it was called `KH2RW Creator Kit.exe`. "Mythril Workshop" is a working title
-(burba's product concept of 2026-11-19), not checked against other tools' names. The program says on Home and in
-Settings that it is an unofficial fan project, not affiliated with Square Enix or Disney; it uses no logos, art or
-fonts of theirs: the system's fonts (Segoe UI), its own line icons, and no picture of the game.
+`build-creator-tools.bat`. It was `KH2RW Creator Kit.exe` until T744 and `Mythril Workshop.exe` in T744 itself.
+
+**It is a mod maker, not a mod manager or installer.** It makes the user's own mod projects, tests the open one in
+the game and exports it as a `.kh2mod`. It does not install other people's mods, turn mods on or off, order them,
+keep profiles or restore points: the game's own Mods screen turns mods on and off (docs/mods.md). The `.kh2mod`
+format is unchanged.
 
 It edits the same recipe files the command and the game read, so nothing made in it is out of reach of a text editor
-or an assistant. It works offline and only for this rewrite's own mod loader, on Windows first.
+or an assistant. It works offline and only for this rewrite's own mod loader, on Windows first. About says it is an
+unofficial fan project, not affiliated with Square Enix or Disney.
 
-### One shell, four places (T744)
+**Art.** The Kingdom Hearts II logo in the sidebar and the title painting on the landing page are read from the
+user's own install while the Studio runs (the title screen's PC pictures after `menu/us/title.2ld`: the heart and
+the wordmark of picture 7 put together, picture 4's painting and picture 3's sketch with their white paper taken
+out; `creator_app/art.rs`). None of it is in the repository or written to disk. Without the install the sidebar says
+"KH2 MOD STUDIO" in plain letters and the landing page keeps its drawn night sky.
 
-- **Sidebar**: Home, Library, Studio, Share, and Settings at the bottom; icons with words.
-- **Top bar**: the project, the active profile (a menu: switch, new, duplicate, rename, delete, copy as a code, add
-  from a code), search that is also the palette (Ctrl+K: every place, tool, template, mod, recipe and setting by
-  name), and the gold **Play** (F5). In the Studio, Play starts the game in the test room with only the project on
-  (as "Test in game" did); elsewhere it starts the game's title with the active profile's mods. While the game runs
-  a card offers **Reload changes** (the game reads mods only as it starts, so this restarts it with the latest
-  files), Stop and the log.
-- **Status bar**: whether the game was found, "Auto-saved" (it flashes once on each save), and a badge for mods that
-  need a look, which filters the Library to them.
+### The layout (after a game-making studio)
+
+- **Ribbon** along the top: tabs **Home**, **Model**, **Test**, **View** and **Plugins**, each with groups of
+  buttons. Every button does something real; a button that cannot act now (Redo with nothing to redo, Stop with no
+  game) is gray. Ideas with no meaning here (terrain, collisions, team test) are left out.
+  - Home: Project (New, Open, Files), Edit (Undo, Redo, History, Duplicate, Delete the selected part), Insert
+    (Attack, Spell, Item, Text), Test (Play, Stop), Package (Export), Settings (Game Settings).
+  - Model: Weapons (Change item, All items), Movesets (New attack, Attacks, Animations), Characters (Sora & party,
+    Models, Enemies: "coming later" pages), Import (Import 3D: "coming later").
+  - Test: Play (in the test room), From title, Stop, Reload (changes: the game reads mods only as it starts, so it
+    restarts), Check (every part of the project against the recipe rules, into the Output), Output, Copy log, Game
+    Settings, Find game.
+  - View: Explorer, Properties, Output (show or hide each), Reset; Smaller and Larger text, Raw data, Less motion.
+  - Plugins: Plugins, Tutorials, Docs, About.
+- **Sidebar** on the left: the logo, Home, New Project (templates), Open Project (the Projects page), Recent
+  Projects (a menu of the last eight), Plugins, Settings, About; with a project open, its parts: Overview, Attacks &
+  movesets, Spells, Items & weapons, Text, Package & export.
+- **Centre**: the landing page, the Projects page, the editor, the asset browser, Export, Settings, or the plain
+  pages (Tutorials, Plugins, About, "coming later").
+- **Explorer** (right, top): the open project (Attacks & movesets, Spells, Items & weapons, Text, each with its
+  parts and a "+ New" line; Abilities, Characters, Enemies & bosses, Effects and Audio marked "later") and **Game
+  assets** read from the install (attacks, animations, spells, abilities, items and weapons, text, with counts; a
+  click opens the asset browser on that kind). A filter box keeps the lines with its letters.
+- **Properties** (right, below): the selected part's fields with plain labels, a filter box, the help of the row
+  under the cursor, and a Raw data button (the recipe's own text).
+- **Output** (bottom): timestamped lines of what the Studio did, checks, problems (red) and warnings (amber), and
+  everything the game says while Play runs. **All Messages** and **All Contexts** menus, a filter box, Copy and
+  Clear.
+- Panels close with their X and come back from View; which are shown is kept in `kh2-mod-studio.json`. Export and
+  Settings are whole pages: the panels step aside for them.
+- **Status bar**: whether the game was found, "Auto-saved" (it flashes once on each save), and the running game.
 - **First run**: three steps: the game's folder (Steam installs found by themselves, or Browse), the launcher's own
-  check that the files are the original build (the Workshop never writes them), and a start: a first mod from a
-  template, or the Library.
+  check that the files are the original build (the Studio never writes them), and **Make my first mod** (an attack
+  template).
 
-### Home
+### Landing page
 
-Continue (the last project, when it was edited, what it holds, Resume), Start something new (templates: Custom
-attack, New spell, Keyblade tweak, Menu wording, Blank project; a project is named and saved at once), Your mods
-(the profile, how many are on, the worst health with a mark and a word) and one tip at a time. A new person sees the
-templates first and an empty state where Continue would be.
+A page of its own rather than an empty editor: a hero ("Welcome to KH2 Mod Studio", "Create. Modify. Play.") over a
+night sky with the install's title painting, **New Project** and **Open Project**; **Recent Projects** (the newest
+with Continue); **Quick Links**: Documentation (this file), Community (the project's page named in the README),
+Tutorials and Plugins.
 
-### Library
+### Projects
 
-Every mod of the mods folder as a card (grid) or a row (list): its logo, name, author, version, kinds, health and an
-on/off switch that takes effect at the next Play.
+The user's own projects: every folder of the mods folder with a `mod.json` (dot folders left out), newest change
+first, as cards with the cover (`mod.json`'s `logo`), the name, when it was last edited and how many parts it holds.
+**Open**, **Duplicate** (a copy named "<name> copy" in a folder of its own), **Rename** (the name in `mod.json`; the
+folder keeps its name) and **Delete** (after a question; the folder is moved to the mods folder's
+`.deleted-projects/<time>/`, not erased). **New Project** offers the templates: Blank, Attack, Spell, Keyblade tweak,
+Menu text; a project is named and saved at once.
 
-- **Load order** is the list, top first: a mod higher keeps a file two mods both replace. Rows are dragged by their
-  handle or moved with their arrows, and say in a line why their place matters ("Loads before Outfit Pack, so its own
-  model P_EX100.mdlx is used"). The order is the profile's and goes to the game in `mods.json` (`order`, below).
-- **Conflicts**: two mods on that replace the same file are shown side by side in words with which wins; "Let ...
-  win" moves it up, "Keep it so" settles it; both are remembered per profile. Edits two mods make inside one file
-  (OpenKH list and text changes, the kit's own) merge, and say so.
-- **Health**: green (all good), amber (a warning, a lost fight not settled, a missing dependency), red (it cannot be
-  read as a mod), always a mark and a word.
-- **Filters**: search, the kinds (Gameplay, Visual, Audio, Text, Boss, Quality-of-life; a mod's own `tags`, else
-  guessed from what it changes), needs attention, updated in the last week.
-- **Installing**: a `.kh2mod` (or `.zip`, or a mod's folder) dropped on the window, chosen with Install a mod, or
-  given to the program when it is opened, is read for a card (what it changes, size, author, what it needs) that asks
-  one question: add it to the current profile? Only then is it moved into the mods folder.
-- **Safety net**: a restore point (the profiles, `mods.json` and which mods were in the folder) before every change;
-  a removed mod is set aside in the mods folder's `.workshop-removed`, so Undo or a restore point brings it back.
-  **Verify** checks the game's files against the build checked before, that every mod reads and that `mods.json` is
-  the profile's; **Repair** rewrites `mods.json` from the profile, sets unreadable mods aside and clears half-written
-  files. The game's own files are never written, so they never need repairing here.
+### The editor
 
-What the Workshop keeps besides the mods, beside `mods.json`: `mythril-workshop.json` (profiles, settings, the last
-project, dismissed tips) and `.mythril-workshop-restore/` (the last 20 restore points). In the mods folder:
-`.workshop-removed/` and `.workshop-incoming/`; the game does not read names starting with a dot as mods.
+The open project in the centre: what the selected part is, its check against the game, and a live preview.
 
-### Studio
-
-The workspace above, inside the shell, in three panes: the project's things on the left, a live preview in the
-middle, properties on the right.
-
-- **New** (attack, spell, Keyblade or item change, text change, project), **Before / After** (an attack's timeline
-  with only the animation's own windows, or with your hits; an item's name and numbers as the game has them, or as
-  yours; a text's old words or new ones), **Undo / Redo** (Ctrl+Z, Ctrl+Y) and **History** (every save of the
-  session, newest first; a click goes back to before it). In Advanced mode (Settings) a code button shows the recipe's
-  own text.
+- **Before / After** (an attack's timeline with only the animation's own windows, or with your hits; an item's name
+  and numbers as the game has them, or as yours; a text's old words or new ones), **Undo / Redo** (Ctrl+Z, Ctrl+Y)
+  and **History** (every save of the session, newest first; a click goes back to before it).
+- **Moveset editor** (attack recipes): the animation, its speed and its hits on a timeline whose bars are dragged.
 - **Keyblade and item editor** (`create/items/<name>.json`): any item with numbers (Keyblades, staffs, shields,
   armor, accessories): its name, description, Strength, Magic, AP and ability. The recipe keeps the game's own
   values (`game`), so only what is set changes; Delete puts one back. The game reads it as the change an OpenKH
@@ -214,12 +222,16 @@ middle, properties on the right.
   descriptions, menu words), found by searching all of them; each keeps the game's own words beside it. English
   only: the other languages' files keep theirs.
 - **Asset browser**: the game's attacks, animations, spells, abilities, items and texts, searched and previewed in
-  words; "Edit in Studio" makes a recipe of the project from one.
-- **Play log**: what the game wrote while it ran, warnings and errors marked, with a plain note on the lines that
-  need one, and Copy log. A game that closes on an error opens a card with its last word and Read the log.
-- **Models**: the texture and model viewer is not built; the tab says so.
+  words; "Add to project" makes a part of the open project from one.
 
-### Share
+### Play
+
+Play (F5) starts the game in the test room (the arena with an enemy) with only the open project on, as "Test in
+game" did: the project is copied to a temporary mods folder and the game is pointed at it, so the user's own
+`mods.json` and other mods are not touched. From title starts it from the title the same way. A card offers Reload
+changes, Stop and the Output; a game that closes on an error opens a card with its last word.
+
+### Export
 
 A checklist (title, description, author, cover, screenshots, tags, version and its one-line note, what it needs,
 private or public) beside the mod's page as a player would see it, updating as it is typed. **Export .kh2mod** stays
@@ -229,24 +241,25 @@ game's own, unchanged, is refused: a mod holds only its maker's changes. Share l
 both visibility choices export a file.
 
 The page's fields that the game does not read (`tags`, `screenshots`, `changelog`, `dependencies`, `visibility`)
-are kept in `mod.json`, which the game reads past ("Anything else in the file is ignored", docs/mods.md). The
-`.kh2mod` format itself is unchanged.
+are kept in `mod.json`, which the game reads past ("Anything else in the file is ignored", docs/mods.md).
 
-### `mods.json` and load order
+### Coming later
 
-`mods.json` gains an optional `order`: the mods it names come first, in that order, then the rest in name order, as
-before. The game's own Mods screen and the start of the game follow it (`mods::State::arrange`). A `mods.json`
-without it reads and behaves as it did.
+Each has a page saying what is missing and what works today instead: character editing, Sora and party
+customization, the model viewer, Import 3D, enemy and boss configuration, abilities on their own (today an attack's
+Unlock makes one), effects, and audio. **Plugins**: there is no plugin system yet, and the Plugins page says so; no
+network hub.
 
 ### Look and feel
 
-Deep midnight blue with a faint field of fixed stars, panels a step lighter with thin borders and 12 px corners, one
-gold for Play, Install and Export, sky blue for selection and focus. Hover, switches and notes ease in 150 to 250
-ms; Play breathes softly when the project is ready; a save flashes once. Motion follows Windows' animation setting,
-or is set to reduced or full in Settings. Sound is off by default (a soft chime on export, a tick on switches).
+Dark charcoal panels with thin borders and small corners, one blue for Play, New Project and Export and for
+selection and focus, status always as a mark and a word. Hover and switches ease in 150 to 250 ms; a save flashes
+once. Motion follows Windows' animation setting, or Less motion. Sound is off by default (a chime on export).
 Every place works from the keyboard: Tab and Shift+Tab move a visible focus ring, Enter or Space press, Esc leaves;
-text can be made larger (90 to 130%). Empty, loading (skeleton cards), error (what, why, a fix, Copy details) and
-success (a note with Undo) are each drawn on purpose.
+text can be made larger (90 to 130%).
+
+What the Studio keeps besides the projects, beside `mods.json`: `kh2-mod-studio.json` (settings, the panels, the
+last project; an earlier `mythril-workshop.json` is read once when there is no new file).
 
 ## The command: `kh2create`
 
@@ -287,7 +300,7 @@ settings, binds and checks it as every program of the rewrite does, and only rea
 5. **Animation**: retiming and joining existing animations; then import from Blender (glTF), which needs a writer for
    the game's motion format.
 6. New spell behaviours as data (projectile, ring, area, pull, heal, shield patterns).
-7. A window over the same recipes. (built: `Mythril Workshop.exe`, before T744 `KH2RW Creator Kit.exe`)
+7. A window over the same recipes. (built: `KH2 Mod Studio.exe`; earlier `Mythril Workshop.exe`, `KH2RW Creator Kit.exe`)
 
 ## Open questions
 

@@ -93,6 +93,34 @@ impl Game {
             .read_limited(path, READ_LIMIT)
             .map_err(|e| io::Error::other(e.to_string()))
     }
+
+    /// The PC picture stored after the game's file at `path` whose name
+    /// ends in `suffix` (such as `_2ld7.png`), decoded: width, height and
+    /// RGBA. Read from the install each time; nothing is kept on disk.
+    pub fn picture(&self, path: &str, suffix: &str) -> io::Result<(u32, u32, Vec<u8>)> {
+        let mut library = self
+            .library
+            .lock()
+            .map_err(|_| io::Error::other("the game's files are unavailable"))?;
+        let all = library
+            .read_replacements(path)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let found = all
+            .iter()
+            .find(|r| {
+                let name = &r.metadata.name_bytes;
+                let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+                String::from_utf8_lossy(&name[..end])
+                    .to_ascii_lowercase()
+                    .ends_with(suffix)
+            })
+            .ok_or_else(|| io::Error::other(format!("{path} has no picture {suffix}")))?;
+        let d = data::hd_image::decode_hd_image(
+            &found.bytes,
+            found.metadata.declared_decompressed_length as usize,
+        )?;
+        Ok((d.width, d.height, d.pixels_rgba))
+    }
 }
 
 /// One hit window of an existing attack.
@@ -571,7 +599,7 @@ pub fn item_kind(kind: u8) -> &'static str {
     }
 }
 
-/// One of the game's items, as the Mythril Workshop's item editor needs it.
+/// One of the game's items, as KH2 Mod Studio's item editor needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemInfo {
     pub id: u16,

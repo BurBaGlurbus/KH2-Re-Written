@@ -1,4 +1,4 @@
-# T744 — Mythril Workshop: the Creator Kit window as Home, Library, Studio and Share
+# T744 — Mythril Workshop, then KH2 Mod Studio: the Creator Kit window as a mod maker
 
 Owner Claude, 2026-11-19. burba, 21:57Z, project thread: "using this new markdown file make the Mythril Workshop a
 thing and make everything until done. use the already existing mod tool to upgrade. and still using the kh2mod
@@ -68,3 +68,83 @@ PASS for what is listed as PASS; the rest NOT RUN, as listed.
 
 A person's pass over the real window; Play from the Workshop watched once; the model viewer (needs the game's model
 drawing in this window); share links and `mythril://` install (need hosting); other languages for text recipes.
+
+## Follow-up, 2026-11-20: KH2 Mod Studio, a mod maker only
+
+burba, 00:46Z (via the coordinator): "i dont want this as a mod installer, i only want it as a mod maker". 00:47Z,
+with a mockup ("follow this"): make it feel like a game-making studio built for KH2 modding, named KH2 Mod Studio:
+a ribbon (Home, Model, Test, View, Plugins), a sidebar, a landing page of its own, an Explorer, Properties and an
+Output, a blue accent, the KH2 logo and art from the user's install (never committed). Same branch, from
+`4f680572`; package 0.1.2; Rust 1.99.0; Steam build 15194255, read only. Gate: none advanced; rewrite design.
+
+Private evidence, outside Git: the session's scratch folder (`mods1` to `mods3`: synthetic mods folders the scripted
+runs made projects in; `shots1` to `shots3`: the program's pictures; `title/`: the install's title pictures, dumped
+once by a temporary example, deleted, to find the logo's parts).
+
+### Removed
+
+- Everything that managed or installed mods: the Library (mod cards with on/off switches, load order and dragging,
+  conflict cards and winners, tag filters, health), profiles (the top bar's menu, profile codes, new, duplicate,
+  rename, delete), installing a dropped or picked `.kh2mod` with "Add to current profile?", restore points, Verify
+  and Repair, the "Your mods" card on Home, the status bar's mod warnings, and their palette entries. The code went
+  with them: `creator_app/library.rs`, the Library, profile, fight, restore and install parts of `workshop.rs`, and
+  their test (`profile_order_decides_fights_and_survives_its_code`).
+- The game side of T744's load order: `mods.json`'s `order` and `mods::State::arrange` are reverted (`mods.rs`,
+  `mods/screen.rs`, docs/mods.md), so the game is as before `b2d2bb8a`. Play does not need them: it copies the open
+  project into a temporary mods folder of its own and points the game at it.
+- The play log tool (the game's lines go to the Output) and the gold, midnight-blue and starfield look.
+
+### Built
+
+- `workshop.rs` is now the Studio's settings (`kh2-mod-studio.json`, reading an old `mythril-workshop.json` once)
+  with the panels shown, and the user's projects: listed newest first with name, last edit, cover and parts;
+  duplicated, renamed, deleted (moved to `.deleted-projects`). New test `project_list_duplicate_rename_delete`.
+- `shell.rs`: the ribbon (every button wired to something real; gray when it cannot act; terrain, collisions and team
+  test left out), the sidebar (logo, Home, New, Open and Recent projects, Plugins, Settings, About, the open
+  project's parts), the docked panels with close buttons, the status bar. `creator_app.rs`: `Layout` (the centre, the
+  Explorer over the Properties, the Output; Export and Settings as whole pages), the Explorer's tree (the project's
+  parts, "later" parts, Game assets by kind with counts, a filter), ribbon and place script tokens
+  (`ribbon:<tab>`, `go:<projects|plugins|about|tutorials|later>`).
+- `home.rs` (landing page: hero, New and Open Project, Recent Projects with Continue, Quick Links), `projects.rs`
+  (Projects page), `info_pages.rs` (Tutorials with five built-in guides, Plugins' honest empty state, About,
+  "coming later" pages), `output.rs` (timestamped lines, All Messages and All Contexts menus, filter, Copy, Clear;
+  the game's log routed in), `art.rs` (the logo and art read from the install at run time).
+- `draw.rs` and `tools.rs` laid out in the new centre and docks; `theme.rs` dark charcoal with one blue;
+  `actions.rs` with the new actions (projects, panels, Output, Check, Play from title, Duplicate and Delete of a
+  part, docs and community links). `creator::game::Game::picture` decodes one of a file's PC pictures.
+- First run: find the game, check it is clean, Make my first mod. Renamed: window title, `KH2 Mod Studio.exe`
+  (build-creator-tools.bat, `tools/Build-CreatorTools.ps1`; earlier names removed from the output folder;
+  `tools/Build-Launcher.ps1` leaves it alone), README, docs/creator-kit.md ("The window" rewritten).
+- Coming later (pages, not built): character editing, Sora and party customization, the model viewer, Import 3D,
+  enemy and boss configuration, abilities on their own, effects, audio, plugins.
+
+### Checks
+
+The full suite was not run, per the project's instruction.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check` | PASS |
+| `cargo clippy -p main -p creator -p data --all-targets --locked -- -D warnings` | PASS |
+| `cargo test -p main --lib project_list_duplicate_rename_delete` (new) | PASS |
+| Scripted runs (`KH2RW_CREATOR_KEYS`) on synthetic mods folders: Keyblade and attack projects made from the palette, the Model and Test tabs, Check into the Output, the landing page, Projects, Tutorials, a "coming later" page, About, Export; the logo and painting read from the install; pictures looked at | PASS |
+| `build-creator-tools.bat` (release) in the creator clone | see the commit report |
+| Play from the Studio (test room and title), Reload, the game's lines in the Output, a crash card | NOT RUN (a scripted run does not start the game) |
+| Mouse clicks on every ribbon button, Duplicate, Rename and Delete of a project by hand, the panels closed and reset by hand, OS pickers, sound | NOT RUN |
+| The Studio without the install found (plain-letter fallback) | NOT RUN |
+
+### Uncertainty
+
+- The logo's crop rectangles (heart, wordmark) were measured on this install's US title picture 7; another language
+  or build may differ, and then the sidebar shows the plain letters only if the read fails, not if the picture moved.
+- The Community link opens the repository named in the README; whether it is public was not checked.
+- Output times are local time from Windows' offset, read once in the background (UTC for the first second).
+
+### Verdict
+
+PASS for what is listed as PASS; the rest NOT RUN, as listed.
+
+### Next
+
+A person's pass over the window and Play watched once; the "coming later" parts, the model viewer first; a plugin
+system if wanted.

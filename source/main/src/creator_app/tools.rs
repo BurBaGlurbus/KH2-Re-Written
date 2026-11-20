@@ -1,21 +1,23 @@
-//! The Studio's other tools, in the same three panes: the asset browser
-//! (the game's attacks, animations, spells, abilities, items and texts,
-//! searched, previewed and turned into a recipe of the project), the play
-//! log (what the game said, with plain notes), and the model viewer, which
-//! is not built yet and says so.
+//! The KH2 asset browser, in the centre: the game's attacks, animations,
+//! spells, abilities, items and texts, read from the install, searched,
+//! previewed and turned into a part of the open project. The game's log
+//! goes to the Output panel; how worrying each of its lines is is judged
+//! here.
 use super::theme::{self, Btn, Ctx, Icon};
-use super::{
-    Act, Field, Kit, MIDDLE_X, PROPS_X, Purpose, STATUS_Y, STUDIO_Y, Sel, Target, Tool, Ui, draw,
-    pages, recipe, tables,
-};
-use crate::launcher::paint::{self, Face};
+use super::{Act, Field, Kit, Layout, Purpose, Sel, Target, Tool, Ui, pages, recipe, tables};
+use crate::launcher::paint::Face;
 use serde_json::{Value, json};
 
-const LIST_X: f32 = super::SIDE_W;
-const LIST_W: f32 = MIDDLE_X - super::SIDE_W + 60.;
-const ROW: f32 = 30.;
-const LIST_TOP: f32 = STUDIO_Y + 126.;
-const ROWS: usize = 15;
+const ROW: f32 = 28.;
+
+/// The list's left, width and first row, and how many rows it shows.
+fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
+    let m = Layout::of(k).center;
+    let w = (m[2] * 0.44).round().max(260.);
+    let top = m[1] + 104.;
+    let rows = ((m[1] + m[3] - top - 26.) / ROW).max(1.) as usize;
+    (m[0], w, top, rows)
+}
 
 /// One thing of the game the browser lists.
 pub struct Asset {
@@ -170,13 +172,15 @@ pub fn shown(k: &Kit) -> Vec<Asset> {
 }
 
 pub fn wheel(k: &mut Kit, by: f32) {
+    let rows = list_geometry(k).3;
     let count = shown(k).len();
     let step = if by > 0. { -3 } else { 3 };
     k.asset_scroll =
-        (k.asset_scroll as i32 + step).clamp(0, count.saturating_sub(ROWS) as i32) as usize;
+        (k.asset_scroll as i32 + step).clamp(0, count.saturating_sub(rows) as i32) as usize;
 }
 
 pub fn move_asset(k: &mut Kit, by: i32) {
+    let rows = list_geometry(k).3;
     let count = shown(k).len();
     if count == 0 {
         return;
@@ -185,8 +189,8 @@ pub fn move_asset(k: &mut Kit, by: i32) {
     if k.asset_cursor < k.asset_scroll {
         k.asset_scroll = k.asset_cursor;
     }
-    if k.asset_cursor >= k.asset_scroll + ROWS {
-        k.asset_scroll = k.asset_cursor + 1 - ROWS;
+    if k.asset_cursor >= k.asset_scroll + rows {
+        k.asset_scroll = k.asset_cursor + 1 - rows;
     }
 }
 
@@ -325,53 +329,20 @@ pub fn severity(line: &str) -> u8 {
     }
 }
 
-/// A plain note on a line of the log, where one helps.
-fn note(line: &str) -> Option<&'static str> {
-    let l = line.to_ascii_lowercase();
-    if l.starts_with("mods on:") {
-        Some("These mods were loaded.")
-    } else if l.contains("left out") {
-        Some("A part of a mod could not be used; the rest of it still loads.")
-    } else if l.contains("panicked") || l.contains("could not go on") {
-        Some("The game stopped on an error. Copy the log for a bug report.")
-    } else if l.contains("creating new window") {
-        Some("The game's window opened.")
-    } else {
-        None
-    }
-}
-
-pub fn log_lines(k: &Kit) -> Vec<String> {
-    match &k.run {
-        Some(run) => run
-            .log
-            .lock()
-            .map(|l| l.iter().cloned().collect())
-            .unwrap_or_default(),
-        None => k.last_log.clone(),
-    }
-}
-
 pub fn draw(k: &Kit, c: &mut Ctx) {
-    draw::strip(k, c);
-    match k.tool {
-        Tool::Assets => assets(k, c),
-        Tool::Log => log(k, c),
-        _ => models(c),
-    }
-}
-
-fn assets(k: &Kit, c: &mut Ctx) {
-    let h = STATUS_Y - STUDIO_Y;
-    c.fill([LIST_X, STUDIO_Y, LIST_W, h], theme::PANEL, 1.);
-    c.fill([LIST_X + LIST_W - 1., STUDIO_Y, 1., h], theme::LINE, 1.);
+    let m = Layout::of(k).center;
+    let (list_x, list_w, list_top, rows) = list_geometry(k);
+    let (top, bottom) = (m[1], m[1] + m[3]);
+    let h = bottom - top;
+    c.fill([list_x, top, list_w, h], theme::PANEL, 1.);
+    c.fill([list_x + list_w - 1., top, 1., h], theme::LINE, 1.);
     let typing = k
         .typing
         .as_ref()
         .filter(|t| matches!(t.purpose, Purpose::Ws(Field::AssetSearch)))
         .map(|t| t.text.as_str());
     c.field(
-        [LIST_X + 12., STUDIO_Y + 12., LIST_W - 24., 32.],
+        [list_x + 12., top + 12., list_w - 24., 30.],
         "",
         &k.asset_filter,
         "Search the game's content",
@@ -379,18 +350,18 @@ fn assets(k: &Kit, c: &mut Ctx) {
         Ui::Type(Field::AssetSearch),
         false,
     );
-    let mut x = LIST_X + 12.;
-    let mut y = STUDIO_Y + 52.;
+    let mut x = list_x + 12.;
+    let mut y = top + 50.;
     let mut kinds: Vec<(Option<u8>, &str)> = vec![(None, "All")];
     kinds.extend(KINDS.iter().map(|(kind, name, _)| (Some(*kind), *name)));
     for (kind, name) in kinds {
         let w = c.chip_width(name) - 6.;
-        if x + w > LIST_X + LIST_W - 10. {
-            x = LIST_X + 12.;
-            y += 32.;
+        if x + w > list_x + list_w - 10. {
+            x = list_x + 12.;
+            y += 28.;
         }
         c.chip(
-            [x, y, w, 26.],
+            [x, y, w, 24.],
             name,
             k.asset_kind == kind,
             Some(Ui::AssetKind(kind)),
@@ -407,8 +378,8 @@ fn assets(k: &Kit, c: &mut Ctx) {
         c.para(
             Face::Plain,
             14.,
-            [LIST_X + 16., LIST_TOP + 10.],
-            LIST_W - 32.,
+            [list_x + 16., list_top + 10.],
+            list_w - 32.,
             note,
             theme::SOFT,
             3,
@@ -417,19 +388,19 @@ fn assets(k: &Kit, c: &mut Ctx) {
         c.para(
             Face::Plain,
             14.,
-            [LIST_X + 16., LIST_TOP + 10.],
-            LIST_W - 32.,
+            [list_x + 16., list_top + 10.],
+            list_w - 32.,
             "Nothing by that name. Try fewer letters, or All.",
             theme::SOFT,
             3,
         );
     }
-    for (line, i) in (k.asset_scroll..(k.asset_scroll + ROWS).min(list.len())).enumerate() {
+    for (line, i) in (k.asset_scroll..(k.asset_scroll + rows).min(list.len())).enumerate() {
         let a = &list[i];
         let r = [
-            LIST_X + 6.,
-            LIST_TOP + line as f32 * ROW,
-            LIST_W - 12.,
+            list_x + 6.,
+            list_top + line as f32 * ROW,
+            list_w - 12.,
             ROW - 2.,
         ];
         let (hot, _) = c.hit(r, Ui::AssetPick(i), 7.);
@@ -469,30 +440,24 @@ fn assets(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.,
-        [LIST_X + 14., STATUS_Y - 22.],
+        [list_x + 14., bottom - 20.],
         0.,
         &format!("{} shown · arrows move · Enter adds it", list.len()),
         theme::FAINT,
         1.,
     );
     // The preview and what to do with it.
-    let (x, w) = (LIST_X + LIST_W, PROPS_X - LIST_X - LIST_W);
+    let (x, w) = (list_x + list_w, m[0] + m[2] - list_x - list_w);
     let Some(a) = list.get(k.asset_cursor) else {
         return;
     };
-    c.round([x + 24., STUDIO_Y + 24., 64., 64.], 12., theme::PANEL, 1.);
-    c.icon(
-        kind_icon(a.kind),
-        [x + 56., STUDIO_Y + 56.],
-        30.,
-        theme::GOLD,
-        1.,
-    );
-    let name = c.fit(Face::Bold, 22., &a.name, w - 130.);
+    c.round([x + 24., top + 20., 56., 56.], 8., theme::PANEL, 1.);
+    c.icon(kind_icon(a.kind), [x + 52., top + 48.], 26., theme::SKY, 1.);
+    let name = c.fit(Face::Bold, 20., &a.name, w - 120.);
     c.write(
         Face::Bold,
-        22.,
-        [x + 104., STUDIO_Y + 28.],
+        20.,
+        [x + 94., top + 22.],
         0.,
         &name,
         theme::INK,
@@ -504,34 +469,23 @@ fn assets(k: &Kit, c: &mut Ctx) {
         .map_or("", |(_, n, _)| *n);
     c.write(
         Face::Plain,
-        14.,
-        [x + 104., STUDIO_Y + 62.],
+        13.5,
+        [x + 94., top + 52.],
         0.,
         &format!("{kind} · {}", a.detail),
         theme::SOFT,
         1.,
     );
-    let mut y = STUDIO_Y + 116.;
+    let mut y = top + 96.;
     for line in &a.lines {
-        y += c.para(
-            Face::Plain,
-            14.5,
-            [x + 24., y],
-            w - 48.,
-            line,
-            theme::INK,
-            6,
-        ) + 6.;
+        if y > bottom - 150. {
+            break;
+        }
+        y += c.para(Face::Plain, 14., [x + 24., y], w - 48., line, theme::INK, 4) + 6.;
     }
-    // The right pane: what it can become.
-    let px = PROPS_X;
-    c.fill(
-        [px, STUDIO_Y, paint::W - px, STATUS_Y - STUDIO_Y],
-        theme::PANEL,
-        1.,
-    );
-    c.fill([px, STUDIO_Y, 1., STATUS_Y - STUDIO_Y], theme::LINE, 1.);
-    c.label([px + 16., STUDIO_Y + 14.], "Use it");
+    y = y.max(top + 150.) + 8.;
+    c.fill([x + 24., y, w - 48., 1.], theme::LINE, 1.);
+    c.label([x + 24., y + 12.], "Use it");
     let what = match a.kind {
         0 => {
             "A new attack that starts as a copy of this one: its animation, its conditions, its first hit."
@@ -542,25 +496,26 @@ fn assets(k: &Kit, c: &mut Ctx) {
         4 => "A change to this item: its name, description, Strength, Magic, AP and ability.",
         _ => "A text change: new words in place of these, wherever the game shows them.",
     };
-    c.para(
+    let used = c.para(
         Face::Plain,
-        14.,
-        [px + 16., STUDIO_Y + 40.],
-        paint::W - px - 32.,
+        13.5,
+        [x + 24., y + 32.],
+        w - 48.,
         what,
         theme::SOFT,
-        4,
+        3,
     );
-    let project = super::mod_of(&k.sel);
+    let project = super::mod_of(&k.sel).or_else(|| super::current_project(k));
     let label = match &project {
-        Some(_) => "Edit in Studio",
+        Some(_) => "Add to project",
         None => "Make a project first",
     };
+    let by = (y + 40. + used).min(bottom - 44.);
     c.button(
-        [px + 16., STUDIO_Y + 130., paint::W - px - 32., 38.],
+        [x + 24., by, 190., 36.],
         label,
         Some(Icon::Plus),
-        Btn::Gold,
+        Btn::Primary,
         (a.kind != 3 && project.is_some()).then_some(Ui::AssetUse(k.asset_cursor)),
     );
     if let Some(p) = project {
@@ -568,140 +523,16 @@ fn assets(k: &Kit, c: &mut Ctx) {
             Face::Plain,
             12.5,
             &format!("Into {}", pages::mod_name(&p)),
-            paint::W - px - 32.,
+            w - 250.,
         );
         c.write(
             Face::Plain,
             12.5,
-            [px + 16., STUDIO_Y + 176.],
+            [x + 228., by + 10.],
             0.,
             &words,
             theme::FAINT,
             1.,
         );
     }
-    c.para(
-        Face::Plain,
-        12.5,
-        [px + 16., STATUS_Y - 70.],
-        paint::W - px - 32.,
-        "Pictures and models of the game are not shown here yet; their viewer is coming later.",
-        theme::FAINT,
-        3,
-    );
-}
-
-fn log(k: &Kit, c: &mut Ctx) {
-    let (x, w) = (super::SIDE_W, paint::W - super::SIDE_W);
-    let lines = log_lines(k);
-    let head = match &k.run {
-        Some(run) => format!("The game is running: {}", run.what),
-        None if lines.is_empty() => "Nothing yet".to_owned(),
-        None => "The last run".to_owned(),
-    };
-    c.write(
-        Face::Bold,
-        18.,
-        [x + 24., STUDIO_Y + 18.],
-        0.,
-        &head,
-        theme::INK,
-        1.,
-    );
-    let errors = lines.iter().filter(|l| severity(l) == 2).count();
-    let warnings = lines.iter().filter(|l| severity(l) == 1).count();
-    c.write(
-        Face::Plain,
-        13.5,
-        [x + 24., STUDIO_Y + 46.],
-        0.,
-        &format!(
-            "{} lines · {errors} errors · {warnings} warnings",
-            lines.len()
-        ),
-        theme::SOFT,
-        1.,
-    );
-    let mut bx = paint::W - 24.;
-    for (label, icon, act, kind) in [
-        ("Play", Icon::Play, Ui::Play, Btn::Gold),
-        ("Copy log", Icon::Copy, Ui::CopyLog, Btn::Plain),
-    ] {
-        bx -= 120.;
-        c.button(
-            [bx, STUDIO_Y + 18., 110., 34.],
-            label,
-            Some(icon),
-            kind,
-            Some(act),
-        );
-    }
-    let r = [x + 16., STUDIO_Y + 76., w - 32., STATUS_Y - STUDIO_Y - 92.];
-    c.panel(r, theme::BG_LOW);
-    if lines.is_empty() {
-        c.para(Face::Plain, 14.5, [r[0] + 20., r[1] + 20.], r[2] - 40., "Press Play to start the game. What it says while it runs shows here, with a plain note on anything that went wrong.", theme::SOFT, 3);
-        return;
-    }
-    let room = ((r[3] - 20.) / 19.) as usize;
-    let mut y = r[1] + 12.;
-    for line in lines
-        .iter()
-        .rev()
-        .take(room)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
-        let colour = match severity(line) {
-            2 => theme::BAD,
-            1 => theme::WARN,
-            _ => theme::SOFT,
-        };
-        let text = c.fit(Face::Mono, 12., line, r[2] - 340.);
-        c.write(Face::Mono, 12., [r[0] + 14., y], 0., &text, colour, 1.);
-        if let Some(n) = note(line) {
-            let n = c.fit(Face::Plain, 12., n, 300.);
-            c.write(
-                Face::Plain,
-                12.,
-                [r[0] + r[2] - 14., y],
-                1.,
-                &n,
-                theme::SKY,
-                1.,
-            );
-        }
-        y += 19.;
-    }
-}
-
-fn models(c: &mut Ctx) {
-    let cx = super::SIDE_W + (paint::W - super::SIDE_W) / 2.;
-    let y = STUDIO_Y + 120.;
-    c.icon(Icon::Model, [cx, y], 60., theme::SKY, 0.5);
-    c.write(
-        Face::Bold,
-        20.,
-        [cx, y + 58.],
-        0.5,
-        "The texture and model viewer is coming later",
-        theme::INK,
-        1.,
-    );
-    c.para(
-        Face::Plain,
-        14.5,
-        [cx - 300., y + 94.],
-        600.,
-        "Spinning a model and dragging a new texture onto it needs the game's model drawing inside this window, which the Workshop does not have yet. Nothing here is half-built: the other tools work, and a mod can still replace a texture as a file under files/.",
-        theme::SOFT,
-        5,
-    );
-    c.button(
-        [cx - 90., y + 210., 180., 36.],
-        "Open the asset browser",
-        Some(Icon::Search),
-        Btn::Plain,
-        Some(Ui::Tool(Tool::Assets)),
-    );
 }

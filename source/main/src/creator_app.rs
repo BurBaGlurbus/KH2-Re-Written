@@ -1,20 +1,26 @@
-//! The Mythril Workshop (a working title; docs/creator-kit.md): one window
-//! to make, test, manage and share mods for the game. Four places, Home,
-//! Library, Studio and Share, with Settings, behind one shell: a sidebar, a
-//! top bar with the project, the profile, search (Ctrl+K) and Play, and a
-//! status bar. The Studio is the Creator Kit's workspace: the project's
-//! things on the left, a preview and an attack's timeline in the middle,
-//! the selected thing's properties on the right. Pick-lists are read from
-//! the installed game; every change is written to the recipe file at once,
+//! KH2 Mod Studio (docs/creator-kit.md): one window to make mods for the
+//! game, laid out like a game-making studio. A ribbon of tabs (Home, Model,
+//! Test, View, Plugins) along the top; on the left a sidebar (Home, New,
+//! Open and Recent projects, Plugins, Settings, About, and the open
+//! project's parts); in the middle the landing page or the editor; on the
+//! right the Explorer (the project's parts and the game's assets) over the
+//! Properties of what is selected; along the bottom the Output (the
+//! Studio's notes, checks and the game's log). Pick-lists are read from the
+//! installed game; every change is written to the recipe file at once,
 //! kept in the history and checked against the game. Play starts the game
-//! with the project (in the Studio) or the active profile. It draws with
-//! the launcher's painter (the system's fonts, no game picture) and runs
-//! nothing from a mod. [rewrite design: the original has no such tool]
+//! in a test room with only the open project on. It makes mods; it does not
+//! install or manage them. It draws with the launcher's painter (the
+//! system's fonts; the KH2 logo and art are read from the user's own
+//! install when it is found) and runs nothing from a mod.
+//! [rewrite design: the original has no such tool]
 mod actions;
+mod art;
 mod draw;
 mod home;
-mod library;
+mod info_pages;
+mod output;
 mod pages;
+mod projects;
 mod settings;
 mod setup;
 mod share;
@@ -22,7 +28,6 @@ mod shell;
 mod theme;
 mod tools;
 mod workshop;
-
 use crate::launcher::paint::{self, Paint};
 use bevy::app::AppExit;
 use bevy::input::ButtonState;
@@ -36,6 +41,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use theme::Icon;
 use visual::overlay::Ui2dFrame;
 
 /// A step into a recipe's block: a key, or a place in a list.
@@ -170,11 +176,18 @@ struct Node {
 }
 
 enum NodeKind {
-    /// A mod, open or shut.
+    /// The open project, open or shut.
     Mod(PathBuf, bool),
-    Group,
+    /// A heading of the project's parts.
+    Group(Icon),
     Open(Sel),
     Do(Act),
+    /// A part the Studio cannot change yet: its "coming later" page.
+    Later(Feature, Icon),
+    /// "Game assets", open or shut.
+    Assets(bool),
+    /// One kind of the game's assets: the browser shows it.
+    Asset(u8, Icon, usize),
 }
 
 /// An open pick-list.
@@ -215,15 +228,17 @@ enum Purpose {
     NewMod,
     NewAttack(PathBuf),
     NewSpell(PathBuf),
-    /// One of the Workshop's own fields (search, Share, profiles).
+    /// One of the Studio's own fields (filters, Share, project names).
     Ws(Field),
 }
 
-/// The Workshop's own fields typed into.
+/// The Studio's own fields typed into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-    LibrarySearch,
     AssetSearch,
+    ExplorerFilter,
+    PropsFilter,
+    OutputFilter,
     ShareTitle,
     ShareDescription,
     ShareVersion,
@@ -231,10 +246,9 @@ pub enum Field {
     ShareTag,
     ShareDependency,
     ShareAuthor,
-    ProfileName,
-    ProfileRename,
-    ProfileCode,
     ProjectName,
+    /// The project in `Kit::renaming`.
+    ProjectRename,
 }
 
 impl Purpose {
@@ -245,10 +259,8 @@ impl Purpose {
             Purpose::NewMod => Some("Name of the new project"),
             Purpose::NewAttack(_) => Some("Name of the new attack"),
             Purpose::NewSpell(_) => Some("Name of the new spell"),
-            Purpose::Ws(Field::ProfileName) => Some("Name of the new profile"),
-            Purpose::Ws(Field::ProfileRename) => Some("New name of this profile"),
-            Purpose::Ws(Field::ProfileCode) => Some("Paste a profile code (Ctrl+V)"),
             Purpose::Ws(Field::ProjectName) => Some("Name of the new project"),
+            Purpose::Ws(Field::ProjectRename) => Some("New name of this project"),
             Purpose::Ws(Field::ShareChangelog) => Some("What changed in this version? (one line)"),
             _ => None,
         }
@@ -287,24 +299,53 @@ enum FromWorker {
     Checked(u64, Option<String>),
 }
 
-/// The Workshop's places.
+/// What the Studio cannot do yet: each has a "coming later" page that says
+/// so plainly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    Characters,
+    Party,
+    Models,
+    Import3d,
+    Enemies,
+    Abilities,
+    Effects,
+    Audio,
+}
+
+/// The Studio's places (the centre of the window).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Setup,
+    /// The landing page.
     Home,
-    Library,
+    Projects,
     Studio,
     Share,
     Settings,
+    Plugins,
+    About,
+    Tutorials,
+    Later(Feature),
 }
 
-/// The Studio's tools.
+/// What the centre of the Studio shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    /// The open project's editor.
     Project,
+    /// The game's assets.
     Assets,
-    Log,
-    Models,
+}
+
+/// The ribbon's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ribbon {
+    Home,
+    Model,
+    Test,
+    View,
+    Plugins,
 }
 
 /// A start from a template.
@@ -317,20 +358,30 @@ pub enum Template {
     Blank,
 }
 
-/// Everything a click, Enter or the palette can do outside the Studio's
+/// The panels the View tab shows and hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Explorer,
+    Properties,
+    Output,
+}
+
+/// Everything a click, Enter or the palette can do outside the editor's
 /// own rows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ui {
     Go(Place),
+    Tab(Ribbon),
     Play,
+    /// Play from the game's title instead of the test room.
+    PlayTitle,
     StopGame,
     ReloadGame,
     HideGameCard,
     Palette,
-    ProfileMenu,
     Choice(usize),
     CloseOverlay,
-    /// Start typing into one of the Workshop's fields.
+    /// Start typing into one of the Studio's own fields.
     Type(Field),
     // First run.
     SetupUse(usize),
@@ -339,38 +390,20 @@ pub enum Ui {
     SetupNext,
     SetupBack,
     SetupFirstMod,
-    SetupLibrary,
-    // Home.
+    // Landing page and projects.
     Resume,
+    NewProject,
+    Recent,
     Use(Template),
-    DismissTip(String),
-    // Library.
-    LibSelect(String),
-    /// A card's handle taken to reorder it.
-    LibGrab(String),
-    LibToggle(String),
-    LibMove(String, i32),
-    LibGrid(bool),
-    LibFilter(Option<String>),
-    LibInstall,
-    LibRemove(String),
-    LibOpen(PathBuf),
-    LibLetWin(String, String),
-    LibKeep(String, String),
-    InstallYes(bool),
-    InstallNo,
-    ProfileSwitch(String),
-    ProfileNew,
-    ProfileDuplicate,
-    ProfileRename,
-    ProfileDelete,
-    ProfileExport,
-    ProfileImport,
-    RestorePoint(PathBuf),
-    Points,
-    Verify,
-    Repair,
-    // Studio.
+    Docs,
+    Community,
+    Tutorial(usize),
+    ProjOpen(PathBuf),
+    ProjDuplicate(PathBuf),
+    ProjRename(PathBuf),
+    ProjDelete(PathBuf),
+    ProjDeleteYes(PathBuf),
+    // The editor.
     Tool(Tool),
     StudioNew,
     Before(bool),
@@ -381,10 +414,25 @@ pub enum Ui {
     Raw(bool),
     Kit(Act),
     Select(Sel),
+    Duplicate,
+    DeleteSel,
+    CheckProject,
     AssetPick(usize),
     AssetUse(usize),
     AssetKind(Option<u8>),
-    CopyLog,
+    /// The asset browser on one kind.
+    Browse(Option<u8>),
+    /// The Explorer's project or "Game assets" opened or shut.
+    ExplorerOpen(Option<PathBuf>),
+    // Panels and the Output.
+    Panel(Panel),
+    ResetLayout,
+    OutLevelMenu,
+    OutFromMenu,
+    OutLevel(Option<output::Level>),
+    OutFrom(Option<output::From>),
+    OutClear,
+    OutCopy,
     // Share.
     ShareProject(PathBuf),
     ShareChooseProject,
@@ -446,7 +494,7 @@ impl Chooser {
     }
 }
 
-/// A brief note at the bottom right, with Undo where it can be undone.
+/// A brief note at the bottom, with Undo where it can be undone.
 pub struct Toast {
     pub text: String,
     pub undo: Option<Undo>,
@@ -455,9 +503,7 @@ pub struct Toast {
 
 #[derive(Clone)]
 pub enum Undo {
-    /// Back to a restore point.
-    Point(PathBuf),
-    /// The Studio's last change.
+    /// The editor's last change.
     Studio,
 }
 
@@ -474,16 +520,18 @@ pub struct GameRun {
     pub child: std::process::Child,
     /// What was started, in words.
     pub what: String,
-    /// The project it was started with (none: the profile).
+    /// The project it was started with.
     pub project: Option<PathBuf>,
     pub log: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+    /// What it has said so far (moved out of `log` into the Output too).
+    pub lines: Vec<String>,
     pub started: f32,
     pub card: bool,
     /// The game's arguments, to start it again (Reload changes).
     pub args: Vec<std::ffi::OsString>,
 }
 
-/// One change in the Studio's history: the file and what it held before
+/// One change in the editor's history: the file and what it held before
 /// (none: it was not there).
 pub struct Change {
     pub file: PathBuf,
@@ -504,10 +552,11 @@ pub struct Setup {
 #[derive(Resource)]
 struct Kit {
     mods_dir: PathBuf,
-    /// Where `mods.json` and the Workshop's own file are kept.
+    /// Where `mods.json` and the Studio's own file are kept.
     state_dir: PathBuf,
-    /// The mods shown open in the explorer.
+    /// The project and asset folders shown open in the Explorer.
     open: Vec<PathBuf>,
+    assets_open: bool,
     sel: Sel,
     tree: Vec<Node>,
     tree_scroll: usize,
@@ -540,17 +589,17 @@ struct Kit {
     /// and when the next is due.
     script: Vec<String>,
     script_at: f32,
-    // The Workshop.
     place: Place,
+    ribbon: Ribbon,
     store: workshop::Store,
-    library: Option<workshop::Library>,
-    lib_sel: Option<String>,
-    lib_filter: Option<String>,
-    lib_search: String,
-    lib_scroll: f32,
-    /// A card held to reorder: its id and the pointer's height then.
-    lib_drag: Option<(String, f32)>,
-    incoming: Option<workshop::Incoming>,
+    /// The user's projects, read again when the list is shown.
+    projects: Vec<workshop::Project>,
+    /// The project being renamed.
+    renaming: Option<PathBuf>,
+    /// How far the Projects page is scrolled.
+    projects_scroll: f32,
+    /// The guide shown on the Tutorials page.
+    tutorial: usize,
     setup: Setup,
     /// A system file or folder dialog that is open, and what it is for.
     dialog: Option<(Ui, crate::launcher::folder_dialog::Picker)>,
@@ -560,6 +609,9 @@ struct Kit {
     run: Option<GameRun>,
     /// The last run's log, kept after it closes.
     last_log: Vec<String>,
+    output: output::Output,
+    explorer_filter: String,
+    props_filter: String,
     regions: Vec<(Rect, Ui)>,
     focus: Option<Ui>,
     focus_visible: bool,
@@ -579,9 +631,11 @@ struct Kit {
     asset_cursor: usize,
     asset_scroll: usize,
     share_project: Option<PathBuf>,
-    /// Pictures shown (logos, covers, screenshots): sheet and size, or
-    /// None when it cannot be shown.
+    /// Pictures shown (covers, screenshots): sheet and size, or None when
+    /// it cannot be shown.
     pictures: std::collections::HashMap<PathBuf, Option<(usize, [u32; 2])>>,
+    /// The KH2 logo and art from the user's install.
+    art: art::Art,
     /// The last export written.
     exported: Option<PathBuf>,
 }
@@ -619,35 +673,102 @@ fn inside(r: Rect, at: [f32; 2]) -> bool {
 }
 
 // The shell, in the 1280x720 design space.
-pub const SIDE_W: f32 = 92.;
-pub const TOP_H: f32 = 56.;
-pub const STATUS_Y: f32 = 694.;
-// The Studio.
-pub const STRIP_H: f32 = 44.;
-pub const STUDIO_Y: f32 = TOP_H + STRIP_H;
-pub const EXPLORER_X: f32 = SIDE_W;
-pub const EXPLORER_W: f32 = 232.;
-pub const PROPS_X: f32 = 930.;
-pub const TREE_TOP: f32 = STUDIO_Y + 34.;
-pub const TREE_ROW: f32 = 26.;
-pub const TREE_ROWS: usize = 21;
-pub const PROP_TOP: f32 = STUDIO_Y + 34.;
-pub const PROP_ROW: f32 = 28.;
-pub const PROP_ROWS: usize = 14;
-pub const PROP_VALUE_X: f32 = PROPS_X + 140.;
-pub const HELP_Y: f32 = PROP_TOP + PROP_ROWS as f32 * PROP_ROW + 12.;
-pub const CARD_H: f32 = 214.;
-pub const TIMELINE_Y: f32 = STUDIO_Y + CARD_H;
-pub const MIDDLE_X: f32 = EXPLORER_X + EXPLORER_W;
-pub const BARS_X: f32 = MIDDLE_X + 120.;
-pub const BARS_W: f32 = PROPS_X - BARS_X - 18.;
-pub const TRACK_TOP: f32 = TIMELINE_Y + 62.;
-pub const TRACK_STEP: f32 = 28.;
-pub const TRACK_H: f32 = 20.;
+pub const TABS_H: f32 = 28.;
+pub const TOP_H: f32 = 104.;
+pub const SIDE_W: f32 = 188.;
+pub const STATUS_Y: f32 = 700.;
+pub const DOCK_W: f32 = 300.;
+pub const OUTPUT_H: f32 = 136.;
+/// A panel's title bar.
+pub const PANEL_HEAD: f32 = 26.;
+// The editor.
+pub const STUDIO_Y: f32 = TOP_H;
+pub const TREE_ROW: f32 = 22.;
+pub const PROP_ROW: f32 = 25.;
+pub const CARD_H: f32 = 196.;
+pub const TRACK_STEP: f32 = 26.;
+pub const TRACK_H: f32 = 19.;
 pub const PICK: Rect = [330., 100., 620., 520.];
 pub const PICK_TOP: f32 = PICK[1] + 74.;
 pub const PICK_ROW: f32 = 26.;
 pub const PICK_ROWS: usize = 16;
+
+/// Where the centre and the panels are this frame, from the View tab's
+/// choices: the Explorer over the Properties on the right, the Output
+/// along the bottom of the centre.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    pub center: Rect,
+    pub explorer: Option<Rect>,
+    pub props: Option<Rect>,
+    pub output: Option<Rect>,
+}
+
+impl Layout {
+    /// Share and Settings are whole pages: the panels step aside for them.
+    fn of(k: &Kit) -> Self {
+        let page = matches!(k.place, Place::Share | Place::Settings | Place::Setup);
+        let mut store = k.store.clone();
+        if page {
+            store.show_explorer = false;
+            store.show_properties = false;
+            store.show_output = false;
+        }
+        Self::of_store(&store)
+    }
+
+    fn of_store(store: &workshop::Store) -> Self {
+        let dock = store.show_explorer || store.show_properties;
+        let right = if dock { paint::W - DOCK_W } else { paint::W };
+        let bottom = if store.show_output {
+            STATUS_Y - OUTPUT_H
+        } else {
+            STATUS_Y
+        };
+        let full = STATUS_Y - TOP_H;
+        let (explorer, props) = match (store.show_explorer, store.show_properties) {
+            (true, true) => {
+                let h = (full * 0.46).round();
+                (
+                    Some([right, TOP_H, DOCK_W, h]),
+                    Some([right, TOP_H + h, DOCK_W, full - h]),
+                )
+            }
+            (true, false) => (Some([right, TOP_H, DOCK_W, full]), None),
+            (false, true) => (None, Some([right, TOP_H, DOCK_W, full])),
+            (false, false) => (None, None),
+        };
+        Self {
+            center: [SIDE_W, TOP_H, right - SIDE_W, bottom - TOP_H],
+            explorer,
+            props,
+            output: store.show_output.then_some([
+                SIDE_W,
+                bottom,
+                right - SIDE_W,
+                STATUS_Y - bottom,
+            ]),
+        }
+    }
+
+    /// The Explorer's first row, and how many rows it shows.
+    pub fn tree(&self) -> (f32, usize) {
+        self.explorer.map_or((0., 0), |r| {
+            let top = r[1] + PANEL_HEAD + 34.;
+            (top, ((r[1] + r[3] - top - 4.) / TREE_ROW).max(0.) as usize)
+        })
+    }
+
+    /// The Properties' first row, how many rows it shows, and where the
+    /// help under them starts.
+    pub fn prop_rows(&self) -> (f32, usize, f32) {
+        self.props.map_or((0., 0, 0.), |r| {
+            let top = r[1] + PANEL_HEAD + 34.;
+            let help = r[1] + r[3] - 70.;
+            (top, ((help - top - 6.) / PROP_ROW).max(0.) as usize, help)
+        })
+    }
+}
 
 /// The mod a selection belongs to.
 fn mod_of(sel: &Sel) -> Option<PathBuf> {
@@ -681,6 +802,16 @@ struct Timeline {
     length: Option<u32>,
     speed: f32,
     tracks: Vec<Track>,
+    /// Where it is drawn: the left of the bars, their width, the first
+    /// track's top and the top of the whole timeline.
+    bars_x: f32,
+    bars_w: f32,
+    track_top: f32,
+}
+
+/// The editor's middle: the centre's rectangle.
+fn middle_rect(k: &Kit) -> Rect {
+    Layout::of(k).center
 }
 
 struct Track {
@@ -694,15 +825,15 @@ struct Track {
 
 impl Timeline {
     fn x(&self, frame: f32) -> f32 {
-        BARS_X + frame / self.frames * BARS_W
+        self.bars_x + frame / self.frames * self.bars_w
     }
 
     fn frame(&self, x: f32) -> f32 {
-        (x - BARS_X) / BARS_W * self.frames
+        (x - self.bars_x) / self.bars_w * self.frames
     }
 
     fn bar(&self, track: usize, bar: [f32; 2]) -> Rect {
-        let y = TRACK_TOP + track as f32 * TRACK_STEP;
+        let y = self.track_top + track as f32 * TRACK_STEP;
         let (a, b) = (self.x(bar[0]), self.x(bar[1].max(bar[0])));
         [a, y, (b - a).max(4.), TRACK_H]
     }
@@ -775,7 +906,12 @@ fn timeline(k: &Kit) -> Option<Timeline> {
             whole: false,
         });
     }
+    let m = middle_rect(k);
+    let top = m[1] + CARD_H;
     Some(Timeline {
+        bars_x: m[0] + 120.,
+        bars_w: m[2] - 120. - 18.,
+        track_top: top + 58.,
         frames,
         length,
         speed: v.get("speed").and_then(Value::as_f64).unwrap_or(1.) as f32,
@@ -801,80 +937,9 @@ fn refresh(k: &mut Kit) {
             .filter(|folder| folder.join("mod.json").is_file())
             .map_or(Sel::None, Sel::Mod);
     }
-    let mut tree = Vec::new();
-    for (name, folder) in pages::mod_folders(&k.mods_dir) {
-        let open = k.open.contains(&folder);
-        tree.push(Node {
-            depth: 0,
-            label: name,
-            kind: NodeKind::Mod(folder.clone(), open),
-            mistake: false,
-        });
-        if !open {
-            continue;
-        }
-        let groups = [
-            (
-                "Attacks",
-                recipe::ATTACKS,
-                "+ New attack",
-                Act::NewAttack(folder.clone()),
-            ),
-            (
-                "Spells",
-                recipe::SPELLS,
-                "+ New spell",
-                Act::NewSpell(folder.clone()),
-            ),
-            (
-                "Keyblades & items",
-                tables::ITEMS,
-                "+ Change an item",
-                Act::NewItem(folder.clone()),
-            ),
-            (
-                "Text",
-                tables::TEXTS,
-                "+ Change text",
-                Act::NewText(folder.clone()),
-            ),
-        ];
-        for (group, kind, add, act) in groups {
-            tree.push(Node {
-                depth: 1,
-                label: group.into(),
-                kind: NodeKind::Group,
-                mistake: false,
-            });
-            for file in pages::recipes(&folder, kind) {
-                tree.push(Node {
-                    depth: 2,
-                    label: pages::title(&file),
-                    mistake: !pages::reads_right(&file, kind),
-                    kind: NodeKind::Open(match kind {
-                        recipe::ATTACKS => Sel::Attack(file),
-                        recipe::SPELLS => Sel::Spell(file),
-                        tables::ITEMS => Sel::Item(file),
-                        _ => Sel::Text(file),
-                    }),
-                });
-            }
-            tree.push(Node {
-                depth: 2,
-                label: add.into(),
-                kind: NodeKind::Do(act),
-                mistake: false,
-            });
-        }
-    }
-    tree.push(Node {
-        depth: 0,
-        label: "+ New project".into(),
-        kind: NodeKind::Do(Act::NewMod),
-        mistake: false,
-    });
-    k.tree = tree;
-    k.tree_scroll = k.tree_scroll.min(k.tree.len().saturating_sub(TREE_ROWS));
+    k.tree = explorer_tree(k);
+    let rows = Layout::of(k).tree().1.max(1);
+    k.tree_scroll = k.tree_scroll.min(k.tree.len().saturating_sub(rows));
     k.rows = match &k.sel {
         Sel::None => Vec::new(),
         Sel::Mod(folder) => pages::one_mod(folder),
@@ -914,10 +979,156 @@ fn keep_visible(k: &mut Kit) {
     if first < k.scroll {
         k.scroll = first;
     }
-    if at >= k.scroll + PROP_ROWS {
-        k.scroll = at + 1 - PROP_ROWS;
+    let rows = prop_rows(k);
+    if at >= k.scroll + rows {
+        k.scroll = at + 1 - rows;
     }
-    k.scroll = k.scroll.min(k.rows.len().saturating_sub(PROP_ROWS));
+    k.scroll = k.scroll.min(k.rows.len().saturating_sub(rows));
+}
+
+/// How many property rows the Properties panel shows now.
+fn prop_rows(k: &Kit) -> usize {
+    Layout::of(k).prop_rows().1.max(1)
+}
+
+/// The project the Explorer and the sidebar show: the selection's, else the
+/// last one opened.
+fn current_project(k: &Kit) -> Option<PathBuf> {
+    mod_of(&k.sel)
+        .or_else(|| k.store.last_project.clone())
+        .filter(|p| p.join("mod.json").is_file())
+}
+
+/// The Explorer: the open project with its parts (the ones the Studio can
+/// make, then those coming later), then the game's assets by kind. The
+/// filter keeps the lines whose name has its letters (and their headings).
+fn explorer_tree(k: &Kit) -> Vec<Node> {
+    let node = |depth: u8, label: &str, kind: NodeKind| Node {
+        depth,
+        label: label.to_owned(),
+        kind,
+        mistake: false,
+    };
+    let mut tree = Vec::new();
+    match current_project(k) {
+        Some(folder) => {
+            let open = k.open.contains(&folder);
+            tree.push(node(
+                0,
+                &pages::mod_name(&folder),
+                NodeKind::Mod(folder.clone(), open),
+            ));
+            if open {
+                let groups = [
+                    (
+                        "Attacks & movesets",
+                        recipe::ATTACKS,
+                        "+ New attack",
+                        Act::NewAttack(folder.clone()),
+                        Icon::Attack,
+                    ),
+                    (
+                        "Spells",
+                        recipe::SPELLS,
+                        "+ New spell",
+                        Act::NewSpell(folder.clone()),
+                        Icon::Spell,
+                    ),
+                    (
+                        "Items & weapons",
+                        tables::ITEMS,
+                        "+ Change an item",
+                        Act::NewItem(folder.clone()),
+                        Icon::Keyblade,
+                    ),
+                    (
+                        "Text",
+                        tables::TEXTS,
+                        "+ Change text",
+                        Act::NewText(folder.clone()),
+                        Icon::Text,
+                    ),
+                ];
+                for (group, kind, add, act, icon) in groups {
+                    tree.push(node(1, group, NodeKind::Group(icon)));
+                    for file in pages::recipes(&folder, kind) {
+                        tree.push(Node {
+                            depth: 2,
+                            label: pages::title(&file),
+                            mistake: !pages::reads_right(&file, kind),
+                            kind: NodeKind::Open(match kind {
+                                recipe::ATTACKS => Sel::Attack(file),
+                                recipe::SPELLS => Sel::Spell(file),
+                                tables::ITEMS => Sel::Item(file),
+                                _ => Sel::Text(file),
+                            }),
+                        });
+                    }
+                    tree.push(node(2, add, NodeKind::Do(act)));
+                }
+                let later = [
+                    ("Abilities", Feature::Abilities, Icon::Star),
+                    ("Characters", Feature::Characters, Icon::Outfit),
+                    ("Enemies & bosses", Feature::Enemies, Icon::Boss),
+                    ("Effects", Feature::Effects, Icon::Spell),
+                    ("Audio", Feature::Audio, Icon::Audio),
+                ];
+                for (label, feature, icon) in later {
+                    tree.push(node(1, label, NodeKind::Later(feature, icon)));
+                }
+            }
+        }
+        None => tree.push(node(0, "+ New project", NodeKind::Do(Act::NewMod))),
+    }
+    tree.push(node(0, "Game assets", NodeKind::Assets(k.assets_open)));
+    if k.assets_open {
+        let g = &k.game;
+        let kinds = [
+            (0, "Attacks", Icon::Attack, g.attacks.len()),
+            (1, "Animations", Icon::Studio, g.animations.len()),
+            (2, "Spells", Icon::Spell, g.spells.len()),
+            (3, "Abilities", Icon::Star, g.abilities.len()),
+            (4, "Items & weapons", Icon::Keyblade, g.items.len()),
+            (5, "Text", Icon::Text, g.texts.len()),
+        ];
+        for (kind, label, icon, count) in kinds {
+            tree.push(node(1, label, NodeKind::Asset(kind, icon, count)));
+        }
+    }
+    let wanted = k.explorer_filter.to_lowercase();
+    if wanted.is_empty() {
+        return tree;
+    }
+    // Lines that match, the project and asset roots, and a heading only
+    // when something under it matches.
+    let matches = |n: &Node| n.label.to_lowercase().contains(&wanted);
+    let mut kept: Vec<Node> = Vec::new();
+    let mut heading: Option<Node> = None;
+    for n in tree {
+        match n.kind {
+            NodeKind::Mod(..) | NodeKind::Assets(_) => {
+                heading = None;
+                kept.push(n);
+            }
+            NodeKind::Group(_) => {
+                if matches(&n) {
+                    kept.push(n);
+                    heading = None;
+                } else {
+                    heading = Some(n);
+                }
+            }
+            NodeKind::Do(_) => {}
+            _ if matches(&n) => {
+                if let Some(h) = heading.take() {
+                    kept.push(h);
+                }
+                kept.push(n);
+            }
+            _ => {}
+        }
+    }
+    kept
 }
 
 /// Selects something: its mod opens in the explorer.
@@ -1729,63 +1940,44 @@ fn pointer(k: &mut Kit, m: Mouse) {
         back(k);
         return;
     }
-    // The shell's bars and the other tools answer as places to click.
-    if at[1] < STUDIO_Y || at[1] >= STATUS_Y || at[0] < SIDE_W || k.tool != Tool::Project {
-        return;
-    }
-    // The explorer.
-    if at[0] < EXPLORER_X + EXPLORER_W {
+    let l = Layout::of(k);
+    // The Explorer.
+    if let Some(r) = l.explorer.filter(|r| inside(*r, at)) {
+        let (top, rows) = l.tree();
         if m.wheel != 0. {
             let by = if m.wheel > 0. { -3 } else { 3 };
             k.tree_scroll = (k.tree_scroll as i32 + by)
-                .clamp(0, k.tree.len().saturating_sub(TREE_ROWS) as i32)
+                .clamp(0, k.tree.len().saturating_sub(rows) as i32)
                 as usize;
         }
-        let row = ((at[1] - TREE_TOP) / TREE_ROW).floor();
-        if m.pressed && row >= 0. && row < TREE_ROWS as f32 {
-            let i = k.tree_scroll + row as usize;
-            match k.tree.get(i).map(|n| &n.kind) {
-                Some(NodeKind::Mod(folder, open)) => {
-                    let folder = folder.clone();
-                    // A click on the selected mod shuts or opens it.
-                    if k.sel == Sel::Mod(folder.clone()) && *open {
-                        k.open.retain(|f| *f != folder);
-                        refresh(k);
-                    } else {
-                        k.said.clear();
-                        select(k, Sel::Mod(folder));
-                    }
-                }
-                Some(NodeKind::Open(sel)) => {
-                    let sel = sel.clone();
-                    k.said.clear();
-                    select(k, sel);
-                }
-                Some(NodeKind::Do(action)) => {
-                    let action = action.clone();
-                    act(k, action);
-                }
-                _ => {}
-            }
+        let row = ((at[1] - top) / TREE_ROW).floor();
+        if m.pressed && at[1] < r[1] + r[3] && row >= 0. && row < rows as f32 {
+            explorer_click(k, k.tree_scroll + row as usize);
         }
         return;
     }
-    // The properties.
-    if at[0] >= PROPS_X {
+    // The Properties.
+    if let Some(r) = l.props.filter(|r| inside(*r, at)) {
+        let (top, rows, _) = l.prop_rows();
         if m.wheel != 0. {
             let by = if m.wheel > 0. { -1 } else { 1 };
             for _ in 0..3 {
                 move_cursor(k, by);
             }
         }
-        let row = ((at[1] - PROP_TOP) / PROP_ROW).floor();
-        if m.pressed && row >= 0. && row < PROP_ROWS as f32 {
-            let i = k.scroll + row as usize;
-            if k.rows.get(i).is_some_and(|r| r.kind != Kind::Head) {
+        let row = ((at[1] - top) / PROP_ROW).floor();
+        if m.pressed && at[1] < r[1] + r[3] && row >= 0. && row < rows as f32 {
+            let shown = shown_props(k);
+            if let Some(&i) = shown.get(k.scroll.min(shown.len()) + row as usize)
+                && k.rows.get(i).is_some_and(|r| r.kind != Kind::Head)
+            {
                 k.cursor = i;
                 decide(k);
             }
         }
+        return;
+    }
+    if k.place != Place::Studio || k.tool != Tool::Project || !inside(l.center, at) {
         return;
     }
     // The timeline: a press on a hit's bar selects the hit and takes the
@@ -1822,15 +2014,71 @@ fn pointer(k: &mut Kit, m: Mouse) {
     }
 }
 
-/// Something covers the page: the palette or a menu, a dropped mod's
-/// question, a problem card, the history, a Studio pick-list or a question.
+/// The property rows the filter leaves, by their place in `rows` (all of
+/// them, headings too, when nothing is typed).
+fn shown_props(k: &Kit) -> Vec<usize> {
+    let wanted = k.props_filter.to_lowercase();
+    (0..k.rows.len())
+        .filter(|&i| {
+            let r = &k.rows[i];
+            wanted.is_empty()
+                || (r.kind != Kind::Head
+                    && (r.label.to_lowercase().contains(&wanted)
+                        || r.value.to_lowercase().contains(&wanted)))
+        })
+        .collect()
+}
+
+/// A click on the Explorer's line `i`.
+fn explorer_click(k: &mut Kit, i: usize) {
+    let Some(kind) = k.tree.get(i).map(|n| &n.kind) else {
+        return;
+    };
+    match kind {
+        NodeKind::Mod(folder, open) => {
+            let folder = folder.clone();
+            // A click on the selected project shuts or opens it.
+            if k.sel == Sel::Mod(folder.clone()) && *open {
+                k.open.retain(|f| *f != folder);
+                refresh(k);
+            } else {
+                k.said.clear();
+                k.place = Place::Studio;
+                k.tool = Tool::Project;
+                select(k, Sel::Mod(folder));
+            }
+        }
+        NodeKind::Open(sel) => {
+            let sel = sel.clone();
+            k.said.clear();
+            k.place = Place::Studio;
+            k.tool = Tool::Project;
+            select(k, sel);
+        }
+        NodeKind::Do(action) => {
+            let action = action.clone();
+            k.place = Place::Studio;
+            act(k, action);
+        }
+        NodeKind::Later(feature, _) => {
+            let feature = *feature;
+            actions::run(k, Ui::Go(Place::Later(feature)));
+        }
+        NodeKind::Assets(open) => {
+            k.assets_open = !*open;
+            refresh(k);
+        }
+        NodeKind::Asset(kind, ..) => {
+            let kind = *kind;
+            actions::run(k, Ui::Browse(Some(kind)));
+        }
+        NodeKind::Group(_) => {}
+    }
+}
+
+/// Something covers the page: the palette or a menu, a problem card, the history, a Studio pick-list or a question.
 fn covered(k: &Kit) -> bool {
-    k.chooser.is_some()
-        || k.incoming.is_some()
-        || k.error.is_some()
-        || k.history_open
-        || k.pick.is_some()
-        || asking(k)
+    k.chooser.is_some() || k.error.is_some() || k.history_open || k.pick.is_some() || asking(k)
 }
 
 /// A name or code is being asked for in a box over the page.
@@ -1845,10 +2093,6 @@ fn asking(k: &Kit) -> bool {
 fn mouse_input(k: &mut Kit, m: Mouse) {
     if k.pick.is_some() || k.drag.is_some() || asking(k) {
         pointer(k, m);
-        return;
-    }
-    if k.lib_drag.is_some() {
-        library::drag(k, m);
         return;
     }
     let Some(at) = m.at else {
@@ -1888,13 +2132,23 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
         if covered(k) {
             return;
         }
-        match (k.place, k.tool) {
-            (Place::Library, _) => library::wheel(k, m.wheel),
-            (Place::Studio, Tool::Assets) => tools::wheel(k, m.wheel),
-            _ => {}
+        let l = Layout::of(k);
+        if let Some(r) = l.output
+            && inside(r, at)
+        {
+            output::wheel(k, m.wheel);
+            return;
+        }
+        if k.place == Place::Projects && inside(l.center, at) {
+            projects::wheel(k, m.wheel);
+            return;
+        }
+        if k.place == Place::Studio && k.tool == Tool::Assets && inside(l.center, at) {
+            tools::wheel(k, m.wheel);
+            return;
         }
     }
-    if k.place == Place::Studio && !covered(k) {
+    if k.place != Place::Setup && !covered(k) {
         pointer(k, m);
     }
 }
@@ -1931,8 +2185,8 @@ fn press_focus(k: &mut Kit) -> bool {
 /// One step of the unattended script (`KH2RW_CREATOR_KEYS`): `up`, `down`,
 /// `left`, `right`, `enter`, `esc`, `del`, `tab`, `f5`, `palette`,
 /// `type:<text>`, `shot:<file>`, `click:<x>;<y>`, `drag:<x>;<y>;<x>;<y>`
-/// (design space), `go:<home|library|studio|share|settings|setup>` and
-/// `drop:<file>` (a file dropped on the window).
+/// (design space), `go:<home|projects|studio|share|settings|plugins|about|
+/// tutorials|later|setup>` and `ribbon:<home|model|test|view|plugins>`.
 fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
     let point = |text: &str| -> Vec<f32> {
         text.split(';')
@@ -1966,15 +2220,28 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         Some(("go", place)) => {
             let place = match place {
                 "home" => Place::Home,
-                "library" => Place::Library,
+                "projects" => Place::Projects,
                 "studio" => Place::Studio,
                 "share" => Place::Share,
                 "settings" => Place::Settings,
+                "plugins" => Place::Plugins,
+                "about" => Place::About,
+                "tutorials" => Place::Tutorials,
+                "later" => Place::Later(Feature::Characters),
                 _ => Place::Setup,
             };
             actions::run(k, Ui::Go(place));
         }
-        Some(("drop", file)) => actions::dropped(k, Path::new(file)),
+        Some(("ribbon", tab)) => {
+            let tab = match tab {
+                "model" => Ribbon::Model,
+                "test" => Ribbon::Test,
+                "view" => Ribbon::View,
+                "plugins" => Ribbon::Plugins,
+                _ => Ribbon::Home,
+            };
+            actions::run(k, Ui::Tab(tab));
+        }
         Some(("click", at)) => {
             if let [x, y] = point(at)[..] {
                 let m = Mouse {
@@ -2070,7 +2337,6 @@ fn update(
     buttons: Res<ButtonInput<MouseButton>>,
     mut key_events: MessageReader<KeyboardInput>,
     mut wheel: MessageReader<MouseWheel>,
-    mut drops: MessageReader<bevy::window::FileDragAndDrop>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -2104,12 +2370,6 @@ fn update(
         }
     }
     actions::tick(k);
-    for drop in drops.read() {
-        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = drop {
-            let path = path_buf.clone();
-            actions::dropped(k, &path);
-        }
-    }
     // [Test] The script plays a step every quarter second, once the game's
     // lists are in (or known to be missing), and closes the window after.
     // The owner's own keys and mouse are left alone meanwhile.
@@ -2229,7 +2489,7 @@ fn update(
     }
     let places = [
         (KeyCode::Digit1, Place::Home),
-        (KeyCode::Digit2, Place::Library),
+        (KeyCode::Digit2, Place::Projects),
         (KeyCode::Digit3, Place::Studio),
         (KeyCode::Digit4, Place::Share),
     ];
@@ -2364,7 +2624,7 @@ fn update(
     };
     let by = moved.0
         + (keys.just_pressed(KeyCode::PageDown) as i32 - keys.just_pressed(KeyCode::PageUp) as i32)
-            * PROP_ROWS as i32;
+            * prop_rows(k) as i32;
     for _ in 0..by.abs() {
         move_cursor(k, by.signum());
     }
@@ -2391,12 +2651,13 @@ fn draw_system(
         match Paint::new(&mut images, &mut frame) {
             Ok(p) => k.paint = Some(p),
             Err(e) => {
-                eprintln!("Mythril Workshop drawing unavailable: {e}");
+                eprintln!("KH2 Mod Studio drawing unavailable: {e}");
                 return;
             }
         }
     }
     shell::load_pictures(k, &mut images, &mut frame);
+    art::upload(&mut k.art, &mut images, &mut frame);
     let mut paint = k.paint.take().expect("paint");
     let reduce = match k.store.motion {
         workshop::Motion::Reduced => true,
@@ -2477,7 +2738,7 @@ fn part() -> crate::host::Part {
     let (to_worker, jobs) = channel();
     let (answers, from_worker) = channel();
     std::thread::Builder::new()
-        .name("mythril workshop".into())
+        .name("kh2 mod studio".into())
         .spawn(move || worker(jobs, answers))
         .expect("the workshop's worker thread");
     let script: Vec<String> = std::env::var("KH2RW_CREATOR_KEYS")
@@ -2495,6 +2756,7 @@ fn part() -> crate::host::Part {
         mods_dir,
         state_dir,
         open: Vec::new(),
+        assets_open: true,
         sel: Sel::None,
         tree: Vec::new(),
         tree_scroll: 0,
@@ -2521,14 +2783,12 @@ fn part() -> crate::host::Part {
         script,
         script_at: 1.,
         place,
+        ribbon: Ribbon::Home,
         store,
-        library: None,
-        lib_sel: None,
-        lib_filter: None,
-        lib_search: String::new(),
-        lib_scroll: 0.,
-        lib_drag: None,
-        incoming: None,
+        projects: Vec::new(),
+        renaming: None,
+        projects_scroll: 0.,
+        tutorial: 0,
         setup: setup::start(),
         dialog: None,
         chooser: None,
@@ -2536,6 +2796,9 @@ fn part() -> crate::host::Part {
         error: None,
         run: None,
         last_log: Vec::new(),
+        output: output::Output::default(),
+        explorer_filter: String::new(),
+        props_filter: String::new(),
         regions: Vec::new(),
         focus: None,
         focus_visible: false,
@@ -2554,6 +2817,7 @@ fn part() -> crate::host::Part {
         asset_scroll: 0,
         share_project: None,
         pictures: std::collections::HashMap::new(),
+        art: art::Art::default(),
         exported: None,
     };
     // The last project opens (else the first), so the Studio does not start
@@ -2568,20 +2832,24 @@ fn part() -> crate::host::Part {
         Some(folder) => select(&mut kit, Sel::Mod(folder)),
         None => refresh(&mut kit),
     }
-    actions::reload_library(&mut kit);
-    // A mod file the program was opened with (Windows' "Open with").
-    if let Some(file) = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .find(|p| p.is_file() || p.is_dir())
-    {
-        actions::dropped(&mut kit, &file);
-    }
+    kit.projects = workshop::projects(&kit.mods_dir);
+    output::say(
+        &mut kit,
+        output::Level::Good,
+        output::From::Studio,
+        "KH2 Mod Studio loaded successfully.",
+    );
+    output::say(
+        &mut kit,
+        output::Level::Info,
+        output::From::Studio,
+        "Ready to build your next mod.",
+    );
     crate::host::Part::new(
-        format!("Mythril Workshop {}", env!("CARGO_PKG_VERSION")),
+        format!("KH2 Mod Studio {}", env!("CARGO_PKG_VERSION")),
         move |app| {
             app.insert_resource(kit)
-                .insert_resource(ClearColor(Color::srgb_u8(0x0a, 0x0f, 0x22)))
+                .insert_resource(ClearColor(Color::srgb_u8(0x25, 0x25, 0x26)))
                 .insert_resource(visual::frame_limit::FrameLimit::new(
                     visual::frame_limit::ORIGINAL_FPS,
                 ))
@@ -2592,12 +2860,12 @@ fn part() -> crate::host::Part {
 
 fn no_other_part(request: crate::host::Request) -> crate::host::Prepared {
     Err(format!(
-        "{} is not a part of the Mythril Workshop",
+        "{} is not a part of KH2 Mod Studio",
         request.program
     ))
 }
 
-/// The Mythril Workshop's window. With `KH2RW_CREATOR_KEYS` it plays those
+/// KH2 Mod Studio's window. With `KH2RW_CREATOR_KEYS` it plays those
 /// keys by itself behind the owner's windows and closes.
 pub fn main() -> std::process::ExitCode {
     let unattended = std::env::var_os("KH2RW_CREATOR_KEYS").is_some();

@@ -1,33 +1,34 @@
-//! The Mythril Workshop's look: its colours, the faint starfield, line
-//! icons drawn from segments, and the controls every screen shares
-//! (buttons, cards, toggles, chips, fields, status badges), each registered
-//! as a place to click or reach with Tab. Calm on purpose: flat panels a
-//! step lighter than the background, one gold for the actions that matter,
-//! sky blue for selection and focus, and status always as a mark and a word.
+//! KH2 Mod Studio's look: its colours, line icons drawn from segments, and
+//! the controls every screen shares (buttons, cards, toggles, chips,
+//! fields), each registered as a place to click or reach with Tab. A dark
+//! charcoal studio: flat grey panels a step lighter than the background,
+//! one blue for the actions that matter and for selection and focus, and
+//! status always as a mark and a word.
 use super::{Rect, Ui};
 use crate::launcher::paint::{self, Face, Paint, Rgba, rgba};
 use std::collections::HashMap;
 use visual::overlay::Ui2dFrame;
 
-pub const BG: u32 = 0x0a0f22;
-pub const BG_LOW: u32 = 0x0e1532;
-pub const PANEL: u32 = 0x131b3b;
-pub const RAISED: u32 = 0x1a2449;
-pub const LINE: u32 = 0x2a3663;
-pub const INK: u32 = 0xeaeef8;
-pub const SOFT: u32 = 0xb0b9d4;
-pub const FAINT: u32 = 0x8b95b5;
-pub const GOLD: u32 = 0xe8c15a;
-pub const GOLD_HI: u32 = 0xf4d47e;
-pub const GOLD_INK: u32 = 0x231a05;
-pub const SKY: u32 = 0x8cc8ff;
-pub const SELECT: u32 = 0x1d3566;
-pub const GOOD: u32 = 0x5fd39a;
+pub const BG: u32 = 0x232325;
+pub const BG_LOW: u32 = 0x1b1b1d;
+pub const PANEL: u32 = 0x2b2b2e;
+pub const RAISED: u32 = 0x38383c;
+pub const LINE: u32 = 0x3e3e44;
+pub const INK: u32 = 0xf0f0f2;
+pub const SOFT: u32 = 0xc2c3c9;
+pub const FAINT: u32 = 0x8d8e96;
+/// The blue of Play, New Project, Export.
+pub const ACCENT: u32 = 0x2f7cf6;
+pub const ACCENT_HI: u32 = 0x4a90ff;
+pub const ACCENT_INK: u32 = 0xffffff;
+pub const SKY: u32 = 0x5aa7ff;
+pub const SELECT: u32 = 0x23436c;
+pub const GOOD: u32 = 0x5fd38a;
 pub const WARN: u32 = 0xf2b84b;
-pub const BAD: u32 = 0xf07a6e;
+pub const BAD: u32 = 0xf26d6d;
 
 /// The corner radius of panels and cards.
-pub const CORNER: f32 = 12.;
+pub const CORNER: f32 = 6.;
 
 pub fn inside(r: Rect, at: [f32; 2]) -> bool {
     at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
@@ -57,12 +58,11 @@ pub struct Ctx<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Btn {
-    /// The warm gold of Play, Publish, Install.
-    Gold,
+    /// The blue of Play, New Project, Export.
+    Primary,
     Plain,
     /// Text only, until hovered.
     Quiet,
-    Danger,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,7 +291,7 @@ impl Ctx<'_> {
         crate::launcher::triangle(self.f, self.p, pts, colour);
     }
 
-    /// One of the Workshop's own line icons, `size` across, centred.
+    /// One of the Studio's own line icons, `size` across, centred.
     pub fn icon(&mut self, icon: Icon, [x, y]: [f32; 2], size: f32, colour: u32, alpha: f32) {
         let c = rgba(colour, alpha);
         let s = size / 2.;
@@ -758,13 +758,13 @@ impl Ctx<'_> {
                 self.round(grow(r, -1.), 8., PANEL, 1.);
                 FAINT
             }
-            (Btn::Gold, true) => {
-                self.round(r, 9., mix(GOLD, GOLD_HI, lift), 1.);
-                GOLD_INK
+            (Btn::Primary, true) => {
+                self.round(r, 5., mix(ACCENT, ACCENT_HI, lift), 1.);
+                ACCENT_INK
             }
             (Btn::Plain, true) => {
                 self.round(r, 9., LINE, 1.);
-                self.round(grow(r, -1.), 8., mix(RAISED, 0x26335f, lift), 1.);
+                self.round(grow(r, -1.), 8., mix(RAISED, 0x46464c, lift), 1.);
                 INK
             }
             (Btn::Quiet, true) => {
@@ -772,10 +772,6 @@ impl Ctx<'_> {
                     self.round(r, 9., RAISED, lift);
                 }
                 mix(SOFT, INK, lift)
-            }
-            (Btn::Danger, true) => {
-                self.round(r, 9., mix(0x4a2230, 0x5e2b3b, lift), 1.);
-                0xffd9d3
             }
         };
         let size = 14.;
@@ -865,33 +861,6 @@ impl Ctx<'_> {
         self.measure(Face::Body, 13., label) + 26.
     }
 
-    /// Status as a mark and a word, never colour alone.
-    pub fn status(&mut self, at: [f32; 2], health: super::workshop::Health, size: f32) -> f32 {
-        use super::workshop::Health;
-        let (icon, colour) = match health {
-            Health::Good => (Icon::Check, GOOD),
-            Health::Attention => (Icon::Warn, WARN),
-            Health::Broken => (Icon::Cross, BAD),
-        };
-        self.icon(
-            icon,
-            [at[0] + size * 0.55, at[1] + size * 0.7],
-            size,
-            colour,
-            1.,
-        );
-        let w = self.write(
-            Face::Body,
-            size,
-            [at[0] + size * 1.4, at[1]],
-            0.,
-            health.word(),
-            colour,
-            1.,
-        );
-        w + size * 1.4
-    }
-
     /// A one-line field to type in: its label above, its value (or what to
     /// type, faint) in a box; a caret while it is being typed in.
     #[allow(clippy::too_many_arguments)]
@@ -916,7 +885,7 @@ impl Ctx<'_> {
             if active {
                 SKY
             } else if hot {
-                0x3a4a80
+                0x5a5a62
             } else {
                 LINE
             },
@@ -954,6 +923,11 @@ impl Ctx<'_> {
 
     /// A picture sheet drawn into `r`, fitted.
     pub fn picture(&mut self, r: Rect, sheet: usize, size: [u32; 2]) {
+        self.picture_faded(r, sheet, size, 1.);
+    }
+
+    /// A picture drawn into `r`, fitted, at `alpha`.
+    pub fn picture_faded(&mut self, r: Rect, sheet: usize, size: [u32; 2], alpha: f32) {
         let (w, h) = (size[0] as f32, size[1] as f32);
         let scale = (r[2] / w).min(r[3] / h);
         let (dw, dh) = (w * scale, h * scale);
@@ -963,41 +937,15 @@ impl Ctx<'_> {
             vec![paint::quad(
                 at,
                 [0, 0, size[0] as i32, size[1] as i32],
-                [[1.; 4]; 4],
+                [[1., 1., 1., alpha]; 4],
                 0,
             )],
         ));
     }
 
-    /// The background: deep midnight blue fading down, with a very faint
-    /// field of fixed stars.
+    /// The background: one flat charcoal.
     pub fn backdrop(&mut self) {
-        self.p.rect(
-            self.f,
-            [0., 0., paint::W, paint::H],
-            [
-                rgba(BG, 1.),
-                rgba(BG, 1.),
-                rgba(BG_LOW, 1.),
-                rgba(BG_LOW, 1.),
-            ],
-            false,
-        );
-        let mut seed: u32 = 0x1234_5678;
-        let mut next = || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as f32 / (1u32 << 24) as f32
-        };
-        for _ in 0..110 {
-            let (x, y, a, big) = (next() * paint::W, next() * paint::H, next(), next());
-            let size = if big > 0.92 { 2. } else { 1.2 };
-            self.p.rect(
-                self.f,
-                [x, y, size, size],
-                [rgba(0xdfe8ff, 0.05 + a * 0.16); 4],
-                false,
-            );
-        }
+        self.fill([0., 0., paint::W, paint::H], BG, 1.);
     }
 }
 
