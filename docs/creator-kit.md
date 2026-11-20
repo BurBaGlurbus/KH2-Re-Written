@@ -100,9 +100,58 @@ time) is multiplied by it, and the window's first, last and return frames are di
 windows, the frames Sora can act again) count in the same sixtieths and are divided too. A motion stored frame by
 frame (a "raw" motion) has no key times, and the kit refuses to change its speed.
 
-**Plan:** joining two animations into one, cutting a piece out of one, and importing from a 3D program (glTF from
-Blender). All three need a writer for the motion's key tables, which the kit does not have yet; importing also
-needs the skeleton's bone order and rest pose matched.
+Built (T750): importing an animation from a 3D program. An attack recipe's `"imported_animation": { "file":
+"animations/x.glb", "clip": "Swing", "bones": { "JointName": 12 } }` makes the body's copy play that clip in place
+of the copied motion; the weapon's copy keeps the copied motion and the hit windows. The clip is sampled at 60 a
+second (`creator::import::clip`, translations x100 from metres) and put on Sora's skeleton
+(`data::clip_import::on_skeleton`): a joint named `bone_NNN` (or `NNN`, or given a bone under `bones`) drives that
+bone with its change from its own rest pose on top of the bone's rest pose; bones no joint drives keep their rest
+pose. The result is written as a type-one ("raw") motion, every bone's model-space matrix every frame
+(`data::clip_import::raw_motion`, the layout `data::raw_motion` reads), into the copied slot. Sora's rig for
+Blender, `kh2create rig <out.glb>` or the Studio's "Get Sora's rig for Blender", has one joint per bone named
+`bone_000`..., in metres, skinned to small markers so Blender reads an armature; `kh2create clip <file> [n]` shows
+what a clip does on Sora. A raw motion has no key times, so `speed` does not apply to an imported clip.
+
+**Plan:** joining two animations into one, and cutting a piece out of one (a writer for the key tables);
+retargeting a clip made on another skeleton by bone direction (now only a joint's change from its own rest is
+copied, which is right where the bones point the same way); the Keyblade following imported arms.
+
+## Imports (T750)
+
+`creator::import` reads a binary glTF (`.glb`) or a `.gltf` with its buffers inside: meshes (positions, normals,
+texture coordinates, joints, weights), PNG/JPEG pictures, the skin's nodes and animation clips. `.fbx`, `.blend` and
+`.obj` are turned into `.glb` first by the user's own Blender run without a window (`find_blender`: Settings'
+choice, PATH, the registry's `.blend` handler, `Program Files\Blender Foundation`; never bundled). `kh2create import
+<file>` prints a summary.
+
+| File | Model in the preview | Model in the game | Animation in the preview | Animation in the game |
+| --- | --- | --- | --- | --- |
+| `.glb` / `.gltf` | yes | Keyblade in Sora's hand (gear tour) | yes | yes (growth tour) |
+| `.fbx` | yes, through Blender | same `.glb` the import wrote | converted and read (`kh2create clip`) | same path, not run on its own |
+| `.blend` | yes, through Blender | same `.glb` the import wrote | yes (Studio import) | yes (growth tour) |
+| `.obj` | yes, through Blender | same `.glb` the import wrote | no animation in the format | — |
+
+A Keyblade (item) recipe's `"model": { "file": "models/x.glb", "scale": 100, "rotate": [x, y, z], "offset": [x, y,
+z] }` draws the user's model in Sora's hand in place of the game's (`mods::item_model`,
+`test_room/drive_room.rs`); the game's model stays loaded, hidden, for its joints. The rewrite draws the glTF
+directly (`crate::imported_model`): no writer for the game's model format exists, so imported models do not reach
+the original game, and a character or enemy look (a skinned model on the game's skeleton) is not imported yet.
+
+## Live preview and asset Explorer (T750)
+
+The step pages show a 3D preview at the right (`creator_app/preview.rs`): the game's model of the open thing posed
+on its motion (an ability's animation, a spell's cast pose), the Keyblade in the hand, an imported model or clip,
+hit windows on the scrub bar, a spell's effect file playing on the game's effect player (looped, started at the
+model, every element at once). Drag turns, the wheel zooms, Play/Pause and the bar scrub.
+
+The asset Explorer (palette: Asset Explorer) lists the install's things by kind with counts: My imports,
+characters, enemies, weapons and objects (from `objentry`; Sora named, the rest by file name: the install has no
+model name table), movesets and Sora's animations, attacks, spells, effects (named by their spell), sound banks and
+battle voices, music, maps, item pictures, abilities, items, text. Search matches names and file names. The chosen
+model, moveset, animation, effect or import plays in the preview; sounds and music play (the next sound of a bank
+each press). "Use in this ..." fills the open thing's field (a spell's effect, an ability's animation or imported
+animation, a Keyblade's game model or imported model, a sound or map recipe's file); with nothing of that kind open
+it makes a new one with it; kinds no field takes say why. Not built: drag and drop onto step fields.
 
 ## A new spell
 
