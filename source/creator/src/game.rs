@@ -84,6 +84,12 @@ impl Game {
     }
 
     /// The game's own file at `path`.
+    /// The install's file library, for readers that take it.
+    pub fn with_library<R>(&self, f: impl FnOnce(&mut Library) -> R) -> Option<R> {
+        let mut library = self.library.lock().ok()?;
+        Some(f(&mut library))
+    }
+
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         let mut library = self
             .library
@@ -170,6 +176,8 @@ pub struct TableRows {
     /// Spell effect files (`magc` +0x04), battle voice banks and item
     /// pictures, for the asset Explorer.
     pub effects: Vec<String>,
+    /// Each spell tier's effect file: magic type, tier, file.
+    pub spell_files: Vec<(u8, u8, String)>,
     pub voices: Vec<String>,
     pub pictures: Vec<String>,
     /// Sora's weapon models by an item's weapon entry (item +4): the
@@ -424,6 +432,9 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
                 .take_while(|b| **b != 0)
                 .map(|b| *b as char)
                 .collect();
+            if !file.is_empty() && r[2] == 0 {
+                rows.spell_files.push((r[0], r[1], file.clone()));
+            }
             if !file.is_empty() && !rows.effects.contains(&file) {
                 rows.effects.push(file);
             }

@@ -485,6 +485,9 @@ pub enum Ui {
     ImportModelFor(PathBuf),
     /// A file dialog's answer: the user's animation for this recipe.
     ImportAnimationFor(PathBuf),
+    /// The Explorer's sound, voice or music line played (the next sound of
+    /// a bank each press).
+    AssetPlay(usize),
 }
 
 /// One choice of the palette or a menu.
@@ -2483,6 +2486,21 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         }
         Some(("assets", kind)) => {
             actions::run(k, Ui::Browse(kind.parse().ok()));
+        }
+        Some(("search", text)) => {
+            k.asset_filter = text.to_owned();
+            k.asset_cursor = 0;
+            k.asset_scroll = 0;
+        }
+        Some(("use", n)) => {
+            if let Ok(n) = n.parse::<usize>() {
+                actions::run(k, Ui::AssetUse(n));
+            }
+        }
+        Some(("play", n)) => {
+            if let Ok(n) = n.parse::<usize>() {
+                actions::run(k, Ui::AssetPlay(n));
+            }
         }
         Some(("asset", n)) => {
             if let Ok(n) = n.parse::<usize>() {

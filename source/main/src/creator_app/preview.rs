@@ -15,6 +15,7 @@ use bevy::render::view::NoIndirectDrawing;
 use data::model_inspection::InspectionModel;
 use data::motion::SelectedMotion;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use visual::overlay::Ui2dFrame;
 
@@ -38,6 +39,9 @@ pub enum Want {
         imported_weapon: Option<Imported>,
         /// The body plays a user's animation in place of the motion.
         clip: Option<ClipWant>,
+        /// A spell effect file (`magic/NAME.mag`) playing at the model,
+        /// over and over.
+        effect: Option<String>,
     },
     /// A user's model file alone.
     Imported(Imported),
@@ -116,6 +120,11 @@ struct Loaded {
     imported_weapon: Option<(creator::import::Imported, Imported)>,
     /// A user's animation on the model's skeleton: each frame's matrices.
     clip: Option<Vec<Vec<[[f32; 4]; 4]>>>,
+    /// A spell effect's container and the shared effect pictures.
+    effect: Option<(
+        Arc<data::object_effect::Pax>,
+        Option<data::object_effect::Dpd>,
+    )>,
 }
 
 struct Shown {
@@ -147,6 +156,9 @@ pub struct Preview {
     asked: Want,
     shown: Option<Shown>,
     camera: Option<Entity>,
+    /// The effect playing, and what it was started from (to start again).
+    fx: Option<crate::world_map::effects::Effects>,
+    fx_pax: Option<Arc<data::object_effect::Pax>>,
 }
 
 /// A model file of the game, decoded with its own textures.
@@ -244,6 +256,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
         imported: None,
         imported_weapon: None,
         clip: None,
+        effect: None,
     };
     match want {
         Want::Nothing => {}
@@ -257,7 +270,20 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             weapon,
             imported_weapon,
             clip,
+            effect,
         } => {
+            if let Some(file) = effect {
+                let found = game.with_library(|lib| {
+                    (
+                        data::object_effect::read_file_pax(lib, file),
+                        data::object_effect::read_dpd_file(lib, "effect/texcommon.dpd").ok(),
+                    )
+                });
+                match found {
+                    Some((Some(pax), dpd)) => loaded.effect = Some((Arc::new(pax), dpd)),
+                    _ => return Err(format!("{file}: the effect could not be read")),
+                }
+            }
             loaded.model = Some(read_model(game, &format!("obj/{model}.mdlx"))?);
             if let Some((set, id)) = motion {
                 loaded.motion = Some(read_motion(game, set, *id)?);
@@ -433,6 +459,9 @@ pub fn system(
     mut cameras: Query<(&mut Camera, &mut Transform), With<PreviewCamera>>,
     parts: Query<(&PreviewPart, &Mesh3d)>,
     mut weapons: Query<&mut Transform, (With<PreviewWeapon>, Without<PreviewCamera>)>,
+    mut fx_materials: ResMut<Assets<visual::effect_draw::EffectMaterial>>,
+    mut fx_seen: Query<&mut Visibility, With<visual::effect_mesh::EffectMesh>>,
+    fx_fresh: Query<Entity, (With<visual::effect_mesh::EffectMesh>, Without<RenderLayers>)>,
 ) {
     let k = &mut *k;
     if p.jobs.is_none() {
@@ -485,6 +514,8 @@ pub fn system(
         if let Some(shown) = p.shown.take() {
             commands.entity(shown.root).despawn();
         }
+        p.fx = None;
+        p.fx_pax = None;
         k.preview.tick = 0.;
         k.preview.ticks = 0.;
         k.preview.status = match p.asked {
@@ -506,12 +537,16 @@ pub fn system(
         && want == p.asked
     {
         match result {
-            Ok(loaded) => {
+            Ok(mut loaded) => {
                 k.preview.status.clear();
                 k.preview.ticks = match &loaded.clip {
                     Some(frames) => frames.len() as f32,
                     None => loaded.motion.as_ref().map_or(0., |m| m.2),
                 };
+                if let Some((pax, dpd)) = loaded.effect.take() {
+                    p.fx = Some(crate::world_map::effects::Effects::new(dpd));
+                    p.fx_pax = Some(pax);
+                }
                 let shown = show(
                     loaded,
                     &mut commands,
@@ -525,6 +560,7 @@ pub fn system(
         }
     }
     let active = p.shown.is_some() && k.place == super::Place::Studio;
+    let mut view_eye: Option<(Vec3, Vec3)> = None;
     if let Some(camera) = p.camera
         && let Ok((mut cam, mut t)) = cameras.get_mut(camera)
     {
@@ -542,6 +578,41 @@ pub fn system(
                         v.yaw.cos() * v.pitch.cos(),
                     );
             *t = Transform::from_translation(eye).looking_at(s.centre, Vec3::Y);
+            view_eye = Some((eye, s.centre));
+        }
+    }
+    // The effect: started on every element at once, again when all end.
+    let p = &mut *p;
+    if let (Some(fx), Some(pax), Some(s)) = (p.fx.as_mut(), p.fx_pax.clone(), p.shown.as_ref()) {
+        use crate::world_map::effects::{Start, Step, present, view};
+        let mut out = Step::default();
+        if fx.running() == 0 {
+            for index in 0..pax.elements.len() {
+                fx.start(
+                    index as u64,
+                    &pax,
+                    Start::Map { index },
+                    |_, _| None,
+                    &mut out,
+                );
+            }
+        }
+        if let Some((eye, at)) = view_eye {
+            // The effect player works in engine space (y down, z back).
+            let engine = |v: Vec3| [v.x, -v.y, -v.z];
+            fx.step(&view(engine(eye), engine(at)), &mut out);
+        }
+        present(
+            &mut commands,
+            fx,
+            Some(s.root),
+            &mut meshes,
+            &mut fx_materials,
+            &mut images,
+            &mut fx_seen,
+        );
+        for e in &fx_fresh {
+            commands.entity(e).insert(RenderLayers::layer(LAYER));
         }
     }
     let Some(shown) = p.shown.as_ref() else {

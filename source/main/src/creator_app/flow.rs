@@ -3441,6 +3441,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         weapon: Some("W_EX010".into()),
         imported_weapon: None,
         clip: None,
+        effect: None,
     };
     let model = |name: &str| Want::Model {
         model: name.to_owned(),
@@ -3448,6 +3449,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         weapon: None,
         imported_weapon: None,
         clip: None,
+        effect: None,
     };
     match f.make {
         Make::Ability => {
@@ -3473,7 +3475,32 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                 .iter()
                 .find(|(t, l, _)| *t == base && *l == tier)
                 .and_then(|(_, _, m)| u16::try_from(*m).ok());
-            sora(motion)
+            // The effect it looks like (its own spell's when not set).
+            let looks = v.get("looks_like").filter(|m| m.is_object()).unwrap_or(&v);
+            let look_like = looks.get("like").and_then(Value::as_str).unwrap_or(like);
+            let look_tier = looks.get("tier").and_then(Value::as_u64).unwrap_or(1) as u8;
+            let look_type = recipe::BEHAVIOURS
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(look_like))
+                .map_or(base, |b| b.magic_type);
+            let effect = k
+                .game
+                .tables
+                .spell_files
+                .iter()
+                .find(|(t, l, _)| *t == look_type && *l == look_tier)
+                .map(|(_, _, f)| {
+                    if f.contains('/') {
+                        f.clone()
+                    } else {
+                        format!("magic/{f}")
+                    }
+                });
+            let mut want = sora(motion);
+            if let Want::Model { effect: e, .. } = &mut want {
+                *e = effect;
+            }
+            want
         }
         Make::Keyblade => {
             if let Some(user) = imported_of(&f.file, &v) {
@@ -3483,6 +3510,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                     weapon: None,
                     imported_weapon: Some(user),
                     clip: None,
+                    effect: None,
                 };
             }
             let field = |key: &str| {

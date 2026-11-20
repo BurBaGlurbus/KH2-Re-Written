@@ -1534,6 +1534,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         }
         Ui::AssetPick(i) => k.asset_cursor = i,
         Ui::AssetUse(i) => super::tools::use_asset(k, i),
+        Ui::AssetPlay(i) => super::tools::play(k, i),
         Ui::AssetKind(kind) => {
             k.asset_kind = kind;
             k.asset_cursor = 0;

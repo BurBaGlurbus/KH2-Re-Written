@@ -6,8 +6,9 @@
 //! project's own imports. The game's log
 //! goes to the Output panel; how worrying each of its lines is is judged
 //! here.
+use super::flow::Make;
 use super::theme::{self, Btn, Ctx, Icon};
-use super::{Act, Field, Kit, Layout, Purpose, Sel, Target, Tool, Ui, pages, recipe, tables};
+use super::{Act, Field, Kit, Layout, Purpose, Seg, Sel, Target, Tool, Ui, pages, recipe, tables};
 use crate::launcher::paint::Face;
 use serde_json::{Value, json};
 
@@ -84,6 +85,7 @@ fn model_want(model: &str, set: Option<&str>) -> super::preview::Want {
         weapon: None,
         imported_weapon: None,
         clip: None,
+        effect: None,
     }
 }
 
@@ -106,7 +108,10 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
         let set = (!set.is_empty()).then_some(set.as_str());
         out.push(Asset {
             kind: group,
-            name: model.clone(),
+            name: match model.as_str() {
+                "P_EX100" => "Sora (P_EX100)".to_owned(),
+                _ => model.clone(),
+            },
             detail: format!("object {id}"),
             lines: vec![format!(
                 "Object {id} of type {kind}{}.",
@@ -150,8 +155,46 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
             });
         }
     };
-    let effects: Vec<String> = t.effects.iter().map(|e| format!("magic/{e}")).collect();
-    plain(10, &effects, "Spell effect file", out);
+    for e in &t.effects {
+        let path = if e.contains('/') {
+            e.clone()
+        } else {
+            format!("magic/{e}")
+        };
+        let spell = t
+            .spell_files
+            .iter()
+            .find(|(_, _, f)| f == e)
+            .and_then(|(ty, tier, _)| {
+                let like = recipe::BEHAVIOURS
+                    .iter()
+                    .find(|b| b.magic_type == *ty)?
+                    .name;
+                k.game
+                    .spells
+                    .iter()
+                    .find(|s| s.like.eq_ignore_ascii_case(like) && s.tier == *tier)
+            });
+        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        out.push(Asset {
+            kind: 10,
+            name: spell.map_or_else(|| stem.clone(), |s| format!("{} effect", s.name)),
+            detail: stem.clone(),
+            lines: vec![match spell {
+                Some(s) => format!("The effects {} plays ({} tier {}).", s.name, s.like, s.tier),
+                None => "A spell effect file of the game.".into(),
+            }],
+            file: path.clone(),
+            preview: Some(super::preview::Want::Model {
+                model: "P_EX100".into(),
+                motion: None,
+                weapon: Some("W_EX010".into()),
+                imported_weapon: None,
+                clip: None,
+                effect: Some(path),
+            }),
+        });
+    }
     plain(11, &t.sounds, "Sound bank", out);
     plain(11, &t.voices, "Battle voices", out);
     plain(12, &t.music, "Music", out);
@@ -187,6 +230,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                             name: None,
                             map: Vec::new(),
                         }),
+                        effect: None,
                     }
                 };
                 out.push(Asset {
@@ -345,6 +389,7 @@ fn sora_motion(number: impl TryInto<u16>) -> super::preview::Want {
         weapon: Some("W_EX010".into()),
         imported_weapon: None,
         clip: None,
+        effect: None,
     }
 }
 
@@ -406,7 +451,7 @@ pub fn use_asset(k: &mut Kit, i: usize) {
     };
     let starter = |text: String| serde_json::from_str::<Value>(&text).unwrap_or_default();
     let (target, value) = match asset.kind {
-        0 | 1 => {
+        0 => {
             let mut v = starter(recipe::starter_attack(&format!(
                 "{} copy",
                 asset.name.chars().take(18).collect::<String>()
@@ -453,7 +498,7 @@ pub fn use_asset(k: &mut Kit, i: usize) {
             );
             return;
         }
-        6..=15 => {
+        1 | 6..=15 => {
             use_file(k, asset);
             return;
         }
@@ -509,44 +554,228 @@ pub fn use_asset(k: &mut Kit, i: usize) {
     }
 }
 
-/// A model, moveset, effect, sound, music, map or picture "used": it goes
-/// into the open thing where a field takes it (a map into a map recipe,
-/// music or a sound bank into a sound recipe), else its file name is
-/// copied for a recipe's text.
-fn use_file(k: &mut Kit, asset: &Asset) {
-    let open = k.flow.as_ref().map(|f| (f.make, f.file.clone()));
-    let placed = match (asset.kind, &open) {
-        (13, Some((super::flow::Make::Map, file))) => Some((file.clone(), "replaces")),
-        (11 | 12, Some((super::flow::Make::Sound, file))) => Some((file.clone(), "replaces")),
-        _ => None,
-    };
-    if let Some((file, field)) = placed {
-        super::act(
-            k,
-            Act::Choose(
-                Target::Key(file, vec![super::Seg::Key(field)]),
-                json!(asset.file),
-            ),
-        );
-        super::actions::toast(
-            k,
-            format!("{} is now this thing's {field}.", asset.name),
-            Some(super::Undo::Studio),
-        );
+/// The file last played, the next sound of it, and what was said.
+static PLAYED: std::sync::Mutex<(String, usize, String)> =
+    std::sync::Mutex::new((String::new(), 0, String::new()));
+
+/// Plays the line's sound: the bank's next sound each press (music up to
+/// half a minute), decoded from the install and played by Windows.
+pub fn play(k: &mut Kit, i: usize) {
+    let Some(a) = shown(k)
+        .get(i)
+        .filter(|a| matches!(a.kind, 11 | 12))
+        .map(|a| a.file.clone())
+    else {
         return;
+    };
+    let index = match PLAYED.lock() {
+        Ok(mut p) => {
+            if p.0 != a {
+                *p = (a.clone(), 0, String::new());
+            }
+            p.1 += 1;
+            p.1 - 1
+        }
+        Err(_) => 0,
+    };
+    std::thread::spawn(move || {
+        let said = (|| -> Result<String, String> {
+            let game = creator::game::Game::find()?;
+            let bytes = game.read(&a).map_err(|e| e.to_string())?;
+            let bank = data::scd::read(&bytes).map_err(|e| e.to_string())?;
+            let count = bank.audio_count();
+            if count == 0 {
+                return Err("the bank holds no sound".into());
+            }
+            let n = index % count;
+            let pcm = bank
+                .decode(n)
+                .map_err(|e| e.to_string())?
+                .ok_or("that sound has no samples")?;
+            let channels = pcm.channels.max(1) as usize;
+            let keep = (pcm.rate as usize * 30 * channels).min(pcm.samples.len());
+            let wav = wave_file(&pcm.samples[..keep], pcm.channels.max(1), pcm.rate);
+            let file = std::env::temp_dir().join("kh2-mod-studio-sound.wav");
+            std::fs::write(&file, wav).map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let line = format!(
+                    "(New-Object Media.SoundPlayer '{}').PlaySync()",
+                    file.display()
+                );
+                let _ = std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-Command", &line])
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+            }
+            Ok(format!(
+                "Playing sound {} of {count}; Play again for the next",
+                n + 1
+            ))
+        })();
+        if let Ok(mut p) = PLAYED.lock() {
+            p.2 = said.unwrap_or_else(|why| format!("Cannot play it: {why}"));
+        }
+    });
+}
+
+/// A 16-bit WAV file of samples.
+fn wave_file(samples: &[i16], channels: u16, rate: u32) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + data).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(channels.to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * u32::from(channels) * 2).to_le_bytes());
+    out.extend((channels * 2).to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(data.to_le_bytes());
+    for s in samples {
+        out.extend(s.to_le_bytes());
     }
-    let copied = super::actions::copy_text(&asset.file);
+    out
+}
+
+/// A recipe value to set: where, and what.
+pub type Setting = (Vec<Seg>, Value);
+
+/// What "Use in this mod" does with an asset: the kind of thing it goes
+/// into and the recipe's values it sets; Err is why it cannot.
+pub fn plan(k: &Kit, a: &Asset) -> Result<(Make, Vec<Setting>), String> {
+    let path = |keys: &[&'static str]| keys.iter().map(|x| Seg::Key(x)).collect::<Vec<_>>();
+    let open = k.flow.as_ref().map(|f| f.make);
+    match a.kind {
+        1 if a.detail != "moveset" => {
+            let n: u32 = a.name.trim_start_matches("animation ").parse().map_err(|_| "no number")?;
+            Ok((Make::Ability, vec![(path(&["animation"]), json!(n))]))
+        }
+        1 => Err("Sora plays only his own moveset's animations; pick one under Animations named \"animation N\".".into()),
+        10 => {
+            let t = &k.game.tables;
+            let stem = a.file.rsplit('/').next().unwrap_or(&a.file);
+            let (ty, tier, _) = t
+                .spell_files
+                .iter()
+                .find(|(_, _, f)| f.rsplit('/').next() == Some(stem))
+                .ok_or("this file belongs to no spell record")?;
+            let like = recipe::BEHAVIOURS
+                .iter()
+                .find(|b| b.magic_type == *ty)
+                .ok_or("its spell is not one of the six")?
+                .name;
+            Ok((Make::Magic, vec![(path(&["looks_like"]), json!({"like": like, "tier": tier}))]))
+        }
+        8 => {
+            let amount = k
+                .game
+                .tables
+                .weapon_models
+                .iter()
+                .find(|(_, m)| *m == a.name)
+                .map(|(n, _)| *n)
+                .ok_or("only models in Sora's Keyblade list can be a Keyblade's look; import a model for others")?;
+            Ok((
+                Make::Keyblade,
+                vec![
+                    (path(&["entry", "Flag1"]), json!(amount & 0xff)),
+                    (path(&["entry", "Rank"]), json!(amount >> 8)),
+                ],
+            ))
+        }
+        11 | 12 => Ok((Make::Sound, vec![(path(&["replaces"]), json!(a.file))])),
+        13 => Ok((Make::Map, vec![(path(&["replaces"]), json!(a.file))])),
+        14 if a.detail == "Your model" => Ok((
+            Make::Keyblade,
+            vec![(path(&["model"]), json!({"file": a.file, "scale": 100, "rotate": [0, 0, 0], "offset": [0, 0, 0]}))],
+        )),
+        14 => {
+            let clip = match &a.preview {
+                Some(super::preview::Want::Model { clip: Some(c), .. }) => c.name.clone(),
+                _ => None,
+            };
+            let mut block = json!({"file": a.file});
+            if let Some(c) = clip {
+                block["clip"] = json!(c);
+            }
+            Ok((Make::Ability, vec![(path(&["imported_animation"]), block)]))
+        }
+        6 | 7 | 9 => Err(match open {
+            Some(Make::Enemy) => "An enemy's look comes with its game row (Basics, Starts from); a model alone has no row to give it.".into(),
+            _ => "A character, enemy or object model has no recipe field that takes it yet; new enemies start from the game's enemy rows.".into(),
+        }),
+        15 => Err("Item pictures come with their items; an item recipe changes the picture through the item it is.".into()),
+        _ => Err("Nothing takes this yet.".into()),
+    }
+}
+
+/// The button's words: into the open thing of that kind, or a new one.
+pub fn use_label(k: &Kit, a: &Asset) -> (String, Option<String>) {
+    match plan(k, a) {
+        Ok((make, _)) => match k.flow.as_ref().filter(|f| f.make == make) {
+            Some(_) => (format!("Use in this {}", make.one().to_lowercase()), None),
+            None => (format!("New {} with this", make.one().to_lowercase()), None),
+        },
+        Err(why) => ("Cannot use it here".into(), Some(why)),
+    }
+}
+
+/// A model, moveset, effect, sound, music, map, picture or import "used":
+/// it fills the field of the open thing that takes it, else a new thing of
+/// that kind is made with it.
+fn use_file(k: &mut Kit, asset: &Asset) {
+    let (make, values) = match plan(k, asset) {
+        Ok(p) => p,
+        Err(why) => {
+            super::actions::toast(k, why, None);
+            return;
+        }
+    };
+    let made = k.flow.as_ref().is_none_or(|f| f.make != make);
+    if made {
+        if super::mod_of(&k.sel)
+            .or_else(|| super::current_project(k))
+            .is_none()
+        {
+            super::actions::toast(k, "Make or open a project first.", None);
+            return;
+        }
+        super::actions::run(k, Ui::FlowNew(make));
+    }
+    let Some(file) = k
+        .flow
+        .as_ref()
+        .filter(|f| f.make == make)
+        .map(|f| f.file.clone())
+    else {
+        return;
+    };
+    for (path, value) in values {
+        let _ = super::put(&Target::Key(file.clone(), path), Some(value));
+    }
+    k.tool = Tool::Project;
+    super::refresh(k);
     super::actions::toast(
         k,
-        if copied {
+        if made {
             format!(
-                "Copied {} - paste it into a recipe field that takes a file.",
-                asset.file
+                "Made a new {} with {}.",
+                make.one().to_lowercase(),
+                asset.name
             )
         } else {
-            format!("Its file is {}.", asset.file)
+            format!(
+                "{} is now in this {}.",
+                asset.name,
+                make.one().to_lowercase()
+            )
         },
-        None,
+        Some(super::Undo::Studio),
     );
 }
 
@@ -763,17 +992,59 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         y += 20.;
     }
     let project = super::mod_of(&k.sel).or_else(|| super::current_project(k));
-    let (label, usable) = match (a.kind, &project) {
-        (3, _) => ("Made by an attack's Unlock", false),
-        (14, _) => ("In this project", false),
-        (6..=15, _) => ("Use in this mod", true),
-        (_, Some(_)) => ("Add to project", true),
-        (_, None) => ("Make a project first", false),
+    let files = matches!(a.kind, 6..=15) || (a.kind == 1 && a.detail == "moveset");
+    let (label, usable, why) = match (a.kind, &project) {
+        (3, _) => ("Made by an attack's Unlock".to_owned(), false, None),
+        (_, None) => ("Make a project first".to_owned(), false, None),
+        _ if files => {
+            let (label, why) = use_label(k, a);
+            (label, why.is_none(), why)
+        }
+        (1, _) => {
+            let (label, _) = use_label(k, a);
+            (label, true, None)
+        }
+        _ => ("Add to project".to_owned(), true, None),
     };
+    if matches!(a.kind, 11 | 12) && y < bottom - 100. {
+        c.button(
+            [x + 24., y + 4., 150., 32.],
+            "Play",
+            Some(Icon::Play),
+            Btn::Plain,
+            Some(Ui::AssetPlay(k.asset_cursor)),
+        );
+        let next = PLAYED
+            .lock()
+            .ok()
+            .filter(|p| p.0 == a.file)
+            .map_or_else(|| "Plays its first sound".to_owned(), |p| p.2.clone());
+        c.write(
+            Face::Plain,
+            12.5,
+            [x + 188., y + 13.],
+            0.,
+            &next,
+            theme::FAINT,
+            1.,
+        );
+        y += 44.;
+    }
     let by = (y + 8.).min(bottom - 46.);
+    if let Some(why) = why {
+        c.para(
+            Face::Plain,
+            12.5,
+            [x + 24., by + 42.],
+            w - 48.,
+            &why,
+            theme::SOFT,
+            2,
+        );
+    }
     c.button(
-        [x + 24., by, 190., 36.],
-        label,
+        [x + 24., by, 220., 36.],
+        &label,
         Some(Icon::Plus),
         Btn::Primary,
         usable.then_some(Ui::AssetUse(k.asset_cursor)),
@@ -788,7 +1059,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         c.write(
             Face::Plain,
             12.5,
-            [x + 228., by + 10.],
+            [x + 258., by + 10.],
             0.,
             &words,
             theme::FAINT,

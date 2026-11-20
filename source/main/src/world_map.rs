@@ -23,7 +23,7 @@
 //! a lock on a world (worldmap::LockOnCamera); its engine effects follow
 //! the floor, the total play time shows until the first menu, and the map
 //! fades in from black and out to it on a landing (jump mode 1).
-mod effects;
+pub(crate) mod effects;
 mod scene;
 mod ui;
 
