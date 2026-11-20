@@ -18,6 +18,7 @@ pub mod game_settings;
 pub mod gummi_flight;
 pub mod host;
 pub mod image_inspector;
+pub mod imported_model;
 pub mod keyblade_board;
 pub mod launcher;
 pub mod load_timer;

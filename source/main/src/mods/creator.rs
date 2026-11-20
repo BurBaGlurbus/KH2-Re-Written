@@ -187,6 +187,73 @@ pub(super) fn read_enemies(
     .collect()
 }
 
+/// The users' own models a mod's item recipes give items (`"model":
+/// { "file": "models/x.glb", "scale", "rotate", "offset" }`), each with the
+/// item it is for.
+pub(super) fn read_models(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<super::ItemModel> {
+    let mut out = Vec::new();
+    let mut recipes: Vec<(&String, &data::mod_files::Source)> = contents
+        .iter()
+        .filter(|(path, _)| {
+            let lower = path.to_ascii_lowercase();
+            lower.starts_with("create/items/") && lower.ends_with(".json")
+        })
+        .map(|(path, source)| (path, source))
+        .collect();
+    recipes.sort_by_key(|(path, _)| path.to_lowercase());
+    for (path, source) in recipes {
+        let Ok(text) = source.read(RECIPE_LIMIT) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(model) = v.get("model").filter(|m| m.is_object()) else {
+            continue;
+        };
+        let Some(file) = model.get("file").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some((_, model_source)) = contents
+            .iter()
+            .map(|(p, s)| (p, s))
+            .find(|(p, _)| p.eq_ignore_ascii_case(file))
+        else {
+            warnings.push(format!(
+                "{path} names the model {file}, which is not in the mod."
+            ));
+            continue;
+        };
+        let stem = path
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .trim_end_matches(".json");
+        let new = v
+            .get("new")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let key = if new {
+            super::ItemKey::Made(format!("{mod_name}: {stem}"))
+        } else {
+            match v.get("item").and_then(serde_json::Value::as_u64) {
+                Some(id) => super::ItemKey::Game(id as u16),
+                None => continue,
+            }
+        };
+        out.push(super::ItemModel {
+            key,
+            placement: crate::imported_model::Placement::of(model),
+            source: model_source.clone(),
+        });
+    }
+    out
+}
+
 type Reader<T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem>;
 
 fn read_kind<T>(

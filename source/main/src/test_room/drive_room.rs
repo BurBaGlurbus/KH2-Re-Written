@@ -2490,6 +2490,7 @@ pub fn present(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    imported: Query<Entity, With<crate::imported_model::ImportedPart>>,
 ) {
     let Some(form) = game.drive.as_mut().and_then(|d| d.respawn.take()) else {
         // The second Keyblade follows slot 1's joint.
@@ -2536,8 +2537,14 @@ pub fn present(
     for (e, ..) in &seconds {
         commands.entity(e).despawn();
     }
+    for e in &imported {
+        commands.entity(e).despawn();
+    }
     let g = &mut *game;
     let Some(d) = g.drive.as_ref() else { return };
+    // A mod's own model for the Keyblade in the main hand.
+    let user_model = crate::mods::item_model(d.main_weapon);
+    let mut imported_log = None;
     let Some((actor, weapon, weapon2)) = d.models.get(&form) else {
         return;
     };
@@ -2632,6 +2639,28 @@ pub fn present(
         if k == 0 {
             weapon_skinned = skinned.is_some();
             weapon_rigid = skinned.unwrap_or_default();
+            if let Some((model, place)) = &user_model {
+                // The game's model stays for its joints, hidden; the
+                // user's is drawn in the hand.
+                for (_, entity) in &spawned {
+                    if let Some(entity) = entity {
+                        commands.entity(*entity).insert(Visibility::Hidden);
+                    }
+                }
+                crate::imported_model::spawn(
+                    &mut commands,
+                    model,
+                    place,
+                    h,
+                    None,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                );
+                imported_log = Some(serde_json::json!({"event":"imported_weapon",
+                    "item":d.main_weapon,"parts":model.parts.len(),
+                    "triangles":model.triangles()}));
+            }
         } else {
             weapon2_skinned = skinned.is_some();
         }
@@ -2667,6 +2696,9 @@ pub fn present(
     g.display_chains.clear();
     g.blend_from_chains.clear();
     g.shown_action = None;
+    if let Some(log) = imported_log {
+        g.event(log);
+    }
 }
 
 /// Wisdom Form's Shoot: frame trigger 1 of the attack motion fires a

@@ -134,6 +134,8 @@ pub enum Act {
     PickFile(PathBuf),
     /// The type picker.
     Pick,
+    /// A user's own model for an item recipe (a file dialog).
+    ImportModel(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -475,6 +477,8 @@ pub enum Ui {
     Classic,
     /// The preview's Play or Pause.
     PreviewPlay,
+    /// A file dialog's answer: the user's model for this recipe.
+    ImportModelFor(PathBuf),
 }
 
 /// One choice of the palette or a menu.
@@ -1724,6 +1728,18 @@ fn act(k: &mut Kit, act: Act) {
             actions::run(k, Ui::FlowPick);
             return;
         }
+        Act::ImportModel(file) => {
+            k.dialog = Some((
+                Ui::ImportModelFor(file),
+                crate::launcher::folder_dialog::open_file_named(
+                    "Choose your model",
+                    None,
+                    "3D model (.glb .gltf .obj .fbx .blend)",
+                    &["glb", "gltf", "obj", "fbx", "blend"],
+                ),
+            ));
+            return;
+        }
         Act::PickFile(file) => {
             let map = pages::load(&file)
                 .get("replaces")
@@ -2431,6 +2447,11 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 .find(|m| m.title().to_lowercase().starts_with(&wanted))
             {
                 actions::run(k, Ui::FlowNew(*make));
+            }
+        }
+        Some(("import", path)) => {
+            if let Some(f) = k.flow.clone() {
+                flow::import_model(k, &f.file, Path::new(path));
             }
         }
         Some(("step", n)) => {

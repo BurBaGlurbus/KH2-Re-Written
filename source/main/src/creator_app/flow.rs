@@ -1227,10 +1227,14 @@ fn item_rows(
             let mut simple = takes(&all, &["Name", "Description"]);
             simple.insert(0, which);
             let mut more = vec![made_as];
+            if make == Make::Keyblade {
+                simple.push(model_row(file, v));
+                more.extend(placement_rows(file, v));
+            }
             if has_entry {
                 if make == Make::Keyblade {
                     simple.push(look_of(
-                        "Model",
+                        "Game model",
                         &["Flag1", "Rank"],
                         true,
                         "Which Keyblade's model it shows: pick a Keyblade to use its model (the weapon entry an item points at).",
@@ -3606,4 +3610,147 @@ pub fn draw_preview_in(k: &Kit, c: &mut Ctx, r: Rect) {
         theme::SOFT,
         1.,
     );
+}
+
+/// The row that imports a user's own model for an item recipe.
+fn model_row(file: &Path, v: &Value) -> Row {
+    let now = v
+        .get("model")
+        .and_then(|m| m.get("file"))
+        .and_then(Value::as_str)
+        .map_or_else(
+            || "none: the game's model".to_owned(),
+            |f| f.rsplit('/').next().unwrap_or(f).to_owned(),
+        );
+    row(
+        "Your own model",
+        now,
+        "Import a model of your own (.glb, .gltf, .obj, .fbx or .blend; the last three need Blender). It is copied into the mod and drawn in Sora's hand in place of the game's model.",
+        Kind::Do(Act::ImportModel(file.to_path_buf())),
+    )
+}
+
+/// The size, turn and offset of a user's model (Show more).
+fn placement_rows(file: &Path, v: &Value) -> Vec<Row> {
+    let Some(m) = v.get("model").filter(|m| m.is_object()) else {
+        return Vec::new();
+    };
+    let num = |path: &[Seg]| -> f64 {
+        pages::get(m, &path[1..])
+            .and_then(Value::as_f64)
+            .unwrap_or(0.)
+    };
+    let mut rows = vec![row(
+        "Model size",
+        pages::number(num(&[Seg::Key("model"), Seg::Key("scale")]).max(0.)),
+        "How big your model is drawn: 100 turns metres of a 3D program into the game's units.",
+        Kind::Number {
+            target: key(file, &[Seg::Key("model"), Seg::Key("scale")]),
+            step: 5.,
+            range: [1., 2000.],
+            whole: false,
+            base: 100.,
+            clear: false,
+            parent: None,
+        },
+    )];
+    for (block, label, step, range) in [
+        ("rotate", "Turn", 15., [-180., 180.]),
+        ("offset", "Move", 2., [-300., 300.]),
+    ] {
+        for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+            let path = [Seg::Key("model"), Seg::Key(block), Seg::At(i)];
+            rows.push(row(
+                &format!("{label} {axis}"),
+                pages::number(num(&path)),
+                if block == "rotate" {
+                    "Turns your model about this axis, in degrees, in the hand."
+                } else {
+                    "Moves your model along this axis, in the game's units, in the hand."
+                },
+                Kind::Number {
+                    target: key(file, &path),
+                    step,
+                    range,
+                    whole: false,
+                    base: 0.,
+                    clear: false,
+                    parent: Some((vec![Seg::Key("model"), Seg::Key(block)], json!([0, 0, 0]))),
+                },
+            ));
+        }
+    }
+    rows.push(row(
+        "Use the game's model again",
+        "",
+        "Takes your model off this item (the file stays in the mod's models folder).",
+        Kind::Do(Act::Choose(key(file, &[Seg::Key("model")]), Value::Null)),
+    ));
+    rows
+}
+
+/// A user's model file read (through Blender when it is not glTF), copied
+/// into the mod's `models` folder as `.glb` or `.gltf`, and named in the
+/// recipe at `file`.
+pub fn import_model(k: &mut Kit, file: &Path, chosen: &Path) {
+    let ext = chosen
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let bytes = match ext.as_str() {
+        "glb" | "gltf" => std::fs::read(chosen).map_err(|e| e.to_string()),
+        _ => match super::blender_path() {
+            Some(blender) => creator::import::through_blender(&blender, chosen),
+            None => Err(format!(
+                ".{ext} files need Blender (blender.org) installed; or export a .glb from your 3D program"
+            )),
+        },
+    };
+    let checked = bytes.and_then(|b| creator::import::read_gltf(&b).map(|m| (b, m)));
+    let (bytes, model) = match checked {
+        Ok(found) => found,
+        Err(why) => {
+            super::actions::fail(k, "The model could not be imported.", why, None);
+            return;
+        }
+    };
+    let folder = pages::mod_of(file);
+    let stem = chosen.file_stem().map_or_else(
+        || "model".to_owned(),
+        |s| creator::kit::slug(&s.to_string_lossy()),
+    );
+    let out_ext = if ext == "gltf" { "gltf" } else { "glb" };
+    let relative = format!("models/{stem}.{out_ext}");
+    let target = folder.join(&relative);
+    let _ = std::fs::create_dir_all(folder.join("models"));
+    super::remember(&target);
+    if let Err(e) = std::fs::write(&target, &bytes) {
+        super::actions::fail(
+            k,
+            "The model could not be saved in the mod.",
+            e.to_string(),
+            None,
+        );
+        return;
+    }
+    let block = json!({ "file": relative, "scale": 100, "rotate": [0, 0, 0], "offset": [0, 0, 0] });
+    let done = super::put(&key(file, &[Seg::Key("model")]), Some(block));
+    super::say(
+        k,
+        done.map(|()| {
+            format!(
+                "Imported {} parts, {} triangles, {} pictures.",
+                model.parts.len(),
+                model.triangles(),
+                model.images.len()
+            )
+        }),
+    );
+    super::output::say(
+        k,
+        super::output::Level::Good,
+        super::output::From::Studio,
+        format!("Imported {} into {relative}.", chosen.display()),
+    );
+    super::refresh(k);
 }

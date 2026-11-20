@@ -119,6 +119,8 @@ pub struct Mod {
     pub items: Vec<data::creations::ItemCreation>,
     /// New enemies: the game's row each is based on, and its own row.
     pub enemies: Vec<(u16, u16)>,
+    /// Users' own models the mod's item recipes give items.
+    pub models: Vec<ItemModel>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -609,6 +611,7 @@ fn read_mod(
     let edits = creator::read_edits(&name, contents, &mut warnings);
     let items = creator::read_items(&name, contents, &mut warnings);
     let enemies = creator::read_enemies(&name, contents, &mut warnings);
+    let models = creator::read_models(&name, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -626,6 +629,7 @@ fn read_mod(
         spells,
         items,
         enemies,
+        models,
         warnings,
     }))
 }
@@ -692,6 +696,74 @@ pub fn created_abilities() -> Vec<u16> {
         .collect();
     items.dedup();
     items
+}
+
+/// Which item a mod's model is for: one of the game's, or a new item by
+/// its creation's name (`data::creations::ItemCreation::name`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKey {
+    Game(u16),
+    Made(String),
+}
+
+/// A user's own model an item recipe gives an item (`"model"`).
+#[derive(Debug, Clone)]
+pub struct ItemModel {
+    pub key: ItemKey,
+    pub placement: crate::imported_model::Placement,
+    pub source: data::mod_files::Source,
+}
+
+impl PartialEq for ItemModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.placement == other.placement && self.source == other.source
+    }
+}
+
+impl Eq for ItemModel {}
+
+static ITEM_MODELS: std::sync::OnceLock<Vec<ItemModel>> = std::sync::OnceLock::new();
+type ReadModels =
+    std::sync::Mutex<HashMap<u16, Option<std::sync::Arc<::creator::import::Imported>>>>;
+static READ_MODELS: std::sync::LazyLock<ReadModels> = std::sync::LazyLock::new(Default::default);
+
+/// The user's own model the enabled mods give item `item` (a weapon's),
+/// read once, with its placement. [rewrite design]
+pub fn item_model(
+    item: u16,
+) -> Option<(
+    std::sync::Arc<::creator::import::Imported>,
+    crate::imported_model::Placement,
+)> {
+    let all = ITEM_MODELS.get()?;
+    let made_id = |name: &str| -> Option<u16> {
+        let set = CREATED.get()?;
+        let numbers = set.numbered_items()?;
+        set.items
+            .iter()
+            .zip(numbers)
+            .find(|(c, _)| c.name == name)
+            .map(|(_, n)| n.item)
+    };
+    let found = all.iter().rev().find(|m| match &m.key {
+        ItemKey::Game(id) => *id == item,
+        ItemKey::Made(name) => made_id(name) == Some(item),
+    })?;
+    let mut cache = READ_MODELS.lock().ok()?;
+    let model = cache
+        .entry(item)
+        .or_insert_with(|| {
+            let bytes = found.source.read(64 << 20).ok()?;
+            match ::creator::import::read_gltf(&bytes) {
+                Ok(m) => Some(std::sync::Arc::new(m)),
+                Err(e) => {
+                    eprintln!("A mod's model for item {item} could not be read: {e}");
+                    None
+                }
+            }
+        })
+        .clone()?;
+    Some((model, found.placement.clone()))
 }
 
 /// The new enemies of the enabled mods: (the row each is based on, its own).
@@ -822,6 +894,15 @@ pub fn active_files(
         .flatten()
         .collect();
     let _ = NEW_ENEMIES.set(enemies);
+    let models: Vec<ItemModel> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(m.models.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let _ = ITEM_MODELS.set(models);
     let items: Vec<data::creations::ItemCreation> = entries
         .iter()
         .filter_map(|e| match e {

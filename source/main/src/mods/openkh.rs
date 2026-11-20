@@ -425,6 +425,7 @@ pub(super) fn read(
         spells: Vec::new(),
         items: Vec::new(),
         enemies: Vec::new(),
+        models: Vec::new(),
         warnings,
     }))
 }

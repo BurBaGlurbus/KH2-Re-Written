@@ -6,7 +6,7 @@
 //! through the room's own part spawner, posed on the CPU each frame as the
 //! journal's models are. [rewrite design: the original has no such view]
 use super::Kit;
-use crate::test_room::{AddFogged, FogMaterial, spawn_model};
+use crate::test_room::{FogMaterial, spawn_model};
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::prelude::*;
@@ -51,6 +51,16 @@ pub struct Imported {
     pub offset: [f32; 3],
 }
 
+impl Imported {
+    pub fn placement(&self) -> crate::imported_model::Placement {
+        crate::imported_model::Placement {
+            scale: self.scale,
+            rotate: self.rotate,
+            offset: self.offset,
+        }
+    }
+}
+
 /// What the page shows of the preview.
 #[derive(Default)]
 pub struct View {
@@ -79,7 +89,7 @@ impl View {
     pub fn new() -> Self {
         Self {
             playing: true,
-            yaw: 2.7,
+            yaw: 0.5,
             pitch: 0.15,
             zoom: 1.,
             ..Default::default()
@@ -332,69 +342,21 @@ fn spawn_imported(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) {
-    let textures: Vec<Option<Handle<Image>>> = m
-        .images
-        .iter()
-        .map(|bytes| {
-            let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
-            let (w, h) = picture.dimensions();
-            Some(visual::room::static_rgba_image(
-                w,
-                h,
-                picture.into_raw(),
-                images,
-            ))
-        })
-        .collect();
-    let holder = commands
-        .spawn((
-            imported_transform(place),
-            Visibility::Inherited,
-            ChildOf(parent),
-            RenderLayers::layer(LAYER),
-        ))
-        .id();
-    for part in &m.parts {
-        let mut mesh = Mesh::new(
-            bevy::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, part.positions.clone());
-        if part.normals.len() == part.positions.len() {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, part.normals.clone());
-        }
-        if part.uvs.len() == part.positions.len() {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, part.uvs.clone());
-        }
-        mesh.insert_indices(bevy::mesh::Indices::U32(part.indices.clone()));
-        let c = part.colour;
-        let material = materials.add_fogged(StandardMaterial {
-            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
-            base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
-            unlit: true,
-            cull_mode: None,
-            double_sided: true,
-            ..default()
-        });
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material),
-            Transform::default(),
-            ChildOf(holder),
-            RenderLayers::layer(LAYER),
-        ));
-    }
+    crate::imported_model::spawn(
+        commands,
+        m,
+        &place.placement(),
+        parent,
+        Some(RenderLayers::layer(LAYER)),
+        meshes,
+        materials,
+        images,
+    );
 }
 
-/// An imported model's placement: scale, then turns about x, y, z, then
-/// the offset.
+/// An imported model's placement as the game uses it.
 pub fn imported_transform(place: &Imported) -> Transform {
-    let [x, y, z] = place.rotate.map(f32::to_radians);
-    Transform {
-        translation: Vec3::from_array(place.offset),
-        rotation: Quat::from_euler(EulerRot::XYZ, x, y, z),
-        scale: Vec3::splat(place.scale),
-    }
+    place.placement().transform()
 }
 
 /// One frame of the preview: the camera and its target once, the newest
