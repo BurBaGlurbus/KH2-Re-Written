@@ -100,7 +100,7 @@ time) is multiplied by it, and the window's first, last and return frames are di
 windows, the frames Sora can act again) count in the same sixtieths and are divided too. A motion stored frame by
 frame (a "raw" motion) has no key times, and the kit refuses to change its speed.
 
-Built (T750): importing an animation from a 3D program. An attack recipe's `"imported_animation": { "file":
+Built (T751): importing an animation from a 3D program. An attack recipe's `"imported_animation": { "file":
 "animations/x.glb", "clip": "Swing", "bones": { "JointName": 12 } }` makes the body's copy play that clip in place
 of the copied motion; the weapon's copy keeps the copied motion and the hit windows. The clip is sampled at 60 a
 second (`creator::import::clip`, translations x100 from metres) and put on Sora's skeleton
@@ -116,7 +116,7 @@ what a clip does on Sora. A raw motion has no key times, so `speed` does not app
 retargeting a clip made on another skeleton by bone direction (now only a joint's change from its own rest is
 copied, which is right where the bones point the same way); the Keyblade following imported arms.
 
-## Imports (T750)
+## Imports (T751)
 
 `creator::import` reads a binary glTF (`.glb`) or a `.gltf` with its buffers inside: meshes (positions, normals,
 texture coordinates, joints, weights), PNG/JPEG pictures, the skin's nodes and animation clips. `.fbx`, `.blend` and
@@ -137,7 +137,7 @@ z] }` draws the user's model in Sora's hand in place of the game's (`mods::item_
 directly (`crate::imported_model`): no writer for the game's model format exists, so imported models do not reach
 the original game, and a character or enemy look (a skinned model on the game's skeleton) is not imported yet.
 
-## Live preview and asset Explorer (T750)
+## Live preview and asset Explorer (T751)
 
 The step pages show a 3D preview at the right (`creator_app/preview.rs`): the game's model of the open thing posed
 on its motion (an ability's animation, a spell's cast pose), the Keyblade in the hand, an imported model or clip,

@@ -1,4 +1,4 @@
-# T750 — KH2 Mod Studio: live 3D preview, model and animation importers, asset Explorer, UI cleanup
+# T751 — KH2 Mod Studio: live 3D preview, model and animation importers, asset Explorer, UI cleanup
 
 Owner Claude, 2026-11-20. burba's ask (17:53Z/17:55Z, project thread): a model importer, UI cleanup without squished
 screens, a 3D previewer while editing, an Explorer of all KH2 assets (effects and the rest) to put new things
@@ -11,6 +11,9 @@ Private evidence, outside Git: the session's scratch folder (`models/`, `anim/`:
 exported rig and the spin clip in `.glb/.fbx/.blend`; `mods-*`: Studio scripts' projects; `shots/`, `before/`,
 `after/`: Studio pictures) and `C:\Users\ANIMA\kh2-mods-out\` (`imp-gear`, `anim-clip`, `anim2-clip`,
 `anim2-plain`, `anim3-blend`, `combo-spell`: test-room captures, `.jsonl` logs and `.err`).
+
+The work's commits are titled T750 (5c004fe3..03a9f0b4); the number was taken by another branch's record
+(T750-openkh-mods-from-github), so this record is T751.
 
 ## Changes
 
