@@ -3201,6 +3201,20 @@ pub fn main() -> std::process::ExitCode {
             unattended,
             prepare: no_other_part,
         },
-        |_| {},
+        |app| {
+            app.add_systems(Startup, smallest_window);
+        },
     ))
+}
+
+/// The window is not made smaller than the Studio's pages can lay out in
+/// (a 960 x 560 window; below that rows and panels would squeeze).
+fn smallest_window(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    for mut w in &mut windows {
+        w.resize_constraints = bevy::window::WindowResizeConstraints {
+            min_width: 960.,
+            min_height: 560.,
+            ..default()
+        };
+    }
 }

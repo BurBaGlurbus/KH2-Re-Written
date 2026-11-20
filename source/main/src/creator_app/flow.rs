@@ -2290,8 +2290,8 @@ pub fn page(k: &Kit) -> Page {
     if let Some(t) = timeline_box(k) {
         top = t[1] + t[3] + 10.;
     }
-    // The help line and the Show more button under the rows.
-    let room = area[1] + area[3] - top - 64.;
+    // The Show more line, the help (two lines) and the check under the rows.
+    let room = area[1] + area[3] - top - 106.;
     Page {
         area,
         rows_top: top,
@@ -2968,7 +2968,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         c.write(
             Face::Plain,
             11.5,
-            [x + w, bottom - 62.],
+            [x + w, bottom - 94.],
             1.,
             "more below: scroll",
             theme::FAINT,
@@ -2984,7 +2984,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             format!("Show more ({more})")
         };
         c.button(
-            [x, bottom - 58., 170., 30.],
+            [x, bottom - 102., 170., 30.],
             &words,
             Some(if f.more { Icon::Up } else { Icon::Down }),
             Btn::Quiet,
@@ -2996,8 +2996,8 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     c.para(
         Face::Plain,
         12.5,
-        [x + 190., bottom - 56.],
-        w - 190.,
+        [x + 4., bottom - 66.],
+        w - 4.,
         help,
         theme::SOFT,
         2,
