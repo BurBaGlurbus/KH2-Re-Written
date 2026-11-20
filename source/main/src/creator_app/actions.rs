@@ -1317,7 +1317,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
                     "Recent Projects",
                     choices,
                     false,
-                    Some([super::SIDE_W + 4., 260.]),
+                    Some([super::side_w() + 4., 260.]),
                 );
             }
         }

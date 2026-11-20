@@ -5,9 +5,9 @@
 //! text's old and new words); the pick-list and history over them.
 use super::theme::{self, Btn, Ctx, Icon, grow};
 use super::{
-    CARD_H, Field, Kind, Kit, Layout, NodeKind, PANEL_HEAD, PICK, PICK_ROW, PICK_ROWS, PICK_TOP,
-    PROP_ROW, Panel, Purpose, Sel, TRACK_H, TRACK_STEP, TREE_ROW, Ui, inside, pages, recipe_of,
-    tables, timeline,
+    CARD_H, Field, Kind, Kit, Layout, NodeKind, PANEL_HEAD, PICK_ROW, PROP_ROW, Panel, Purpose,
+    Sel, TRACK_H, TRACK_STEP, TREE_ROW, Ui, inside, pages, pick_rect, pick_rows, pick_top,
+    recipe_of, tables, timeline,
 };
 use crate::launcher::paint::Face;
 use serde_json::Value;
@@ -831,8 +831,8 @@ pub fn pick_list(k: &Kit, c: &mut Ctx) {
     let Some(pick) = &k.pick else {
         return;
     };
-    c.floating(PICK);
-    let (x, y, w) = (PICK[0], PICK[1], PICK[2]);
+    c.floating(pick_rect());
+    let (x, y, w) = (pick_rect()[0], pick_rect()[1], pick_rect()[2]);
     c.write(
         Face::Bold,
         17.,
@@ -874,9 +874,9 @@ pub fn pick_list(k: &Kit, c: &mut Ctx) {
         theme::FAINT,
         1.,
     );
-    for (line, i) in (pick.scroll..(pick.scroll + PICK_ROWS).min(shown.len())).enumerate() {
+    for (line, i) in (pick.scroll..(pick.scroll + pick_rows()).min(shown.len())).enumerate() {
         let option = shown[i];
-        let row_y = PICK_TOP + line as f32 * PICK_ROW;
+        let row_y = pick_top() + line as f32 * PICK_ROW;
         if i == pick.cursor {
             c.round(
                 [x + 8., row_y, w - 16., PICK_ROW - 1.],
@@ -910,7 +910,7 @@ pub fn pick_list(k: &Kit, c: &mut Ctx) {
         c.write(
             Face::Plain,
             14.,
-            [x + 20., PICK_TOP + 6.],
+            [x + 20., pick_top() + 6.],
             0.,
             "Nothing matches. Try fewer letters.",
             theme::SOFT,
@@ -920,7 +920,7 @@ pub fn pick_list(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.,
-        [x + 20., y + PICK[3] - 24.],
+        [x + 20., y + pick_rect()[3] - 24.],
         0.,
         "Click or Enter to take it  ·  Esc or a click outside to leave",
         theme::FAINT,

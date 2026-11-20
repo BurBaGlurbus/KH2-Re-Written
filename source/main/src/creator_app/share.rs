@@ -6,12 +6,14 @@
 //! reads) into the mods folder's `exported` folder; nothing is uploaded.
 //! The page's extra fields live in `mod.json`, which the game reads past.
 use super::theme::{self, Btn, Ctx, Icon, grow};
-use super::{Field, Kit, Purpose, SIDE_W, STATUS_Y, TOP_H, Ui, actions, pages};
-use crate::launcher::paint::{self, Face};
+use super::{Field, Kit, Purpose, TOP_H, Ui, actions, pages, side_w, status_y};
+use crate::launcher::paint::Face;
 use serde_json::Value;
 use std::path::Path;
 
-const X: f32 = SIDE_W + 28.;
+fn page_x() -> f32 {
+    side_w() + 28.
+}
 
 /// The kinds a shared mod can say it is (its `mod.json` `tags`).
 pub const TAGS: [&str; 6] = [
@@ -23,7 +25,9 @@ pub const TAGS: [&str; 6] = [
     "Quality-of-life",
 ];
 const LEFT_W: f32 = 560.;
-const PREVIEW_X: f32 = X + LEFT_W + 24.;
+fn preview_x() -> f32 {
+    page_x() + LEFT_W + 24.
+}
 
 fn text(m: &Value, key: &str) -> String {
     match m.get(key) {
@@ -84,14 +88,14 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Bold,
         26.,
-        [X, TOP_H + 22.],
+        [page_x(), TOP_H + 22.],
         0.,
         "Share",
         theme::INK,
         1.,
     );
     let Some(folder) = actions::share_project(k) else {
-        let cx = SIDE_W + (paint::W - SIDE_W) / 2.;
+        let cx = side_w() + (theme::cw() - side_w()) / 2.;
         c.icon(Icon::Share, [cx, 260.], 54., theme::SKY, 0.45);
         c.write(
             Face::Bold,
@@ -138,14 +142,14 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         14.,
-        [X + 96., TOP_H + 32.],
+        [page_x() + 96., TOP_H + 32.],
         0.,
         &name,
         theme::SOFT,
         1.,
     );
     c.button(
-        [X + 420., TOP_H + 24., 140., 32.],
+        [page_x() + 420., TOP_H + 24., 140., 32.],
         "Another project",
         None,
         Btn::Quiet,
@@ -153,7 +157,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     );
     let left = left_to_do(k, &folder);
     // The checklist.
-    let panel = [X, TOP_H + 70., LEFT_W, STATUS_Y - TOP_H - 152.];
+    let panel = [page_x(), TOP_H + 70., LEFT_W, status_y() - TOP_H - 152.];
     c.panel(panel, theme::PANEL);
     let mut y = panel[1] + 16.;
     let px = panel[0] + 18.;
@@ -402,10 +406,10 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         1.,
     );
     // Export.
-    let by = STATUS_Y - 70.;
+    let by = status_y() - 70.;
     let ready = left.is_empty();
     c.button(
-        [X, by, 170., 42.],
+        [page_x(), by, 170., 42.],
         "Export .kh2mod",
         Some(Icon::Export),
         Btn::Primary,
@@ -431,11 +435,11 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             "Ready. Exports one file players drop into their mods folder.".to_owned(),
         )
     };
-    c.icon(icon, [X + 190., by + 12.], 12., colour, 1.);
+    c.icon(icon, [page_x() + 190., by + 12.], 12., colour, 1.);
     c.write(
         Face::Body,
         13.5,
-        [X + 204., by + 3.],
+        [page_x() + 204., by + 3.],
         0.,
         &words,
         colour,
@@ -444,7 +448,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.,
-        [X + 190., by + 24.],
+        [page_x() + 190., by + 24.],
         0.,
         "Only your changes go in: files that are the game's own are refused.",
         theme::FAINT,
@@ -456,7 +460,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let words = c.fit(Face::Plain, 12.5, &format!("Last export: {name}"), 300.);
-        let at = [X + LEFT_W - 18., STATUS_Y - 106.];
+        let at = [page_x() + LEFT_W - 18., status_y() - 106.];
         c.write(
             Face::Plain,
             12.5,
@@ -499,10 +503,10 @@ fn preview(
     cover: Option<(usize, [u32; 2])>,
 ) {
     let r = [
-        PREVIEW_X,
+        preview_x(),
         TOP_H + 24.,
-        paint::W - PREVIEW_X - 24.,
-        STATUS_Y - TOP_H - 40.,
+        theme::cw() - preview_x() - 24.,
+        status_y() - TOP_H - 40.,
     ];
     c.label([r[0], r[1]], "Preview: the mod's page");
     let r = [r[0], r[1] + 22., r[2], r[3] - 22.];

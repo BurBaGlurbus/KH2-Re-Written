@@ -135,6 +135,7 @@ impl Plugin for Ui2dPlugin {
         embedded_asset!(app, "overlay.wgsl");
         app.add_plugins(Material2dPlugin::<LayoutMaterial>::default())
             .init_resource::<Ui2dFrame>()
+            .init_resource::<WholeWindow>()
             .insert_resource(CameraSettings {
                 order: self.order,
                 overlay: self.overlay,
@@ -153,6 +154,13 @@ impl Plugin for Ui2dPlugin {
             );
     }
 }
+
+/// A program laying its 2D out across the whole window at any shape
+/// (Mythril Studio) rather than in the 16:9 picture: the layout rectangle
+/// (left, top, width, height in layout units) the window shows. None (the
+/// game, the launcher) keeps the 16:9 picture.
+#[derive(Resource, Default, Clone, Copy, PartialEq)]
+pub struct WholeWindow(pub Option<[f32; 4]>);
 
 /// A camera drawing to the window that keeps the whole window rather than
 /// the view (the touch controls, laid out in window pixels).
@@ -236,11 +244,45 @@ pub fn scaled_target(picture: [u32; 2], scale: f32) -> [u32; 2] {
 fn letterbox(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut cameras: Query<(&mut Camera, &bevy::camera::RenderTarget), Without<FullWindow>>,
-    mut layouts: Query<&mut Projection, With<Ui2dCamera>>,
+    mut layouts: Query<(&mut Projection, &mut Transform), With<Ui2dCamera>>,
     mut frame: ResMut<Ui2dFrame>,
+    whole: Res<WholeWindow>,
 ) {
     let Ok(window) = windows.single() else { return };
     let size = window.physical_size();
+    if let Some([x, y, w, h]) = whole.0 {
+        // The whole window shows the layout rectangle: no bars, no widening.
+        if frame.widen != 1. {
+            frame.widen = 1.;
+        }
+        let at = Vec2::new(x + w / 2. - CENTRE_X, HEIGHT / 2. - (y + h / 2.));
+        for (mut projection, mut t) in &mut layouts {
+            if let Projection::Orthographic(o) = projection.as_ref()
+                && !matches!(o.scaling_mode, ScalingMode::Fixed { width, height }
+                    if width == w && height == h)
+                && let Projection::Orthographic(o) = projection.as_mut()
+            {
+                o.scaling_mode = ScalingMode::Fixed {
+                    width: w,
+                    height: h,
+                };
+            }
+            if t.translation.truncate() != at {
+                t.translation.x = at.x;
+                t.translation.y = at.y;
+            }
+        }
+        for (mut camera, target) in &mut cameras {
+            if matches!(
+                target,
+                bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Primary)
+            ) && camera.viewport.is_some()
+            {
+                camera.viewport = None;
+            }
+        }
+        return;
+    }
     let Some(view) = view_rect(size) else { return };
     let picture = picture_rect(size).unwrap_or(view);
     let widen = view.width() as f32 / picture.width().max(1) as f32;
@@ -251,7 +293,7 @@ fn letterbox(
         width: WIDE_WIDTH * widen,
         height: HEIGHT,
     };
-    for mut projection in &mut layouts {
+    for (mut projection, _) in &mut layouts {
         if let Projection::Orthographic(o) = projection.as_ref()
             && !matches!(o.scaling_mode, ScalingMode::Fixed { width, height }
                 if width == WIDE_WIDTH * widen && height == HEIGHT)

@@ -8,11 +8,11 @@
 //! with Undo, the palette and menus, problem cards and the name prompts.
 use super::theme::{self, Btn, Ctx, Icon, grow};
 use super::{
-    Act, Kit, Layout, PANEL_HEAD, Panel, Place, Ribbon, SIDE_W, STATUS_Y, TABS_H, TOP_H, Tool, Ui,
-    actions, covered, draw, flow, home, info_pages, output, pages, projects, settings, setup,
-    share, tools,
+    Act, Kit, Layout, PANEL_HEAD, Panel, Place, Ribbon, TABS_H, TOP_H, Tool, Ui, actions, covered,
+    draw, flow, home, info_pages, output, pages, projects, settings, setup, share, side_w,
+    status_y, tools,
 };
-use crate::launcher::paint::{self, Face};
+use crate::launcher::paint::Face;
 use bevy::prelude::*;
 use std::path::PathBuf;
 use visual::overlay::Ui2dFrame;
@@ -21,7 +21,10 @@ use visual::overlay::Ui2dFrame;
 pub const CHOICES: usize = 10;
 /// Where the editor's New menu opens.
 pub const NEW_X: f32 = 360.;
-const SEARCH: [f32; 4] = [paint::W - 250., 3., 236., 22.];
+/// The search box at the ribbon tabs' right.
+fn search_rect() -> [f32; 4] {
+    [theme::cw() - 250., 3., 236., 22.]
+}
 
 pub fn draw(k: &Kit, c: &mut Ctx) {
     c.backdrop();
@@ -62,7 +65,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     if modal {
         c.regions.clear();
         c.mouse = mouse;
-        c.fill([0., 0., paint::W, paint::H], 0x000000, 0.45);
+        c.fill([0., 0., theme::cw(), theme::ch()], 0x000000, 0.45);
     }
     if k.history_open {
         draw::history(k, c);
@@ -165,9 +168,9 @@ fn group(c: &mut Ctx, x: f32, title: &str, buttons: Vec<RibbonButton>) -> f32 {
 }
 
 fn ribbon(k: &Kit, c: &mut Ctx) {
-    c.fill([0., 0., paint::W, TABS_H], 0x1d1d1f, 1.);
-    c.fill([0., TABS_H, paint::W, TOP_H - TABS_H], 0x2a2a2d, 1.);
-    c.fill([0., TOP_H - 1., paint::W, 1.], theme::LINE, 1.);
+    c.fill([0., 0., theme::cw(), TABS_H], 0x1d1d1f, 1.);
+    c.fill([0., TABS_H, theme::cw(), TOP_H - TABS_H], 0x2a2a2d, 1.);
+    c.fill([0., TOP_H - 1., theme::cw(), 1.], theme::LINE, 1.);
     let tabs = [
         (Ribbon::Home, "Home"),
         (Ribbon::View, "View"),
@@ -209,27 +212,32 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.5,
-        [SEARCH[0] - 16., ty],
+        [search_rect()[0] - 16., ty],
         1.,
         &name,
         theme::SOFT,
         1.,
     );
-    let (hot, _) = c.hit(SEARCH, Ui::Palette, 4.);
-    c.round(SEARCH, 4., if hot { 0x5a5a62 } else { theme::LINE }, 1.);
-    c.round(grow(SEARCH, -1.), 3., theme::BG_LOW, 1.);
+    let (hot, _) = c.hit(search_rect(), Ui::Palette, 4.);
+    c.round(
+        search_rect(),
+        4.,
+        if hot { 0x5a5a62 } else { theme::LINE },
+        1.,
+    );
+    c.round(grow(search_rect(), -1.), 3., theme::BG_LOW, 1.);
     c.icon(
         Icon::Search,
-        [SEARCH[0] + 13., SEARCH[1] + 11.],
+        [search_rect()[0] + 13., search_rect()[1] + 11.],
         11.,
         theme::SOFT,
         1.,
     );
-    let ty = c.mid(SEARCH[1], SEARCH[3], 12.);
+    let ty = c.mid(search_rect()[1], search_rect()[3], 12.);
     c.write(
         Face::Plain,
         12.,
-        [SEARCH[0] + 26., ty],
+        [search_rect()[0] + 26., ty],
         0.,
         "Search or jump to (Ctrl+K)",
         theme::FAINT,
@@ -441,14 +449,14 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
 /// The sidebar's logo: the game's own, read from the install, with "MOD
 /// STUDIO" under it; the name in plain letters where it is not found.
 fn logo(k: &Kit, c: &mut Ctx) {
-    let r = [30., TOP_H + 10., SIDE_W - 60., 58.];
+    let r = [30., TOP_H + 10., side_w() - 60., 58.];
     match k.art.logo {
         Some((sheet, size)) => c.picture(r, sheet, size),
         None => {
             c.write(
                 Face::Bold,
                 34.,
-                [SIDE_W / 2., TOP_H + 34.],
+                [side_w() / 2., TOP_H + 34.],
                 0.5,
                 "KH2",
                 theme::INK,
@@ -459,7 +467,7 @@ fn logo(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Bold,
         16.,
-        [SIDE_W / 2., TOP_H + 72.],
+        [side_w() / 2., TOP_H + 72.],
         0.5,
         "MYTHRIL STUDIO",
         theme::SKY,
@@ -468,7 +476,7 @@ fn logo(k: &Kit, c: &mut Ctx) {
 }
 
 fn side_item(c: &mut Ctx, y: f32, h: f32, (icon, word, act, on): (Icon, &str, Ui, bool)) {
-    let r = [0., y, SIDE_W - 1., h];
+    let r = [0., y, side_w() - 1., h];
     let (hot, _) = c.hit(r, act, 0.);
     if on {
         c.fill(r, theme::SELECT, 1.);
@@ -484,7 +492,7 @@ fn side_item(c: &mut Ctx, y: f32, h: f32, (icon, word, act, on): (Icon, &str, Ui
         if on { theme::SKY } else { theme::SOFT },
         1.,
     );
-    let word = c.fit(Face::Plain, size, word, SIDE_W - 52.);
+    let word = c.fit(Face::Plain, size, word, side_w() - 52.);
     let ty = c.mid(y, h, size);
     c.write(
         Face::Plain,
@@ -498,14 +506,23 @@ fn side_item(c: &mut Ctx, y: f32, h: f32, (icon, word, act, on): (Icon, &str, Ui
 }
 
 fn sidebar(k: &Kit, c: &mut Ctx) {
-    c.fill([0., TOP_H, SIDE_W, STATUS_Y - TOP_H], 0x1f1f21, 1.);
-    c.fill([SIDE_W - 1., TOP_H, 1., STATUS_Y - TOP_H], theme::LINE, 1.);
+    c.fill([0., TOP_H, side_w(), status_y() - TOP_H], 0x1f1f21, 1.);
+    c.fill(
+        [side_w() - 1., TOP_H, 1., status_y() - TOP_H],
+        theme::LINE,
+        1.,
+    );
     let folder = project(k);
     if folder.is_none()
         && let Some((sheet, size)) = k.art.sketch
     {
         let h = 200.;
-        c.picture_faded([6., STATUS_Y - h - 6., SIDE_W - 12., h], sheet, size, 0.35);
+        c.picture_faded(
+            [6., status_y() - h - 6., side_w() - 12., h],
+            sheet,
+            size,
+            0.35,
+        );
     }
     logo(k, c);
     let items = [
@@ -546,12 +563,12 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
         return;
     };
     y += 10.;
-    c.fill([12., y, SIDE_W - 24., 1.], theme::LINE, 1.);
+    c.fill([12., y, side_w() - 24., 1.], theme::LINE, 1.);
     y += 10.;
     c.label([14., y], "Open project");
     y += 18.;
     let name = pages::mod_name(&folder);
-    if c.measure(Face::Body, 13.5, &name) <= SIDE_W - 28. {
+    if c.measure(Face::Body, 13.5, &name) <= side_w() - 28. {
         c.write(Face::Body, 13.5, [14., y], 0., &name, theme::INK, 1.);
         y += 24.;
     } else {
@@ -559,7 +576,7 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
             Face::Body,
             12.5,
             [14., y],
-            SIDE_W - 28.,
+            side_w() - 28.,
             &name,
             theme::INK,
             2,
@@ -573,7 +590,7 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
         Ui::FlowList,
         studio && k.flow.is_none() && !k.picker,
     )];
-    let room = ((STATUS_Y - y - 27. * 3.) / 27.).max(0.) as usize;
+    let room = ((status_y() - y - 27. * 3.) / 27.).max(0.) as usize;
     for (make, file) in things.iter().take(room) {
         let on = studio && k.flow.as_ref().is_some_and(|f| f.file == *file);
         parts.push((
@@ -596,7 +613,7 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
         k.place == Place::Share,
     ));
     for (icon, word, act, on) in parts {
-        if y + 27. > STATUS_Y {
+        if y + 27. > status_y() {
             break;
         }
         side_item(c, y, 27., (icon, &word, act, on));
@@ -605,10 +622,10 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
 }
 
 fn status_bar(k: &Kit, c: &mut Ctx) {
-    let y = STATUS_Y;
-    c.fill([0., y, paint::W, paint::H - y], 0x1d1d1f, 1.);
-    c.fill([0., y, paint::W, 1.], theme::LINE, 1.);
-    let ty = c.mid(y, paint::H - y, 11.5);
+    let y = status_y();
+    c.fill([0., y, theme::cw(), theme::ch() - y], 0x1d1d1f, 1.);
+    c.fill([0., y, theme::cw(), 1.], theme::LINE, 1.);
+    let ty = c.mid(y, theme::ch() - y, 11.5);
     let mut x = 12.;
     let (icon, ink, words) = if !k.game.attacks.is_empty() {
         (Icon::Check, theme::GOOD, "Game found")
@@ -644,7 +661,7 @@ fn status_bar(k: &Kit, c: &mut Ctx) {
         c.write(
             Face::Plain,
             11.5,
-            [paint::W / 2. + 60., ty],
+            [theme::cw() / 2. + 60., ty],
             0.,
             &words,
             theme::GOOD,
@@ -654,7 +671,7 @@ fn status_bar(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         11.5,
-        [paint::W - 12., ty],
+        [theme::cw() - 12., ty],
         1.,
         "Ctrl+K search  ·  F5 play  ·  Tab moves",
         theme::FAINT,
@@ -668,7 +685,7 @@ fn game_card(k: &Kit, c: &mut Ctx) {
         return;
     };
     let l = Layout::of(k);
-    let bottom = l.output.map_or(STATUS_Y, |o| o[1]);
+    let bottom = l.output.map_or(status_y(), |o| o[1]);
     let right = l.center[0] + l.center[2];
     let r = [right - 376., bottom - 128., 360., 112.];
     c.floating(r);
@@ -733,7 +750,7 @@ fn toast(k: &Kit, c: &mut Ctx) {
         .min(760.);
     let lift = (1. - show) * 16.;
     let l = Layout::of(k);
-    let bottom = l.output.map_or(STATUS_Y, |o| o[1]);
+    let bottom = l.output.map_or(status_y(), |o| o[1]);
     let y = if k.run.as_ref().is_some_and(|r| r.card) {
         bottom - 190.
     } else {
@@ -773,7 +790,7 @@ fn chooser(ch: &super::Chooser, c: &mut Ctx) {
     let h = head + rows.max(1) as f32 * 38. + 34.;
     let [x, y] = ch
         .at
-        .unwrap_or([SIDE_W + (paint::W - SIDE_W - w) / 2., 80.]);
+        .unwrap_or([side_w() + (theme::cw() - side_w() - w) / 2., 80.]);
     let r = [x, y, w, h];
     c.floating(r);
     c.write(
@@ -883,7 +900,12 @@ fn chooser(ch: &super::Chooser, c: &mut Ctx) {
 }
 
 fn prompt(c: &mut Ctx, asks: &str, text: &str) {
-    let r = [SIDE_W + (paint::W - SIDE_W - 540.) / 2., 260., 540., 150.];
+    let r = [
+        side_w() + (theme::cw() - side_w() - 540.) / 2.,
+        260.,
+        540.,
+        150.,
+    ];
     c.floating(r);
     c.write(
         Face::Bold,
@@ -908,7 +930,12 @@ fn prompt(c: &mut Ctx, asks: &str, text: &str) {
 }
 
 fn error(e: &super::ErrorCard, c: &mut Ctx) {
-    let r = [SIDE_W + (paint::W - SIDE_W - 560.) / 2., 200., 560., 236.];
+    let r = [
+        side_w() + (theme::cw() - side_w() - 560.) / 2.,
+        200.,
+        560.,
+        236.,
+    ];
     c.floating(r);
     c.icon(Icon::Warn, [r[0] + 32., r[1] + 34.], 22., theme::WARN, 1.);
     c.para(

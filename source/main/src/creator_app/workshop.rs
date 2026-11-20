@@ -61,6 +61,51 @@ pub struct Store {
     /// The many-panel editor in place of the flow (View, Classic editor).
     #[serde(default)]
     pub classic: bool,
+    /// Panel sizes dragged by their edges, in logical pixels (the dock's
+    /// split and the step page's preview as a share in %; 0 = automatic).
+    #[serde(default = "side_default")]
+    pub side_w: u32,
+    #[serde(default = "dock_default")]
+    pub dock_w: u32,
+    #[serde(default = "output_default")]
+    pub output_h: u32,
+    #[serde(default = "split_default")]
+    pub dock_split: u32,
+    #[serde(default)]
+    pub preview_share: u32,
+    /// The asset Explorer's list width (0 = automatic).
+    #[serde(default)]
+    pub assets_list_w: u32,
+    /// Where the window was and how big, to open there again.
+    #[serde(default)]
+    pub window: Option<WindowPlace>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    /// Logical pixels.
+    pub w: u32,
+    pub h: u32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+fn side_default() -> u32 {
+    188
+}
+
+fn dock_default() -> u32 {
+    300
+}
+
+fn output_default() -> u32 {
+    136
+}
+
+fn split_default() -> u32 {
+    46
 }
 
 fn yes() -> bool {
@@ -86,6 +131,13 @@ impl Default for Store {
             show_output: false,
             flow_layout: true,
             classic: false,
+            side_w: side_default(),
+            dock_w: dock_default(),
+            output_h: output_default(),
+            dock_split: split_default(),
+            preview_share: 0,
+            assets_list_w: 0,
+            window: None,
         }
     }
 }

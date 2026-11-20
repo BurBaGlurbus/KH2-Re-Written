@@ -18,10 +18,15 @@ const ROW: f32 = 28.;
 const KINDS_W: f32 = 176.;
 
 /// The list's left, width and first row, and how many rows it shows.
-fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
+pub fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
     let m = Layout::of(k).center;
     let x = m[0] + KINDS_W;
-    let w = ((m[2] - KINDS_W) * 0.42).round().max(240.);
+    let room = m[2] - KINDS_W;
+    let w = match k.store.assets_list_w {
+        0 => (room * 0.4).round(),
+        n => n as f32,
+    }
+    .clamp(260f32.min(room * 0.5), (room - 360.).max(room * 0.5));
     let top = m[1] + 54.;
     let rows = ((m[1] + m[3] - top - 26.) / ROW).max(1.) as usize;
     (x, w, top, rows)

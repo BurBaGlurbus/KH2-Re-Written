@@ -39,6 +39,13 @@ pub fn to_layout(x: f32, y: f32) -> [f32; 2] {
     [LEFT + x * SX, y * SY]
 }
 
+/// The layout rectangle (left, top, width, height) a design canvas `w` x
+/// `h` from the origin covers: what a window laid out at any shape shows
+/// (`visual::overlay::WholeWindow`).
+pub fn layout_rect(w: f32, h: f32) -> [f32; 4] {
+    [LEFT, 0., w * SX, h * SY]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Face {
     /// Headings: Trebuchet MS Bold Italic (close to KH2's menu lettering).
@@ -146,6 +153,10 @@ pub struct Paint {
     dirty: bool,
     fonts: HashMap<Face, fontdue::Font>,
     glyphs: HashMap<(Face, u16, char), Option<Glyph>>,
+    /// Glyph raster pixels per design pixel, and whether glyphs sit on that
+    /// pixel grid (a window drawn at one design pixel per logical pixel).
+    raster: f32,
+    snap: bool,
 }
 
 fn sheet_from(
@@ -277,7 +288,25 @@ impl Paint {
             dirty: false,
             fonts,
             glyphs: HashMap::new(),
+            raster: RASTER,
+            snap: false,
         })
+    }
+
+    /// Glyphs rastered at `per_design` window pixels per design pixel and
+    /// placed on those pixels, so text is sharp at the monitor's own scale
+    /// (Mythril Studio). The glyphs made so far are dropped when it changes.
+    pub fn set_raster(&mut self, per_design: f32) {
+        let r = per_design.clamp(1., 4.);
+        if self.snap && (self.raster - r).abs() < 0.001 {
+            return;
+        }
+        self.raster = r;
+        self.snap = true;
+        self.glyphs.clear();
+        self.shelf = [1, 1, 0];
+        self.pixels.fill(0);
+        self.dirty = true;
     }
 
     /// An optional face is read the first time it is drawn with (the
@@ -297,7 +326,8 @@ impl Paint {
         }
         self.ensure(face);
         let font = &self.fonts[&face];
-        let (m, coverage) = font.rasterize(c, size * RASTER);
+        let raster = self.raster;
+        let (m, coverage) = font.rasterize(c, size * raster);
         let (w, h) = (m.width as u32, m.height as u32);
         let glyph = (font.lookup_glyph_index(c) != 0 || c == ' ').then_some(());
         let glyph = glyph.and_then(|()| {
@@ -320,9 +350,9 @@ impl Paint {
             self.dirty |= w * h > 0;
             Some(Glyph {
                 uv: [x as i32, y as i32, (x + w) as i32, (y + h) as i32],
-                left: m.xmin as f32 / RASTER,
-                top: -(m.ymin as f32 + h as f32) / RASTER,
-                advance: m.advance_width / RASTER,
+                left: m.xmin as f32 / raster,
+                top: -(m.ymin as f32 + h as f32) / raster,
+                advance: m.advance_width / raster,
             })
         });
         self.glyphs.insert(key, glyph);
@@ -400,11 +430,15 @@ impl Paint {
                 continue;
             };
             let (gw, gh) = (
-                (g.uv[2] - g.uv[0]) as f32 / RASTER,
-                (g.uv[3] - g.uv[1]) as f32 / RASTER,
+                (g.uv[2] - g.uv[0]) as f32 / self.raster,
+                (g.uv[3] - g.uv[1]) as f32 / self.raster,
             );
             if gw > 0. {
-                let (l, t) = (pen + g.left, base + g.top);
+                let (mut l, mut t) = (pen + g.left, base + g.top);
+                if self.snap {
+                    l = (l * self.raster).round() / self.raster;
+                    t = (t * self.raster).round() / self.raster;
+                }
                 // Vertical gradient: colors[0] at the cap, colors[1] at the base.
                 let top = mix(colors[0], colors[1], ((t - y) / size).clamp(0., 1.));
                 let bottom = mix(colors[0], colors[1], ((t + gh - y) / size).clamp(0., 1.));

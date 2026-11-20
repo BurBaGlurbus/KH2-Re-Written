@@ -21,8 +21,38 @@ use visual::overlay::Ui2dFrame;
 
 /// Free of the game's (3..8 camp, overlay, blur; 30 journal; 31 board).
 const LAYER: usize = 12;
-/// The off-screen picture, twice the preview's size in the design space.
+/// The off-screen picture's size before the page asks for its own (it
+/// then follows the picture's size in window pixels, up to `MOST`).
 pub const TARGET: [u32; 2] = [1000, 760];
+/// The largest picture rendered: past this the picture is scaled up, which
+/// keeps a maximized 4K window's preview from costing four times as much.
+const MOST: [u32; 2] = [1600, 1200];
+/// Frames a second while it moves (playing, turning, an effect).
+const RATE: f32 = 30.;
+
+/// Set when a page draws the preview this frame, with the size it is drawn
+/// at in window pixels: the next frame renders it only then, at that size.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SHOWN_SIZE: [std::sync::atomic::AtomicU32; 2] = [
+    std::sync::atomic::AtomicU32::new(TARGET[0]),
+    std::sync::atomic::AtomicU32::new(TARGET[1]),
+];
+
+/// The page drew the preview's picture in `r` (design pixels, `px` window
+/// pixels each).
+pub fn shown_at(r: super::Rect, px: f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SHOWN.store(true, Relaxed);
+    let size = |v: f32, most: u32| ((v * px).round().max(16.) as u32).min(most);
+    SHOWN_SIZE[0].store(size(r[2], MOST[0]), Relaxed);
+    SHOWN_SIZE[1].store(size(r[3], MOST[1]), Relaxed);
+}
+
+/// Whether the preview moves on its own now (it is shown and playing, or
+/// an effect plays): the window keeps drawing for it.
+pub fn moving(k: &Kit) -> bool {
+    k.preview.visible && (k.preview.playing && k.preview.ticks > 0. || k.preview.effect)
+}
 
 /// What the preview is asked to show.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -98,12 +128,22 @@ pub struct View {
     pub check_at: f32,
     /// An asset picked in the Explorer, shown outside the step pages.
     pub picked: Option<Want>,
+    /// The off-screen picture's size.
+    pub size: [u32; 2],
+    /// A page drew it last frame.
+    pub visible: bool,
+    /// An effect is playing at the model.
+    pub effect: bool,
+    /// The camera or the subject changed: render the next frame.
+    pub dirty: bool,
 }
 
 impl View {
     pub fn new() -> Self {
         Self {
             playing: true,
+            size: TARGET,
+            dirty: true,
             yaw: 0.5,
             pitch: 0.15,
             zoom: 1.,
@@ -156,6 +196,15 @@ pub struct Preview {
     asked: Want,
     shown: Option<Shown>,
     camera: Option<Entity>,
+    target: Handle<Image>,
+    /// The size last asked for and since when (the picture is remade once
+    /// it holds still), when the last picture was rendered, the tick it
+    /// showed, and how long to keep rendering every frame after a change
+    /// (textures arriving).
+    asked_size: ([u32; 2], f32),
+    rendered_at: f32,
+    posed_tick: Option<f32>,
+    settle_until: f32,
     /// The effect playing, and what it was started from (to start again).
     fx: Option<crate::world_map::effects::Effects>,
     fx_pax: Option<Arc<data::object_effect::Pax>>,
@@ -506,7 +555,41 @@ pub fn system(
             ))
             .id();
         p.camera = Some(camera);
+        p.target = target.clone();
         k.preview.sheet = Some(frame.add_image(target, TARGET, true));
+        k.preview.size = TARGET;
+    }
+    // Drawn last frame, and at what size: the picture is remade at that
+    // size once it holds still a moment (not every frame of a drag).
+    k.preview.visible = SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let wanted = SHOWN_SIZE
+        .each_ref()
+        .map(|v| v.load(std::sync::atomic::Ordering::Relaxed));
+    if k.preview.visible && wanted != k.preview.size {
+        if p.asked_size.0 != wanted {
+            p.asked_size = (wanted, k.now);
+        } else if k.now - p.asked_size.1 > 0.15
+            && let Some(mut image) = images.get_mut(&p.target)
+        {
+            image.resize(bevy::render::render_resource::Extent3d {
+                width: wanted[0],
+                height: wanted[1],
+                depth_or_array_layers: 1,
+            });
+            if let Some(slot) = k.preview.sheet {
+                frame.rebind(
+                    slot,
+                    visual::overlay::Sheet {
+                        image: p.target.clone(),
+                        size: wanted,
+                        texel_scale: 1.,
+                        srgb_source: true,
+                    },
+                );
+            }
+            k.preview.size = wanted;
+            k.preview.dirty = true;
+        }
     }
     // A new subject: asked of the loader.
     if k.preview.want != p.asked {
@@ -516,6 +599,9 @@ pub fn system(
         }
         p.fx = None;
         p.fx_pax = None;
+        p.posed_tick = None;
+        p.settle_until = k.now + 1.;
+        k.preview.dirty = true;
         k.preview.tick = 0.;
         k.preview.ticks = 0.;
         k.preview.status = match p.asked {
@@ -555,17 +641,30 @@ pub fn system(
                     &mut images,
                 );
                 p.shown = Some(shown);
+                p.posed_tick = None;
+                p.settle_until = k.now + 1.;
+                k.preview.dirty = true;
             }
             Err(why) => k.preview.status = format!("Cannot show it: {why}"),
         }
     }
-    let active = p.shown.is_some() && k.place == super::Place::Studio;
+    k.preview.effect = p.fx.is_some();
+    let showing = p.shown.is_some() && k.place == super::Place::Studio && k.preview.visible;
     let mut view_eye: Option<(Vec3, Vec3)> = None;
     if let Some(camera) = p.camera
         && let Ok((mut cam, mut t)) = cameras.get_mut(camera)
     {
-        if cam.is_active != active {
-            cam.is_active = active;
+        // Rendered only while a page shows it, and then only when
+        // something changed, at `RATE` while it moves.
+        let moving = k.preview.playing && k.preview.ticks > 0. || p.fx.is_some();
+        let due = k.now - p.rendered_at >= 1. / RATE - 0.002;
+        let render = showing && (k.preview.dirty || k.now < p.settle_until || (moving && due));
+        if render {
+            p.rendered_at = k.now;
+            k.preview.dirty = false;
+        }
+        if cam.is_active != render {
+            cam.is_active = render;
         }
         if let Some(s) = &p.shown {
             let v = &k.preview;
@@ -577,13 +676,19 @@ pub fn system(
                         v.pitch.sin(),
                         v.yaw.cos() * v.pitch.cos(),
                     );
-            *t = Transform::from_translation(eye).looking_at(s.centre, Vec3::Y);
+            let placed = Transform::from_translation(eye).looking_at(s.centre, Vec3::Y);
+            if *t != placed {
+                *t = placed;
+                k.preview.dirty = true;
+            }
             view_eye = Some((eye, s.centre));
         }
     }
     // The effect: started on every element at once, again when all end.
     let p = &mut *p;
-    if let (Some(fx), Some(pax), Some(s)) = (p.fx.as_mut(), p.fx_pax.clone(), p.shown.as_ref()) {
+    if let (Some(fx), Some(pax), Some(s), true) =
+        (p.fx.as_mut(), p.fx_pax.clone(), p.shown.as_ref(), showing)
+    {
         use crate::world_map::effects::{Start, Step, present, view};
         let mut out = Step::default();
         if fx.running() == 0 {
@@ -615,13 +720,25 @@ pub fn system(
             commands.entity(e).insert(RenderLayers::layer(LAYER));
         }
     }
-    let Some(shown) = p.shown.as_ref() else {
+    if p.shown.is_none() {
         return;
-    };
+    }
     // The clock.
     if k.preview.playing && k.preview.ticks > 0. {
         k.preview.tick = (k.preview.tick + k.dt * 60.) % k.preview.ticks;
     }
+    // Posed (on the CPU) only for a picture about to be rendered.
+    let render = p
+        .camera
+        .and_then(|c| cameras.get(c).ok())
+        .is_some_and(|(cam, _)| cam.is_active);
+    if !render || p.posed_tick == Some(k.preview.tick) {
+        return;
+    }
+    p.posed_tick = Some(k.preview.tick);
+    let Some(shown) = p.shown.as_ref() else {
+        return;
+    };
     if let Some((positions, matrices)) = pose(&shown.loaded, k.preview.tick) {
         if let Some(model) = &shown.loaded.model {
             for (part, mesh) in &parts {

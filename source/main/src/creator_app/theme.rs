@@ -30,6 +30,29 @@ pub const BAD: u32 = 0xf26d6d;
 /// The corner radius of panels and cards.
 pub const CORNER: f32 = 6.;
 
+/// The design canvas: the window's size in logical pixels (one design pixel
+/// to one, at the monitor's own scale), set every frame.
+static CANVAS: [std::sync::atomic::AtomicU32; 2] = [
+    std::sync::atomic::AtomicU32::new(0x44a0_0000), // 1280.0
+    std::sync::atomic::AtomicU32::new(0x4434_0000), // 720.0
+];
+
+pub fn set_canvas(w: f32, h: f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    CANVAS[0].store(w.max(1.).to_bits(), Relaxed);
+    CANVAS[1].store(h.max(1.).to_bits(), Relaxed);
+}
+
+/// The canvas's width this frame.
+pub fn cw() -> f32 {
+    f32::from_bits(CANVAS[0].load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The canvas's height this frame.
+pub fn ch() -> f32 {
+    f32::from_bits(CANVAS[1].load(std::sync::atomic::Ordering::Relaxed))
+}
+
 pub fn inside(r: Rect, at: [f32; 2]) -> bool {
     at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
 }
@@ -54,6 +77,14 @@ pub struct Ctx<'a> {
     pub now: f32,
     /// Text size, 1 = as designed.
     pub scale: f32,
+    /// Window pixels per design pixel (the monitor's scale).
+    pub px: f32,
+    /// Text cut short this frame: where it is and all of it (its tooltip).
+    pub cuts: Vec<(Rect, String)>,
+    /// The last `fit` that cut its text: what it made and the whole text.
+    pub last_cut: Option<(String, String)>,
+    /// Something eased toward its value this frame (draw the next too).
+    pub busy: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,6 +166,8 @@ impl Ctx<'_> {
             *v += (target - *v) * (1. - (-self.dt / 0.055).exp());
             if (target - *v).abs() < 0.002 {
                 *v = target;
+            } else {
+                self.busy = true;
             }
         }
         *v
@@ -182,7 +215,7 @@ impl Ctx<'_> {
         alpha: f32,
     ) -> f32 {
         let size = self.t(size);
-        self.p.text(
+        let w = self.p.text(
             self.f,
             face,
             size,
@@ -191,7 +224,18 @@ impl Ctx<'_> {
             words,
             [rgba(ink, alpha); 2],
             0.,
-        )
+        );
+        // Text `fit` cut short: its whole text shows when the mouse rests
+        // on it.
+        if let Some((cut, whole)) = self.last_cut.take() {
+            if cut == words {
+                self.cuts
+                    .push(([at[0] - w * align, at[1], w, size * 1.36], whole));
+            } else {
+                self.last_cut = Some((cut, whole));
+            }
+        }
+        w
     }
 
     pub fn measure(&mut self, face: Face, size: f32, words: &str) -> f32 {
@@ -201,7 +245,11 @@ impl Ctx<'_> {
 
     pub fn fit(&mut self, face: Face, size: f32, words: &str, width: f32) -> String {
         let size = self.t(size);
-        self.p.fit(face, size, words, width)
+        let fitted = self.p.fit(face, size, words, width);
+        if fitted != words {
+            self.last_cut = Some((fitted.clone(), words.to_owned()));
+        }
+        fitted
     }
 
     /// Words in a band `h` high at `at` (left, top): one line when they fit
@@ -238,6 +286,10 @@ impl Ctx<'_> {
                 let first: String = chars[..cut].iter().collect();
                 let rest: String = chars[cut..].iter().collect();
                 let rest = self.fit(face, small, &rest, width);
+                self.last_cut = None;
+                if rest.ends_with('…') {
+                    self.cuts.push(([at[0], at[1], width, h], words.to_owned()));
+                }
                 self.write(face, small, [at[0], top], 0., &first, ink, 1.);
                 self.write(face, small, [at[0], top + small * 1.4], 0., &rest, ink, 1.);
             }
@@ -261,6 +313,10 @@ impl Ctx<'_> {
         let wrapped = crate::launcher::wrap(self.p, face, s, words, width);
         let step = s * 1.4;
         let mut y = at[1];
+        if wrapped.len() > lines {
+            self.cuts
+                .push(([at[0], at[1], width, step * lines as f32], words.to_owned()));
+        }
         for (i, line) in wrapped.iter().enumerate().take(lines) {
             let line = if i + 1 == lines && wrapped.len() > lines {
                 self.p.fit(face, s, &format!("{line} …"), width)
@@ -983,9 +1039,52 @@ impl Ctx<'_> {
         ));
     }
 
+    /// The whole text of what was cut short under `at`, if any (the last
+    /// drawn wins).
+    pub fn cut_at(&self, at: [f32; 2]) -> Option<&str> {
+        self.cuts
+            .iter()
+            .rev()
+            .find(|(r, _)| inside(*r, at))
+            .map(|(_, w)| w.as_str())
+    }
+
+    /// A tooltip with `words` (wrapped to at most 420 wide) by the mouse at
+    /// `at`, kept inside the window.
+    pub fn tooltip(&mut self, at: [f32; 2], words: &str) {
+        let size = 12.5;
+        let s = self.t(size);
+        let most = 420f32.min(cw() - 40.);
+        let wrapped = crate::launcher::wrap(self.p, Face::Plain, s, words, most - 20.);
+        let lines = wrapped.len().clamp(1, 8);
+        let wide = wrapped
+            .iter()
+            .take(lines)
+            .map(|l| self.p.measure(Face::Plain, s, l))
+            .fold(0., f32::max);
+        let (w, h) = (wide + 20., lines as f32 * s * 1.4 + 12.);
+        let x = (at[0] + 14.).min(cw() - w - 8.).max(8.);
+        let mut y = at[1] + 22.;
+        if y + h > ch() - 8. {
+            y = (at[1] - h - 10.).max(8.);
+        }
+        let r = [x, y, w, h];
+        self.round(grow(r, 1.), 5., LINE, 1.);
+        self.round(r, 4., 0x111113, 0.97);
+        self.para(
+            Face::Plain,
+            size,
+            [x + 10., y + 6.],
+            most - 20.,
+            words,
+            INK,
+            8,
+        );
+    }
+
     /// The background: one flat charcoal.
     pub fn backdrop(&mut self) {
-        self.fill([0., 0., paint::W, paint::H], BG, 1.);
+        self.fill([0., 0., cw(), ch()], BG, 1.);
     }
 }
 

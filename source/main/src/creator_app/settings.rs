@@ -2,10 +2,12 @@
 //! Advanced mode, the game and mods folders, the panels, and the keys.
 use super::theme::{self, Btn, Ctx, Icon};
 use super::workshop::Motion;
-use super::{Kit, SIDE_W, STATUS_Y, TOP_H, Ui};
-use crate::launcher::paint::{self, Face};
+use super::{Kit, TOP_H, Ui, side_w, status_y};
+use crate::launcher::paint::Face;
 
-const X: f32 = SIDE_W + 32.;
+fn page_x() -> f32 {
+    side_w() + 32.
+}
 
 fn section(c: &mut Ctx, r: [f32; 4], title: &str) {
     c.panel(r, theme::PANEL);
@@ -16,15 +18,15 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Bold,
         26.,
-        [X, TOP_H + 22.],
+        [page_x(), TOP_H + 22.],
         0.,
         "Settings",
         theme::INK,
         1.,
     );
-    let col = (paint::W - X - 32. - 16.) / 2.;
-    let left = X;
-    let right = X + col + 16.;
+    let col = (theme::cw() - page_x() - 32. - 16.) / 2.;
+    let left = page_x();
+    let right = page_x() + col + 16.;
     // Look and feel.
     let r = [left, TOP_H + 72., col, 214.];
     section(c, r, "Look and feel");
@@ -211,7 +213,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.,
-        [X, STATUS_Y - 24.],
+        [page_x(), status_y() - 24.],
         0.,
         "Mythril Studio · an unofficial fan project, not affiliated with Square Enix or Disney. About has more.",
         theme::FAINT,

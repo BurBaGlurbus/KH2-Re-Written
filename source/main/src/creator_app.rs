@@ -16,6 +16,7 @@
 mod actions;
 mod art;
 mod draw;
+mod edges;
 mod flow;
 mod home;
 mod info_pages;
@@ -678,6 +679,31 @@ struct Kit {
     list_scroll: usize,
     /// The live 3D preview's state.
     preview: preview::View,
+    /// Window pixels per design pixel (the monitor's scale).
+    px: f32,
+    /// [Test] A window size asked for by the script (`size:WxH`, physical).
+    want_size: Option<[u32; 2]>,
+    /// The window's place last seen, and when it last changed (saved once
+    /// it holds still a moment).
+    window_seen: Option<workshop::WindowPlace>,
+    window_changed: Option<f32>,
+    /// A panel edge being dragged.
+    resizing: Option<Edge>,
+    /// The text cut short under the mouse, and since when (its tooltip).
+    tip: Option<(String, f32)>,
+    /// Something on screen was still moving at the last drawing.
+    busy: bool,
+}
+
+/// A panel edge the mouse can drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Side,
+    Dock,
+    DockSplit,
+    Output,
+    Preview,
+    AssetList,
 }
 
 /// Where Blender is, when the owner chose it (Settings); else it is
@@ -725,13 +751,60 @@ fn grow_rect(r: Rect, by: f32) -> Rect {
     theme::grow(r, by)
 }
 
-// The shell, in the 1280x720 design space.
+// The shell, in the design canvas (the window in logical pixels,
+// `theme::cw` x `theme::ch`).
 pub const TABS_H: f32 = 28.;
 pub const TOP_H: f32 = 72.;
-pub const SIDE_W: f32 = 188.;
-pub const STATUS_Y: f32 = 700.;
-pub const DOCK_W: f32 = 300.;
-pub const OUTPUT_H: f32 = 136.;
+/// The status bar's height along the bottom.
+pub const STATUS_H: f32 = 20.;
+
+/// The sizes the owner drags panels to (kept in the store), and the
+/// limits they keep to.
+pub mod sizes {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static SIDE: AtomicU32 = AtomicU32::new(188);
+    static DOCK: AtomicU32 = AtomicU32::new(300);
+    static OUTPUT: AtomicU32 = AtomicU32::new(136);
+    /// The Explorer's share of the right dock over the Properties, in %.
+    static SPLIT: AtomicU32 = AtomicU32::new(46);
+
+    pub fn set(store: &super::workshop::Store) {
+        SIDE.store(store.side_w, Relaxed);
+        DOCK.store(store.dock_w, Relaxed);
+        OUTPUT.store(store.output_h, Relaxed);
+        SPLIT.store(store.dock_split, Relaxed);
+    }
+
+    /// The sidebar's width, kept to 150-320 and a fifth of the window.
+    pub fn side_w() -> f32 {
+        let most = (super::theme::cw() * 0.22).max(150.);
+        (SIDE.load(Relaxed) as f32).clamp(150., 320f32.min(most))
+    }
+
+    /// The right dock's width.
+    pub fn dock_w() -> f32 {
+        let most = (super::theme::cw() * 0.36).max(220.);
+        (DOCK.load(Relaxed) as f32).clamp(220., 640f32.min(most))
+    }
+
+    /// The Output's height.
+    pub fn output_h() -> f32 {
+        let most = (super::theme::ch() * 0.45).max(90.);
+        (OUTPUT.load(Relaxed) as f32).clamp(90., most)
+    }
+
+    /// The Explorer's share of the dock over the Properties.
+    pub fn dock_split() -> f32 {
+        (SPLIT.load(Relaxed) as f32 / 100.).clamp(0.15, 0.85)
+    }
+}
+
+pub use sizes::{dock_w, output_h, side_w};
+
+/// The status bar's top.
+pub fn status_y() -> f32 {
+    theme::ch() - STATUS_H
+}
 /// A panel's title bar.
 pub const PANEL_HEAD: f32 = 26.;
 // The editor.
@@ -741,10 +814,28 @@ pub const PROP_ROW: f32 = 32.;
 pub const CARD_H: f32 = 196.;
 pub const TRACK_STEP: f32 = 26.;
 pub const TRACK_H: f32 = 19.;
-pub const PICK: Rect = [330., 100., 620., 520.];
-pub const PICK_TOP: f32 = PICK[1] + 74.;
 pub const PICK_ROW: f32 = 26.;
-pub const PICK_ROWS: usize = 16;
+
+/// The list a choice is picked from, in the middle of the window, as many
+/// rows tall as fit (up to 20).
+pub fn pick_rect() -> Rect {
+    let w = 620f32.min(theme::cw() - 40.);
+    let h = (pick_rows() as f32 * PICK_ROW + 104.).min(theme::ch() - 40.);
+    [
+        ((theme::cw() - w) / 2.).round(),
+        ((theme::ch() - h) / 2.).round().max(20.),
+        w,
+        h,
+    ]
+}
+
+pub fn pick_top() -> f32 {
+    pick_rect()[1] + 74.
+}
+
+pub fn pick_rows() -> usize {
+    (((theme::ch() - 40. - 104.) / PICK_ROW) as usize).clamp(6, 20)
+}
 
 /// Where the centre and the panels are this frame, from the View tab's
 /// choices: the Explorer over the Properties on the right, the Output
@@ -772,34 +863,38 @@ impl Layout {
 
     fn of_store(store: &workshop::Store) -> Self {
         let dock = store.show_explorer || store.show_properties;
-        let right = if dock { paint::W - DOCK_W } else { paint::W };
-        let bottom = if store.show_output {
-            STATUS_Y - OUTPUT_H
+        let right = if dock {
+            theme::cw() - dock_w()
         } else {
-            STATUS_Y
+            theme::cw()
         };
-        let full = STATUS_Y - TOP_H;
+        let bottom = if store.show_output {
+            status_y() - output_h()
+        } else {
+            status_y()
+        };
+        let full = status_y() - TOP_H;
         let (explorer, props) = match (store.show_explorer, store.show_properties) {
             (true, true) => {
-                let h = (full * 0.46).round();
+                let h = (full * sizes::dock_split()).round();
                 (
-                    Some([right, TOP_H, DOCK_W, h]),
-                    Some([right, TOP_H + h, DOCK_W, full - h]),
+                    Some([right, TOP_H, dock_w(), h]),
+                    Some([right, TOP_H + h, dock_w(), full - h]),
                 )
             }
-            (true, false) => (Some([right, TOP_H, DOCK_W, full]), None),
-            (false, true) => (None, Some([right, TOP_H, DOCK_W, full])),
+            (true, false) => (Some([right, TOP_H, dock_w(), full]), None),
+            (false, true) => (None, Some([right, TOP_H, dock_w(), full])),
             (false, false) => (None, None),
         };
         Self {
-            center: [SIDE_W, TOP_H, right - SIDE_W, bottom - TOP_H],
+            center: [side_w(), TOP_H, right - side_w(), bottom - TOP_H],
             explorer,
             props,
             output: store.show_output.then_some([
-                SIDE_W,
+                side_w(),
                 bottom,
-                right - SIDE_W,
-                STATUS_Y - bottom,
+                right - side_w(),
+                status_y() - bottom,
             ]),
         }
     }
@@ -2024,8 +2119,8 @@ fn pick_move(k: &mut Kit, by: i32) {
             if pick.cursor < pick.scroll {
                 pick.scroll = pick.cursor;
             }
-            if pick.cursor >= pick.scroll + PICK_ROWS {
-                pick.scroll = pick.cursor + 1 - PICK_ROWS;
+            if pick.cursor >= pick.scroll + pick_rows() {
+                pick.scroll = pick.cursor + 1 - pick_rows();
             }
         }
     }
@@ -2059,11 +2154,12 @@ fn pointer(k: &mut Kit, m: Mouse) {
         let count = pick.shown().len();
         if m.wheel != 0. {
             let by = if m.wheel > 0. { -3 } else { 3 };
-            pick.scroll =
-                (pick.scroll as i32 + by).clamp(0, count.saturating_sub(PICK_ROWS) as i32) as usize;
+            pick.scroll = (pick.scroll as i32 + by)
+                .clamp(0, count.saturating_sub(pick_rows()) as i32)
+                as usize;
         }
-        let row = ((at[1] - PICK_TOP) / PICK_ROW).floor();
-        let over = (inside(PICK, at) && row >= 0. && row < PICK_ROWS as f32)
+        let row = ((at[1] - pick_top()) / PICK_ROW).floor();
+        let over = (inside(pick_rect(), at) && row >= 0. && row < pick_rows() as f32)
             .then(|| pick.scroll + row as usize)
             .filter(|&i| i < count);
         if let Some(i) = over {
@@ -2071,7 +2167,7 @@ fn pointer(k: &mut Kit, m: Mouse) {
             if m.pressed {
                 pick_take(k);
             }
-        } else if (m.pressed && !inside(PICK, at)) || m.right {
+        } else if (m.pressed && !inside(pick_rect(), at)) || m.right {
             k.pick = None;
         }
         return;
@@ -2302,6 +2398,9 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
         pointer(k, m);
         return;
     }
+    if !covered(k) && edges::pointer(k, m) {
+        return;
+    }
     let Some(at) = m.at else {
         return;
     };
@@ -2487,6 +2586,13 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         Some(("assets", kind)) => {
             actions::run(k, Ui::Browse(kind.parse().ok()));
         }
+        Some(("size", wh)) => {
+            if let Some((w, h)) = wh.split_once('x')
+                && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+            {
+                k.want_size = Some([w.max(200), h.max(200)]);
+            }
+        }
         Some(("search", text)) => {
             k.asset_filter = text.to_owned();
             k.asset_cursor = 0;
@@ -2570,6 +2676,7 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             }
             "undo" => actions::run(k, Ui::Undo),
             "palette" => actions::run(k, Ui::Palette),
+            "pause" => actions::run(k, Ui::PreviewPlay),
             "f5" => actions::run(k, Ui::Play),
             "more" => actions::run(k, Ui::FlowMore),
             "picker" => actions::run(k, Ui::FlowPick),
@@ -2606,6 +2713,7 @@ fn clipboard() -> String {
 fn update(
     mut k: ResMut<Kit>,
     time: Res<Time>,
+    real: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut key_events: MessageReader<KeyboardInput>,
@@ -2616,7 +2724,9 @@ fn update(
 ) {
     let k = &mut *k;
     k.dt = time.delta_secs().min(0.1);
-    k.now += k.dt;
+    // The clock is real time: the window sleeps between events, and a
+    // toast, the script or a tooltip still keep their times.
+    k.now = k.now.max(real.elapsed_secs());
     // The worker's answers.
     let answers: Vec<FromWorker> = k
         .from_worker
@@ -2694,6 +2804,14 @@ fn update(
             }
             scripted(k, &key, &mut commands);
             k.script_at = k.now + 0.3;
+            // [Test] `idle:SECONDS` leaves the window alone that long (for
+            // measuring what an idle Studio costs).
+            if let Some(secs) = key
+                .strip_prefix("idle:")
+                .and_then(|s| s.parse::<f32>().ok())
+            {
+                k.script_at = k.now + secs;
+            }
             // After the last step the window stays a moment (a picture
             // asked for is written), then closes.
             if k.script.is_empty() {
@@ -2717,7 +2835,6 @@ fn update(
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let enter = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
-    // The mouse, in the design space of the 16:9 picture.
     let mut m = Mouse {
         pressed: buttons.just_pressed(MouseButton::Left),
         down: buttons.pressed(MouseButton::Left),
@@ -2731,13 +2848,11 @@ fn update(
             MouseScrollUnit::Pixel => w.y / 40.,
         };
     }
+    // The mouse in the design canvas: the window's logical pixels.
     if let Ok(window) = windows.single()
-        && let Some(pos) = window.physical_cursor_position()
-        && let Some(picture) = visual::overlay::picture_rect(window.physical_size())
+        && let Some(pos) = window.cursor_position()
     {
-        let at = pos - picture.min.as_vec2();
-        let size = picture.size().as_vec2();
-        m.at = Some([at.x * paint::W / size.x, at.y * paint::H / size.y]);
+        m.at = Some([pos.x, pos.y]);
     }
     k.mouse = m;
     // Typing takes the keyboard.
@@ -2966,6 +3081,7 @@ fn draw_system(
     shell::load_pictures(k, &mut images, &mut frame);
     art::upload(&mut k.art, &mut images, &mut frame);
     let mut paint = k.paint.take().expect("paint");
+    paint.set_raster(k.px);
     let reduce = match k.store.motion {
         workshop::Motion::Reduced => true,
         workshop::Motion::Full => false,
@@ -2983,12 +3099,122 @@ fn draw_system(
         reduce,
         now: k.now,
         scale: k.store.text_scale as f32 / 100.,
+        px: k.px,
+        cuts: Vec::new(),
+        last_cut: None,
+        busy: false,
     };
     shell::draw(k, &mut c);
+    if !covered(k) {
+        edges::draw(k, &mut c);
+    }
+    // The whole text of what was cut short, once the mouse rests on it.
+    let under = c.mouse.and_then(|at| c.cut_at(at).map(str::to_owned));
+    match (&k.tip, under) {
+        (Some((was, _)), Some(now)) if *was == now => {}
+        (_, now) => k.tip = now.map(|words| (words, k.now)),
+    }
+    if let (Some((words, since)), Some(at)) = (&k.tip, c.mouse)
+        && k.now - since > TIP_DELAY
+        && k.resizing.is_none()
+        && !k.mouse.down
+    {
+        c.tooltip(at, words);
+    }
+    k.busy = c.busy;
     k.regions = std::mem::take(&mut c.regions);
     k.anims = std::mem::take(&mut c.anims);
     paint.flush(&mut images, &mut frame);
     k.paint = Some(paint);
+}
+
+/// The window draws only when something asks: input, a change still
+/// easing, the preview moving, the script. Otherwise winit sleeps until an
+/// event or `wait` (short while an answer, a caret or a tooltip is due,
+/// long when nothing is), and an unfocused or minimized window draws no
+/// more than every few seconds.
+fn pace(
+    k: Res<Kit>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+    mut winit: ResMut<bevy::winit::WinitSettings>,
+) {
+    use bevy::winit::UpdateMode;
+    use std::time::Duration;
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let unattended = !k.script.is_empty();
+    // [Test] An `idle:` step leaves the window alone, as an owner would.
+    let idle = unattended && k.script_at > k.now + 0.5;
+    let shown = window.physical_size().x > 0 && window.physical_size().y > 0;
+    let focused = window.focused || unattended;
+    let moving = k.busy
+        || preview::moving(&k)
+        || k.resizing.is_some()
+        || k.drag.is_some()
+        || k.mouse.down
+        || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.);
+    if shown && ((unattended && !idle) || (focused && moving)) {
+        redraw.write(bevy::window::RequestRedraw);
+    }
+    let waiting = k.typing.is_some()
+        || k.pick.is_some()
+        || k.chooser.is_some()
+        || k.toast.is_some()
+        || k.checking
+        || k.run.is_some()
+        || !k.preview.status.is_empty()
+        || k.tip
+            .as_ref()
+            .is_some_and(|(_, t)| k.now - t < TIP_DELAY + 0.2)
+        || (k.game.attacks.is_empty() && k.game_note.is_empty());
+    let wait = Duration::from_secs_f32(if waiting { 0.1 } else { 1. });
+    let focused_mode = UpdateMode::reactive_low_power(wait);
+    let unfocused_mode = if unattended {
+        focused_mode
+    } else {
+        UpdateMode::reactive_low_power(Duration::from_secs(3))
+    };
+    if winit.focused_mode != focused_mode {
+        winit.focused_mode = focused_mode;
+    }
+    if winit.unfocused_mode != unfocused_mode {
+        winit.unfocused_mode = unfocused_mode;
+    }
+}
+
+/// How long the mouse rests on cut text before its tooltip shows.
+const TIP_DELAY: f32 = 0.45;
+
+/// The mouse pointer turns into a resize arrow over a panel edge.
+fn edge_cursor(
+    k: Res<Kit>,
+    windows: Query<Entity, With<PrimaryWindow>>,
+    mut commands: Commands,
+    mut was: Local<Option<bool>>,
+) {
+    let edge = k.resizing.or_else(|| {
+        k.mouse
+            .at
+            .filter(|_| !covered(&k))
+            .and_then(|at| edges::under(&k, at))
+    });
+    let now = edge.map(edges::across);
+    if *was == now {
+        return;
+    }
+    *was = now;
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    use bevy::window::{CursorIcon, SystemCursorIcon};
+    let icon = match now {
+        Some(true) => SystemCursorIcon::RowResize,
+        Some(false) => SystemCursorIcon::ColResize,
+        None => SystemCursorIcon::Default,
+    };
+    commands.entity(window).insert(CursorIcon::System(icon));
 }
 
 /// The window's close button ends the program (and a game it started).
@@ -3139,6 +3365,13 @@ fn part() -> crate::host::Part {
         picker: false,
         list_scroll: 0,
         preview: preview::View::new(),
+        px: 1.,
+        want_size: None,
+        window_seen: None,
+        window_changed: None,
+        resizing: None,
+        tip: None,
+        busy: false,
     };
     // The last project opens (else the first), so the Studio does not start
     // empty.
@@ -3176,7 +3409,12 @@ fn part() -> crate::host::Part {
                 .init_resource::<preview::Preview>()
                 .add_systems(
                     Update,
-                    ((update, preview::system, draw_system).chain(), close),
+                    (
+                        (fit_canvas, update, preview::system, draw_system).chain(),
+                        close,
+                        edge_cursor,
+                        pace.after(draw_system),
+                    ),
                 );
         },
     )
@@ -3207,18 +3445,115 @@ pub fn main() -> std::process::ExitCode {
     ))
 }
 
-/// The window opens at 1600 x 900 and is not made smaller than 1280 x 720,
-/// below which rows and panels would squeeze.
+/// The window opens where it was left (its size, place and whether it was
+/// maximized), else at 1600 x 900 in the middle; it is not made smaller
+/// than 1000 x 640, below which the pages would squeeze.
 fn smallest_window(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    let unattended = std::env::var_os("KH2RW_CREATOR_KEYS").is_some();
+    let kept = workshop::Store::load(&crate::mods::state_dir()).window;
     for mut w in &mut windows {
         w.resize_constraints = bevy::window::WindowResizeConstraints {
-            min_width: 1280.,
-            min_height: 720.,
+            min_width: MIN_WINDOW[0],
+            min_height: MIN_WINDOW[1],
             ..default()
         };
-        w.resolution.set(1600., 900.);
         w.title = "Mythril Studio".into();
-        w.position =
-            bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Current);
+        match kept.filter(|p| p.x > -10_000 && p.y > -10_000 && !unattended) {
+            Some(p) => {
+                w.resolution.set(
+                    (p.w as f32).max(MIN_WINDOW[0]),
+                    (p.h as f32).max(MIN_WINDOW[1]),
+                );
+                w.position = bevy::window::WindowPosition::At(IVec2::new(p.x, p.y));
+                if p.maximized {
+                    w.set_maximized(true);
+                }
+            }
+            None => {
+                w.resolution.set(1600., 900.);
+                w.position =
+                    bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Current);
+            }
+        }
+    }
+}
+
+/// The smallest window, in logical pixels.
+const MIN_WINDOW: [f32; 2] = [1000., 640.];
+
+/// Every frame: the design canvas follows the window's logical size (so
+/// the layout reflows at any shape, at the monitor's own scale), the 2D
+/// layer is told to show all of it, and the window's place is remembered
+/// once it holds still.
+fn fit_canvas(
+    mut k: ResMut<Kit>,
+    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
+    mut whole: ResMut<visual::overlay::WholeWindow>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+) {
+    let k = &mut *k;
+    let Ok((entity, mut window)) = windows.single_mut() else {
+        return;
+    };
+    if let Some([w, h]) = k.want_size.take() {
+        window.set_maximized(false);
+        window.resolution.set_physical_resolution(w, h);
+    }
+    let size = window.physical_size();
+    if size.x == 0 || size.y == 0 {
+        return;
+    }
+    let scale = window.scale_factor().max(0.5);
+    let (w, h) = (size.x as f32 / scale, size.y as f32 / scale);
+    theme::set_canvas(w, h);
+    k.px = scale;
+    let rect = Some(paint::layout_rect(w, h));
+    if whole.0 != rect {
+        whole.0 = rect;
+    }
+    sizes::set(&k.store);
+    if !k.script.is_empty() {
+        return;
+    }
+    // The window's place: its normal size and corner, and whether it is
+    // maximized (read from the window system).
+    let state = bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
+        let win = ww.get_window(entity)?;
+        let at = win.outer_position().ok()?;
+        Some((win.is_maximized(), win.is_minimized().unwrap_or(false), at))
+    });
+    let Some((maximized, minimized, at)) = state else {
+        return;
+    };
+    if minimized {
+        return;
+    }
+    let mut place = k
+        .window_seen
+        .or(k.store.window)
+        .unwrap_or(workshop::WindowPlace {
+            x: at.x,
+            y: at.y,
+            w: w as u32,
+            h: h as u32,
+            maximized,
+        });
+    place.maximized = maximized;
+    if !maximized {
+        place.x = at.x;
+        place.y = at.y;
+        place.w = w.round() as u32;
+        place.h = h.round() as u32;
+    }
+    if k.window_seen != Some(place) {
+        k.window_seen = Some(place);
+        k.window_changed = Some(k.now);
+    }
+    if k.window_changed.is_some_and(|t| k.now - t > 0.8) {
+        k.window_changed = None;
+        if k.store.window != Some(place) {
+            k.store.window = Some(place);
+            let _ = k.store.save(&k.state_dir);
+        }
     }
 }

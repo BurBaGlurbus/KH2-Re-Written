@@ -5,7 +5,7 @@
 use super::theme::{self, Btn, Ctx, Icon};
 use super::{Kit, Place, Setup, Ui};
 use crate::launcher::install;
-use crate::launcher::paint::{self, Face};
+use crate::launcher::paint::Face;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -99,7 +99,7 @@ pub fn finish(k: &mut Kit) {
 }
 
 pub fn draw(k: &Kit, c: &mut Ctx) {
-    let r = [(paint::W - 760.) / 2., 92., 760., 520.];
+    let r = [(theme::cw() - 760.) / 2., 92., 760., 520.];
     c.floating(r);
     c.write(
         Face::Bold,
@@ -420,7 +420,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.write(
         Face::Plain,
         12.,
-        [paint::W / 2., r[1] + r[3] + 18.],
+        [theme::cw() / 2., r[1] + r[3] + 18.],
         0.5,
         "Mythril Studio · an unofficial fan project, not affiliated with Square Enix or Disney",
         theme::FAINT,

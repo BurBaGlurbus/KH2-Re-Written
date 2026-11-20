@@ -3375,13 +3375,44 @@ pub fn preview_rect(k: &Kit) -> Option<Rect> {
     }
     let m = Layout::of(k).center;
     let top = m[1] + HEAD_H + 16.;
-    let form = if f.step() == Step::Hitboxes {
-        0.62
+    let (_, right, avail) = preview_span(m);
+    let auto = if f.step() == Step::Hitboxes {
+        0.4
     } else {
-        0.5
+        0.46
     };
-    let w = (m[2] - 32. - (m[2] * form).min(640.) - 32.).max(380.);
-    Some([m[0] + m[2] - w - 32., top, w, m[3] - HEAD_H - FOOT_H - 28.])
+    let share = match k.store.preview_share {
+        0 => auto,
+        n => n as f32 / 100.,
+    };
+    let w = preview_width(avail, share);
+    Some([right - w, top, w, m[3] - HEAD_H - FOOT_H - 28.])
+}
+
+/// The gap between a step page's rows and its preview (the edge dragged
+/// to share the width between them runs down its middle).
+pub const PREVIEW_GAP: f32 = 28.;
+
+/// The rows' left, the preview's right, and the width the two share.
+fn preview_span(m: Rect) -> (f32, f32, f32) {
+    let (left, right) = (m[0] + 32., m[0] + m[2] - 32.);
+    (left, right, right - left - PREVIEW_GAP)
+}
+
+/// The preview's width for a share of `avail`: the rows keep at least 400
+/// and the preview at least 280 (when there is room for both).
+fn preview_width(avail: f32, share: f32) -> f32 {
+    let most = (avail - 400.).max(avail * 0.4);
+    (avail * share).clamp(280f32.min(most), most).round()
+}
+
+/// The share (in %) that puts the edge between the rows and the preview
+/// at `x`.
+pub fn preview_share_at(k: &Kit, x: f32) -> Option<u32> {
+    k.flow.as_ref()?;
+    let (_, right, avail) = preview_span(Layout::of(k).center);
+    let w = right - x - PREVIEW_GAP / 2.;
+    Some(((w / avail.max(1.)) * 100.).round().clamp(20., 75.) as u32)
 }
 
 /// The preview's picture and its scrub bar inside `preview_rect`.
@@ -3395,7 +3426,9 @@ pub fn scrub_rect(r: Rect) -> Rect {
 
 /// The right edge of the rows: left of the preview when there is one.
 pub fn rows_right(k: &Kit, area: Rect) -> f32 {
-    preview_rect(k).map_or(area[0] + (area[2] - 32.).min(32. + 760.), |r| r[0] - 28.)
+    preview_rect(k).map_or(area[0] + (area[2] - 32.).min(32. + 860.), |r| {
+        r[0] - PREVIEW_GAP
+    })
 }
 
 /// An imported model's file and placement written in a recipe's `model`.
@@ -3587,7 +3620,8 @@ pub fn draw_preview_in(k: &Kit, c: &mut Ctx, r: Rect) {
     c.panel(pic, theme::BG_LOW);
     let v = &k.preview;
     if let (Some(sheet), true) = (v.sheet, v.status.is_empty()) {
-        c.picture(grow(pic, -1.), sheet, super::preview::TARGET);
+        c.picture(grow(pic, -1.), sheet, v.size);
+        super::preview::shown_at(grow(pic, -1.), c.px);
     } else {
         let words = if v.status.is_empty() {
             "Reading the model..."
