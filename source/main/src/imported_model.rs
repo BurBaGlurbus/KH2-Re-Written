@@ -137,3 +137,70 @@ pub fn spawn(
     }
     holder
 }
+
+/// A user's look (`creator::look`): one mesh per part at `posed` (game
+/// units, each part's vertices), kept on the CPU too so each frame's pose
+/// can be written into it, under `parent`. The parts' entities, in order.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_posable(
+    commands: &mut Commands,
+    model: &creator::import::Imported,
+    posed: &[Vec<[f32; 3]>],
+    parent: Entity,
+    layer: Option<RenderLayers>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) -> Vec<Entity> {
+    let textures: Vec<Option<Handle<Image>>> = model
+        .images
+        .iter()
+        .map(|bytes| {
+            let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
+            let (w, h) = picture.dimensions();
+            Some(visual::room::static_rgba_image(
+                w,
+                h,
+                picture.into_raw(),
+                images,
+            ))
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (part, positions) in model.parts.iter().zip(posed) {
+        let mut mesh = Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone());
+        if part.uvs.len() == part.positions.len() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, part.uvs.clone());
+        }
+        mesh.insert_indices(bevy::mesh::Indices::U32(part.indices.clone()));
+        let c = part.colour;
+        let material = materials.add_fogged(StandardMaterial {
+            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+            base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
+            unlit: true,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        });
+        let e = commands
+            .spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material),
+                Transform::default(),
+                ChildOf(parent),
+                ImportedPart,
+                // Posed every frame: its bounds are not its first pose's.
+                bevy::camera::visibility::NoFrustumCulling,
+            ))
+            .id();
+        if let Some(layer) = &layer {
+            commands.entity(e).insert(layer.clone());
+        }
+        out.push(e);
+    }
+    out
+}

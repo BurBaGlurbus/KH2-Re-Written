@@ -7,5 +7,6 @@ pub mod game;
 pub mod guide;
 pub mod import;
 pub mod kit;
+pub mod look;
 pub mod recipe;
 pub mod tables;

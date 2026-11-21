@@ -142,6 +142,11 @@ pub enum Act {
     ImportAnimation(PathBuf),
     /// Sora's rig written out for 3D programs.
     ExportRig,
+    /// A game model's rig (`obj/NAME.mdlx`) written out for 3D programs.
+    ExportRigOf(String),
+    /// A user's skinned model as a character's or enemy's look (a file
+    /// dialog).
+    ImportLook(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -487,6 +492,8 @@ pub enum Ui {
     ImportModelFor(PathBuf),
     /// A file dialog's answer: the user's animation for this recipe.
     ImportAnimationFor(PathBuf),
+    /// A file dialog's answer: the user's look for this recipe.
+    ImportLookFor(PathBuf),
     /// The Explorer's sound, voice or music line played (the next sound of
     /// a bank each press).
     AssetPlay(usize),
@@ -1868,7 +1875,23 @@ fn act(k: &mut Kit, act: Act) {
             return;
         }
         Act::ExportRig => {
-            flow::export_rig(k);
+            flow::export_rig(k, "P_EX100");
+            return;
+        }
+        Act::ExportRigOf(model) => {
+            flow::export_rig(k, &model);
+            return;
+        }
+        Act::ImportLook(file) => {
+            k.dialog = Some((
+                Ui::ImportLookFor(file),
+                crate::launcher::folder_dialog::open_file_named(
+                    "Choose your model",
+                    None,
+                    "Skinned 3D model (.glb .gltf .fbx .blend)",
+                    &["glb", "gltf", "fbx", "blend"],
+                ),
+            ));
             return;
         }
         Act::PickFile(file) => {

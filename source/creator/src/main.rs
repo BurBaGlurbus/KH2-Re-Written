@@ -116,14 +116,18 @@ fn main() -> ExitCode {
             }
             Err(e) => Err(e),
         },
-        ["rig", out] => Game::find().and_then(|g| {
-            let model = g.read("obj/P_EX100.mdlx").map_err(|e| e.to_string())?;
+        ["rig", out, which @ ..] => Game::find().and_then(|g| {
+            // Sora's, or the game model named (`rig out.glb M_EX020`).
+            let name = which.first().copied().unwrap_or("P_EX100");
+            let model = g
+                .read(&format!("obj/{name}.mdlx"))
+                .map_err(|e| e.to_string())?;
             let (parents, rest) =
                 data::clip_import::skeleton_of_file(&model).map_err(|e| e.to_string())?;
             std::fs::write(out, creator::import::rig_glb(&parents, &rest))
                 .map_err(|e| e.to_string())?;
             Ok(format!(
-                "Wrote Sora's rig ({} bones) to {out}.",
+                "Wrote the rig of {name} ({} bones) to {out}.",
                 parents.len()
             ))
         }),

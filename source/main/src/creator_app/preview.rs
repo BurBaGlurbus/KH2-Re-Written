@@ -56,6 +56,7 @@ pub fn moving(k: &Kit) -> bool {
 
 /// What the preview is asked to show.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[allow(clippy::large_enum_variant)]
 pub enum Want {
     #[default]
     Nothing,
@@ -72,6 +73,9 @@ pub enum Want {
         /// A spell effect file (`magic/NAME.mag`) playing at the model,
         /// over and over.
         effect: Option<String>,
+        /// A user's skinned model drawn on the model's skeleton in place
+        /// of the model.
+        look: Option<LookWant>,
     },
     /// A user's model file alone.
     Imported(Imported),
@@ -84,6 +88,13 @@ pub struct ClipWant {
     pub file: PathBuf,
     pub name: Option<String>,
     pub map: Vec<(String, usize)>,
+}
+
+/// A user's look: its file and joints put on bones by hand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LookWant {
+    pub file: PathBuf,
+    pub bones: Vec<(String, usize)>,
 }
 
 /// A user's model and how it is placed.
@@ -162,6 +173,8 @@ struct Loaded {
     weapon_held: Option<Vec<Vec3>>,
     imported: Option<(creator::import::Imported, Imported)>,
     imported_weapon: Option<(creator::import::Imported, Imported)>,
+    /// A user's look on the model's skeleton.
+    look: Option<(creator::import::Imported, creator::look::Bind)>,
     /// A user's animation on the model's skeleton: each frame's matrices.
     clip: Option<Vec<Vec<[[f32; 4]; 4]>>>,
     /// A spell effect's container and the shared effect pictures.
@@ -188,6 +201,9 @@ pub struct PreviewWeapon;
 /// A part of the posed model: its ordinal.
 #[derive(Component)]
 pub struct PreviewPart(usize);
+/// A part of a user's look: its ordinal.
+#[derive(Component)]
+pub struct PreviewLook(usize);
 
 /// What the loader answers: the subject and what was read for it.
 type Answer = (Want, Result<Loaded, String>);
@@ -307,6 +323,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
         motion: None,
         weapon: None,
         weapon_held: None,
+        look: None,
         imported: None,
         imported_weapon: None,
         clip: None,
@@ -325,6 +342,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             imported_weapon,
             clip,
             effect,
+            look,
         } => {
             if let Some(file) = effect {
                 let found = game.with_library(|lib| {
@@ -341,6 +359,19 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             loaded.model = Some(read_model(game, &format!("obj/{model}.mdlx"))?);
             if let Some((set, id)) = motion {
                 loaded.motion = Some(read_motion(game, set, *id)?);
+            }
+            if let (Some(l), Some(m)) = (look, &loaded.model) {
+                let user = creator::import::read_file(&l.file, blender.as_deref())?;
+                let rest: Vec<[f32; 16]> = m
+                    .skinning
+                    .bind_pose(data::model_pose::PoseProfile::Legacy)
+                    .map_err(|e| e.to_string())?
+                    .matrix_bits
+                    .iter()
+                    .map(|b| b.map(f32::from_bits))
+                    .collect();
+                let bind = creator::look::bind(&user, &rest, &l.bones);
+                loaded.look = Some((user, bind));
             }
             if let (Some(c), Some(m)) = (clip, &loaded.model) {
                 loaded.clip = Some(read_clip(c, &m.skinning, blender.as_deref())?);
@@ -526,6 +557,7 @@ pub fn system(
     mut frame: ResMut<Ui2dFrame>,
     mut cameras: Query<(&mut Camera, &mut Transform), With<PreviewCamera>>,
     parts: Query<(&PreviewPart, &Mesh3d)>,
+    looks: Query<(&PreviewLook, &Mesh3d)>,
     mut weapons: Query<&mut Transform, (With<PreviewWeapon>, Without<PreviewCamera>)>,
     mut fx_materials: ResMut<Assets<visual::effect_draw::EffectMaterial>>,
     mut fx_seen: Query<&mut Visibility, With<visual::effect_mesh::EffectMesh>>,
@@ -763,7 +795,19 @@ pub fn system(
         return;
     };
     if let Some((positions, matrices)) = pose(&shown.loaded, k.preview.tick) {
-        if let Some(model) = &shown.loaded.model {
+        if let Some((user, bind)) = &shown.loaded.look {
+            let bones: Vec<[f32; 16]> = matrices.iter().map(Mat4::to_cols_array).collect();
+            let posed = creator::look::pose(user, bind, &bones);
+            for (part, mesh) in &looks {
+                if let (Some(positions), Some(mut m)) = (posed.get(part.0), meshes.get_mut(&mesh.0))
+                    && let Some(bevy::mesh::VertexAttributeValues::Float32x3(held)) =
+                        m.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+                    && held.len() == positions.len()
+                {
+                    held.copy_from_slice(positions);
+                }
+            }
+        } else if let Some(model) = &shown.loaded.model {
             for (part, mesh) in &parts {
                 if let Some(p) = model.parts.get(part.0) {
                     visual::room::set_positions(
@@ -808,17 +852,46 @@ fn show(
     let mut radius = 100.;
     let mut weapon_root = None;
     if let Some(model) = &loaded.model {
-        let positions = pose(&loaded, 0.).map(|p| p.0).unwrap_or_default();
-        for (ordinal, entity) in
-            spawn_model(commands, model, &positions, root, meshes, materials, images)
-        {
-            if let Some(entity) = entity {
-                commands
-                    .entity(entity)
-                    .insert((PreviewPart(ordinal), layer.clone()));
+        let posed = pose(&loaded, 0.);
+        let positions = posed.as_ref().map(|p| p.0.clone()).unwrap_or_default();
+        if let Some((user, bind)) = &loaded.look {
+            // The user's look in place of the model, posed by its bones.
+            let bones: Vec<[f32; 16]> = posed
+                .as_ref()
+                .map(|p| p.1.iter().map(Mat4::to_cols_array).collect())
+                .unwrap_or_default();
+            let parts = creator::look::pose(user, bind, &bones);
+            let holder = crate::imported_model::spawn_posable(
+                commands,
+                user,
+                &parts,
+                root,
+                Some(layer.clone()),
+                meshes,
+                materials,
+                images,
+            );
+            for (ordinal, e) in holder.into_iter().enumerate() {
+                commands.entity(e).insert(PreviewLook(ordinal));
             }
+            let all: Vec<Vec3> = parts
+                .iter()
+                .flatten()
+                .map(|p| Vec3::from_array(*p))
+                .collect();
+            (centre, radius) = sphere(&all);
+        } else {
+            for (ordinal, entity) in
+                spawn_model(commands, model, &positions, root, meshes, materials, images)
+            {
+                if let Some(entity) = entity {
+                    commands
+                        .entity(entity)
+                        .insert((PreviewPart(ordinal), layer.clone()));
+                }
+            }
+            (centre, radius) = sphere(&positions);
         }
-        (centre, radius) = sphere(&positions);
         if let Some((weapon, _)) = &loaded.weapon {
             let hand = commands
                 .spawn((

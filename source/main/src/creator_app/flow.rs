@@ -768,8 +768,17 @@ pub fn step_rows(make: Make, step: Step, file: &Path, game: &GameData) -> (Vec<R
             }
             _ => (Vec::new(), Vec::new()),
         },
-        Make::Enemy => enemy_rows(step, file, &v, game, delete, raw),
-        Make::Character => character_rows(step, file, &v, game, delete, raw),
+        Make::Enemy | Make::Character => {
+            let (mut simple, mut more) = if make == Make::Enemy {
+                enemy_rows(step, file, &v, game, delete, raw)
+            } else {
+                character_rows(step, file, &v, game, delete, raw)
+            };
+            if step == Step::Basics {
+                look_rows(make, file, &v, &mut simple, &mut more);
+            }
+            (simple, more)
+        }
         Make::Drive => drive_rows(step, file, &v, game, delete, raw),
         Make::Limit | Make::Summon => command_rows(make, step, file, &v, game, delete, raw),
         Make::Map | Make::Sound => replace_rows(make, step, file, &v, game, delete, raw),
@@ -3596,6 +3605,198 @@ pub fn imported_of(file: &Path, v: &Value) -> Option<super::preview::Imported> {
     })
 }
 
+/// The game model whose skeleton a character's or an enemy's look goes on:
+/// the party's three, and the enemies the rewrite's code names a model
+/// for.
+pub fn look_model(make: Make, v: &Value) -> Option<&'static str> {
+    match make {
+        Make::Character => {
+            let who = pages::get(v, &[Seg::Key("records"), Seg::At(0), Seg::Key("Character")])
+                .and_then(Value::as_u64)?;
+            match who {
+                1 => Some("P_EX100"),
+                2 => Some("P_EX020"),
+                3 => Some("P_EX030"),
+                _ => None,
+            }
+        }
+        Make::Enemy => {
+            let base = v.get("base").and_then(Value::as_u64).or_else(|| {
+                pages::get(v, &[Seg::Key("game"), Seg::At(0), Seg::Key("Id")])
+                    .and_then(Value::as_u64)
+            });
+            match base {
+                Some(34) => Some("M_EX020"),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The joints a look's recipe puts on bones by hand.
+fn look_bones(v: &Value) -> Vec<(String, usize)> {
+    v.get("look")
+        .and_then(|l| l.get("bones"))
+        .and_then(Value::as_object)
+        .map(|b| {
+            b.iter()
+                .filter_map(|(n, v)| Some((n.clone(), v.as_u64()? as usize)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The user's look a character or enemy recipe imports, for the preview.
+pub fn look_of(file: &Path, v: &Value) -> Option<super::preview::LookWant> {
+    let name = v.get("look")?.get("file")?.as_str()?;
+    Some(super::preview::LookWant {
+        file: pages::mod_of(file).join(name),
+        bones: look_bones(v),
+    })
+}
+
+type LookFound = Option<(Vec<creator::look::Joint>, usize)>;
+
+/// How a look's joints land on a game model's bones (`creator::look`),
+/// read once per file, size and fix-ups; with the skeleton's bone count.
+fn look_report(model: &str, path: &Path, by_hand: &[(String, usize)]) -> LookFound {
+    type Key = (String, PathBuf, u64, Vec<(String, usize)>);
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Vec<(Key, LookFound)>>> =
+        std::sync::LazyLock::new(Default::default);
+    let size = std::fs::metadata(path).ok()?.len();
+    let key = (model.to_owned(), path.to_path_buf(), size, by_hand.to_vec());
+    let mut cache = CACHE.lock().ok()?;
+    if let Some((_, found)) = cache.iter().find(|(k, _)| *k == key) {
+        return found.clone();
+    }
+    let found = (|| {
+        let game = creator::game::Game::find().ok()?;
+        let bytes = game.read(&format!("obj/{model}.mdlx")).ok()?;
+        let (_, rest) = data::clip_import::skeleton_of_file(&bytes).ok()?;
+        let user = creator::import::read_gltf(&std::fs::read(path).ok()?).ok()?;
+        let bind = creator::look::bind(&user, &rest, by_hand);
+        Some((bind.joints, rest.len()))
+    })();
+    cache.push((key, found.clone()));
+    found
+}
+
+/// A character's or an enemy's own look: import, the rig to make it on,
+/// and (Show more) which joint lands on which bone, each one changeable.
+fn look_rows(make: Make, file: &Path, v: &Value, simple: &mut Vec<Row>, more: &mut Vec<Row>) {
+    let model = look_model(make, v);
+    let who = match model {
+        Some("P_EX100") => "Sora",
+        Some("P_EX020") => "Donald",
+        Some("P_EX030") => "Goofy",
+        Some("M_EX020") => "the Shadow",
+        _ => "it",
+    };
+    let block = v.get("look").filter(|b| b.is_object());
+    let now = block
+        .and_then(|b| b.get("file"))
+        .and_then(Value::as_str)
+        .map_or_else(
+            || "none: the game's model".to_owned(),
+            |f| f.rsplit('/').next().unwrap_or(f).to_owned(),
+        );
+    simple.push(row(
+        "Your own look",
+        now,
+        format!(
+            "Import a skinned model (.glb, .gltf, .fbx or .blend; the last two need Blender) drawn in place of {who}'s model and moved by {who}'s own animations. Make it on {who}'s rig (Show more): joints named bone_000, bone_001, ... land on those bones; others land on the bone at their place."
+        ),
+        Kind::Do(Act::ImportLook(file.to_path_buf())),
+    ));
+    let Some(model) = model else {
+        more.push(row(
+            "Skeleton",
+            "not known yet",
+            "The Studio knows the skeletons of Sora, Donald, Goofy and the Shadow; a look for this one cannot be shown yet.",
+            Kind::Head,
+        ));
+        return;
+    };
+    more.push(row(
+        &format!("Get {who}'s rig for Blender"),
+        "",
+        "Writes the skeleton as a .glb (bone_000, bone_001, ...). Import it in Blender, model and skin your look on its bones, export a .glb or save the .blend, and import that here.",
+        Kind::Do(Act::ExportRigOf(model.to_owned())),
+    ));
+    let Some(path) = block
+        .and_then(|b| b.get("file"))
+        .and_then(Value::as_str)
+        .map(|f| pages::mod_of(file).join(f))
+    else {
+        return;
+    };
+    let by_hand = look_bones(v);
+    let Some((joints, bones)) = look_report(model, &path, &by_hand) else {
+        simple.push(row(
+            "Look file",
+            "cannot be read",
+            "The file the recipe names is missing from the mod, is not a glTF, or the game's model could not be read.",
+            Kind::Head,
+        ));
+        return;
+    };
+    use creator::look::How;
+    let count = |how: How| joints.iter().filter(|j| j.how == how).count();
+    more.push(row(
+        "Joints on bones",
+        format!(
+            "{} by name, {} by place, {} by hand, {} with their parent",
+            count(How::ByName),
+            count(How::ByPlace),
+            count(How::ByHand),
+            count(How::WithParent)
+        ),
+        "How each joint of your look found its bone. Pick another bone for any joint below.",
+        Kind::Head,
+    ));
+    // The joints not put on by name first: they are the ones to check.
+    let mut order: Vec<&creator::look::Joint> =
+        joints.iter().filter(|j| j.how != How::ByName).collect();
+    order.extend(joints.iter().filter(|j| j.how == How::ByName));
+    let hand: serde_json::Map<String, Value> =
+        by_hand.iter().map(|(n, b)| (n.clone(), json!(b))).collect();
+    for j in order.into_iter().take(24) {
+        let mut automatic = hand.clone();
+        automatic.remove(&j.name);
+        let mut options = vec![Opt {
+            label: "Automatic".into(),
+            detail: "by name, else by place".into(),
+            value: Value::Object(automatic),
+        }];
+        options.extend((0..bones).map(|b| {
+            let mut map = hand.clone();
+            map.insert(j.name.clone(), json!(b));
+            Opt {
+                label: format!("bone {b:03}"),
+                detail: String::new(),
+                value: Value::Object(map),
+            }
+        }));
+        more.push(row(
+            &format!("  {}", j.name),
+            format!("bone {:03}, {}", j.bone, j.how.words()),
+            "The bone this joint moves with. Automatic puts it on by its name, else by its place.",
+            Kind::Pick {
+                title: format!("BONE FOR {}", j.name.to_uppercase()),
+                options,
+                target: key(file, &[Seg::Key("look"), Seg::Key("bones")]),
+            },
+        ));
+    }
+    more.push(row(
+        "Use the game's model again",
+        "",
+        "Takes your look off (the file stays in the mod's models folder).",
+        Kind::Do(Act::Choose(key(file, &[Seg::Key("look")]), Value::Null)),
+    ));
+}
+
 /// The user's animation an attack recipe imports, for the preview.
 pub fn clip_of(file: &Path, v: &Value) -> Option<super::preview::ClipWant> {
     let block = v.get("imported_animation")?;
@@ -3631,6 +3832,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         imported_weapon: None,
         clip: None,
         effect: None,
+        look: None,
     };
     let model = |name: &str| Want::Model {
         model: name.to_owned(),
@@ -3639,6 +3841,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         imported_weapon: None,
         clip: None,
         effect: None,
+        look: None,
     };
     match f.make {
         Make::Ability => {
@@ -3700,6 +3903,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                     imported_weapon: Some(user),
                     clip: None,
                     effect: None,
+                    look: None,
                 };
             }
             let field = |key: &str| {
@@ -3721,30 +3925,22 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                 .find(|(a, _)| *a == amount)
                 .map_or(Want::Nothing, |(_, name)| model(name))
         }
-        Make::Character => {
-            let who = pages::get(
-                &v,
-                &[Seg::Key("records"), Seg::At(0), Seg::Key("Character")],
-            )
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-            match who {
-                1 => sora(None),
-                2 => model("P_EX020"),
-                3 => model("P_EX030"),
-                _ => Want::Nothing,
+        Make::Character | Make::Enemy => {
+            let Some(name) = look_model(f.make, &v) else {
+                return Want::Nothing;
+            };
+            let mut want = if name == "P_EX100" {
+                sora(None)
+            } else {
+                model(name)
+            };
+            // A look of the user's own plays the model's first motion, so
+            // its skin is seen following the bones.
+            if let (Want::Model { motion, look, .. }, Some(l)) = (&mut want, look_of(&f.file, &v)) {
+                *motion = Some((format!("obj/{name}.mset"), 0));
+                *look = Some(l);
             }
-        }
-        Make::Enemy => {
-            // The enemies the rewrite's code names a model for.
-            let base = v.get("base").and_then(Value::as_u64).or_else(|| {
-                pages::get(&v, &[Seg::Key("game"), Seg::At(0), Seg::Key("Id")])
-                    .and_then(Value::as_u64)
-            });
-            match base {
-                Some(34) => model("M_EX020"),
-                _ => Want::Nothing,
-            }
+            want
         }
         _ => imported_of(&f.file, &v).map_or(Want::Nothing, Want::Imported),
     }
@@ -4289,18 +4485,25 @@ pub fn import_animation(k: &mut Kit, file: &Path, chosen: &Path) {
     super::refresh(k);
 }
 
-/// Sora's rig for 3D programs, written beside the Studio's settings.
-pub fn export_rig(k: &mut Kit) {
+/// A game model's rig for 3D programs (Sora's is `sora_rig.glb`), written
+/// beside the Studio's settings.
+pub fn export_rig(k: &mut Kit, name: &str) {
     let made = (|| -> Result<PathBuf, String> {
         let game = creator::game::Game::find()?;
-        let model = game.read("obj/P_EX100.mdlx").map_err(|e| e.to_string())?;
+        let model = game
+            .read(&format!("obj/{name}.mdlx"))
+            .map_err(|e| e.to_string())?;
         let (parents, rest) =
             data::clip_import::skeleton_of_file(&model).map_err(|e| e.to_string())?;
         let folder = creator::game::settings_folder()
             .ok_or("no settings folder")?
             .join("rigs");
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let out = folder.join("sora_rig.glb");
+        let out = folder.join(if name == "P_EX100" {
+            "sora_rig.glb".to_owned()
+        } else {
+            format!("{}_rig.glb", name.to_lowercase())
+        });
         std::fs::write(&out, creator::import::rig_glb(&parents, &rest))
             .map_err(|e| e.to_string())?;
         Ok(out)
@@ -4312,17 +4515,17 @@ pub fn export_rig(k: &mut Kit) {
                 super::output::Level::Good,
                 super::output::From::Studio,
                 format!(
-                    "Sora's rig is at {}. Import it in Blender (File > Import > glTF).",
+                    "The rig of {name} is at {}. Import it in Blender (File > Import > glTF).",
                     out.display()
                 ),
             );
-            super::say(k, Ok(format!("Wrote Sora's rig to {}.", out.display())));
+            super::say(k, Ok(format!("Wrote the rig to {}.", out.display())));
             #[cfg(windows)]
             let _ = std::process::Command::new("explorer")
                 .arg("/select,")
                 .arg(&out)
                 .spawn();
         }
-        Err(why) => super::actions::fail(k, "Sora's rig could not be written.", why, None),
+        Err(why) => super::actions::fail(k, "The rig could not be written.", why, None),
     }
 }

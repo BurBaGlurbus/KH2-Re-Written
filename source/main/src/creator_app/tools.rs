@@ -97,6 +97,7 @@ fn model_want(model: &str, set: Option<&str>) -> super::preview::Want {
         imported_weapon: None,
         clip: None,
         effect: None,
+        look: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                 imported_weapon: None,
                 clip: None,
                 effect: Some(path),
+                look: None,
             }),
         });
     }
@@ -257,6 +259,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                             map: Vec::new(),
                         }),
                         effect: None,
+                        look: None,
                     }
                 };
                 out.push(Asset {
@@ -480,6 +483,7 @@ fn sora_motion(number: impl TryInto<u16>) -> super::preview::Want {
         imported_weapon: None,
         clip: None,
         effect: None,
+        look: None,
     }
 }
 
