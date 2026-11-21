@@ -170,13 +170,26 @@ window; the ribbon, sidebar and step bar are not shown).
 - **Top bar**: Back (to the test room view), the ability's name and kind (a click opens its own settings in the
   panel: the old Basics, Stats and Animation rows and its conditions), Play/Pause, Loop, 0.25x / 0.5x / 1x, Undo,
   Redo, Save (every change is already written; it says so), Test in game (Play; Stop while the game runs).
-- **Library**: four tabs and a search over names, lines and groups. Animations: Sora's 80 (`builder::
-  animation_name`: an attack's animation takes its attack's name and goes under Attacks, Finishers or Air attacks;
-  the motion numbers the rewrite's code names go under Movement, Reactions or Abilities; the rest are "Animation N"
-  under the group of their band of numbers, the 56-73 band as Magic). A dragged or clicked animation becomes the
-  move's animation. Sounds: the banks, under Keyblade, Battle, Enemies, Menus. VFX: Sora's and the Keyblade's sets
-  and the spell files, under Sora, Keyblade, Fire, Ice, Thunder, Light, Magic effects. Nodes: hitboxes,
-  projectiles, move and dash, states (I-frames, Combo window, Cancel window), camera, game moves.
+- **Library**: four tabs and a search over names, lines and groups (`builder::items`, kept between frames).
+  Animations: Sora's 80 (`builder::animation_name`: an attack's animation takes its attack's name and goes under
+  Attacks, Finishers or Air attacks; a spell's cast is named from the magic table's three cast motions (T758:
+  ground, finisher, air) under Magic casts; the motion numbers the rewrite's code names, and the ones named from
+  how they look in the preview (flinches, knock-downs, getting up), go under Movement, Reactions or Abilities). A
+  dragged or clicked animation becomes the move's animation. Sounds: the banks, under Swing and hit, Battle,
+  Enemies, UI. Nodes: hitboxes, projectiles, move and dash, states (I-frames, Combo window, Cancel window), camera,
+  game moves.
+- **VFX: every effect of the game, by look** (T758, `creator_app/fx_index.rs`). The game names no effect and
+  gives it no kind: an effect is a numbered part of an effect file (each object's `obj/NAME.a.us`, each spell's
+  `magic/NAME.mag`; 884 of the 1,936 files asked for hold effects on the owner's install, 10,202 parts). Each part
+  is run for 48 ticks (up to 150 when nothing shows) on the game's own effect player without drawing it, and what it
+  would have drawn decides its group: the colour of its sprites times their pictures' mean colour (red and orange
+  Fire, yellow Thunder, green Wind, cyan and pale blue Ice, deep blue Magic, purple Dark), white that is added to
+  the picture (Light; Sparks when an emitter throws it or its sprites are small), grey that is blended (Smoke), a
+  lightning program (Thunder), a tail, ribbon or swing-trail program (Trails), models alone by their colour (else
+  Shapes), nothing at all (Unseen). A spell's own file takes its spell's group. The sorting runs once in the
+  background on a few threads (about two and a half minutes in a debug build) while the tab shows how far it is,
+  and is kept in `fx-index.json` beside the Studio's settings (file names and numbers only). An entry is named
+  after whose file it is (the game's own name tables: "Fat Bandit 6") and is added as that file's one part.
 - **Timeline**: a row for each clip, in the recipe's order (animation, hits, effects, sounds, movement, states,
   camera); its name on the left chooses it, an eye switches it off. The wheel scrolls the rows when there are more
   than fit (Shift: time; Ctrl: zoom). Dragging, trimming, snapping, the ruler and the playhead are T754's.
@@ -189,7 +202,7 @@ window; the ribbon, sidebar and step bar are not shown).
 - **The room**: the stage's floor is the test room's own arena (`visual::room::arena`).
 
 Not built yet (the brief's later parts, in the order agreed): the animations of other characters fitted to Sora,
-every effect file of the game sorted by look, sound categories beyond their banks, hover previews, My Library for
+effect files that belong to no object or spell (events, maps), sound categories beyond their banks, hover previews, My Library for
 imports, blend in and out, random pitch, effect colour, opacity and keyframes with 3D handles, the new states (lock
 movement and turning, gravity off, super armor, stun, air or ground only), hit reactions and knockback, hit several
 times, screen flash, hit stop, Branch, MP or Drive cost, Loop, Teleport, Grab, Counter, the On hit section, and the

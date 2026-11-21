@@ -186,6 +186,10 @@ pub struct TableRows {
     /// Each spell tier's cast motion on the ground (`magc` +0x28): magic
     /// type, tier, motion number.
     pub spell_motions: Vec<(u8, u8, i16)>,
+    /// Each spell tier's three cast motions (`magc` +0x28 on the ground,
+    /// +0x2c as a combo's finisher, +0x30 in the air): magic type, tier,
+    /// the motion numbers.
+    pub spell_casts: Vec<(u8, u8, [i16; 3])>,
     /// Every object of the game: id, type, model name, motion set name.
     pub objects: Vec<(u32, u8, String, String)>,
     /// What the tables say a model is (`model_names`): model name and the
@@ -538,6 +542,9 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
             if r[2] == 0 {
                 rows.spell_motions
                     .push((r[0], r[1], i16::from_le_bytes([r[0x28], r[0x29]])));
+                let motion = |at: usize| i16::from_le_bytes([r[at], r[at + 1]]);
+                rows.spell_casts
+                    .push((r[0], r[1], [motion(0x28), motion(0x2c), motion(0x30)]));
             }
             let file: String = r[4..0x24]
                 .iter()

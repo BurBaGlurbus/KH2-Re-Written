@@ -20,6 +20,7 @@ mod carry;
 mod draw;
 mod edges;
 mod flow;
+mod fx_index;
 mod home;
 mod info_pages;
 mod output;
@@ -3663,6 +3664,7 @@ fn pace(
         || k.checking
         || k.setup.job.is_some()
         || actions::preloading(&k).is_some()
+        || (builder::active(&k) && fx_index::working().is_some())
         || k.run.is_some()
         || !k.preview.status.is_empty()
         || k.tip

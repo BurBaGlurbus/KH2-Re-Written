@@ -928,6 +928,38 @@ fn mul_world(world: &Mat, local: &Mat) -> Mat {
     math::mul(world, local)
 }
 
+/// The families of programs a tool sorting effects by look can tell
+/// apart: lightning bolts (pppKeThunder), trails (the tails, the swing's
+/// polygon trail, ribbons) and particle emitters (the mega births).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Lightning,
+    Trail,
+    Emitter,
+}
+
+/// The family of a program kind, when it is one of those.
+pub fn family(kind: u32) -> Option<Family> {
+    if kind == thunder::KIND {
+        Some(Family::Lightning)
+    } else if [
+        tail::KIND,
+        tail2::TAIL_X,
+        tail2::TAIL_2,
+        tail2::TAIL_2X,
+        shipoly::KIND,
+        ribbon::KIND,
+    ]
+    .contains(&kind)
+    {
+        Some(Family::Trail)
+    } else if kind == programs::MEGA_BIRTH || kind == programs::MEGA_BIRTH_MODEL {
+        Some(Family::Emitter)
+    } else {
+        None
+    }
+}
+
 /// The instance world matrix for translation `t`, radians `r` and scale
 /// `s` (FUN_1404b1280: identity â†’ RotX â†’ RotY â†’ RotZ, axes scaled).
 pub fn instance_matrix(t: [f32; 3], r: [f32; 3], s: [f32; 3]) -> Mat {

@@ -1058,6 +1058,25 @@ pub fn animation_name(number: u16, game: &super::GameData) -> (String, &'static 
         };
         return (words(&a.name), group);
     }
+    // A spell's cast: on the ground, as a combo's finisher, in the air.
+    for (ty, tier, casts) in &game.tables.spell_casts {
+        let Some(place) = casts.iter().position(|m| *m >= 0 && *m as u16 == number) else {
+            continue;
+        };
+        let spell = creator::recipe::BEHAVIOURS
+            .iter()
+            .find(|b| b.magic_type == *ty)
+            .and_then(|b| {
+                game.spells
+                    .iter()
+                    .find(|s| s.like.eq_ignore_ascii_case(b.name) && s.tier == *tier)
+            })
+            .map(|s| s.name.clone());
+        if let Some(spell) = spell {
+            let how = ["cast", "finisher cast", "air cast"][place];
+            return (format!("{spell} {how}"), "Magic casts");
+        }
+    }
     let named = match number {
         0 => Some(("Idle", "Movement")),
         1 => Some(("Walk", "Movement")),
@@ -1066,6 +1085,24 @@ pub fn animation_name(number: u16, game: &super::GameData) -> (String, &'static 
         4 => Some(("Fall", "Movement")),
         5 => Some(("Land", "Movement")),
         6 => Some(("Draw the Keyblade", "Movement")),
+        // (These by how they look in the preview: the game has no names.)
+        7 => Some(("Idle stretch", "Movement")),
+        8 => Some(("Leap up", "Movement")),
+        9 => Some(("Raise an arm", "Movement")),
+        10 => Some(("Flinch 1", "Reactions")),
+        11 => Some(("Flinch 2", "Reactions")),
+        12 => Some(("Flinch 3", "Reactions")),
+        13 => Some(("Flinch 4", "Reactions")),
+        14 => Some(("Knocked down", "Reactions")),
+        15 => Some(("Blown away", "Reactions")),
+        16 => Some(("Blown back", "Reactions")),
+        17 => Some(("Get up", "Reactions")),
+        18 => Some(("Air flinch", "Reactions")),
+        19 => Some(("Recover", "Reactions")),
+        40 => Some(("Air flip", "Reactions")),
+        52 => Some(("Stand still", "Movement")),
+        137 => Some(("Arms out", "Abilities")),
+        138 => Some(("Stand ready", "Abilities")),
         20 => Some(("Aerial Recovery", "Reactions")),
         41 => Some(("Bounce back", "Reactions")),
         42 => Some(("Guard recoil", "Reactions")),
@@ -1091,34 +1128,48 @@ pub fn animation_name(number: u16, game: &super::GameData) -> (String, &'static 
     let group = match number {
         0..=9 => "Movement",
         10..=55 => "Reactions",
-        56..=99 => "Magic",
+        56..=99 => "Magic casts",
         100..=149 => "Abilities",
         150..=199 => "Attacks",
         200..=255 => "Movement",
         _ => "Other",
     };
-    (format!("Animation {number}"), group)
+    let name = if group == "Magic casts" {
+        format!("Cast {number}")
+    } else {
+        format!("Animation {number}")
+    };
+    (name, group)
 }
 
-/// The groups of a library tab, in the order they are listed.
-const GROUPS: [&str; 22] = [
+/// The groups of the library's tabs, in the order they are listed.
+const GROUPS: &[&str] = &[
     "Attacks",
     "Finishers",
     "Air attacks",
-    "Magic",
+    "Magic casts",
     "Movement",
     "Reactions",
     "Abilities",
-    "Keyblade",
+    "Swing and hit",
     "Battle",
     "Enemies",
-    "Menus",
+    "UI",
     "Sora",
+    "Keyblade",
     "Fire",
     "Ice",
     "Thunder",
+    "Wind",
     "Light",
-    "Magic effects",
+    "Dark",
+    "Magic",
+    "Sparks",
+    "Smoke",
+    "Trails",
+    "Shapes",
+    "Unseen",
+    "Other effects",
     "Hitboxes",
     "Projectiles",
     "Move and dash",
@@ -1130,12 +1181,11 @@ const GROUPS: [&str; 22] = [
 pub fn group(tab: u8, item: &Item) -> String {
     let file = item.value.get("file").and_then(Value::as_str).unwrap_or("");
     match (tab, item.track) {
-        (0, _) => item.detail.clone(),
         (1, _) => match item.value.get("bank").and_then(Value::as_u64) {
-            Some(500) => "Keyblade".into(),
+            Some(500) => "Swing and hit".into(),
             Some(999) => "Battle".into(),
             Some(n) if (200..500).contains(&n) => "Enemies".into(),
-            _ if file.starts_with("se/se0") => "Menus".into(),
+            _ if file.starts_with("se/se0") => "UI".into(),
             _ => "Other sounds".into(),
         },
         (2, _) => {
@@ -1175,49 +1225,181 @@ pub fn group(tab: u8, item: &Item) -> String {
     }
 }
 
+/// A library tab as it is listed: its entries and the group each is under.
+pub struct Lib {
+    pub items: Vec<Item>,
+    pub groups: Vec<String>,
+}
+
+impl Lib {
+    pub fn get(&self, i: usize) -> Option<&Item> {
+        self.items.get(i)
+    }
+}
+
+/// What a listed tab was made from: the tab, the search, the kind of move,
+/// and how much of the game's lists was in.
+type LibKey = (u8, String, u8, usize, usize, usize);
+
+/// The tab listed last (it is asked for several times a frame).
+static LIB: Mutex<Option<(LibKey, std::sync::Arc<Lib>)>> = Mutex::new(None);
+
+/// The effect files of the game: every object's own set and the spells'.
+pub fn effect_files(k: &Kit) -> Vec<String> {
+    let t = &k.game.tables;
+    // The spells', Sora's and the Keyblade's first: each look lists them
+    // ahead of the rest.
+    let mut out: Vec<String> = Vec::new();
+    for e in &t.effects {
+        let file = if e.contains('/') {
+            e.clone()
+        } else {
+            format!("magic/{e}")
+        };
+        if !out.contains(&file) {
+            out.push(file);
+        }
+    }
+    let objects = ["P_EX100", "W_EX010"]
+        .into_iter()
+        .chain(t.objects.iter().map(|o| o.2.as_str()));
+    for model in objects {
+        let file = format!("obj/{model}.a.us");
+        if !model.is_empty() && !out.contains(&file) {
+            out.push(file);
+        }
+    }
+    out
+}
+
+/// Whose an effect file is, in words: its spell's, its object's name in
+/// the game's own tables, else its file's.
+fn effect_owner(k: &Kit, file: &str) -> String {
+    let model = file
+        .strip_prefix("obj/")
+        .and_then(|f| f.strip_suffix(".a.us"));
+    match model {
+        Some("P_EX100") => "Sora".into(),
+        Some(model) => k
+            .game
+            .tables
+            .model_names
+            .iter()
+            .find(|(m, _)| m.eq_ignore_ascii_case(model))
+            .map_or_else(|| model.to_owned(), |(_, name)| name.clone()),
+        None => effect_name(k, file).trim_end_matches(" effect").to_owned(),
+    }
+}
+
 /// A library tab's entries: grouped (the groups in their order), and only
 /// those the search words are in.
-pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
-    let mut out = match tab {
+pub fn items(k: &Kit, tab: u8) -> std::sync::Arc<Lib> {
+    let make = match open(k).map(|o| o.1) {
+        Some(Make::Ability) => 1,
+        Some(_) => 2,
+        None => 0,
+    };
+    let fx = super::fx_index::list();
+    let key: LibKey = (
+        tab,
+        k.builder.search.trim().to_lowercase(),
+        make,
+        banks().len(),
+        fx.len(),
+        k.game.animations.len() + k.game.attacks.len() + k.game.spells.len(),
+    );
+    if let Ok(kept) = LIB.lock()
+        && let Some((have, lib)) = kept.as_ref()
+        && *have == key
+    {
+        return lib.clone();
+    }
+    let mut out: Vec<(Item, String)> = match tab {
         0 => {
             let mut out = Vec::new();
-            if open(k).is_some_and(|o| o.1 == Make::Ability) {
+            if make == 1 {
                 for a in &k.game.animations {
                     let (name, group) = animation_name(a.number, &k.game);
-                    out.push(Item {
-                        track: Track::Animation,
-                        name,
-                        detail: group.to_owned(),
-                        value: json!({ "animation": a.number }),
-                        length: a.frames as f32,
-                        placed: false,
-                    });
+                    out.push((
+                        Item {
+                            track: Track::Animation,
+                            name,
+                            detail: format!("animation {}", a.number),
+                            value: json!({ "animation": a.number }),
+                            length: a.frames as f32,
+                            placed: false,
+                        },
+                        group.to_owned(),
+                    ));
                 }
             }
             out
         }
-        1 => parts(k, 1),
-        2 => parts(k, 0),
+        // Every effect of the game by its look, once they are sorted (the
+        // spells' and Sora's own files until then).
+        2 if !fx.is_empty() => {
+            let mut owners: std::collections::HashMap<&str, String> =
+                std::collections::HashMap::new();
+            fx.iter()
+                .map(|e| {
+                    let owner = owners
+                        .entry(e.file.as_str())
+                        .or_insert_with(|| effect_owner(k, &e.file));
+                    let look = super::fx_index::LOOKS
+                        .get(usize::from(e.look))
+                        .copied()
+                        .unwrap_or("Other effects");
+                    (
+                        Item {
+                            track: Track::Effect,
+                            name: format!("{owner} {}", e.part + 1),
+                            detail: format!("{} · part {}", stem(&e.file), e.part),
+                            value: json!({ "file": e.file, "element": e.part, "at": "hand" }),
+                            length: 50.,
+                            placed: true,
+                        },
+                        look.to_owned(),
+                    )
+                })
+                .collect()
+        }
         _ => {
-            let mut out = parts(k, 2);
-            out.extend(parts(k, 3));
-            out
+            let list = match tab {
+                1 => parts(k, 1),
+                2 => parts(k, 0),
+                _ => {
+                    let mut out = parts(k, 2);
+                    out.extend(parts(k, 3));
+                    out
+                }
+            };
+            list.into_iter()
+                .map(|i| {
+                    let g = group(tab, &i);
+                    (i, g)
+                })
+                .collect()
         }
     };
-    let wanted = k.builder.search.trim().to_lowercase();
-    if !wanted.is_empty() {
-        out.retain(|i| {
-            i.name.to_lowercase().contains(&wanted)
-                || i.detail.to_lowercase().contains(&wanted)
-                || group(tab, i).to_lowercase().contains(&wanted)
+    if !key.1.is_empty() {
+        out.retain(|(i, g)| {
+            i.name.to_lowercase().contains(&key.1)
+                || i.detail.to_lowercase().contains(&key.1)
+                || g.to_lowercase().contains(&key.1)
         });
     }
-    let rank = |i: &Item| {
-        let g = group(tab, i);
-        GROUPS.iter().position(|x| *x == g).unwrap_or(GROUPS.len())
-    };
-    out.sort_by_key(rank);
-    out
+    out.sort_by_key(|(_, g)| {
+        GROUPS
+            .iter()
+            .position(|x| *x == g.as_str())
+            .unwrap_or(GROUPS.len())
+    });
+    let (items, groups) = out.into_iter().unzip();
+    let lib = std::sync::Arc::new(Lib { items, groups });
+    if let Ok(mut kept) = LIB.lock() {
+        *kept = Some((key, lib.clone()));
+    }
+    lib
 }
 
 /// The entries of one kind: 0 effects, 1 sounds, 2 hits, 3 the rest of the
@@ -2033,6 +2215,10 @@ pub fn sync(k: &mut Kit) {
             k.builder.panel = to;
         }
         k.preview.dirty = true;
+    }
+    // The game's effects are sorted by look in the background, once.
+    if super::fx_index::get().is_none() && !k.game.tables.objects.is_empty() {
+        super::fx_index::ask(&k.state_dir, effect_files(k));
     }
     // The banks' names are read once the sounds are looked at.
     if k.builder.tab == 1 || k.builder.sel.iter().any(|c| c.track == Track::Sound) {
@@ -3125,7 +3311,7 @@ pub fn rows(k: &Kit) -> Vec<Row> {
         Track::Effect => {
             let mut fp = at.clone();
             fp.push(Seg::Key("file"));
-            let options: Vec<Opt> = items(k, 0)
+            let options: Vec<Opt> = parts(k, 0)
                 .into_iter()
                 .filter_map(|i| {
                     let f = i.value.get("file")?.clone();
@@ -3830,7 +4016,24 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
     let cards_top = y + 78.;
     let bottom = r[1] + r[3] - 8.;
     let list = items(k, k.builder.tab);
-    if list.is_empty() {
+    // The game's effects being sorted: how far it is.
+    let cards_top = match super::fx_index::working().filter(|_| k.builder.tab == 2) {
+        Some((done, all)) => {
+            let words = format!("Sorting the game's effects by look: {done} of {all} files");
+            c.para(
+                Face::Plain,
+                11.5,
+                [r[0] + 14., cards_top],
+                r[2] - 28.,
+                &words,
+                theme::SKY,
+                2,
+            ) + cards_top
+                + 6.
+        }
+        None => cards_top,
+    };
+    if list.items.is_empty() {
         let words = match k.builder.tab {
             _ if !k.builder.search.trim().is_empty() => "Nothing has those words.",
             0 => "A spell plays its caster's own cast. Animations are for abilities.",
@@ -3851,14 +4054,14 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
     let mut drawn = Vec::new();
     let mut at = cards_top - first;
     let mut last_group = String::new();
-    for (i, item) in list.iter().enumerate() {
-        let g = group(k.builder.tab, item);
-        if g != last_group {
+    for (i, item) in list.items.iter().enumerate() {
+        let g = &list.groups[i];
+        if *g != last_group {
             if at >= cards_top - 2. && at + GROUP_H <= bottom {
-                c.label([r[0] + 14., at + 8.], &g);
+                c.label([r[0] + 14., at + 8.], g);
             }
             at += GROUP_H;
-            last_group = g;
+            last_group = g.clone();
         }
         let cr = [r[0] + 8., at, r[2] - 17., CARD_H];
         at += CARD_H + 5.;
@@ -3896,7 +4099,7 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
             1.,
         );
         let line = match (k.builder.tab, item.track) {
-            (0, _) => format!("{:.2} s", item.length / FPS),
+            (0, _) => format!("{:.2} s · {}", item.length / FPS, item.detail),
             _ => item.detail.clone(),
         };
         let detail = c.fit(Face::Plain, 11., &line, cr[2] - 30.);
@@ -5674,6 +5877,16 @@ pub fn scripted(k: &mut Kit, what: &str) {
                     index: n.parse().unwrap_or(0),
                 })),
             );
+        }
+        // [Test] `build:anim:<number>`: the move's animation.
+        (Some("anim"), Some(n), _) => {
+            if let Ok(number) = n.parse::<u16>() {
+                change(k, |v| {
+                    if let Some(map) = v.as_object_mut() {
+                        map.insert("animation".into(), json!(number));
+                    }
+                });
+            }
         }
         (Some("tick"), Some(n), _) => {
             k.preview.playing = false;
