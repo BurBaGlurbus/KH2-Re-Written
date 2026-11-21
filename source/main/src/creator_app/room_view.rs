@@ -84,8 +84,8 @@ impl Who {
     /// How tall it stands, for its name tag.
     fn height(self) -> f32 {
         match self {
-            Who::Shadow => 90.,
-            Who::Donald => 120.,
+            Who::Shadow => 78.,
+            Who::Donald => 86.,
             _ => 165.,
         }
     }
@@ -103,7 +103,7 @@ impl Who {
         match self {
             Who::Sora => "You play as Sora",
             Who::Donald | Who::Goofy => "In the party",
-            Who::Shadow => "The enemy to try moves on",
+            Who::Shadow => "Endless HP, to try moves on",
         }
     }
 }
@@ -594,7 +594,9 @@ fn panel(k: &Kit, c: &mut Ctx, m: Rect, party: [bool; 2]) {
             Who::Donald | Who::Goofy => {
                 "Switch them off to test alone. Play starts the test room without them."
             }
-            Who::Shadow => "The test room's Shadow: hit it to see a new move's damage.",
+            Who::Shadow => {
+                "The test room's Shadow. Its HP fills again when it runs out, so it is never defeated."
+            }
         };
         y += 4.;
         y += c.para(Face::Plain, 12.5, [x, y], w, words, theme::SOFT, 3) + 8.;

@@ -40,7 +40,45 @@ pub fn fail(k: &mut Kit, what: &str, why: impl Into<String>, fix: Option<(String
 /// file saved.
 pub fn reload_projects(k: &mut Kit) {
     k.projects = workshop::projects(&k.mods_dir);
+    k.recent = workshop::recent(&k.store.recent, &k.projects);
     let _ = k.store.save(&k.state_dir);
+}
+
+/// Reads the game's packages once into the system's file cache, in the
+/// background (the launcher's own preload), so the models, effects and
+/// sounds the Studio reads while building come from memory.
+pub fn start_preload(k: &mut Kit, folder: &Path) {
+    if k.preload.is_some() {
+        return;
+    }
+    match crate::preload::start(folder) {
+        Ok(job) => {
+            let gb = job.total_bytes as f64 / (1u64 << 30) as f64;
+            super::output::say(
+                k,
+                super::output::Level::Info,
+                super::output::From::Studio,
+                format!("Reading the game's files ahead ({gb:.1} GB)."),
+            );
+            k.preload = Some(job);
+        }
+        Err(why) => super::output::say(
+            k,
+            super::output::Level::Warn,
+            super::output::From::Studio,
+            format!("The game's files were not read ahead: {why}"),
+        ),
+    }
+}
+
+/// The preload under way: how far it is (0 to 1) and its line.
+pub fn preloading(k: &Kit) -> Option<(f32, String)> {
+    let job = k.preload.as_ref().filter(|p| !p.is_finished())?;
+    let done = job.progress().clamp(0., 1.);
+    Some((
+        done,
+        format!("Preloading the game's files {:.0}%", done * 100.),
+    ))
 }
 
 /// A soft sound, when sound is on: `chime` for a finished build, else a
@@ -166,7 +204,9 @@ pub fn start_game(
             .map_err(|e| format!("{}: {e}", mods.display()))?;
         command
             .env(crate::mods::DIR_ENV, &mods)
-            .env("KH2RW_EQUIP_CREATED", "1");
+            .env("KH2RW_EQUIP_CREATED", "1")
+            // The test room's Shadow cannot be defeated.
+            .env("KH2RW_ENDLESS_SHADOW", "1");
         // Donald and Goofy as the project's test room has them.
         if let Some(party) = super::room_view::party_env(folder) {
             command.env("KH2RW_PARTY", party);
@@ -872,6 +912,7 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
     let _ = std::fs::remove_file(folder.join("create/attacks/example-attack.json"));
     k.place = Place::Studio;
     k.tool = Tool::Project;
+    k.store.opened(&folder);
     select(k, Sel::Mod(folder.clone()));
     match template {
         Template::Attack => super::flow::create(k, super::flow::Make::Ability),
@@ -1119,19 +1160,61 @@ fn redo_studio(k: &mut Kit) {
     reload_projects(k);
 }
 
-/// The items the Add menu's submenu makes, each from the game's item of
-/// that name.
-const ADD_ITEMS: [(&str, &str, super::flow::Make); 5] = [
-    ("Potion", "Heals HP", super::flow::Make::Item),
-    ("Hi-Potion", "Heals more HP", super::flow::Make::Item),
-    ("Ether", "Restores MP", super::flow::Make::Item),
-    ("Elixir", "Restores HP and MP", super::flow::Make::Item),
-    (
-        "Kingdom Key",
-        "A new Keyblade for Sora",
-        super::flow::Make::Keyblade,
-    ),
-];
+/// One line of the Add menu's Items list: its name and line, the kind of
+/// thing it is made as, and the game's item it starts from.
+type AddItem = (
+    &'static str,
+    &'static str,
+    super::flow::Make,
+    super::flow::ItemStart,
+);
+
+/// The Items list: a new item of each kind the game has to use or wear,
+/// each started from one of the game's own.
+pub const ADD_ITEMS: [AddItem; 6] = {
+    use super::flow::{ItemStart, Make};
+    const fn start(kind: u8, like: &'static str, title: &'static str) -> ItemStart {
+        ItemStart { kind, like, title }
+    }
+    [
+        (
+            "Field item",
+            "Potions, Ethers",
+            Make::Item,
+            start(0, "Potion", "New Item"),
+        ),
+        (
+            "Keyblade",
+            "For Sora",
+            Make::Keyblade,
+            start(2, "Kingdom Key", "New Keyblade"),
+        ),
+        (
+            "Staff",
+            "For Donald",
+            Make::Item,
+            start(3, "Mage´s Staff", "New Staff"),
+        ),
+        (
+            "Shield",
+            "For Goofy",
+            Make::Item,
+            start(4, "Knight´s Shield", "New Shield"),
+        ),
+        (
+            "Armor",
+            "Defense",
+            Make::Item,
+            start(14, "Elven Bandanna", "New Armor"),
+        ),
+        (
+            "Accessory",
+            "AP and power",
+            Make::Item,
+            start(15, "Ability Ring", "New Accessory"),
+        ),
+    ]
+};
 
 /// Where a menu opened from the top bar goes: under the mouse.
 fn menu_at(k: &Kit) -> Option<[f32; 2]> {
@@ -1140,8 +1223,8 @@ fn menu_at(k: &Kit) -> Option<[f32; 2]> {
         .map(|at| [(at[0] - 24.).max(8.), super::TOP_H - 6.])
 }
 
-/// The top bar's Add: everything that can be made (for now items and
-/// potions, abilities and magic).
+/// The top bar's Add: everything that can be made (for now items,
+/// abilities and magic).
 fn add_menu(k: &mut Kit) {
     use super::flow::Make;
     if super::current_project(k).is_none() {
@@ -1154,15 +1237,10 @@ fn add_menu(k: &mut Kit) {
         return;
     }
     let choices = vec![
-        choice(
-            "Items and potions",
-            "Potions, Ethers, Keyblades...",
-            Make::Item.icon(),
-            Ui::AddItems,
-        ),
+        choice("Items", "Gear, potions", Make::Item.icon(), Ui::AddItems),
         choice(
             "Abilities",
-            "A new move or ability for Sora",
+            "A move for Sora",
             Make::Ability.icon(),
             Ui::FlowNew(Make::Ability),
         ),
@@ -1250,6 +1328,10 @@ fn open_project(k: &mut Kit, folder: PathBuf) {
     }
     k.tool = Tool::Project;
     k.place = Place::Studio;
+    if k.store.opened(&folder) {
+        k.recent = workshop::recent(&k.store.recent, &k.projects);
+        let _ = k.store.save(&k.state_dir);
+    }
     select(k, Sel::Mod(folder));
 }
 
@@ -1443,22 +1525,23 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::RoomParty(member) => super::room_view::toggle(k, member),
         Ui::AddMenu => add_menu(k),
         Ui::AddItems => {
-            let back = choice("Back", "Everything you can add", Icon::Undo, Ui::AddMenu);
+            let back = choice("Back", "All kinds", Icon::Undo, Ui::AddMenu);
             let mut choices: Vec<Choice> = ADD_ITEMS
                 .iter()
-                .map(|(name, line, make)| {
-                    choice(*name, *line, make.icon(), Ui::AddLike(*make, name))
-                })
+                .enumerate()
+                .map(|(i, (name, line, make, _))| choice(*name, *line, make.icon(), Ui::AddItem(i)))
                 .collect();
             choices.push(back);
             let at = k.chooser.as_ref().and_then(|c| c.at).or_else(|| menu_at(k));
-            open_chooser(k, "Add an item or potion", choices, false, at);
+            open_chooser(k, "Add an item", choices, false, at);
         }
-        Ui::AddLike(make, like) => {
-            k.chooser = None;
-            k.place = Place::Studio;
-            k.tool = Tool::Project;
-            super::flow::create_like(k, make, Some(like));
+        Ui::AddItem(i) => {
+            if let Some((_, _, make, start)) = ADD_ITEMS.get(i).copied() {
+                k.chooser = None;
+                k.place = Place::Studio;
+                k.tool = Tool::Project;
+                super::flow::create_like(k, make, Some(start));
+            }
         }
         Ui::Things => {
             k.flow = None;
@@ -1481,7 +1564,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         Ui::Recent => {
             reload_projects(k);
             let choices: Vec<Choice> = k
-                .projects
+                .recent
                 .iter()
                 .take(8)
                 .map(|p| {

@@ -425,11 +425,12 @@ pub enum Ui {
     RoomSelect(room_view::Who),
     /// Donald (0) or Goofy (1) in or out.
     RoomParty(usize),
-    /// The Add menu, its items submenu, and a new thing made from one of
-    /// the game's (an item by its name).
+    /// The Add menu, its Items list, and a new item of one of the list's
+    /// kinds.
     AddMenu,
     AddItems,
-    AddLike(flow::Make, &'static str),
+    /// A place in the Items list (`actions::ADD_ITEMS`).
+    AddItem(usize),
     /// The list of the project's things in place of the test room.
     Things,
     // Landing page and projects.
@@ -681,6 +682,10 @@ struct Kit {
     store: workshop::Store,
     /// The user's projects, read again when the list is shown.
     projects: Vec<workshop::Project>,
+    /// Home's list: the projects opened last, then the rest.
+    recent: Vec<workshop::Project>,
+    /// The game's files being read ahead (the launcher's preload).
+    preload: Option<crate::preload::Preload>,
     /// The project being renamed.
     renaming: Option<PathBuf>,
     /// How far the Projects page is scrolled.
@@ -3626,6 +3631,8 @@ fn pace(
         || k.chooser.is_some()
         || k.toast.is_some()
         || k.checking
+        || k.setup.job.is_some()
+        || actions::preloading(&k).is_some()
         || k.run.is_some()
         || !k.preview.status.is_empty()
         || k.tip
@@ -3800,6 +3807,8 @@ fn part() -> crate::host::Part {
         ribbon: Ribbon::Home,
         store,
         projects: Vec::new(),
+        recent: Vec::new(),
+        preload: None,
         renaming: None,
         projects_scroll: 0.,
         tutorial: 0,
@@ -3874,6 +3883,19 @@ fn part() -> crate::host::Part {
         None => refresh(&mut kit),
     }
     kit.projects = workshop::projects(&kit.mods_dir);
+    kit.recent = workshop::recent(&kit.store.recent, &kit.projects);
+    // The game's files are read ahead in the background, as the launcher
+    // does with its Preload setting (not when that was switched off, and
+    // not in a scripted run).
+    if kit.store.quickstart_done && kit.script.is_empty() {
+        let settings =
+            crate::launcher::install::load_settings(&crate::launcher::install::data_dir());
+        if settings.preload != Some(false)
+            && let Some(folder) = settings.game_folder
+        {
+            actions::start_preload(&mut kit, &folder);
+        }
+    }
     output::say(
         &mut kit,
         output::Level::Good,

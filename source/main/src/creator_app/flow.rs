@@ -502,15 +502,25 @@ pub fn item_value(game: &GameData, item: &creator::game::ItemInfo) -> Value {
     v
 }
 
+/// The game's item a new item starts from: its kind (`creator::game::
+/// item_kind`), the item wanted first (another of the kind when the game
+/// has none of that name), and what the new one is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemStart {
+    pub kind: u8,
+    pub like: &'static str,
+    pub title: &'static str,
+}
+
 /// The first thing of a kind, made from a sensible original of the game
-/// so a beginner changes only what they mean to (an item or Keyblade from
-/// the game's item named `like`: Potion, Ether, Kingdom Key...). The new
+/// so a beginner changes only what they mean to (an item from the game's
+/// item `start` names: a Potion, the Kingdom Key, an armor...). The new
 /// file, or why not.
 pub fn starter_like(
     make: Make,
     folder: &Path,
     game: &GameData,
-    like: Option<&str>,
+    start: Option<ItemStart>,
 ) -> Result<Value, String> {
     let missing = || "the game's lists are not read yet (or the game was not found)".to_owned();
     let kind = make.folder();
@@ -533,29 +543,31 @@ pub fn starter_like(
             serde_json::from_str(&recipe::starter_spell(&name)).map_err(|e| e.to_string())?
         }
         Make::Item | Make::Keyblade => {
-            let (wanted, keyblade) = if make == Make::Keyblade {
-                (like.unwrap_or("Kingdom Key"), true)
-            } else {
-                (like.unwrap_or("Potion"), false)
+            let (item_kind, wanted) = match start {
+                Some(s) => (s.kind, s.like),
+                None if make == Make::Keyblade => (2, "Kingdom Key"),
+                None => (0, "Potion"),
             };
-            let is_keyblade = |i: &&creator::game::ItemInfo| {
-                creator::game::item_kind(i.kind).eq_ignore_ascii_case("keyblade")
-            };
+            let named = |i: &&creator::game::ItemInfo| !i.name.is_empty();
+            let of_kind = |i: &&creator::game::ItemInfo| i.kind == item_kind;
+            // The item named, else one of its kind (one with numbers first:
+            // equipment has them).
             let item = game
                 .items
                 .iter()
-                .find(|i| i.name == wanted)
+                .find(|i| of_kind(i) && i.name == wanted)
                 .or_else(|| {
                     game.items
                         .iter()
-                        .filter(|i| !i.name.is_empty())
-                        .find(|i| is_keyblade(i) == keyblade)
+                        .filter(named)
+                        .find(|i| of_kind(i) && i.row.is_some())
                 })
+                .or_else(|| game.items.iter().filter(named).find(of_kind))
                 .ok_or_else(missing)?;
             let mut v = item_value(game, item);
             v["new"] = json!(true);
-            let base = match like {
-                Some(name) => format!("New {name}"),
+            let base = match start {
+                Some(s) => s.title.to_owned(),
                 None => format!("New {}", make.one()),
             };
             v["name"] = json!(free_name(folder, kind, &base));
@@ -2212,8 +2224,8 @@ pub fn create(k: &mut Kit, make: Make) {
     create_like(k, make, None);
 }
 
-/// A new thing of a kind, an item made from the game's item of this name.
-pub fn create_like(k: &mut Kit, make: Make, like: Option<&str>) {
+/// A new thing of a kind, an item made from the game's item `start` names.
+pub fn create_like(k: &mut Kit, make: Make, start: Option<ItemStart>) {
     let Some(folder) = super::current_project(k) else {
         super::actions::fail(
             k,
@@ -2223,7 +2235,7 @@ pub fn create_like(k: &mut Kit, make: Make, like: Option<&str>) {
         );
         return;
     };
-    let value = match starter_like(make, &folder, &k.game, like) {
+    let value = match starter_like(make, &folder, &k.game, start) {
         Ok(value) => value,
         Err(why) => {
             super::actions::fail(

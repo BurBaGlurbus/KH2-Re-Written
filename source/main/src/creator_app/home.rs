@@ -112,6 +112,18 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         );
         lx += lw + 10.;
     }
+    // The game's files being read ahead, at the bottom right.
+    if let Some((_, words)) = super::actions::preloading(k) {
+        c.write(
+            Face::Plain,
+            12.5,
+            [x + w, lyb],
+            1.,
+            &words,
+            theme::FAINT,
+            enter,
+        );
+    }
     // Everything fades in with the rise.
     if enter < 1. {
         c.fill([0., 0., cw, ch], theme::BG, 1. - enter);
@@ -202,7 +214,7 @@ fn recent(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
         theme::INK,
         1.,
     );
-    if k.projects.len() > RECENT {
+    if !k.projects.is_empty() {
         let words = "All projects";
         let w = c.measure(Face::Plain, 12.5, words) + 18.;
         let b = [r[0] + r[2] - w, r[1], w, 20.];
@@ -218,7 +230,7 @@ fn recent(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
         );
     }
     let mut y = r[1] + 30.;
-    if k.projects.is_empty() {
+    if k.recent.is_empty() {
         c.para(
             Face::Plain,
             13.5,
@@ -232,7 +244,7 @@ fn recent(k: &Kit, c: &mut Ctx, r: [f32; 4]) {
     }
     let row_h = 52.;
     let most = (((r[3] - 30.) / (row_h + 6.)).floor().max(1.) as usize).min(RECENT);
-    for (i, p) in k.projects.iter().take(most).enumerate() {
+    for (i, p) in k.recent.iter().take(most).enumerate() {
         let rr = [r[0], y, r[2], row_h];
         let (hot, focused) = c.hit(rr, Ui::ProjOpen(p.folder.clone()), 8.);
         let lift = c.ease(

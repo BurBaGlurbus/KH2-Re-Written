@@ -309,9 +309,10 @@ One linear path in the middle, few panels around it:
   About.
 - **Sidebar**: the logo, Home, New Project, Open Project, Recent Projects, Settings, About; with a project open,
   Test room, its things, Add and Publish.
-- **Add** (T756): a menu of everything that can be made, for now **Items and potions** (a second menu: Potion,
-  Hi-Potion, Ether, Elixir, Kingdom Key, each a new item made from the game's item of that name), **Abilities** and
-  **Magic**. A choice makes the thing and opens its steps. The older picker of all thirteen kinds stays under the
+- **Add** (T756): a menu of everything that can be made, for now **Items** (a second menu by kind: Field item,
+  Keyblade, Staff, Shield, Armor, Accessory, each a new item started from one of the game's of that kind: Potion,
+  Kingdom Key, Mage's Staff, Knight's Shield, Elven Bandanna, Ability Ring), **Abilities** and **Magic**. A choice
+  makes the thing and opens its steps. The older picker of all thirteen kinds stays under the
   palette ("Add a thing").
 - **Centre**: the landing page, the Projects page, the creation flow (below), the asset browser, Publish's full
   page, Settings, or the plain pages (Tutorials, Plugins, About).
@@ -321,9 +322,13 @@ One linear path in the middle, few panels around it:
 - **Status bar**: whether the game was found, "Auto-saved" (it flashes once on each save), and the running game.
 - **Quickstart** (T756, the first run; a Studio set up before it shows it once): three questions on one card.
   **Your game**: the Steam installs found by themselves, or Browse; Next runs the launcher's own check that the
-  files are the original build (the Studio never writes them) and goes on when it passes. **Projects**: the folder
-  projects are saved in (the mods folder unless another is chosen). **Exports**: the folder exported projects are
-  written to (`exported` in the projects folder unless another is chosen). The two folders are kept in
+  files are the original build (the Studio never writes them), then reads the game's packages ahead with the
+  launcher's own preload (`crate::preload`: once through, into the system's file cache, within the PC's memory) and
+  goes on; a second Next goes on while they are still being read (a line and a bar at the card's top right, then at
+  Home's bottom and in the status bar). Later starts read them ahead again in the background unless the launcher's
+  Preload setting was switched off. **Projects**: the folder projects are saved in, offered as `Mythril
+  Studio\Projects` in the user's Documents (where the shell says Documents is). **Exports**: the folder exported
+  projects are written to, offered as `Mythril Studio\Exports` there. The two folders are kept in
   `kh2-mod-studio.json` (`projects_dir`, `exports_dir`) and can be changed in Settings; the game's folder stays in
   the launcher's own settings, where the launcher and the Studio both read it. The card rises in, each step slides
   in from its side, and the line between two steps fills as the first is passed (none of it with reduced motion).
@@ -398,7 +403,8 @@ attack timeline), working on the same recipes.
 
 A window of its own (no ribbon, sidebar or panels): the logo, **Create blank project** (asks its name, then opens it
 in the test room), **Open project** (a folder dialog; a folder with a `mod.json`), **Settings**, and the **Recent
-projects** of the projects folder, newest first. Tutorials, Documentation and Community are a line of links at the
+projects**: the ones opened last from any folder (kept in `kh2-mod-studio.json`, `recent`), then the rest of the
+projects folder, newest first. Tutorials, Documentation and Community are a line of links at the
 bottom.
 
 ### The test room view (T756)
@@ -406,7 +412,9 @@ bottom.
 A project's own view, when none of its things is open: the game's test room in 3D as Play starts it, drawn with the
 game's own data read from the install (`creator_app/room_view.rs`): the arena the room's config builds
 (`visual::room::arena`, 4500 half size, 800 walls, 300 tiles), Sora at the room's spawn, Donald and Goofy beside
-him and the Shadow 250 ahead, each standing as its first motion starts. It is rendered off-screen like the step
+him and the Shadow 250 ahead, each standing as its first motion starts. The test is always this room and its
+enemy always the Shadow; started by the Studio's Play its HP fills again when it runs out, so it is never defeated
+(`KH2RW_ENDLESS_SHADOW`, `Shadow::endless`; it fights as any Shadow). It is rendered off-screen like the step
 pages' preview (its own camera and layer) and only when something changed.
 
 - **Flying**: drag (either button) to look around, W A S D to move, Q and E down and up, Shift faster, the wheel

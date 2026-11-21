@@ -1806,12 +1806,14 @@ pub(super) fn prepare_with(
     if let Some(e) = loaded.enemy {
         let spawn = loaded.spawn + e.offset;
         let to_sora = loaded.spawn - spawn;
-        let enemy = Shadow::new(
+        let mut enemy = Shadow::new(
             spawn.to_array(),
             to_sora.x.atan2(to_sora.z),
             e.stats,
             loaded.sstm,
         );
+        // [Test] Mythril Studio's Play: the room's Shadow is never defeated.
+        enemy.endless = visual::env::is_set("KH2RW_ENDLESS_SHADOW");
         game.event(serde_json::json!({"event":"enemy","hp":e.stats.max_hp,"defense":e.stats.defense,
             "damage_cap":e.stats.cap,"damage_min":e.stats.min,"sora_strength":e.sora.strength,
             "hit_spheres":e.body.len(),"blade_groups":e.blade.keys().collect::<Vec<_>>(),"position":spawn,

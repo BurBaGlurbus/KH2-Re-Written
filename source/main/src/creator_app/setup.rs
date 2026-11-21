@@ -13,7 +13,20 @@ use std::sync::atomic::Ordering;
 /// The steps, in order.
 const STEPS: [&str; 3] = ["Your game", "Projects", "Exports"];
 
-pub fn start(store: &workshop::Store, projects: &Path) -> Setup {
+pub fn start(store: &workshop::Store, current: &Path) -> Setup {
+    // The first time, the folders offered are in Documents; after that (and
+    // in a test's own mods folder) the ones in use.
+    let first = !store.quickstart_done && std::env::var_os(crate::mods::DIR_ENV).is_none();
+    let (projects, exports) = match workshop::default_folders().filter(|_| first) {
+        Some(folders) => folders,
+        None => (
+            current.to_path_buf(),
+            store
+                .exports_dir
+                .clone()
+                .unwrap_or_else(|| current.join(crate::mods::EXPORTED)),
+        ),
+    };
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
     let mut found: Vec<PathBuf> = settings.game_folder.iter().cloned().collect();
@@ -29,11 +42,8 @@ pub fn start(store: &workshop::Store, projects: &Path) -> Setup {
         job: None,
         result: None,
         go_on: false,
-        projects: projects.to_path_buf(),
-        exports: store
-            .exports_dir
-            .clone()
-            .unwrap_or_else(|| projects.join(crate::mods::EXPORTED)),
+        projects,
+        exports,
     }
 }
 
@@ -77,12 +87,16 @@ pub fn check(k: &mut Kit) {
     k.setup.job = Some(crate::launcher::start_check(folder, dir, hint));
 }
 
-/// Next: from the game step it checks the files first and goes on once
-/// they pass; from the last step it finishes.
+/// Next: from the game step it checks the files first, reads them ahead
+/// and goes on (a second press goes on while they are still being read);
+/// from the last step it finishes.
 pub fn next(k: &mut Kit) {
     if k.setup.step == 0 {
         match &k.setup.result {
-            Some(Ok(_)) => k.setup.step = 1,
+            Some(Ok(_)) => {
+                k.setup.go_on = false;
+                k.setup.step = 1;
+            }
             _ if k.setup.job.is_some() => {}
             _ => {
                 k.setup.go_on = true;
@@ -99,12 +113,14 @@ pub fn next(k: &mut Kit) {
 }
 
 pub fn tick(k: &mut Kit) {
-    let Some(job) = &k.setup.job else {
-        return;
-    };
-    let done = job.done.lock().ok().and_then(|mut d| d.take());
+    let done = k
+        .setup
+        .job
+        .as_ref()
+        .and_then(|job| job.done.lock().ok().and_then(|mut d| d.take()));
     if let Some(result) = done {
         k.setup.job = None;
+        let mut checked = None;
         k.setup.result = Some(match result {
             Ok(bound) => {
                 // The launcher keeps the folder it checked, as it does for
@@ -114,14 +130,28 @@ pub fn tick(k: &mut Kit) {
                 settings.game_folder = Some(bound.folder.clone());
                 settings.manifest = Some(bound.manifest.clone());
                 let _ = install::save_settings(&dir, &settings);
+                checked = Some(bound.folder.clone());
                 Ok(bound
                     .build_id
                     .map_or_else(|| bound.identity.clone(), |b| format!("Steam build {b}")))
             }
             Err(why) => Err(why),
         });
-        if std::mem::take(&mut k.setup.go_on) && matches!(k.setup.result, Some(Ok(_))) {
-            k.setup.step = 1;
+        // The checked game's files are read ahead (the launcher's preload).
+        if let Some(folder) = checked {
+            super::actions::start_preload(k, &folder);
+        }
+    }
+    // Next was pressed on the game step: on once the files are checked and
+    // read ahead.
+    if k.setup.step == 0 && k.setup.go_on && k.setup.job.is_none() {
+        match &k.setup.result {
+            Some(Ok(_)) if super::actions::preloading(k).is_none() => {
+                k.setup.go_on = false;
+                k.setup.step = 1;
+            }
+            Some(Err(_)) => k.setup.go_on = false,
+            _ => {}
         }
     }
 }
@@ -179,6 +209,26 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         theme::SKY,
         enter,
     );
+    // The game's files being read ahead, on every step.
+    if let Some((done, words)) = super::actions::preloading(k) {
+        c.write(
+            Face::Plain,
+            12.,
+            [r[0] + r[2] - 32., r[1] + 26.],
+            1.,
+            &words,
+            theme::FAINT,
+            enter,
+        );
+        let bar = [r[0] + r[2] - 32. - 150., r[1] + 46., 150., 3.];
+        c.round(bar, 1.5, theme::LINE, enter);
+        c.round(
+            [bar[0], bar[1], (bar[2] * done).max(3.), bar[3]],
+            1.5,
+            theme::SKY,
+            enter,
+        );
+    }
     let now = k.setup.step as usize;
     // Where the steps are on their way to: 0, 1 or 2, eased.
     let at = c.tween("setup-step", now as f32, 0.34);
@@ -452,6 +502,18 @@ fn game_step(k: &Kit, c: &mut Ctx, b: [f32; 4]) {
                     1.,
                 );
             }
+        }
+        (None, Some(Ok(_))) if k.setup.go_on && super::actions::preloading(k).is_some() => {
+            spinner(c, [sx + 8., sy + 8.]);
+            c.para(
+                Face::Plain,
+                14.,
+                [sx + 24., sy],
+                room,
+                "The files are the original ones. Reading them ahead so building is quick (Next goes on now).",
+                theme::SOFT,
+                2,
+            );
         }
         (None, Some(Ok(build))) => {
             c.icon(Icon::Check, [sx + 8., sy + 8.], 14., theme::GOOD, 1.);

@@ -11,6 +11,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Recent projects remembered.
+const RECENT_KEPT: usize = 12;
+/// The folder the quickstart offers in Documents, and its two parts.
+pub const HOME_FOLDER: &str = "Mythril Studio";
 /// The Studio's own file, beside `mods.json`.
 pub const STORE: &str = "kh2-mod-studio.json";
 /// The file an earlier build (the Mythril Workshop) kept its settings in.
@@ -44,6 +48,9 @@ pub struct Store {
     /// projects folder).
     #[serde(default)]
     pub exports_dir: Option<PathBuf>,
+    /// The projects opened last, newest first (from any folder).
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
     #[serde(default)]
     pub motion: Motion,
     #[serde(default)]
@@ -134,6 +141,7 @@ impl Default for Store {
             quickstart_done: false,
             projects_dir: None,
             exports_dir: None,
+            recent: Vec::new(),
             motion: Motion::System,
             sound: false,
             advanced: false,
@@ -186,7 +194,23 @@ impl Store {
             })
             .unwrap_or_default();
         store.text_scale = store.text_scale.clamp(90, 130);
+        // (A file from before the list: the project last opened starts it.)
+        if store.recent.is_empty() {
+            store.recent.extend(store.last_project.clone());
+        }
         store
+    }
+
+    /// `folder` was opened: it goes to the front of the recent projects.
+    /// Whether the list changed.
+    pub fn opened(&mut self, folder: &Path) -> bool {
+        if self.recent.first().is_some_and(|f| f == folder) {
+            return false;
+        }
+        self.recent.retain(|f| f != folder);
+        self.recent.insert(0, folder.to_path_buf());
+        self.recent.truncate(RECENT_KEPT);
+        true
     }
 
     /// Written beside and renamed over.
@@ -274,43 +298,7 @@ pub fn projects(mods_dir: &Path) -> Vec<Project> {
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy().starts_with('.'))
         })
-        .map(|folder| {
-            let m = manifest(&folder);
-            let name = m
-                .get("name")
-                .and_then(|v| v.as_str())
-                .filter(|n| !n.trim().is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    folder
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                });
-            let cover = folder.join(m.get("logo").and_then(|v| v.as_str()).unwrap_or("logo.png"));
-            let parts = PARTS
-                .iter()
-                .map(|kind| {
-                    fs::read_dir(folder.join(kind))
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .filter(|e| {
-                            e.path()
-                                .extension()
-                                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
-                        })
-                        .count()
-                })
-                .sum();
-            Project {
-                edited: newest_change(&folder),
-                cover: cover.is_file().then_some(cover),
-                name,
-                parts,
-                folder,
-            }
-        })
+        .map(project)
         .collect();
     found.sort_by(|a, b| {
         b.edited
@@ -318,6 +306,147 @@ pub fn projects(mods_dir: &Path) -> Vec<Project> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     found
+}
+
+/// What Home lists: the projects opened last (from any folder, those still
+/// there), then the rest of the projects folder as `listed` has them.
+pub fn recent(opened: &[PathBuf], listed: &[Project]) -> Vec<Project> {
+    let mut out: Vec<Project> = opened
+        .iter()
+        .filter(|f| f.join("mod.json").is_file())
+        .map(|f| {
+            listed
+                .iter()
+                .find(|p| p.folder == *f)
+                .cloned()
+                .unwrap_or_else(|| project(f.clone()))
+        })
+        .collect();
+    out.extend(
+        listed
+            .iter()
+            .filter(|p| !opened.contains(&p.folder))
+            .cloned(),
+    );
+    out
+}
+
+/// The `Personal` line of the shell's folder list (`reg query`'s output):
+/// its value, as written (it may hold `%NAME%`s).
+fn shell_folder(text: &str) -> Option<&str> {
+    text.lines()
+        .find(|l| l.trim_start().starts_with("Personal"))
+        .and_then(|l| {
+            l.split_once("REG_EXPAND_SZ")
+                .or_else(|| l.split_once("REG_SZ"))
+        })
+        .map(|(_, value)| value.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// `%NAME%`s of `value` filled in from `var`; one it does not know stays.
+fn expand(value: &str, var: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) => {
+                match var(&after[..end]) {
+                    Some(v) => out.push_str(&v),
+                    None => out.push_str(&rest[start..start + end + 2]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The user's Documents folder: where Windows' shell says it is (it may be
+/// inside OneDrive), else `Documents` in the home folder.
+pub fn documents_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                "/v",
+                "Personal",
+            ])
+            .creation_flags(0x0800_0000)
+            .output();
+        if let Ok(out) = out {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(value) = shell_folder(&text) {
+                let folder = PathBuf::from(expand(value, |name| std::env::var(name).ok()));
+                if folder.is_dir() {
+                    return Some(folder);
+                }
+            }
+        }
+        std::env::var_os("USERPROFILE")
+            .map(|home| PathBuf::from(home).join("Documents"))
+            .filter(|d| d.is_dir())
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::home_dir().map(|home| home.join("Documents"))
+    }
+}
+
+/// Where the quickstart offers to keep projects and exports:
+/// `Mythril Studio\Projects` and `Mythril Studio\Exports` in Documents.
+pub fn default_folders() -> Option<(PathBuf, PathBuf)> {
+    let home = documents_dir()?.join(HOME_FOLDER);
+    Some((home.join("Projects"), home.join("Exports")))
+}
+
+/// One project folder as the lists show it.
+fn project(folder: PathBuf) -> Project {
+    let m = manifest(&folder);
+    let name = m
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|n| !n.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    let cover = folder.join(m.get("logo").and_then(|v| v.as_str()).unwrap_or("logo.png"));
+    let parts = PARTS
+        .iter()
+        .map(|kind| {
+            fs::read_dir(folder.join(kind))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+                })
+                .count()
+        })
+        .sum();
+    Project {
+        edited: newest_change(&folder),
+        cover: cover.is_file().then_some(cover),
+        name,
+        parts,
+        folder,
+    }
 }
 
 /// A folder name in the mods folder no project has, made from `name`.
@@ -409,6 +538,31 @@ mod tests {
         assert!(names.contains(&"Second".to_owned()) && names.contains(&"First".to_owned()));
         let kept = delete(&dir, &first).unwrap();
         assert!(kept.join("mod.json").is_file() && !first.exists());
+
+        // Recent projects: the ones opened last come first, from any
+        // folder; one that is gone is left out; the rest follow.
+        let elsewhere = dir.join("elsewhere/far");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("mod.json"), r#"{"name": "Far"}"#).unwrap();
+        let mut store = Store::default();
+        assert!(store.opened(&dir.join("gone")));
+        assert!(store.opened(&elsewhere));
+        assert!(!store.opened(&elsewhere));
+        let listed = projects(&dir);
+        let names: Vec<String> = recent(&store.recent, &listed)
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names.first().map(String::as_str), Some("Far"));
+        assert_eq!(names.len(), listed.len() + 1);
+
+        // The shell's Documents line, with its names filled in.
+        let line = "HKEY_CURRENT_USER\\...\\User Shell Folders\r\n    Personal    REG_EXPAND_SZ    %USERPROFILE%\\OneDrive\\Documents\r\n";
+        let value = shell_folder(line).unwrap();
+        assert_eq!(value, "%USERPROFILE%\\OneDrive\\Documents");
+        let home = |name: &str| (name == "USERPROFILE").then(|| "C:\\Users\\A".to_owned());
+        assert_eq!(expand(value, home), "C:\\Users\\A\\OneDrive\\Documents");
+        assert_eq!(expand("50% %NOPE% x", home), "50% %NOPE% x");
         let left = projects(&dir);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].name, "Second");

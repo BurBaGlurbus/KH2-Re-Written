@@ -53,11 +53,45 @@ pictures `s0`..`s4`, `r0`..`r6`, `t5`, `h1`, `set`; the scratch projects folder 
 | Release build (`tools/Build-CreatorTools.ps1` in the owner's clone, after the branch was moved there) | PASS (`target\release\Mythril Studio.exe`) |
 | Full test suite (by instruction) | NOT RUN |
 
+## Round 2: the owner's answers (2026-11-21)
+
+Answers to the quickstart questions: the folders default to Documents\Mythril Studio; step 1 also preloads the
+game's files after the check; Home and its recent list as built; the test is always the test room and its enemy a
+Shadow with endless health; the Add menu's first entry is "Items" (field items, Keyblades, armor, accessories and
+such); the top bar is kept.
+
+1. **Folders.** The first quickstart offers `Mythril Studio\Projects` and `Mythril Studio\Exports` in the user's
+   Documents (`workshop::documents_dir`: the shell's `Personal` folder, which may be inside OneDrive; a test's
+   `KH2RW_MODS_DIR` and a later quickstart keep the folders in use). Projects made before stay where they are, so
+   the Studio now remembers the projects opened last from any folder (`Store::recent`, seeded with the last
+   project) and Home lists those first.
+2. **Preload.** After the check passes, `actions::start_preload` starts the launcher's `preload::start` on the
+   checked folder; the game step waits for it (Next goes on at once) and its progress shows on the card, at Home
+   and in the status bar. Every later start preloads in the background unless the launcher's Preload setting is
+   off; a scripted run does not.
+3. **Endless Shadow.** `Shadow::endless` (game): HP back to full when a hit takes it to 0, nothing else changed.
+   The test room sets it from `KH2RW_ENDLESS_SHADOW`, which the Studio's Play gives the game.
+4. **Items.** `actions::ADD_ITEMS`: Field item, Keyblade, Staff, Shield, Armor, Accessory, each an `ItemStart`
+   (the item kind, the game's item to start from, the new one's name) for `flow::starter_like`.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check`, `cargo clippy -p main --all-targets --locked -- -D warnings` | PASS |
+| `project_list_duplicate_rename_delete` (now also: opened projects first from any folder, a missing one left out; the shell's Documents line read and its `%NAME%`s filled) and `the_party_list_follows_the_test_room` | PASS |
+| Studio script from an empty folder: Next on the game step shows "Preloading the game's files 4%" on the card and "Reading them ahead" beside Browse; the step went on by itself when the preload ended ("Preloaded 15.15 GiB in 32.8 s"); Home; a blank project; Add shows Items, Abilities, Magic; Items shows the six kinds | PASS (pictures `p0`..`p2`, `i0`, `i1`, `a0`, `a1`) |
+| One of each item kind made from the list (New Item from Potion, New Keyblade from Kingdom Key, New Staff, New Shield, New Armor, New Accessory), then `kh2create check` on the project | PASS ("The mod is good") |
+| The game's growth tour (debug build) with and without `KH2RW_ENDLESS_SHADOW` | PASS: without it the Shadow's HP reaches 0, act Dead, 2 kills counted; with it HP goes 10, 5, 2 and back to 10, no Dead act, no kill |
+| The Documents default seen on the quickstart's card (a run with the Studio's real settings folder would rewrite the owner's saved window place) | NOT RUN; the shell's line on this PC was read by hand and gives `...\OneDrive\Documents` |
+| A new staff, shield, armor or accessory worn in the game; the endless Shadow hit by a person | NOT RUN |
+
 ## Uncertainty
 
 - The room's people stand still (their first motion's first frame); Sora holds no Keyblade there.
 - The switches change only the Studio's Play. A game started another way keeps Donald and Goofy.
-- Changing the projects folder does not move projects; ones in the old folder leave the list until opened by folder.
+- Changing the projects folder does not move projects; ones in the old folder leave the list until opened by folder
+  (after that Home's recent list keeps them).
+- The preload reads about 15 GB on this PC at every Studio start (half a minute here with the files already in
+  memory; a cold start was not timed).
 - `test_room` travels in an exported `.kh2mod` (the game reads past it).
 
 Verdict: PASS for the rows above; NOT RUN rows stay open. Next: the owner's answers on the quickstart, then the

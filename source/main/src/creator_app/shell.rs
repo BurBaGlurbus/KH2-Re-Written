@@ -683,7 +683,10 @@ fn status_bar(k: &Kit, c: &mut Ctx) {
     }
     c.icon(Icon::Check, [x + 5., y + 10.], 9., theme::SOFT, 1.);
     x += 14.;
-    c.write(Face::Plain, 11.5, [x, ty], 0., &words, theme::SOFT, 1.);
+    x += c.write(Face::Plain, 11.5, [x, ty], 0., &words, theme::SOFT, 1.) + 20.;
+    if let Some((_, words)) = actions::preloading(k) {
+        c.write(Face::Plain, 11.5, [x, ty], 0., &words, theme::FAINT, 1.);
+    }
     if let Some(run) = &k.run {
         let words = format!("Game running: {}", run.what);
         let words = c.fit(Face::Plain, 11.5, &words, 360.);
@@ -1063,7 +1066,7 @@ fn load_picture(
 pub fn load_pictures(k: &mut Kit, images: &mut Assets<Image>, f: &mut Ui2dFrame) {
     let mut wanted: Vec<(PathBuf, data::mod_files::Source, u32)> = Vec::new();
     if matches!(k.place, Place::Projects | Place::Home) {
-        for p in &k.projects {
+        for p in k.projects.iter().chain(&k.recent) {
             if let Some(cover) = &p.cover {
                 wanted.push((
                     cover.clone(),
