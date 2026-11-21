@@ -39,6 +39,9 @@ pub fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
 pub struct Asset {
     pub kind: u8,
     pub name: String,
+    /// The file's own name, shown smaller after a friendly name (empty:
+    /// the name is the file's).
+    pub tag: String,
     pub detail: String,
     pub lines: Vec<String>,
     /// The install's file it is (Show more), when it is one.
@@ -114,12 +117,20 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
             _ => 9,
         };
         let set = (!set.is_empty()).then_some(set.as_str());
+        // What the game's tables say it is (journal, party, weapon items).
+        let named = t
+            .model_names
+            .iter()
+            .find(|(m, _)| m == model)
+            .map(|(_, n)| n.clone());
         out.push(Asset {
             kind: group,
-            name: match model.as_str() {
-                "P_EX100" => "Sora (P_EX100)".to_owned(),
-                _ => model.clone(),
+            tag: if named.is_some() {
+                model.clone()
+            } else {
+                String::new()
             },
+            name: named.clone().unwrap_or_else(|| model.clone()),
             detail: format!("object {id}"),
             lines: vec![format!(
                 "Object {id} of type {kind}{}.",
@@ -133,7 +144,12 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
         {
             out.push(Asset {
                 kind: 1,
-                name: format!("{model} moveset"),
+                tag: if named.is_some() {
+                    s.to_owned()
+                } else {
+                    String::new()
+                },
+                name: format!("{} moveset", named.as_deref().unwrap_or(model)),
                 detail: "moveset".into(),
                 lines: vec![format!(
                     "Every motion {model} plays; the preview plays its first."
@@ -155,6 +171,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                 .to_owned();
             out.push(Asset {
                 kind,
+                tag: String::new(),
                 name,
                 detail: what.to_owned(),
                 lines: vec![format!("{what} of the game.")],
@@ -186,6 +203,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
         let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
         out.push(Asset {
             kind: 10,
+            tag: String::new(),
             name: spell.map_or_else(|| stem.clone(), |s| format!("{} effect", s.name)),
             detail: stem.clone(),
             lines: vec![match spell {
@@ -243,6 +261,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                 };
                 out.push(Asset {
                     kind: 14,
+                    tag: String::new(),
                     name,
                     detail: what.to_owned(),
                     lines: vec![format!(
@@ -255,6 +274,17 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                     preview: Some(preview),
                 });
             }
+        }
+    }
+}
+
+impl Asset {
+    /// The model's (or file's) own name.
+    pub fn model(&self) -> &str {
+        if self.tag.is_empty() {
+            &self.name
+        } else {
+            &self.tag
         }
     }
 }
@@ -305,6 +335,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
     for a in &g.attacks {
         out.push(Asset {
             kind: 0,
+            tag: String::new(),
             name: a.name.clone(),
             detail: format!(
                 "{}{}",
@@ -330,6 +361,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
     for n in &g.animations {
         out.push(Asset {
             kind: 1,
+            tag: String::new(),
             name: format!("animation {}", n.number),
             detail: format!("{} frames", n.frames),
             lines: vec![
@@ -357,6 +389,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
     for s in &g.spells {
         out.push(Asset {
             kind: 2,
+            tag: String::new(),
             name: s.name.clone(),
             detail: format!("{} tier {}", s.like, s.tier),
             lines: vec![
@@ -381,6 +414,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
     for a in &g.abilities {
         out.push(Asset {
             kind: 3,
+            tag: String::new(),
             name: a.name.clone(),
             detail: format!("{}, {} AP", a.kind, a.ap),
             lines: vec![a.help.clone()],
@@ -396,6 +430,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
         let row = i.row.clone().unwrap_or_default();
         out.push(Asset {
             kind: 4,
+            tag: String::new(),
             name: i.name.clone(),
             detail: creator::game::item_kind(i.kind).into(),
             lines: vec![
@@ -414,6 +449,7 @@ fn make_all(k: &Kit) -> Vec<Asset> {
     for (id, text) in &g.texts {
         out.push(Asset {
             kind: 5,
+            tag: String::new(),
             name: {
                 let words = text
                     .lines()
@@ -469,6 +505,7 @@ pub fn shown(k: &Kit) -> Assets {
             wanted.is_empty()
                 || a.name.to_lowercase().contains(&wanted)
                 || a.detail.to_lowercase().contains(&wanted)
+                || a.tag.to_lowercase().contains(&wanted)
                 || a.file.to_lowercase().contains(&wanted)
         })
         .cloned()
@@ -758,7 +795,7 @@ pub fn plan(k: &Kit, a: &Asset) -> Result<(Make, Vec<Setting>), String> {
                 .tables
                 .weapon_models
                 .iter()
-                .find(|(_, m)| *m == a.name)
+                .find(|(_, m)| *m == a.model())
                 .map(|(n, _)| *n)
                 .ok_or("only models in Sora's Keyblade list can be a Keyblade's look; import a model for others")?;
             Ok((
@@ -1034,6 +1071,21 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             theme::INK,
             1.,
         );
+        // The file's own name, smaller, after a friendly name.
+        let used = c.measure(Face::Plain, 13.5, &name);
+        let room = name_w - used - 10.;
+        if !a.tag.is_empty() && room > 40. {
+            let tag = c.fit(Face::Plain, 11.5, &a.tag, room);
+            c.write(
+                Face::Plain,
+                11.5,
+                [r[0] + 32. + used + 8., c.mid(r[1], r[3], 11.5)],
+                0.,
+                &tag,
+                theme::FAINT,
+                1.,
+            );
+        }
         let detail = c.fit(Face::Plain, 12.5, &a.detail, detail_w);
         c.write(
             Face::Plain,
@@ -1095,7 +1147,11 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let what = c.fit(
         Face::Plain,
         13.5,
-        &format!("{} · {}", kind_name(a.kind), a.detail),
+        &if a.tag.is_empty() {
+            format!("{} · {}", kind_name(a.kind), a.detail)
+        } else {
+            format!("{} · {} · {}", kind_name(a.kind), a.tag, a.detail)
+        },
         pw,
     );
     c.write(Face::Plain, 13.5, [px, y + 32.], 0., &what, theme::SKY, 1.);

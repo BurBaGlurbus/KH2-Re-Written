@@ -188,6 +188,117 @@ pub struct TableRows {
     pub spell_motions: Vec<(u8, u8, i16)>,
     /// Every object of the game: id, type, model name, motion set name.
     pub objects: Vec<(u32, u8, String, String)>,
+    /// What the tables say a model is (`model_names`): model name and the
+    /// name of who or what it is.
+    pub model_names: Vec<(String, String)>,
+}
+
+/// The names the game's tables give models: the journal's characters and
+/// enemies by their object (`menu/us/jiminy.bar` `char`, OpenKH
+/// Jiminy/Char.cs: name text at +6, object at +0xc, names in
+/// `msg/us/jm.bar`), the party members by their character number
+/// (objentry +0x4c, a Drive form's +0x57) and the Keyblades, staffs and
+/// shields by the items whose weapon entry shows them.
+fn model_names(
+    game: &Game,
+    objects: &[data::objentry::ObjectEntry],
+    items: &[Record],
+    say: &dyn Fn(i64) -> Option<String>,
+) -> Vec<(String, String)> {
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim_end_matches(' ').to_owned();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut put = |model: String, name: String| {
+        let name = name.trim().to_owned();
+        if !model.is_empty()
+            && !name.is_empty()
+            && !name.starts_with('?')
+            && !out.iter().any(|(m, _)| *m == model)
+        {
+            out.push((model, name));
+        }
+    };
+    // The journal.
+    let journal = (|| -> io::Result<Vec<(u32, u16)>> {
+        let bar = game.read("menu/us/jiminy.bar")?;
+        let table = bar_entry(&bar, b"char")?;
+        let count = table
+            .get(8..12)
+            .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize);
+        Ok((0..count)
+            .filter_map(|i| table.get(16 + i * 36..16 + (i + 1) * 36))
+            .map(|r| {
+                (
+                    u32::from(u16::from_le_bytes([r[12], r[13]])),
+                    u16::from_le_bytes([r[6], r[7]]),
+                )
+            })
+            .collect())
+    })()
+    .unwrap_or_default();
+    let names = game
+        .read("msg/us/jm.bar")
+        .and_then(|b| data::creations::message_texts(&b))
+        .unwrap_or_default();
+    for (object, name) in journal {
+        let Some(o) = objects.iter().find(|o| o.object_id == object) else {
+            continue;
+        };
+        if let Some(n) = names.get(&(name & 0x7fff)) {
+            put(text(&o.model_name), n.clone());
+        }
+    }
+    // The weapons: each kind's items through its holder's weapon entries.
+    // Item kinds (game_lists ITEM_TYPES): 2 Keyblade, 3 staff, 4 shield.
+    let holders = [(2, "P_EX100"), (3, "P_EX020"), (4, "P_EX030")];
+    let went = game
+        .read("03system.bin")
+        .ok()
+        .and_then(|s| bar_entry(&s, b"went").ok().map(<[u8]>::to_vec));
+    for (kind, holder) in holders {
+        let (Some(went), Some(player)) = (
+            &went,
+            objects.iter().find(|o| o.model_name == holder.as_bytes()),
+        ) else {
+            continue;
+        };
+        let Ok(set) = data::weapon_entry::set(went, usize::from(player.neo_moveset)) else {
+            continue;
+        };
+        for item in items {
+            if int(item, "Type") != kind {
+                continue;
+            }
+            let amount = (int(item, "Flag1") + int(item, "Rank") * 256) as u16;
+            let Some(id) = data::weapon_entry::object_id(&set, amount) else {
+                continue;
+            };
+            let (Some(o), Some(name)) = (
+                objects.iter().find(|o| o.object_id == id),
+                say(int(item, "Name")),
+            ) else {
+                continue;
+            };
+            put(text(&o.model_name), name);
+        }
+    }
+    // The party members, and Sora's forms.
+    for o in objects.iter().filter(|o| o.model_name.starts_with(b"P_")) {
+        let Some(who) = MEMBERS
+            .get(usize::from(o.character))
+            .filter(|n| !n.is_empty())
+        else {
+            continue;
+        };
+        let name = match FORMS.get(usize::from(o.form)) {
+            Some(form) if o.character == 1 && o.form > 0 && *form == "AntiForm" => {
+                format!("{who}, Antiform")
+            }
+            Some(form) if o.character == 1 && o.form > 0 => format!("{who}, {form} Form"),
+            _ => (*who).to_owned(),
+        };
+        put(text(&o.model_name), name);
+    }
+    out
 }
 
 /// The enemy rows the rewrite's own code names (`test_room/enemy_battle.rs`:
@@ -417,6 +528,7 @@ pub fn table_rows(game: &Game) -> io::Result<TableRows> {
                 }
             }
         }
+        rows.model_names = model_names(game, &objects, &rows.items, &say);
     }
     if let Ok(magc) = bar_entry(&battle, b"magc") {
         let count = magc
