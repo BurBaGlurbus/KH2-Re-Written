@@ -460,6 +460,14 @@ pub enum Do {
     ClosePanel,
     /// Everything is saved as it is made: says so.
     Save,
+    /// The playhead a frame back or on.
+    StepFrame(i32),
+    /// The timeline closer (1) or wider (-1), about the playhead.
+    Zoom(i32),
+    /// The builder's keys, listed.
+    Keys,
+    /// The room seen as it starts.
+    ResetView,
     /// A clip switched off or back on.
     Mute(Clip),
     /// The chosen clips again, after themselves.
@@ -943,7 +951,7 @@ pub struct Item {
     pub placed: bool,
 }
 
-pub const TABS: [&str; 4] = ["Animations", "Sounds", "VFX", "Nodes"];
+pub const TABS: [&str; 5] = ["Animations", "Sounds", "VFX", "Nodes", "Presets"];
 
 /// A sound bank of the install: its file, the number its ids carry and how
 /// many sounds it holds.
@@ -1200,6 +1208,9 @@ const GROUPS: &[&str] = &[
     "Move and dash",
     "States",
     "Camera",
+    "Ready-made moves",
+    "Ready-made air moves",
+    "Ready-made pieces",
 ];
 
 /// The group a library entry is listed under.
@@ -1407,6 +1418,45 @@ pub fn items(k: &Kit, tab: u8) -> std::sync::Arc<Lib> {
                     )
                 })
                 .collect()
+        }
+        // Ready-made moves (laid over the open move) and pieces (a few
+        // clips added together at the playhead).
+        4 => {
+            let mut out = Vec::new();
+            if make == 1 {
+                for (i, m) in super::presets::moves().into_iter().enumerate() {
+                    out.push((
+                        Item {
+                            track: Track::Animation,
+                            name: m.name.to_owned(),
+                            detail: m.line.to_owned(),
+                            value: json!({ "preset_move": i }),
+                            length: 48.,
+                            placed: false,
+                        },
+                        if m.air {
+                            "Ready-made air moves"
+                        } else {
+                            "Ready-made moves"
+                        }
+                        .to_owned(),
+                    ));
+                }
+            }
+            for (i, p) in super::presets::pieces().into_iter().enumerate() {
+                out.push((
+                    Item {
+                        track: p.track,
+                        name: p.name.to_owned(),
+                        detail: p.line.to_owned(),
+                        value: json!({ "preset_piece": i }),
+                        length: 40.,
+                        placed: false,
+                    },
+                    "Ready-made pieces".to_owned(),
+                ));
+            }
+            out
         }
         _ => {
             let list = match tab {
@@ -1694,7 +1744,7 @@ pub fn lay(k: &Kit) -> Option<Lay> {
     }
     let (w, h) = (theme::cw(), theme::ch());
     let narrow = w < 1180.;
-    let lib_w = if narrow { 216. } else { 264. };
+    let lib_w = if narrow { 252. } else { 304. };
     let panel_w = if narrow { 276. } else { 328. };
     // The panel takes its room from the middle as it slides in.
     let shown = (panel_w * k.builder.panel).round();
@@ -2542,6 +2592,29 @@ fn tenths(v: Vec3) -> Value {
 /// A preset made into a clip at `frame`, placed at `at` on the stage when
 /// given (an anchor word and an offset).
 pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
+    if let Some(i) = item.value.get("preset_move").and_then(Value::as_u64) {
+        apply_move(k, i as usize);
+        return;
+    }
+    if let Some(i) = item.value.get("preset_piece").and_then(Value::as_u64) {
+        if let Some(piece) = super::presets::pieces().into_iter().nth(i as usize) {
+            let name = piece.name;
+            paste(
+                k,
+                piece
+                    .clips
+                    .into_iter()
+                    .map(|(track, clip)| (track, clip, None))
+                    .collect(),
+            );
+            super::actions::toast(
+                k,
+                format!("Added {name} at the playhead."),
+                Some(super::Undo::Studio),
+            );
+        }
+        return;
+    }
     if item.track == Track::Animation
         && let Some(name) = item.value.get("attack").and_then(Value::as_str)
     {
@@ -2612,6 +2685,50 @@ pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
         0.,
         k.now,
     ));
+}
+
+/// A ready-made move laid over the open one: its animation, hits and the
+/// rest take the place of the move's own (its name, ability and
+/// conditions stay). One change: Undo brings the old move back.
+fn apply_move(k: &mut Kit, i: usize) {
+    let Some(preset) = super::presets::moves().into_iter().nth(i) else {
+        return;
+    };
+    let Some(map) = preset.value.as_object().cloned() else {
+        return;
+    };
+    change(k, |v| {
+        if let Some(own) = v.as_object_mut() {
+            for key in [
+                "hits",
+                "effects",
+                "sounds",
+                "movement",
+                "rules",
+                "camera",
+                "speed",
+                "imported_animation",
+            ] {
+                own.remove(key);
+            }
+            for (key, value) in map {
+                own.insert(key, value);
+            }
+        }
+    });
+    k.builder.sel.clear();
+    k.builder.details = false;
+    k.preview.tick = 0.;
+    k.preview.playing = true;
+    super::refresh(k);
+    super::actions::toast(
+        k,
+        format!(
+            "{} laid over this move. Change anything in it.",
+            preset.name
+        ),
+        Some(super::Undo::Studio),
+    );
 }
 
 /// A game attack dropped on the Animation track: the move plays its
@@ -2851,6 +2968,56 @@ pub fn run(k: &mut Kit, d: Do) {
             }
         }
         Do::Duplicate => duplicate(k),
+        Do::StepFrame(by) => {
+            k.preview.playing = false;
+            k.preview.tick =
+                (k.preview.tick.round() + by as f32).clamp(0., k.preview.ticks.max(1.));
+            k.preview.dirty = true;
+        }
+        Do::Zoom(by) => {
+            if let Some((file, make)) = open(k) {
+                let v = pages::load(&file);
+                let full = total(k, &v, make);
+                let [first, span] = k.builder.view.unwrap_or([0., full]);
+                let at = k.preview.tick;
+                let span2 = (span * 0.75f32.powi(by)).clamp(8., full.max(60.) * 4.);
+                let first2 = at - (at - first) * span2 / span.max(1.);
+                k.builder.view = Some([first2.max(-2.), span2]);
+            }
+        }
+        Do::Keys => {
+            let key = |keys: &str, what: &str| {
+                super::actions::choice(what, keys, Icon::Info, Ui::CloseOverlay)
+            };
+            let choices = vec![
+                key("Space", "Play or pause"),
+                key("Left / Right", "The playhead a frame back or on"),
+                key("Home / End", "The playhead to the start or the end"),
+                key("Delete", "Delete the chosen clips"),
+                key("Ctrl+D", "Duplicate the chosen clips"),
+                key("Ctrl+C / Ctrl+V", "Copy and paste clips"),
+                key("Ctrl+Z / Ctrl+Y", "Undo and redo"),
+                key("Ctrl + wheel", "Zoom the timeline"),
+                key("Shift + wheel", "Scroll the timeline's time"),
+                key("Right-click a row", "A clip's own menu"),
+                key("Alt while dragging", "No snapping"),
+                key("Esc", "Close the settings panel"),
+                key("F5", "Test in game"),
+            ];
+            super::actions::open_chooser(
+                k,
+                "Keys in the builder",
+                choices,
+                false,
+                Some([theme::cw() - 420., BAR_H + 4.]),
+            );
+        }
+        Do::ResetView => {
+            k.preview.yaw = 1.05;
+            k.preview.pitch = 0.2;
+            k.preview.zoom = 1.;
+            k.preview.dirty = true;
+        }
         Do::Select(c) => {
             k.builder.details = false;
             k.builder.sel = c.into_iter().collect();
@@ -3097,9 +3264,14 @@ fn frame_rows(file: &Path, v: &Value, at: &[Seg], out: &mut Vec<Row>) {
     for (i, label) in [(0, "First frame"), (1, "Last frame")] {
         let mut path = at.to_vec();
         path.extend([Seg::Key("frames"), Seg::At(i)]);
+        // (Its time beside its name: 60 frames are a second.)
+        let label = match pages::get(v, &path).and_then(Value::as_f64) {
+            Some(frame) => format!("{label} · {:.2} s", frame / f64::from(FPS)),
+            None => label.to_owned(),
+        };
         out.push(number_row(
             file,
-            label,
+            &label,
             v,
             path,
             1.,
@@ -3960,6 +4132,18 @@ fn bar(k: &Kit, c: &mut Ctx, r: Rect, file: &Path, v: &Value, make: Make) {
         );
         x += w + 4.;
     }
+    x += 8.;
+    for (word, by, tip) in [
+        ("<", -1, "A frame back (Left)"),
+        (">", 1, "A frame on (Right)"),
+    ] {
+        let sr = [x, y + 4., 26., 24.];
+        c.chip(sr, word, false, Some(Ui::Build(Do::StepFrame(by))));
+        c.cuts.push((sr, tip.into()));
+        x += 30.;
+    }
+    let at = format!("frame {:.0} · {:.2} s", p.tick.floor(), p.tick / FPS);
+    let at_w = c.measure(Face::Plain, 12., &at);
     // Undo, Redo, Save and Test in game, on the right.
     let mut rx = r[0] + r[2] - 10.;
     let running = k.run.is_some();
@@ -3991,7 +4175,29 @@ fn bar(k: &Kit, c: &mut Ctx, r: Rect, file: &Path, v: &Value, make: Make) {
             Some(Ui::Build(Do::Save)),
         );
     }
+    // Where the playhead is, when there is room for it.
+    if x + at_w + 180. < rx {
+        c.write(
+            Face::Plain,
+            12.,
+            [x + 6., c.mid(y, 32., 12.)],
+            0.,
+            &at,
+            theme::SOFT,
+            1.,
+        );
+    }
     let history = super::HISTORY.lock().map(|h| h.len()).unwrap_or(0);
+    rx -= 54.;
+    if x + at_w + 20. < rx {
+        c.button(
+            [rx, y, 50., 32.],
+            "Keys",
+            None,
+            Btn::Quiet,
+            Some(Ui::Build(Do::Keys)),
+        );
+    }
     for (icon, word, act, on) in [
         (Icon::Redo, "Redo (Ctrl+Y)", Ui::Redo, !k.redo.is_empty()),
         (Icon::Undo, "Undo (Ctrl+Z)", Ui::Undo, history > 0),
@@ -4299,6 +4505,8 @@ fn stage(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make) {
             c.fill(edge, colour, a);
         }
     }
+    let reset = [r[0] + r[2] - 104., r[1] + 30., 92., 22.];
+    c.chip(reset, "Reset view", false, Some(Ui::Build(Do::ResetView)));
     let Some(cam) = cam else { return };
     if let Ok(mut clip) = CLIP.lock() {
         *clip = Some(grow(r, -2.));
@@ -4706,6 +4914,17 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         c.cuts
             .push(([r[0] + 8., y, LABEL_W - 40., g.lane_h], why.into()));
     }
+    if shown.len() <= 1 && g.bottom - g.row(1) > 40. {
+        c.para(
+            Face::Plain,
+            12.5,
+            [g.lanes_x + 12., g.row(1) + 12.],
+            (g.lanes_w - 24.).min(560.),
+            "Drag a hitbox, an effect or a sound from the library onto the timeline, or click one to add it at the playhead. The Presets tab has ready-made moves to start from.",
+            theme::FAINT,
+            3,
+        );
+    }
     // The clips.
     let now = k.now;
     let drag = match &k.builder.drag {
@@ -4932,6 +5151,12 @@ fn header(k: &Kit, c: &mut Ctx, r: Rect, make: Make) {
             k.builder.view.is_none(),
             Some(Ui::Build(Do::Fit)),
         );
+        for (word, by, tip) in [("+", 1, "Zoom in"), ("-", -1, "Zoom out")] {
+            rx -= 30.;
+            let zr = [rx, y + 2., 26., 24.];
+            c.chip(zr, word, false, Some(Ui::Build(Do::Zoom(by))));
+            c.cuts.push((zr, tip.into()));
+        }
     }
     // Where the playhead is, when there is room between the two groups.
     let secs = format!("{:.2} s · frame {:.0}", p.tick / FPS, p.tick.floor());
@@ -5468,6 +5693,57 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
         }
         return false;
     }
+    if m.right {
+        // A clip's own menu (the right button does nothing else here).
+        if inside(l.timeline, at) && !k.builder.nodes {
+            let v = pages::load(&file);
+            let g = geo(k, l.timeline, &v, make);
+            let all = clips(k, &v, make);
+            let row = ((at[1] - g.lane_y + g.scroll) / g.lane_h).floor();
+            if row >= 0.
+                && let Some(s) = all
+                    .get(row as usize)
+                    .filter(|s| s.clip.track != Track::Animation)
+            {
+                let c = s.clip;
+                let name = s.name.clone();
+                k.builder.details = false;
+                k.builder.sel = vec![c];
+                k.cursor = 0;
+                super::refresh(k);
+                let choice =
+                    |a: &str, b: &str, icon: Icon, act: Ui| super::actions::choice(a, b, icon, act);
+                let mut choices = vec![choice(
+                    "Duplicate",
+                    "Ctrl+D",
+                    Icon::Copy,
+                    Ui::Build(Do::Duplicate),
+                )];
+                if can_mute(c.track) {
+                    let word = if is_off(&v, c) {
+                        "Switch on"
+                    } else {
+                        "Switch off"
+                    };
+                    choices.push(choice(word, "", Icon::Eye, Ui::Build(Do::Mute(c))));
+                }
+                choices.push(choice(
+                    "Delete",
+                    "Del",
+                    Icon::Cross,
+                    Ui::Build(Do::Delete(c)),
+                ));
+                super::actions::open_chooser(
+                    k,
+                    &name,
+                    choices,
+                    false,
+                    Some([at[0], (at[1] - 170.).max(BAR_H + 8.)]),
+                );
+            }
+        }
+        return true;
+    }
     if !m.pressed {
         return false;
     }
@@ -5824,6 +6100,10 @@ pub fn keys(
         return false;
     }
     let _ = shift;
+    if keys.just_pressed(KeyCode::Escape) && k.builder.panel_to() > 0. {
+        run(k, Do::ClosePanel);
+        return true;
+    }
     if keys.just_pressed(KeyCode::Space) {
         run(k, Do::Play);
         return true;

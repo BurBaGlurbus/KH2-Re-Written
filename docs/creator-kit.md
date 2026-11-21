@@ -178,6 +178,19 @@ window; the ribbon, sidebar and step bar are not shown).
   dragged or clicked animation becomes the move's animation. Sounds: the banks, under Swing and hit, Battle,
   Enemies, UI. Nodes: hitboxes, projectiles, move and dash, states (I-frames, Combo window, Cancel window), camera,
   game moves.
+- **Presets** (T760, the library's fifth tab, `creator_app/presets.rs`). **Ready-made moves**: Quick slash, Heavy
+  slash, Rising uppercut, Spin sweep, Dash strike, Fire burst, Ice shot, Thunder slam, Counter, and for the air
+  Air slash, Air spin, Diving strike. One is laid over the open move in a single change (`builder::apply_move`: its
+  animation, hits, effects, sounds, pushes, states and camera take the place of the move's own; the name, ability
+  and conditions stay; Undo brings the old move back). **Ready-made pieces**: Fire burst, Ice burst, Thunder
+  strike, Dash in, Launcher, Heavy impact, Combo link: a few clips that belong together, added at the playhead
+  and chosen. Each is made of the recipe entries a person would add by hand (Sora's animations by their numbers,
+  the spells' effect files, the Keyblade's whoosh), so everything in one can be changed.
+- **Small things** (T760): `<` and `>` step the playhead a frame and the top bar says where it is (frame and
+  seconds); `-` and `+` beside Fit zoom the timeline about the playhead; a right-click on a row opens the clip's
+  menu (Duplicate, Switch off or on, Delete); a frame row's name carries its time in seconds; Keys lists the
+  builder's keys; Esc sends the settings panel away; Reset view puts the room's camera back; an empty timeline says
+  what to drag where.
 - **Animations of Sora's other bodies** (T759). The Drive forms (Valor, Wisdom, Master, Final, Antiform) and KH1
   Sora (Limit Form) have Sora's own skeleton, bone for bone (228 bones, the same parents: probed on the installed
   models), so their animations play on him as they are. The library lists each set's motions under its form

@@ -25,6 +25,7 @@ mod home;
 mod info_pages;
 mod output;
 mod pages;
+mod presets;
 mod preview;
 mod projects;
 mod room_view;
