@@ -125,6 +125,8 @@ impl Runner {
                     CreatedMove {
                         name: s.name,
                         motion: 0,
+                        record: 0,
+                        gates: Vec::new(),
                         speed: 1.,
                         hits: s.hits,
                         timeline: s.timeline,
@@ -388,6 +390,39 @@ fn runs(game: &mut Game) -> Vec<Now> {
     out
 }
 
+/// Before Sora's tick: the created attacks whose conditions beyond their
+/// record's do not hold now are held back from the attack chooser (in a
+/// Drive form, Drive bars, HP below a share, MP).
+fn gate(game: &mut Game) {
+    let Some(moves) = game.move_runner.moves.as_ref() else {
+        return;
+    };
+    let form = game.drive.as_ref().is_some_and(|d| d.active);
+    let bars = game.sora.player.drive.level;
+    let (hp, max_hp) = (
+        game.sora.vitals.hp as f32,
+        game.sora.vitals.target.max_hp as f32,
+    );
+    let mp = game.sora.player.mp.cur as f32;
+    let blocked: Vec<u8> = moves
+        .iter()
+        .filter(|r| {
+            r.m.gates
+                .iter()
+                .any(|g| !g.holds(form, bars, hp, max_hp, mp))
+        })
+        .map(|r| r.m.record)
+        .collect();
+    if blocked != game.sora.player.blocked_records {
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"move_gates","tick":tick,"blocked":blocked,
+            "form":form,"bars":bars,"hp":hp,"max_hp":max_hp,"mp":mp}),
+        );
+        game.sora.player.blocked_records = blocked;
+    }
+}
+
 /// Before Sora's tick: a push window of the move playing moves him by this
 /// tick's share, in his facing (summed into his movement before
 /// collision, `Player::push`).
@@ -397,6 +432,7 @@ pub fn push(game: &mut Game) {
     for l in log {
         game.event(l);
     }
+    gate(game);
     let turn = Quat::from_rotation_y(game.sora.player.yaw);
     let mut total = Vec3::ZERO;
     let mut at = None;

@@ -176,6 +176,10 @@ pub enum Do {
     Select(Option<Clip>),
     Delete(Clip),
     PlaySound(usize),
+    /// Open one of the attack's variants (its recipe file).
+    Variant(PathBuf),
+    /// Add a variant: the air one (true) or a named one.
+    AddVariant(bool),
 }
 
 /// A clip being moved or trimmed on the timeline: which part was taken,
@@ -802,6 +806,8 @@ pub struct Lay {
     pub stage: Rect,
     pub timeline: Rect,
     pub inspector: Rect,
+    /// An ability's variant tabs, above the timeline.
+    pub tabs: Option<Rect>,
 }
 
 const T_HEAD: f32 = 40.;
@@ -830,23 +836,205 @@ pub fn lay(k: &Kit) -> Option<Lay> {
         let mid_x = a[0] + side + gap;
         let mid_w = a[2] - side - gap;
         let ph = (a[3] * 0.42).round();
-        return Some(Lay {
-            palette: [a[0], a[1], side, ph],
-            inspector: [a[0], a[1] + ph + gap, side, a[3] - ph - gap],
-            stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
-            timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
-        });
+        return Some(with_tabs(
+            k,
+            Lay {
+                palette: [a[0], a[1], side, ph],
+                inspector: [a[0], a[1] + ph + gap, side, a[3] - ph - gap],
+                stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
+                timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
+                tabs: None,
+            },
+        ));
     }
     let pw = if a[2] < 1180. { 196. } else { 228. };
     let iw = if a[2] < 1180. { 268. } else { 316. };
     let mid_x = a[0] + pw + gap;
     let mid_w = a[2] - pw - iw - 2. * gap;
-    Some(Lay {
-        palette: [a[0], a[1], pw, a[3]],
-        inspector: [a[0] + a[2] - iw, a[1], iw, a[3]],
-        stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
-        timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
-    })
+    Some(with_tabs(
+        k,
+        Lay {
+            palette: [a[0], a[1], pw, a[3]],
+            inspector: [a[0] + a[2] - iw, a[1], iw, a[3]],
+            stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
+            timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
+            tabs: None,
+        },
+    ))
+}
+
+/// The variant tabs' height and the gap under them.
+const TABS_H: f32 = 28.;
+
+/// An ability's layout takes a row of variant tabs from the stage's foot.
+fn with_tabs(k: &Kit, mut l: Lay) -> Lay {
+    if open(k).is_some_and(|(_, make)| make == Make::Ability) {
+        let cut = TABS_H + 8.;
+        l.stage[3] -= cut;
+        l.tabs = Some([l.stage[0], l.stage[1] + l.stage[3] + 8., l.stage[2], TABS_H]);
+    }
+    l
+}
+
+/// An attack's variants: the recipe they are variants of first, then
+/// each recipe of its folder that names it (`variant_of`), with their tab
+/// names. [rewrite design: each variant is an attack recipe of its own,
+/// a record of its own in the game]
+pub fn variants(file: &Path) -> Vec<(PathBuf, String)> {
+    let v = pages::load(file);
+    let stem = |p: &Path| {
+        p.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let root = v
+        .get("variant_of")
+        .and_then(Value::as_str)
+        .map_or_else(|| stem(file), str::to_owned);
+    let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let base = dir.join(format!("{root}.json"));
+    let tab = |p: &Path, v: &Value| -> String {
+        v.get("variant")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let air = v
+                    .get("when")
+                    .and_then(|w| w.get("air"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if p.file_stem().is_some() && air {
+                    "Air".into()
+                } else {
+                    "Ground".into()
+                }
+            })
+    };
+    let mut out = vec![(base.clone(), tab(&base, &pages::load(&base)))];
+    let mut rest: Vec<(PathBuf, String)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json") && *p != base)
+        .filter_map(|p| {
+            let v = pages::load(&p);
+            (v.get("variant_of").and_then(Value::as_str) == Some(root.as_str()))
+                .then(|| (p.clone(), tab(&p, &v)))
+        })
+        .collect();
+    rest.sort();
+    out.extend(rest);
+    out
+}
+
+/// A new variant of the open attack: a copy of the recipe the variants
+/// share, as an air attack (Sora's plain air swing, air-2, its animation and place)
+/// or as a named variant with the same conditions to change.
+fn add_variant(k: &mut Kit, air: bool) {
+    let Some((file, _)) = open(k) else { return };
+    let list = variants(&file);
+    let Some((base, _)) = list.first().cloned() else {
+        return;
+    };
+    let stem = base
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut v = pages::load(&base);
+    let dir = base.parent().map(Path::to_path_buf).unwrap_or_default();
+    let named = list.len();
+    let (suffix, tab) = if air {
+        ("air".to_owned(), "Air".to_owned())
+    } else {
+        (format!("variant-{named}"), format!("Variant {named}"))
+    };
+    let mut path = dir.join(format!("{stem}-{suffix}.json"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{suffix}-{n}.json"));
+        n += 1;
+    }
+    if let Some(map) = v.as_object_mut() {
+        map.insert("variant_of".into(), json!(stem));
+        map.insert("variant".into(), json!(tab));
+        let name = map
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Attack")
+            .to_owned();
+        map.insert("name".into(), json!(format!("{name} ({tab})")));
+        if air {
+            map.insert("animation".into(), json!("air-2"));
+            map.insert("like".into(), json!("air-2"));
+            let when = map.entry("when").or_insert_with(|| json!({}));
+            if let Some(w) = when.as_object_mut() {
+                w.insert("air".into(), json!(true));
+                w.insert("finisher".into(), json!(false));
+            }
+            if let Some(Value::Array(hits)) = map.get_mut("hits") {
+                for h in hits {
+                    if let Some(h) = h.as_object_mut() {
+                        h.insert("like".into(), json!("air-2"));
+                    }
+                }
+            }
+        }
+    }
+    let done = pages::save(&path, &v);
+    super::say(k, done.map(|()| format!("Added the {tab} variant.")));
+    open_variant(k, path);
+}
+
+/// Opens a variant in the builder (its recipe in the flow).
+fn open_variant(k: &mut Kit, path: PathBuf) {
+    let Some((make, step)) = k.flow.as_ref().map(|f| (f.make, f.step)) else {
+        return;
+    };
+    k.builder.sel.clear();
+    k.cursor = 0;
+    k.scroll = 0;
+    flow::open(k, make, path, step);
+}
+
+/// The variant tabs: Ground (the recipe the others are variants of), Air,
+/// named ones; then the buttons that add them.
+fn tabs(c: &mut Ctx, r: Rect, file: &Path) {
+    let list = variants(file);
+    let y = r[1] + 2.;
+    let mut x = r[0];
+    for (path, label) in &list {
+        let w = c.chip_width(label) - 6.;
+        if x + w > r[0] + r[2] {
+            break;
+        }
+        c.chip(
+            [x, y, w, 24.],
+            label,
+            path == file,
+            Some(Ui::Build(Do::Variant(path.clone()))),
+        );
+        x += w + 6.;
+    }
+    let has_air = list.iter().any(|(_, l)| l == "Air");
+    x += 8.;
+    for (label, air) in [("+ Air", true), ("+ Variant", false)] {
+        if air && has_air {
+            continue;
+        }
+        let w = c.measure(Face::Body, 13., label) + 18.;
+        if x + w > r[0] + r[2] {
+            break;
+        }
+        c.button(
+            [x, y - 2., w, 28.],
+            label,
+            None,
+            Btn::Quiet,
+            Some(Ui::Build(Do::AddVariant(air))),
+        );
+        x += w + 4.;
+    }
 }
 
 /// The timeline's frame scale: the lanes' left and width, the first frame
@@ -1576,6 +1764,8 @@ pub fn run(k: &mut Kit, d: Do) {
             let text = super::clipboard();
             paste_code(k, &text);
         }
+        Do::Variant(path) => open_variant(k, path),
+        Do::AddVariant(air) => add_variant(k, air),
     }
 }
 
@@ -1661,6 +1851,101 @@ fn pick_row(
             target: flow::key(file, &path),
         },
     )
+}
+
+/// An attack's conditions: what the game's record carries (air, finisher,
+/// the attack it goes ahead of, distance, locked target), what the
+/// rewrite's test room checks (Drive form, Drive bars, HP, MP) and what is
+/// preview only (a held button).
+fn condition_rows(file: &Path, v: &Value, game: &super::GameData) -> Vec<Row> {
+    let mut out = vec![pages::head("WHEN IT IS USED")];
+    if v.get("variant_of").is_some() {
+        out.push(flow::row(
+            "Variant name",
+            v.get("variant")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            "Its tab's name. Each variant is an attack of its own; the first that fits is used.",
+            Kind::Text(flow::key(file, &[Seg::Key("variant")]), 20, false),
+        ));
+    }
+    let all = pages::attack(file, game);
+    for mut r in flow::takes(&all, &["Behaves like", "In the air", "Combo finisher"]) {
+        if r.label == "Behaves like" {
+            r.label = "Goes ahead of".into();
+            r.help = "In the game: the Sora attack it is tried just before. Where both fit it is used instead, so a ground combo hit (ground-5 is his first swing) or an air one (air-2, his first air swing) is replaced; the combo's length stays Sora's.".into();
+        }
+        out.push(r);
+    }
+    let when = |k: &'static str| vec![Seg::Key("when"), Seg::Key(k)];
+    out.push(pages::tri(
+        flow::key(file, &when("target")),
+        pages::get(v, &when("target")),
+        "Locked target",
+        ["only with a locked target", "as copied"],
+        "In the game: the record is tested against the locked target only (its kind 1).",
+    ));
+    out.extend(flow::takes(&all, &["Nearest target", "Farthest target"]));
+    let mut form = pages::tri(
+        flow::key(file, &when("drive_form")),
+        pages::get(v, &when("drive_form")),
+        "In a Drive form",
+        ["only in a Drive form", "only outside one"],
+        "In the rewrite's test room: the attack chooser skips it otherwise.",
+    );
+    if form.value == "as copied" {
+        form.value = "any".into();
+    }
+    out.push(form);
+    for (label, k, range, help) in [
+        (
+            "Drive bars at least",
+            "drive_at_least",
+            [0., 9.],
+            "In the rewrite's test room: full Drive bars it needs (Delete: any).",
+        ),
+        (
+            "HP below (%)",
+            "hp_below",
+            [1., 100.],
+            "In the rewrite's test room: only while HP is below this share of the maximum (Delete: any).",
+        ),
+        (
+            "MP at least",
+            "mp_at_least",
+            [0., 999.],
+            "In the rewrite's test room: MP it needs (Delete: any). It does not spend it.",
+        ),
+    ] {
+        let path = when(k);
+        out.push(flow::row(
+            label,
+            pages::get(v, &path).map_or_else(|| "any".to_owned(), |n| pages::shown(Some(n))),
+            help,
+            Kind::Number {
+                target: flow::key(file, &path),
+                step: 1.,
+                range,
+                whole: true,
+                base: range[0].max(1.),
+                clear: true,
+                parent: None,
+            },
+        ));
+    }
+    let mut held = pages::tri(
+        flow::key(file, &when("held")),
+        pages::get(v, &when("held")),
+        "Button held",
+        ["only while held", "only a tap"],
+        "Preview only: the attack command starts on the press, so a held button has no carrier yet.",
+    );
+    if held.value == "as copied" {
+        held.value = "any".into();
+    }
+    out.push(held);
+    out
 }
 
 fn opt(label: &str, detail: &str, value: Value) -> Opt {
@@ -1749,6 +2034,7 @@ pub fn rows(k: &Kit) -> Vec<Row> {
             Make::Ability => {
                 let (mut simple, more) = flow::step_rows(make, Step::Animation, &file, &k.game);
                 simple.extend(more);
+                simple.extend(condition_rows(&file, &v, &k.game));
                 simple
             }
             _ => {
@@ -2199,6 +2485,9 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let shown = clips(k, &v, make);
     palette(k, c, l.palette);
     stage(k, c, l.stage, &v, make);
+    if let Some(r) = l.tabs {
+        tabs(c, r, &file);
+    }
     if k.builder.nodes {
         nodes(k, c, l.timeline, &shown, make);
     } else {
@@ -4000,6 +4289,28 @@ pub fn scripted(k: &mut Kit, what: &str) {
             k.builder.view = Some([a.parse().unwrap_or(0.), b.parse().unwrap_or(60.)]);
         }
         (Some("code"), _, _) => run(k, Do::CopyCode),
+        // `variant:air`, `variant:new`, `variant:open:<n>`.
+        (Some("variant"), Some("open"), Some(n)) => {
+            if let Some((file, _)) = open(k)
+                && let Some((path, _)) = variants(&file).get(n.parse().unwrap_or(0)).cloned()
+            {
+                run(k, Do::Variant(path));
+            }
+        }
+        (Some("variant"), Some(which), _) => run(k, Do::AddVariant(which == "air")),
+        // `when:<key>:<value>`: a condition set as its row sets it.
+        (Some("when"), Some(key), Some(value)) => {
+            let value: Value = serde_json::from_str(value).unwrap_or(Value::Null);
+            let key = key.to_owned();
+            change(k, |v| {
+                if let Some(map) = v.as_object_mut() {
+                    let when = map.entry("when").or_insert_with(|| json!({}));
+                    if let Some(w) = when.as_object_mut() {
+                        w.insert(key, value);
+                    }
+                }
+            });
+        }
         _ => {}
     }
 }

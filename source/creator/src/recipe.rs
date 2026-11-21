@@ -297,6 +297,8 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         air: flag(when, "when.", "air")?,
         finisher: flag(when, "when.", "finisher")?,
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
+        target: flag(when, "when.", "target")?,
+        gates: gates(when)?,
         hits,
         unlock: unlock(map, mod_name, character)?,
         clip: None,
@@ -317,6 +319,26 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             ),
         },
     })
+}
+
+/// The conditions of `when` no record field carries (the rewrite checks
+/// them): `drive_form`, `drive_at_least`, `hp_below`, `mp_at_least`.
+fn gates(when: &Map<String, Value>) -> Result<Vec<data::creations::Gate>, Problem> {
+    use data::creations::Gate;
+    let mut out = Vec::new();
+    if let Some(form) = flag(when, "when.", "drive_form")? {
+        out.push(Gate::DriveForm(form));
+    }
+    if let Some(n) = number(when, "when.", "drive_at_least", (0, 9), false)? {
+        out.push(Gate::DriveAtLeast(n as u8));
+    }
+    if let Some(n) = number(when, "when.", "hp_below", (1, 100), false)? {
+        out.push(Gate::HpBelow(n as f32));
+    }
+    if let Some(n) = number(when, "when.", "mp_at_least", (0, 999), false)? {
+        out.push(Gate::MpAtLeast(n as f32));
+    }
+    Ok(out)
 }
 
 /// A recipe's hit windows. An attack needs one to eight; a spell may have
@@ -662,9 +684,17 @@ pub const ATTACK_SCHEMA: &str = r#"{
       "properties": {
         "air": { "type": "boolean", "description": "true: only in the air. false: only on the ground." },
         "finisher": { "type": "boolean", "description": "true: only as the combo's last hit. false: only before it." },
-        "distance": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Nearest and farthest distance to the target, like [0, 300]." }
+        "distance": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Nearest and farthest distance to the target, like [0, 300]." },
+        "target": { "type": "boolean", "description": "true: only against the locked target (the record's kind 1)." },
+        "drive_form": { "type": "boolean", "description": "Rewrite test room: true only in a Drive form, false only outside one." },
+        "drive_at_least": { "type": "integer", "minimum": 0, "maximum": 9, "description": "Rewrite test room: at least so many full Drive bars." },
+        "hp_below": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Rewrite test room: HP below this percent of the maximum." },
+        "mp_at_least": { "type": "integer", "minimum": 0, "maximum": 999, "description": "Rewrite test room: at least this much MP." },
+        "held": { "type": "boolean", "description": "Preview only: the attack button held." }
       }
     },
+    "variant": { "type": "string", "description": "Move builder: this recipe's tab name (a variant of another attack)." },
+    "variant_of": { "type": "string", "description": "Move builder: the file (without .json) this is a variant of." },
     "unlock": {
       "type": "object",
       "required": ["ability"],
@@ -1052,6 +1082,29 @@ mod tests {
             br#"{ "animation": 165, "like": 5, "hits": [ { "frames": [8, 20], "like": 130 } ],
             "rules": [ { "frames": [0, 20], "kind": "fly" } ] }"#;
         assert_eq!(attack("m", "a", bad).unwrap_err().field, "rules[0].kind");
+    }
+
+    /// A variant's conditions: the locked target goes into the record, the
+    /// rest become the rewrite's gates, which hold or not.
+    #[test]
+    fn attack_conditions_read_as_record_kind_and_gates() {
+        use data::creations::Gate;
+        let text = br#"{ "animation": 165, "like": 5, "hits": [ { "frames": [8, 20], "like": 130 } ],
+            "variant_of": "base", "variant": "Low HP",
+            "when": { "target": true, "drive_form": false, "hp_below": 30, "mp_at_least": 20, "held": true } }"#;
+        let a = attack("m", "a", text).unwrap();
+        assert_eq!(a.target, Some(true));
+        assert_eq!(
+            a.gates,
+            vec![
+                Gate::DriveForm(false),
+                Gate::HpBelow(30.),
+                Gate::MpAtLeast(20.)
+            ]
+        );
+        assert!(Gate::HpBelow(30.).holds(false, 0, 5., 20., 0.));
+        assert!(!Gate::HpBelow(30.).holds(false, 0, 20., 20., 0.));
+        assert!(!Gate::DriveAtLeast(2).holds(false, 1, 1., 1., 0.));
     }
 
     /// A spell's timeline reads (a hit without a shape becomes a sphere in

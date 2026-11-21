@@ -622,6 +622,8 @@ pub struct Player {
     pub blend: f32,
     /// Combo counters obj+0xd74 / +0xd75.
     pub combo: ptya::Combo,
+    /// Attack records the rewrite holds back (`ptya::State::blocked`).
+    pub blocked_records: Vec<u8>,
     /// obj+0x120 bit 25: the last attack connected (set by a hit or a
     /// clash, cleared when an attack starts).
     pub connected: bool,
@@ -852,6 +854,7 @@ impl Player {
             played_armed: false,
             blend: 0.,
             combo: ptya::Combo::default(),
+            blocked_records: Vec::new(),
             connected: false,
             abilities: abilities::Abilities::default(),
             mp_charging: false,

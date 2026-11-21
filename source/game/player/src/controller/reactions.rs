@@ -384,6 +384,7 @@ impl Player {
             self.combo = ptya::Combo { step: 1, finish: 1 };
             let state = ptya::State {
                 abilities: &self.abilities,
+                blocked: &self.blocked_records,
                 airborne: true,
                 mp_charging: self.mp_charging,
                 combo_window: false,

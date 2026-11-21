@@ -159,6 +159,9 @@ pub struct State<'a> {
     pub finisher_window: bool,
     /// ANB ranges 0, 1 or 2 (obj+0x18c & 0x1c).
     pub actionable: bool,
+    /// Records the rewrite holds back this tick (a created attack whose
+    /// conditions beyond the record's own do not hold). [rewrite design]
+    pub blocked: &'a [u8],
 }
 
 impl State<'_> {
@@ -203,6 +206,9 @@ pub fn allowed(r: &Record, s: &State, c: Combo) -> bool {
         return false;
     }
     if r.ability != 0 && !s.abilities.has(r.ability) {
+        return false;
+    }
+    if s.blocked.contains(&r.id) {
         return false;
     }
     if s.airborne != r.air() {

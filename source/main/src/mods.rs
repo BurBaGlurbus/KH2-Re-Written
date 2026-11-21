@@ -706,6 +706,9 @@ pub fn created_abilities() -> Vec<u16> {
 pub struct CreatedMove {
     pub name: String,
     pub motion: u16,
+    /// Its record's id and the conditions the rewrite checks for it.
+    pub record: u8,
+    pub gates: Vec<data::creations::Gate>,
     pub speed: f32,
     pub hits: Vec<(data::creations::Hit, u16)>,
     pub timeline: data::creations::MoveTimeline,
@@ -723,6 +726,8 @@ pub fn created_moves() -> Option<Vec<CreatedMove>> {
             .map(|(a, n)| CreatedMove {
                 name: a.name.clone(),
                 motion: n.motion,
+                record: n.record,
+                gates: a.gates.clone(),
                 speed: a.speed.unwrap_or(1.),
                 hits: a
                     .hits

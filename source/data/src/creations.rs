@@ -289,6 +289,32 @@ pub const RULE_INVINCIBLE: u8 = 27;
 pub const RULE_NEXT_PRESS: u8 = 11;
 pub const RULE_CAN_ACT: u8 = 1;
 
+/// A condition of a created attack that no `ptya` field carries: the
+/// rewrite holds the record back while it does not hold. [rewrite design]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gate {
+    /// In a Drive form (true) or not (false).
+    DriveForm(bool),
+    /// At least so many full Drive bars.
+    DriveAtLeast(u8),
+    /// HP below this percent of the maximum.
+    HpBelow(f32),
+    /// At least this much MP.
+    MpAtLeast(f32),
+}
+
+impl Gate {
+    /// Whether it holds: in a form, the Drive bars, HP and its maximum, MP.
+    pub fn holds(self, form: bool, bars: u8, hp: f32, max_hp: f32, mp: f32) -> bool {
+        match self {
+            Gate::DriveForm(want) => form == want,
+            Gate::DriveAtLeast(n) => bars >= n,
+            Gate::HpBelow(percent) => max_hp > 0. && hp * 100. < percent * max_hp,
+            Gate::MpAtLeast(n) => mp >= n,
+        }
+    }
+}
+
 /// The new ability a created attack needs: an ability the player finds
 /// in the Abilities menu and turns on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,6 +361,12 @@ pub struct AttackCreation {
     pub finisher: Option<bool>,
     /// The band of distances to the target.
     pub distance: Option<[f32; 2]>,
+    /// Only against the locked target (the record's kind 1).
+    pub target: Option<bool>,
+    /// Conditions no record field carries, which the rewrite checks before
+    /// the attack chooser runs (`player::ptya::State::blocked`).
+    /// [rewrite design]
+    pub gates: Vec<Gate>,
     /// Hit windows, in the frames of the animation as the game has it
     /// (before `speed`).
     pub hits: Vec<Hit>,
@@ -1545,6 +1577,10 @@ fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec
     if let Some([near, far]) = a.distance {
         record[0x20..0x24].copy_from_slice(&near.to_le_bytes());
         record[0x24..0x28].copy_from_slice(&far.to_le_bytes());
+    }
+    if a.target == Some(true) {
+        // Kind 1: tested against the current target only.
+        record[1] = 1;
     }
     let ptya = insert_record(&ptya, a.record_set, index, &record)?;
     for item in &mut archive.items {

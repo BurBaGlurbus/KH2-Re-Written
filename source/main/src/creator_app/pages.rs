@@ -243,7 +243,7 @@ pub fn shown(value: Option<&Value>) -> String {
     }
 }
 
-fn head(label: &str) -> Row {
+pub fn head(label: &str) -> Row {
     Row {
         label: label.to_owned(),
         value: String::new(),
@@ -538,7 +538,7 @@ pub fn summary(sel: &Sel, game: &GameData, mods_dir: &Path) -> (String, Vec<Stri
     }
 }
 
-fn tri(target: Target, at: Option<&Value>, label: &str, words: [&str; 2], help: &str) -> Row {
+pub fn tri(target: Target, at: Option<&Value>, label: &str, words: [&str; 2], help: &str) -> Row {
     row(
         label,
         match at.and_then(Value::as_bool) {
