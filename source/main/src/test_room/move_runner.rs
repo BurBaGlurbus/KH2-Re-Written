@@ -509,10 +509,22 @@ pub fn push(game: &mut Game) {
 /// own hit volumes are placed for `combat_tick`.
 pub fn tick(game: &mut Game) {
     game.move_runner.volumes.clear();
+    let was = game.move_camera;
+    game.move_camera = (0., [0.; 2]);
     for now in runs(game) {
         play(game, now);
     }
     follow(game);
+    let c = game.move_camera;
+    if game.logging() && (c != was) && (c.0 > 0. || c.1 != [0.; 2] || was.0 > 0.) {
+        let tick = game.tick;
+        if tick.is_multiple_of(4) || was == (0., [0.; 2]) {
+            game.event(
+                serde_json::json!({"event":"move_camera","tick":tick,"look":c.0,
+                "shake":c.1,"target":homing_target(game)}),
+            );
+        }
+    }
 }
 
 /// The followed effects' places this tick: each on its anchor as it is
@@ -739,6 +751,20 @@ fn play(game: &mut Game, now: Now) {
             serde_json::json!({"event":"move_sound","tick":tick,"frame":frame,
             "id":played,"shaped":s.shaped.is_some()}),
         );
+    }
+    // Camera windows: the strongest look and the summed shake.
+    for c in &m.timeline.camera {
+        let scaled = data::creations::MoveCamera {
+            frames: [
+                at_speed(c.frames[0], speed) as i16,
+                at_speed(c.frames[1], speed) as i16,
+            ],
+            ..*c
+        };
+        let (look, shake) = scaled.at(frame as f32);
+        let cam = &mut game.move_camera;
+        cam.0 = cam.0.max(look);
+        cam.1 = [cam.1[0] + shake[0], cam.1[1] + shake[1]];
     }
     // A rule window entered: what the body's triggers make of it now (a
     // spell's cannot-be-hurt window is kept here; its other rules have no

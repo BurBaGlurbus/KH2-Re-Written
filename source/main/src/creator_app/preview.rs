@@ -183,6 +183,9 @@ pub struct View {
     pub placed: Vec<PlacedFx>,
     /// Where the subject stands at the shown tick (a move's pushes).
     pub offset: Vec3,
+    /// [Move builder] The move's camera at the shown tick: how far it
+    /// looks at the dummy, and its shake (side, up).
+    pub camera: (f32, [f32; 2]),
     /// Play speed (1, 0.5, 0.25), and whether the clock stops at the end
     /// instead of looping.
     pub rate: f32,
@@ -867,13 +870,28 @@ pub fn system(
                 (s.centre, s.radius)
             };
             let distance = radius * 4.6 / v.zoom.max(0.1) * (base / aspect).max(1.);
-            let eye = centre
+            let mut eye = centre
                 + distance
                     * Vec3::new(
                         v.yaw.sin() * v.pitch.cos(),
                         v.pitch.sin(),
                         v.yaw.cos() * v.pitch.cos(),
                     );
+            let mut centre = centre;
+            // The move's camera: turned to the dummy, shaken across.
+            if v.stage {
+                let (turn, shake) = v.camera;
+                if turn > 0. {
+                    centre = centre.lerp(DUMMY_AT + Vec3::Y * 60., turn);
+                }
+                if shake != [0.; 2] {
+                    let forward = (centre - eye).normalize_or(Vec3::Z);
+                    let side = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+                    let by = side * shake[0] + Vec3::Y * shake[1];
+                    eye += by;
+                    centre += by;
+                }
+            }
             let placed = Transform::from_translation(eye).looking_at(centre, Vec3::Y);
             if *t != placed {
                 *t = placed;

@@ -288,6 +288,42 @@ pub struct MoveRule {
     pub trigger: u8,
 }
 
+/// A camera window of a move: the camera turns to look at the locked
+/// target, or shakes by `strength` units (fading over the window).
+/// [rewrite design: carried by the rewrite's test-room camera]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveCamera {
+    pub frames: [i16; 2],
+    pub shake: bool,
+    pub strength: f32,
+}
+
+impl MoveCamera {
+    /// At frame `f`: how far the camera has turned to the target (0..1,
+    /// eased in and out over 8 frames) and the shake's offset (camera
+    /// side, up).
+    pub fn at(&self, f: f32) -> (f32, [f32; 2]) {
+        let [a, b] = [f32::from(self.frames[0]), f32::from(self.frames[1])];
+        if f < a || f > b {
+            return (0., [0.; 2]);
+        }
+        if self.shake {
+            let left = 1. - (f - a) / (b - a).max(1.);
+            let amp = self.strength * left * left;
+            (
+                (0.),
+                [(f * 1.9).sin() * amp, (f * 2.7 + 1.).sin() * amp * 0.7],
+            )
+        } else {
+            let ramp = |x: f32| {
+                let t = (x / 8.).clamp(0., 1.);
+                t * t * (3. - 2. * t)
+            };
+            (ramp(f - a).min(ramp(b - f)), [0.; 2])
+        }
+    }
+}
+
 /// What a move adds beyond its animation and hit windows (the Studio's move
 /// builder): its effects, sounds, pushes and rule windows.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -296,6 +332,7 @@ pub struct MoveTimeline {
     pub sounds: Vec<MoveSound>,
     pub pushes: Vec<MovePush>,
     pub rules: Vec<MoveRule>,
+    pub camera: Vec<MoveCamera>,
 }
 
 impl MoveTimeline {
@@ -304,6 +341,7 @@ impl MoveTimeline {
             && self.sounds.is_empty()
             && self.pushes.is_empty()
             && self.rules.is_empty()
+            && self.camera.is_empty()
     }
 }
 
@@ -2203,6 +2241,29 @@ fn resolve<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A look window eases in and out over 8 frames; a shake fades over
+    /// its window and is still outside it.
+    #[test]
+    fn camera_windows_ease_and_fade() {
+        let look = MoveCamera {
+            frames: [0, 30],
+            shake: false,
+            strength: 0.,
+        };
+        assert_eq!(look.at(0.).0, 0.);
+        assert_eq!(look.at(15.).0, 1.);
+        assert!(look.at(4.).0 > 0.3 && look.at(4.).0 < 0.7);
+        let shake = MoveCamera {
+            frames: [10, 20],
+            shake: true,
+            strength: 12.,
+        };
+        assert_eq!(shake.at(5.).1, [0.; 2]);
+        let early = shake.at(11.).1[0].abs().max(shake.at(11.).1[1].abs());
+        let late = shake.at(19.).1[0].abs().max(shake.at(19.).1[1].abs());
+        assert!(early <= 12. && late < 0.2, "{early} {late}");
+    }
 
     /// A straight flying hit keeps its line; a homing one turns toward
     /// its target by at most its rate a frame and reaches it.

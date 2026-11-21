@@ -31,18 +31,20 @@ pub enum Track {
     Sound,
     Movement,
     Rule,
+    Camera,
     /// Game moves: one of the game's spells' programs, on the Animation
     /// track's lane.
     GameMove,
 }
 
-pub const TRACKS: [Track; 6] = [
+pub const TRACKS: [Track; 7] = [
     Track::Animation,
     Track::Hitbox,
     Track::Effect,
     Track::Sound,
     Track::Movement,
     Track::Rule,
+    Track::Camera,
 ];
 
 impl Track {
@@ -55,6 +57,7 @@ impl Track {
             Track::Sound => Some("sounds"),
             Track::Movement => Some("movement"),
             Track::Rule => Some("rules"),
+            Track::Camera => Some("camera"),
             Track::GameMove => Some("programs"),
         }
     }
@@ -67,6 +70,7 @@ impl Track {
             Track::Sound => "Sounds",
             Track::Movement => "Movement",
             Track::Rule => "Rules",
+            Track::Camera => "Camera",
             Track::GameMove => "Game moves",
         }
     }
@@ -79,6 +83,7 @@ impl Track {
             Track::Sound => "Sound",
             Track::Movement => "Push",
             Track::Rule => "Rule",
+            Track::Camera => "Camera",
             Track::GameMove => "Game move",
         }
     }
@@ -93,6 +98,7 @@ impl Track {
             Track::Sound => 0x5fd38a,
             Track::Movement => 0x5aa7ff,
             Track::Rule => 0xc58cf2,
+            Track::Camera => 0x4fc8c8,
             Track::GameMove => 0x7f8cf0,
         }
     }
@@ -105,6 +111,7 @@ impl Track {
             Track::Sound => Icon::Audio,
             Track::Movement => Icon::Right,
             Track::Rule => Icon::Shield,
+            Track::Camera => Icon::Eye,
             Track::GameMove => Icon::Spell,
         }
     }
@@ -154,6 +161,10 @@ pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
         (Make::Magic, Track::Movement) => (
             true,
             "In the rewrite's test room: the move runner pushes Sora from the cast's start.",
+        ),
+        (_, Track::Camera) => (
+            true,
+            "In the rewrite's test room: its camera turns to the locked target or shakes over the window; the original game's motions have no camera of their own.",
         ),
         (_, Track::GameMove) => (
             true,
@@ -499,6 +510,16 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                     .into(),
                     String::new(),
                 ),
+                Track::Camera => (
+                    if item.get("kind").and_then(Value::as_str) == Some("shake") {
+                        "Camera shake".into()
+                    } else {
+                        "Look at target".into()
+                    },
+                    item.get("strength")
+                        .and_then(Value::as_f64)
+                        .map_or_else(String::new, |s| format!("strength {s:.0}")),
+                ),
                 Track::GameMove => (
                     format!(
                         "{} tier {}",
@@ -811,6 +832,28 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
                 "can_act",
                 10.,
             ));
+            for (name, detail, kind, length) in [
+                (
+                    "Look at target",
+                    "The camera turns to the locked target",
+                    "look",
+                    30.,
+                ),
+                ("Camera shake", "A short shake, fading out", "shake", 16.),
+            ] {
+                out.push(Item {
+                    track: Track::Camera,
+                    name: name.into(),
+                    detail: detail.into(),
+                    value: if kind == "shake" {
+                        json!({ "kind": kind, "strength": 12 })
+                    } else {
+                        json!({ "kind": kind })
+                    },
+                    length,
+                    placed: false,
+                });
+            }
             // Game moves: an attack of Sora's (its animation and hits), or
             // a spell's own program at a frame.
             match open(k).map(|o| o.1) {
@@ -1368,6 +1411,7 @@ pub fn sync(k: &mut Kit) {
         k.preview.dirty = true;
     }
     if !on {
+        k.preview.camera = (0., [0.; 2]);
         k.preview.placed.clear();
         k.preview.offset = Vec3::ZERO;
         k.preview.rate = 1.;
@@ -1445,6 +1489,25 @@ pub fn sync(k: &mut Kit) {
     }
     if offset != k.preview.offset {
         k.preview.offset = offset;
+        k.preview.dirty = true;
+    }
+    // The camera windows at the playhead (as the runner does).
+    let mut cam = (0f32, [0f32; 2]);
+    if let Some(items) = v.get("camera").and_then(Value::as_array) {
+        for c in items {
+            let f = frames_of(c).unwrap_or([0., 20.]);
+            let w = data::creations::MoveCamera {
+                frames: [f[0] as i16, f[1] as i16],
+                shake: c.get("kind").and_then(Value::as_str) == Some("shake"),
+                strength: c.get("strength").and_then(Value::as_f64).unwrap_or(10.) as f32,
+            };
+            let (look, shake) = w.at(tick);
+            cam.0 = cam.0.max(look);
+            cam.1 = [cam.1[0] + shake[0], cam.1[1] + shake[1]];
+        }
+    }
+    if cam != k.preview.camera {
+        k.preview.camera = cam;
         k.preview.dirty = true;
     }
     // Sounds the playing playhead passed.
@@ -2673,6 +2736,43 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 ],
                 "A window of the motion's own triggers.",
             ));
+            frame_rows(&file, &v, &at, &mut out);
+        }
+        Track::Camera => {
+            let mut kp = at.clone();
+            kp.push(Seg::Key("kind"));
+            let shake = item.get("kind").and_then(Value::as_str) == Some("shake");
+            out.push(pick_row(
+                &file,
+                "Camera",
+                if shake { "shake" } else { "look at target" }.into(),
+                kp,
+                vec![
+                    opt(
+                        "Look at target",
+                        "Turns to the locked target, then back",
+                        json!("look"),
+                    ),
+                    opt("Shake", "Shakes, fading over the window", json!("shake")),
+                ],
+                "What the camera does over the window.",
+            ));
+            if shake {
+                let mut sp = at.clone();
+                sp.push(Seg::Key("strength"));
+                out.push(number_row(
+                    &file,
+                    "Strength",
+                    &v,
+                    sp,
+                    1.,
+                    [0., 200.],
+                    10.,
+                    false,
+                    None,
+                    "How far it shakes at first, in units.",
+                ));
+            }
             frame_rows(&file, &v, &at, &mut out);
         }
         Track::GameMove => {

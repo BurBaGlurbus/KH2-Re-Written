@@ -1483,6 +1483,7 @@ pub(super) fn prepare_with(
         move_sounds: Vec::new(),
         move_sound_ends: Vec::new(),
         move_sound_serial: 0,
+        move_camera: (0., [0.; 2]),
         cleanups: Vec::new(),
         actor_poses: HashMap::new(),
         actor_bones: HashMap::new(),

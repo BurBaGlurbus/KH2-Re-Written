@@ -645,6 +645,25 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
             by: three(e, &at, "push", 3000.)?,
         });
     }
+    for (i, e) in blocks(map, "camera")?.into_iter().enumerate() {
+        let at = format!("camera[{i}].");
+        let shake = match e.get("kind").and_then(Value::as_str) {
+            Some("shake") => true,
+            Some("look") => false,
+            _ => {
+                return Err(Problem::new(
+                    &format!("{at}kind"),
+                    "is not a camera window the kit knows",
+                    "\"look\" (at the locked target) or \"shake\"",
+                ));
+            }
+        };
+        t.camera.push(data::creations::MoveCamera {
+            frames: frames(e, &at)?,
+            shake,
+            strength: real(e, &at, "strength", (0., 200.), 10.)? as f32,
+        });
+    }
     for (i, e) in blocks(map, "rules")?.into_iter().enumerate() {
         let at = format!("rules[{i}].");
         let trigger = match e.get("kind").and_then(Value::as_str) {

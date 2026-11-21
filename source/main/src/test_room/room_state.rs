@@ -355,6 +355,9 @@ pub struct Game {
     pub move_sounds: Vec<(u32, [f32; 3], data::creations::SoundShape, f32)>,
     pub move_sound_ends: Vec<(u32, u64, f32)>,
     pub move_sound_serial: u32,
+    /// A created move's camera this tick (`move_runner`): how far it turns
+    /// to the locked target, and its shake (camera side, up).
+    pub move_camera: (f32, [f32; 2]),
     /// Where each placed request that follows its effect is this tick (id,
     /// scene position; FUN_1402c58f0 -> FUN_1401deee0).
     pub sound_follow: Vec<(u32, [f32; 3])>,

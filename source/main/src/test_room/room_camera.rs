@@ -248,10 +248,32 @@ pub fn camera_control(
             pose.rotate_local_z(v.roll);
             (pose, v.fov)
         }
-        None => (
-            Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
-            fov,
-        ),
+        None => {
+            // A created move's camera (`move_runner`): turned toward the
+            // locked target, shaken across the view. [rewrite design]
+            let (turn, shake) = game.move_camera;
+            let mut look = look_at;
+            let mut eye = eye;
+            if turn > 0.
+                && let Some(t) = game.selected_target.or_else(|| {
+                    let e = &game.enemy.as_ref()?.enemy;
+                    Some([e.position[0], e.position[1] + 60., e.position[2]])
+                })
+            {
+                look = look.lerp(Vec3::from_array(t), turn);
+            }
+            if shake != [0.; 2] {
+                let forward = (look - eye).normalize_or(Vec3::Z);
+                let side = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+                let by = side * shake[0] + Vec3::Y * shake[1];
+                eye += by;
+                look += by;
+            }
+            (
+                Transform::from_translation(eye).looking_at(look, Vec3::Y),
+                fov,
+            )
+        }
     };
     if let Ok((mut transform, mut projection)) = camera.single_mut() {
         *transform = pose;
