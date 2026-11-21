@@ -88,6 +88,14 @@ struct Shot {
 pub const FOLLOW_KEYS: u64 = 0x6d6f_7665 << 32;
 
 impl Runner {
+    /// A flying hit's direction this tick, by its volume's key.
+    pub fn moving(&self, key: u64) -> Option<[f32; 3]> {
+        self.shots
+            .iter()
+            .find(|s| KEYS | s.serial << 8 | s.hit as u64 == key)
+            .map(|s| s.dir)
+    }
+
     /// A followed effect's place and direction this tick.
     pub fn point(&self, key: u64) -> Option<([f32; 3], [f32; 3])> {
         self.points.iter().find(|p| p.0 == key).map(|p| (p.1, p.2))
@@ -709,21 +717,28 @@ fn play(game: &mut Game, now: Now) {
         game.move_runner.programs.extend(due_now);
     }
     // A spell's sounds play here (its cast motion is shared by every
-    // spell that moves like it, so they are not written into it).
-    if spell {
-        let origin = game.sora.player.position;
-        let weapon = room_sound::keyblade_sound_weapon(game, 0);
-        for s in &m.timeline.sounds {
-            if due(f32::from(s.frame)) {
-                let id = u32::from(s.bank) * 1000 + u32::from(s.sound);
-                let (played, at) = room_sound::object_sound(id, origin, weapon);
-                game.play_slot_sound_as(id, played, "move_se", motion_sound::Owner::Sora, at);
-                log.push(
-                    serde_json::json!({"event":"move_sound","tick":tick,"frame":frame,
-                    "id":played}),
-                );
-            }
+    // spell that moves like it, so they are not written into it), and any
+    // move's shaped sounds (volume, trim, fades: the trigger has none).
+    let origin = game.sora.player.position;
+    let weapon = room_sound::keyblade_sound_weapon(game, 0);
+    for s in &m.timeline.sounds {
+        if !(spell || s.shaped.is_some()) || !due(at_speed(s.frame, speed)) {
+            continue;
         }
+        let id = u32::from(s.bank) * 1000 + u32::from(s.sound);
+        let (played, at) = room_sound::object_sound(id, origin, weapon);
+        match s.shaped {
+            Some(mut shape) => {
+                // (Its stop frame counted from its own start.)
+                shape.end = shape.end.map(|e| e - s.frame);
+                game.move_sounds.push((played, at, shape, speed));
+            }
+            None => game.play_slot_sound_as(id, played, "move_se", motion_sound::Owner::Sora, at),
+        }
+        log.push(
+            serde_json::json!({"event":"move_sound","tick":tick,"frame":frame,
+            "id":played,"shaped":s.shaped.is_some()}),
+        );
     }
     // A rule window entered: what the body's triggers make of it now (a
     // spell's cannot-be-hurt window is kept here; its other rules have no

@@ -761,6 +761,84 @@ pub fn play_sounds(
             }
         }
     }
+    // A created move's shaped sounds (`move_runner`): at their volume, the
+    // start cut off, faded in; faded out before their end or at the frame
+    // they stop. [rewrite design]
+    for (id, at, shape, speed) in std::mem::take(&mut game.move_sounds) {
+        let placed = listener.map_or((1., audio::spatial::centred()), |l| {
+            l.place(to_world(at), range)
+        });
+        let Audio { output, banks, .. } = &mut *audio;
+        let Ok(Some(r)) = banks.request(id) else {
+            continue;
+        };
+        let (gain, pan) = r.placed(placed);
+        let gain = gain * shape.volume;
+        game.move_sound_serial = game.move_sound_serial.wrapping_add(1);
+        let key = 0x6d00_0000 | (game.move_sound_serial & 0xff_ffff);
+        let mut longest = 0f32;
+        if let Some(output) = output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for layer in r.layers {
+                let ch = usize::from(layer.channels.max(1));
+                let skip =
+                    ((shape.start * layer.rate as f32) as usize * ch).min(layer.samples.len());
+                let clip = if skip > 0 {
+                    audio::Clip {
+                        samples: layer.samples[skip..].into(),
+                        loop_frames: None,
+                        ..layer
+                    }
+                } else {
+                    layer
+                };
+                longest =
+                    longest.max(clip.samples.len() as f32 / ch as f32 / clip.rate.max(1) as f32);
+                let start = if shape.fade_in > 0. { 0. } else { gain };
+                mixer.play_panned(clip, key, start, 1., pan);
+            }
+            if shape.fade_in > 0. {
+                mixer.fade(key, gain, shape.fade_in / 60., audio::FadeEnd::Hold);
+            }
+        }
+        // Its fade out starts so it ends at its stop frame or its own end.
+        let fade = shape.fade_out / 60.;
+        let end = match shape.end {
+            Some(_) => tick as f32 + (shape.end_after(speed) - fade * 60.).max(0.),
+            None if fade > 0. => tick as f32 + (longest - fade).max(0.) * 60.,
+            None => f32::INFINITY,
+        };
+        if end.is_finite() {
+            game.move_sound_ends.push((key, end as u64, fade));
+        }
+        game.event(
+            serde_json::json!({"event":"move_sound_shaped","tick":tick,"id":id,
+            "key":key,"gain":gain,"volume":shape.volume,"start":shape.start,
+            "fade_in":shape.fade_in,"fade_out":shape.fade_out,
+            "fade_out_at":end.is_finite().then_some(end),"seconds":longest}),
+        );
+    }
+    if !game.move_sound_ends.is_empty() {
+        let due: Vec<(u32, u64, f32)> = game
+            .move_sound_ends
+            .iter()
+            .copied()
+            .filter(|e| e.1 <= tick)
+            .collect();
+        game.move_sound_ends.retain(|e| e.1 > tick);
+        if let Some(output) = audio.output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            for (key, _, fade) in due {
+                mixer.fade(key, 0., fade.max(0.02), audio::FadeEnd::Stop);
+                game.event(
+                    serde_json::json!({"event":"move_sound_fade_out","tick":tick,
+                    "key":key,"seconds":fade}),
+                );
+            }
+        }
+    }
     // Requests an object owns, each under its own key: placed at the owner
     // (or centred without one) and followed below while they play.
     for r in std::mem::take(&mut game.sound_owned) {

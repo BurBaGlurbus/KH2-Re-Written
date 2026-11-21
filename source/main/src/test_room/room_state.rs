@@ -349,6 +349,12 @@ pub struct Game {
     /// Sound requests with a place (FUN_1401de150): (id, cause, scene
     /// position).
     pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
+    /// A created move's shaped sounds (`move_runner`): id, place, shape and
+    /// the tick it started; and the ones playing, by key, with the tick
+    /// their fade out begins and its length in seconds.
+    pub move_sounds: Vec<(u32, [f32; 3], data::creations::SoundShape, f32)>,
+    pub move_sound_ends: Vec<(u32, u64, f32)>,
+    pub move_sound_serial: u32,
     /// Where each placed request that follows its effect is this tick (id,
     /// scene position; FUN_1402c58f0 -> FUN_1401deee0).
     pub sound_follow: Vec<(u32, [f32; 3])>,

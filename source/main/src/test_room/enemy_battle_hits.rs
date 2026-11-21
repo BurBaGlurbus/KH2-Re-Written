@@ -194,6 +194,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         struggle_prize,
         struggle_orbs,
         items,
+        move_runner,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -317,6 +318,30 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 container: None,
             });
         }
+    }
+    // A created move's own volumes and flying hits (`move_runner`).
+    for (key, atkp, spheres) in move_runner.volumes.iter().cloned() {
+        if !ensure_attack_rows(rt, atkp, 0) {
+            continue;
+        }
+        volumes.push(Volume {
+            key,
+            atkp,
+            sub: 0,
+            centres: spheres
+                .into_iter()
+                .map(|(c, r, h)| (c, r, h, None))
+                .collect(),
+            moving: move_runner.moving(key).map(Vec3::from_array),
+            magic: None,
+            guard: false,
+            member: None,
+            stats: None,
+            origin: None,
+            swept: false,
+            pax: None,
+            container: None,
+        });
     }
     // The final ride's vehicle shots (minigame_room.rs): Laser's homing
     // shots, each an attack sphere of its own.

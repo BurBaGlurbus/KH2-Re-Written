@@ -1479,7 +1479,10 @@ mod sound {
     use std::sync::Mutex;
     use std::sync::mpsc::{Sender, channel};
 
-    static TO: Mutex<Option<Sender<(String, u16, f32)>>> = Mutex::new(None);
+    /// A sound to play: its bank file, its number, volume, seconds cut from
+    /// its start, fade in and out (seconds) and how long it plays.
+    type Job = (String, u16, f32, f32, f32, f32, Option<f32>);
+    static TO: Mutex<Option<Sender<Job>>> = Mutex::new(None);
 
     /// Plays a sound clip of the recipe (`file`, `sound`, `volume`).
     pub fn play(clip: &Value) {
@@ -1487,20 +1490,47 @@ mod sound {
             return;
         };
         let n = clip.get("sound").and_then(Value::as_u64).unwrap_or(0) as u16;
-        let gain = clip.get("volume").and_then(Value::as_f64).unwrap_or(1.) as f32;
+        let num = |k: &str, d: f64| clip.get(k).and_then(Value::as_f64).unwrap_or(d) as f32;
+        let gain = num("volume", 1.);
+        let start = num("start", 0.);
+        let fade_in = num("fade_in", 0.) / 60.;
+        let fade_out = num("fade_out", 0.) / 60.;
+        let length = (clip.get("cut") == Some(&Value::Bool(true)))
+            .then(|| super::frames_of(clip).map(|f| (f[1] - f[0]).max(1.) / 60.))
+            .flatten();
         let Ok(mut to) = TO.lock() else { return };
         if to.is_none() {
-            let (tx, rx) = channel::<(String, u16, f32)>();
+            let (tx, rx) = channel::<Job>();
             let _ = std::thread::Builder::new()
                 .name("kh2 mod studio sounds".into())
                 .spawn(move || {
                     let game = creator::game::Game::find().ok();
                     let mut clips: HashMap<(String, u16), Option<audio::Clip>> = HashMap::new();
                     let mut out: Option<audio::Output> = None;
+                    // Fade outs due: key, when, seconds.
+                    let mut ends: Vec<(u32, std::time::Instant, f32)> = Vec::new();
+                    let mut key = 0u32;
                     loop {
+                        let now = std::time::Instant::now();
+                        if let Some(o) = &out
+                            && let Ok(mut m) = o.mixer.lock()
+                        {
+                            for e in ends.iter().filter(|e| e.1 <= now) {
+                                m.fade(e.0, 0., e.2.max(0.02), audio::FadeEnd::Stop);
+                            }
+                        }
+                        ends.retain(|e| e.1 > now);
+                        let wait = ends
+                            .iter()
+                            .map(|e| e.1.saturating_duration_since(now))
+                            .min()
+                            .unwrap_or(std::time::Duration::from_secs(4));
                         // The device is let go after a few quiet seconds.
-                        let job = match rx.recv_timeout(std::time::Duration::from_secs(4)) {
+                        let job = match rx.recv_timeout(wait) {
                             Ok(job) => job,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !ends.is_empty() => {
+                                continue;
+                            }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                                 let quiet = out.as_ref().is_none_or(|o| {
                                     o.mixer.lock().map_or(true, |m| m.voices() == 0)
@@ -1512,26 +1542,46 @@ mod sound {
                             }
                             Err(_) => return,
                         };
-                        let (file, n, gain) = job;
+                        let (file, n, gain, start, fade_in, fade_out, length) = job;
                         let clip = clips
                             .entry((file.clone(), n))
                             .or_insert_with(|| decode(game.as_ref()?, &file, n))
                             .clone();
-                        let Some(clip) = clip else { continue };
+                        let Some(mut clip) = clip else { continue };
+                        // Its start cut off.
+                        let ch = usize::from(clip.channels.max(1));
+                        let skip =
+                            ((start * clip.rate as f32) as usize * ch).min(clip.samples.len());
+                        if skip > 0 {
+                            clip.samples = clip.samples[skip..].into();
+                        }
+                        let seconds =
+                            clip.samples.len() as f32 / ch as f32 / clip.rate.max(1) as f32;
                         if out.is_none() {
                             out = audio::Output::open().ok();
                         }
+                        key = key.wrapping_add(1);
                         if let Some(o) = &out
                             && let Ok(mut m) = o.mixer.lock()
                         {
-                            m.play(clip, u32::from(n) + 1, gain, 1.);
+                            m.play(clip, key, if fade_in > 0. { 0. } else { gain }, 1.);
+                            if fade_in > 0. {
+                                m.fade(key, gain, fade_in, audio::FadeEnd::Hold);
+                            }
+                        }
+                        // It goes quiet by its stop (or its own end).
+                        let stop = length.unwrap_or(seconds).min(seconds);
+                        if length.is_some() || fade_out > 0. {
+                            let at = std::time::Instant::now()
+                                + std::time::Duration::from_secs_f32((stop - fade_out).max(0.));
+                            ends.push((key, at, fade_out));
                         }
                     }
                 });
             *to = Some(tx);
         }
         if let Some(tx) = to.as_ref() {
-            let _ = tx.send((file.to_owned(), n, gain));
+            let _ = tx.send((file.to_owned(), n, gain, start, fade_in, fade_out, length));
         }
     }
 
@@ -2520,7 +2570,57 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 1.,
                 false,
                 None,
-                "Preview only: the game's sound trigger has no volume of its own.",
+                "Its loudness (1: as the bank has it). With a volume, trim or fade the rewrite's move runner plays it in the test room; the game's own sound trigger has none.",
+            ));
+            for (label, key, step, range, help) in [
+                (
+                    "Start from (s)",
+                    "start",
+                    0.05,
+                    [0., 60.],
+                    "Seconds cut from the sound's start.",
+                ),
+                (
+                    "Fade in (frames)",
+                    "fade_in",
+                    1.,
+                    [0., 600.],
+                    "How long it takes to come up to its volume.",
+                ),
+                (
+                    "Fade out (frames)",
+                    "fade_out",
+                    1.,
+                    [0., 600.],
+                    "How long it takes to go quiet before it stops.",
+                ),
+            ] {
+                let mut kp = at.clone();
+                kp.push(Seg::Key(key));
+                out.push(number_row(
+                    &file, label, &v, kp, step, range, 0., false, None, help,
+                ));
+            }
+            let mut cp = at.clone();
+            cp.push(Seg::Key("cut"));
+            out.push(pick_row(
+                &file,
+                "Ends",
+                if item.get("cut") == Some(&Value::Bool(true)) {
+                    "at the clip's end".into()
+                } else {
+                    "when the sound ends".into()
+                },
+                cp,
+                vec![
+                    opt("When the sound ends", "Plays to its own end", Value::Null),
+                    opt(
+                        "At the clip's end",
+                        "Stops (faded) at the clip's last frame",
+                        json!(true),
+                    ),
+                ],
+                "Trim its end: drag the clip's right edge on the timeline.",
             ));
         }
         Track::Movement => {

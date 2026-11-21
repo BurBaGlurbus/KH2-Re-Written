@@ -616,10 +616,26 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
             Some(_) => number(e, &at, "frame", (0, 30_000), true)?.unwrap_or(0) as i16,
             None => frames(e, &at)?[0],
         };
+        let shape = data::creations::SoundShape {
+            volume: real(e, &at, "volume", (0., 4.), 1.)? as f32,
+            start: real(e, &at, "start", (0., 60.), 0.)? as f32,
+            fade_in: real(e, &at, "fade_in", (0., 600.), 0.)? as f32,
+            fade_out: real(e, &at, "fade_out", (0., 600.), 0.)? as f32,
+            end: match e.get("cut") {
+                Some(Value::Bool(true)) => Some(frames(e, &at)?[1]),
+                _ => None,
+            },
+        };
+        let plain = shape.volume == 1.
+            && shape.start == 0.
+            && shape.fade_in == 0.
+            && shape.fade_out == 0.
+            && shape.end.is_none();
         t.sounds.push(MoveSound {
             bank: number(e, &at, "bank", (0, 999), true)?.unwrap_or(0) as u16,
             sound: number(e, &at, "sound", (0, 999), true)?.unwrap_or(0) as u16,
             frame,
+            shaped: (!plain).then_some(shape),
         });
     }
     for (i, e) in blocks(map, "movement")?.into_iter().enumerate() {
@@ -1091,7 +1107,8 @@ mod tests {
             MoveSound {
                 bank: 500,
                 sound: 3,
-                frame: 12
+                frame: 12,
+                shaped: None,
             }
         );
         assert_eq!(a.timeline.pushes[0].by, [0., 0., 120.]);

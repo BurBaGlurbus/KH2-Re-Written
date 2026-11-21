@@ -239,11 +239,36 @@ pub struct MoveEffect {
 /// A sound of a bank played at a frame: frame trigger 8 with the bank and
 /// the sound's number (`id = bank * 1000 + sound`), as the game's motions
 /// play theirs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MoveSound {
     pub bank: u16,
     pub sound: u16,
     pub frame: i16,
+    /// Its volume, trim and fades (none: as the bank has it, the game's own
+    /// trigger plays it). [rewrite design: frame trigger 8 has no volume;
+    /// a shaped sound is played by the rewrite's move runner]
+    pub shaped: Option<SoundShape>,
+}
+
+/// A sound's volume (1: as the bank has it), the seconds cut from its
+/// start, its fade in and fade out in frames, and the frame it stops at
+/// (none: its own end).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoundShape {
+    pub volume: f32,
+    pub start: f32,
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub end: Option<i16>,
+}
+
+impl SoundShape {
+    /// Ticks from its start to its stop frame, for a sound started at
+    /// `frame` of a move played at `speed` (frames are the game's).
+    pub fn end_after(&self, speed: f32) -> f32 {
+        self.end
+            .map_or(f32::INFINITY, |e| f32::from(e) / speed.max(0.01))
+    }
 }
 
 /// A push of the caster over a window of frames, in its facing (x side, y
@@ -817,7 +842,8 @@ pub fn with_move_triggers(slot: &[u8], timeline: &MoveTimeline) -> io::Result<Ve
             parameters: Vec::new(),
         });
     }
-    for s in &timeline.sounds {
+    // (A shaped sound is the move runner's.)
+    for s in timeline.sounds.iter().filter(|s| s.shaped.is_none()) {
         table.frames.push(motion_trigger::FrameTrigger {
             frame: s.frame,
             trigger: SOUND_TRIGGER,
@@ -2256,6 +2282,7 @@ mod tests {
                 bank: 500,
                 sound: 3,
                 frame: 12,
+                shaped: None,
             }],
             rules: vec![MoveRule {
                 frames: [4, 20],
