@@ -1743,6 +1743,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
             k.preview.playing = !k.preview.playing;
         }
         Ui::ImportModelFor(_) | Ui::ImportAnimationFor(_) => {}
+        Ui::DropImport(path, make) => super::carry::import_as(k, path, make),
         Ui::FlowPick => {
             k.flow = None;
             k.picker = true;

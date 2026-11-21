@@ -71,7 +71,7 @@ const KINDS: [(u8, &str, Icon); 15] = [
 /// Text is listed after the rest (its own chip).
 const TEXT: (u8, &str, Icon) = (5, "Text", Icon::Text);
 
-fn kind_icon(kind: u8) -> Icon {
+pub fn kind_icon(kind: u8) -> Icon {
     KINDS
         .iter()
         .chain([&TEXT])
@@ -846,7 +846,7 @@ pub fn use_label(k: &Kit, a: &Asset) -> (String, Option<String>) {
 /// A model, moveset, effect, sound, music, map, picture or import "used":
 /// it fills the field of the open thing that takes it, else a new thing of
 /// that kind is made with it.
-fn use_file(k: &mut Kit, asset: &Asset) {
+pub fn use_file(k: &mut Kit, asset: &Asset) {
     let (make, values) = match plan(k, asset) {
         Ok(p) => p,
         Err(why) => {
@@ -1180,6 +1180,9 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Btn::Primary,
         usable.then_some(Ui::AssetUse(k.asset_cursor)),
     );
+    if usable && super::carry::to_button(k) {
+        super::carry::mark_target(c, theme::grow([px, y, bw, 38.], 3.), false);
+    }
     let mut bx = px + bw + 12.;
     if matches!(a.kind, 11 | 12) {
         c.button(

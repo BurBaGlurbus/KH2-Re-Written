@@ -60,6 +60,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         }
     }
     if !modal {
+        super::carry::draw(k, c);
         toast(k, c);
     }
     if modal {

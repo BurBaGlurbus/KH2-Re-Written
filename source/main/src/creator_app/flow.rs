@@ -2999,6 +2999,10 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         } else {
             c.round(rr, 6., theme::PANEL, 1.);
         }
+        // The field a dragged Explorer line can be dropped on.
+        if super::carry::target(k) == Some(r.label.as_str()) {
+            super::carry::mark_target(c, rr, true);
+        }
         let ty = c.mid(y, p.row_h - 4., 15.);
         let action = matches!(r.kind, Kind::Do(_)) && r.value.is_empty();
         let label = c.fit(Face::Plain, 15., &r.label, value_x - x - 24.);
@@ -3988,6 +3992,85 @@ pub fn import_model(k: &mut Kit, file: &Path, chosen: &Path) {
                 model.parts.len(),
                 model.triangles(),
                 model.images.len()
+            )
+        }),
+    );
+    super::output::say(
+        k,
+        super::output::Level::Good,
+        super::output::From::Studio,
+        format!("Imported {} into {relative}.", chosen.display()),
+    );
+    super::refresh(k);
+}
+
+/// A user's skinned model as a character's or an enemy's look: read
+/// (through Blender when it is not glTF), copied into the mod's `models`
+/// folder and named in the recipe's `look` block. Its joints go on the
+/// game skeleton's bones by name, then by place (`creator::look`).
+pub fn import_look(k: &mut Kit, file: &Path, chosen: &Path) {
+    let ext = chosen
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let bytes = match ext.as_str() {
+        "glb" | "gltf" => std::fs::read(chosen).map_err(|e| e.to_string()),
+        _ => match super::blender_path() {
+            Some(blender) => creator::import::through_blender(&blender, chosen),
+            None => Err(format!(
+                ".{ext} files need Blender (blender.org) installed; or export a .glb from your 3D program"
+            )),
+        },
+    };
+    let checked = bytes.and_then(|b| {
+        let m = creator::import::read_gltf(&b)?;
+        if m.parts.is_empty() {
+            return Err("the file holds no mesh".to_owned());
+        }
+        Ok((b, m))
+    });
+    let (bytes, model) = match checked {
+        Ok(found) => found,
+        Err(why) => {
+            super::actions::fail(k, "The look could not be imported.", why, None);
+            return;
+        }
+    };
+    let folder = pages::mod_of(file);
+    let stem = chosen.file_stem().map_or_else(
+        || "look".to_owned(),
+        |s| creator::kit::slug(&s.to_string_lossy()),
+    );
+    let out_ext = if ext == "gltf" { "gltf" } else { "glb" };
+    let relative = format!("models/{stem}.{out_ext}");
+    let target = folder.join(&relative);
+    let _ = std::fs::create_dir_all(folder.join("models"));
+    super::remember(&target);
+    if let Err(e) = std::fs::write(&target, &bytes) {
+        super::actions::fail(
+            k,
+            "The look could not be saved in the mod.",
+            e.to_string(),
+            None,
+        );
+        return;
+    }
+    let done = super::put(
+        &key(file, &[Seg::Key("look")]),
+        Some(json!({ "file": relative })),
+    );
+    let skinned = if model.joints.is_empty() {
+        "no skeleton: it is carried whole by the root bone".to_owned()
+    } else {
+        format!("{} joints", model.joints.len())
+    };
+    super::say(
+        k,
+        done.map(|()| {
+            format!(
+                "Imported {} parts, {} triangles; {skinned}.",
+                model.parts.len(),
+                model.triangles()
             )
         }),
     );

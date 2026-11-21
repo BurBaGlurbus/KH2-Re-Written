@@ -15,6 +15,7 @@
 //! [rewrite design: the original has no such tool]
 mod actions;
 mod art;
+mod carry;
 mod draw;
 mod edges;
 mod flow;
@@ -489,6 +490,8 @@ pub enum Ui {
     /// The Explorer's sound, voice or music line played (the next sound of
     /// a bank each press).
     AssetPlay(usize),
+    /// A file dropped on the window, imported into a thing of this kind.
+    DropImport(PathBuf, flow::Make),
 }
 
 /// One choice of the palette or a menu.
@@ -696,6 +699,10 @@ struct Kit {
     tip: Option<(String, f32)>,
     /// Something on screen was still moving at the last drawing.
     busy: bool,
+    /// An Explorer line held by the mouse (dragged onto a step's field).
+    carry: Option<carry::Carry>,
+    /// A file from Windows held over the window.
+    file_over: Option<PathBuf>,
 }
 
 /// A panel edge the mouse can drag.
@@ -2398,6 +2405,9 @@ fn asking(k: &Kit) -> bool {
 /// The mouse: places to click first (the last drawn is on top), then the
 /// Studio's own rows, explorer and timeline.
 fn mouse_input(k: &mut Kit, m: Mouse) {
+    if carry::pointer(k, m) {
+        return;
+    }
     if k.pick.is_some() || k.drag.is_some() || asking(k) {
         pointer(k, m);
         return;
@@ -2418,7 +2428,15 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
         if let Some(ui) = hit {
             k.focus_visible = false;
             k.focus = Some(ui.clone());
+            // An Explorer line can be dragged onto a step's field.
+            let taken = match ui {
+                Ui::AssetPick(i) => Some(i),
+                _ => None,
+            };
             actions::run(k, ui);
+            if let Some(i) = taken {
+                carry::take(k, i, at);
+            }
             return;
         }
         if covered(k) {
@@ -2654,6 +2672,29 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 mouse_input(k, m);
             }
         }
+        // [Test] Drag and drop: `carry:<n>` takes the Explorer's line n
+        // as a drag does, `hover:target` puts the mouse on the field that
+        // takes it, `drop` lets go; `hoverfile:<path>` and `dropfile:<path>`
+        // are a file from Windows held over and dropped on the window.
+        Some(("carry", n)) => {
+            if let Ok(n) = n.parse::<usize>() {
+                carry::take(k, n, k.mouse.at.unwrap_or_default());
+                carry::begin(k);
+            }
+        }
+        Some(("hover", "target")) => {
+            if let Some(at) = carry::target_point(k) {
+                k.mouse = Mouse {
+                    at: Some(at),
+                    down: true,
+                    ..default()
+                };
+            }
+        }
+        Some(("hoverfile", path)) => {
+            k.file_over = (!path.is_empty()).then(|| PathBuf::from(path));
+        }
+        Some(("dropfile", path)) => carry::dropped_file(k, PathBuf::from(path)),
         Some(("hover", at)) => {
             if let [x, y] = point(at)[..] {
                 k.mouse = Mouse {
@@ -2706,6 +2747,11 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             "pause" => actions::run(k, Ui::PreviewPlay),
             "f5" => actions::run(k, Ui::Play),
             "more" => actions::run(k, Ui::FlowMore),
+            "drop" => {
+                let at = k.mouse.at.unwrap_or_default();
+                carry::drop_at(k, at);
+                k.mouse.down = false;
+            }
             "picker" => actions::run(k, Ui::FlowPick),
             "list" => actions::run(k, Ui::FlowList),
             "esc" if k.typing.is_some() => k.typing = None,
@@ -2745,6 +2791,7 @@ fn update(
     buttons: Res<ButtonInput<MouseButton>>,
     mut key_events: MessageReader<KeyboardInput>,
     mut wheel: MessageReader<MouseWheel>,
+    mut files: MessageReader<bevy::window::FileDragAndDrop>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -2779,6 +2826,18 @@ fn update(
                 k.problem = problem;
             }
             FromWorker::Checked(..) => {}
+        }
+    }
+    // Files dragged onto the window from Windows.
+    for e in files.read() {
+        match e {
+            bevy::window::FileDragAndDrop::HoveredFile { path_buf, .. } => {
+                k.file_over = Some(path_buf.clone());
+            }
+            bevy::window::FileDragAndDrop::HoveredFileCanceled { .. } => k.file_over = None,
+            bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } => {
+                carry::dropped_file(k, path_buf.clone());
+            }
         }
     }
     actions::tick(k);
@@ -3011,6 +3070,10 @@ fn update(
         }
         return;
     }
+    if keys.just_pressed(KeyCode::Escape) && carry::live(k) {
+        carry::cancel(k);
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         if covered(k) {
             actions::close_overlay(k);
@@ -3180,6 +3243,8 @@ fn pace(
     let hands = k.busy
         || k.resizing.is_some()
         || k.drag.is_some()
+        || k.carry.is_some()
+        || k.file_over.is_some()
         || k.mouse.down
         || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.);
     let moving = hands || preview::moving(&k);
@@ -3412,6 +3477,8 @@ fn part() -> crate::host::Part {
         resizing: None,
         tip: None,
         busy: false,
+        carry: None,
+        file_over: None,
     };
     // The last project opens (else the first), so the Studio does not start
     // empty.
