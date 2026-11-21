@@ -46,8 +46,10 @@ struct SpellRun {
 pub struct Runner {
     source: Arc<ProbeSource>,
     moves: Option<Vec<RunMove>>,
-    /// The created spells with a timeline, by magic type.
+    /// The created spells with a timeline, by magic type, with the game
+    /// programs each starts (frame, magic type, tier).
     spells: Vec<(u8, RunMove)>,
+    spell_programs: Vec<Vec<(i16, u8, u8)>>,
     spell: Option<SpellRun>,
     /// The move playing (its place in `moves`) and the last frame seen.
     scan: Option<(usize, u32)>,
@@ -66,6 +68,10 @@ pub struct Runner {
     /// and the tick they were last moved.
     shots: Vec<Shot>,
     tails: Vec<Tail>,
+    /// Game spells' programs due this tick (the created spell's magic
+    /// type, the program's magic type, its tier): `magic_room::tick`
+    /// starts them.
+    pub programs: Vec<(u8, u8, u8)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +100,7 @@ impl Runner {
             source,
             moves: None,
             spells: Vec::new(),
+            spell_programs: Vec::new(),
             spell: None,
             scan: None,
             serial: 0,
@@ -103,6 +110,7 @@ impl Runner {
             follow_serial: 0,
             shots: Vec::new(),
             tails: Vec::new(),
+            programs: Vec::new(),
         }
     }
 
@@ -116,9 +124,13 @@ impl Runner {
         let mut library = data::path_lookup::Library::open(&self.source).ok();
         let mut read: HashMap<String, Option<Arc<data::object_effect::Pax>>> = HashMap::new();
         let mut moves = Vec::new();
-        let spells: Vec<(u8, CreatedMove)> = crate::mods::created_spells()
+        let spell_list: Vec<crate::mods::CreatedSpell> = crate::mods::created_spells()
             .into_iter()
             .filter(|s| s.has_timeline())
+            .collect();
+        self.spell_programs = spell_list.iter().map(|s| s.programs.clone()).collect();
+        let spells: Vec<(u8, CreatedMove)> = spell_list
+            .into_iter()
             .map(|s| {
                 (
                     s.magic_type,
@@ -247,6 +259,13 @@ pub fn cast(game: &mut Game, magic_type: u8) -> bool {
         .chain(m.timeline.sounds.iter().map(|s| s.frame))
         .chain(m.timeline.pushes.iter().map(|p| p.frames[1]))
         .chain(m.timeline.rules.iter().map(|r| r.frames[1]))
+        .chain(
+            r.spell_programs
+                .get(index)
+                .into_iter()
+                .flatten()
+                .map(|p| p.0),
+        )
         .max()
         .unwrap_or(0)
         .max(0) as u32;
@@ -666,6 +685,28 @@ fn play(game: &mut Game, now: Now) {
         log.push(serde_json::json!({"event":"move_effect","tick":tick,"frame":frame,
             "file":e.file,"elements":ids.len(),"anchor":format!("{:?}", e.anchor),"at":at.to_array(),
             "spell":spell,"follow":e.follow}));
+    }
+    // A spell's game moves: the programs of the game's spells due now.
+    if spell
+        && let Some(s) = game.move_runner.spell
+        && let Some(own) = game.move_runner.spells.get(s.index).map(|x| x.0)
+    {
+        let due_now: Vec<(u8, u8, u8)> = game
+            .move_runner
+            .spell_programs
+            .get(s.index)
+            .into_iter()
+            .flatten()
+            .filter(|p| due(f32::from(p.0)))
+            .map(|p| (own, p.1, p.2))
+            .collect();
+        for p in &due_now {
+            log.push(
+                serde_json::json!({"event":"move_program","tick":tick,"frame":frame,
+                "program":p.1,"tier":p.2}),
+            );
+        }
+        game.move_runner.programs.extend(due_now);
     }
     // A spell's sounds play here (its cast motion is shared by every
     // spell that moves like it, so they are not written into it).

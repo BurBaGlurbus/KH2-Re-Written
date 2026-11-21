@@ -434,6 +434,9 @@ pub struct SpellCreation {
     /// runner). [rewrite design]
     pub hits: Vec<Hit>,
     pub timeline: MoveTimeline,
+    /// Game moves on its timeline: one of the game's spell programs (its
+    /// magic type and tier) started at a frame. [rewrite design]
+    pub programs: Vec<(i16, u8, u8)>,
 }
 
 // (Its numbers are plain values read from a recipe.)
@@ -447,7 +450,7 @@ const SPELL_VOICES: std::ops::Range<usize> = 0x34..0x37;
 impl SpellCreation {
     /// It has a timeline of its own, which runs in place of the program.
     pub fn has_timeline(&self) -> bool {
-        !self.hits.is_empty() || !self.timeline.is_empty()
+        !self.hits.is_empty() || !self.timeline.is_empty() || !self.programs.is_empty()
     }
 
     /// The tiers it has, with each one's cost and power.

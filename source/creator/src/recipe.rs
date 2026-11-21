@@ -976,6 +976,26 @@ pub fn spell(
     Ok(data::creations::SpellCreation {
         hits: hit_list(map, true)?,
         timeline: timeline(map)?,
+        programs: {
+            let mut out = Vec::new();
+            for (i, p) in blocks(map, "programs")?.into_iter().enumerate() {
+                let at = format!("programs[{i}].");
+                let name = p.get("like").and_then(Value::as_str).unwrap_or("");
+                let b = BEHAVIOURS
+                    .iter()
+                    .find(|b| b.name.eq_ignore_ascii_case(name.trim()))
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &format!("{at}like"),
+                            "is not one of the game's spells",
+                            &expected,
+                        )
+                    })?;
+                let tier = number(p, &at, "tier", (1, 3), false)?.unwrap_or(1) as u8;
+                out.push((frames(p, &at)?[0], b.magic_type, tier));
+            }
+            out
+        },
         look: borrowed("looks_like")?,
         moves: borrowed("moves_like")?,
         voice: borrowed("sounds_like")?,
@@ -1020,6 +1040,7 @@ pub const SPELL_SCHEMA: &str = r#"{
     "rules": { "type": "array", "description": "Move builder: windows of `invincible`, `next_press` or `can_act`." },
     "camera": { "type": "array", "description": "Move builder: camera windows (`kind` look or shake)." },
     "hits": { "type": "array", "description": "Move builder: hit volumes counted from the cast's start; a spell with a timeline runs it in place of the program of the spell it is like." },
+    "programs": { "type": "array", "description": "Move builder: game moves, one of the game's spells (`like`, `tier`) whose program starts at `frames[0]`." },
     "looks_like": { "type": "object" }, "moves_like": { "type": "object" }, "sounds_like": { "type": "object" }, "tiers": { "type": "array" },
     "name": { "type": "string", "minLength": 1, "maxLength": 16, "description": "The spell's name in the Magic menu. Defaults to the file's name." },
     "like": { "enum": ["fire", "blizzard", "thunder", "cure", "magnet", "reflect"], "description": "The game's spell it behaves and looks like." },
@@ -1117,8 +1138,11 @@ mod tests {
             "hits": [ { "frames": [20, 30], "like": "ground-5", "power": 120 } ],
             "effects": [ { "file": "magic/fire_1.mag", "frames": [0, 9], "at": "hand" },
                 { "file": "magic/fire_1.mag", "frames": [0, 9], "stay": true } ],
+            "programs": [ { "like": "thunder", "tier": 2, "frames": [30, 90] } ],
             "sounds": [ { "bank": 500, "sound": 53, "frames": [20, 50] } ] }"#;
         let s = spell("m", "s", text).unwrap();
+        // A game move: Thunder's program (magic type 2), tier 2, at 30.
+        assert_eq!(s.programs, vec![(30, 2, 2)]);
         // Effects follow their anchor unless told to stay.
         assert!(s.timeline.effects[0].follow && !s.timeline.effects[1].follow);
         assert!(s.has_timeline());

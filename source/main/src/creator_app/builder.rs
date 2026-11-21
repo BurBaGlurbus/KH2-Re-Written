@@ -31,6 +31,9 @@ pub enum Track {
     Sound,
     Movement,
     Rule,
+    /// Game moves: one of the game's spells' programs, on the Animation
+    /// track's lane.
+    GameMove,
 }
 
 pub const TRACKS: [Track; 6] = [
@@ -52,6 +55,7 @@ impl Track {
             Track::Sound => Some("sounds"),
             Track::Movement => Some("movement"),
             Track::Rule => Some("rules"),
+            Track::GameMove => Some("programs"),
         }
     }
 
@@ -63,6 +67,7 @@ impl Track {
             Track::Sound => "Sounds",
             Track::Movement => "Movement",
             Track::Rule => "Rules",
+            Track::GameMove => "Game moves",
         }
     }
 
@@ -74,6 +79,7 @@ impl Track {
             Track::Sound => "Sound",
             Track::Movement => "Push",
             Track::Rule => "Rule",
+            Track::GameMove => "Game move",
         }
     }
 
@@ -87,6 +93,7 @@ impl Track {
             Track::Sound => 0x5fd38a,
             Track::Movement => 0x5aa7ff,
             Track::Rule => 0xc58cf2,
+            Track::GameMove => 0x7f8cf0,
         }
     }
 
@@ -98,6 +105,7 @@ impl Track {
             Track::Sound => Icon::Audio,
             Track::Movement => Icon::Right,
             Track::Rule => Icon::Shield,
+            Track::GameMove => Icon::Spell,
         }
     }
 }
@@ -146,6 +154,10 @@ pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
         (Make::Magic, Track::Movement) => (
             true,
             "In the rewrite's test room: the move runner pushes Sora from the cast's start.",
+        ),
+        (_, Track::GameMove) => (
+            true,
+            "In the rewrite's test room: the move runner starts that spell's own program at this frame (its tier's record and rows).",
         ),
         (Make::Magic, Track::Rule) => (
             true,
@@ -403,7 +415,7 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
         },
         detail: String::new(),
     }];
-    for track in TRACKS.into_iter().skip(1) {
+    for track in TRACKS.into_iter().skip(1).chain([Track::GameMove]) {
         let Some(list) = track.list() else { continue };
         let Some(items) = v.get(list).and_then(Value::as_array) else {
             continue;
@@ -486,6 +498,14 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                     }
                     .into(),
                     String::new(),
+                ),
+                Track::GameMove => (
+                    format!(
+                        "{} tier {}",
+                        item.get("like").and_then(Value::as_str).unwrap_or("fire"),
+                        item.get("tier").and_then(Value::as_u64).unwrap_or(1)
+                    ),
+                    "its program".into(),
                 ),
                 Track::Animation => (String::new(), String::new()),
             };
@@ -791,6 +811,41 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
                 "can_act",
                 10.,
             ));
+            // Game moves: an attack of Sora's (its animation and hits), or
+            // a spell's own program at a frame.
+            match open(k).map(|o| o.1) {
+                Some(Make::Ability) => {
+                    for a in k.game.attacks.iter().filter(|a| !a.hits.is_empty()) {
+                        out.push(Item {
+                            track: Track::Animation,
+                            name: format!("Game: {}", a.name),
+                            detail: format!(
+                                "{}{} · its animation and {} hit{}",
+                                if a.air { "air" } else { "ground" },
+                                if a.finisher { " finisher" } else { "" },
+                                a.hits.len(),
+                                if a.hits.len() == 1 { "" } else { "s" }
+                            ),
+                            value: json!({ "attack": a.name }),
+                            length: 48.,
+                            placed: false,
+                        });
+                    }
+                }
+                Some(Make::Magic) => {
+                    for s in &k.game.spells {
+                        out.push(Item {
+                            track: Track::GameMove,
+                            name: format!("Game: {}", s.name),
+                            detail: format!("{} tier {} · its own program", s.like, s.tier),
+                            value: json!({ "like": s.like, "tier": s.tier }),
+                            length: 60.,
+                            placed: false,
+                        });
+                    }
+                }
+                _ => {}
+            }
         }
     }
     out
@@ -1059,6 +1114,7 @@ impl Geo {
     }
 
     fn lane(&self, track: Track) -> f32 {
+        // (Game moves share the Animation track's lane.)
         let i = TRACKS.iter().position(|t| *t == track).unwrap_or(0);
         self.lane_y + i as f32 * LANE
     }
@@ -1521,6 +1577,12 @@ fn tenths(v: Vec3) -> Value {
 /// A preset made into a clip at `frame`, placed at `at` on the stage when
 /// given (an anchor word and an offset).
 pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
+    if item.track == Track::Animation
+        && let Some(name) = item.value.get("attack").and_then(Value::as_str)
+    {
+        use_attack(k, name);
+        return;
+    }
     let Some(list) = item.track.list() else {
         return;
     };
@@ -1568,6 +1630,51 @@ pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
         0.,
         k.now,
     ));
+}
+
+/// A game attack dropped on the Animation track: the move plays its
+/// animation (from the start: one motion per attack) and its Keyblade hits
+/// become that attack's, each a copy of its row; hits with a shape of
+/// their own stay.
+fn use_attack(k: &mut Kit, name: &str) {
+    let Some(a) = k.game.attacks.iter().find(|a| a.name == name).cloned() else {
+        return;
+    };
+    change(k, |v| {
+        let Some(map) = v.as_object_mut() else { return };
+        map.insert("animation".into(), json!(a.name));
+        map.remove("imported_animation");
+        map.remove("speed");
+        let mut hits: Vec<Value> = map
+            .get("hits")
+            .and_then(Value::as_array)
+            .map(|h| {
+                h.iter()
+                    .filter(|h| h.get("shape").is_some())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (i, h) in a.hits.iter().enumerate() {
+            let like = if i == 0 {
+                a.name.clone()
+            } else {
+                format!("{}#{}", a.name, i + 1)
+            };
+            let mut hit = json!({ "frames": [h.frames[0], h.frames[1]], "like": like });
+            if let Some(p) = h.power {
+                hit["power"] = json!(p);
+            }
+            hits.insert(i, hit);
+        }
+        map.insert("hits".into(), Value::Array(hits));
+    });
+    super::say(
+        k,
+        Ok(format!(
+            "The move now plays {name}'s animation and hits (from its first frame)."
+        )),
+    );
 }
 
 fn delete(k: &mut Kit, chosen: &[Clip]) {
@@ -2465,6 +2572,43 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                     ),
                 ],
                 "A window of the motion's own triggers.",
+            ));
+            frame_rows(&file, &v, &at, &mut out);
+        }
+        Track::GameMove => {
+            let mut lp = at.clone();
+            lp.push(Seg::Key("like"));
+            let options: Vec<Opt> = k
+                .game
+                .spells
+                .iter()
+                .filter(|s| s.tier == 1)
+                .map(|s| opt(&s.name, s.like, json!(s.like)))
+                .collect();
+            out.push(pick_row(
+                &file,
+                "Spell",
+                item.get("like")
+                    .and_then(Value::as_str)
+                    .unwrap_or("fire")
+                    .to_owned(),
+                lp,
+                options,
+                "The game's spell whose own program starts at this clip's first frame.",
+            ));
+            let mut tp = at.clone();
+            tp.push(Seg::Key("tier"));
+            out.push(number_row(
+                &file,
+                "Tier",
+                &v,
+                tp,
+                1.,
+                [1., 3.],
+                1.,
+                true,
+                None,
+                "Which tier of it (1 Fire, 2 Fira, 3 Firaga).",
             ));
             frame_rows(&file, &v, &at, &mut out);
         }
@@ -4269,6 +4413,7 @@ pub fn scripted(k: &mut Kit, what: &str) {
         (Some("sel"), Some(track), Some(n)) => {
             let track = TRACKS
                 .into_iter()
+                .chain([Track::GameMove])
                 .find(|t| t.word().to_lowercase().starts_with(&track.to_lowercase()))
                 .unwrap_or(Track::Hitbox);
             run(

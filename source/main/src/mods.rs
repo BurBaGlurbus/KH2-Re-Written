@@ -899,12 +899,14 @@ pub struct CreatedSpell {
     pub name: String,
     pub hits: Vec<(data::creations::Hit, u16)>,
     pub timeline: data::creations::MoveTimeline,
+    /// Game spells' programs it starts: frame, magic type, tier.
+    pub programs: Vec<(i16, u8, u8)>,
 }
 
 impl CreatedSpell {
     /// It runs its own timeline in place of the program.
     pub fn has_timeline(&self) -> bool {
-        !self.hits.is_empty() || !self.timeline.is_empty()
+        !self.hits.is_empty() || !self.timeline.is_empty() || !self.programs.is_empty()
     }
 }
 
@@ -935,6 +937,7 @@ pub fn created_spells() -> Vec<CreatedSpell> {
                 name: s.name.clone(),
                 hits: s.hits.iter().map(|h| (h.clone(), row(&h.like))).collect(),
                 timeline: s.timeline.clone(),
+                programs: s.programs.clone(),
             }
         })
         .collect()

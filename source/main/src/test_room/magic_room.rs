@@ -566,6 +566,7 @@ pub fn tick(game: &mut Game, tick: u64) {
             magic_tour,
             clips,
             party: members,
+            move_runner,
             ..
         } = game;
         let Some(m) = magic.as_mut() else { return };
@@ -697,6 +698,37 @@ pub fn tick(game: &mut Game, tick: u64) {
                 "volley":r.volley,"form":r.form,"timeline":own_timeline,
                 "mp":player.mp.cur,"charging":player.mp.charging(),
                 "target":target.map(|t| t.to_vec())}));
+        }
+        // A created spell's game moves: the game spell's own program,
+        // started at its frame of the timeline (`move_runner`), with its
+        // tier's record and row; the spell's own rows where it is like it.
+        for (own, program, tier) in std::mem::take(&mut move_runner.programs) {
+            let Some(rec) = magic::Record::current(&m.src.records, program, tier, WORLD).cloned()
+            else {
+                continue;
+            };
+            let airborne = player.in_air();
+            let row = if airborne { rec.air.1 } else { rec.ground.1 }.max(0) as usize;
+            let values = m
+                .src
+                .rows
+                .get(row)
+                .or(m.src.rows.first())
+                .copied()
+                .unwrap_or_default();
+            m.serial += 1;
+            if let Some(p) = m.src.paxes.get(&rec.file) {
+                m.pax_of.insert(m.serial, p.clone());
+            }
+            if let Some(spell) = m.src.created.get(&own).filter(|s| s.base == program) {
+                m.created_of.insert(m.serial, spell.clone());
+            }
+            let c = ctx(airborne, false, m.barrier, m.barrier_count);
+            let spell = Spell::new(m.serial, program, rec.level, row, values, 0, &c)
+                .with_cast(magic::cast_key(m.serial), 0);
+            m.spells.push(spell);
+            events.push(serde_json::json!({"event":"program_start","tick":tick,
+                "program":program,"tier":tier,"level":rec.level,"row":row,"file":rec.file}));
         }
         // A cast whose motion ended without releasing ends its effect.
         if let Some(c) = m.cast.as_ref()
