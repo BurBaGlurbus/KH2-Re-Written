@@ -183,7 +183,7 @@ pub fn check(folder: &Path) -> Checked {
         }
     };
     // Each recipe that reads, as a set of its own and by name.
-    let mut made: Vec<(String, data::creations::Set, String)> = Vec::new();
+    let mut made: Vec<(String, data::creations::Set, String, Vec<u8>)> = Vec::new();
     let stem = |file: &str| {
         file.rsplit('/')
             .next()
@@ -192,11 +192,11 @@ pub fn check(folder: &Path) -> Checked {
             .to_owned()
     };
     for (file, text) in recipes(folder, recipe::ATTACKS) {
-        match recipe::attack(&mod_name, &stem(&file), &text) {
+        match attack_in(Some(folder), &mod_name, &stem(&file), &text) {
             Ok(creation) => {
                 let name = creation.name.clone();
                 let set = data::creations::Set::new(vec![creation], Vec::new());
-                made.push((file, set, name));
+                made.push((file, set, name, text));
             }
             Err(problem) => problems.push((file, problem)),
         }
@@ -206,7 +206,7 @@ pub fn check(folder: &Path) -> Checked {
             Ok(creation) => {
                 let name = creation.name.clone();
                 let set = data::creations::Set::new(Vec::new(), vec![creation]);
-                made.push((file, set, name));
+                made.push((file, set, name, text));
             }
             Err(problem) => problems.push((file, problem)),
         }
@@ -256,29 +256,9 @@ pub fn check(folder: &Path) -> Checked {
                     problems.push((file.clone(), problem));
                 }
             }
-            for (file, set, name) in &made {
-                let read = |path: &str| game.read(path);
-                for path in set.files() {
-                    // (A language the installed game does not have.)
-                    if path.starts_with("msg/") && read(&path).is_err() {
-                        continue;
-                    }
-                    let built = read(&path).and_then(|old| set.apply(&path, &old, &read));
-                    if let Err(e) = built {
-                        let text = e.to_string();
-                        let text = text.strip_prefix(&format!("{name}: ")).unwrap_or(&text);
-                        problems.push((
-                            file.clone(),
-                            Problem {
-                                field: String::new(),
-                                problem: text.to_owned(),
-                                expected:
-                                    "names or numbers the installed game has (see: kh2create list attacks, kh2create list spells)"
-                                        .into(),
-                            },
-                        ));
-                        break;
-                    }
+            for (file, set, name, text) in &made {
+                if let Some(problem) = built_problem(set, name, text, &read) {
+                    problems.push((file.clone(), problem));
                 }
             }
             Ok(())
@@ -287,7 +267,7 @@ pub fn check(folder: &Path) -> Checked {
     Checked {
         creations: made
             .into_iter()
-            .map(|(file, _, name)| format!("{file}: {name}"))
+            .map(|(file, _, name, _)| format!("{file}: {name}"))
             .collect(),
         problems,
         against_game,
@@ -600,12 +580,14 @@ fn set_problem(set: &data::creations::Set, read: &Read) -> Option<Problem> {
 /// `recipe::SPELLS` or one of `tables::TABLE_KINDS`): its first mistake as
 /// written, else, with the game's files (`read`), why it does not build
 /// against them. A language's message file the game does not have is
-/// passed over.
+/// passed over. `folder`: the mod's folder, for an attack's imported
+/// animation.
 pub fn recipe_problem(
     kind: &str,
     mod_name: &str,
     stem: &str,
     text: &[u8],
+    folder: Option<&Path>,
     read: Option<&Read>,
 ) -> Option<Problem> {
     if crate::tables::TABLE_KINDS.contains(&kind) {
@@ -615,7 +597,7 @@ pub fn recipe_problem(
         return item_problem(text, read);
     }
     let (set, name) = if kind == recipe::ATTACKS {
-        match recipe::attack(mod_name, stem, text) {
+        match attack_in(folder, mod_name, stem, text) {
             Ok(a) => {
                 let name = a.name.clone();
                 (data::creations::Set::new(vec![a], Vec::new()), name)
@@ -631,7 +613,39 @@ pub fn recipe_problem(
             Err(problem) => return Some(problem),
         }
     };
-    let read = read?;
+    built_problem(&set, &name, text, read?)
+}
+
+/// An attack recipe as the game reads it from a mod's folder: with the
+/// animation it imports, when it imports one.
+pub fn attack_in(
+    folder: Option<&Path>,
+    mod_name: &str,
+    stem: &str,
+    text: &[u8],
+) -> Result<data::creations::AttackCreation, Problem> {
+    let mut attack = recipe::attack(mod_name, stem, text)?;
+    if let Some(folder) = folder {
+        attack.clip = recipe::imported_clip(text, &|file: &str| {
+            let path = folder.join(file);
+            path.is_file()
+                .then(|| fs::read(&path).map_err(|e| e.to_string()))
+        })?;
+    }
+    Ok(attack)
+}
+
+/// Why a recipe's creations (`set`, named `name`) do not build against the
+/// game's files, or why a part of its timeline cannot play: the part named
+/// where it is known (`text`: the recipe, to find it).
+pub fn built_problem(
+    set: &data::creations::Set,
+    name: &str,
+    text: &[u8],
+    read: &Read,
+) -> Option<Problem> {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let value: serde_json::Value = serde_json::from_slice(text).unwrap_or_default();
     for path in set.files() {
         let old = match read(&path) {
             Ok(old) => old,
@@ -647,11 +661,146 @@ pub fn recipe_problem(
         if let Err(e) = set.apply(&path, &old, read) {
             let text = e.to_string();
             let text = text.strip_prefix(&format!("{name}: ")).unwrap_or(&text);
-            return Some(Problem {
-                field: String::new(),
-                problem: text.to_owned(),
-                expected: "names or numbers the installed game has".into(),
-            });
+            return Some(game_problem(text, &value));
+        }
+    }
+    timeline_problem(&value, read)
+}
+
+/// A building error as a problem with the part of the recipe it is about,
+/// where the error says which.
+fn game_problem(text: &str, recipe: &serde_json::Value) -> Problem {
+    use serde_json::Value;
+    let hits = recipe.get("hits").and_then(Value::as_array);
+    // The hit whose `like` the error names.
+    let hit_like = |wanted: &dyn Fn(&Value) -> bool| {
+        hits.and_then(|h| {
+            h.iter()
+                .position(|hit| hit.get("like").is_some_and(wanted))
+                .map(|i| format!("hits[{i}].like"))
+        })
+    };
+    let quoted = text.split('"').nth(1).unwrap_or("").to_owned();
+    let base_is = |s: &str| {
+        s.split('#')
+            .next()
+            .is_some_and(|b| b.trim().eq_ignore_ascii_case(&quoted))
+    };
+    let field = if text.starts_with("the game has no attack named") {
+        let named = |v: &Value| {
+            v.as_str()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case(&quoted))
+        };
+        if recipe.get("animation").is_some_and(named) {
+            "animation".to_owned()
+        } else if recipe.get("like").is_some_and(named) {
+            "like".to_owned()
+        } else {
+            hit_like(&|v: &Value| v.as_str().is_some_and(base_is)).unwrap_or_default()
+        }
+    } else if text.starts_with("the attack \"") && text.contains("hits of its own") {
+        hit_like(&|v: &Value| v.as_str().is_some_and(|s| s.contains('#') && base_is(s)))
+            .unwrap_or_default()
+    } else if let Some(row) = text.strip_prefix("the game has no attack row ") {
+        let row: u64 = row.trim().parse().unwrap_or(u64::MAX);
+        hit_like(&|v: &Value| v.as_u64() == Some(row)).unwrap_or_else(|| "hits".into())
+    } else if text.starts_with("the game has no attack ") {
+        "like".to_owned()
+    } else if (text.starts_with("motion ") && text.contains("is empty"))
+        || text.starts_with("the motion set has no motion")
+        || text.starts_with("the animation ")
+        || text.starts_with("the weapon has no motion")
+    {
+        "animation".to_owned()
+    } else if text.contains("speed cannot be changed") {
+        "speed".to_owned()
+    } else if text.contains("more triggers than a motion holds") {
+        "sounds".to_owned()
+    } else if recipe
+        .get("imported_animation")
+        .is_some_and(Value::is_object)
+    {
+        // (What is left for an attack with its own animation is the
+        // animation's: its joints, frames or skeleton.)
+        "imported_animation".to_owned()
+    } else {
+        String::new()
+    };
+    Problem {
+        field,
+        problem: text.to_owned(),
+        expected:
+            "names or numbers the installed game has (see: kh2create list attacks, kh2create list spells)"
+                .into(),
+    }
+}
+
+/// A timeline part the game's files cannot play: an effect file that is
+/// not the game's or has no such part, a sound past the end of its bank.
+fn timeline_problem(recipe: &serde_json::Value, read: &Read) -> Option<Problem> {
+    use serde_json::Value;
+    let list = |key: &str| {
+        recipe
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    for (i, e) in list("effects").iter().enumerate() {
+        let Some(file) = e.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let parts = read(file.trim()).ok().and_then(|bytes| {
+            let table = data::bar::read_bar(&bytes).ok()?;
+            let entry = table
+                .entries
+                .iter()
+                .find(|e| e.entry_type == 18 && e.size > 0)?;
+            let at = entry.offset as usize;
+            let pax =
+                data::object_effect::read_pax(bytes.get(at..at + entry.size as usize)?).ok()?;
+            Some(pax.elements.len())
+        });
+        match (parts, e.get("element").and_then(Value::as_u64)) {
+            (None, _) => {
+                return Some(Problem::new(
+                    &format!("effects[{i}].file"),
+                    &format!("names {file}, which is not one of the game's effect files"),
+                    "an effect file of the installed game (see the Studio's Effects tab)",
+                ));
+            }
+            (Some(count), Some(n)) if n as usize >= count => {
+                return Some(Problem::new(
+                    &format!("effects[{i}].element"),
+                    &format!("is part {n}, but the file has {count} parts"),
+                    &format!("a part from 0 to {}", count.saturating_sub(1)),
+                ));
+            }
+            _ => {}
+        }
+    }
+    for (i, s) in list("sounds").iter().enumerate() {
+        // (A bank kept inside an object's archive is read by the Studio.)
+        let Some(file) = s
+            .get("file")
+            .and_then(Value::as_str)
+            .filter(|f| !f.contains('#'))
+        else {
+            continue;
+        };
+        let Ok(bytes) = read(file) else { continue };
+        let Ok(bank) = data::scd::read(&bytes) else {
+            continue;
+        };
+        let count = bank.sound_count();
+        if let Some(n) = s.get("sound").and_then(Value::as_u64)
+            && n as usize >= count
+        {
+            return Some(Problem::new(
+                &format!("sounds[{i}].sound"),
+                &format!("is sound {n}, but its bank has {count} sounds"),
+                &format!("a sound from 0 to {}", count.saturating_sub(1)),
+            ));
         }
     }
     None

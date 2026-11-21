@@ -330,12 +330,12 @@ struct Mouse {
 }
 
 /// A recipe for the worker to check against the game: its number (the
-/// newest asked wins), kind, mod name, file stem and text.
-type CheckJob = (u64, &'static str, String, String, Vec<u8>);
+/// newest asked wins), kind, mod name, file stem, text and mod folder.
+type CheckJob = (u64, &'static str, String, String, Vec<u8>, PathBuf);
 
 enum FromWorker {
     Game(Box<Result<GameData, String>>),
-    Checked(u64, Option<String>),
+    Checked(u64, Option<recipe::Problem>),
 }
 
 /// The Studio's places (the centre of the window).
@@ -628,7 +628,11 @@ struct Kit {
     from_worker: Mutex<Receiver<FromWorker>>,
     /// The shown recipe's check: its number, and the problem found.
     asked: u64,
+    /// In the Studio's words (`builder::plain`).
     problem: Option<String>,
+    /// The recipe the problem is in and its part (`hits[0].like`; empty:
+    /// the whole recipe), for the move builder to mark the clip.
+    problem_at: Option<(PathBuf, String)>,
     checking: bool,
     /// A delete pressed once.
     armed: Option<PathBuf>,
@@ -1375,6 +1379,7 @@ fn check(k: &mut Kit) {
     k.asked += 1;
     k.checking = false;
     k.problem = None;
+    k.problem_at = None;
     let Some((file, kind)) = recipe_of(&k.sel) else {
         return;
     };
@@ -1394,7 +1399,8 @@ fn check(k: &mut Kit) {
         }
     };
     if let Some(problem) = written {
-        k.problem = Some(problem.sentence());
+        k.problem = Some(builder::plain(&problem));
+        k.problem_at = Some((file.to_path_buf(), problem.field));
         return;
     }
     // Text recipes change words the game has: as written is all there is
@@ -1403,7 +1409,9 @@ fn check(k: &mut Kit) {
         return;
     }
     if let Ok(to) = k.to_worker.lock()
-        && to.send((k.asked, kind, name, stem, text)).is_ok()
+        && to
+            .send((k.asked, kind, name, stem, text, pages::mod_of(file)))
+            .is_ok()
     {
         k.checking = true;
     }
@@ -1452,9 +1460,9 @@ fn worker(jobs: Receiver<CheckJob>, out: Sender<FromWorker>) {
         while let Ok(newer) = jobs.try_recv() {
             job = newer;
         }
-        let (asked, kind, name, stem, text) = job;
-        let found = kit::recipe_problem(kind, &name, &stem, &text, Some(&read));
-        let _ = out.send(FromWorker::Checked(asked, found.map(|p| p.sentence())));
+        let (asked, kind, name, stem, text, folder) = job;
+        let found = kit::recipe_problem(kind, &name, &stem, &text, Some(&folder), Some(&read));
+        let _ = out.send(FromWorker::Checked(asked, found));
     }
 }
 
@@ -1615,9 +1623,12 @@ fn test_in_game(k: &mut Kit, folder: &Path) {
     }
     let found = kit::check(folder);
     if let Some((file, problem)) = found.problems.first() {
+        if builder::stop_at(k, folder, file, problem) {
+            return;
+        }
         k.error = Some(ErrorCard {
             what: "The project cannot be played yet.".into(),
-            why: format!("In {file}: {}", problem.sentence()),
+            why: builder::plain_in(folder, file, problem),
             fix: Some(("Show it in the Studio".into(), Ui::Go(Place::Studio))),
             details: format!("{file}: {}", problem.sentence()),
         });
@@ -3098,7 +3109,10 @@ fn update(
             },
             FromWorker::Checked(asked, problem) if asked == k.asked => {
                 k.checking = false;
-                k.problem = problem;
+                k.problem = problem.as_ref().map(builder::plain);
+                k.problem_at = problem
+                    .zip(recipe_of(&k.sel))
+                    .map(|(p, (file, _))| (file.to_path_buf(), p.field));
             }
             FromWorker::Checked(..) => {}
         }
@@ -3727,6 +3741,7 @@ fn part() -> crate::host::Part {
         from_worker: Mutex::new(from_worker),
         asked: 0,
         problem: None,
+        problem_at: None,
         checking: false,
         armed: None,
         now: 0.,

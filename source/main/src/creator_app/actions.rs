@@ -235,12 +235,11 @@ pub fn stop_game(k: &mut Kit) {
 fn play_title(k: &mut Kit, folder: &Path) {
     let found = kit::check(folder);
     if let Some((file, problem)) = found.problems.first() {
-        fail(
-            k,
-            "The project cannot be played yet.",
-            format!("In {file}: {}", problem.sentence()),
-            None,
-        );
+        if super::builder::stop_at(k, folder, file, problem) {
+            return;
+        }
+        let why = super::builder::plain_in(folder, file, problem);
+        fail(k, "The project cannot be played yet.", why, None);
         return;
     }
     let dir = crate::launcher::install::data_dir();
@@ -949,6 +948,17 @@ fn export(k: &mut Kit) {
         );
         return;
     }
+    // A part the game cannot take is fixed before it is shared.
+    if let Some((file, problem)) = kit::check(&folder).problems.first() {
+        let why = super::builder::plain_in(&folder, file, problem);
+        fail(
+            k,
+            "Not ready to export yet.",
+            why,
+            Some(("Show it in the Studio".into(), Ui::Go(Place::Studio))),
+        );
+        return;
+    }
     match game_files_inside(&folder) {
         Ok(found) if !found.is_empty() => {
             fail(
@@ -1230,12 +1240,10 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 if let Some(folder) = &project {
                     let found = kit::check(folder);
                     if let Some((file, problem)) = found.problems.first() {
-                        fail(
-                            k,
-                            "The project cannot be played yet.",
-                            format!("In {file}: {}", problem.sentence()),
-                            None,
-                        );
+                        if !super::builder::stop_at(k, folder, file, problem) {
+                            let why = super::builder::plain_in(folder, file, problem);
+                            fail(k, "The project cannot be played yet.", why, None);
+                        }
                         return;
                     }
                 }
@@ -1520,12 +1528,11 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 );
             } else {
                 for (file, problem) in &found.problems {
-                    output::say(
-                        k,
-                        Level::Warn,
-                        From::Check,
-                        format!("{name}: {file}: {}", problem.sentence()),
-                    );
+                    let line = super::builder::plain_in(&folder, file, problem);
+                    output::say(k, Level::Warn, From::Check, format!("{name}: {line}"));
+                }
+                if let Some((file, problem)) = found.problems.first() {
+                    super::builder::stop_at(k, &folder, file, problem);
                 }
             }
             if !k.store.show_output {

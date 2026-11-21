@@ -1092,6 +1092,59 @@ pub const SPELL_SCHEMA: &str = r#"{
 }
 "#;
 
+/// One of a mod's files by its path in the mod: none when it is not there.
+pub type ModFile<'a> = dyn Fn(&str) -> Option<Result<Vec<u8>, String>> + 'a;
+
+/// The animation an attack recipe imports (`"imported_animation": { "file":
+/// "animations/x.glb", "clip": "Swing", "bones": { "joint": 12 } }`): the
+/// clip of that name in the mod's file (the first when none is named),
+/// with the joints put on bones by hand. `file` reads one of the mod's
+/// files by its path in the mod (none: it is not there). [rewrite design]
+pub fn imported_clip(
+    text: &[u8],
+    file: &ModFile,
+) -> Result<Option<data::clip_import::Clip>, Problem> {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let Ok(v) = serde_json::from_slice::<Value>(text) else {
+        return Ok(None);
+    };
+    let Some(block) = v.get("imported_animation").filter(|b| b.is_object()) else {
+        return Ok(None);
+    };
+    let problem = |why: &str| {
+        Problem::new(
+            "imported_animation",
+            why,
+            "{ \"file\": \"animations/<name>.glb\", \"clip\": \"<its name>\" }",
+        )
+    };
+    let name = block
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or_else(|| problem("names no file"))?;
+    let bytes = file(name)
+        .ok_or_else(|| problem(&format!("names {name}, which is not in the mod")))?
+        .map_err(|e| problem(&format!("{name} could not be read: {e}")))?;
+    let model = crate::import::read_gltf(&bytes).map_err(|e| problem(&e))?;
+    let wanted = block.get("clip").and_then(Value::as_str);
+    let index = match wanted {
+        Some(clip) => model
+            .clips
+            .iter()
+            .position(|c| c.name == clip)
+            .ok_or_else(|| problem(&format!("{name} has no animation named {clip}")))?,
+        None => 0,
+    };
+    let mut clip = crate::import::clip(&model, index).map_err(|e| problem(&e))?;
+    if let Some(bones) = block.get("bones").and_then(Value::as_object) {
+        clip.map = bones
+            .iter()
+            .filter_map(|(name, b)| Some((name.clone(), usize::try_from(b.as_u64()?).ok()?)))
+            .collect();
+    }
+    Ok(Some(clip))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

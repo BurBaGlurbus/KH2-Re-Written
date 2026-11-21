@@ -87,3 +87,46 @@ and logs; the scratch mods dirs `game-*` and `mods-*`; `clip.ps1`, `keys-copied-
 
 Verdict: PASS for the checks above; NOT RUN rows stay open. Next: each enemy type through the roster tour with a
 shaped move; a held-button carrier; per-hit rows for spells.
+
+## Follow-up: "no hit timing to model on" and the Test/Play/Check sweep (2026-11-21)
+
+Owner report: Play on a new ability (animation 67, like `ground-5`, one Keyblade hit like `upper-slash`) stopped with
+"the weapon's motion has no hit timing to model on (expected ... see: kh2create list ...)". Cause:
+`data::creations::retime_hits` modelled the new hit windows on the copied weapon slot's trigger table, and Sora's
+weapon slot for animation 67 has none. Changes:
+
+1. **A weapon slot without triggers takes the timeline's hits.** `retime_hits` makes a trigger table when the slot has
+   none (as the body side already did); a window's attack shape is the copied slot's first old window's, else the
+   shape of the swing the hit is `like` (`hit_source`, any of the weapon set's windows of that row), else the set's
+   first Keyblade window. A weapon set with no motion at the animation's number (bodies 54, 133, 139) holds the
+   Keyblade in the hand as the first hit's swing holds it, for the body's length (at the move's speed).
+2. **Problems name their part.** `creator::kit::built_problem` maps building errors to the recipe field
+   (`animation`, `speed`, `like`, `hits[i].like`, `sounds`, `imported_animation`); `timeline_problem` checks each
+   effect's file is one of the game's effect files with that part, and a sound's number against its bank (plain
+   `se/*.scd` files). The check reads an attack's imported animation from the mod folder
+   (`recipe::imported_clip`, shared with the game's loader) so a bad import is found before Play.
+3. **In the builder, at the clip.** `builder::plain` turns a problem into a plain sentence (no field paths, file
+   paths, `kh2create list` hints or reader wording); the background check, Play, Reload, Check the project and
+   Share's Export use it (error cards name the recipe, not its file). A problem in the open move (or one of its
+   variants, which is opened) outlines its clip on the timeline with the sentence beside it, chooses the clip and puts
+   the sentence at the top of the inspector, and Play stops there with a toast. Clips that play only in the preview
+   are drawn fainter with the reason as their tooltip and in the inspector: a sound whose bank the test room does not
+   load; a spell's Next press and Can act rules. Export now runs the project check first.
+4. Smaller: `"imported_animation": null` no longer labels the Animation clip "Your own animation"; the preview's
+   effect-mesh layer is set with `try_insert` (one Studio run panicked when an effect mesh was despawned in the same
+   frame; seen once, not reproduced in four more runs).
+
+| Check | Result |
+| --- | --- |
+| `a_weapon_slot_without_triggers_takes_the_timeline_hit` (synthetic weapon set: slot with no trigger entry + timeline hit → window 24..40, new row, shape of the `like` swing) | PASS |
+| `kh2create check` on a copy of the owner's project | PASS ("The mod is good"; before: the error above) |
+| Sweep, `kh2create check` against the install: all 80 pickable animations + the 37 game attacks as animation (118 recipes); 80 animations x speed 1.5 and 0.5 with every hit, sound, rule, camera, push and effect preset kind (160); 36 spell recipes (6 kinds x 3 tiers, with and without timelines); typed animation numbers 0-299 not in the picker (220) | PASS: 0 failures except a recipe with no hits (stopped, "A move needs one to eight hits") and typed numbers whose body motion is empty (217, stopped at the Animation clip); before the fix 50 of the 118 failed with this error |
+| Every palette effect file (38) with no part / part 0 / part 52, every sound bank file (432) with sounds 0 / 3 / 400 (throwaway test, not committed) | PASS: all files read; parts past a file's end and sounds past a bank's end are stopped with a plain message |
+| Growth tour, owner's Key Flash unchanged (`keyflash1`, `keyflash2`): motion 211 at ticks 400 and 470, sounds 500058 / shaped 500011, both effects, camera shake, push, rules; first press whiffs (Sora faces away from the Shadow in this tour); second press's Keyblade window hit the Shadow with the new row 2067 at tick 493 (`hit`, combo 2, Blow, dead); Air variant motion 210 at 575 | PASS |
+| Same with the hit given a ring shape (`keyflash-ring`): volume row 2067 at 423, `hit` at 427 | PASS |
+| Studio (private scratch `r8/`): the owner's project opened, Check the project → "every part reads right", no mark; a copy with effect 2 part 999 → clip outlined with "Effect 2 shows part 999, but its file has 57 parts (0 to 56). Pick another part in the inspector.", Play (F5) stops there with the clip chosen | PASS |
+| Imported animations through the new check: owner's project has no import in its recipes; a bad import path checked only by reading the code path | NOT RUN |
+| Full test suite (by instruction) | NOT RUN |
+
+Verdict: PASS for the rows above; NOT RUN rows stay open. The owner's project needs no change: reopen it and press
+Play.

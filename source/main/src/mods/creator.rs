@@ -47,58 +47,18 @@ pub(super) fn read(
     )
 }
 
-/// The animation an attack recipe imports (`"imported_animation": { "file":
-/// "animations/x.glb", "clip": "Swing", "bones": { "joint": 12 } }`): the
-/// clip of that name in the mod's file (the first when none is named),
-/// with the joints put on bones by hand. [rewrite design]
+/// The animation an attack recipe imports (`creator::recipe::imported_clip`),
+/// from the mod's own files.
 fn imported_clip(
     contents: &Contents,
     text: &[u8],
 ) -> Result<Option<data::clip_import::Clip>, ::creator::recipe::Problem> {
-    use serde_json::Value;
-    let text = text.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(text);
-    let Ok(v) = serde_json::from_slice::<Value>(text) else {
-        return Ok(None);
-    };
-    let Some(block) = v.get("imported_animation").filter(|b| b.is_object()) else {
-        return Ok(None);
-    };
-    let problem = |why: &str| {
-        ::creator::recipe::Problem::new(
-            "imported_animation",
-            why,
-            "{ \"file\": \"animations/<name>.glb\", \"clip\": \"<its name>\" }",
-        )
-    };
-    let file = block
-        .get("file")
-        .and_then(Value::as_str)
-        .ok_or_else(|| problem("names no file"))?;
-    let (_, source) = contents
-        .iter()
-        .find(|(p, _)| p.eq_ignore_ascii_case(file))
-        .ok_or_else(|| problem(&format!("names {file}, which is not in the mod")))?;
-    let bytes = source
-        .read(256 << 20)
-        .map_err(|e| problem(&format!("{file} could not be read: {e}")))?;
-    let model = ::creator::import::read_gltf(&bytes).map_err(|e| problem(&e))?;
-    let wanted = block.get("clip").and_then(Value::as_str);
-    let index = match wanted {
-        Some(name) => model
-            .clips
+    ::creator::recipe::imported_clip(text, &|file: &str| {
+        let (_, source) = contents
             .iter()
-            .position(|c| c.name == name)
-            .ok_or_else(|| problem(&format!("{file} has no animation named {name}")))?,
-        None => 0,
-    };
-    let mut clip = ::creator::import::clip(&model, index).map_err(|e| problem(&e))?;
-    if let Some(bones) = block.get("bones").and_then(Value::as_object) {
-        clip.map = bones
-            .iter()
-            .filter_map(|(name, b)| Some((name.clone(), usize::try_from(b.as_u64()?).ok()?)))
-            .collect();
-    }
-    Ok(Some(clip))
+            .find(|(p, _)| p.eq_ignore_ascii_case(file))?;
+        Some(source.read(256 << 20).map_err(|e| e.to_string()))
+    })
 }
 
 /// The same for the spells of `create/magic`.

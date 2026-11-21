@@ -1215,7 +1215,9 @@ pub fn system(
     // Every effect mesh made here (the look's and the placed ones) is the
     // preview camera's.
     for e in &fx_fresh {
-        commands.entity(e).insert(RenderLayers::layer(LAYER));
+        // (`try_insert`: an effect mesh the effect pool let go of this
+        // frame is gone by the time the command runs.)
+        commands.entity(e).try_insert(RenderLayers::layer(LAYER));
         // (Seen from the next picture on.)
         k.preview.dirty = true;
     }

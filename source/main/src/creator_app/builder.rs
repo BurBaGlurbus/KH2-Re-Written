@@ -185,6 +185,261 @@ pub struct Clip {
     pub index: usize,
 }
 
+// ---------------------------------------------------------------------------
+// Problems the check finds, at their clips.
+
+/// A recipe field path (`hits[0].like`) as its list, place and the rest.
+fn field_parts(field: &str) -> (&str, Option<usize>, &str) {
+    let (head, rest) = field.split_once('.').unwrap_or((field, ""));
+    match head.split_once('[') {
+        Some((list, at)) => (list, at.trim_end_matches(']').parse().ok(), rest),
+        None => (head, None, rest),
+    }
+}
+
+/// The track (and clip) a problem's field is about.
+pub fn problem_clip(field: &str) -> Option<(Track, Option<usize>)> {
+    let (list, index, _) = field_parts(field);
+    let track = match list {
+        "animation" | "speed" | "imported_animation" => {
+            return Some((Track::Animation, Some(0)));
+        }
+        "hits" => Track::Hitbox,
+        "effects" => Track::Effect,
+        "sounds" => Track::Sound,
+        "movement" => Track::Movement,
+        "rules" => Track::Rule,
+        "camera" => Track::Camera,
+        "programs" => Track::GameMove,
+        _ => return None,
+    };
+    Some((track, index))
+}
+
+/// The numbers written in a sentence, in order.
+fn numbers_in(text: &str) -> Vec<u64> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|w| w.parse().ok())
+        .collect()
+}
+
+/// A problem the check found, in the Studio's words: what is wrong with
+/// which part and what to change. No field paths, file paths, command
+/// line hints or reader wording (`Problem::sentence` is the command
+/// line's).
+pub fn plain(p: &creator::recipe::Problem) -> String {
+    let (list, index, rest) = field_parts(&p.field);
+    let n = index.map_or(1, |i| i + 1);
+    let what = |rest: &str| match rest.split('.').next().unwrap_or("") {
+        "frames" | "frame" => "frames",
+        "tint" => "colour",
+        "scale" => "size",
+        "offset" | "at" => "place",
+        "push" => "distance",
+        "strength" => "strength",
+        "volume" | "start" | "fade_in" | "fade_out" => "volume or fade",
+        "bank" => "bank",
+        "power" => "power",
+        "element" => "element",
+        "shape" => "size, place or flight",
+        _ => "setting",
+    };
+    let numbers = numbers_in(&p.problem);
+    match (list, rest) {
+        ("hits", "") if index.is_none() => {
+            "A move needs one to eight hits: drag a hit from the Hits tab onto the timeline, or delete one past the eighth.".into()
+        }
+        ("hits", "like") => format!(
+            "Hit {n} copies a hit the game does not have. Drop a hit from the Hits tab in its place."
+        ),
+        ("hits", _) => format!(
+            "Hit {n}: its {} is out of range. Change it in the inspector.",
+            what(rest)
+        ),
+        ("effects", "file") if p.problem.starts_with("names") => format!(
+            "Effect {n} is not one of the game's effects. Drop an effect from the Effects tab in its place."
+        ),
+        ("effects", "file") => {
+            format!("Effect {n} has no effect chosen. Drop one from the Effects tab in its place.")
+        }
+        ("effects", "element") => match numbers.as_slice() {
+            [part, count, ..] => format!(
+                "Effect {n} shows part {part}, but its file has {count} parts (0 to {}). Pick another part in the inspector.",
+                count.saturating_sub(1)
+            ),
+            _ => format!("Effect {n}: its part is not in its file. Pick another in the inspector."),
+        },
+        ("effects", _) => format!(
+            "Effect {n}: its {} is out of range. Change it in the inspector.",
+            what(rest)
+        ),
+        ("sounds", "") if index.is_none() => "This move has more sounds and rules than one animation holds. Delete some.".into(),
+        ("sounds", "sound") => match numbers.as_slice() {
+            [sound, count, ..] => format!(
+                "Sound {n} is sound {sound}, but its bank has {count} sounds (0 to {}). Pick another sound in the inspector.",
+                count.saturating_sub(1)
+            ),
+            _ => format!("Sound {n} is not in its bank. Pick another sound in the inspector."),
+        },
+        ("sounds", _) => format!(
+            "Sound {n}: its {} is out of range. Change it in the inspector.",
+            what(rest)
+        ),
+        ("movement", _) => format!(
+            "Push {n}: its {} is out of range (a push reaches at most 3000 units). Change it in the inspector.",
+            what(rest)
+        ),
+        ("rules", "kind") => format!(
+            "Rule {n} is not a rule the game knows. Drop a rule from the Moves tab in its place."
+        ),
+        ("rules", _) => format!(
+            "Rule {n}: its {} is out of range. Change it in the inspector.",
+            what(rest)
+        ),
+        ("camera", "kind") => format!(
+            "Camera {n} is neither a look nor a shake. Drop one from the Moves tab in its place."
+        ),
+        ("camera", _) => format!(
+            "Camera {n}: its {} is out of range. Change it in the inspector.",
+            what(rest)
+        ),
+        ("programs", _) => format!(
+            "Game move {n} is not one of the game's spells. Drop one from the Moves tab in its place."
+        ),
+        ("animation", _) => "This animation is not one Sora can play in the game. Pick another for the Animation clip, or drop a game move from the Moves tab.".into(),
+        ("speed", _) => "This animation cannot play at another speed in the game. Set the Animation clip's speed back to 1.".into(),
+        ("imported_animation", _) => {
+            let why = p
+                .problem
+                .split_whitespace()
+                .filter(|w| !w.contains('/') && !w.contains('\\'))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "Your own animation cannot be used ({why}). Import it again on the Animation clip, or pick one of the game's."
+            )
+        }
+        ("like", _) => "The attack this move goes ahead of is not one the game has. Pick another under Goes ahead of.".into(),
+        ("when", _) => "A condition of this move is out of range. Change it under Conditions.".into(),
+        ("unlock", _) => "The ability that unlocks this move is not written right. Change it in the Basics step.".into(),
+        ("name", _) => "The name is not written right. Change it in the Basics step.".into(),
+        _ if p.problem.starts_with("the file is not valid JSON") => {
+            "The move's text has a typing mistake. Undo the last change, or fix it in the code view.".into()
+        }
+        _ if p.problem.starts_with("the game's file") => {
+            "The game's files could not be read. Check the game folder in Settings, then try again.".into()
+        }
+        _ => {
+            // The reader's own words, its hints and file paths left out.
+            let text = p.problem.split(" (see:").next().unwrap_or(&p.problem);
+            let words: Vec<&str> = text
+                .split_whitespace()
+                .filter(|w| !w.contains('/') && !w.contains('\\'))
+                .collect();
+            let mut text = words.join(" ");
+            if let Some(first) = text.get(..1) {
+                text = first.to_uppercase() + &text[1..];
+            }
+            if p.field.is_empty() {
+                format!("{text}.")
+            } else {
+                format!("{}: {text}.", p.field.replace('_', " "))
+            }
+        }
+    }
+}
+
+/// A problem with a recipe of a project, in the Studio's words, named by
+/// the recipe's own name rather than its file.
+pub fn plain_in(folder: &Path, file: &str, p: &creator::recipe::Problem) -> String {
+    let v = pages::load(&folder.join(file));
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| stem(file).replace('-', " "));
+    format!("{name}: {}", plain(p))
+}
+
+/// When the problem is in the move open in the builder (or one of its
+/// variants): that recipe is shown, the clip it is about chosen and
+/// marked with the plain message beside it, and a toast says so. True when
+/// it was.
+pub fn stop_at(k: &mut Kit, folder: &Path, file: &str, p: &creator::recipe::Problem) -> bool {
+    if !active(k) {
+        return false;
+    }
+    let Some((open_file, _)) = open(k) else {
+        return false;
+    };
+    let path = folder.join(file);
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || std::fs::canonicalize(a)
+                .ok()
+                .zip(std::fs::canonicalize(b).ok())
+                .is_some_and(|(a, b)| a == b)
+    };
+    if !same(&open_file, &path) {
+        let Some((variant, _)) = variants(&open_file)
+            .into_iter()
+            .find(|(f, _)| same(f, &path))
+        else {
+            return false;
+        };
+        open_variant(k, variant);
+    }
+    let Some((file, _)) = open(k) else {
+        return false;
+    };
+    // The clip chosen (its settings in the inspector), then its mark.
+    if let Some((track, Some(index))) = problem_clip(&p.field) {
+        run(k, Do::Select(Some(Clip { track, index })));
+    }
+    let words = plain(p);
+    k.problem = Some(words.clone());
+    k.problem_at = Some((file, p.field.clone()));
+    super::actions::toast(k, format!("Fix the marked clip first: {words}"), None);
+    true
+}
+
+/// The problem marked in the open move: its track and clip, and its words.
+fn marked(k: &Kit, file: &Path) -> Option<(Track, Option<usize>, String)> {
+    let words = k.problem.clone()?;
+    let (at, field) = k.problem_at.as_ref()?;
+    if at != file {
+        return None;
+    }
+    let (track, index) = problem_clip(field)?;
+    Some((track, index, words))
+}
+
+/// A clip that plays in the Studio's preview but not in the game (or not
+/// in the test room), and why. [rewrite design]
+fn preview_only(v: &Value, make: Make, clip: Clip) -> Option<String> {
+    let item = clip
+        .track
+        .list()
+        .and_then(|l| v.get(l)?.as_array()?.get(clip.index));
+    match clip.track {
+        Track::Sound => {
+            let bank = item?.get("bank")?.as_u64()? as u16;
+            (!banks().is_empty() && !resident(bank)).then(|| {
+                format!(
+                    "Preview only in the test room: bank {bank} is not loaded there. In the game it plays only where that bank is loaded."
+                )
+            })
+        }
+        Track::Rule if make == Make::Magic => {
+            let kind = item?.get("kind")?.as_str()?;
+            (kind != "invincible").then(|| {
+                "Preview only: a cast has no combo window of its own, so Next press and Can act do nothing in the game.".to_owned()
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The builder's buttons and keys.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
@@ -412,7 +667,8 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
         },
         frames: [0., animation_length(k, v, make)],
         name: match make {
-            Make::Ability => match v.get("imported_animation") {
+            // (`"imported_animation": null` is the game's animation.)
+            Make::Ability => match v.get("imported_animation").filter(|b| b.is_object()) {
                 Some(_) => "Your own animation".into(),
                 None => pages::shown(v.get("animation")),
             },
@@ -3536,6 +3792,8 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
     };
     let view_from_zero = g.first <= 0.5;
     let stack = stacked(shown);
+    let mark = open(k).and_then(|(file, _)| marked(k, &file));
+    let mut mark_at: Option<Rect> = None;
     for s in shown {
         let mut f = s.frames;
         if let Some(d) = drag
@@ -3575,6 +3833,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         let chosen = k.builder.sel.contains(&s.clip);
         let colour = s.clip.track.colour();
         let hot = c.mouse.is_some_and(|m| inside(cr, m));
+        let only = preview_only(v, make, s.clip);
         c.round(
             cr,
             5.,
@@ -3583,10 +3842,21 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
                 0.92
             } else if hot {
                 0.62
+            } else if only.is_some() {
+                0.28
             } else {
                 0.48
             },
         );
+        if mark
+            .as_ref()
+            .is_some_and(|m| m.0 == s.clip.track && m.1 == Some(s.clip.index))
+        {
+            mark_at = Some(cr);
+        }
+        if let Some(why) = only {
+            c.cuts.push((cr, why));
+        }
         if chosen {
             c.round([cr[0], cr[1] + cr[3] - 2., cr[2], 2.], 1., theme::INK, 0.9);
         }
@@ -3620,6 +3890,46 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
                 1.,
             );
         }
+    }
+    // The clip the check found a problem in: outlined, with what to change
+    // beside it (all of it on hover and in the inspector).
+    if let Some((track, _, words)) = &mark {
+        let cr = mark_at.unwrap_or([g.lanes_x, g.lane(*track) + 4., 6., g.lane_h - 8.]);
+        let edge = 1.5;
+        for r in [
+            [cr[0] - edge, cr[1] - edge, cr[2] + 2. * edge, edge],
+            [cr[0] - edge, cr[1] + cr[3], cr[2] + 2. * edge, edge],
+            [cr[0] - edge, cr[1], edge, cr[3]],
+            [cr[0] + cr[2], cr[1], edge, cr[3]],
+        ] {
+            c.fill(r, theme::WARN, 1.);
+        }
+        let size = 11.5;
+        let room = (g.lanes_x + g.lanes_w - cr[0] - 8.).max(160.);
+        let text = c.fit(Face::Body, size, words, room.min(560.) - 30.);
+        let w = c.measure(Face::Body, size, &text) + 30.;
+        let x = cr[0].min(g.lanes_x + g.lanes_w - w).max(g.lanes_x);
+        let below = cr[1] + cr[3] + 3.;
+        let y = if below + 20. <= lanes_bottom {
+            below
+        } else {
+            cr[1] - 23.
+        };
+        let tip = [x, y, w, 20.];
+        c.round(grow(tip, 1.), 6., theme::WARN, 1.);
+        c.round(tip, 5., theme::BG, 0.97);
+        c.icon(Icon::Warn, [x + 11., y + 10.], 9., theme::WARN, 1.);
+        c.write(
+            Face::Body,
+            size,
+            [x + 22., c.mid(y, 20., size)],
+            0.,
+            &text,
+            theme::INK,
+            1.,
+        );
+        c.cuts.push((tip, words.clone()));
+        c.cuts.push((cr, words.clone()));
     }
     // A snap: a short guide on the frame it took.
     if let Some((f, at)) = k.builder.snapped
@@ -3915,20 +4225,34 @@ fn inspector(k: &Kit, c: &mut Ctx, r: Rect, make: Make, shown: &[Shown]) {
         1.,
     );
     let (ok, why) = reach(make, track);
-    let (icon, colour) = if ok {
+    let (mut icon, mut colour) = if ok {
         (Icon::Check, theme::GOOD)
     } else {
         (Icon::Info, theme::WARN)
     };
+    let mut why = why.to_owned();
+    let v = open(k).map(|(file, _)| (pages::load(&file), file));
+    let mark = v.as_ref().and_then(|(_, file)| marked(k, file));
+    if let Some((_, _, words)) = mark.filter(|m| match sel {
+        Some(s) => m.0 == s.track && m.1 == Some(s.index),
+        None => m.1.is_none() || m.0 == Track::Animation,
+    }) {
+        (icon, colour, why) = (Icon::Warn, theme::WARN, words);
+    } else if let Some(only) = sel
+        .zip(v.as_ref())
+        .and_then(|(s, (v, _))| preview_only(v, make, s))
+    {
+        (icon, colour, why) = (Icon::Info, theme::WARN, only);
+    }
     c.icon(icon, [r[0] + 20., r[1] + 52.], 10., colour, 1.);
     let line_h = c.para(
         Face::Plain,
         11.5,
         [r[0] + 32., r[1] + 44.],
         r[2] - 44.,
-        why,
+        &why,
         colour,
-        3,
+        4,
     );
     let top = r[1] + 50. + line_h + 8.;
     let row_h = 34.;

@@ -909,42 +909,118 @@ pub fn with_move_triggers(slot: &[u8], timeline: &MoveTimeline) -> io::Result<Ve
 }
 
 /// A weapon motion slot with its hit windows replaced by `hits` (each with
-/// its attack row's id); a window's second number, the attack shape, is
-/// the first old window's.
-fn retime_hits(slot: &[u8], hits: &[(&Hit, u16)]) -> io::Result<Vec<u8>> {
+/// its attack row's id and the attack shape to use when the slot has no
+/// window of its own); a window's second number, the attack shape, is the
+/// first old window's. A slot with no trigger table gets one: a hit placed
+/// on the builder's timeline has its own frames and never needs the copied
+/// motion to carry hit timing. [rewrite design]
+fn retime_hits(slot: &[u8], hits: &[(&Hit, u16, i16)]) -> io::Result<Vec<u8>> {
     let mut archive = bar::parse_bar(slot)?;
-    let triggers = archive
-        .items
-        .iter_mut()
-        .find(|item| {
-            item.entry_type == 16 && matches!(&item.data, BarData::Bytes(b) if !b.is_empty())
-        })
-        .ok_or_else(|| invalid("the weapon's motion has no hit timing to model on"))?;
-    let BarData::Bytes(bytes) = &triggers.data else {
-        unreachable!("found by its bytes")
+    let at = archive.items.iter().position(|item| {
+        item.entry_type == TRIGGERS && matches!(&item.data, BarData::Bytes(b) if !b.is_empty())
+    });
+    if at.is_none() && hits.is_empty() {
+        return Ok(slot.to_vec());
+    }
+    let mut table = match at.map(|i| &archive.items[i].data) {
+        Some(BarData::Bytes(b)) => motion_trigger::read(b)?,
+        _ => motion_trigger::MotionTriggers {
+            declared_frame_offset: 4,
+            sequential_frame_offset: 4,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            trailing_bytes: Vec::new(),
+        },
     };
-    let mut table = motion_trigger::read(bytes)?;
-    let shape = table
+    let old_shape = table
         .ranges
         .iter()
         .find(|r| r.trigger == HIT_TRIGGER)
-        .and_then(|r| r.parameters.get(1).copied())
-        .unwrap_or(0);
+        .and_then(|r| r.parameters.get(1).copied());
     table.ranges.retain(|r| r.trigger != HIT_TRIGGER);
-    for (i, (hit, id)) in hits.iter().enumerate() {
+    for (i, (hit, id, shape)) in hits.iter().enumerate() {
         table.ranges.insert(
             i,
             RangeTrigger {
                 start_frame: hit.frames[0],
                 end_frame: hit.frames[1],
                 trigger: HIT_TRIGGER,
-                parameters: vec![*id as i16, shape],
+                parameters: vec![*id as i16, old_shape.unwrap_or(*shape)],
             },
         );
     }
-    triggers.data = BarData::Bytes(motion_trigger::write(&table));
+    if table.ranges.len() > 255 {
+        return Err(invalid("the move has more triggers than a motion holds"));
+    }
+    let bytes = BarData::Bytes(motion_trigger::write(&table));
+    match at {
+        Some(i) => archive.items[i].data = bytes,
+        None => {
+            let name = archive.items.first().map_or(*b"DUMM", |i| i.name_bytes);
+            archive.items.push(BarItem {
+                entry_type: TRIGGERS,
+                index: 0,
+                name_bytes: name,
+                data: bytes,
+            });
+        }
+    }
     archive.layout = None;
     Ok(bar::write_bar(&archive))
+}
+
+/// The first weapon slot of `set` with a hit window of attack row `row`:
+/// its motion number and the window's attack shape. With no such window,
+/// the set's first hit window of any row (a Keyblade swing's shape).
+fn hit_source(set: &[u8], row: u16) -> Option<(u16, i16)> {
+    let inventory = bar::read_bar(set).ok()?;
+    let mut any = None;
+    for (i, e) in inventory.entries.iter().enumerate() {
+        if e.offset <= 0 || e.size == 0 {
+            continue;
+        }
+        let Some(anb) = set.get(e.offset as usize..e.offset as usize + e.size as usize) else {
+            continue;
+        };
+        for table in motion_trigger::inspect_anb(anb).unwrap_or_default() {
+            for r in table
+                .records
+                .ranges
+                .iter()
+                .filter(|r| r.trigger == HIT_TRIGGER)
+            {
+                let found = ((i / 4) as u16, r.parameters.get(1).copied().unwrap_or(0));
+                if r.parameters.first().copied() == Some(row as i16) {
+                    return Some(found);
+                }
+                any = any.or(Some(found));
+            }
+        }
+    }
+    any
+}
+
+/// Whether motion `number` of a motion set has a filled slot.
+fn has_motion(set: &[u8], number: u16) -> io::Result<bool> {
+    let inventory = bar::read_bar(set)?;
+    Ok((0..4)
+        .filter_map(|v| inventory.entries.get(usize::from(number) * 4 + v))
+        .any(|e| e.offset > 0 && e.size > 0))
+}
+
+/// A body motion's length in sixtieths of a second.
+fn motion_frames(set: &[u8], number: u16) -> io::Result<usize> {
+    let inventory = bar::read_bar(set)?;
+    let slot = (0..4)
+        .filter_map(|v| inventory.entries.get(usize::from(number) * 4 + v))
+        .find(|e| e.offset > 0 && e.size > 0)
+        .and_then(|e| set.get(e.offset as usize..e.offset as usize + e.size as usize))
+        .ok_or_else(|| invalid(format!("the animation {number} is not in the game")))?;
+    let [first, last, rate] = motion_window(slot)?;
+    if rate.is_nan() || rate <= 0. || last <= first {
+        return Err(invalid(format!("the animation {number} has no length")));
+    }
+    Ok(((last - first.max(0.)) * 60. / rate).round() as usize)
 }
 
 impl Set {
@@ -1456,12 +1532,65 @@ impl Set {
             if path == a.weapon_set {
                 // A hit with a volume of its own is the move runner's, not
                 // a weapon window.
-                let hits: Vec<(&Hit, u16)> = a
+                // Each window's shape where the copied slot has none: the
+                // one the swing the hit is like uses.
+                let hits: Vec<(&Hit, u16, i16)> = a
                     .hits
                     .iter()
                     .zip(n.attacks.iter().copied())
-                    .filter(|(h, _)| h.shape.is_none())
+                    .zip(n.hit_rows.iter().copied())
+                    .filter(|((h, _), _)| h.shape.is_none())
+                    .map(|((h, id), row)| (h, id, hit_source(&out, row).map_or(0, |s| s.1)))
                     .collect();
+                if !has_motion(&out, n.animation).map_err(named)? {
+                    // The weapon has no motion of its own for this
+                    // animation: it is held in the hand as the swing the
+                    // first hit is like holds it at its start, for the
+                    // body's length. [rewrite design]
+                    let from = n
+                        .hit_rows
+                        .first()
+                        .and_then(|row| hit_source(&out, *row))
+                        .or_else(|| hit_source(&out, u16::MAX))
+                        .map(|s| s.0)
+                        .ok_or_else(|| named(invalid("the weapon has no motion to hold")))?;
+                    let (frames, speed) = match &a.clip {
+                        Some(clip) => (clip.frames.len(), 1.),
+                        None => {
+                            let body = read(&a.body_set).map_err(named)?;
+                            let frames = motion_frames(&body, n.animation).map_err(named)?;
+                            (frames, speed.max(0.01))
+                        }
+                    };
+                    let frames = (frames as f32 / speed).round() as usize;
+                    let at = |f: i16| {
+                        if f < 0 {
+                            f
+                        } else {
+                            (f32::from(f) / speed).round().min(f32::from(i16::MAX)) as i16
+                        }
+                    };
+                    let timed: Vec<Hit> = hits
+                        .iter()
+                        .map(|(h, ..)| Hit {
+                            frames: h.frames.map(at),
+                            ..(*h).clone()
+                        })
+                        .collect();
+                    let hits: Vec<(&Hit, u16, i16)> = timed
+                        .iter()
+                        .zip(&hits)
+                        .map(|(h, (_, id, shape))| (h, *id, *shape))
+                        .collect();
+                    let model = a.weapon_set.replace(".mset", ".mdlx");
+                    let skin =
+                        crate::clip_import::skinning_of_file(&read(&model)?).map_err(named)?;
+                    out = copy_motion(&out, from, n.motion, &|slot| {
+                        retime_hits(&held_weapon(slot, &skin, frames)?, &hits)
+                    })
+                    .map_err(named)?;
+                    continue;
+                }
                 match &a.clip {
                     // The body plays an imported animation: the weapon is
                     // held in the hand joint as the copied motion holds it
@@ -2372,6 +2501,97 @@ mod tests {
             with_move_triggers(&slot(true), &MoveTimeline::default()).unwrap(),
             slot(true)
         );
+    }
+
+    /// A weapon motion whose slot carries no trigger table (as Sora's
+    /// animation 67 has none) still takes a hit placed on the timeline: the
+    /// copy gets a table with the hit's own window, its new row, and the
+    /// shape of the swing the hit is like (found in another motion).
+    #[test]
+    fn a_weapon_slot_without_triggers_takes_the_timeline_hit() {
+        let slot = |triggers: Option<motion_trigger::MotionTriggers>| {
+            let mut items = vec![BarItem {
+                entry_type: MOTION,
+                index: 0,
+                name_bytes: *b"W000",
+                data: BarData::Bytes(vec![1, 2, 3, 4]),
+            }];
+            if let Some(t) = triggers {
+                items.push(BarItem {
+                    entry_type: TRIGGERS,
+                    index: 0,
+                    name_bytes: *b"W000",
+                    data: BarData::Bytes(motion_trigger::write(&t)),
+                });
+            }
+            bar::write_bar(&bar::Bar {
+                header_field_8: 0,
+                header_field_12: 0,
+                items,
+                layout: None,
+            })
+        };
+        // Motion 0: a swing with a window of row 130 on shape 7. Motion 1:
+        // a motion with no triggers at all.
+        let swing = motion_trigger::MotionTriggers {
+            declared_frame_offset: 4,
+            sequential_frame_offset: 4,
+            ranges: vec![RangeTrigger {
+                start_frame: 10,
+                end_frame: 18,
+                trigger: HIT_TRIGGER,
+                parameters: vec![130, 7],
+            }],
+            frames: Vec::new(),
+            trailing_bytes: Vec::new(),
+        };
+        let item = |bytes: Vec<u8>| BarItem {
+            entry_type: ANB,
+            index: 1,
+            name_bytes: *b"A000",
+            data: BarData::Bytes(bytes),
+        };
+        let empty = || item(Vec::new());
+        let set = bar::write_bar(&bar::Bar {
+            header_field_8: 0,
+            header_field_12: 0,
+            items: vec![
+                item(slot(Some(swing))),
+                empty(),
+                empty(),
+                empty(),
+                item(slot(None)),
+                empty(),
+                empty(),
+                empty(),
+            ],
+            layout: None,
+        });
+        let hit = Hit {
+            frames: [24, 40],
+            like: Pointer::Number(130),
+            power: Some(200),
+            element: None,
+            shape: None,
+        };
+        let shape = hit_source(&set, 130).map_or(0, |s| s.1);
+        assert_eq!(shape, 7);
+        let hits = [(&hit, 2000u16, shape)];
+        let out = copy_motion(&set, 1, 2, &|s| retime_hits(s, &hits)).unwrap();
+        let inventory = bar::read_bar(&out).unwrap();
+        let copied = &inventory.entries[8];
+        let anb = &out[copied.offset as usize..(copied.offset + copied.size as i32) as usize];
+        let tables = motion_trigger::inspect_anb(anb).unwrap();
+        assert_eq!(tables.len(), 1);
+        let windows: Vec<_> = tables[0]
+            .records
+            .ranges
+            .iter()
+            .map(|r| (r.start_frame, r.end_frame, r.trigger, r.parameters.clone()))
+            .collect();
+        assert_eq!(windows, vec![(24, 40, HIT_TRIGGER, vec![2000, 7])]);
+        // A copied motion with no hits on the weapon stays as it was.
+        assert_eq!(retime_hits(&slot(None), &[]).unwrap(), slot(None));
     }
 
     /// A synthetic item table of one Keyblade (id 41, count place 1, numbers
