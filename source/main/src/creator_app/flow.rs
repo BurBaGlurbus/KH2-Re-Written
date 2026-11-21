@@ -2206,6 +2206,12 @@ pub fn more_count(k: &Kit) -> usize {
 
 /// Opens the flow on a thing, at a step.
 pub fn open(k: &mut Kit, make: Make, file: PathBuf, step: usize) {
+    // An ability or a spell opens in the Ability Builder (its Move step);
+    // its name and numbers are the builder's own settings.
+    let step = match make.steps().iter().position(|s| *s == Step::Move) {
+        Some(at) if step == 0 => at,
+        _ => step,
+    };
     k.picker = false;
     k.flow = Some(Flow {
         make,

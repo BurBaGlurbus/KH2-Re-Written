@@ -557,10 +557,19 @@ fn blocks<'a>(
     }
 }
 
+/// A clip the Ability Builder switched off (`"off": true`): it stays in the
+/// recipe and is left out of the move.
+fn switched_off(block: &Map<String, Value>) -> bool {
+    block.get("off").and_then(Value::as_bool) == Some(true)
+}
+
 /// What the move builder adds: `effects`, `sounds`, `movement`, `rules`.
 fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
     let mut t = MoveTimeline::default();
     for (i, e) in blocks(map, "effects")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
         let at = format!("effects[{i}].");
         let file = e
             .get("file")
@@ -611,6 +620,9 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
         });
     }
     for (i, e) in blocks(map, "sounds")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
         let at = format!("sounds[{i}].");
         let frame = match e.get("frame") {
             Some(_) => number(e, &at, "frame", (0, 30_000), true)?.unwrap_or(0) as i16,
@@ -639,6 +651,9 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
         });
     }
     for (i, e) in blocks(map, "movement")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
         let at = format!("movement[{i}].");
         t.pushes.push(MovePush {
             frames: frames(e, &at)?,
@@ -646,6 +661,9 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
         });
     }
     for (i, e) in blocks(map, "camera")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
         let at = format!("camera[{i}].");
         let shake = match e.get("kind").and_then(Value::as_str) {
             Some("shake") => true,
@@ -665,6 +683,9 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
         });
     }
     for (i, e) in blocks(map, "rules")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
         let at = format!("rules[{i}].");
         let trigger = match e.get("kind").and_then(Value::as_str) {
             Some("invincible") => data::creations::RULE_INVINCIBLE,
@@ -1148,6 +1169,25 @@ pub fn imported_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clip switched off in the Ability Builder is left out of the move,
+    /// and the ones after it are read as before.
+    #[test]
+    fn a_switched_off_clip_is_left_out() {
+        let text = br#"{ "name": "New", "animation": 165, "like": 5,
+            "hits": [ { "frames": [8, 20], "like": 130 } ],
+            "effects": [ { "file": "magic/fire_1.mag", "frames": [10, 40], "off": true },
+                { "file": "magic/blizzard_1.mag", "frames": [12, 30], "label": "Ice", "colour": "blue" } ],
+            "sounds": [ { "bank": 500, "sound": 3, "frames": [12, 52], "off": true } ],
+            "movement": [ { "frames": [0, 10], "push": [0, 0, 120], "off": false } ],
+            "rules": [ { "frames": [0, 20], "kind": "invincible", "off": true } ] }"#;
+        let a = attack("m", "a", text).unwrap();
+        assert_eq!(a.timeline.effects.len(), 1);
+        assert_eq!(a.timeline.effects[0].frames, [12, 30]);
+        assert!(a.timeline.sounds.is_empty());
+        assert_eq!(a.timeline.pushes.len(), 1);
+        assert!(a.timeline.rules.is_empty());
+    }
 
     /// The move builder's fields read into the creation; an old recipe
     /// without them still reads, with an empty timeline and no shapes.

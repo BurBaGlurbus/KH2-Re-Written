@@ -1,10 +1,11 @@
-//! The move builder (docs/creator-kit.md, "Move builder"): an ability's or
-//! a spell's Move step. A 3D stage in the middle (the caster with his
-//! Keyblade and a target dummy, playing at the playhead), a video-editor
-//! timeline under it (one track each for the animation, hitboxes, effects,
-//! sounds, movement and rule windows), presets on the left to drag onto
-//! the stage or the timeline, and the selected clip's settings on the
-//! right. The same move shows as an ordered list of nodes (Animation, Wait,
+//! The Ability Builder (docs/creator-kit.md, "Ability Builder"): an
+//! ability's or a spell's own window. The test room in the middle (the
+//! caster with his Keyblade and the Shadow, playing at the playhead), a
+//! video-editor timeline under it (a row for each clip: the animation,
+//! hitboxes, effects, sounds, movement, states, camera), the library on
+//! the left (Animations, Sounds, VFX, Nodes, with a search) to drag onto
+//! the room or the timeline, the chosen clip's settings sliding in from the
+//! right, and Play, Loop, speed, Undo, Redo and Test in game along the top. The same move shows as an ordered list of nodes (Animation, Wait,
 //! Hitbox, Sound, Push...) in place of the timeline: two views of the one
 //! recipe, which every change is written to at once (and kept in the
 //! history). A move copies out and pastes in as a code (`creator::moves`).
@@ -69,7 +70,7 @@ impl Track {
             Track::Effect => "Effects",
             Track::Sound => "Sounds",
             Track::Movement => "Movement",
-            Track::Rule => "Rules",
+            Track::Rule => "States",
             Track::Camera => "Camera",
             Track::GameMove => "Game moves",
         }
@@ -92,14 +93,14 @@ impl Track {
     /// inspector's header.
     pub fn colour(self) -> u32 {
         match self {
-            Track::Animation => 0x8f9bff,
-            Track::Hitbox => 0xf26d6d,
-            Track::Effect => 0xf2b84b,
-            Track::Sound => 0x5fd38a,
-            Track::Movement => 0x5aa7ff,
-            Track::Rule => 0xc58cf2,
-            Track::Camera => 0x4fc8c8,
-            Track::GameMove => 0x7f8cf0,
+            Track::Animation => 0xf5e88a,
+            Track::Hitbox => 0xf7a8b8,
+            Track::Effect => 0xee9cf0,
+            Track::Sound => 0x8be8b5,
+            Track::Movement => 0x9fdcf7,
+            Track::Rule => 0xf7c97a,
+            Track::Camera => 0x7de3e3,
+            Track::GameMove => 0xc9b8ff,
         }
     }
 
@@ -172,7 +173,7 @@ pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
         ),
         (Make::Magic, Track::Rule) => (
             true,
-            "Cannot be hurt: in the rewrite's test room. Next press and Can act: preview only (a cast has no combo window of its own).",
+            "I-frames: in the rewrite's test room. Combo window and Cancel window: preview only (a cast has no combo window of its own).",
         ),
         _ => (false, "Preview only."),
     }
@@ -433,7 +434,7 @@ fn preview_only(v: &Value, make: Make, clip: Clip) -> Option<String> {
         Track::Rule if make == Make::Magic => {
             let kind = item?.get("kind")?.as_str()?;
             (kind != "invincible").then(|| {
-                "Preview only: a cast has no combo window of its own, so Next press and Can act do nothing in the game.".to_owned()
+                "Preview only: a cast has no combo window of its own, so the Combo and Cancel windows do nothing in the game.".to_owned()
             })
         }
         _ => None,
@@ -451,6 +452,18 @@ pub enum Do {
     CopyCode,
     PasteCode,
     Tab(u8),
+    /// Play speed: 0 a quarter, 1 half, 2 full.
+    RateTo(u8),
+    /// The ability's own settings in the panel (again: away).
+    Details,
+    /// The panel away.
+    ClosePanel,
+    /// Everything is saved as it is made: says so.
+    Save,
+    /// A clip switched off or back on.
+    Mute(Clip),
+    /// The chosen clips again, after themselves.
+    Duplicate,
     Select(Option<Clip>),
     Delete(Clip),
     PlaySound(usize),
@@ -537,6 +550,14 @@ pub struct State {
     /// Where each flying hit started (its anchor as the playhead last
     /// reached its first frame), by its place in the hits.
     pub shot_start: Vec<(usize, Vec3)>,
+    /// The settings panel: how far it is slid in (0 away, 1 in), and
+    /// whether the ability's own settings were asked for.
+    pub panel: f32,
+    pub details: bool,
+    /// The library's search words.
+    pub search: String,
+    /// How far the timeline's rows are scrolled.
+    pub row_scroll: f32,
 }
 
 impl Default for State {
@@ -560,6 +581,10 @@ impl Default for State {
             ins_scroll: 0,
             live: None,
             shot_start: Vec::new(),
+            panel: 0.,
+            details: false,
+            search: String::new(),
+            row_scroll: 0.,
         }
     }
 }
@@ -571,6 +596,17 @@ impl State {
             || self.carry.is_some()
             || self.settle.iter().any(|s| now - s.2 < SETTLE)
             || self.snapped.is_some_and(|s| now - s.1 < 0.2)
+            || self.panel != self.panel_to()
+    }
+
+    /// Where the settings panel is going: in for a chosen clip or the
+    /// ability's own settings, else away.
+    pub fn panel_to(&self) -> f32 {
+        if self.sel.is_empty() && !self.details {
+            0.
+        } else {
+            1.
+        }
     }
 }
 
@@ -758,9 +794,9 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                 }
                 Track::Rule => (
                     match item.get("kind").and_then(Value::as_str) {
-                        Some("invincible") => "Cannot be hurt",
-                        Some("next_press") => "Next press",
-                        Some("can_act") => "Can act again",
+                        Some("invincible") => "I-frames",
+                        Some("next_press") => "Combo window",
+                        Some("can_act") => "Cancel window",
                         _ => "Rule",
                     }
                     .into(),
@@ -786,6 +822,12 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                 ),
                 Track::Animation => (String::new(), String::new()),
             };
+            // (A name of its own, given in its settings.)
+            let name = item
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|l| !l.trim().is_empty())
+                .map_or(name, str::to_owned);
             out.push(Shown {
                 clip: Clip { track, index },
                 frames,
@@ -795,6 +837,49 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
         }
     }
     out
+}
+
+/// A clip's entry in the recipe (none: the animation).
+fn clip_item(v: &Value, c: Clip) -> Option<&Value> {
+    v.get(c.track.list()?)?.get(c.index)
+}
+
+/// The clip is switched off: it stays on the timeline and does nothing.
+fn is_off(v: &Value, c: Clip) -> bool {
+    clip_item(v, c)
+        .and_then(|i| i.get("off"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// The colour tags a clip can take in place of its kind's colour.
+pub const TAGS: [(&str, u32); 8] = [
+    ("yellow", 0xf5e88a),
+    ("pink", 0xee9cf0),
+    ("rose", 0xf7a8b8),
+    ("green", 0x8be8b5),
+    ("blue", 0x9fdcf7),
+    ("amber", 0xf7c97a),
+    ("cyan", 0x7de3e3),
+    ("violet", 0xc9b8ff),
+];
+
+/// The clip's colour: its tag, else its kind's.
+fn colour_of(v: &Value, c: Clip) -> u32 {
+    clip_item(v, c)
+        .and_then(|i| i.get("colour"))
+        .and_then(Value::as_str)
+        .and_then(|name| TAGS.iter().find(|t| t.0 == name))
+        .map_or(c.track.colour(), |t| t.1)
+}
+
+/// Whether a kind of clip can be switched off (a hit cannot yet: other
+/// clips name hits by their place).
+fn can_mute(track: Track) -> bool {
+    matches!(
+        track,
+        Track::Effect | Track::Sound | Track::Movement | Track::Rule | Track::Camera
+    )
 }
 
 /// An effect file's name: its spell's when it is one, else the file's.
@@ -839,7 +924,7 @@ pub struct Item {
     pub placed: bool,
 }
 
-pub const TABS: [&str; 4] = ["Effects", "Sounds", "Hits", "Moves"];
+pub const TABS: [&str; 4] = ["Animations", "Sounds", "VFX", "Nodes"];
 
 /// A sound bank of the install: its file, the number its ids carry and how
 /// many sounds it holds.
@@ -937,9 +1022,209 @@ fn bank_name(b: &Bank) -> String {
     }
 }
 
+/// Sora's animations by what they are: a name and a group for each number.
+/// An attack's animation takes its attack's name and kind; the rest come
+/// from the motion numbers the rewrite's own code names, then from the
+/// band of numbers they sit in.
+pub fn animation_name(number: u16, game: &super::GameData) -> (String, &'static str) {
+    let words = |name: &str| {
+        let mut out = String::new();
+        for (i, part) in name.split('-').enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            let mut letters = part.chars();
+            match letters.next() {
+                Some(first) if i == 0 => {
+                    out.extend(first.to_uppercase());
+                    out.push_str(letters.as_str());
+                }
+                Some(first) => {
+                    out.push(first);
+                    out.push_str(letters.as_str());
+                }
+                None => {}
+            }
+        }
+        out
+    };
+    if let Some(a) = game.attacks.iter().find(|a| a.animation == number) {
+        let group = if a.finisher {
+            "Finishers"
+        } else if a.air {
+            "Air attacks"
+        } else {
+            "Attacks"
+        };
+        return (words(&a.name), group);
+    }
+    let named = match number {
+        0 => Some(("Idle", "Movement")),
+        1 => Some(("Walk", "Movement")),
+        2 => Some(("Run", "Movement")),
+        3 => Some(("Jump", "Movement")),
+        4 => Some(("Fall", "Movement")),
+        5 => Some(("Land", "Movement")),
+        6 => Some(("Draw the Keyblade", "Movement")),
+        20 => Some(("Aerial Recovery", "Reactions")),
+        41 => Some(("Bounce back", "Reactions")),
+        42 => Some(("Guard recoil", "Reactions")),
+        43 => Some(("Bounce back in the air", "Reactions")),
+        54 => Some(("Defeated", "Reactions")),
+        55 => Some(("Revive", "Reactions")),
+        130 => Some(("Auto change", "Abilities")),
+        131 => Some(("Hyper Healing", "Abilities")),
+        201 => Some(("High Jump", "Movement")),
+        202 => Some(("Aerial Dodge", "Movement")),
+        203 => Some(("Quick Run", "Movement")),
+        204 => Some(("Quick Run end", "Movement")),
+        205 => Some(("Glide", "Movement")),
+        206 => Some(("Glide right", "Movement")),
+        207 => Some(("Glide left", "Movement")),
+        208 => Some(("Glide stand", "Movement")),
+        209 => Some(("Dodge Roll", "Movement")),
+        _ => None,
+    };
+    if let Some((name, group)) = named {
+        return (name.to_owned(), group);
+    }
+    let group = match number {
+        0..=9 => "Movement",
+        10..=55 => "Reactions",
+        56..=99 => "Magic",
+        100..=149 => "Abilities",
+        150..=199 => "Attacks",
+        200..=255 => "Movement",
+        _ => "Other",
+    };
+    (format!("Animation {number}"), group)
+}
+
+/// The groups of a library tab, in the order they are listed.
+const GROUPS: [&str; 22] = [
+    "Attacks",
+    "Finishers",
+    "Air attacks",
+    "Magic",
+    "Movement",
+    "Reactions",
+    "Abilities",
+    "Keyblade",
+    "Battle",
+    "Enemies",
+    "Menus",
+    "Sora",
+    "Fire",
+    "Ice",
+    "Thunder",
+    "Light",
+    "Magic effects",
+    "Hitboxes",
+    "Projectiles",
+    "Move and dash",
+    "States",
+    "Camera",
+];
+
+/// The group a library entry is listed under.
+pub fn group(tab: u8, item: &Item) -> String {
+    let file = item.value.get("file").and_then(Value::as_str).unwrap_or("");
+    match (tab, item.track) {
+        (0, _) => item.detail.clone(),
+        (1, _) => match item.value.get("bank").and_then(Value::as_u64) {
+            Some(500) => "Keyblade".into(),
+            Some(999) => "Battle".into(),
+            Some(n) if (200..500).contains(&n) => "Enemies".into(),
+            _ if file.starts_with("se/se0") => "Menus".into(),
+            _ => "Other sounds".into(),
+        },
+        (2, _) => {
+            let stem = stem(file).to_lowercase();
+            if file.starts_with("obj/P_EX100") {
+                "Sora".into()
+            } else if file.starts_with("obj/W_") {
+                "Keyblade".into()
+            } else if stem.starts_with("fire") {
+                "Fire".into()
+            } else if stem.starts_with("blizzard") {
+                "Ice".into()
+            } else if stem.starts_with("thunder") {
+                "Thunder".into()
+            } else if stem.starts_with("cure") || stem.starts_with("reflect") {
+                "Light".into()
+            } else {
+                "Magic effects".into()
+            }
+        }
+        (_, Track::Hitbox) => {
+            if item
+                .value
+                .get("shape")
+                .and_then(|s| s.get("travel"))
+                .is_some()
+            {
+                "Projectiles".into()
+            } else {
+                "Hitboxes".into()
+            }
+        }
+        (_, Track::Movement) => "Move and dash".into(),
+        (_, Track::Rule) => "States".into(),
+        (_, Track::Camera) => "Camera".into(),
+        _ => "Game moves".into(),
+    }
+}
+
+/// A library tab's entries: grouped (the groups in their order), and only
+/// those the search words are in.
 pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
+    let mut out = match tab {
+        0 => {
+            let mut out = Vec::new();
+            if open(k).is_some_and(|o| o.1 == Make::Ability) {
+                for a in &k.game.animations {
+                    let (name, group) = animation_name(a.number, &k.game);
+                    out.push(Item {
+                        track: Track::Animation,
+                        name,
+                        detail: group.to_owned(),
+                        value: json!({ "animation": a.number }),
+                        length: a.frames as f32,
+                        placed: false,
+                    });
+                }
+            }
+            out
+        }
+        1 => parts(k, 1),
+        2 => parts(k, 0),
+        _ => {
+            let mut out = parts(k, 2);
+            out.extend(parts(k, 3));
+            out
+        }
+    };
+    let wanted = k.builder.search.trim().to_lowercase();
+    if !wanted.is_empty() {
+        out.retain(|i| {
+            i.name.to_lowercase().contains(&wanted)
+                || i.detail.to_lowercase().contains(&wanted)
+                || group(tab, i).to_lowercase().contains(&wanted)
+        });
+    }
+    let rank = |i: &Item| {
+        let g = group(tab, i);
+        GROUPS.iter().position(|x| *x == g).unwrap_or(GROUPS.len())
+    };
+    out.sort_by_key(rank);
+    out
+}
+
+/// The entries of one kind: 0 effects, 1 sounds, 2 hits, 3 the rest of the
+/// nodes.
+fn parts(k: &Kit, kind: u8) -> Vec<Item> {
     let mut out = Vec::new();
-    match tab {
+    match kind {
         0 => {
             for (file, detail) in [
                 ("obj/P_EX100.a.us", "Sora's own set: pick a part"),
@@ -971,7 +1256,13 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
             }
         }
         1 => {
+            let mut listed: Vec<u16> = Vec::new();
             for b in banks() {
+                // (A bank kept in two places is one entry.)
+                if listed.contains(&b.number) {
+                    continue;
+                }
+                listed.push(b.number);
                 out.push(Item {
                     track: Track::Sound,
                     name: bank_name(&b),
@@ -1070,21 +1361,16 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
                 length,
                 placed: false,
             };
+            out.push(rule("I-frames", "Can't be hurt", "invincible", 20.));
             out.push(rule(
-                "Cannot be hurt",
-                "Hits pass through",
-                "invincible",
-                20.,
-            ));
-            out.push(rule(
-                "Next press",
-                "The combo's next press is taken",
+                "Combo window",
+                "When the next attack can start",
                 "next_press",
                 12.,
             ));
             out.push(rule(
-                "Can act again",
-                "Other moves may start",
+                "Cancel window",
+                "When a dodge, guard or jump can interrupt",
                 "can_act",
                 10.,
             ));
@@ -1156,6 +1442,8 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
 /// The builder's parts on the page.
 #[derive(Clone, Copy, Debug)]
 pub struct Lay {
+    /// Along the top: back, the name, Play, Undo, Test in game.
+    pub bar: Rect,
     pub palette: Rect,
     pub stage: Rect,
     pub timeline: Rect,
@@ -1166,52 +1454,38 @@ pub struct Lay {
 
 const T_HEAD: f32 = 40.;
 const RULER: f32 = 22.;
-const LANE: f32 = 28.;
-const LABEL_W: f32 = 118.;
-const CARD_H: f32 = 52.;
+const LANE: f32 = 26.;
+const LABEL_W: f32 = 168.;
+const CARD_H: f32 = 44.;
+
+/// The top bar's height.
+pub const BAR_H: f32 = 52.;
 
 pub fn lay(k: &Kit) -> Option<Lay> {
     if !active(k) {
         return None;
     }
-    let m = super::Layout::of(k).center;
-    let top = m[1] + flow::HEAD_H;
-    let bottom = m[1] + m[3] - flow::FOOT_H;
-    let a = [m[0] + 20., top + 14., m[2] - 40., bottom - top - 26.];
-    let gap = 14.;
+    let (w, h) = (theme::cw(), theme::ch());
+    let narrow = w < 1180.;
+    let lib_w = if narrow { 216. } else { 264. };
+    let panel_w = if narrow { 276. } else { 328. };
+    // The panel takes its room from the middle as it slides in.
+    let shown = (panel_w * k.builder.panel).round();
+    let body_h = h - BAR_H;
+    let mid_w = (w - lib_w - shown).max(240.);
     let timeline_h = if k.builder.nodes {
-        (a[3] * 0.5).round()
+        (body_h * 0.46).round()
     } else {
-        (T_HEAD + RULER + LANE * TRACKS.len() as f32 + 12.).min(a[3] * 0.52)
+        (body_h * 0.36).round().clamp(190., 340.)
     };
-    if a[2] < 900. {
-        // A narrow window: presets over the inspector on the left.
-        let side = 232f32.min(a[2] * 0.36);
-        let mid_x = a[0] + side + gap;
-        let mid_w = a[2] - side - gap;
-        let ph = (a[3] * 0.42).round();
-        return Some(with_tabs(
-            k,
-            Lay {
-                palette: [a[0], a[1], side, ph],
-                inspector: [a[0], a[1] + ph + gap, side, a[3] - ph - gap],
-                stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
-                timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
-                tabs: None,
-            },
-        ));
-    }
-    let pw = if a[2] < 1180. { 196. } else { 228. };
-    let iw = if a[2] < 1180. { 268. } else { 316. };
-    let mid_x = a[0] + pw + gap;
-    let mid_w = a[2] - pw - iw - 2. * gap;
     Some(with_tabs(
         k,
         Lay {
-            palette: [a[0], a[1], pw, a[3]],
-            inspector: [a[0] + a[2] - iw, a[1], iw, a[3]],
-            stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
-            timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
+            bar: [0., 0., w, BAR_H],
+            palette: [0., BAR_H, lib_w, body_h],
+            inspector: [w - shown, BAR_H, panel_w, body_h],
+            stage: [lib_w, BAR_H, mid_w, body_h - timeline_h],
+            timeline: [lib_w, BAR_H + body_h - timeline_h, mid_w, timeline_h],
             tabs: None,
         },
     ))
@@ -1340,6 +1614,62 @@ fn add_variant(k: &mut Kit, air: bool) {
     open_variant(k, path);
 }
 
+/// A new ability shaped as its start question was answered: a ground
+/// move, an air move, or the ground move with an Air variant, each a
+/// combo's finisher or not. An air move starts from Sora's plain air
+/// swing; a finisher goes ahead of the game's own finisher of its kind.
+pub fn shape_new(k: &mut Kit, ask: super::NewAbility) {
+    let Some((base, make)) = open(k) else { return };
+    if make != Make::Ability {
+        return;
+    }
+    let finisher_of = |air: bool| {
+        k.game
+            .attacks
+            .iter()
+            .find(|a| a.finisher && a.air == air && a.ability == 0)
+            .map(|a| a.name.clone())
+    };
+    let finishers = [finisher_of(false), finisher_of(true)];
+    let shape = |file: &Path, air: bool, make_air: bool| {
+        let mut v = pages::load(file);
+        if let Some(map) = v.as_object_mut() {
+            if make_air {
+                map.insert("animation".into(), json!("air-2"));
+                map.insert("like".into(), json!("air-2"));
+                if let Some(Value::Array(hits)) = map.get_mut("hits") {
+                    for h in hits {
+                        if let Some(h) = h.as_object_mut() {
+                            h.insert("like".into(), json!("air-2"));
+                        }
+                    }
+                }
+            }
+            if ask.finisher
+                && let Some(name) = &finishers[usize::from(air)]
+            {
+                map.insert("like".into(), json!(name));
+            }
+            let when = map.entry("when").or_insert_with(|| json!({}));
+            if let Some(w) = when.as_object_mut() {
+                w.insert("air".into(), json!(air));
+                w.insert("finisher".into(), json!(ask.finisher));
+            }
+        }
+        let _ = pages::save(file, &v);
+    };
+    let air_only = ask.air && !ask.ground;
+    shape(&base, air_only, air_only);
+    if ask.ground && ask.air {
+        add_variant(k, true);
+        if let Some((variant, _)) = open(k).filter(|(file, _)| *file != base) {
+            shape(&variant, true, false);
+        }
+        open_variant(k, base);
+    }
+    super::refresh(k);
+}
+
 /// Opens a variant in the builder (its recipe in the flow).
 fn open_variant(k: &mut Kit, path: PathBuf) {
     let Some((make, step)) = k.flow.as_ref().map(|f| (f.make, f.step)) else {
@@ -1399,10 +1729,13 @@ struct Geo {
     lanes_w: f32,
     ruler_y: f32,
     lane_y: f32,
-    /// A lane's height: 28, less (to 18) when the timeline is short.
+    /// A row's height.
     lane_h: f32,
     first: f32,
     span: f32,
+    /// How far the rows are scrolled, and where they end.
+    scroll: f32,
+    bottom: f32,
 }
 
 impl Geo {
@@ -1414,49 +1747,20 @@ impl Geo {
         self.first + (x - self.lanes_x) / self.lanes_w * self.span
     }
 
-    fn lane(&self, track: Track) -> f32 {
-        // (Game moves share the Animation track's lane.)
-        let i = TRACKS.iter().position(|t| *t == track).unwrap_or(0);
-        self.lane_y + i as f32 * self.lane_h
+    /// The top of a row (each clip has its own, in the clips' order).
+    fn row(&self, i: usize) -> f32 {
+        self.lane_y + i as f32 * self.lane_h - self.scroll
+    }
+
+    /// The row is inside the rows' view.
+    fn shows(&self, i: usize) -> bool {
+        let y = self.row(i);
+        y >= self.lane_y - 0.5 && y + self.lane_h <= self.bottom + 0.5
     }
 
     fn px_per_frame(&self) -> f32 {
         self.lanes_w / self.span.max(1.)
     }
-}
-
-/// Clips that overlap on one lane share it in rows: each clip's row and
-/// the lane's number of rows (first fit by start frame).
-fn stacked(shown: &[Shown]) -> std::collections::HashMap<Clip, (usize, usize)> {
-    let mut out = std::collections::HashMap::new();
-    for track in TRACKS {
-        let mut on: Vec<&Shown> = shown
-            .iter()
-            .filter(|s| {
-                s.clip.track == track
-                    || (track == Track::Animation && s.clip.track == Track::GameMove)
-            })
-            .collect();
-        on.sort_by(|a, b| a.frames[0].total_cmp(&b.frames[0]));
-        let mut ends: Vec<f32> = Vec::new();
-        let mut rows = Vec::new();
-        for s in &on {
-            let row = match ends.iter().position(|e| *e <= s.frames[0]) {
-                Some(r) => r,
-                None => {
-                    ends.push(f32::MIN);
-                    ends.len() - 1
-                }
-            };
-            ends[row] = s.frames[1];
-            rows.push((s.clip, row));
-        }
-        let n = ends.len().max(1);
-        for (clip, row) in rows {
-            out.insert(clip, (row, n));
-        }
-    }
-    out
 }
 
 fn total(k: &Kit, v: &Value, make: Make) -> f32 {
@@ -1475,9 +1779,11 @@ fn geo(k: &Kit, r: Rect, v: &Value, make: Make) -> Geo {
         lanes_w: (r[2] - LABEL_W - 12.).max(40.),
         ruler_y: r[1] + T_HEAD,
         lane_y: r[1] + T_HEAD + RULER,
-        lane_h: ((r[3] - T_HEAD - RULER - 8.) / TRACKS.len() as f32).clamp(18., LANE),
+        lane_h: LANE,
         first,
         span: span.max(4.),
+        scroll: k.builder.row_scroll.max(0.),
+        bottom: r[1] + r[3] - 6.,
     }
 }
 
@@ -1718,6 +2024,16 @@ pub fn sync(k: &mut Kit) {
             ..State::default()
         };
     }
+    // The settings panel slides in and away (at once with less motion).
+    let to = k.builder.panel_to();
+    if k.builder.panel != to {
+        let step = 1. - (-k.dt / 0.055).exp();
+        k.builder.panel += (to - k.builder.panel) * step;
+        if super::reduced(k) || (to - k.builder.panel).abs() < 0.004 {
+            k.builder.panel = to;
+        }
+        k.preview.dirty = true;
+    }
     // The banks' names are read once the sounds are looked at.
     if k.builder.tab == 1 || k.builder.sel.iter().any(|c| c.track == Track::Sound) {
         ask_banks(k.game.tables.sounds.clone());
@@ -1728,6 +2044,9 @@ pub fn sync(k: &mut Kit) {
     let mut placed = Vec::new();
     if let Some(items) = v.get("effects").and_then(Value::as_array) {
         for (i, e) in items.iter().enumerate() {
+            if e.get("off").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
             let Some(file_name) = e.get("file").and_then(Value::as_str) else {
                 continue;
             };
@@ -1774,7 +2093,10 @@ pub fn sync(k: &mut Kit) {
     let tick = k.preview.tick;
     let mut offset = Vec3::ZERO;
     if let Some(items) = v.get("movement").and_then(Value::as_array) {
-        for p in items {
+        for p in items
+            .iter()
+            .filter(|p| p.get("off").and_then(Value::as_bool) != Some(true))
+        {
             let f = frames_of(p).unwrap_or([0., 10.]);
             let t = ((tick - f[0]) / (f[1] - f[0]).max(1.)).clamp(0., 1.);
             offset += three(p.get("push")) * (1. - (1. - t) * (1. - t));
@@ -1787,7 +2109,10 @@ pub fn sync(k: &mut Kit) {
     // The camera windows at the playhead (as the runner does).
     let mut cam = (0f32, [0f32; 2]);
     if let Some(items) = v.get("camera").and_then(Value::as_array) {
-        for c in items {
+        for c in items
+            .iter()
+            .filter(|c| c.get("off").and_then(Value::as_bool) != Some(true))
+        {
             let f = frames_of(c).unwrap_or([0., 20.]);
             let w = data::creations::MoveCamera {
                 frames: [f[0] as i16, f[1] as i16],
@@ -1809,7 +2134,10 @@ pub fn sync(k: &mut Kit) {
     if k.preview.playing
         && let Some(items) = v.get("sounds").and_then(Value::as_array)
     {
-        for s in items {
+        for s in items
+            .iter()
+            .filter(|s| s.get("off").and_then(Value::as_bool) != Some(true))
+        {
             let start = frames_of(s).map_or(0., |f| f[0]);
             let passed = if tick >= last {
                 last < start && start <= tick
@@ -1987,6 +2315,23 @@ pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
         && let Some(name) = item.value.get("attack").and_then(Value::as_str)
     {
         use_attack(k, name);
+        return;
+    }
+    if item.track == Track::Animation
+        && let Some(number) = item.value.get("animation").cloned()
+    {
+        change(k, |v| {
+            if let Some(map) = v.as_object_mut() {
+                map.insert("animation".into(), number);
+                map.remove("imported_animation");
+            }
+        });
+        k.preview.tick = 0.;
+        super::actions::toast(
+            k,
+            format!("Animation: {}.", item.name),
+            Some(super::Undo::Studio),
+        );
         return;
     }
     let Some(list) = item.track.list() else {
@@ -2235,7 +2580,48 @@ pub fn run(k: &mut Kit, d: Do) {
             k.builder.tab = t;
             k.builder.palette_scroll = 0.;
         }
+        Do::RateTo(step) => {
+            k.builder.rate = match step {
+                0 => 0.25,
+                1 => 0.5,
+                _ => 1.,
+            }
+        }
+        Do::Details => {
+            k.builder.details =
+                k.builder.sel.is_empty() && !k.builder.details || !k.builder.sel.is_empty();
+            k.builder.sel.clear();
+            k.cursor = 0;
+            k.builder.ins_scroll = 0;
+            super::refresh(k);
+        }
+        Do::ClosePanel => {
+            k.builder.details = false;
+            k.builder.sel.clear();
+            super::refresh(k);
+        }
+        Do::Save => {
+            super::actions::toast(k, "Saved. Every change is kept as you make it.", None);
+        }
+        Do::Mute(c) => {
+            if let Some(list) = c.track.list() {
+                change(k, |v| {
+                    if let Some(Value::Object(item)) =
+                        v.get_mut(list).and_then(|l| l.get_mut(c.index))
+                    {
+                        if item.get("off").and_then(Value::as_bool) == Some(true) {
+                            item.remove("off");
+                        } else {
+                            item.insert("off".into(), json!(true));
+                        }
+                    }
+                });
+                super::refresh(k);
+            }
+        }
+        Do::Duplicate => duplicate(k),
         Do::Select(c) => {
+            k.builder.details = false;
             k.builder.sel = c.into_iter().collect();
             k.cursor = 0;
             k.scroll = 0;
@@ -2536,8 +2922,13 @@ pub fn rows(k: &Kit) -> Vec<Row> {
     let whole = || -> Vec<Row> {
         match make {
             Make::Ability => {
-                let (mut simple, more) = flow::step_rows(make, Step::Animation, &file, &k.game);
+                let (mut simple, more) = flow::step_rows(make, Step::Basics, &file, &k.game);
                 simple.extend(more);
+                for step in [Step::Stats, Step::Animation] {
+                    let (rows, more) = flow::step_rows(make, step, &file, &k.game);
+                    simple.extend(rows);
+                    simple.extend(more);
+                }
                 simple.extend(condition_rows(&file, &v, &k.game));
                 simple
             }
@@ -2998,22 +3389,22 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 &file,
                 "Rule",
                 match item.get("kind").and_then(Value::as_str) {
-                    Some("invincible") => "Cannot be hurt",
-                    Some("next_press") => "Next press",
-                    Some("can_act") => "Can act again",
+                    Some("invincible") => "I-frames",
+                    Some("next_press") => "Combo window",
+                    Some("can_act") => "Cancel window",
                     _ => "not set",
                 }
                 .into(),
                 kp,
                 vec![
-                    opt("Cannot be hurt", "Range trigger 27", json!("invincible")),
+                    opt("I-frames", "Range trigger 27", json!("invincible")),
                     opt(
-                        "Next press",
+                        "Combo window",
                         "The combo's next press is taken (11)",
                         json!("next_press"),
                     ),
                     opt(
-                        "Can act again",
+                        "Cancel window",
                         "Other moves may start (1)",
                         json!("can_act"),
                     ),
@@ -3098,8 +3489,68 @@ pub fn rows(k: &Kit) -> Vec<Row> {
         }
         Track::Animation => {}
     }
-    out.push(flow::head(""));
+    out.extend(shared_rows(&file, &v, c));
     out.push(delete_row(c));
+    out
+}
+
+/// The settings every clip has: its own name, a colour tag, switching it
+/// off, and a copy of it.
+fn shared_rows(file: &Path, v: &Value, c: Clip) -> Vec<Row> {
+    let Some(list) = c.track.list() else {
+        return Vec::new();
+    };
+    let item = clip_item(v, c);
+    let at = |key: &'static str| vec![Seg::Key(list), Seg::At(c.index), Seg::Key(key)];
+    let text = |key: &str| {
+        item.and_then(|i| i.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut out = vec![flow::head("THIS CLIP")];
+    out.push(flow::row(
+        "Name",
+        text("label"),
+        "A name of your own for this clip, shown on its row.",
+        Kind::Text(flow::key(file, &at("label")), 32, false),
+    ));
+    let mut tags = vec![opt("Its kind's colour", "", Value::Null)];
+    tags.extend(TAGS.iter().map(|(name, _)| {
+        let mut word = name.to_string();
+        if let Some(first) = word.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        opt(&word, "", json!(name))
+    }));
+    let tag = text("colour");
+    out.push(pick_row(
+        file,
+        "Colour tag",
+        if tag.is_empty() {
+            "Its kind's colour".into()
+        } else {
+            tag
+        },
+        at("colour"),
+        tags,
+        "A colour of your own for this clip on the timeline.",
+    ));
+    if can_mute(c.track) {
+        let off = is_off(v, c);
+        out.push(flow::row(
+            if off { "Switch it on" } else { "Switch it off" },
+            "",
+            "A clip that is off stays on the timeline and does nothing, here and in the game.",
+            Kind::Do(Act::Move(Do::Mute(c))),
+        ));
+    }
+    out.push(flow::row(
+        "Duplicate",
+        "",
+        "A copy of it right after it (Ctrl+D).",
+        Kind::Do(Act::Move(Do::Duplicate)),
+    ));
     out
 }
 
@@ -3111,7 +3562,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let Some((file, make)) = open(k) else { return };
     let v = pages::load(&file);
     let shown = clips(k, &v, make);
-    palette(k, c, l.palette);
+    c.fill([0., 0., theme::cw(), theme::ch()], theme::BG, 1.);
     stage(k, c, l.stage, &v, make);
     if let Some(r) = l.tabs {
         tabs(c, r, &file);
@@ -3121,7 +3572,11 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     } else {
         timeline(k, c, l.timeline, &v, make, &shown);
     }
-    inspector(k, c, l.inspector, make, &shown);
+    palette(k, c, l.palette);
+    if k.builder.panel > 0.01 {
+        inspector(k, c, l.inspector, make, &shown);
+    }
+    bar(k, c, l.bar, &file, &v, make);
     // The preset being carried, under the mouse.
     if let (Some(cr), Some(at)) = (&k.builder.carry, c.mouse)
         && cr.live
@@ -3170,16 +3625,174 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     }
 }
 
+/// The top bar: back to the test room, the ability's name and kind, Play,
+/// Loop and speed, Undo and Redo, Save, and Test in game.
+fn bar(k: &Kit, c: &mut Ctx, r: Rect, file: &Path, v: &Value, make: Make) {
+    c.fill(r, 0x1d1d1f, 1.);
+    c.fill([r[0], r[1] + r[3] - 1., r[2], 1.], theme::LINE, 1.);
+    let y = r[1] + 10.;
+    c.button(
+        [8., y, 78., 32.],
+        "Back",
+        Some(Icon::Undo),
+        Btn::Quiet,
+        Some(Ui::FlowList),
+    );
+    // The name (its settings open in the panel) and what kind of move it is.
+    let name = pages::title(file);
+    let when = |key: &str| {
+        v.get("when")
+            .and_then(|w| w.get(key))
+            .and_then(Value::as_bool)
+    };
+    let kind = match make {
+        Make::Ability => {
+            let mut words = match when("air") {
+                Some(true) => "Air attack",
+                Some(false) => "Ground attack",
+                None => "Ground or air attack",
+            }
+            .to_owned();
+            if when("finisher") == Some(true) {
+                words.push_str(" · Finisher");
+            }
+            words
+        }
+        _ => "Spell".to_owned(),
+    };
+    let room = (r[2] * 0.24).clamp(120., 300.);
+    let name = c.fit(Face::Bold, 15.5, &name, room);
+    let nw = c
+        .measure(Face::Bold, 15.5, &name)
+        .max(c.measure(Face::Plain, 11.5, &kind));
+    let nr = [94., r[1] + 6., nw + 20., r[3] - 12.];
+    let (hot, _) = c.hit(nr, Ui::Build(Do::Details), 6.);
+    if hot || k.builder.details {
+        c.round(
+            nr,
+            6.,
+            if k.builder.details {
+                theme::SELECT
+            } else {
+                theme::RAISED
+            },
+            1.,
+        );
+    }
+    c.write(
+        Face::Bold,
+        15.5,
+        [nr[0] + 10., r[1] + 9.],
+        0.,
+        &name,
+        theme::INK,
+        1.,
+    );
+    c.write(
+        Face::Plain,
+        11.5,
+        [nr[0] + 10., r[1] + 30.],
+        0.,
+        &kind,
+        theme::SOFT,
+        1.,
+    );
+    c.cuts.push((nr, "The ability's own settings".into()));
+    // Play, Loop and the speeds, in the middle.
+    let p = &k.preview;
+    let speeds = [("0.25x", 0u8, 0.25f32), ("0.5x", 1, 0.5), ("1x", 2, 1.)];
+    let mid = (r[0] + r[2]) / 2.;
+    let mut x = (mid - 150.).max(nr[0] + nr[2] + 16.);
+    c.button(
+        [x, y, 84., 32.],
+        if p.playing { "Pause" } else { "Play" },
+        Some(if p.playing { Icon::Stop } else { Icon::Play }),
+        Btn::Plain,
+        Some(Ui::Build(Do::Play)),
+    );
+    x += 92.;
+    let lw = c.chip_width("Loop") - 6.;
+    c.chip(
+        [x, y + 4., lw, 24.],
+        "Loop",
+        k.builder.loop_on,
+        Some(Ui::Build(Do::Loop)),
+    );
+    x += lw + 10.;
+    for (word, step, rate) in speeds {
+        let w = c.chip_width(word) - 8.;
+        c.chip(
+            [x, y + 4., w, 24.],
+            word,
+            (k.builder.rate - rate).abs() < 0.01,
+            Some(Ui::Build(Do::RateTo(step))),
+        );
+        x += w + 4.;
+    }
+    // Undo, Redo, Save and Test in game, on the right.
+    let mut rx = r[0] + r[2] - 10.;
+    let running = k.run.is_some();
+    let (word, act) = if running {
+        ("Stop the game", Ui::StopGame)
+    } else {
+        ("Test in game", Ui::Play)
+    };
+    let w = c.measure(Face::Body, 14., word) + 52.;
+    rx -= w;
+    c.button(
+        [rx, y, w, 32.],
+        word,
+        Some(if running { Icon::Stop } else { Icon::Play }),
+        Btn::Primary,
+        Some(act),
+    );
+    rx -= 8.;
+    let saved = k.saved_at.is_some_and(|(at, _)| k.now - at < 1.2);
+    let word = if saved { "Saved" } else { "Save" };
+    let w = 76.;
+    rx -= w;
+    if x + 8. < rx {
+        c.button(
+            [rx, y, w, 32.],
+            word,
+            Some(Icon::Check),
+            Btn::Quiet,
+            Some(Ui::Build(Do::Save)),
+        );
+    }
+    let history = super::HISTORY.lock().map(|h| h.len()).unwrap_or(0);
+    for (icon, word, act, on) in [
+        (Icon::Redo, "Redo (Ctrl+Y)", Ui::Redo, !k.redo.is_empty()),
+        (Icon::Undo, "Undo (Ctrl+Z)", Ui::Undo, history > 0),
+    ] {
+        rx -= 36.;
+        if x + 8. < rx {
+            c.icon_button([rx, y, 32., 32.], icon, word, false, on.then_some(act));
+        }
+    }
+}
+
+/// The library: Animations, Sounds, VFX and Nodes, a search, and each
+/// tab's entries under their groups. An entry is dragged onto the room or
+/// the timeline, or clicked to add it at the playhead.
 fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
-    c.panel(r, theme::BG_LOW);
-    c.label([r[0] + 14., r[1] + 12.], "Presets");
+    c.fill(r, theme::BG_LOW, 1.);
+    c.fill([r[0] + r[2] - 1., r[1], 1., r[3]], theme::LINE, 1.);
     // The tabs: one segmented row across the panel.
-    let y = r[1] + 34.;
-    let bar = [r[0] + 10., y, r[2] - 20., 28.];
+    let y = r[1] + 10.;
+    let bar = [r[0] + 8., y, r[2] - 17., 28.];
     c.round(bar, 7., theme::PANEL, 1.);
-    let w = bar[2] / TABS.len() as f32;
+    let size = 11.5;
+    let widths: Vec<f32> = TABS
+        .iter()
+        .map(|word| c.measure(Face::Body, size, word) + 12.)
+        .collect();
+    let spare = ((bar[2] - widths.iter().sum::<f32>()) / TABS.len() as f32).max(0.);
+    let mut tx = bar[0];
     for (i, word) in TABS.iter().enumerate() {
-        let tr = [bar[0] + i as f32 * w + 2., y + 2., w - 4., 24.];
+        let w = widths[i] + spare;
+        let tr = [tx + 2., y + 2., w - 4., 24.];
+        tx += w;
         let on = k.builder.tab == i as u8;
         let (hot, _) = c.hit(tr, Ui::Build(Do::Tab(i as u8)), 6.);
         let tr = c.pressed(tr, hot, &format!("tab{i}"));
@@ -3188,48 +3801,67 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
         } else if hot {
             c.round(tr, 5., theme::RAISED, 1.);
         }
-        let size = if w < 54. { 11.5 } else { 12.5 };
+        let words = c.fit(Face::Body, size, word, tr[2] - 4.);
         c.write(
             Face::Body,
             size,
             [tr[0] + tr[2] / 2., c.mid(tr[1], tr[3], size)],
             0.5,
-            word,
+            &words,
             if on { theme::INK } else { theme::SOFT },
             1.,
         );
     }
-    let top = y + 40.;
+    // The search.
+    let typing = k
+        .typing
+        .as_ref()
+        .filter(|t| matches!(t.purpose, super::Purpose::Ws(super::Field::BuilderSearch)))
+        .map(|t| t.text.as_str());
+    c.field(
+        [r[0] + 8., y + 38., r[2] - 17., 30.],
+        "",
+        &k.builder.search,
+        "Search",
+        typing,
+        Ui::Type(super::Field::BuilderSearch),
+        false,
+    );
+    let cards_top = y + 78.;
+    let bottom = r[1] + r[3] - 8.;
     let list = items(k, k.builder.tab);
-    let hint = match k.builder.tab {
-        1 if list.is_empty() => "Reading the game's sound banks...",
-        _ => "Drag onto the stage or the timeline, or click to add at the playhead.",
-    };
-    // (A short palette, over a narrow window's inspector, keeps its room
-    // for the presets: the hint shows only where there is room.)
-    let hint_h = if r[3] < 330. && !list.is_empty() {
-        -12.
-    } else {
+    if list.is_empty() {
+        let words = match k.builder.tab {
+            _ if !k.builder.search.trim().is_empty() => "Nothing has those words.",
+            0 => "A spell plays its caster's own cast. Animations are for abilities.",
+            1 => "Reading the game's sound banks...",
+            _ => "Reading the game's files...",
+        };
         c.para(
             Face::Plain,
-            11.5,
-            [r[0] + 14., top],
+            12.,
+            [r[0] + 14., cards_top + 4.],
             r[2] - 28.,
-            hint,
+            words,
             theme::FAINT,
             3,
-        )
-    };
-    let cards_top = top + hint_h + 8.;
-    let bottom = r[1] + r[3] - 8.;
+        );
+    }
     let first = k.builder.palette_scroll.max(0.);
     let mut drawn = Vec::new();
+    let mut at = cards_top - first;
+    let mut last_group = String::new();
     for (i, item) in list.iter().enumerate() {
-        let y = cards_top + i as f32 * (CARD_H + 6.) - first;
-        if y + CARD_H < cards_top || y > bottom {
-            continue;
+        let g = group(k.builder.tab, item);
+        if g != last_group {
+            if at >= cards_top - 2. && at + GROUP_H <= bottom {
+                c.label([r[0] + 14., at + 8.], &g);
+            }
+            at += GROUP_H;
+            last_group = g;
         }
-        let cr = [r[0] + 10., y, r[2] - 20., CARD_H];
+        let cr = [r[0] + 8., at, r[2] - 17., CARD_H];
+        at += CARD_H + 5.;
         if cr[1] < cards_top - 0.5 || cr[1] + cr[3] > bottom + 0.5 {
             continue;
         }
@@ -3248,26 +3880,30 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
             if taken { 0.5 } else { 1. },
         );
         c.round(
-            [cr[0] + 8., cr[1] + 12., 4., cr[3] - 24.],
+            [cr[0] + 7., cr[1] + 9., 4., cr[3] - 18.],
             2.,
             item.track.colour(),
             1.,
         );
-        let name = c.fit(Face::Body, 13.5, &item.name, cr[2] - 30.);
+        let name = c.fit(Face::Body, 13., &item.name, cr[2] - 30.);
         c.write(
             Face::Body,
-            13.5,
-            [cr[0] + 20., cr[1] + 8.],
+            13.,
+            [cr[0] + 19., cr[1] + 5.],
             0.,
             &name,
             theme::INK,
             1.,
         );
-        let detail = c.fit(Face::Plain, 11.5, &item.detail, cr[2] - 30.);
+        let line = match (k.builder.tab, item.track) {
+            (0, _) => format!("{:.2} s", item.length / FPS),
+            _ => item.detail.clone(),
+        };
+        let detail = c.fit(Face::Plain, 11., &line, cr[2] - 30.);
         c.write(
             Face::Plain,
-            11.5,
-            [cr[0] + 20., cr[1] + 28.],
+            11.,
+            [cr[0] + 19., cr[1] + 24.],
             0.,
             &detail,
             theme::SOFT,
@@ -3286,15 +3922,24 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
     if let Ok(mut cards) = CARDS.lock() {
         *cards = drawn;
     }
-    let content = list.len() as f32 * (CARD_H + 6.);
-    if content > bottom - cards_top {
-        let track = [r[0] + r[2] - 6., cards_top, 3., bottom - cards_top];
+    let content = at + first - cards_top;
+    let view = bottom - cards_top;
+    if let Ok(mut span) = LIB_SPAN.lock() {
+        *span = (content, view);
+    }
+    if content > view {
+        let track = [r[0] + r[2] - 6., cards_top, 3., view];
         let thumb = (track[3] * track[3] / content).max(20.);
         let at =
             track[1] + (track[3] - thumb) * (first / (content - track[3]).max(1.)).clamp(0., 1.);
         c.round([track[0], at, 3., thumb], 1.5, theme::LINE, 1.);
     }
 }
+
+/// A group heading's height in the library.
+const GROUP_H: f32 = 26.;
+/// The library's list as last drawn: how tall it all is, and how much shows.
+static LIB_SPAN: Mutex<(f32, f32)> = Mutex::new((0., 0.));
 
 /// The palette's cards as last drawn: where each is and its place.
 static CARDS: Mutex<Vec<(Rect, usize)>> = Mutex::new(Vec::new());
@@ -3694,7 +4339,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
     c.panel(r, theme::BG_LOW);
     header(k, c, r, make);
     let g = geo(k, r, v, make);
-    let lanes_bottom = g.lane_y + g.lane_h * TRACKS.len() as f32;
+    let lanes_bottom = g.bottom;
     // The ruler: seconds, with marks every so many frames.
     let ppf = g.px_per_frame();
     let step = [1., 2., 5., 10., 15., 30., 60., 120., 300., 600.]
@@ -3728,61 +4373,90 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         }
         f += step;
     }
-    // The lanes.
+    // The rows: a clip each, its name on the left (a click chooses it), an
+    // eye to switch it off.
     let carrying = k
         .builder
         .carry
         .as_ref()
         .filter(|cr| cr.live)
         .and_then(|cr| items(k, cr.tab).get(cr.item).map(|i| i.track));
-    for track in TRACKS {
-        let y = g.lane(track);
+    if let Some(track) = carrying {
+        c.fill(
+            [g.lanes_x, g.lane_y, g.lanes_w, lanes_bottom - g.lane_y],
+            track.colour(),
+            0.07,
+        );
+    }
+    for (i, s) in shown.iter().enumerate() {
+        if !g.shows(i) {
+            continue;
+        }
+        let y = g.row(i);
+        let track = s.clip.track;
         let (ok, why) = reach(make, track);
-        let lit = carrying == Some(track);
+        let off = is_off(v, s.clip);
+        let chosen = k.builder.sel.contains(&s.clip);
         c.fill([r[0] + 1., y, r[2] - 2., 1.], theme::LINE, 0.6);
-        if lit {
+        if chosen {
             c.fill(
-                [g.lanes_x, y + 1., g.lanes_w, g.lane_h - 1.],
-                track.colour(),
-                0.12,
+                [r[0] + 1., y + 1., LABEL_W - 2., g.lane_h - 1.],
+                theme::SELECT,
+                0.7,
             );
         }
         c.round(
-            [r[0] + 12., y + 9., 10., 10.],
+            [r[0] + 12., y + (g.lane_h - 10.) / 2., 10., 10.],
             3.,
-            track.colour(),
-            if ok { 1. } else { 0.45 },
+            colour_of(v, s.clip),
+            if ok && !off { 1. } else { 0.4 },
         );
+        let words = if track == Track::Animation {
+            "Animation".to_owned()
+        } else {
+            s.name.clone()
+        };
+        let room = LABEL_W - if can_mute(track) { 58. } else { 36. };
+        let words = c.fit(Face::Body, 12.5, &words, room);
         c.write(
             Face::Body,
             12.5,
             [r[0] + 28., c.mid(y, g.lane_h, 12.5)],
             0.,
-            track.word(),
-            if ok { theme::SOFT } else { theme::FAINT },
+            &words,
+            if off {
+                theme::FAINT
+            } else if chosen {
+                theme::INK
+            } else {
+                theme::SOFT
+            },
             1.,
         );
-        // A preview-only track: its lane hatched (the reason on the label).
-        if !ok {
-            let (x0, x1) = (g.lanes_x, g.lanes_x + g.lanes_w);
-            let mut x = x0 - g.lane_h;
-            while x < x1 {
-                let a = [x.max(x0), y + 1. + (x0 - x).max(0.)];
-                let end = (x + g.lane_h - 2.).min(x1);
-                let b = [end, y + 1. + (end - x)];
-                if b[0] > a[0] {
-                    c.line(
-                        [a[0], y + g.lane_h - 1. - (a[1] - y - 1.)],
-                        [b[0], y + g.lane_h - 1. - (b[1] - y - 1.)],
-                        1.,
-                        rgba(theme::LINE, 0.7),
-                    );
-                }
-                x += 12.;
+        if can_mute(track) {
+            let eye = [r[0] + LABEL_W - 28., y + 3., 22., g.lane_h - 6.];
+            let (hot, _) = c.hit(eye, Ui::Build(Do::Mute(s.clip)), 5.);
+            if hot {
+                c.round(eye, 5., theme::RAISED, 1.);
             }
+            c.icon(
+                Icon::Eye,
+                [eye[0] + 11., eye[1] + eye[3] / 2.],
+                11.,
+                if off { theme::FAINT } else { theme::SOFT },
+                if off { 0.45 } else { 1. },
+            );
+            c.cuts.push((
+                eye,
+                if off {
+                    "Switched off: click to switch it on".into()
+                } else {
+                    "Switch it off (it stays here and does nothing)".into()
+                },
+            ));
         }
         c.cuts
-            .push(([r[0] + 8., y, LABEL_W - 8., g.lane_h], why.into()));
+            .push(([r[0] + 8., y, LABEL_W - 40., g.lane_h], why.into()));
     }
     // The clips.
     let now = k.now;
@@ -3791,10 +4465,12 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         _ => None,
     };
     let view_from_zero = g.first <= 0.5;
-    let stack = stacked(shown);
     let mark = open(k).and_then(|(file, _)| marked(k, &file));
     let mut mark_at: Option<Rect> = None;
-    for s in shown {
+    for (i, s) in shown.iter().enumerate() {
+        if !g.shows(i) {
+            continue;
+        }
         let mut f = s.frames;
         if let Some(d) = drag
             && let Some((_, from)) = d.from.iter().find(|(c, _)| *c == s.clip)
@@ -3807,9 +4483,8 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
             let t = theme::ease_out((now - at) / SETTLE);
             f = [f[0] + off * (1. - t), f[1] + off * (1. - t)];
         }
-        let (row, rows) = stack.get(&s.clip).copied().unwrap_or((0, 1));
-        let inner = (g.lane_h - 8.) / rows as f32;
-        let y = g.lane(s.clip.track) + 4. + row as f32 * inner;
+        let inner = g.lane_h - 7.;
+        let y = g.row(i) + 4.;
         // A clip held past the start shows how far it is pulled (it
         // resists, and settles back at 0 when let go).
         let pulled = f[0] < 0. && view_from_zero;
@@ -3824,14 +4499,10 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         if x1 < g.lanes_x || x0 > g.lanes_x + g.lanes_w {
             continue;
         }
-        let cr = [
-            x0,
-            y,
-            (x1 - x0).max(6.),
-            inner - if rows > 1 { 1. } else { 0. },
-        ];
+        let cr = [x0, y, (x1 - x0).max(6.), inner];
         let chosen = k.builder.sel.contains(&s.clip);
-        let colour = s.clip.track.colour();
+        let colour = colour_of(v, s.clip);
+        let off = is_off(v, s.clip);
         let hot = c.mouse.is_some_and(|m| inside(cr, m));
         let only = preview_only(v, make, s.clip);
         c.round(
@@ -3842,6 +4513,8 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
                 0.92
             } else if hot {
                 0.62
+            } else if off {
+                0.16
             } else if only.is_some() {
                 0.28
             } else {
@@ -3894,7 +4567,8 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
     // The clip the check found a problem in: outlined, with what to change
     // beside it (all of it on hover and in the inspector).
     if let Some((track, _, words)) = &mark {
-        let cr = mark_at.unwrap_or([g.lanes_x, g.lane(*track) + 4., 6., g.lane_h - 8.]);
+        let _ = track;
+        let cr = mark_at.unwrap_or([g.lanes_x, g.lane_y + 4., 6., g.lane_h - 8.]);
         let edge = 1.5;
         for r in [
             [cr[0] - edge, cr[1] - edge, cr[2] + 2. * edge, edge],
@@ -3980,39 +4654,7 @@ fn dragged(d: &ClipDrag, from: [f32; 2], _k: &Kit) -> [f32; 2] {
 fn header(k: &Kit, c: &mut Ctx, r: Rect, make: Make) {
     let y = r[1] + 6.;
     let p = &k.preview;
-    c.icon_button(
-        [r[0] + 8., y, 30., 28.],
-        if p.playing { Icon::Stop } else { Icon::Play },
-        if p.playing {
-            "Pause (Space)"
-        } else {
-            "Play (Space)"
-        },
-        false,
-        Some(Ui::Build(Do::Play)),
-    );
-    let mut x = r[0] + 46.;
-    let lw = c.chip_width("Loop") - 6.;
-    c.chip(
-        [x, y + 2., lw, 24.],
-        "Loop",
-        k.builder.loop_on,
-        Some(Ui::Build(Do::Loop)),
-    );
-    x += lw + 6.;
-    let rate = match k.builder.rate {
-        x if x > 0.75 => "1×",
-        x if x > 0.375 => "½×",
-        _ => "¼×",
-    };
-    let rw = 40.;
-    c.chip(
-        [x, y + 2., rw, 24.],
-        rate,
-        k.builder.rate < 1.,
-        Some(Ui::Build(Do::Rate)),
-    );
-    x += rw + 14.;
+    let x = r[0] + 12.;
     // The two views and the code, on the right.
     let mut rx = r[0] + r[2] - 8.;
     for (label, d) in [("Paste code", Do::PasteCode), ("Copy code", Do::CopyCode)] {
@@ -4197,8 +4839,8 @@ fn inspector(k: &Kit, c: &mut Ctx, r: Rect, make: Make, shown: &[Shown]) {
     let title = match sel.and_then(|s| shown.iter().find(|x| x.clip == s)) {
         Some(s) if s.clip.track != Track::Animation => s.name.clone(),
         _ => match make {
-            Make::Ability => "Whole move".into(),
-            _ => "Whole spell".into(),
+            Make::Ability => "Ability settings".into(),
+            _ => "Spell settings".into(),
         },
     };
     c.round(
@@ -4214,7 +4856,19 @@ fn inspector(k: &Kit, c: &mut Ctx, r: Rect, make: Make, shown: &[Shown]) {
         track.colour(),
         1.,
     );
-    let t = c.fit(Face::Bold, 15., &title, r[2] - 50.);
+    let close = [r[0] + r[2] - 34., r[1] + 12., 24., 24.];
+    let (hot, _) = c.hit(close, Ui::Build(Do::ClosePanel), 6.);
+    if hot {
+        c.round(close, 6., theme::RAISED, 1.);
+    }
+    c.icon(
+        Icon::Close,
+        [close[0] + 12., close[1] + 12.],
+        10.,
+        theme::SOFT,
+        1.,
+    );
+    let t = c.fit(Face::Bold, 15., &title, r[2] - 84.);
     c.write(
         Face::Bold,
         15.,
@@ -4528,8 +5182,17 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
                 let first2 = f - (f - first) * span2 / span;
                 k.builder.view = Some([first2.max(-2.), span2]);
             } else {
-                let first2 = (first - m.wheel * span * 0.1).clamp(-2., (full - span * 0.5).max(0.));
-                k.builder.view = Some([first2, span]);
+                // The rows scroll when there are more than fit (Shift: time).
+                let rows = clips(k, &v, make).len() as f32;
+                let most = (rows * g.lane_h - (g.bottom - g.lane_y)).max(0.);
+                if most > 0. && !m.shift {
+                    k.builder.row_scroll =
+                        (k.builder.row_scroll - m.wheel * g.lane_h * 2.).clamp(0., most);
+                } else {
+                    let first2 =
+                        (first - m.wheel * span * 0.1).clamp(-2., (full - span * 0.5).max(0.));
+                    k.builder.view = Some([first2, span]);
+                }
             }
             return true;
         }
@@ -4538,8 +5201,8 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             return true;
         }
         if inside(l.palette, at) {
-            let count = items(k, k.builder.tab).len() as f32;
-            let most = (count * (CARD_H + 6.) - (l.palette[3] - 160.)).max(0.);
+            let (content, view) = LIB_SPAN.lock().map(|s| *s).unwrap_or((0., 0.));
+            let most = (content - view).max(0.);
             k.builder.palette_scroll = (k.builder.palette_scroll - m.wheel * 58.).clamp(0., most);
             return true;
         }
@@ -4585,11 +5248,26 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             return true;
         }
         let all = clips(k, &v, make);
-        let stack = stacked(&all);
-        for s in all.iter().rev() {
-            let (row, rows) = stack.get(&s.clip).copied().unwrap_or((0, 1));
-            let inner = (g.lane_h - 8.) / rows as f32;
-            let y = g.lane(s.clip.track) + 4. + row as f32 * inner;
+        // A row's name: the clip is chosen.
+        if at[0] < g.lanes_x {
+            let row = ((at[1] - g.lane_y + g.scroll) / g.lane_h).floor();
+            if row >= 0.
+                && let Some(s) = all.get(row as usize)
+            {
+                k.builder.details = false;
+                k.builder.sel = vec![s.clip];
+                k.cursor = 0;
+                k.builder.ins_scroll = 0;
+                super::refresh(k);
+            }
+            return true;
+        }
+        for (i, s) in all.iter().enumerate().rev() {
+            if !g.shows(i) {
+                continue;
+            }
+            let inner = g.lane_h - 7.;
+            let y = g.row(i) + 4.;
             let (x0, x1) = (g.x(s.frames[0]), g.x(s.frames[1]));
             let cr = [x0 - 3., y, (x1 - x0).max(6.) + 6., inner];
             if !inside(cr, at) {
@@ -4617,6 +5295,7 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             } else if !k.builder.sel.contains(&s.clip) || part != 2 {
                 k.builder.sel = vec![s.clip];
             }
+            k.builder.details = false;
             k.cursor = 0;
             k.builder.ins_scroll = 0;
             super::refresh(k);
@@ -4646,6 +5325,7 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             return true;
         }
         // Empty lane: scrub there and clear the choice.
+        k.builder.details = false;
         k.builder.sel.clear();
         super::refresh(k);
         k.builder.drag = Some(Drag::Scrub);
@@ -5052,7 +5732,8 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
         (Some("clip"), Some(track), Some(n)) => {
             let g = geo(k, l.timeline, &v, make);
             let n: usize = n.parse().ok()?;
-            let s = clips(k, &v, make).into_iter().find(|s| {
+            let all = clips(k, &v, make);
+            let (i, s) = all.iter().enumerate().find(|(_, s)| {
                 s.clip
                     .track
                     .word()
@@ -5062,15 +5743,14 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
             })?;
             Some([
                 g.x((s.frames[0] + s.frames[1]) / 2.),
-                g.lane(s.clip.track) + g.lane_h / 2.,
+                g.row(i) + g.lane_h / 2.,
             ])
         }
         (Some("lane"), Some(track), Some(frame)) => {
             let g = geo(k, l.timeline, &v, make);
-            let t = TRACKS
-                .into_iter()
-                .find(|t| t.word().to_lowercase().starts_with(&track.to_lowercase()))?;
-            Some([g.x(frame.parse().ok()?), g.lane(t) + g.lane_h / 2.])
+            // (A drop anywhere on the rows adds at its frame.)
+            let _ = track;
+            Some([g.x(frame.parse().ok()?), g.lane_y + g.lane_h / 2.])
         }
         (Some("bone"), Some(which), _) => {
             let (_, cam) = picture(k, l.stage);

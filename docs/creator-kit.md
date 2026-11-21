@@ -153,6 +153,48 @@ each press). "Use in this ..." fills the open thing's field (a spell's effect, a
 animation, a Keyblade's game model or imported model, a sound or map recipe's file); with nothing of that kind open
 it makes a new one with it; kinds no field takes say why. Not built: drag and drop onto step fields.
 
+## Ability Builder (T757)
+
+The owner's brief (2026-11-21): the ability maker, after the Skill Builder of another game: the live test room in
+the middle, a timeline along the bottom with each node a clip on its own row, a library on the left (Animations,
+Sounds, VFX, Nodes) with a search, a settings panel that slides in from the right for the chosen clip, and Play,
+Pause, Loop, speed, Undo, Redo, Save and Test in game along the top. It replaces the Move step's page (T754, T755,
+below: the same recipe keys, the same carriers into the game) and is a window of its own: an ability or a spell
+opens straight into it (`flow::open` goes to the Move step; `shell::draw` draws `builder::draw` over the whole
+window; the ribbon, sidebar and step bar are not shown).
+
+- **Start question** (`Ui::FlowNew(Ability)` opens it, `builder::shape_new` applies it): checkmarks Ground attack,
+  Air attack and Finisher. Ground: `when.air` false. Air: the move starts from Sora's plain air swing (`air-2`).
+  Both: the ground move and an Air variant (the variant tabs of T755). Finisher: `when.finisher` true and `like`
+  the game's own finisher of that kind (`ground-finisher-1`, `air-finisher-1`).
+- **Top bar**: Back (to the test room view), the ability's name and kind (a click opens its own settings in the
+  panel: the old Basics, Stats and Animation rows and its conditions), Play/Pause, Loop, 0.25x / 0.5x / 1x, Undo,
+  Redo, Save (every change is already written; it says so), Test in game (Play; Stop while the game runs).
+- **Library**: four tabs and a search over names, lines and groups. Animations: Sora's 80 (`builder::
+  animation_name`: an attack's animation takes its attack's name and goes under Attacks, Finishers or Air attacks;
+  the motion numbers the rewrite's code names go under Movement, Reactions or Abilities; the rest are "Animation N"
+  under the group of their band of numbers, the 56-73 band as Magic). A dragged or clicked animation becomes the
+  move's animation. Sounds: the banks, under Keyblade, Battle, Enemies, Menus. VFX: Sora's and the Keyblade's sets
+  and the spell files, under Sora, Keyblade, Fire, Ice, Thunder, Light, Magic effects. Nodes: hitboxes,
+  projectiles, move and dash, states (I-frames, Combo window, Cancel window), camera, game moves.
+- **Timeline**: a row for each clip, in the recipe's order (animation, hits, effects, sounds, movement, states,
+  camera); its name on the left chooses it, an eye switches it off. The wheel scrolls the rows when there are more
+  than fit (Shift: time; Ctrl: zoom). Dragging, trimming, snapping, the ruler and the playhead are T754's.
+- **Settings panel**: slides in for the chosen clip (or the ability's own settings) and away on an empty row or
+  its X; the middle gives it its room as it comes. Every clip has **This clip**: Name (`label`), Colour tag
+  (`colour`: yellow, pink, rose, green, blue, amber, cyan, violet), Switch it off (`off`), Duplicate, Delete.
+- **Switched off** (`"off": true` on an effect, sound, movement, state or camera clip): the recipe reader leaves
+  the clip out (`creator::recipe`, so the check and the game agree) and the preview skips it. A hit cannot be
+  switched off yet: other clips name hits by their place.
+- **The room**: the stage's floor is the test room's own arena (`visual::room::arena`).
+
+Not built yet (the brief's later parts, in the order agreed): the animations of other characters fitted to Sora,
+every effect file of the game sorted by look, sound categories beyond their banks, hover previews, My Library for
+imports, blend in and out, random pitch, effect colour, opacity and keyframes with 3D handles, the new states (lock
+movement and turning, gravity off, super armor, stun, air or ground only), hit reactions and knockback, hit several
+times, screen flash, hit stop, Branch, MP or Drive cost, Loop, Teleport, Grab, Counter, the On hit section, and the
+Simple / Advanced switch.
+
 ## Move builder (T754)
 
 An ability's or a spell's Move step (`creator_app/builder.rs`) replaces its Effects, Animation and Hitboxes steps.

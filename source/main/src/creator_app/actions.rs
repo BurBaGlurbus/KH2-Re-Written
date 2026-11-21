@@ -457,6 +457,8 @@ pub fn close_overlay(k: &mut Kit) {
         k.pick = None;
     } else if k.error.is_some() {
         k.error = None;
+    } else if k.new_ability.is_some() {
+        k.new_ability = None;
     } else if k.history_open {
         k.history_open = false;
     } else if k.typing.is_some() {
@@ -704,6 +706,7 @@ pub fn start_field(k: &mut Kit, field: Field) {
     };
     let (now, most) = match field {
         Field::AssetSearch => (k.asset_filter.clone(), 40),
+        Field::BuilderSearch => (k.builder.search.clone(), 40),
         Field::ExplorerFilter => (k.explorer_filter.clone(), 40),
         Field::PropsFilter => (k.props_filter.clone(), 40),
         Field::OutputFilter => (k.output.filter.clone(), 60),
@@ -753,6 +756,10 @@ pub fn live_field(k: &mut Kit, field: Field) {
             k.asset_filter = text;
             k.asset_cursor = 0;
             k.asset_scroll = 0;
+        }
+        Field::BuilderSearch => {
+            k.builder.search = text;
+            k.builder.palette_scroll = 0.;
         }
         _ => {}
     }
@@ -805,6 +812,7 @@ pub fn typed_field(k: &mut Kit, field: Field, text: String) {
     let project = k.share_project.clone();
     match field {
         Field::AssetSearch => k.asset_filter = text,
+        Field::BuilderSearch => k.builder.search = text,
         Field::ExplorerFilter | Field::PropsFilter | Field::OutputFilter => {
             live_field(k, field);
         }
@@ -2021,10 +2029,36 @@ pub fn run(k: &mut Kit, ui: Ui) {
             }
             k.picker = true;
         }
+        // A new ability starts with its question: ground, air, finisher.
+        Ui::FlowNew(super::flow::Make::Ability) if super::current_project(k).is_some() => {
+            k.chooser = None;
+            k.new_ability = Some(super::NewAbility {
+                ground: true,
+                air: false,
+                finisher: false,
+            });
+        }
         Ui::FlowNew(make) => {
             k.place = Place::Studio;
             k.tool = Tool::Project;
             super::flow::create(k, make);
+        }
+        Ui::AbilityKind(which) => {
+            if let Some(a) = k.new_ability.as_mut() {
+                match which {
+                    0 => a.ground = !a.ground,
+                    1 => a.air = !a.air,
+                    _ => a.finisher = !a.finisher,
+                }
+            }
+        }
+        Ui::AbilityCreate => {
+            if let Some(a) = k.new_ability.take().filter(|a| a.ground || a.air) {
+                k.place = Place::Studio;
+                k.tool = Tool::Project;
+                super::flow::create(k, super::flow::Make::Ability);
+                super::builder::shape_new(k, a);
+            }
         }
         Ui::FlowOpen(file) => match super::flow::make_of(&file) {
             Some(make) => super::flow::open(k, make, file, 0),

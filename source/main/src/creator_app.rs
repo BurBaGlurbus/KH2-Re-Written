@@ -272,6 +272,8 @@ enum Purpose {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     AssetSearch,
+    /// The Ability Builder's library search.
+    BuilderSearch,
     ExplorerFilter,
     PropsFilter,
     OutputFilter,
@@ -433,6 +435,10 @@ pub enum Ui {
     AddItem(usize),
     /// The list of the project's things in place of the test room.
     Things,
+    /// A new ability's start question: one of its checkmarks (0 ground,
+    /// 1 air, 2 finisher), and Create.
+    AbilityKind(u8),
+    AbilityCreate,
     // Landing page and projects.
     Resume,
     NewProject,
@@ -612,6 +618,14 @@ pub struct Change {
     pub at: std::time::SystemTime,
 }
 
+/// A new ability's start question: how it is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewAbility {
+    pub ground: bool,
+    pub air: bool,
+    pub finisher: bool,
+}
+
 /// The first run's three steps.
 pub struct Setup {
     pub step: u8,
@@ -741,6 +755,8 @@ struct Kit {
     exported: Option<PathBuf>,
     /// The creation flow open on one thing of the project.
     flow: Option<flow::Flow>,
+    /// A new ability is being asked about (its start question is shown).
+    new_ability: Option<NewAbility>,
     /// The project's test room in 3D (its view when nothing is open).
     room: room_view::View,
     /// The list of the project's things is shown in place of the room.
@@ -938,7 +954,7 @@ impl Layout {
         let page = matches!(
             k.place,
             Place::Share | Place::Settings | Place::Setup | Place::Home
-        );
+        ) || builder::active(k);
         let mut store = k.store.clone();
         if page {
             store.show_explorer = false;
@@ -2492,7 +2508,21 @@ fn explorer_click(k: &mut Kit, i: usize) {
 
 /// Something covers the page: the palette or a menu, a problem card, the history, a Studio pick-list or a question.
 fn covered(k: &Kit) -> bool {
-    k.chooser.is_some() || k.error.is_some() || k.history_open || k.pick.is_some() || asking(k)
+    k.chooser.is_some()
+        || k.error.is_some()
+        || k.history_open
+        || k.pick.is_some()
+        || k.new_ability.is_some()
+        || asking(k)
+}
+
+/// Less motion is asked for (the Studio's setting, or Windows').
+fn reduced(k: &Kit) -> bool {
+    match k.store.motion {
+        workshop::Motion::Reduced => true,
+        workshop::Motion::Full => false,
+        workshop::Motion::System => k.os_reduce.load(std::sync::atomic::Ordering::Relaxed),
+    }
 }
 
 /// A name or code is being asked for in a box over the page.
@@ -3851,6 +3881,7 @@ fn part() -> crate::host::Part {
         art: art::Art::default(),
         exported: None,
         flow: None,
+        new_ability: None,
         room: room_view::View::new(),
         things_open: false,
         picker: false,

@@ -37,6 +37,12 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         setup::draw(k, c);
     } else if k.place == Place::Home {
         home::draw(k, c);
+    } else if super::builder::active(k) {
+        // The Ability Builder is a window of its own.
+        super::builder::draw(k, c);
+        if !modal {
+            game_card(k, c);
+        }
     } else {
         match k.place {
             Place::Home => {}
@@ -87,6 +93,130 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     if let Some(e) = &k.error {
         error(e, c);
     }
+    if let Some(a) = &k.new_ability {
+        new_ability(a, c);
+    }
+}
+
+/// A new ability's start question: where it is used (on the ground, in
+/// the air, or both) and whether it is a combo's finisher.
+fn new_ability(a: &super::NewAbility, c: &mut Ctx) {
+    let shown = c.presence("new-ability", true, 0.26, 0.12);
+    let (w, h) = (460., 348.);
+    let r = [
+        ((theme::cw() - w) / 2.).round(),
+        ((theme::ch() - h) / 2. - 20. + (1. - shown) * 14.).round(),
+        w,
+        h,
+    ];
+    c.floating_alpha(r, shown);
+    let x = r[0] + 28.;
+    c.write(
+        Face::Bold,
+        19.,
+        [x, r[1] + 22.],
+        0.,
+        "New ability",
+        theme::INK,
+        shown,
+    );
+    c.write(
+        Face::Plain,
+        13.5,
+        [x, r[1] + 52.],
+        0.,
+        "How is it used? You can change this later.",
+        theme::SOFT,
+        shown,
+    );
+    let rows = [
+        (
+            0u8,
+            a.ground,
+            "Ground attack",
+            "Used standing on the ground",
+        ),
+        (1, a.air, "Air attack", "Used in the air"),
+        (2, a.finisher, "Finisher", "The last hit of a combo"),
+    ];
+    let mut y = r[1] + 88.;
+    for (which, on, title, line) in rows {
+        if which == 2 {
+            c.fill([x, y + 2., w - 56., 1.], theme::LINE, 1.);
+            y += 12.;
+        }
+        let rr = [x - 8., y, w - 40., 52.];
+        let (hot, focused) = c.hit(rr, Ui::AbilityKind(which), 8.);
+        let lift = c.ease(
+            &format!("new-ability{which}"),
+            if hot || focused { 1. } else { 0. },
+        );
+        if lift > 0. {
+            c.round(rr, 8., theme::PANEL, lift);
+        }
+        // The checkmark.
+        let t = c.ease(&format!("new-ability-on{which}"), if on { 1. } else { 0. });
+        let b = [rr[0] + 12., rr[1] + 15., 22., 22.];
+        c.round(b, 6., theme::mix(theme::LINE, theme::ACCENT, t), 1.);
+        if t < 1. {
+            c.round(theme::grow(b, -1.5), 4.5, theme::BG_LOW, 1. - t);
+        }
+        if on {
+            c.icon(
+                Icon::Check,
+                [b[0] + 11., b[1] + 11.],
+                11.,
+                theme::ACCENT_INK,
+                t,
+            );
+        }
+        c.write(
+            Face::Body,
+            14.5,
+            [rr[0] + 48., rr[1] + 8.],
+            0.,
+            title,
+            theme::INK,
+            1.,
+        );
+        c.write(
+            Face::Plain,
+            12.5,
+            [rr[0] + 48., rr[1] + 29.],
+            0.,
+            line,
+            theme::SOFT,
+            1.,
+        );
+        y += 56.;
+    }
+    let by = r[1] + r[3] - 56.;
+    let able = a.ground || a.air;
+    if !able {
+        c.write(
+            Face::Plain,
+            12.5,
+            [x, by + 10.],
+            0.,
+            "Tick ground, air or both.",
+            theme::WARN,
+            1.,
+        );
+    }
+    c.button(
+        [r[0] + r[2] - 250., by, 100., 38.],
+        "Cancel",
+        None,
+        Btn::Quiet,
+        Some(Ui::CloseOverlay),
+    );
+    c.button(
+        [r[0] + r[2] - 142., by, 118., 38.],
+        "Create",
+        Some(Icon::Plus),
+        Btn::Primary,
+        able.then_some(Ui::AbilityCreate),
+    );
 }
 
 /// A docked panel: its body, a title bar with its name, and a close

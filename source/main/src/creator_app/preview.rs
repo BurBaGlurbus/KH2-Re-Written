@@ -905,85 +905,32 @@ pub fn system(
         }
     }
     let p = &mut *p;
-    // [Move builder] The stage's floor: a plate a step lighter than the
-    // background with a grid of lines every 50 units.
+    // [Ability Builder] The stage's floor: the test room's arena.
     if k.preview.stage && p.floor.is_none() {
         use crate::test_room::AddFogged;
         let layer = RenderLayers::layer(LAYER);
-        let plate = |colour: Color, quads: Vec<[Vec3; 4]>, meshes: &mut Assets<Mesh>| {
-            let mut mesh = Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::default(),
-            );
-            let mut at = Vec::new();
-            let mut index = Vec::new();
-            for q in quads {
-                let base = at.len() as u32;
-                at.extend(q.map(|v| v.to_array()));
-                index.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-            }
-            let normals = vec![[0., 1., 0.]; at.len()];
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, at);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-            mesh.insert_indices(bevy::mesh::Indices::U32(index));
-            (meshes.add(mesh), colour)
-        };
-        let (lo, hi) = (Vec3::new(-350., 0., -300.), Vec3::new(350., 0., 500.));
-        let quad = |a: Vec3, b: Vec3, y: f32| {
-            [
-                Vec3::new(a.x, y, a.z),
-                Vec3::new(b.x, y, a.z),
-                Vec3::new(b.x, y, b.z),
-                Vec3::new(a.x, y, b.z),
-            ]
-        };
-        let mut lines = Vec::new();
-        let w = 1.1;
-        let mut x = lo.x;
-        while x <= hi.x {
-            lines.push(quad(
-                Vec3::new(x - w, 0., lo.z),
-                Vec3::new(x + w, 0., hi.z),
-                0.3,
-            ));
-            x += 50.;
-        }
-        let mut z = lo.z;
-        while z <= hi.z {
-            lines.push(quad(
-                Vec3::new(lo.x, 0., z - w),
-                Vec3::new(hi.x, 0., z + w),
-                0.3,
-            ));
-            z += 50.;
-        }
+        // The test room's own arena, as its config builds it.
         let root = commands
             .spawn((Transform::default(), Visibility::Hidden, layer.clone()))
             .id();
-        for (mesh, colour) in [
-            plate(
-                Color::srgb_u8(0x22, 0x22, 0x25),
-                vec![quad(lo, hi, 0.)],
-                &mut meshes,
-            ),
-            plate(Color::srgb_u8(0x30, 0x30, 0x35), lines, &mut meshes),
-        ] {
-            let material = materials.add_fogged(StandardMaterial {
-                base_color: colour,
-                unlit: true,
-                cull_mode: None,
-                double_sided: true,
-                ..default()
-            });
-            commands.spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::default(),
-                Visibility::Inherited,
-                ChildOf(root),
-                layer.clone(),
-            ));
-        }
+        let (_, arena) = visual::room::arena(4500., 800., 300.);
+        let (w, h, rgba) = arena.texture;
+        let texture = visual::room::rgba_image(w, h, rgba, &mut images);
+        let material = materials.add_fogged(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(texture),
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(visual::room::mesh(arena.positions, arena.uvs, arena.colors))),
+            MeshMaterial3d(material),
+            Transform::default(),
+            Visibility::Inherited,
+            ChildOf(root),
+            layer.clone(),
+        ));
         p.floor = Some(root);
         // The stage is seen from Sora's side, the dummy ahead of him.
         k.preview.yaw = 1.05;
