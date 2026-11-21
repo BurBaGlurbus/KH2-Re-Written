@@ -400,6 +400,8 @@ pub struct Game {
     pub fx_queue: Vec<drive_fx::Placed>,
     /// Elements an extension starts, each with its style.
     pub fx_styled: Vec<(drive_fx::Placed, drive_fx::Style)>,
+    /// A created attack's move builder parts while Sora plays it.
+    pub move_runner: move_runner::Runner,
     /// Battle actors' scene position and yaw this tick, and the motion
     /// serial and frame their triggers were last scanned at.
     pub actor_poses: HashMap<u64, (Vec3, f32)>,

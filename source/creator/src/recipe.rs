@@ -23,7 +23,10 @@
 //! `unlock` makes a new ability the attack needs; without it the attack is
 //! always available. A recipe holds none of the new numbers;
 //! `data::creations` picks them.
-use data::creations::{AttackCreation, Hit, Pointer, Unlock};
+use data::creations::{
+    AttackCreation, Hit, HitShape, MoveAnchor, MoveEffect, MovePush, MoveRule, MoveSound,
+    MoveTimeline, Pointer, Unlock,
+};
 use serde_json::{Map, Value};
 
 /// Where a mod's recipes are, and the attacks among them.
@@ -315,6 +318,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             like: pointer(hit, &at, "like", (0, 65_535))?,
             power: number(hit, &at, "power", (0, 65_535), false)?.map(|v| v as u16),
             element: number(hit, &at, "element", (0, 255), false)?.map(|v| v as u8),
+            shape: shape(hit, &at)?,
         });
     }
     Ok(AttackCreation {
@@ -333,6 +337,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         hits,
         unlock: unlock(map, mod_name, character)?,
         clip: None,
+        timeline: timeline(map)?,
         speed: match map.get("speed") {
             None | Some(Value::Null) => None,
             Some(value) => Some(
@@ -349,6 +354,214 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             ),
         },
     })
+}
+
+/// Three numbers written as a list (`[x, y, z]`), each within `most` of 0.
+fn three(map: &Map<String, Value>, at: &str, key: &str, most: f64) -> Result<[f32; 3], Problem> {
+    let bad = || {
+        Problem::new(
+            &format!("{at}{key}"),
+            "is not three numbers in range",
+            &format!("a list like [0, 0, 0], each from -{most} to {most}"),
+        )
+    };
+    match map.get(key) {
+        None | Some(Value::Null) => Ok([0.; 3]),
+        Some(Value::Array(items)) if items.len() == 3 => {
+            let mut out = [0f32; 3];
+            for (o, v) in out.iter_mut().zip(items) {
+                *o = v.as_f64().filter(|v| v.abs() <= most).ok_or_else(bad)? as f32;
+            }
+            Ok(out)
+        }
+        Some(_) => Err(bad()),
+    }
+}
+
+/// A plain number within a range, or `default` when it is not given.
+fn real(
+    map: &Map<String, Value>,
+    at: &str,
+    key: &str,
+    (low, high): (f64, f64),
+    default: f64,
+) -> Result<f64, Problem> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_f64()
+            .filter(|v| (low..=high).contains(v))
+            .ok_or_else(|| {
+                Problem::new(
+                    &format!("{at}{key}"),
+                    "is not a number in range",
+                    &format!("a number from {low} to {high}"),
+                )
+            }),
+    }
+}
+
+fn anchor(map: &Map<String, Value>, at: &str) -> Result<MoveAnchor, Problem> {
+    MoveAnchor::parse(map.get("at").unwrap_or(&Value::Null)).ok_or_else(|| {
+        Problem::new(
+            &format!("{at}at"),
+            "is not a place on the character",
+            "\"caster\", \"hand\", \"tip\" or a bone's number",
+        )
+    })
+}
+
+/// A window of frames `[first, last]` within the game's range.
+fn frames(map: &Map<String, Value>, at: &str) -> Result<[i16; 2], Problem> {
+    pair(map, at, "frames")?
+        .filter(|f| f[0] >= 0. && f[1] <= 30_000.)
+        .map(|f| [f[0] as i16, f[1] as i16])
+        .ok_or_else(|| {
+            Problem::new(
+                &format!("{at}frames"),
+                "is missing or out of range",
+                "the first and last frame, like [8, 20]",
+            )
+        })
+}
+
+/// A hit's own volume (the move builder's), when it has one.
+fn shape(hit: &Map<String, Value>, at: &str) -> Result<Option<HitShape>, Problem> {
+    let Some(block) = hit.get("shape").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let at = format!("{at}shape.");
+    let block = block
+        .as_object()
+        .ok_or_else(|| Problem::new(&at, "is not a { ... } block", "a { ... } block"))?;
+    let radius = real(block, &at, "radius", (1., 2000.), 40.)? as f32;
+    Ok(Some(HitShape {
+        anchor: anchor(block, &at)?,
+        offset: three(block, &at, "offset", 5000.)?,
+        radius,
+        height: real(block, &at, "height", (1., 2000.), f64::from(radius))? as f32,
+    }))
+}
+
+/// A list of `{ ... }` blocks under `key` (none: empty).
+fn blocks<'a>(
+    map: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Vec<&'a Map<String, Value>>, Problem> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) if items.len() <= 64 => items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                v.as_object().ok_or_else(|| {
+                    Problem::new(
+                        &format!("{key}[{i}]"),
+                        "is not a { ... } block",
+                        "a { ... } block",
+                    )
+                })
+            })
+            .collect(),
+        Some(_) => Err(Problem::new(
+            key,
+            "is not a list",
+            "a list of up to 64 { ... } blocks",
+        )),
+    }
+}
+
+/// What the move builder adds: `effects`, `sounds`, `movement`, `rules`.
+fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
+    let mut t = MoveTimeline::default();
+    for (i, e) in blocks(map, "effects")?.into_iter().enumerate() {
+        let at = format!("effects[{i}].");
+        let file = e
+            .get("file")
+            .and_then(Value::as_str)
+            .filter(|f| !f.trim().is_empty() && f.len() < 128)
+            .ok_or_else(|| {
+                Problem::new(
+                    &format!("{at}file"),
+                    "is missing",
+                    "the game's path of an effect file, like \"magic/fire_1.mag\"",
+                )
+            })?;
+        let tint = match e.get("tint") {
+            Some(Value::Array(c)) if c.len() == 4 => {
+                let mut out = [1f32; 4];
+                for (o, v) in out.iter_mut().zip(c) {
+                    *o = v
+                        .as_f64()
+                        .filter(|v| (0. ..=4.).contains(v))
+                        .ok_or_else(|| {
+                            Problem::new(
+                                &format!("{at}tint"),
+                                "is not four numbers from 0 to 4",
+                                "[red, green, blue, opacity]",
+                            )
+                        })? as f32;
+                }
+                out
+            }
+            None | Some(Value::Null) => [1.; 4],
+            Some(_) => {
+                return Err(Problem::new(
+                    &format!("{at}tint"),
+                    "is not four numbers",
+                    "[red, green, blue, opacity]",
+                ));
+            }
+        };
+        t.effects.push(MoveEffect {
+            file: file.trim().to_owned(),
+            element: number(e, &at, "element", (0, 1023), false)?.map(|v| v as u16),
+            frames: frames(e, &at)?,
+            anchor: anchor(e, &at)?,
+            offset: three(e, &at, "offset", 5000.)?,
+            scale: real(e, &at, "scale", (0.05, 20.), 1.)? as f32,
+            tint,
+        });
+    }
+    for (i, e) in blocks(map, "sounds")?.into_iter().enumerate() {
+        let at = format!("sounds[{i}].");
+        let frame = match e.get("frame") {
+            Some(_) => number(e, &at, "frame", (0, 30_000), true)?.unwrap_or(0) as i16,
+            None => frames(e, &at)?[0],
+        };
+        t.sounds.push(MoveSound {
+            bank: number(e, &at, "bank", (0, 999), true)?.unwrap_or(0) as u16,
+            sound: number(e, &at, "sound", (0, 999), true)?.unwrap_or(0) as u16,
+            frame,
+        });
+    }
+    for (i, e) in blocks(map, "movement")?.into_iter().enumerate() {
+        let at = format!("movement[{i}].");
+        t.pushes.push(MovePush {
+            frames: frames(e, &at)?,
+            by: three(e, &at, "push", 3000.)?,
+        });
+    }
+    for (i, e) in blocks(map, "rules")?.into_iter().enumerate() {
+        let at = format!("rules[{i}].");
+        let trigger = match e.get("kind").and_then(Value::as_str) {
+            Some("invincible") => data::creations::RULE_INVINCIBLE,
+            Some("next_press") => data::creations::RULE_NEXT_PRESS,
+            Some("can_act") => data::creations::RULE_CAN_ACT,
+            _ => {
+                return Err(Problem::new(
+                    &format!("{at}kind"),
+                    "is not a rule the kit knows",
+                    "\"invincible\", \"next_press\" or \"can_act\"",
+                ));
+            }
+        };
+        t.rules.push(MoveRule {
+            frames: frames(e, &at)?,
+            trigger,
+        });
+    }
+    Ok(t)
 }
 
 /// A starter attack recipe: Sora's first ground swing with more power.
@@ -713,3 +926,52 @@ pub const SPELL_SCHEMA: &str = r#"{
   }
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The move builder's fields read into the creation; an old recipe
+    /// without them still reads, with an empty timeline and no shapes.
+    #[test]
+    fn move_builder_fields_read_and_old_recipes_still_do() {
+        let old = attack("m", "a", starter_attack("Old").as_bytes()).unwrap();
+        assert!(old.timeline.is_empty());
+        assert!(old.hits.iter().all(|h| h.shape.is_none()));
+        let text = br#"{ "name": "New", "animation": 165, "like": 5,
+            "hits": [ { "frames": [8, 20], "like": 130,
+                "shape": { "at": "tip", "offset": [0, 10, 40], "radius": 50, "height": 80 } } ],
+            "effects": [ { "file": "magic/fire_1.mag", "frames": [10, 40], "at": 74,
+                "offset": [0, 5, 0], "scale": 1.5 } ],
+            "sounds": [ { "bank": 500, "sound": 3, "frames": [12, 52] } ],
+            "movement": [ { "frames": [0, 10], "push": [0, 0, 120] } ],
+            "rules": [ { "frames": [0, 20], "kind": "invincible" } ] }"#;
+        let a = attack("m", "a", text).unwrap();
+        let s = a.hits[0].shape.unwrap();
+        assert_eq!(s.anchor, MoveAnchor::Tip);
+        assert_eq!((s.offset, s.radius, s.height), ([0., 10., 40.], 50., 80.));
+        let e = &a.timeline.effects[0];
+        assert_eq!(
+            (e.anchor, e.frames, e.scale),
+            (MoveAnchor::Bone(74), [10, 40], 1.5)
+        );
+        assert_eq!(e.tint, [1.; 4]);
+        assert_eq!(
+            a.timeline.sounds[0],
+            MoveSound {
+                bank: 500,
+                sound: 3,
+                frame: 12
+            }
+        );
+        assert_eq!(a.timeline.pushes[0].by, [0., 0., 120.]);
+        assert_eq!(
+            a.timeline.rules[0].trigger,
+            data::creations::RULE_INVINCIBLE
+        );
+        let bad =
+            br#"{ "animation": 165, "like": 5, "hits": [ { "frames": [8, 20], "like": 130 } ],
+            "rules": [ { "frames": [0, 20], "kind": "fly" } ] }"#;
+        assert_eq!(attack("m", "a", bad).unwrap_err().field, "rules[0].kind");
+    }
+}

@@ -131,6 +131,7 @@ pub mod member_sound;
 pub mod menu_friend;
 pub mod minigame_room;
 pub mod motion_sound;
+pub mod move_runner;
 pub mod npc_motion;
 pub mod object_camera;
 pub mod outfit;

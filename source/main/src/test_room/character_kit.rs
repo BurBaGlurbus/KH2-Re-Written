@@ -809,12 +809,27 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
             bone_length(weapon2.as_ref().unwrap_or(&weapon)),
         ];
         let mut body_frames = Vec::new();
+        // The bones a created move places its parts on (`move_runner`).
+        let move_bones: Vec<usize> = crate::mods::created_moves()
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|m| {
+                let hits = m.hits.iter().filter_map(|(h, _)| h.shape.map(|s| s.anchor));
+                let effects = m.timeline.effects.iter().map(|e| e.anchor);
+                hits.chain(effects).collect::<Vec<_>>()
+            })
+            .filter_map(|a| match a {
+                data::creations::MoveAnchor::Bone(b) => Some(usize::from(b)),
+                _ => None,
+            })
+            .collect();
         let body_bones: Arc<[usize]> = {
             let mut ids: Vec<usize> = body
                 .iter()
                 .map(|&(b, ..)| b)
                 .chain(effect_bones.iter().copied())
                 .chain(attack_bones.iter().copied())
+                .chain(move_bones.iter().copied())
                 .chain(
                     target_shape
                         .filter(|s| s.bone >= 0 && s.bone != 0x4000)

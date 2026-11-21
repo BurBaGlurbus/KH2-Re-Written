@@ -1364,6 +1364,7 @@ pub fn simulate(
             "command":cmd,"error":e}),
         );
     }
+    move_runner::push(&mut game);
     let step = if game.party_limit.is_some() {
         // The manager's record 1 taken with Triangle (reaction_command.rs).
         let rc = game
@@ -1705,6 +1706,7 @@ pub fn simulate(
                 None => {}
             }
         }
+        move_runner::tick(&mut game);
         wall_hit::tick(&mut game, tick);
         combat_tick(&mut game, tick);
         prize_room::tick(&mut game, tick);

@@ -575,6 +575,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         wall,
         party,
         versus,
+        move_runner,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -687,6 +688,8 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             active.push(((*action_started << 7) | 2 << 5 | w as u64, atkp, spheres));
         }
     }
+    // A created move's own volumes (`move_runner`).
+    active.extend(move_runner.volumes.iter().cloned());
     for (instance, atkp, spheres) in active {
         ensure_attack_rows(rt, atkp, 0);
         // Guard types never test bodies (FUN_1403cff40).

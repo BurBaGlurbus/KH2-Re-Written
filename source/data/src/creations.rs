@@ -80,7 +80,139 @@ pub struct Hit {
     pub like: Pointer,
     pub power: Option<u16>,
     pub element: Option<u8>,
+    /// A volume of its own in place of the Keyblade's (the move builder's
+    /// sphere or oval); the hit is then not a weapon window but the
+    /// rewrite's move runner's. [rewrite design]
+    pub shape: Option<HitShape>,
 }
+
+/// Where a placed part of a move sits: at the caster's feet, in the
+/// Keyblade hand, at the blade's tip, or on a bone of the caster's
+/// skeleton. [rewrite design]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MoveAnchor {
+    #[default]
+    Caster,
+    Hand,
+    Tip,
+    Bone(u16),
+}
+
+impl MoveAnchor {
+    /// The recipe's word for it: `caster`, `hand`, `tip` or a bone number.
+    pub fn parse(word: &serde_json::Value) -> Option<Self> {
+        match word {
+            serde_json::Value::Number(n) => n
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .map(Self::Bone),
+            serde_json::Value::String(s) => match s.to_ascii_lowercase().as_str() {
+                "caster" | "feet" | "root" => Some(Self::Caster),
+                "hand" => Some(Self::Hand),
+                "tip" | "blade" => Some(Self::Tip),
+                other => other
+                    .strip_prefix("bone ")
+                    .and_then(|n| n.parse().ok())
+                    .map(Self::Bone),
+            },
+            serde_json::Value::Null => Some(Self::Caster),
+            _ => None,
+        }
+    }
+
+    /// Its word in a recipe.
+    pub fn word(self) -> serde_json::Value {
+        match self {
+            Self::Caster => "caster".into(),
+            Self::Hand => "hand".into(),
+            Self::Tip => "tip".into(),
+            Self::Bone(n) => n.into(),
+        }
+    }
+}
+
+/// A hit's own volume: a sphere (`radius == height`) or an oval (a sphere
+/// stretched up or down), the two kinds the game's attack test takes
+/// (`player::combat::volume_hits_sphere`), at an offset from its anchor in
+/// the caster's facing (x side, y up, z forward). [rewrite design]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitShape {
+    pub anchor: MoveAnchor,
+    pub offset: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+}
+
+/// An effect file's elements started at a frame of a move, placed at an
+/// anchor and offset, sized and tinted, and faded after `frames[1]`.
+/// [rewrite design: the game's motions start their object's own elements
+/// (frame trigger 1); a placed effect file is the rewrite's runner's]
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveEffect {
+    /// The game's path of the file that holds the effect (a `.mag`, an
+    /// object's `.a.us`).
+    pub file: String,
+    /// One element by its place in the file (none: every element).
+    pub element: Option<u16>,
+    pub frames: [i16; 2],
+    pub anchor: MoveAnchor,
+    pub offset: [f32; 3],
+    pub scale: f32,
+    pub tint: [f32; 4],
+}
+
+/// A sound of a bank played at a frame: frame trigger 8 with the bank and
+/// the sound's number (`id = bank * 1000 + sound`), as the game's motions
+/// play theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveSound {
+    pub bank: u16,
+    pub sound: u16,
+    pub frame: i16,
+}
+
+/// A push of the caster over a window of frames, in its facing (x side, y
+/// up, z forward), easing out. [rewrite design: carried by the rewrite's
+/// move runner]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovePush {
+    pub frames: [i16; 2],
+    pub by: [f32; 3],
+}
+
+/// A window of the body's own range triggers: 27 cannot be hurt, 11 the
+/// next combo press is taken, 1 can act again (`clip_poses`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveRule {
+    pub frames: [i16; 2],
+    pub trigger: u8,
+}
+
+/// What a move adds beyond its animation and hit windows (the Studio's move
+/// builder): its effects, sounds, pushes and rule windows.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MoveTimeline {
+    pub effects: Vec<MoveEffect>,
+    pub sounds: Vec<MoveSound>,
+    pub pushes: Vec<MovePush>,
+    pub rules: Vec<MoveRule>,
+}
+
+impl MoveTimeline {
+    pub fn is_empty(&self) -> bool {
+        self.effects.is_empty()
+            && self.sounds.is_empty()
+            && self.pushes.is_empty()
+            && self.rules.is_empty()
+    }
+}
+
+/// The frame trigger that plays a sound (FUN_14040dd70 case 8).
+pub const SOUND_TRIGGER: u8 = 8;
+/// The body's range triggers a rule window writes.
+pub const RULE_INVINCIBLE: u8 = 27;
+pub const RULE_NEXT_PRESS: u8 = 11;
+pub const RULE_CAN_ACT: u8 = 1;
 
 /// The new ability a created attack needs: an ability the player finds
 /// in the Abilities menu and turns on.
@@ -140,6 +272,8 @@ pub struct AttackCreation {
     /// the copied one (`clip_import`); the weapon's copy keeps the hits.
     /// [rewrite design]
     pub clip: Option<crate::clip_import::Clip>,
+    /// The move builder's effects, sounds, pushes and rule windows.
+    pub timeline: MoveTimeline,
 }
 
 // (Its numbers are plain values read from a recipe.)
@@ -527,6 +661,62 @@ fn held_weapon(
         .collect();
     let payload = crate::clip_import::raw_motion(&vec![held; frames.max(2)])?;
     crate::clip_import::with_motion(slot, &payload)
+}
+
+/// A body motion slot with a move's sounds (frame trigger 8, bank and
+/// sound) and rule windows (range triggers 27, 11, 1) added to its trigger
+/// table (made when it has none). Frames are the game's, before `speed`.
+pub fn with_move_triggers(slot: &[u8], timeline: &MoveTimeline) -> io::Result<Vec<u8>> {
+    if timeline.sounds.is_empty() && timeline.rules.is_empty() {
+        return Ok(slot.to_vec());
+    }
+    let mut archive = bar::parse_bar(slot)?;
+    let at = archive.items.iter().position(|item| {
+        item.entry_type == TRIGGERS && matches!(&item.data, BarData::Bytes(b) if !b.is_empty())
+    });
+    let mut table = match at.map(|i| &archive.items[i].data) {
+        Some(BarData::Bytes(b)) => motion_trigger::read(b)?,
+        _ => motion_trigger::MotionTriggers {
+            declared_frame_offset: 4,
+            sequential_frame_offset: 4,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            trailing_bytes: Vec::new(),
+        },
+    };
+    for r in &timeline.rules {
+        table.ranges.push(RangeTrigger {
+            start_frame: r.frames[0],
+            end_frame: r.frames[1],
+            trigger: r.trigger,
+            parameters: Vec::new(),
+        });
+    }
+    for s in &timeline.sounds {
+        table.frames.push(motion_trigger::FrameTrigger {
+            frame: s.frame,
+            trigger: SOUND_TRIGGER,
+            parameters: vec![s.bank as i16, s.sound as i16],
+        });
+    }
+    if table.ranges.len() > 255 || table.frames.len() > 255 {
+        return Err(invalid("the move has more triggers than a motion holds"));
+    }
+    let bytes = BarData::Bytes(motion_trigger::write(&table));
+    match at {
+        Some(i) => archive.items[i].data = bytes,
+        None => {
+            let name = archive.items.first().map_or(*b"DUMM", |i| i.name_bytes);
+            archive.items.push(BarItem {
+                entry_type: TRIGGERS,
+                index: 0,
+                name_bytes: name,
+                data: bytes,
+            });
+        }
+    }
+    archive.layout = None;
+    Ok(bar::write_bar(&archive))
 }
 
 /// A weapon motion slot with its hit windows replaced by `hits` (each with
@@ -1059,19 +1249,30 @@ impl Set {
                             .map_err(named)?;
                         let payload = crate::clip_import::raw_motion(&frames).map_err(named)?;
                         out = copy_motion(&out, n.animation, n.motion, &|slot| {
-                            crate::clip_import::with_motion(slot, &payload)
+                            with_move_triggers(
+                                &crate::clip_import::with_motion(slot, &payload)?,
+                                &a.timeline,
+                            )
                         })
                         .map_err(named)?;
                     }
                     None => {
-                        out =
-                            copy_motion(&out, n.animation, n.motion, &|slot| respeed(slot, speed))
-                                .map_err(named)?;
+                        out = copy_motion(&out, n.animation, n.motion, &|slot| {
+                            respeed(&with_move_triggers(slot, &a.timeline)?, speed)
+                        })
+                        .map_err(named)?;
                     }
                 }
             }
             if path == a.weapon_set {
-                let hits: Vec<(&Hit, u16)> = a.hits.iter().zip(n.attacks.iter().copied()).collect();
+                // A hit with a volume of its own is the move runner's, not
+                // a weapon window.
+                let hits: Vec<(&Hit, u16)> = a
+                    .hits
+                    .iter()
+                    .zip(n.attacks.iter().copied())
+                    .filter(|(h, _)| h.shape.is_none())
+                    .collect();
                 match &a.clip {
                     // The body plays an imported animation: the weapon is
                     // held in the hand joint as the copied motion holds it
@@ -1847,6 +2048,80 @@ fn resolve<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A move's sounds and rule windows land in a body slot's trigger
+    /// table, after the windows it had, and read back as the game reads
+    /// them; a slot with no table gets one.
+    #[test]
+    fn move_sounds_and_rules_become_body_triggers() {
+        let old = motion_trigger::MotionTriggers {
+            declared_frame_offset: 10,
+            sequential_frame_offset: 10,
+            ranges: vec![RangeTrigger {
+                start_frame: 2,
+                end_frame: 9,
+                trigger: 11,
+                parameters: vec![],
+            }],
+            frames: vec![],
+            trailing_bytes: vec![],
+        };
+        let slot = |with: bool| {
+            let mut items = vec![BarItem {
+                entry_type: MOTION,
+                index: 0,
+                name_bytes: *b"A000",
+                data: BarData::Bytes(vec![1, 2, 3, 4]),
+            }];
+            if with {
+                items.push(BarItem {
+                    entry_type: TRIGGERS,
+                    index: 0,
+                    name_bytes: *b"A000",
+                    data: BarData::Bytes(motion_trigger::write(&old)),
+                });
+            }
+            bar::write_bar(&bar::Bar {
+                header_field_8: 0,
+                header_field_12: 0,
+                items,
+                layout: None,
+            })
+        };
+        let timeline = MoveTimeline {
+            sounds: vec![MoveSound {
+                bank: 500,
+                sound: 3,
+                frame: 12,
+            }],
+            rules: vec![MoveRule {
+                frames: [4, 20],
+                trigger: RULE_INVINCIBLE,
+            }],
+            ..MoveTimeline::default()
+        };
+        for with in [true, false] {
+            let out = with_move_triggers(&slot(with), &timeline).unwrap();
+            let read = motion_trigger::inspect_anb(&out).unwrap();
+            assert_eq!(read.len(), 1);
+            let t = &read[0].records;
+            let last = t.ranges.last().unwrap();
+            assert_eq!(
+                (last.start_frame, last.end_frame, last.trigger),
+                (4, 20, 27)
+            );
+            assert_eq!(t.ranges.len(), if with { 2 } else { 1 });
+            assert_eq!(t.frames.len(), 1);
+            assert_eq!(t.frames[0].trigger, SOUND_TRIGGER);
+            assert_eq!(t.frames[0].frame, 12);
+            assert_eq!(t.frames[0].parameters, vec![500, 3]);
+        }
+        // Nothing to add: the slot comes back as it was.
+        assert_eq!(
+            with_move_triggers(&slot(true), &MoveTimeline::default()).unwrap(),
+            slot(true)
+        );
+    }
 
     /// A synthetic item table of one Keyblade (id 41, count place 1, numbers
     /// row 7) and one key item: a new item copied from the Keyblade takes the

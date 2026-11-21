@@ -698,6 +698,44 @@ pub fn created_abilities() -> Vec<u16> {
     items
 }
 
+/// One created attack's move as the rewrite's move runner plays it: its
+/// motion number, how fast its copy plays, each hit's attack row with its
+/// own volume (none: a Keyblade window), and what the move builder placed.
+/// [rewrite design]
+#[derive(Debug, Clone)]
+pub struct CreatedMove {
+    pub name: String,
+    pub motion: u16,
+    pub speed: f32,
+    pub hits: Vec<(data::creations::Hit, u16)>,
+    pub timeline: data::creations::MoveTimeline,
+}
+
+/// The enabled mods' created moves, once the game has read a file the
+/// creations change (None before).
+pub fn created_moves() -> Option<Vec<CreatedMove>> {
+    let set = CREATED.get()?;
+    let numbers = set.numbered()?;
+    Some(
+        set.attacks
+            .iter()
+            .zip(numbers)
+            .map(|(a, n)| CreatedMove {
+                name: a.name.clone(),
+                motion: n.motion,
+                speed: a.speed.unwrap_or(1.),
+                hits: a
+                    .hits
+                    .iter()
+                    .cloned()
+                    .zip(n.attacks.iter().copied())
+                    .collect(),
+                timeline: a.timeline.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// Which item a mod's model is for: one of the game's, or a new item by
 /// its creation's name (`data::creations::ItemCreation::name`).
 #[derive(Debug, Clone, PartialEq, Eq)]

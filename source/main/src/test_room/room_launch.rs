@@ -1479,6 +1479,7 @@ pub(super) fn prepare_with(
         effect_queue: Vec::new(),
         fx_queue: Vec::new(),
         fx_styled: Vec::new(),
+        move_runner: move_runner::Runner::new(source.clone()),
         cleanups: Vec::new(),
         actor_poses: HashMap::new(),
         actor_bones: HashMap::new(),
