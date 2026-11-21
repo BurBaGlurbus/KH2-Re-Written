@@ -164,7 +164,7 @@ Visual...): here the waits are the gaps between the parts' first frames, and the
   Hitboxes are see-through spheres and ovals (filled while they hit), with a side and a top handle to resize and a
   body to drag; effects are marks where they start, and play there. A dragged shape follows the mouse 1:1 in the
   plane facing the camera and snaps to a bone, the Keyblade hand or the blade tip (Alt: no snap).
-- **Timeline** (under it): tracks Animation, Hitboxes, Effects, Sounds, Movement, Rules, each in its own colour (its
+- **Timeline** (under it): tracks Animation, Hitboxes, Effects, Sounds, Movement, Rules, Camera (T755), each in its own colour (its
   chip, clips, stage shapes, inspector header). Ruler in seconds (60 frames each), playhead, Play (Space), Loop,
   1x / half / quarter speed, Fit, Ctrl+wheel zoom about the mouse, wheel scroll. Clips move (body) and trim
   (ends) with snapping to frames, other clips' edges, the playhead and 0 (a short guide shows the snap; Alt: none);
@@ -192,11 +192,37 @@ What reaches the game (recipe keys in `create/attacks`):
 | Rule window | `rules[]` (`kind`, `frames`) | body range triggers 27, 11, 1 | game |
 | Effect | `effects[]` (`file`, `element`, `frames`, `at`, `offset`, `scale`, `tint`) | the move runner (`fx_styled`) | rewrite test room |
 | Push | `movement[]` (`frames`, `push`) | the move runner (`Player::push`, eased out) | rewrite test room |
-| Volume of a sound | `sounds[].volume` | none (the trigger has no volume) | preview only |
-| Anything of a spell's timeline | (spell recipe) | none yet: a spell runs the program of the spell it is like | preview only |
+| Sound volume, trim, fades | `sounds[].volume`, `start` (s cut), `fade_in`, `fade_out` (frames), `cut` (stop at the clip's end) | the move runner plays a shaped sound itself (mixer gain and fades, start cut from the clip); a plain one stays trigger 8 | rewrite test room (T755) |
+| Effect that follows | `effects[].stay` (`true`: stays where it started; default follows) | the move runner moves it every tick (drive_fx `Bullet` anchor) | rewrite test room and preview (T755) |
+| Projectile | `hits[].shape.travel` (`speed` units a frame, `direction`, `homing` radians a frame); effect `at: "hit N"` rides it | the move runner (`data::creations::Travel::step`), its window its life; it keeps flying after the motion ends | rewrite test room and preview (T755) |
+| Hits on other enemies | (any shaped hit or projectile) | `enemy_battle_hits` takes the runner's volumes | rewrite test room: the room's Shadow and every gallery enemy (T755) |
+| Camera | `camera[]` (`kind` look / shake, `strength`, `frames`) | `Game::move_camera` in the test room's follow camera | rewrite test room and preview (T755) |
+| Variant conditions | `when.air`, `finisher`, `distance`, `target` | the copied `ptya` record (flags, band, kind 1) | game |
+| Variant conditions | `when.drive_form`, `drive_at_least`, `hp_below`, `mp_at_least` | `data::creations::Gate`, checked before Sora's tick (`ptya::State::blocked`) | rewrite test room (T755) |
+| Button held | `when.held` | none: the attack command starts on the press | preview only |
+| Game attack as a building block | the Moves tab's Sora attacks: the recipe's `animation` and `hits` become that attack's | copied motion and rows | game (from the first frame only: one motion per attack) |
+| A spell's timeline | spell recipe `hits`, `effects`, `sounds`, `movement`, `rules`, `camera`, `programs` | the move runner from the cast's start, in place of the copied spell's program (hits with the spell's own copy of its program's first row) | rewrite test room (T755) |
+| Game spell as a building block | spell recipe `programs[]` (`like`, `tier`, `frames`) | `magic_room` starts that spell's own program at its frame | rewrite test room (T755) |
+| A spell's Next press / Can act rules | spell `rules[]` | none: a cast has no combo window of its own | preview only |
 
-Not built: a camera track, variants with conditions, projectiles, game moves as building blocks, box hitboxes (the
-game's attack test takes spheres and ovals only), trims and fades of sounds.
+Not built: box hitboxes (the game's attack test takes spheres and ovals only; not in the palette), a held-button
+condition, a game attack placed later than frame 0 of an ability (one motion per attack).
+
+### Variants (T755)
+
+An ability's Move step has tabs above the timeline: Ground (the recipe the others are variants of), Air and named
+variants, with **+ Air** and **+ Variant**. Each variant is an attack recipe of its own (`variant_of`: the first
+recipe's file name, `variant`: its tab name), so each is a record of its own in the game, tried just before the
+attack it goes ahead of (`like`): a ground combo hit is replaced by going ahead of `ground-5` (Sora's plain swing,
+chosen always), an air one by `air-2`. The combo's length stays Sora's. The inspector (nothing chosen) lists the
+conditions under "When it is used", each saying where it reaches.
+
+### Script tokens added in T755
+
+`key:<ctrl+|shift+|alt+>name` presses a key through the window's own keyboard messages; `wheel:<place>/<lines>[/ctrl]`
+turns the wheel there; `build:variant:air|new|open:<n>`, `build:when:<key>:<json>`, `build:pastecode`;
+`timescale:<x>` (or `KH2RW_STUDIO_TIME_SCALE`) slows the Studio clock (script steps stay in real time, and each
+`shot:` logs the Studio time it was asked at).
 
 ## A new spell
 
