@@ -416,6 +416,13 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     };
     // The program it runs: a created spell's is the spell it is like.
     let program = m.program(magic_type);
+    // A created spell with a timeline runs it in place of the program
+    // (`move_runner`): no cast effect, no release. [rewrite design]
+    let own_timeline = m
+        .src
+        .created
+        .get(&magic_type)
+        .is_some_and(|spell| spell.has_timeline());
     let Some(rec) = m.current(magic_type).cloned() else {
         return false;
     };
@@ -473,7 +480,12 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     if let Some(p) = &pax {
         m.pax_of.insert(m.serial, p.clone());
     }
-    for fx in magic::cast_effects(program, start.row, magic::cast_key(m.serial)) {
+    let cast_fx = if own_timeline {
+        Vec::new()
+    } else {
+        magic::cast_effects(program, start.row, magic::cast_key(m.serial))
+    };
+    for fx in cast_fx {
         fx_calls.push(Call {
             pax: pax.clone(),
             fx,
@@ -525,9 +537,13 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     let record = serde_json::json!({"event":"cast","tick":tick,"magic":magic_type,
         "level":rec.level,"command":rec.command,"action":format!("{action:?}"),
         "motion":start.motion,"row":start.row,"finisher":start.finisher,
-        "airborne":start.airborne,"mp":mp.cur,"charging":mp.charging()});
+        "airborne":start.airborne,"mp":mp.cur,"charging":mp.charging(),
+        "timeline":own_timeline});
     game.action_started = tick;
     game.event(record);
+    if own_timeline {
+        super::move_runner::cast(game, magic_type);
+    }
     if let Some((id, priority)) = line {
         super::voice_slot::request(game, super::motion_sound::Owner::Sora, id, priority);
     }
@@ -656,7 +672,10 @@ pub fn tick(game: &mut Game, tick: u64) {
             // numbers.
             let created = m.src.created.get(&r.magic_type).cloned();
             let program = created.as_ref().map_or(r.magic_type, |spell| spell.base);
-            if let Some(spell) = created {
+            // A spell with its own timeline: the runner has it from the
+            // cast's start; the program does not run.
+            let own_timeline = created.as_ref().is_some_and(|spell| spell.has_timeline());
+            if let Some(spell) = created.filter(|_| !own_timeline) {
                 for &(field, bits) in &spell.numbers {
                     if let Some(word) = row.0.get_mut(field) {
                         *word = bits;
@@ -664,16 +683,18 @@ pub fn tick(game: &mut Game, tick: u64) {
                 }
                 m.created_of.insert(m.serial, spell);
             }
-            let c = ctx(r.airborne, true, m.barrier, m.barrier_count);
-            let spell = Spell::new(m.serial, program, r.level, r.row, row, r.form, &c)
-                .with_cast(magic::cast_key(cast_serial), r.volley)
-                .with_target(cure_slot);
-            m.spells.push(spell);
+            if !own_timeline {
+                let c = ctx(r.airborne, true, m.barrier, m.barrier_count);
+                let spell = Spell::new(m.serial, program, r.level, r.row, row, r.form, &c)
+                    .with_cast(magic::cast_key(cast_serial), r.volley)
+                    .with_target(cure_slot);
+                m.spells.push(spell);
+            }
             // The release's sounds are the effect elements' own (trigger 21
             // starts them).
             events.push(serde_json::json!({"event":"spell_release","tick":tick,
                 "magic":r.magic_type,"level":r.level,"row":r.row,"finisher":r.finisher,
-                "volley":r.volley,"form":r.form,
+                "volley":r.volley,"form":r.form,"timeline":own_timeline,
                 "mp":player.mp.cur,"charging":player.mp.charging(),
                 "target":target.map(|t| t.to_vec())}));
         }

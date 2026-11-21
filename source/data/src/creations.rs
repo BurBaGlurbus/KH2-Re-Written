@@ -141,6 +141,21 @@ pub struct HitShape {
     pub offset: [f32; 3],
     pub radius: f32,
     pub height: f32,
+    /// A hit that flies (a projectile): none for one that stays on its
+    /// anchor.
+    pub travel: Option<Travel>,
+}
+
+/// How a flying hit moves over its window: from where it starts, `speed`
+/// units a frame along `direction` (the caster's facing: x side, y up,
+/// z forward), turning toward the locked target by up to `homing` radians a
+/// frame (0: straight). Its window is its life. [rewrite design: carried by
+/// the rewrite's move runner]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Travel {
+    pub speed: f32,
+    pub direction: [f32; 3],
+    pub homing: f32,
 }
 
 /// An effect file's elements started at a frame of a move, placed at an
@@ -284,7 +299,7 @@ impl Eq for AttackCreation {}
 /// rows and numbers. [rewrite design: the game's files hold six spells and
 /// its code runs six programs; the rewrite reads the extra records and is
 /// told which program each runs (`SpellNumbers`)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SpellCreation {
     /// For messages: the mod and the recipe.
     pub name: String,
@@ -320,7 +335,17 @@ pub struct SpellCreation {
     /// [rewrite design: the rewrite casts a created spell's tier by how far
     /// the spell it is like has grown]
     pub tiers: Vec<(u8, Option<u8>, Option<u16>)>,
+    /// The move builder's timeline: hit volumes (each with the spell's own
+    /// copy of its program's first attack row), effects, sounds, pushes and
+    /// rule windows, counted from the cast's start. A spell with one runs
+    /// it in place of the copied spell's program (the rewrite's move
+    /// runner). [rewrite design]
+    pub hits: Vec<Hit>,
+    pub timeline: MoveTimeline,
 }
+
+// (Its numbers are plain values read from a recipe.)
+impl Eq for SpellCreation {}
 
 /// The magc record's effect file, cast animations and voice lines.
 const SPELL_FILE: std::ops::Range<usize> = 0x04..0x24;
@@ -328,6 +353,11 @@ const SPELL_MOTIONS: std::ops::Range<usize> = 0x28..0x34;
 const SPELL_VOICES: std::ops::Range<usize> = 0x34..0x37;
 
 impl SpellCreation {
+    /// It has a timeline of its own, which runs in place of the program.
+    pub fn has_timeline(&self) -> bool {
+        !self.hits.is_empty() || !self.timeline.is_empty()
+    }
+
     /// The tiers it has, with each one's cost and power.
     pub fn tier_list(&self) -> Vec<(u8, Option<u8>, Option<u16>)> {
         if self.tiers.is_empty() {

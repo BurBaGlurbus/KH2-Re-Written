@@ -8,6 +8,10 @@
 //! with the hit's attack row; a push moves Sora over its window, easing
 //! out. The move's sounds and rule windows are the motion's own triggers
 //! (`data::creations::with_move_triggers`) and play as the game's do.
+//! A created spell with a timeline runs it here in place of the program of
+//! the spell it is like, counted in ticks from its cast's start: its hits
+//! with the spell's own attack row, its effects, its sounds (played here:
+//! the cast motion is shared), its pushes and its cannot-be-hurt windows.
 //! [rewrite design: the original game has no move builder; its motions
 //! start only their object's own effect elements (frame trigger 1)]
 use super::*;
@@ -25,11 +29,26 @@ struct RunMove {
     paxes: Vec<Option<Arc<data::object_effect::Pax>>>,
 }
 
+/// A created spell's timeline running: its place in the runner's spells,
+/// the tick its cast started, the last frame seen, its run's serial and
+/// its last frame.
+#[derive(Clone, Copy, Debug)]
+struct SpellRun {
+    index: usize,
+    start: u64,
+    last: Option<u32>,
+    serial: u64,
+    end: u32,
+}
+
 /// The runner: the created moves (read once the game has read the files
 /// the creations change), the move playing and this tick's volumes.
 pub struct Runner {
     source: Arc<ProbeSource>,
     moves: Option<Vec<RunMove>>,
+    /// The created spells with a timeline, by magic type.
+    spells: Vec<(u8, RunMove)>,
+    spell: Option<SpellRun>,
     /// The move playing (its place in `moves`) and the last frame seen.
     scan: Option<(usize, u32)>,
     /// Each run of a move gets its own attack instance keys.
@@ -43,6 +62,8 @@ impl Runner {
         Self {
             source,
             moves: None,
+            spells: Vec::new(),
+            spell: None,
             scan: None,
             serial: 0,
             volumes: Vec::new(),
@@ -59,7 +80,24 @@ impl Runner {
         let mut library = data::path_lookup::Library::open(&self.source).ok();
         let mut read: HashMap<String, Option<Arc<data::object_effect::Pax>>> = HashMap::new();
         let mut moves = Vec::new();
-        for m in created {
+        let spells: Vec<(u8, CreatedMove)> = crate::mods::created_spells()
+            .into_iter()
+            .filter(|s| s.has_timeline())
+            .map(|s| {
+                (
+                    s.magic_type,
+                    CreatedMove {
+                        name: s.name,
+                        motion: 0,
+                        speed: 1.,
+                        hits: s.hits,
+                        timeline: s.timeline,
+                    },
+                )
+            })
+            .collect();
+        let spell_types: Vec<u8> = spells.iter().map(|s| s.0).collect();
+        for m in created.into_iter().chain(spells.into_iter().map(|s| s.1)) {
             let paxes = m
                 .timeline
                 .effects
@@ -79,6 +117,11 @@ impl Runner {
                 "own_volumes":m.hits.iter().filter(|(h, _)| h.shape.is_some()).count()}));
             moves.push(RunMove { m, paxes });
         }
+        let attacks = moves.len() - spell_types.len();
+        self.spells = spell_types
+            .into_iter()
+            .zip(moves.split_off(attacks))
+            .collect();
         self.moves = Some(moves);
     }
 }
@@ -124,6 +167,111 @@ fn eased(f: f32, window: [f32; 2]) -> f32 {
     1. - (1. - t) * (1. - t)
 }
 
+/// A created spell's cast started (`magic_room::request`): its timeline
+/// runs from this tick when it has one. Returns whether it does (the
+/// spell's program then does not run).
+pub fn cast(game: &mut Game, magic_type: u8) -> bool {
+    let mut log = Vec::new();
+    game.move_runner.load(&mut log);
+    for l in log {
+        game.event(l);
+    }
+    let r = &mut game.move_runner;
+    let Some(index) = r.spells.iter().position(|s| s.0 == magic_type) else {
+        return false;
+    };
+    let m = &r.spells[index].1.m;
+    let end = m
+        .hits
+        .iter()
+        .map(|h| h.0.frames[1])
+        .chain(m.timeline.effects.iter().map(|e| e.frames[1]))
+        .chain(m.timeline.sounds.iter().map(|s| s.frame))
+        .chain(m.timeline.pushes.iter().map(|p| p.frames[1]))
+        .chain(m.timeline.rules.iter().map(|r| r.frames[1]))
+        .max()
+        .unwrap_or(0)
+        .max(0) as u32;
+    let name = m.name.clone();
+    r.serial += 1;
+    r.spell = Some(SpellRun {
+        index,
+        start: game.tick,
+        last: None,
+        serial: r.serial,
+        end,
+    });
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"move_spell_cast","tick":tick,"magic":magic_type,
+        "move":name,"frames":end}),
+    );
+    true
+}
+
+/// One run this tick: the move, its frame in the game's frames (an
+/// attack's at its speed), the frame last seen (none: it starts now), its
+/// serial and whether it is a spell's.
+struct Now {
+    m: CreatedMove,
+    paxes: Vec<Option<Arc<data::object_effect::Pax>>>,
+    frame: u32,
+    from: Option<u32>,
+    serial: u64,
+    spell: bool,
+}
+
+/// The runs of this tick: the attack Sora plays (by its motion) and the
+/// created spell whose timeline runs.
+fn runs(game: &mut Game) -> Vec<Now> {
+    let mut out = Vec::new();
+    match playing(game) {
+        Some(i) => {
+            let frame = game.sora.player.frame;
+            // A new run of the move: a new motion or its frame gone back.
+            let from = match game.move_runner.scan {
+                Some((was, f)) if was == i && f <= frame => Some(f),
+                _ => {
+                    game.move_runner.serial += 1;
+                    None
+                }
+            };
+            game.move_runner.scan = Some((i, frame));
+            if let Some(run) = game.move_runner.moves.as_ref().map(|m| &m[i]) {
+                out.push(Now {
+                    m: run.m.clone(),
+                    paxes: run.paxes.clone(),
+                    frame,
+                    from,
+                    serial: game.move_runner.serial,
+                    spell: false,
+                });
+            }
+        }
+        None => game.move_runner.scan = None,
+    }
+    if let Some(mut s) = game.move_runner.spell {
+        let frame = game.tick.saturating_sub(s.start) as u32;
+        if frame > s.end {
+            game.move_runner.spell = None;
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"move_spell_end","tick":tick}));
+        } else if let Some((_, run)) = game.move_runner.spells.get(s.index) {
+            out.push(Now {
+                m: run.m.clone(),
+                paxes: run.paxes.clone(),
+                frame,
+                from: s.last,
+                serial: s.serial,
+                spell: true,
+            });
+            s.last = Some(frame);
+            game.move_runner.spell = Some(s);
+        }
+    }
+    out
+}
+
 /// Before Sora's tick: a push window of the move playing moves him by this
 /// tick's share, in his facing (summed into his movement before
 /// collision, `Player::push`).
@@ -133,21 +281,35 @@ pub fn push(game: &mut Game) {
     for l in log {
         game.event(l);
     }
-    let Some(i) = playing(game) else { return };
-    let frame = game.sora.player.frame as f32;
     let turn = Quat::from_rotation_y(game.sora.player.yaw);
-    let Some(moves) = game.move_runner.moves.as_ref() else {
-        return;
-    };
-    let m = &moves[i].m;
     let mut total = Vec3::ZERO;
-    for p in &m.timeline.pushes {
-        let window = [
-            at_speed(p.frames[0], m.speed),
-            at_speed(p.frames[1], m.speed),
-        ];
-        let share = eased(frame + 1., window) - eased(frame, window);
-        total += turn * Vec3::from_array(p.by) * share;
+    let mut at = None;
+    if let Some(i) = playing(game)
+        && let Some(moves) = game.move_runner.moves.as_ref()
+    {
+        let m = &moves[i].m;
+        let frame = game.sora.player.frame as f32;
+        at = Some(frame);
+        for p in &m.timeline.pushes {
+            let window = [
+                at_speed(p.frames[0], m.speed),
+                at_speed(p.frames[1], m.speed),
+            ];
+            total +=
+                turn * Vec3::from_array(p.by) * (eased(frame + 1., window) - eased(frame, window));
+        }
+    }
+    if let Some(s) = game.move_runner.spell
+        && let Some((_, run)) = game.move_runner.spells.get(s.index)
+    {
+        // (This tick's frame of the spell's run: `tick` counts it next.)
+        let frame = game.tick.saturating_sub(s.start) as f32;
+        at = Some(frame);
+        for p in &run.m.timeline.pushes {
+            let window = [f32::from(p.frames[0]), f32::from(p.frames[1])];
+            total +=
+                turn * Vec3::from_array(p.by) * (eased(frame + 1., window) - eased(frame, window));
+        }
     }
     if total != Vec3::ZERO {
         let push = &mut game.sora.player.push;
@@ -157,43 +319,38 @@ pub fn push(game: &mut Game) {
         if game.logging() {
             let tick = game.tick;
             game.event(
-                serde_json::json!({"event":"move_push","tick":tick,"frame":frame,
+                serde_json::json!({"event":"move_push","tick":tick,"frame":at,
                 "by":total.to_array(),"position":game.sora.player.position}),
             );
         }
     }
 }
 
-/// After Sora's tick: the move's effects due this frame start, and its own
-/// hit volumes are placed for `combat_tick`.
+/// After Sora's tick: the moves' effects due this frame start, and their
+/// own hit volumes are placed for `combat_tick`.
 pub fn tick(game: &mut Game) {
     game.move_runner.volumes.clear();
-    let Some(i) = playing(game) else {
-        game.move_runner.scan = None;
-        return;
-    };
-    let frame = game.sora.player.frame;
-    // A new run of the move: a new motion or its frame gone back.
-    let from = match game.move_runner.scan {
-        Some((was, f)) if was == i && f <= frame => Some(f),
-        _ => {
-            game.move_runner.serial += 1;
-            None
-        }
-    };
-    game.move_runner.scan = Some((i, frame));
-    let serial = game.move_runner.serial;
-    let Some(run) = game.move_runner.moves.as_ref().map(|m| &m[i]) else {
-        return;
-    };
-    let m = run.m.clone();
-    let paxes = run.paxes.clone();
+    for now in runs(game) {
+        play(game, now);
+    }
+}
+
+fn play(game: &mut Game, now: Now) {
+    let Now {
+        m,
+        paxes,
+        frame,
+        from,
+        serial,
+        spell,
+    } = now;
+    let speed = if spell { 1. } else { m.speed };
     let due = |start: f32| from.is_none_or(|f| start > f as f32) && start <= frame as f32;
     let yaw = game.sora.player.yaw;
     let tick = game.tick;
     let mut log = Vec::new();
     for (e, pax) in m.timeline.effects.iter().zip(&paxes) {
-        let start = at_speed(e.frames[0], m.speed);
+        let start = at_speed(e.frames[0], speed);
         if !due(start) {
             continue;
         }
@@ -202,7 +359,7 @@ pub fn tick(game: &mut Game) {
             log.push(serde_json::json!({"event":"move_effect_missing","tick":tick,"file":e.file}));
             continue;
         };
-        let life = (at_speed(e.frames[1], m.speed) - start).max(1.);
+        let life = (at_speed(e.frames[1], speed) - start).max(1.);
         let ids: Vec<u16> = match e.element {
             Some(n) => pax
                 .elements
@@ -231,21 +388,25 @@ pub fn tick(game: &mut Game) {
             ));
         }
         log.push(serde_json::json!({"event":"move_effect","tick":tick,"frame":frame,
-            "file":e.file,"elements":ids.len(),"anchor":format!("{:?}", e.anchor),"at":at.to_array()}));
+            "file":e.file,"elements":ids.len(),"anchor":format!("{:?}", e.anchor),"at":at.to_array(),
+            "spell":spell}));
     }
     for (n, (hit, atkp)) in m.hits.iter().enumerate() {
         let Some(shape) = hit.shape else { continue };
         let window = [
-            at_speed(hit.frames[0], m.speed),
-            at_speed(hit.frames[1], m.speed),
+            at_speed(hit.frames[0], speed),
+            at_speed(hit.frames[1], speed),
         ];
         if (frame as f32) < window[0] || frame as f32 > window[1] {
             continue;
         }
         let centre = anchor_point(game, shape.anchor, shape.offset);
         if from.is_none_or(|f| (f as f32) < window[0]) {
-            log.push(serde_json::json!({"event":"move_volume","tick":tick,"frame":frame,"hit":n,
-                "atkp":atkp,"centre":centre.to_array(),"radius":shape.radius,"height":shape.height}));
+            log.push(
+                serde_json::json!({"event":"move_volume","tick":tick,"frame":frame,"hit":n,
+                "atkp":atkp,"centre":centre.to_array(),"radius":shape.radius,"height":shape.height,
+                "spell":spell}),
+            );
         }
         game.move_runner.volumes.push((
             KEYS | serial << 8 | n as u64,
@@ -253,17 +414,49 @@ pub fn tick(game: &mut Game) {
             vec![(centre, shape.radius, shape.height)],
         ));
     }
-    // A rule window entered: what the body's triggers make of it now.
+    // A spell's sounds play here (its cast motion is shared by every
+    // spell that moves like it, so they are not written into it).
+    if spell {
+        let origin = game.sora.player.position;
+        let weapon = room_sound::keyblade_sound_weapon(game, 0);
+        for s in &m.timeline.sounds {
+            if due(f32::from(s.frame)) {
+                let id = u32::from(s.bank) * 1000 + u32::from(s.sound);
+                let (played, at) = room_sound::object_sound(id, origin, weapon);
+                game.play_slot_sound_as(id, played, "move_se", motion_sound::Owner::Sora, at);
+                log.push(
+                    serde_json::json!({"event":"move_sound","tick":tick,"frame":frame,
+                    "id":played}),
+                );
+            }
+        }
+    }
+    // A rule window entered: what the body's triggers make of it now (a
+    // spell's cannot-be-hurt window is kept here; its other rules have no
+    // carrier).
     for r in &m.timeline.rules {
-        if due(at_speed(r.frames[0], m.speed)) {
-            log.push(serde_json::json!({"event":"move_rule","tick":tick,"frame":frame,
-                "trigger":r.trigger,"invulnerable":game.sora.player.range_invulnerable(&game.clips)}));
+        let window = [at_speed(r.frames[0], speed), at_speed(r.frames[1], speed)];
+        if spell
+            && r.trigger == data::creations::RULE_INVINCIBLE
+            && (frame as f32) >= window[0]
+            && (frame as f32) <= window[1]
+        {
+            let v = &mut game.sora.vitals.invulnerable;
+            *v = v.max(window[1] - frame as f32 + 1.);
+        }
+        if due(window[0]) {
+            log.push(
+                serde_json::json!({"event":"move_rule","tick":tick,"frame":frame,
+                "trigger":r.trigger,"spell":spell,
+                "invulnerable":game.sora.player.range_invulnerable(&game.clips)
+                    || game.sora.vitals.invulnerable > 0.}),
+            );
         }
     }
     if from.is_none() {
         log.push(
             serde_json::json!({"event":"move_start","tick":tick,"move":m.name,"motion":m.motion,
-            "invulnerable":game.sora.player.range_invulnerable(&game.clips)}),
+            "spell":spell,"invulnerable":game.sora.player.range_invulnerable(&game.clips)}),
         );
     }
     for l in log {

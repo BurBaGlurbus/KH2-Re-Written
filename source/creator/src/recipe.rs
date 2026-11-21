@@ -283,44 +283,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             ));
         }
     };
-    let hits_given = map
-        .get("hits")
-        .and_then(Value::as_array)
-        .filter(|h| !h.is_empty() && h.len() <= 8)
-        .ok_or_else(|| {
-            Problem::new(
-                "hits",
-                "is missing or empty",
-                "a list of one to eight hit windows",
-            )
-        })?;
-    let mut hits = Vec::with_capacity(hits_given.len());
-    for (i, hit) in hits_given.iter().enumerate() {
-        let at = format!("hits[{i}].");
-        let hit = hit.as_object().ok_or_else(|| {
-            Problem::new(
-                &format!("hits[{i}]"),
-                "is not a { ... } block",
-                "a { ... } block",
-            )
-        })?;
-        let frames = pair(hit, &at, "frames")?
-            .filter(|f| f[0] >= 0. && f[1] <= 30_000.)
-            .ok_or_else(|| {
-                Problem::new(
-                    &format!("{at}frames"),
-                    "is missing or out of range",
-                    "the first and last frame of the hit, like [8, 20]",
-                )
-            })?;
-        hits.push(Hit {
-            frames: [frames[0] as i16, frames[1] as i16],
-            like: pointer(hit, &at, "like", (0, 65_535))?,
-            power: number(hit, &at, "power", (0, 65_535), false)?.map(|v| v as u16),
-            element: number(hit, &at, "element", (0, 255), false)?.map(|v| v as u8),
-            shape: shape(hit, &at)?,
-        });
-    }
+    let hits = hit_list(map, false)?;
     Ok(AttackCreation {
         name: format!("{mod_name}: {name}"),
         battle_file: character.battle_file.to_owned(),
@@ -354,6 +317,78 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             ),
         },
     })
+}
+
+/// A recipe's hit windows. An attack needs one to eight; a spell may have
+/// none (its hits are then its program's), and its hits without a `like`
+/// or a `shape` take the spell's own row and a sphere in front.
+fn hit_list(map: &Map<String, Value>, spell: bool) -> Result<Vec<Hit>, Problem> {
+    let none = Vec::new();
+    let hits_given = match map.get("hits") {
+        None | Some(Value::Null) if spell => &none,
+        Some(Value::Array(h)) if spell && h.len() <= 16 => h,
+        _ => map
+            .get("hits")
+            .and_then(Value::as_array)
+            .filter(|h| !h.is_empty() && h.len() <= 8)
+            .ok_or_else(|| {
+                Problem::new(
+                    "hits",
+                    if spell {
+                        "is not a list of up to sixteen hits"
+                    } else {
+                        "is missing or empty"
+                    },
+                    "a list of one to eight hit windows",
+                )
+            })?,
+    };
+    let mut hits = Vec::with_capacity(hits_given.len());
+    for (i, hit) in hits_given.iter().enumerate() {
+        let at = format!("hits[{i}].");
+        let hit = hit.as_object().ok_or_else(|| {
+            Problem::new(
+                &format!("hits[{i}]"),
+                "is not a { ... } block",
+                "a { ... } block",
+            )
+        })?;
+        let frames = pair(hit, &at, "frames")?
+            .filter(|f| f[0] >= 0. && f[1] <= 30_000.)
+            .ok_or_else(|| {
+                Problem::new(
+                    &format!("{at}frames"),
+                    "is missing or out of range",
+                    "the first and last frame of the hit, like [8, 20]",
+                )
+            })?;
+        let like = if spell && hit.get("like").is_none_or(Value::is_null) {
+            Pointer::Number(0)
+        } else if spell {
+            // (A spell hits with its own rows; a name is not looked up.)
+            pointer(hit, &at, "like", (0, 65_535)).unwrap_or(Pointer::Number(0))
+        } else {
+            pointer(hit, &at, "like", (0, 65_535))?
+        };
+        let mut shape = shape(hit, &at)?;
+        if spell && shape.is_none() {
+            shape = Some(HitShape {
+                anchor: MoveAnchor::Caster,
+                offset: [0., 80., 90.],
+                radius: 60.,
+                height: 60.,
+                travel: None,
+            });
+        }
+        hits.push(Hit {
+            frames: [frames[0] as i16, frames[1] as i16],
+            like,
+            power: number(hit, &at, "power", (0, 65_535), false)?.map(|v| v as u16),
+            element: number(hit, &at, "element", (0, 255), false)?.map(|v| v as u8),
+            shape,
+        });
+    }
+    Ok(hits)
 }
 
 /// Three numbers written as a list (`[x, y, z]`), each within `most` of 0.
@@ -440,6 +475,7 @@ fn shape(hit: &Map<String, Value>, at: &str) -> Result<Option<HitShape>, Problem
         offset: three(block, &at, "offset", 5000.)?,
         radius,
         height: real(block, &at, "height", (1., 2000.), f64::from(radius))? as f32,
+        travel: None,
     }))
 }
 
@@ -580,6 +616,11 @@ pub const ATTACK_SCHEMA: &str = r#"{
   "required": ["animation", "like", "hits"],
   "additionalProperties": false,
   "properties": {
+    "effects": { "type": "array", "description": "Move builder: effect files started at frames, placed at an anchor (caster, hand, tip, a bone number, hit N), sized, tinted; `stay` keeps one where it started." },
+    "sounds": { "type": "array", "description": "Move builder: a bank's sound at a frame (`bank`, `sound`, `frames`, `volume`)." },
+    "movement": { "type": "array", "description": "Move builder: pushes of the caster over windows (`frames`, `push` [side, up, forward])." },
+    "rules": { "type": "array", "description": "Move builder: windows of `invincible`, `next_press` or `can_act`." },
+    "camera": { "type": "array", "description": "Move builder: camera windows (`kind` look or shake)." },
     "name": { "type": "string", "description": "The attack's name, for messages. Defaults to the file's name." },
     "for": { "enum": ["sora"], "description": "Whose attack it is." },
     "animation": { "type": ["integer", "string"], "minimum": 0, "maximum": 3999, "description": "The existing animation it plays a copy of: an attack's name for that attack's animation, or an animation's number. See `kh2create list attacks` and `kh2create list animations`." },
@@ -874,6 +915,8 @@ pub fn spell(
     }
     let character = &CHARACTERS[0];
     Ok(data::creations::SpellCreation {
+        hits: hit_list(map, true)?,
+        timeline: timeline(map)?,
         look: borrowed("looks_like")?,
         moves: borrowed("moves_like")?,
         voice: borrowed("sounds_like")?,
@@ -912,6 +955,13 @@ pub const SPELL_SCHEMA: &str = r#"{
   "required": ["like"],
   "additionalProperties": false,
   "properties": {
+    "effects": { "type": "array", "description": "Move builder: effect files started at frames, placed at an anchor (caster, hand, tip, a bone number, hit N), sized, tinted; `stay` keeps one where it started." },
+    "sounds": { "type": "array", "description": "Move builder: a bank's sound at a frame (`bank`, `sound`, `frames`, `volume`)." },
+    "movement": { "type": "array", "description": "Move builder: pushes of the caster over windows (`frames`, `push` [side, up, forward])." },
+    "rules": { "type": "array", "description": "Move builder: windows of `invincible`, `next_press` or `can_act`." },
+    "camera": { "type": "array", "description": "Move builder: camera windows (`kind` look or shake)." },
+    "hits": { "type": "array", "description": "Move builder: hit volumes counted from the cast's start; a spell with a timeline runs it in place of the program of the spell it is like." },
+    "looks_like": { "type": "object" }, "moves_like": { "type": "object" }, "sounds_like": { "type": "object" }, "tiers": { "type": "array" },
     "name": { "type": "string", "minLength": 1, "maxLength": 16, "description": "The spell's name in the Magic menu. Defaults to the file's name." },
     "like": { "enum": ["fire", "blizzard", "thunder", "cure", "magnet", "reflect"], "description": "The game's spell it behaves and looks like." },
     "tier": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Which tier of that spell it copies (1 Fire, 2 Fira, 3 Firaga). Left out: 1." },
@@ -973,5 +1023,21 @@ mod tests {
             br#"{ "animation": 165, "like": 5, "hits": [ { "frames": [8, 20], "like": 130 } ],
             "rules": [ { "frames": [0, 20], "kind": "fly" } ] }"#;
         assert_eq!(attack("m", "a", bad).unwrap_err().field, "rules[0].kind");
+    }
+
+    /// A spell's timeline reads (a hit without a shape becomes a sphere in
+    /// front); a spell without one has none and runs its program.
+    #[test]
+    fn a_spell_timeline_reads_and_old_spells_have_none() {
+        let old = spell("m", "s", starter_spell("Old").as_bytes()).unwrap();
+        assert!(!old.has_timeline());
+        let text = br#"{ "name": "Dark", "like": "fire",
+            "hits": [ { "frames": [20, 30], "like": "ground-5", "power": 120 } ],
+            "sounds": [ { "bank": 500, "sound": 53, "frames": [20, 50] } ] }"#;
+        let s = spell("m", "s", text).unwrap();
+        assert!(s.has_timeline());
+        let shape = s.hits[0].shape.unwrap();
+        assert_eq!((shape.anchor, shape.radius), (MoveAnchor::Caster, 60.));
+        assert_eq!(s.timeline.sounds[0].frame, 20);
     }
 }

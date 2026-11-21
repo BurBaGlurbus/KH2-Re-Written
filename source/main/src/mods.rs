@@ -888,6 +888,19 @@ pub struct CreatedSpell {
     pub attacks: Vec<(u16, u16)>,
     /// Its changes to the program's numbers: field and bits.
     pub numbers: Vec<(usize, u32)>,
+    /// The move builder's timeline, which runs in place of the program
+    /// when it has one (`move_runner`): the recipe's name, each hit with
+    /// the spell's own attack row, and the rest. [rewrite design]
+    pub name: String,
+    pub hits: Vec<(data::creations::Hit, u16)>,
+    pub timeline: data::creations::MoveTimeline,
+}
+
+impl CreatedSpell {
+    /// It runs its own timeline in place of the program.
+    pub fn has_timeline(&self) -> bool {
+        !self.hits.is_empty() || !self.timeline.is_empty()
+    }
 }
 
 /// The spells the enabled mods created, known once the game has read a
@@ -899,11 +912,25 @@ pub fn created_spells() -> Vec<CreatedSpell> {
     set.spells
         .iter()
         .zip(set.numbered_spells().unwrap_or_default())
-        .map(|(s, n)| CreatedSpell {
-            magic_type: n.magic_type,
-            base: s.base,
-            attacks: n.attacks.clone(),
-            numbers: s.numbers.clone(),
+        .map(|(s, n)| {
+            // Its hits take its own copy of the row they name among the
+            // program's, else of the program's first.
+            let first = n.attacks.first().map_or(0, |a| a.1);
+            let row = |like: &data::creations::Pointer| match like {
+                data::creations::Pointer::Number(r) => {
+                    n.attacks.iter().find(|a| a.0 == *r).map_or(first, |a| a.1)
+                }
+                data::creations::Pointer::Name(_) => first,
+            };
+            CreatedSpell {
+                magic_type: n.magic_type,
+                base: s.base,
+                attacks: n.attacks.clone(),
+                numbers: s.numbers.clone(),
+                name: s.name.clone(),
+                hits: s.hits.iter().map(|h| (h.clone(), row(&h.like))).collect(),
+                timeline: s.timeline.clone(),
+            }
         })
         .collect()
 }

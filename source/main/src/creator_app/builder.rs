@@ -131,9 +131,25 @@ pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
         (Make::Magic, Track::Animation) => {
             (true, "In the game: the cast of the spell it moves like.")
         }
-        (Make::Magic, _) => (
-            false,
-            "Preview only: a new spell runs the program of the spell it is like, and has no motion of its own to carry this yet.",
+        (Make::Magic, Track::Hitbox) => (
+            true,
+            "In the rewrite's test room: a spell with a timeline runs it in place of the program it is like; each hit uses the spell's own attack row (a Keyblade swing becomes a sphere in front).",
+        ),
+        (Make::Magic, Track::Effect) => (
+            true,
+            "In the rewrite's test room: the move runner places them from the cast's start.",
+        ),
+        (Make::Magic, Track::Sound) => (
+            true,
+            "In the rewrite's test room: the move runner plays it (the cast motion is shared, so it is not written into it).",
+        ),
+        (Make::Magic, Track::Movement) => (
+            true,
+            "In the rewrite's test room: the move runner pushes Sora from the cast's start.",
+        ),
+        (Make::Magic, Track::Rule) => (
+            true,
+            "Cannot be hurt: in the rewrite's test room. Next press and Can act: preview only (a cast has no combo window of its own).",
         ),
         _ => (false, "Preview only."),
     }
@@ -1651,8 +1667,12 @@ pub fn rows(k: &Kit) -> Vec<Row> {
     let mut out = Vec::new();
     match c.track {
         Track::Hitbox => {
-            let game_rows = pages::hit(&file, c.index, &k.game);
-            out.extend(flow::takes(&game_rows, &["Power", "Copies the hit of"]));
+            // (A spell's hits hit with its own copy of its program's first
+            // attack row: their power is the spell's, set on its Stats.)
+            if make != Make::Magic {
+                let game_rows = pages::hit(&file, c.index, &k.game);
+                out.extend(flow::takes(&game_rows, &["Power", "Copies the hit of"]));
+            }
             frame_rows(&file, &v, &at, &mut out);
             let shape = item.get("shape").filter(|s| s.is_object());
             let (kind, r, h) = match shape {
