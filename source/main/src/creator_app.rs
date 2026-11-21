@@ -641,6 +641,12 @@ struct Kit {
     /// and when the next is due.
     script: Vec<String>,
     script_at: f32,
+    /// [Test] Key presses and wheel turns the script hands to the window's
+    /// own input (`key:`, `wheel:`), written as the OS's input messages by
+    /// `inject`; while one is under way the window takes input as it does
+    /// from a person, the mouse held at `script_mouse`.
+    inject: Vec<Inject>,
+    script_mouse: Option<[f32; 2]>,
     place: Place,
     ribbon: Ribbon,
     store: workshop::Store,
@@ -2747,6 +2753,39 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         // without letting go, each a builder place (`builder::point`) or
         // `x,y`; `release` lets go where the mouse is.
         Some(("build", what)) => builder::scripted(k, what),
+        // [Test] Real input: `key:<ctrl+|shift+|alt+>name` (space, left,
+        // right, home, end, delete, escape, a letter or digit) is pressed
+        // and let go through the window's own keyboard messages;
+        // `wheel:<x>/<y>/<lines>[/ctrl]` turns the wheel with the mouse
+        // there (a builder place like `lane:hit:20` also works for x/y).
+        Some(("key", spec)) => {
+            if let Some(i) = Inject::key(spec) {
+                k.inject.push(i);
+            }
+        }
+        Some(("wheel", spec)) => {
+            let parts: Vec<&str> = spec.split('/').collect();
+            let (at, rest) = match parts.as_slice() {
+                [x, y, rest @ ..] if x.parse::<f32>().is_ok() => (
+                    Some([x.parse().unwrap_or(0.), y.parse().unwrap_or(0.)]),
+                    rest,
+                ),
+                [place, rest @ ..] => (builder::point(k, place), rest),
+                [] => (None, &[][..]),
+            };
+            let lines = rest.first().and_then(|n| n.parse().ok()).unwrap_or(1.);
+            let ctrl = rest.contains(&"ctrl");
+            k.script_mouse = at;
+            k.inject.push(Inject {
+                keys: if ctrl {
+                    vec![KeyCode::ControlLeft]
+                } else {
+                    Vec::new()
+                },
+                wheel: Some(lines),
+                stage: 0,
+            });
+        }
         Some(("hold", ends)) => {
             let place = |s: &str| {
                 builder::point(k, s).or_else(|| {
@@ -2878,6 +2917,118 @@ fn clipboard() -> String {
     String::new()
 }
 
+/// [Test] One scripted press: its keys (modifiers first), a wheel turn,
+/// and how far it is (0 to press, 1 the wheel, 2 while the window sees
+/// it, 3 to let go).
+#[derive(Clone, Debug)]
+struct Inject {
+    keys: Vec<KeyCode>,
+    wheel: Option<f32>,
+    stage: u8,
+}
+
+impl Inject {
+    /// `ctrl+d`, `shift+right`, `space`, `home`...
+    fn key(spec: &str) -> Option<Self> {
+        let mut keys = Vec::new();
+        for part in spec.to_ascii_lowercase().split('+') {
+            let code = match part {
+                "ctrl" => KeyCode::ControlLeft,
+                "shift" => KeyCode::ShiftLeft,
+                "alt" => KeyCode::AltLeft,
+                "space" => KeyCode::Space,
+                "left" => KeyCode::ArrowLeft,
+                "right" => KeyCode::ArrowRight,
+                "up" => KeyCode::ArrowUp,
+                "down" => KeyCode::ArrowDown,
+                "home" => KeyCode::Home,
+                "end" => KeyCode::End,
+                "delete" | "del" => KeyCode::Delete,
+                "backspace" => KeyCode::Backspace,
+                "escape" | "esc" => KeyCode::Escape,
+                "enter" => KeyCode::Enter,
+                "tab" => KeyCode::Tab,
+                "a" => KeyCode::KeyA,
+                "c" => KeyCode::KeyC,
+                "d" => KeyCode::KeyD,
+                "v" => KeyCode::KeyV,
+                "z" => KeyCode::KeyZ,
+                "y" => KeyCode::KeyY,
+                _ => return None,
+            };
+            keys.push(code);
+        }
+        Some(Self {
+            keys,
+            wheel: None,
+            stage: 0,
+        })
+    }
+}
+
+/// [Test] Writes the script's presses as the OS's keyboard and wheel
+/// messages: pressed, seen by the window's input a frame later, then let
+/// go in reverse order.
+fn inject(
+    mut k: ResMut<Kit>,
+    mut keys_out: MessageWriter<KeyboardInput>,
+    mut wheel_out: MessageWriter<MouseWheel>,
+    windows: Query<Entity, With<PrimaryWindow>>,
+) {
+    let Some(first) = k.inject.first_mut() else {
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let message = |key_code: KeyCode, state: ButtonState| KeyboardInput {
+        key_code,
+        logical_key: match key_code {
+            KeyCode::Space => Key::Space,
+            KeyCode::KeyA => Key::Character("a".into()),
+            KeyCode::KeyC => Key::Character("c".into()),
+            KeyCode::KeyD => Key::Character("d".into()),
+            KeyCode::KeyV => Key::Character("v".into()),
+            KeyCode::KeyZ => Key::Character("z".into()),
+            KeyCode::KeyY => Key::Character("y".into()),
+            _ => Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+        },
+        state,
+        text: None,
+        repeat: false,
+        window,
+    };
+    match first.stage {
+        0 => {
+            for code in &first.keys {
+                keys_out.write(message(*code, ButtonState::Pressed));
+            }
+            first.stage = 1;
+        }
+        1 => {
+            // The wheel turns once the held keys are seen as held.
+            if let Some(lines) = first.wheel {
+                wheel_out.write(MouseWheel {
+                    unit: MouseScrollUnit::Line,
+                    x: 0.,
+                    y: lines,
+                    window,
+                    phase: bevy::input::touch::TouchPhase::Moved,
+                });
+            }
+            first.stage = 2;
+        }
+        2 => first.stage = 3,
+        _ => {
+            for code in first.keys.iter().rev() {
+                keys_out.write(message(*code, ButtonState::Released));
+            }
+            k.inject.remove(0);
+            k.script_at = k.script_at.max(k.now + 0.2);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut k: ResMut<Kit>,
@@ -2973,7 +3124,7 @@ fn update(
     // [Test] The script plays a step every quarter second, once the game's
     // lists are in (or known to be missing), and closes the window after.
     // The owner's own keys and mouse are left alone meanwhile.
-    if !k.script.is_empty() {
+    if !k.script.is_empty() && k.inject.is_empty() {
         let waiting = k.game.attacks.is_empty() && k.game_note.is_empty() && k.now < 20.;
         if k.now >= k.script_at && !waiting && !k.checking {
             let key = k.script.remove(0);
@@ -3039,6 +3190,11 @@ fn update(
         && let Some(pos) = window.cursor_position()
     {
         m.at = Some([pos.x, pos.y]);
+    }
+    // [Test] While the script's keys are pressed the mouse is where it
+    // put it.
+    if !k.script.is_empty() {
+        m.at = k.script_mouse.or(k.mouse.at);
     }
     k.mouse = m;
     // Typing takes the keyboard.
@@ -3545,6 +3701,8 @@ fn part() -> crate::host::Part {
         mouse: Mouse::default(),
         paint: None,
         script,
+        inject: Vec::new(),
+        script_mouse: None,
         script_at: 1.,
         place,
         ribbon: Ribbon::Home,
@@ -3640,7 +3798,7 @@ fn part() -> crate::host::Part {
                 .add_systems(
                     Update,
                     (
-                        (fit_canvas, update, preview::system, draw_system).chain(),
+                        (fit_canvas, inject, update, preview::system, draw_system).chain(),
                         close,
                         edge_cursor,
                         pace.after(draw_system),

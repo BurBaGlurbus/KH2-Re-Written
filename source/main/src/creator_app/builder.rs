@@ -4634,6 +4634,7 @@ pub fn scripted(k: &mut Kit, what: &str) {
             k.builder.view = Some([a.parse().unwrap_or(0.), b.parse().unwrap_or(60.)]);
         }
         (Some("code"), _, _) => run(k, Do::CopyCode),
+        (Some("pastecode"), _, _) => run(k, Do::PasteCode),
         // `variant:air`, `variant:new`, `variant:open:<n>`.
         (Some("variant"), Some("open"), Some(n)) => {
             if let Some((file, _)) = open(k)
