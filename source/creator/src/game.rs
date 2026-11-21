@@ -1007,6 +1007,32 @@ impl AnimationInfo {
 
 /// Every animation of `character`'s motion set that the weapon's set has
 /// too (so an attack can play it), by number.
+/// The motions a motion set holds: each one's number and its length in
+/// sixtieths of a second.
+pub fn set_motions(game: &Game, set: &str) -> io::Result<Vec<(u16, u32)>> {
+    let body = game.read(set)?;
+    let slots = data::bar::read_bar(&body)?;
+    let mut out = Vec::new();
+    for number in 0..slots.entries.len().div_ceil(4) {
+        let filled = (0..4)
+            .filter_map(|v| slots.entries.get(number * 4 + v))
+            .find(|e| e.offset > 0 && e.size > 0)
+            .map(|e| (e.offset as usize, e.size as usize));
+        let Some((at, size)) = filled else { continue };
+        let Some(Ok([first, last, rate])) =
+            body.get(at..at + size).map(data::creations::motion_window)
+        else {
+            continue;
+        };
+        if rate.is_nan() || rate <= 0. || last <= first {
+            continue;
+        }
+        let frames = ((last - first.max(0.)) * 60. / rate).round() as u32;
+        out.push((number as u16, frames));
+    }
+    Ok(out)
+}
+
 pub fn animations(
     game: &Game,
     character: &crate::recipe::Character,

@@ -442,6 +442,11 @@ pub struct AttackCreation {
     /// the copied one (`clip_import`); the weapon's copy keeps the hits.
     /// [rewrite design]
     pub clip: Option<crate::clip_import::Clip>,
+    /// Another motion set whose skeleton is the character's own (one of
+    /// Sora's Drive forms'): the copied motion is that set's `animation`,
+    /// as it is, and the weapon is held in the hand for its length.
+    /// [rewrite design]
+    pub animation_set: Option<String>,
     /// The move builder's effects, sounds, pushes and rule windows.
     pub timeline: MoveTimeline,
 }
@@ -789,9 +794,25 @@ fn copy_motion(
     to: u16,
     edit: &dyn Fn(&[u8]) -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
+    copy_motion_from(set, None, from, to, edit)
+}
+
+/// The same, the motion taken from `other` (another set of the same
+/// skeleton) when one is given.
+fn copy_motion_from(
+    set: &[u8],
+    other: Option<&[u8]>,
+    from: u16,
+    to: u16,
+    edit: &dyn Fn(&[u8]) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
     let mut archive = bar::parse_bar(set)?;
     let (from, to) = (usize::from(from) * 4, usize::from(to) * 4);
-    if from + 4 > archive.items.len().next_multiple_of(4) {
+    let source = match other {
+        Some(other) => bar::parse_bar(other)?.items,
+        None => archive.items.clone(),
+    };
+    if from + 4 > source.len().next_multiple_of(4) {
         return Err(invalid(format!(
             "the motion set has no motion {}",
             from / 4
@@ -808,11 +829,7 @@ fn copy_motion(
     }
     let mut filled = 0;
     for slot in 0..4 {
-        let mut item = archive
-            .items
-            .get(from + slot)
-            .cloned()
-            .unwrap_or_else(empty);
+        let mut item = source.get(from + slot).cloned().unwrap_or_else(empty);
         if let BarData::Bytes(bytes) = &item.data
             && !bytes.is_empty()
         {
@@ -1522,9 +1539,18 @@ impl Set {
                         .map_err(named)?;
                     }
                     None => {
-                        out = copy_motion(&out, n.animation, n.motion, &|slot| {
-                            respeed(&with_move_triggers(slot, &a.timeline)?, speed)
-                        })
+                        // (Another set of the same skeleton: its motion.)
+                        let other = match &a.animation_set {
+                            Some(set) => Some(read(set).map_err(named)?),
+                            None => None,
+                        };
+                        out = copy_motion_from(
+                            &out,
+                            other.as_deref(),
+                            n.animation,
+                            n.motion,
+                            &|slot| respeed(&with_move_triggers(slot, &a.timeline)?, speed),
+                        )
                         .map_err(named)?;
                     }
                 }
@@ -1542,7 +1568,7 @@ impl Set {
                     .filter(|((h, _), _)| h.shape.is_none())
                     .map(|((h, id), row)| (h, id, hit_source(&out, row).map_or(0, |s| s.1)))
                     .collect();
-                if !has_motion(&out, n.animation).map_err(named)? {
+                if a.animation_set.is_some() || !has_motion(&out, n.animation).map_err(named)? {
                     // The weapon has no motion of its own for this
                     // animation: it is held in the hand as the swing the
                     // first hit is like holds it at its start, for the
@@ -1557,7 +1583,8 @@ impl Set {
                     let (frames, speed) = match &a.clip {
                         Some(clip) => (clip.frames.len(), 1.),
                         None => {
-                            let body = read(&a.body_set).map_err(named)?;
+                            let set = a.animation_set.as_deref().unwrap_or(&a.body_set);
+                            let body = read(set).map_err(named)?;
                             let frames = motion_frames(&body, n.animation).map_err(named)?;
                             (frames, speed.max(0.01))
                         }

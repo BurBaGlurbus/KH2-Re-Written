@@ -3928,6 +3928,12 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         Make::Ability => {
             let number = pages::animation_of(v.get("animation"), &k.game).map(|a| a.number);
             let mut want = sora(number);
+            // An animation of one of Sora's other bodies: from its set.
+            if let (Want::Model { motion, .. }, Some((b, number))) =
+                (&mut want, super::builder::borrowed_of(k, &v))
+            {
+                *motion = Some((b.set.clone(), number));
+            }
             if let (Want::Model { clip, .. }, Some(c)) = (&mut want, clip_of(&f.file, &v)) {
                 *clip = Some(c);
             }

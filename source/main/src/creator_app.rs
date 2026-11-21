@@ -203,7 +203,30 @@ pub struct GameData {
     pub texts: Vec<(u16, String)>,
     /// The records and files the flow's table kinds start from.
     pub tables: creator::game::TableRows,
+    /// Sora's other bodies (the Drive forms, KH1 Sora): the same skeleton,
+    /// so their animations play on him as they are.
+    pub borrowed: Vec<Borrowed>,
 }
+
+/// A motion set of another body with Sora's skeleton: whose it is, and
+/// each motion's number and length in sixtieths of a second.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Borrowed {
+    pub set: String,
+    pub owner: &'static str,
+    pub motions: Vec<(u16, u32)>,
+}
+
+/// The bodies whose skeleton is Sora's own, bone for bone (T759: a probe of
+/// the installed models).
+pub const SORA_BODIES: [(&str, &str); 6] = [
+    ("obj/P_EX100_BTLF.mset", "Valor Form"),
+    ("obj/P_EX100_MAGF.mset", "Wisdom Form"),
+    ("obj/P_EX100_TRIF.mset", "Master Form"),
+    ("obj/P_EX100_ULTF.mset", "Final Form"),
+    ("obj/P_EX100_HTLF.mset", "Antiform"),
+    ("obj/P_EX100_KH1F.mset", "Limit Form"),
+];
 
 /// One line of the explorer.
 struct Node {
@@ -1495,6 +1518,17 @@ fn worker(jobs: Receiver<CheckJob>, out: Sender<FromWorker>) {
             items: creator::game::items(&game)?,
             texts: creator::game::texts(&game)?,
             tables: creator::game::table_rows(&game).unwrap_or_default(),
+            borrowed: SORA_BODIES
+                .iter()
+                .filter_map(|&(set, owner)| {
+                    let motions = creator::game::set_motions(&game, set).ok()?;
+                    Some(Borrowed {
+                        set: set.to_owned(),
+                        owner,
+                        motions,
+                    })
+                })
+                .collect(),
         })
     })();
     let _ = out.send(FromWorker::Game(Box::new(lists.map_err(|e| e.to_string()))));

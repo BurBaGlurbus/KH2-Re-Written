@@ -663,9 +663,25 @@ fn stem(path: &str) -> String {
 }
 
 /// The animation's length in frames (its clip on the Animation track).
+/// The animation of another body a recipe names (`"animation": { "set",
+/// "number" }`): the set's entry in the game's lists, and the number.
+pub fn borrowed_of<'a>(k: &'a Kit, v: &Value) -> Option<(&'a super::Borrowed, u16)> {
+    let from = v.get("animation").filter(|a| a.is_object())?;
+    let set = from.get("set").and_then(Value::as_str)?;
+    let number = from.get("number").and_then(Value::as_u64)? as u16;
+    let b = k.game.borrowed.iter().find(|b| b.set == set)?;
+    Some((b, number))
+}
+
 fn animation_length(k: &Kit, v: &Value, make: Make) -> f32 {
     let from_game = match make {
-        Make::Ability => pages::animation_of(v.get("animation"), &k.game).map(|a| a.frames as f32),
+        Make::Ability => pages::animation_of(v.get("animation"), &k.game)
+            .map(|a| a.frames as f32)
+            .or_else(|| {
+                let (b, number) = borrowed_of(k, v)?;
+                let frames = b.motions.iter().find(|m| m.0 == number)?.1;
+                Some(frames as f32)
+            }),
         _ => None,
     };
     let speed = match make {
@@ -706,7 +722,10 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
             // (`"imported_animation": null` is the game's animation.)
             Make::Ability => match v.get("imported_animation").filter(|b| b.is_object()) {
                 Some(_) => "Your own animation".into(),
-                None => pages::shown(v.get("animation")),
+                None => match borrowed_of(k, v) {
+                    Some((b, number)) => format!("{} {number}", b.owner),
+                    None => pages::shown(v.get("animation")),
+                },
             },
             _ => {
                 let from = v.get("moves_like").filter(|m| m.is_object()).unwrap_or(v);
@@ -1151,6 +1170,12 @@ const GROUPS: &[&str] = &[
     "Movement",
     "Reactions",
     "Abilities",
+    "Valor Form",
+    "Wisdom Form",
+    "Master Form",
+    "Final Form",
+    "Antiform",
+    "Limit Form",
     "Swing and hit",
     "Battle",
     "Enemies",
@@ -1306,7 +1331,10 @@ pub fn items(k: &Kit, tab: u8) -> std::sync::Arc<Lib> {
         make,
         banks().len(),
         fx.len(),
-        k.game.animations.len() + k.game.attacks.len() + k.game.spells.len(),
+        k.game.animations.len()
+            + k.game.attacks.len()
+            + k.game.spells.len()
+            + k.game.borrowed.len(),
     );
     if let Ok(kept) = LIB.lock()
         && let Some((have, lib)) = kept.as_ref()
@@ -1331,6 +1359,23 @@ pub fn items(k: &Kit, tab: u8) -> std::sync::Arc<Lib> {
                         },
                         group.to_owned(),
                     ));
+                }
+                // Sora's other bodies: the same skeleton, so their
+                // animations play on him as they are.
+                for b in &k.game.borrowed {
+                    for (number, frames) in &b.motions {
+                        out.push((
+                            Item {
+                                track: Track::Animation,
+                                name: format!("{} {number}", b.owner),
+                                detail: format!("animation {number}"),
+                                value: json!({ "animation": { "set": b.set, "number": number } }),
+                                length: *frames as f32,
+                                placed: false,
+                            },
+                            b.owner.to_owned(),
+                        ));
+                    }
                 }
             }
             out

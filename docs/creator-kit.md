@@ -178,6 +178,14 @@ window; the ribbon, sidebar and step bar are not shown).
   dragged or clicked animation becomes the move's animation. Sounds: the banks, under Swing and hit, Battle,
   Enemies, UI. Nodes: hitboxes, projectiles, move and dash, states (I-frames, Combo window, Cancel window), camera,
   game moves.
+- **Animations of Sora's other bodies** (T759). The Drive forms (Valor, Wisdom, Master, Final, Antiform) and KH1
+  Sora (Limit Form) have Sora's own skeleton, bone for bone (228 bones, the same parents: probed on the installed
+  models), so their animations play on him as they are. The library lists each set's motions under its form
+  (`GameData::borrowed`, `creator::game::set_motions`); one becomes the move's animation as `"animation": { "set":
+  "obj/P_EX100_BTLF.mset", "number": 12 }`. In the game the new motion slot is that set's motion copied as it is
+  (`data::creations::copy_motion_from`) and the Keyblade is held in the hand for its length, as under an imported
+  clip. Roxas (229 bones), Riku (238) and the party members have other skeletons: their animations need fitting
+  bone by bone, which is not built.
 - **VFX: every effect of the game, by look** (T758, `creator_app/fx_index.rs`). The game names no effect and
   gives it no kind: an effect is a numbered part of an effect file (each object's `obj/NAME.a.us`, each spell's
   `magic/NAME.mag`; 884 of the 1,936 files asked for hold effects on the owner's install, 10,202 parts). Each part
@@ -201,7 +209,7 @@ window; the ribbon, sidebar and step bar are not shown).
   switched off yet: other clips name hits by their place.
 - **The room**: the stage's floor is the test room's own arena (`visual::room::arena`).
 
-Not built yet (the brief's later parts, in the order agreed): the animations of other characters fitted to Sora,
+Not built yet (the brief's later parts, in the order agreed): the animations of Roxas, Riku and the others fitted to Sora,
 effect files that belong to no object or spell (events, maps), sound categories beyond their banks, hover previews, My Library for
 imports, blend in and out, random pitch, effect colour, opacity and keyframes with 3D handles, the new states (lock
 movement and turning, gravity off, super armor, stun, air or ground only), hit reactions and knockback, hit several

@@ -284,6 +284,40 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         }
     };
     let hits = hit_list(map, false)?;
+    // An animation of another body with the character's skeleton (a Drive
+    // form's): `{ "set": "obj/P_EX100_BTLF.mset", "number": 12 }`.
+    let (animation, animation_set) = match map.get("animation") {
+        Some(Value::Object(from)) => {
+            let set = from
+                .get("set")
+                .and_then(Value::as_str)
+                .filter(|s| {
+                    s.starts_with("obj/")
+                        && s.ends_with(".mset")
+                        && s.len() < 64
+                        && !s.contains("..")
+                })
+                .ok_or_else(|| {
+                    Problem::new(
+                        "animation.set",
+                        "is not one of the game's motion sets",
+                        "a path like \"obj/P_EX100_BTLF.mset\"",
+                    )
+                })?;
+            (
+                pointer(from, "animation.", "number", (0, 3999))?,
+                Some(set.to_owned()),
+            )
+        }
+        _ => (pointer(map, "", "animation", (0, 3999))?, None),
+    };
+    if animation_set.is_some() && matches!(animation, Pointer::Name(_)) {
+        return Err(Problem::new(
+            "animation.number",
+            "is a name",
+            "the motion's number in that set",
+        ));
+    }
     Ok(AttackCreation {
         name: format!("{mod_name}: {name}"),
         battle_file: character.battle_file.to_owned(),
@@ -292,7 +326,8 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         record_set: character.record_set,
         system_file: character.system_file.to_owned(),
         names_file: NAMES_FILE.to_owned(),
-        animation: pointer(map, "", "animation", (0, 3999))?,
+        animation,
+        animation_set,
         like_record: pointer(map, "", "like", (0, 255))?,
         air: flag(when, "when.", "air")?,
         finisher: flag(when, "when.", "finisher")?,
@@ -1169,6 +1204,23 @@ pub fn imported_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An animation of another body's set is read with its set.
+    #[test]
+    fn an_animation_of_another_set_is_read() {
+        let text = br#"{ "name": "New", "like": 5,
+            "animation": { "set": "obj/P_EX100_BTLF.mset", "number": 12 },
+            "hits": [ { "frames": [8, 20], "like": 130 } ] }"#;
+        let a = attack("m", "a", text).unwrap();
+        assert_eq!(a.animation, Pointer::Number(12));
+        assert_eq!(a.animation_set.as_deref(), Some("obj/P_EX100_BTLF.mset"));
+        let own = attack("m", "a", starter_attack("Old").as_bytes()).unwrap();
+        assert_eq!(own.animation_set, None);
+        let bad = br#"{ "name": "New", "like": 5,
+            "animation": { "set": "../x.mset", "number": 12 },
+            "hits": [ { "frames": [8, 20], "like": 130 } ] }"#;
+        assert_eq!(attack("m", "a", bad).unwrap_err().field, "animation.set");
+    }
 
     /// A clip switched off in the Ability Builder is left out of the move,
     /// and the ones after it are read as before.
