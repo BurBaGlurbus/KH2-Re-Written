@@ -191,6 +191,17 @@ window; the ribbon, sidebar and step bar are not shown).
   menu (Duplicate, Switch off or on, Delete); a frame row's name carries its time in seconds; Keys lists the
   builder's keys; Esc sends the settings panel away; Reset view puts the room's camera back; an empty timeline says
   what to drag where.
+- **Keys, choosing and scrubbing** (T761, `builder::keys`, `choose`, `choose_row`, `nudge`). While the builder
+  is open the arrows, Enter and Delete are its own (before, a held arrow also stepped the settings panel's row,
+  and Enter with the panel away pressed a row that was not on screen). Space plays; Left and Right step the
+  playhead (Shift: ten frames; Alt: the chosen clips move instead), held arrows repeat; Up and Down choose the row
+  above or below; Home and End; Delete; Ctrl+A, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+S; M switches the chosen clips
+  off or on; L loop, F fit, 1 2 3 the speeds, + and - zoom; Esc sends the panel away. A click chooses a clip (on
+  the clip or its row's name), Ctrl adds or takes one, Shift takes the run of rows from the last chosen; a click
+  moves nothing (a drag starts after three pixels); an empty part of a row clears the choice. A press on the
+  ruler scrubs and keeps the choice. The settings panel waits while anything is held, so the timeline and the
+  room keep their size under a drag (before, choosing a clip by pressing it slid the panel in and the clip jumped
+  from under the mouse).
 - **Animations of Sora's other bodies** (T759). The Drive forms (Valor, Wisdom, Master, Final, Antiform) and KH1
   Sora (Limit Form) have Sora's own skeleton, bone for bone (228 bones, the same parents: probed on the installed
   models), so their animations play on him as they are. The library lists each set's motions under its form

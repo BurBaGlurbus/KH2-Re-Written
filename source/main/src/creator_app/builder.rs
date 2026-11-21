@@ -487,6 +487,9 @@ pub enum Do {
 pub struct ClipDrag {
     part: u8,
     grab: f32,
+    /// Where the mouse took it (the drag starts once it has moved a few
+    /// pixels: a click on a clip never moves it).
+    took_x: f32,
     from: Vec<(Clip, [f32; 2])>,
     /// Frames moved, as the mouse says (`raw`) and after snapping.
     raw: f32,
@@ -566,6 +569,8 @@ pub struct State {
     pub search: String,
     /// How far the timeline's rows are scrolled.
     pub row_scroll: f32,
+    /// An arrow key is held: when it next repeats.
+    pub key_repeat: Option<f32>,
 }
 
 impl Default for State {
@@ -593,6 +598,7 @@ impl Default for State {
             details: false,
             search: String::new(),
             row_scroll: 0.,
+            key_repeat: None,
         }
     }
 }
@@ -605,6 +611,7 @@ impl State {
             || self.settle.iter().any(|s| now - s.2 < SETTLE)
             || self.snapped.is_some_and(|s| now - s.1 < 0.2)
             || self.panel != self.panel_to()
+            || self.key_repeat.is_some()
     }
 
     /// Where the settings panel is going: in for a chosen clip or the
@@ -2301,9 +2308,11 @@ pub fn sync(k: &mut Kit) {
             ..State::default()
         };
     }
-    // The settings panel slides in and away (at once with less motion).
+    // The settings panel slides in and away (at once with less motion). It
+    // waits while something is held: the timeline and the room keep their
+    // size under a drag, so what is dragged stays under the mouse.
     let to = k.builder.panel_to();
-    if k.builder.panel != to {
+    if k.builder.panel != to && k.builder.drag.is_none() {
         let step = 1. - (-k.dt / 0.055).exp();
         k.builder.panel += (to - k.builder.panel) * step;
         if super::reduced(k) || (to - k.builder.panel).abs() < 0.004 {
@@ -2991,13 +3000,28 @@ pub fn run(k: &mut Kit, d: Do) {
             };
             let choices = vec![
                 key("Space", "Play or pause"),
-                key("Left / Right", "The playhead a frame back or on"),
+                key(
+                    "Left / Right",
+                    "The playhead a frame back or on (Shift: ten)",
+                ),
+                key(
+                    "Alt + Left / Right",
+                    "The chosen clips a frame earlier or later",
+                ),
+                key("Up / Down", "Choose the row above or below"),
                 key("Home / End", "The playhead to the start or the end"),
                 key("Delete", "Delete the chosen clips"),
+                key("Ctrl+A", "Choose every clip"),
+                key(
+                    "Ctrl+click, Shift+click",
+                    "Add to the choice, choose a run of rows",
+                ),
                 key("Ctrl+D", "Duplicate the chosen clips"),
-                key("Ctrl+C / Ctrl+V", "Copy and paste clips"),
+                key("Ctrl+C / X / V", "Copy, cut and paste clips"),
                 key("Ctrl+Z / Ctrl+Y", "Undo and redo"),
-                key("Ctrl + wheel", "Zoom the timeline"),
+                key("M", "Switch the chosen clips off or on"),
+                key("L, F, 1 2 3", "Loop, fit the timeline, play speed"),
+                key("+ / -, Ctrl + wheel", "Zoom the timeline"),
                 key("Shift + wheel", "Scroll the timeline's time"),
                 key("Right-click a row", "A clip's own menu"),
                 key("Alt while dragging", "No snapping"),
@@ -5573,6 +5597,7 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
                 let g = geo(k, l.timeline, &v, make);
                 k.preview.tick = g.frame(at[0]).clamp(0., k.preview.ticks.max(1.)).round();
                 k.preview.playing = false;
+                k.preview.dirty = true;
                 if !done {
                     k.builder.drag = Some(Drag::Scrub);
                 }
@@ -5580,7 +5605,11 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             Drag::Clips(mut d) => {
                 let v = pages::load(&file);
                 let g = geo(k, l.timeline, &v, make);
-                d.raw = g.frame(at[0]) - d.grab;
+                d.raw = if d.moved || (at[0] - d.took_x).abs() >= 3. {
+                    g.frame(at[0]) - d.grab
+                } else {
+                    0.
+                };
                 let mut delta = d.raw.round();
                 // Snapping: an edge near another clip's edge, the playhead or
                 // the start (Alt: none).
@@ -5778,11 +5807,8 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             if row >= 0.
                 && let Some(s) = all.get(row as usize)
             {
-                k.builder.details = false;
-                k.builder.sel = vec![s.clip];
-                k.cursor = 0;
-                k.builder.ins_scroll = 0;
-                super::refresh(k);
+                let clip = s.clip;
+                choose(k, clip, &all, m.ctrl, m.shift);
             }
             return true;
         }
@@ -5811,18 +5837,12 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
                 2
             };
             if m.ctrl || m.shift {
-                if let Some(p) = k.builder.sel.iter().position(|c| *c == s.clip) {
-                    k.builder.sel.remove(p);
-                } else {
-                    k.builder.sel.push(s.clip);
-                }
+                choose(k, s.clip, &all, m.ctrl, m.shift);
             } else if !k.builder.sel.contains(&s.clip) || part != 2 {
-                k.builder.sel = vec![s.clip];
+                choose(k, s.clip, &all, false, false);
+            } else {
+                k.builder.details = false;
             }
-            k.builder.details = false;
-            k.cursor = 0;
-            k.builder.ins_scroll = 0;
-            super::refresh(k);
             if part == 3 {
                 return true;
             }
@@ -5841,6 +5861,7 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             k.builder.drag = Some(Drag::Clips(ClipDrag {
                 part,
                 grab,
+                took_x: at[0],
                 from,
                 raw: 0.,
                 delta: 0.,
@@ -6089,6 +6110,86 @@ fn stage_drag(k: &mut Kit, s: StageDrag, at: [f32; 2], m: Mouse, done: bool, l: 
 // Keys.
 
 /// The builder's keys; true when one was taken.
+/// A click on a clip or its row chooses it: alone, with Ctrl added to or
+/// taken from the choice, with Shift every row from the last chosen one
+/// to it.
+fn choose(k: &mut Kit, clip: Clip, all: &[Shown], ctrl: bool, shift: bool) {
+    let place = |c: &Clip| all.iter().position(|s| s.clip == *c);
+    if shift && let (Some(from), Some(to)) = (k.builder.sel.last().and_then(place), place(&clip)) {
+        let (a, b) = (from.min(to), from.max(to));
+        k.builder.sel = all[a..=b].iter().map(|s| s.clip).collect();
+        // (The clicked one last: the panel shows it, the next range starts
+        // from it.)
+        k.builder.sel.retain(|c| *c != clip);
+        k.builder.sel.push(clip);
+    } else if ctrl {
+        if let Some(p) = k.builder.sel.iter().position(|c| *c == clip) {
+            k.builder.sel.remove(p);
+        } else {
+            k.builder.sel.push(clip);
+        }
+    } else {
+        k.builder.sel = vec![clip];
+    }
+    k.builder.details = false;
+    k.cursor = 0;
+    k.builder.ins_scroll = 0;
+    super::refresh(k);
+}
+
+/// The chosen clips a few frames earlier or later, as one change.
+fn nudge(k: &mut Kit, chosen: &[Clip], by: f32) {
+    let Some((file, make)) = open(k) else { return };
+    let v = pages::load(&file);
+    let all = clips(k, &v, make);
+    let moved: Vec<(Clip, [f32; 2])> = chosen
+        .iter()
+        .filter_map(|c| all.iter().find(|s| s.clip == *c))
+        .map(|s| {
+            let by = by.max(-s.frames[0]);
+            (s.clip, [s.frames[0] + by, s.frames[1] + by])
+        })
+        .collect();
+    if !moved.is_empty() {
+        commit_frames(k, &moved);
+    }
+}
+
+/// The row above or below the chosen one is chosen (and scrolled into
+/// view).
+fn choose_row(k: &mut Kit, by: i32) {
+    let Some((file, make)) = open(k) else { return };
+    let v = pages::load(&file);
+    let all = clips(k, &v, make);
+    if all.is_empty() {
+        return;
+    }
+    let now = k
+        .builder
+        .sel
+        .last()
+        .and_then(|c| all.iter().position(|s| s.clip == *c));
+    let to = match now {
+        Some(i) => (i as i32 + by).clamp(0, all.len() as i32 - 1) as usize,
+        None if by > 0 => 0,
+        None => all.len() - 1,
+    };
+    choose(k, all[to].clip, &all, false, false);
+    if let Some(l) = lay(k) {
+        let g = geo(k, l.timeline, &v, make);
+        let view = g.bottom - g.lane_y;
+        let top = to as f32 * g.lane_h;
+        if top < k.builder.row_scroll {
+            k.builder.row_scroll = top;
+        } else if top + g.lane_h > k.builder.row_scroll + view {
+            k.builder.row_scroll = (top + g.lane_h - view).max(0.);
+        }
+    }
+}
+
+/// The builder's keys. While it is open the arrows, Enter and Delete are
+/// its own: the Studio's rows behind it never take them (Enter presses
+/// the settings panel's row only while the panel is in).
 pub fn keys(
     k: &mut Kit,
     keys: &bevy::input::ButtonInput<bevy::input::keyboard::KeyCode>,
@@ -6099,30 +6200,14 @@ pub fn keys(
     if !active(k) || k.focus_visible {
         return false;
     }
-    let _ = shift;
-    if keys.just_pressed(KeyCode::Escape) && k.builder.panel_to() > 0. {
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let just = |code: KeyCode| keys.just_pressed(code);
+    if just(KeyCode::Escape) && k.builder.panel_to() > 0. {
         run(k, Do::ClosePanel);
         return true;
     }
-    if keys.just_pressed(KeyCode::Space) {
+    if just(KeyCode::Space) {
         run(k, Do::Play);
-        return true;
-    }
-    let step = keys.just_pressed(KeyCode::ArrowRight) as i32
-        - keys.just_pressed(KeyCode::ArrowLeft) as i32;
-    if step != 0 && !ctrl {
-        k.preview.playing = false;
-        k.preview.tick = (k.preview.tick.round() + step as f32).clamp(0., k.preview.ticks.max(1.));
-        return true;
-    }
-    if keys.just_pressed(KeyCode::Home) {
-        k.preview.playing = false;
-        k.preview.tick = 0.;
-        return true;
-    }
-    if keys.just_pressed(KeyCode::End) {
-        k.preview.playing = false;
-        k.preview.tick = k.preview.ticks.max(1.);
         return true;
     }
     let chosen: Vec<Clip> = k
@@ -6132,45 +6217,183 @@ pub fn keys(
         .copied()
         .filter(|c| c.track != Track::Animation)
         .collect();
-    if (keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace))
-        && !chosen.is_empty()
-    {
-        delete(k, &chosen);
+    // The arrows: Left and Right step the playhead (Shift: ten frames; Alt:
+    // the chosen clips move instead), Up and Down choose the row above or
+    // below. A held arrow repeats.
+    let across = keys.pressed(KeyCode::ArrowRight) as i32 - keys.pressed(KeyCode::ArrowLeft) as i32;
+    let down = keys.pressed(KeyCode::ArrowDown) as i32 - keys.pressed(KeyCode::ArrowUp) as i32;
+    let arrow_held = [
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+    ]
+    .into_iter()
+    .any(|code| keys.pressed(code));
+    if arrow_held && !ctrl {
+        let fresh = [
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+        ]
+        .into_iter()
+        .any(just);
+        let due = match k.builder.key_repeat {
+            Some(at) if !fresh => {
+                if k.now >= at {
+                    k.builder.key_repeat = Some(k.now + 0.04);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => {
+                k.builder.key_repeat = Some(k.now + 0.32);
+                true
+            }
+        };
+        if due {
+            let frames = across as f32 * if shift { 10. } else { 1. };
+            if across != 0 && alt && !chosen.is_empty() {
+                nudge(k, &chosen, frames);
+            } else if across != 0 {
+                k.preview.playing = false;
+                k.preview.tick =
+                    (k.preview.tick.round() + frames).clamp(0., k.preview.ticks.max(1.));
+                k.preview.dirty = true;
+            }
+            if down != 0 {
+                choose_row(k, down);
+            }
+        }
         return true;
     }
-    if ctrl && keys.just_pressed(KeyCode::KeyD) && !chosen.is_empty() {
-        duplicate(k);
+    k.builder.key_repeat = None;
+    if just(KeyCode::Home) {
+        k.preview.playing = false;
+        k.preview.tick = 0.;
+        k.preview.dirty = true;
         return true;
     }
-    if ctrl && keys.just_pressed(KeyCode::KeyC) && !chosen.is_empty() {
+    if just(KeyCode::End) {
+        k.preview.playing = false;
+        k.preview.tick = k.preview.ticks.max(1.);
+        k.preview.dirty = true;
+        return true;
+    }
+    if just(KeyCode::Delete) || just(KeyCode::Backspace) {
+        if !chosen.is_empty() {
+            delete(k, &chosen);
+        }
+        return true;
+    }
+    // Enter presses the settings panel's row; with the panel away it does
+    // nothing (the rows behind it are not on screen).
+    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && k.builder.panel_to() == 0. {
+        return true;
+    }
+    let copy = |k: &mut Kit, chosen: &[Clip]| {
         if let Some((file, _)) = open(k) {
             let v = pages::load(&file);
             k.builder.clipboard = chosen
                 .iter()
                 .filter_map(|c| Some((c.track, v.get(c.track.list()?)?.get(c.index)?.clone())))
                 .collect();
-            super::say(k, Ok(format!("{} copied.", k.builder.clipboard.len())));
         }
-        return true;
-    }
-    if ctrl && keys.just_pressed(KeyCode::KeyV) {
-        if k.builder.clipboard.is_empty() {
-            let text = super::clipboard();
-            if text.starts_with(creator::moves::PREFIX) {
-                paste_code(k, &text);
+    };
+    if ctrl {
+        if just(KeyCode::KeyA) {
+            if let Some((file, make)) = open(k) {
+                let v = pages::load(&file);
+                k.builder.sel = clips(k, &v, make)
+                    .into_iter()
+                    .map(|s| s.clip)
+                    .filter(|c| c.track != Track::Animation)
+                    .collect();
+                k.builder.details = false;
+                super::refresh(k);
             }
-        } else {
-            let copies = k
-                .builder
-                .clipboard
-                .iter()
-                .map(|(t, v)| (*t, v.clone(), None))
-                .collect();
-            paste(k, copies);
+            return true;
+        }
+        if just(KeyCode::KeyD) {
+            if !chosen.is_empty() {
+                duplicate(k);
+            }
+            return true;
+        }
+        if just(KeyCode::KeyC) && !chosen.is_empty() {
+            copy(k, &chosen);
+            let n = k.builder.clipboard.len();
+            super::actions::toast(
+                k,
+                format!("Copied {n}. Ctrl+V pastes at the playhead."),
+                None,
+            );
+            return true;
+        }
+        if just(KeyCode::KeyX) && !chosen.is_empty() {
+            copy(k, &chosen);
+            delete(k, &chosen);
+            return true;
+        }
+        if just(KeyCode::KeyV) {
+            if k.builder.clipboard.is_empty() {
+                let text = super::clipboard();
+                if text.starts_with(creator::moves::PREFIX) {
+                    paste_code(k, &text);
+                }
+            } else {
+                let copies = k
+                    .builder
+                    .clipboard
+                    .iter()
+                    .map(|(t, v)| (*t, v.clone(), None))
+                    .collect();
+                paste(k, copies);
+            }
+            return true;
+        }
+        if just(KeyCode::KeyS) {
+            run(k, Do::Save);
+            return true;
+        }
+        return false;
+    }
+    // Plain letters and digits.
+    if just(KeyCode::KeyM) {
+        for c in chosen.iter().filter(|c| can_mute(c.track)) {
+            run(k, Do::Mute(*c));
         }
         return true;
     }
-    if keys.just_pressed(KeyCode::Escape) && !k.builder.sel.is_empty() {
+    if just(KeyCode::KeyL) {
+        run(k, Do::Loop);
+        return true;
+    }
+    if just(KeyCode::KeyF) {
+        run(k, Do::Fit);
+        return true;
+    }
+    for (code, rate) in [
+        (KeyCode::Digit1, 0u8),
+        (KeyCode::Digit2, 1),
+        (KeyCode::Digit3, 2),
+    ] {
+        if just(code) {
+            run(k, Do::RateTo(rate));
+            return true;
+        }
+    }
+    if just(KeyCode::Equal) || just(KeyCode::NumpadAdd) {
+        run(k, Do::Zoom(1));
+        return true;
+    }
+    if just(KeyCode::Minus) || just(KeyCode::NumpadSubtract) {
+        run(k, Do::Zoom(-1));
+        return true;
+    }
+    if just(KeyCode::Escape) && !k.builder.sel.is_empty() {
         k.builder.sel.clear();
         super::refresh(k);
         return true;
@@ -6283,6 +6506,10 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
                 g.x((s.frames[0] + s.frames[1]) / 2.),
                 g.row(i) + g.lane_h / 2.,
             ])
+        }
+        (Some("ruler"), Some(frame), _) => {
+            let g = geo(k, l.timeline, &v, make);
+            Some([g.x(frame.parse().ok()?), g.ruler_y + 8.])
         }
         (Some("lane"), Some(track), Some(frame)) => {
             let g = geo(k, l.timeline, &v, make);

@@ -3084,6 +3084,16 @@ impl Inject {
                 "v" => KeyCode::KeyV,
                 "z" => KeyCode::KeyZ,
                 "y" => KeyCode::KeyY,
+                "x" => KeyCode::KeyX,
+                "s" => KeyCode::KeyS,
+                "m" => KeyCode::KeyM,
+                "l" => KeyCode::KeyL,
+                "f" => KeyCode::KeyF,
+                "1" => KeyCode::Digit1,
+                "2" => KeyCode::Digit2,
+                "3" => KeyCode::Digit3,
+                "plus" => KeyCode::Equal,
+                "minus" => KeyCode::Minus,
                 _ => return None,
             };
             keys.push(code);
