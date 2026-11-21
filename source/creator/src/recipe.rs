@@ -475,7 +475,35 @@ fn shape(hit: &Map<String, Value>, at: &str) -> Result<Option<HitShape>, Problem
         offset: three(block, &at, "offset", 5000.)?,
         radius,
         height: real(block, &at, "height", (1., 2000.), f64::from(radius))? as f32,
-        travel: None,
+        travel: match block.get("travel").filter(|v| !v.is_null()) {
+            None => None,
+            Some(t) => {
+                let tat = format!("{at}travel.");
+                let t = t.as_object().ok_or_else(|| {
+                    Problem::new(
+                        &tat,
+                        "is not a { ... } block",
+                        "{ \"speed\": 12, \"direction\": [0, 0, 1], \"homing\": 0.05 }",
+                    )
+                })?;
+                let mut direction = if t.contains_key("direction") {
+                    three(t, &tat, "direction", 1000.)?
+                } else {
+                    [0., 0., 1.]
+                };
+                let l = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+                if l < 1e-4 {
+                    direction = [0., 0., 1.];
+                } else {
+                    direction = direction.map(|v| v / l);
+                }
+                Some(data::creations::Travel {
+                    speed: real(t, &tat, "speed", (0., 200.), 12.)? as f32,
+                    direction,
+                    homing: real(t, &tat, "homing", (0., 1.), 0.)? as f32,
+                })
+            }
+        },
     }))
 }
 

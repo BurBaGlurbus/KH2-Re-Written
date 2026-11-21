@@ -20,8 +20,8 @@ use data::creations::MoveAnchor;
 
 /// The effects' owner (their fades and release).
 pub const MOVE_OWNER: u8 = 0xd8;
-/// Attack instance keys of the runner's volumes.
-const KEYS: u64 = 1 << 62;
+/// Attack instance keys of the runner's volumes (apart from the spells' 1 << 62, the party's and the vehicle's 1 << 61).
+const KEYS: u64 = 0x6d << 56;
 
 struct RunMove {
     m: CreatedMove,
@@ -61,6 +61,21 @@ pub struct Runner {
     follows: Vec<(u64, MoveAnchor, [f32; 3], u64)>,
     pub points: Vec<(u64, [f32; 3], [f32; 3])>,
     follow_serial: u64,
+    /// Flying hits: their run's serial, their place in the move's hits,
+    /// where they are, which way they fly, the frame they were moved to
+    /// and the tick they were last moved.
+    shots: Vec<Shot>,
+    tails: Vec<Tail>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Shot {
+    serial: u64,
+    hit: usize,
+    pos: [f32; 3],
+    dir: [f32; 3],
+    frame: u32,
+    seen: u64,
 }
 
 /// Keys of the runner's followed effects (`drive_fx::bullet_at`).
@@ -86,6 +101,8 @@ impl Runner {
             follows: Vec::new(),
             points: Vec::new(),
             follow_serial: 0,
+            shots: Vec::new(),
+            tails: Vec::new(),
         }
     }
 
@@ -174,10 +191,30 @@ fn anchor_point(game: &Game, anchor: MoveAnchor, offset: [f32; 3]) -> Vec3 {
         MoveAnchor::Hand => room_sound::keyblade_origin(game, 0).map(Vec3::from_array),
         MoveAnchor::Tip => drive_fx::blade_tip(game, 0),
         MoveAnchor::Bone(b) => drive_fx::sora_bone(game, usize::from(b)),
+        MoveAnchor::Hit(n) => shot_point(game, n).map(Vec3::from_array),
     }
     .filter(|v| v.is_finite())
     .unwrap_or(Vec3::from_array(p));
     base + turn * Vec3::from_array(offset)
+}
+
+/// Where the newest flying hit `n` is now.
+fn shot_point(game: &Game, n: u16) -> Option<[f32; 3]> {
+    game.move_runner
+        .shots
+        .iter()
+        .filter(|s| s.hit == usize::from(n))
+        .max_by_key(|s| s.serial)
+        .map(|s| s.pos)
+}
+
+/// What a homing hit turns toward: the locked target, else the room's
+/// enemy's middle.
+fn homing_target(game: &Game) -> Option<[f32; 3]> {
+    game.selected_target.or_else(|| {
+        let e = &game.enemy.as_ref()?.enemy;
+        Some([e.position[0], e.position[1] + 60., e.position[2]])
+    })
 }
 
 /// The push of a window at frame `f` (eased out): how far along it is.
@@ -238,13 +275,71 @@ struct Now {
     from: Option<u32>,
     serial: u64,
     spell: bool,
+    /// An attack's flying hits after its motion ended: only they go on.
+    tail: bool,
+}
+
+/// An attack whose motion ended while one of its hits still flies: its
+/// place in the moves, its run's serial, the frame it ended on, the tick
+/// it ended and the last frame a hit flies.
+#[derive(Clone, Copy, Debug)]
+struct Tail {
+    index: usize,
+    serial: u64,
+    frame: u32,
+    tick: u64,
+    end: u32,
 }
 
 /// The runs of this tick: the attack Sora plays (by its motion) and the
 /// created spell whose timeline runs.
 fn runs(game: &mut Game) -> Vec<Now> {
     let mut out = Vec::new();
-    match playing(game) {
+    let now_playing = playing(game);
+    // A run that ended (another motion, or the same one again) leaves its
+    // flying hits flying on the clock.
+    if let Some((was, f)) = game.move_runner.scan
+        && (now_playing != Some(was) || game.sora.player.frame < f)
+        && let Some(run) = game.move_runner.moves.as_ref().and_then(|m| m.get(was))
+    {
+        let end = run
+            .m
+            .hits
+            .iter()
+            .filter(|h| h.0.shape.is_some_and(|s| s.travel.is_some()))
+            .map(|h| at_speed(h.0.frames[1], run.m.speed) as u32)
+            .max();
+        if let Some(end) = end.filter(|e| *e > f) {
+            game.move_runner.tails.push(Tail {
+                index: was,
+                serial: game.move_runner.serial,
+                frame: f,
+                tick: game.tick.saturating_sub(1),
+                end,
+            });
+        }
+    }
+    let mut tails = std::mem::take(&mut game.move_runner.tails);
+    tails.retain(|t| {
+        let frame = t.frame + game.tick.saturating_sub(t.tick) as u32;
+        if frame > t.end {
+            return false;
+        }
+        if let Some(run) = game.move_runner.moves.as_ref().and_then(|m| m.get(t.index)) {
+            out.push(Now {
+                m: run.m.clone(),
+                paxes: Vec::new(),
+                frame,
+                from: Some(frame - 1),
+                serial: t.serial,
+                spell: false,
+                tail: true,
+            });
+        }
+        true
+    });
+    game.move_runner.tails = tails;
+    match now_playing {
         Some(i) => {
             let frame = game.sora.player.frame;
             // A new run of the move: a new motion or its frame gone back.
@@ -264,6 +359,7 @@ fn runs(game: &mut Game) -> Vec<Now> {
                     from,
                     serial: game.move_runner.serial,
                     spell: false,
+                    tail: false,
                 });
             }
         }
@@ -283,6 +379,7 @@ fn runs(game: &mut Game) -> Vec<Now> {
                 from: s.last,
                 serial: s.serial,
                 spell: true,
+                tail: false,
             });
             s.last = Some(frame);
             game.move_runner.spell = Some(s);
@@ -363,11 +460,25 @@ fn follow(game: &mut Game) {
     follows.retain(|f| f.3 > tick);
     let yaw = game.sora.player.yaw;
     let dir = [yaw.sin(), 0., yaw.cos()];
+    // Flying hits not moved this tick have ended.
+    game.move_runner.shots.retain(|s| s.seen == tick);
     let points: Vec<(u64, [f32; 3], [f32; 3])> = follows
         .iter()
-        .map(|&(key, anchor, offset, _)| (key, anchor_point(game, anchor, offset).to_array(), dir))
+        .filter_map(|&(key, anchor, offset, _)| {
+            // An effect riding a flying hit stays where the hit ended.
+            if let MoveAnchor::Hit(n) = anchor {
+                let shot = game
+                    .move_runner
+                    .shots
+                    .iter()
+                    .filter(|s| s.hit == usize::from(n))
+                    .max_by_key(|s| s.serial)?;
+                return Some((key, shot.pos, shot.dir));
+            }
+            Some((key, anchor_point(game, anchor, offset).to_array(), dir))
+        })
         .collect();
-    if game.logging() && tick % 8 == 0 {
+    if game.logging() && tick.is_multiple_of(8) {
         for (key, at, _) in &points {
             game.event(serde_json::json!({"event":"move_follow","tick":tick,
                 "key":key & 0xffff_ffff,"at":at}));
@@ -385,12 +496,86 @@ fn play(game: &mut Game, now: Now) {
         from,
         serial,
         spell,
+        tail,
     } = now;
     let speed = if spell { 1. } else { m.speed };
     let due = |start: f32| from.is_none_or(|f| start > f as f32) && start <= frame as f32;
     let yaw = game.sora.player.yaw;
     let tick = game.tick;
     let mut log = Vec::new();
+    for (n, (hit, atkp)) in m.hits.iter().enumerate() {
+        let Some(shape) = hit.shape.filter(|s| !tail || s.travel.is_some()) else {
+            continue;
+        };
+        let window = [
+            at_speed(hit.frames[0], speed),
+            at_speed(hit.frames[1], speed),
+        ];
+        if (frame as f32) < window[0] || frame as f32 > window[1] {
+            continue;
+        }
+        let first = from.is_none_or(|f| (f as f32) < window[0]);
+        let centre = match shape.travel {
+            None => anchor_point(game, shape.anchor, shape.offset),
+            // A flying hit starts at its anchor and flies a step a frame.
+            Some(travel) => {
+                let target = homing_target(game);
+                let shots = &game.move_runner.shots;
+                let found = shots.iter().position(|s| s.serial == serial && s.hit == n);
+                let mut shot = match found {
+                    Some(i) => shots[i],
+                    None => {
+                        let turn = Quat::from_rotation_y(yaw);
+                        Shot {
+                            serial,
+                            hit: n,
+                            pos: anchor_point(game, shape.anchor, shape.offset).to_array(),
+                            dir: (turn * Vec3::from_array(travel.direction))
+                                .normalize_or(Vec3::Z)
+                                .to_array(),
+                            frame,
+                            seen: tick,
+                        }
+                    }
+                };
+                for _ in shot.frame..frame {
+                    travel.step(&mut shot.pos, &mut shot.dir, target);
+                }
+                shot.frame = frame;
+                shot.seen = tick;
+                match found {
+                    Some(i) => game.move_runner.shots[i] = shot,
+                    None => game.move_runner.shots.push(shot),
+                }
+                if game.logging() && (first || frame.is_multiple_of(6)) {
+                    log.push(
+                        serde_json::json!({"event":"move_shot","tick":tick,"frame":frame,
+                        "hit":n,"at":shot.pos,"dir":shot.dir,"homing":travel.homing,
+                        "target":target}),
+                    );
+                }
+                Vec3::from_array(shot.pos)
+            }
+        };
+        if first {
+            log.push(
+                serde_json::json!({"event":"move_volume","tick":tick,"frame":frame,"hit":n,
+                "atkp":atkp,"centre":centre.to_array(),"radius":shape.radius,"height":shape.height,
+                "spell":spell,"flies":shape.travel.is_some()}),
+            );
+        }
+        game.move_runner.volumes.push((
+            KEYS | serial << 8 | n as u64,
+            *atkp,
+            vec![(centre, shape.radius, shape.height)],
+        ));
+    }
+    if tail {
+        for l in log {
+            game.event(l);
+        }
+        return;
+    }
     for (e, pax) in m.timeline.effects.iter().zip(&paxes) {
         let start = at_speed(e.frames[0], speed);
         if !due(start) {
@@ -445,29 +630,6 @@ fn play(game: &mut Game, now: Now) {
         log.push(serde_json::json!({"event":"move_effect","tick":tick,"frame":frame,
             "file":e.file,"elements":ids.len(),"anchor":format!("{:?}", e.anchor),"at":at.to_array(),
             "spell":spell,"follow":e.follow}));
-    }
-    for (n, (hit, atkp)) in m.hits.iter().enumerate() {
-        let Some(shape) = hit.shape else { continue };
-        let window = [
-            at_speed(hit.frames[0], speed),
-            at_speed(hit.frames[1], speed),
-        ];
-        if (frame as f32) < window[0] || frame as f32 > window[1] {
-            continue;
-        }
-        let centre = anchor_point(game, shape.anchor, shape.offset);
-        if from.is_none_or(|f| (f as f32) < window[0]) {
-            log.push(
-                serde_json::json!({"event":"move_volume","tick":tick,"frame":frame,"hit":n,
-                "atkp":atkp,"centre":centre.to_array(),"radius":shape.radius,"height":shape.height,
-                "spell":spell}),
-            );
-        }
-        game.move_runner.volumes.push((
-            KEYS | serial << 8 | n as u64,
-            *atkp,
-            vec![(centre, shape.radius, shape.height)],
-        ));
     }
     // A spell's sounds play here (its cast motion is shared by every
     // spell that moves like it, so they are not written into it).

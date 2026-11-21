@@ -252,6 +252,9 @@ pub struct State {
     /// A placed clip being dragged or resized on the stage: shown in place
     /// of the recipe's until it is let go.
     pub live: Option<(Clip, Value)>,
+    /// Where each flying hit started (its anchor as the playhead last
+    /// reached its first frame), by its place in the hits.
+    pub shot_start: Vec<(usize, Vec3)>,
 }
 
 impl Default for State {
@@ -274,6 +277,7 @@ impl Default for State {
             last_tick: 0.,
             ins_scroll: 0,
             live: None,
+            shot_start: Vec::new(),
         }
     }
 }
@@ -365,6 +369,7 @@ fn anchor_word(v: Option<&Value>) -> String {
             "hand" => "Keyblade hand".into(),
             "tip" => "blade tip".into(),
             "caster" => "caster".into(),
+            other if other.starts_with("hit ") => format!("rides {other}"),
             other => other.to_owned(),
         },
         _ => "caster".into(),
@@ -421,7 +426,9 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                                 format!(
                                     "Hit {} · {}",
                                     index + 1,
-                                    if (r - h).abs() < 0.5 {
+                                    if travel_of(item).is_some() {
+                                        "projectile"
+                                    } else if (r - h).abs() < 0.5 {
                                         "sphere"
                                     } else {
                                         "oval"
@@ -720,6 +727,27 @@ pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
                 "A rising strike",
                 json!({ "at": "caster", "offset": [0, 120, 60], "radius": 60, "height": 150 }),
             ));
+            let shot = |name: &str, detail: &str, travel: Value, length: f32| Item {
+                track: Track::Hitbox,
+                name: name.into(),
+                detail: detail.into(),
+                value: json!({ "like": "ground-5", "power": 120, "shape": {
+                    "at": "hand", "offset": [0, 0, 0], "radius": 40, "height": 40, "travel": travel } }),
+                length,
+                placed: true,
+            };
+            out.push(shot(
+                "Projectile",
+                "Flies straight ahead from the hand",
+                json!({ "speed": 14, "direction": [0, 0, 1], "homing": 0 }),
+                40.,
+            ));
+            out.push(shot(
+                "Homing shot",
+                "Turns toward the locked target",
+                json!({ "speed": 9, "direction": [0, 0.3, 1], "homing": 0.08 }),
+                60.,
+            ));
         }
         _ => {
             let push = |name: &str, detail: &str, by: [f32; 3], length: f32| Item {
@@ -975,12 +1003,79 @@ fn anchor_at(k: &Kit, at: Option<&Value>) -> Vec3 {
             .and_then(|b| v.bones.get(b).copied())
             .unwrap_or(feet),
         Some(Value::String(s)) if s == "tip" => v.tip.unwrap_or(feet),
+        Some(Value::String(s)) if s.starts_with("hit ") => s[4..]
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n >= 1)
+            .and_then(|n| {
+                let (file, _) = open(k)?;
+                let rec = pages::load(&file);
+                let item = rec.get("hits")?.get(n - 1)?;
+                shot(k, item, n - 1, v.tick).map(|s| s.0)
+            })
+            .unwrap_or(feet),
         _ => feet,
     }
 }
 
+/// A flying hit's travel as the recipe has it.
+fn travel_of(item: &Value) -> Option<data::creations::Travel> {
+    let t = item.get("shape")?.get("travel").filter(|t| t.is_object())?;
+    let d = three(t.get("direction"));
+    Some(data::creations::Travel {
+        speed: t.get("speed").and_then(Value::as_f64).unwrap_or(12.) as f32,
+        direction: d.try_normalize().unwrap_or(Vec3::Z).to_array(),
+        homing: t.get("homing").and_then(Value::as_f64).unwrap_or(0.) as f32,
+    })
+}
+
+/// A hit's anchor word, unless it names a hit (a hit does not ride
+/// another hit).
+fn own_anchor(s: &Value) -> Option<&Value> {
+    s.get("at")
+        .filter(|a| !a.as_str().is_some_and(|w| w.starts_with("hit ")))
+}
+
+/// A flying hit on the stage (model space): where it is at `tick` and its
+/// whole path, a step a frame from where it started, turning toward the
+/// dummy as the game's runner turns it toward the locked target.
+fn shot(k: &Kit, item: &Value, index: usize, tick: f32) -> Option<(Vec3, Vec<Vec3>)> {
+    let travel = travel_of(item)?;
+    let s = item.get("shape")?;
+    let f = frames_of(item)?;
+    let start = k
+        .builder
+        .shot_start
+        .iter()
+        .find(|x| x.0 == index)
+        .map(|x| x.1)
+        .unwrap_or_else(|| anchor_at(k, own_anchor(s)) + three(s.get("offset")));
+    let target = super::preview::DUMMY_AT + Vec3::Y * 60.;
+    let (mut pos, mut dir) = (start.to_array(), travel.direction);
+    let steps = (f[1] - f[0]).clamp(0., 600.) as usize;
+    let mut path = Vec::with_capacity(steps + 1);
+    path.push(start);
+    for _ in 0..steps {
+        travel.step(&mut pos, &mut dir, Some(target.to_array()));
+        path.push(Vec3::from_array(pos));
+    }
+    let now = ((tick - f[0]).floor().max(0.) as usize).min(steps);
+    Some((path[now], path))
+}
+
 /// A placed clip's centre on the stage: its anchor plus its offset.
 fn placed_at(k: &Kit, item: &Value, track: Track) -> Option<Vec3> {
+    if track == Track::Hitbox
+        && travel_of(item).is_some()
+        && let Some((file, _)) = open(k)
+        && let Some(index) = pages::load(&file)
+            .get("hits")
+            .and_then(Value::as_array)
+            .and_then(|h| h.iter().position(|x| x == item))
+    {
+        return shot(k, item, index, k.preview.tick).map(|s| s.0);
+    }
     let block = match track {
         Track::Hitbox => item.get("shape").filter(|s| s.is_object())?,
         Track::Effect => item,
@@ -1078,6 +1173,21 @@ pub fn sync(k: &mut Kit) {
     if placed != k.preview.placed {
         k.preview.placed = placed;
         k.preview.dirty = true;
+    }
+    // A flying hit starts where its anchor is as the playhead reaches its
+    // first frame.
+    if let Some(items) = v.get("hits").and_then(Value::as_array) {
+        let tick = k.preview.tick;
+        for (i, h) in items.iter().enumerate() {
+            let (Some(_), Some(f), Some(s)) = (travel_of(h), frames_of(h), h.get("shape")) else {
+                continue;
+            };
+            if tick <= f[0] + 0.5 || !k.builder.shot_start.iter().any(|x| x.0 == i) {
+                let p = anchor_at(k, own_anchor(s)) + three(s.get("offset"));
+                k.builder.shot_start.retain(|x| x.0 != i);
+                k.builder.shot_start.push((i, p));
+            }
+        }
     }
     // The pushes up to the playhead (eased out, as the runner does).
     let tick = k.preview.tick;
@@ -1692,6 +1802,11 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 }
                 None => ("The Keyblade's own", 0., 0.),
             };
+            let kind = if travel_of(&item).is_some() {
+                "Projectile"
+            } else {
+                kind
+            };
             let mut shape_path = at.clone();
             shape_path.push(Seg::Key("shape"));
             out.push(pick_row(
@@ -1710,6 +1825,12 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                         "Oval",
                         "A ball stretched up (tested by the rewrite's move runner)",
                         json!({ "at": "caster", "offset": [0, 90, 70], "radius": 60, "height": 110 }),
+                    ),
+                    opt(
+                        "Projectile",
+                        "A ball that flies (the rewrite's move runner moves it)",
+                        json!({ "at": "hand", "offset": [0, 0, 0], "radius": 40, "height": 40,
+                            "travel": { "speed": 14, "direction": [0, 0, 1], "homing": 0 } }),
                     ),
                 ],
                 "The game's attack test takes spheres and spheres stretched up or down: no boxes.",
@@ -1754,6 +1875,70 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                     "Half its height. Or drag its top handle on the stage.",
                 ));
                 offset_rows(&file, &v, &shape_path, &mut out);
+                if travel_of(&item).is_some() {
+                    let mut tp = shape_path.clone();
+                    tp.push(Seg::Key("travel"));
+                    let mut sp = tp.clone();
+                    sp.push(Seg::Key("speed"));
+                    out.push(number_row(
+                        &file,
+                        "Speed",
+                        &v,
+                        sp,
+                        1.,
+                        [0., 200.],
+                        12.,
+                        false,
+                        None,
+                        "Units a frame (60 a second). Its window on the timeline is how long it flies.",
+                    ));
+                    let mut dp = tp.clone();
+                    dp.push(Seg::Key("direction"));
+                    let d = three(
+                        item.get("shape")
+                            .and_then(|s| s.get("travel"))
+                            .and_then(|t| t.get("direction")),
+                    );
+                    out.push(pick_row(
+                        &file,
+                        "Direction",
+                        if d.z < 0. {
+                            "behind".into()
+                        } else if d.y > 0.1 {
+                            "up and ahead".into()
+                        } else if d.y < -0.1 {
+                            "down and ahead".into()
+                        } else {
+                            "straight ahead".into()
+                        },
+                        dp,
+                        vec![
+                            opt(
+                                "Straight ahead",
+                                "Level, the way Sora faces",
+                                json!([0, 0, 1]),
+                            ),
+                            opt("Up and ahead", "Rising as it goes", json!([0, 0.4, 1])),
+                            opt("Down and ahead", "Falling as it goes", json!([0, -0.3, 1])),
+                            opt("Behind", "Back the other way", json!([0, 0, -1])),
+                        ],
+                        "Which way it starts flying, in Sora's facing.",
+                    ));
+                    let mut hp = tp.clone();
+                    hp.push(Seg::Key("homing"));
+                    out.push(number_row(
+                        &file,
+                        "Homing",
+                        &v,
+                        hp,
+                        0.02,
+                        [0., 1.],
+                        0.,
+                        false,
+                        None,
+                        "How fast it turns toward the locked target (radians a frame; 0 flies straight).",
+                    ));
+                }
             }
         }
         Track::Effect => {
@@ -1801,7 +1986,21 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 "Attached to",
                 anchor_word(item.get("at")),
                 a,
-                anchor_options(item.get("at")),
+                {
+                    let mut o = anchor_options(item.get("at"));
+                    if let Some(hits) = v.get("hits").and_then(Value::as_array) {
+                        for (n, h) in hits.iter().enumerate() {
+                            if travel_of(h).is_some() {
+                                o.push(opt(
+                                    &format!("Hit {} (flying)", n + 1),
+                                    "Rides the projectile",
+                                    json!(format!("hit {}", n + 1)),
+                                ));
+                            }
+                        }
+                    }
+                    o
+                },
                 "What it is attached to. Drop or drag it on a bone on the stage.",
             ));
             let mut sp = at.clone();
@@ -2380,6 +2579,34 @@ fn stage_marks(k: &Kit, c: &mut Ctx, r: Rect, pic: Rect, cam: &Cam, v: &Value, m
             let live = tick >= f[0] && tick <= f[1] + 1.;
             let chosen = sel.contains(&clip);
             let colour = Track::Hitbox.colour();
+            // A flying hit's path: a line a step a frame, a dot every
+            // tenth of a second, an arrow head at its end.
+            if let Some((_, path)) = shot(k, item, i, tick) {
+                let pts: Vec<[f32; 2]> = path
+                    .iter()
+                    .filter_map(|p| cam.screen(*p).map(|s| s.0))
+                    .collect();
+                let alpha = if chosen { 0.9 } else { 0.5 };
+                for (j, w) in pts.windows(2).enumerate() {
+                    if shown_in_clip(w[0]) && shown_in_clip(w[1]) {
+                        c.line(w[0], w[1], 1.5, rgba(colour, alpha));
+                    }
+                    if j % 6 == 0 && shown_in_clip(w[0]) {
+                        c.round([w[0][0] - 1.5, w[0][1] - 1.5, 3., 3.], 1.5, colour, alpha);
+                    }
+                }
+                if let [.., a, b] = pts[..] {
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let l = d[0].hypot(d[1]).max(1e-3);
+                    let (ux, uy) = (d[0] / l * 8., d[1] / l * 8.);
+                    for side in [-1., 1.] {
+                        let tip = [b[0] - ux - uy * 0.6 * side, b[1] - uy + ux * 0.6 * side];
+                        if shown_in_clip(b) && shown_in_clip(tip) {
+                            c.line(b, tip, 1.5, rgba(colour, alpha));
+                        }
+                    }
+                }
+            }
             match hit_shape(k, &cam, item) {
                 Some((at, rx, ry, _)) => {
                     if live {

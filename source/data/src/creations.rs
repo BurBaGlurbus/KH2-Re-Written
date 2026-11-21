@@ -87,8 +87,9 @@ pub struct Hit {
 }
 
 /// Where a placed part of a move sits: at the caster's feet, in the
-/// Keyblade hand, at the blade's tip, or on a bone of the caster's
-/// skeleton. [rewrite design]
+/// Keyblade hand, at the blade's tip, on a bone of the caster's skeleton,
+/// or on one of the move's own hits (by its place in the list: an effect
+/// riding a projectile). [rewrite design]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MoveAnchor {
     #[default]
@@ -96,6 +97,7 @@ pub enum MoveAnchor {
     Hand,
     Tip,
     Bone(u16),
+    Hit(u16),
 }
 
 impl MoveAnchor {
@@ -110,10 +112,19 @@ impl MoveAnchor {
                 "caster" | "feet" | "root" => Some(Self::Caster),
                 "hand" => Some(Self::Hand),
                 "tip" | "blade" => Some(Self::Tip),
-                other => other
-                    .strip_prefix("bone ")
-                    .and_then(|n| n.parse().ok())
-                    .map(Self::Bone),
+                other => match other.strip_prefix("hit ") {
+                    // "hit 1" is the first hit.
+                    Some(n) => n
+                        .trim()
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .map(|n| Self::Hit(n - 1)),
+                    None => other
+                        .strip_prefix("bone ")
+                        .and_then(|n| n.parse().ok())
+                        .map(Self::Bone),
+                },
             },
             serde_json::Value::Null => Some(Self::Caster),
             _ => None,
@@ -127,6 +138,7 @@ impl MoveAnchor {
             Self::Hand => "hand".into(),
             Self::Tip => "tip".into(),
             Self::Bone(n) => n.into(),
+            Self::Hit(n) => format!("hit {}", n + 1).into(),
         }
     }
 }
@@ -156,6 +168,51 @@ pub struct Travel {
     pub speed: f32,
     pub direction: [f32; 3],
     pub homing: f32,
+}
+
+impl Travel {
+    /// One frame of flight: turned toward `target` by up to `homing`
+    /// radians, then moved `speed` along the direction (`dir` is kept a
+    /// unit vector).
+    pub fn step(&self, pos: &mut [f32; 3], dir: &mut [f32; 3], target: Option<[f32; 3]>) {
+        let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let unit = |v: [f32; 3]| {
+            let l = len(v);
+            if l > 1e-6 {
+                Some([v[0] / l, v[1] / l, v[2] / l])
+            } else {
+                None
+            }
+        };
+        if self.homing > 0.
+            && let Some(t) = target
+            && let Some(want) = unit([t[0] - pos[0], t[1] - pos[1], t[2] - pos[2]])
+        {
+            let dot = (dir[0] * want[0] + dir[1] * want[1] + dir[2] * want[2]).clamp(-1., 1.);
+            let angle = dot.acos();
+            if angle <= self.homing {
+                *dir = want;
+            } else if let Some(perp) = unit([
+                want[0] - dir[0] * dot,
+                want[1] - dir[1] * dot,
+                want[2] - dir[2] * dot,
+            ])
+            // Straight behind: it turns to its side.
+            .or_else(|| unit([dir[2], 0., -dir[0]]))
+            .or(Some([1., 0., 0.]))
+            {
+                let (s, c) = self.homing.sin_cos();
+                *dir = [
+                    dir[0] * c + perp[0] * s,
+                    dir[1] * c + perp[1] * s,
+                    dir[2] * c + perp[2] * s,
+                ];
+            }
+        }
+        for i in 0..3 {
+            pos[i] += dir[i] * self.speed;
+        }
+    }
 }
 
 /// An effect file's elements started at a frame of a move, placed at an
@@ -2081,6 +2138,40 @@ fn resolve<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A straight flying hit keeps its line; a homing one turns toward
+    /// its target by at most its rate a frame and reaches it.
+    #[test]
+    fn a_flying_hit_flies_and_homes() {
+        let straight = Travel {
+            speed: 10.,
+            direction: [0., 0., 1.],
+            homing: 0.,
+        };
+        let (mut pos, mut dir) = ([0.; 3], [0., 0., 1.]);
+        straight.step(&mut pos, &mut dir, Some([100., 0., 0.]));
+        assert_eq!(pos, [0., 0., 10.]);
+        let homing = Travel {
+            homing: 0.2,
+            ..straight
+        };
+        let (mut pos, mut dir) = ([0.; 3], [0., 0., 1.]);
+        let target = [0., 0., -200.];
+        homing.step(&mut pos, &mut dir, Some(target));
+        let turned = dir[2].acos();
+        assert!((turned - 0.2).abs() < 1e-4, "{turned}");
+        let near = (0..80).any(|_| {
+            homing.step(&mut pos, &mut dir, Some(target));
+            let d: f32 = (0..3)
+                .map(|i| (pos[i] - target[i]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            d < 10.
+        });
+        assert!(near);
+        assert_eq!(MoveAnchor::parse(&"hit 2".into()), Some(MoveAnchor::Hit(1)));
+        assert_eq!(MoveAnchor::Hit(1).word(), serde_json::json!("hit 2"));
+    }
 
     /// A move's sounds and rule windows land in a body slot's trigger
     /// table, after the windows it had, and read back as the game reads
