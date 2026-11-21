@@ -510,6 +510,25 @@ fn copy_motion(
     Ok(bar::write_bar(&archive))
 }
 
+/// A weapon motion slot whose motion holds the weapon still, as its own
+/// motion has it at its first frame, for `frames` frames at 60 a second (a
+/// raw motion): the weapon stays where the hand joint carries it.
+fn held_weapon(
+    slot: &[u8],
+    skin: &crate::model_pose::Skinning,
+    frames: usize,
+) -> io::Result<Vec<u8>> {
+    let selected = crate::motion::read_anb(slot, 0).map_err(|e| invalid(e.to_string()))?;
+    let (start, ..) = selected.motion.frame_window()?;
+    let (matrices, _) = skin.evaluated_matrices(&selected.motion, start)?;
+    let held: Vec<crate::clip_import::Matrix> = matrices
+        .iter()
+        .map(|m| std::array::from_fn(|i| m[i / 4][i % 4]))
+        .collect();
+    let payload = crate::clip_import::raw_motion(&vec![held; frames.max(2)])?;
+    crate::clip_import::with_motion(slot, &payload)
+}
+
 /// A weapon motion slot with its hit windows replaced by `hits` (each with
 /// its attack row's id); a window's second number, the attack shape, is
 /// the first old window's.
@@ -1053,10 +1072,28 @@ impl Set {
             }
             if path == a.weapon_set {
                 let hits: Vec<(&Hit, u16)> = a.hits.iter().zip(n.attacks.iter().copied()).collect();
-                out = copy_motion(&out, n.animation, n.motion, &|slot| {
-                    respeed(&retime_hits(slot, &hits)?, speed)
-                })
-                .map_err(named)?;
+                match &a.clip {
+                    // The body plays an imported animation: the weapon is
+                    // held in the hand joint as the copied motion holds it
+                    // at its start, for the clip's length, rather than
+                    // swinging the copied motion's way. [rewrite design]
+                    Some(clip) => {
+                        let model = a.weapon_set.replace(".mset", ".mdlx");
+                        let skin =
+                            crate::clip_import::skinning_of_file(&read(&model)?).map_err(named)?;
+                        let frames = clip.frames.len();
+                        out = copy_motion(&out, n.animation, n.motion, &|slot| {
+                            retime_hits(&held_weapon(slot, &skin, frames)?, &hits)
+                        })
+                        .map_err(named)?;
+                    }
+                    None => {
+                        out = copy_motion(&out, n.animation, n.motion, &|slot| {
+                            respeed(&retime_hits(slot, &hits)?, speed)
+                        })
+                        .map_err(named)?;
+                    }
+                }
             }
         }
         let spells = self.number_spells(read).map_err(invalid)?;

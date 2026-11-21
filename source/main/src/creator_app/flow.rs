@@ -4120,7 +4120,7 @@ fn animation_rows(file: &Path, v: &Value, simple: &mut Vec<Row>, more: &mut Vec<
     simple.push(row(
         "Your own animation",
         now,
-        "Import an animation (.glb, .gltf, .fbx or .blend; the last two need Blender). Make it on Sora's rig (Show more) so each joint lands on his bone. It plays in place of the game's animation; the Keyblade keeps the game swing's path and the hits.",
+        "Import an animation (.glb, .gltf, .fbx or .blend; the last two need Blender). Make it on Sora's rig (Show more) so each joint lands on his bone. It plays in place of the game's animation; the Keyblade stays in Sora's hand as the copied swing holds it at its start, and the hits keep their frames (Hitboxes).",
         Kind::Do(Act::ImportAnimation(file.to_path_buf())),
     ));
     more.push(row(

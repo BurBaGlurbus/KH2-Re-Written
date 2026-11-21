@@ -110,6 +110,20 @@ pub fn skeleton_of_file(bytes: &[u8]) -> io::Result<(Vec<i32>, Vec<Matrix>)> {
     skeleton(model)
 }
 
+/// The skinning of the model file (an MDLX BAR) at `bytes`.
+pub fn skinning_of_file(bytes: &[u8]) -> io::Result<crate::model_pose::Skinning> {
+    let archive = crate::bar::parse_bar(bytes)?;
+    let model = archive
+        .items
+        .iter()
+        .find_map(|item| match &item.data {
+            crate::bar::BarData::Bytes(b) if item.entry_type == 4 => Some(b),
+            _ => None,
+        })
+        .ok_or_else(|| io::Error::other("the model file holds no model"))?;
+    crate::model_pose::Skinning::read(model)
+}
+
 /// Each bone's local rest matrix (its parent's inverse times its own).
 pub fn rest_locals(parents: &[i32], rest: &[Matrix]) -> Vec<Matrix> {
     (0..rest.len())

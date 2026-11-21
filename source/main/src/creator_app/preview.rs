@@ -156,6 +156,10 @@ struct Loaded {
     model: Option<InspectionModel>,
     motion: Option<(SelectedMotion, f32, f32)>,
     weapon: Option<(InspectionModel, usize)>,
+    /// The weapon's vertices in the hand joint's space as its own motion
+    /// holds it at the motion's start (an imported body animation carries
+    /// it so in the game, `data::creations` `held_weapon`).
+    weapon_held: Option<Vec<Vec3>>,
     imported: Option<(creator::import::Imported, Imported)>,
     imported_weapon: Option<(creator::import::Imported, Imported)>,
     /// A user's animation on the model's skeleton: each frame's matrices.
@@ -302,6 +306,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
         model: None,
         motion: None,
         weapon: None,
+        weapon_held: None,
         imported: None,
         imported_weapon: None,
         clip: None,
@@ -354,7 +359,21 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
                     .take()
                     .or(Some((InspectionModel::empty(), joint)));
             } else if let Some(w) = weapon {
-                loaded.weapon = Some((read_model(game, &format!("obj/{w}.mdlx"))?, joint));
+                let held = read_model(game, &format!("obj/{w}.mdlx"))?;
+                if clip.is_some()
+                    && let Some((_, id)) = motion
+                    && let Ok((m, ..)) = read_motion(game, &format!("obj/{w}.mset"), *id)
+                    && let Ok((start, ..)) = m.motion.frame_window()
+                    && let Ok((pose, _)) = held.skinning.sample_evaluated(&m.motion, start)
+                {
+                    loaded.weapon_held = Some(
+                        pose.position_bits
+                            .iter()
+                            .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                            .collect(),
+                    );
+                }
+                loaded.weapon = Some((held, joint));
             }
         }
     }
@@ -816,7 +835,8 @@ fn show(
             } else if let Some(pose) = weapon.poses.first() {
                 // The weapon's bind pose places it by its own root joint; in
                 // that joint's space the hand joint's matrix carries it, as
-                // the room places it (`room_spawn`, `weapon_root`).
+                // the room places it (`room_spawn`, `weapon_root`). Under
+                // an imported animation it is held as its motion starts.
                 let weapon_root = pose
                     .matrix_bits
                     .first()
@@ -824,11 +844,16 @@ fn show(
                         Mat4::from_cols_array(&m.map(f32::from_bits))
                     })
                     .inverse();
-                let positions: Vec<Vec3> = pose
-                    .position_bits
-                    .iter()
-                    .map(|p| weapon_root.transform_point3(Vec3::from_array(p.map(f32::from_bits))))
-                    .collect();
+                let positions: Vec<Vec3> = match &loaded.weapon_held {
+                    Some(held) => held.clone(),
+                    None => pose
+                        .position_bits
+                        .iter()
+                        .map(|p| {
+                            weapon_root.transform_point3(Vec3::from_array(p.map(f32::from_bits)))
+                        })
+                        .collect(),
+                };
                 for (_, entity) in spawn_model(
                     commands, weapon, &positions, hand, meshes, materials, images,
                 ) {
