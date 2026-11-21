@@ -668,7 +668,11 @@ pub fn system(
         }
         if let Some(s) = &p.shown {
             let v = &k.preview;
-            let distance = s.radius * 4.6 / v.zoom.max(0.1);
+            // Far enough that the model fits across a narrow picture too
+            // (the field of view is vertical).
+            let aspect = v.size[0] as f32 / v.size[1].max(1) as f32;
+            let base = TARGET[0] as f32 / TARGET[1] as f32;
+            let distance = s.radius * 4.6 / v.zoom.max(0.1) * (base / aspect).max(1.);
             let eye = s.centre
                 + distance
                     * Vec3::new(

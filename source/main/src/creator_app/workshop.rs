@@ -97,7 +97,7 @@ fn side_default() -> u32 {
 }
 
 fn dock_default() -> u32 {
-    300
+    360
 }
 
 fn output_default() -> u32 {
@@ -189,6 +189,12 @@ impl Store {
         self.show_explorer = true;
         self.show_properties = true;
         self.show_output = true;
+        self.side_w = side_default();
+        self.dock_w = dock_default();
+        self.output_h = output_default();
+        self.dock_split = split_default();
+        self.preview_share = 0;
+        self.assets_list_w = 0;
     }
 }
 

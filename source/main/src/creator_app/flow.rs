@@ -2280,6 +2280,11 @@ pub struct Page {
     pub area: Rect,
     pub rows_top: f32,
     pub rows: usize,
+    /// A row's height, the room kept under the chosen row for its help, and
+    /// where the Show more line goes (none: there is none).
+    pub row_h: f32,
+    pub help_h: f32,
+    pub more_y: Option<f32>,
 }
 
 const HEAD_H: f32 = 132.;
@@ -2288,17 +2293,43 @@ const FOOT_H: f32 = 64.;
 pub fn page(k: &Kit) -> Page {
     let m = Layout::of(k).center;
     let area = [m[0], m[1] + HEAD_H, m[2], m[3] - HEAD_H - FOOT_H];
-    let mut top = area[1] + 84.;
-    if let Some(t) = timeline_box(k) {
-        top = t[1] + t[3] + 10.;
-    }
-    // The Show more line and the check under the rows, and the chosen
-    // row's help under it.
-    let room = area[1] + area[3] - top - 76. - HELP_H;
+    let bottom = area[1] + area[3];
+    let Some(t) = timeline_box(k) else {
+        // The Show more line and the check under the rows, and the chosen
+        // row's help under it.
+        let top = match preview_rect(k) {
+            Some(r) if stacked(k) => r[1] + r[3] + 14.,
+            _ => area[1] + 84.,
+        };
+        let room = bottom - top - 76. - HELP_H;
+        return Page {
+            area,
+            rows_top: top,
+            rows: (room / ROW_H).max(1.) as usize,
+            row_h: ROW_H,
+            help_h: HELP_H,
+            more_y: Some(bottom - 70.),
+        };
+    };
+    // Under the timeline (the Hitboxes step): lower rows, the help only
+    // where three rows still fit with it, Show more only when there is
+    // more, and the rest scrolled.
+    let top = t[1] + t[3] + 10.;
+    let more = more_count(k) > 0;
+    let room = bottom - top - if more { 70. } else { 30. };
+    let row_h = 38.;
+    let help_h = if room >= 3. * row_h + HELP_H {
+        HELP_H
+    } else {
+        0.
+    };
     Page {
         area,
         rows_top: top,
-        rows: (room / ROW_H).max(1.) as usize,
+        rows: ((room - help_h) / row_h).max(1.) as usize,
+        row_h,
+        help_h,
+        more_y: more.then_some(bottom - 66.),
     }
 }
 
@@ -2323,8 +2354,11 @@ pub fn timeline_box(k: &Kit) -> Option<Rect> {
             }
         }
     }
-    let top = m[1] + HEAD_H + 62.;
-    let right = preview_rect(k).map_or(m[0] + m[2] - 12., |r| r[0] - 14.);
+    let (top, right) = match preview_rect(k) {
+        Some(r) if stacked(k) => (r[1] + r[3] + 12., m[0] + m[2] - 12.),
+        Some(r) => (m[1] + HEAD_H + 62., r[0] - 14.),
+        None => (m[1] + HEAD_H + 62., m[0] + m[2] - 12.),
+    };
     Some([
         m[0] + 12.,
         top,
@@ -2384,72 +2418,141 @@ fn nothing_open(c: &mut Ctx, m: Rect) {
     );
 }
 
-/// "What do you want to make?": a card for every kind.
+/// The type picker's cards: their least width and height, and the gap.
+const PICK_CARD_W: f32 = 300.;
+const PICK_CARD_H: f32 = 128.;
+const PICK_GAP: f32 = 20.;
+
+/// The picker's grid in the centre `m`: the cards' left and top, their
+/// width, columns, and how many rows fit.
+pub fn picker_grid(m: Rect) -> (f32, f32, f32, usize, usize) {
+    let x = m[0] + 32.;
+    let avail = m[2] - 64.;
+    let cols = (((avail + PICK_GAP) / (PICK_CARD_W + PICK_GAP)) as usize).clamp(1, 4);
+    let w = ((avail - PICK_GAP * (cols as f32 - 1.)) / cols as f32)
+        .floor()
+        .min(440.);
+    let top = m[1] + 112.;
+    let fit = (((m[1] + m[3] - 16. - top + PICK_GAP) / (PICK_CARD_H + PICK_GAP)) as usize).max(1);
+    (x, top, w, cols, fit)
+}
+
+/// How far the picker can scroll, in rows.
+pub fn picker_rows_hidden(k: &Kit) -> usize {
+    let (_, _, _, cols, fit) = picker_grid(Layout::of(k).center);
+    ALL.len().div_ceil(cols).saturating_sub(fit)
+}
+
+/// "What do you want to make?": a card for every kind, as many across as
+/// fit at a comfortable width, scrolled a row at a time when they do not
+/// all fit.
 fn picker(k: &Kit, c: &mut Ctx, m: Rect) {
-    let x = m[0] + 24.;
+    let (x, top, w, cols, fit) = picker_grid(m);
     c.write(
         Face::Bold,
-        22.,
-        [x, m[1] + 18.],
+        24.,
+        [x, m[1] + 24.],
         0.,
         "What do you want to make?",
         theme::INK,
         1.,
     );
-    c.write(
+    c.para(
         Face::Plain,
-        13.5,
-        [x, m[1] + 52.],
-        0.,
+        14.,
+        [x, m[1] + 62.],
+        m[2] - 64. - 180.,
         "Every kind walks the same steps: Basics, Stats, Effects, Animation, Hitboxes where it hits, Test, Publish.",
         theme::SOFT,
-        1.,
+        2,
     );
     if super::current_project(k).is_some_and(|p| !things(&p).is_empty()) {
         c.button(
-            [m[0] + m[2] - 150., m[1] + 16., 126., 32.],
+            [m[0] + m[2] - 32. - 140., m[1] + 24., 140., 34.],
             "Back to list",
             Some(Icon::List),
             Btn::Quiet,
             Some(Ui::FlowList),
         );
     }
-    let cols = 4.;
-    let gap = 12.;
-    let w = ((m[2] - 48. - gap * (cols - 1.)) / cols).floor();
-    let h = 104.;
+    let first = k.picker_scroll.min(picker_rows_hidden(k));
     for (i, make) in ALL.iter().enumerate() {
-        let (col, line) = ((i % 4) as f32, (i / 4) as f32);
-        let r = [x + col * (w + gap), m[1] + 86. + line * (h + gap), w, h];
-        let (hot, _) = c.hit(r, Ui::FlowNew(*make), theme::CORNER);
-        c.panel(r, if hot { theme::RAISED } else { theme::PANEL });
-        c.icon(make.icon(), [r[0] + 26., r[1] + 28.], 22., theme::SKY, 1.);
+        let (col, line) = (i % cols, i / cols);
+        if line < first || line >= first + fit {
+            continue;
+        }
+        let y = top + (line - first) as f32 * (PICK_CARD_H + PICK_GAP);
+        let r = [x + col as f32 * (w + PICK_GAP), y, w, PICK_CARD_H];
+        let (hot, focused) = c.hit(r, Ui::FlowNew(*make), theme::CORNER);
+        let lift = c.ease(&format!("kind{i}"), if hot || focused { 1. } else { 0. });
+        c.round(
+            r,
+            theme::CORNER,
+            theme::mix(theme::LINE, 0x55555c, lift),
+            1.,
+        );
+        c.round(
+            grow(r, -1.),
+            theme::CORNER - 1.,
+            theme::mix(theme::PANEL, theme::RAISED, lift),
+            1.,
+        );
+        let tile = [r[0] + 20., r[1] + 20., 44., 44.];
+        c.round(tile, 8., theme::BG_LOW, 1.);
+        c.icon(
+            make.icon(),
+            [tile[0] + 22., tile[1] + 22.],
+            22.,
+            theme::SKY,
+            1.,
+        );
+        let tx = tile[0] + tile[2] + 14.;
+        let title = c.fit(Face::Bold, 16.5, make.title(), r[0] + r[2] - tx - 16.);
         c.write(
             Face::Bold,
-            15.,
-            [r[0] + 48., r[1] + 17.],
+            16.5,
+            [tx, r[1] + 19.],
             0.,
-            make.title(),
+            &title,
             theme::INK,
+            1.,
+        );
+        let (badge, colour) = make.badge();
+        c.round([tx, r[1] + 48., 7., 7.], 3.5, colour, 1.);
+        let badge = c.fit(Face::Plain, 12.5, badge, r[0] + r[2] - tx - 30.);
+        c.write(
+            Face::Plain,
+            12.5,
+            [tx + 13., r[1] + 42.],
+            0.,
+            &badge,
+            colour,
             1.,
         );
         c.para(
             Face::Plain,
-            12.5,
-            [r[0] + 14., r[1] + 46.],
-            w - 28.,
+            13.5,
+            [r[0] + 20., r[1] + 76.],
+            r[2] - 40.,
             make.line(),
             theme::SOFT,
             2,
         );
-        let (badge, colour) = make.badge();
+    }
+    let hidden = picker_rows_hidden(k);
+    if hidden > 0 {
+        let words = if first < hidden {
+            "More kinds below: scroll"
+        } else {
+            "Scroll up for the first kinds"
+        };
         c.write(
-            Face::Body,
-            11.5,
-            [r[0] + w - 12., r[1] + h - 20.],
+            Face::Plain,
+            12.5,
+            [m[0] + m[2] - 32., m[1] + m[3] - 22.],
             1.,
-            badge,
-            colour,
+            words,
+            theme::FAINT,
             1.,
         );
     }
@@ -2822,7 +2925,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     let a = p.area;
     let x = a[0] + 32.;
     let w = rows_right(k, a) - x;
-    let value_x = x + (w * 0.36).round();
+    let value_x = x + (w * 0.36).clamp(170., 280.).round();
     let first = k.scroll.min(k.rows.len());
     let mouse = c.mouse;
     if k.rows.is_empty() {
@@ -2840,12 +2943,12 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             1.,
         );
     }
-    let help_h = HELP_H;
+    let help_h = p.help_h;
     for (line, i) in (first..k.rows.len()).take(p.rows).enumerate() {
         let r = &k.rows[i];
         let below = first <= k.cursor && k.cursor < i;
-        let y = p.rows_top + line as f32 * ROW_H + if below { help_h } else { 0. };
-        let rr = [x, y, w, ROW_H - 4.];
+        let y = p.rows_top + line as f32 * p.row_h + if below { help_h } else { 0. };
+        let rr = [x, y, w, p.row_h - 4.];
         if r.kind == Kind::Head {
             if r.value.is_empty() {
                 c.label([x + 4., y + 12.], &r.label);
@@ -2853,7 +2956,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
                 c.write(
                     Face::Plain,
                     13.5,
-                    [x + 12., c.mid(y, ROW_H - 4., 13.5)],
+                    [x + 12., c.mid(y, p.row_h - 4., 13.5)],
                     0.,
                     &r.label,
                     theme::SOFT,
@@ -2862,7 +2965,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
                 c.write(
                     Face::Body,
                     13.5,
-                    [value_x, c.mid(y, ROW_H - 4., 13.5)],
+                    [value_x, c.mid(y, p.row_h - 4., 13.5)],
                     0.,
                     &r.value,
                     theme::FAINT,
@@ -2872,11 +2975,11 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             continue;
         }
         let on = i == k.cursor;
-        if on && !r.help.is_empty() {
+        if on && !r.help.is_empty() && help_h > 0. {
             c.para(
                 Face::Plain,
                 13.,
-                [x + 14., y + ROW_H - 1.],
+                [x + 14., y + p.row_h - 1.],
                 w - 28.,
                 &r.help,
                 theme::SOFT,
@@ -2884,6 +2987,10 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             );
         }
         let (hot, _) = c.hit(rr, Ui::Row(i), 6.);
+        if help_h == 0. && !r.help.is_empty() {
+            // No room for the help under the row: it shows on the mouse.
+            c.cuts.push((rr, r.help.clone()));
+        }
         if on {
             c.round(rr, 6., theme::SELECT, 1.);
             c.fill([rr[0], rr[1] + 6., 3., rr[3] - 12.], theme::SKY, 1.);
@@ -2892,7 +2999,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         } else {
             c.round(rr, 6., theme::PANEL, 1.);
         }
-        let ty = c.mid(y, ROW_H - 4., 15.);
+        let ty = c.mid(y, p.row_h - 4., 15.);
         let action = matches!(r.kind, Kind::Do(_)) && r.value.is_empty();
         let label = c.fit(Face::Plain, 15., &r.label, value_x - x - 24.);
         c.write(
@@ -2931,7 +3038,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
                 15.,
                 [value_x, y],
                 room,
-                ROW_H - 4.,
+                p.row_h - 4.,
                 &value,
                 theme::INK,
             );
@@ -2940,7 +3047,7 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
         match r.kind {
             Kind::Number { .. } | Kind::Tri(_) => {
                 for (n, (word, by)) in [("-", -1), ("+", 1)].into_iter().enumerate() {
-                    let b = [end - 72. + n as f32 * 36., y + 3., 30., ROW_H - 10.];
+                    let b = [end - 72. + n as f32 * 36., y + 3., 30., p.row_h - 10.];
                     let (hot, _) = c.hit(b, Ui::RowStep(i, by), 5.);
                     c.round(b, 5., if hot { 0x46464c } else { theme::RAISED }, 1.);
                     c.write(
@@ -2956,21 +3063,21 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
             }
             Kind::Pick { .. } => c.icon(
                 Icon::Down,
-                [end - 18., y + (ROW_H - 4.) / 2.],
+                [end - 18., y + (p.row_h - 4.) / 2.],
                 9.,
                 theme::SOFT,
                 1.,
             ),
             Kind::Do(_) if !r.value.is_empty() => c.icon(
                 Icon::Folder,
-                [end - 18., y + (ROW_H - 4.) / 2.],
+                [end - 18., y + (p.row_h - 4.) / 2.],
                 12.,
                 theme::SOFT,
                 1.,
             ),
             Kind::Text(..) => c.icon(
                 Icon::Code,
-                [end - 18., y + (ROW_H - 4.) / 2.],
+                [end - 18., y + (p.row_h - 4.) / 2.],
                 11.,
                 theme::FAINT,
                 1.,
@@ -2980,11 +3087,25 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     }
     let shown_end = first + p.rows;
     let bottom = a[1] + a[3];
+    // A scroll bar beside rows that do not all fit.
+    if k.rows.len() > p.rows {
+        let track = [
+            x + w + 8.,
+            p.rows_top,
+            4.,
+            p.rows as f32 * p.row_h + help_h - 4.,
+        ];
+        c.round(track, 2., theme::LINE, 1.);
+        let n = k.rows.len() as f32;
+        let thumb_h = (track[3] * p.rows as f32 / n).max(18.);
+        let at = track[1] + (track[3] - thumb_h) * first as f32 / (n - p.rows as f32).max(1.);
+        c.round([track[0], at, 4., thumb_h], 2., theme::SOFT, 1.);
+    }
     if shown_end < k.rows.len() {
         c.write(
             Face::Plain,
             13.,
-            [x + w, bottom - 62.],
+            [x + w, p.more_y.map_or(bottom - 26., |y| y + 8.)],
             1.,
             "More below: scroll",
             theme::FAINT,
@@ -2993,14 +3114,14 @@ fn rows_page(k: &Kit, c: &mut Ctx, f: &Flow, p: &Page) {
     }
     // Show more.
     let more = more_count(k);
-    if more > 0 {
+    if let (true, Some(more_y)) = (more > 0, p.more_y) {
         let words = if f.more {
             "Show less".to_owned()
         } else {
             format!("Show more ({more})")
         };
         c.button(
-            [x, bottom - 70., 180., 34.],
+            [x, more_y, 180., 34.],
             &words,
             Some(if f.more { Icon::Up } else { Icon::Down }),
             Btn::Quiet,
@@ -3374,19 +3495,38 @@ pub fn preview_rect(k: &Kit) -> Option<Rect> {
         return None;
     }
     let m = Layout::of(k).center;
+    let (left, right, avail) = preview_span(m);
+    if stacked(k) {
+        // Over the rows, under the step's heading and its reach line.
+        let h = ((m[3] - HEAD_H - FOOT_H) * 0.4).clamp(240., 440.).round();
+        return Some([left, m[1] + HEAD_H + 74., right - left, h]);
+    }
     let top = m[1] + HEAD_H + 16.;
-    let (_, right, avail) = preview_span(m);
-    let auto = if f.step() == Step::Hitboxes {
-        0.4
-    } else {
-        0.46
+    let w = match k.store.preview_share {
+        // The rows take a comfortable width (no wider than reads well) and
+        // the preview the rest.
+        0 => {
+            let rows = if f.step() == Step::Hitboxes {
+                0.6
+            } else {
+                0.54
+            };
+            let form = (avail * rows).clamp(400f32.min(avail * 0.6), 940.);
+            preview_width(avail, 1. - form / avail)
+        }
+        n => preview_width(avail, n as f32 / 100.),
     };
-    let share = match k.store.preview_share {
-        0 => auto,
-        n => n as f32 / 100.,
-    };
-    let w = preview_width(avail, share);
-    Some([right - w, top, w, m[3] - HEAD_H - FOOT_H - 28.])
+    // Not much taller than wide: in a tall window the picture keeps a
+    // shape the model fills.
+    let h = (m[3] - HEAD_H - FOOT_H - 28.).min((w * 1.3).max(320.));
+    Some([right - w, top, w, h])
+}
+
+/// A narrow, tall centre (a portrait window): the preview goes over the
+/// rows instead of beside them.
+pub fn stacked(k: &Kit) -> bool {
+    let m = Layout::of(k).center;
+    m[2] - 64. < 760. && m[3] >= 860.
 }
 
 /// The gap between a step page's rows and its preview (the edge dragged
@@ -3426,9 +3566,10 @@ pub fn scrub_rect(r: Rect) -> Rect {
 
 /// The right edge of the rows: left of the preview when there is one.
 pub fn rows_right(k: &Kit, area: Rect) -> f32 {
-    preview_rect(k).map_or(area[0] + (area[2] - 32.).min(32. + 860.), |r| {
-        r[0] - PREVIEW_GAP
-    })
+    match preview_rect(k) {
+        Some(r) if !stacked(k) => r[0] - PREVIEW_GAP,
+        _ => area[0] + (area[2] - 32.).min(32. + 860.),
+    }
 }
 
 /// An imported model's file and placement written in a recipe's `model`.

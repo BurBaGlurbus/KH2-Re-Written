@@ -11,11 +11,13 @@ use super::theme::{self, Btn, Ctx, Icon};
 use super::{Act, Field, Kit, Layout, Purpose, Seg, Sel, Target, Tool, Ui, pages, recipe, tables};
 use crate::launcher::paint::Face;
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Mutex;
 
-const ROW: f32 = 28.;
+const ROW: f32 = 30.;
 
 /// The kinds column's width.
-const KINDS_W: f32 = 176.;
+const KINDS_W: f32 = 200.;
 
 /// The list's left, width and first row, and how many rows it shows.
 pub fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
@@ -23,16 +25,17 @@ pub fn list_geometry(k: &Kit) -> (f32, f32, f32, usize) {
     let x = m[0] + KINDS_W;
     let room = m[2] - KINDS_W;
     let w = match k.store.assets_list_w {
-        0 => (room * 0.4).round(),
+        0 => (room * 0.36).clamp(300., 520.).round(),
         n => n as f32,
     }
     .clamp(260f32.min(room * 0.5), (room - 360.).max(room * 0.5));
-    let top = m[1] + 54.;
-    let rows = ((m[1] + m[3] - top - 26.) / ROW).max(1.) as usize;
+    let top = m[1] + 94.;
+    let rows = ((m[1] + m[3] - top - 40.) / ROW).max(1.) as usize;
     (x, w, top, rows)
 }
 
 /// One thing of the game the browser lists.
+#[derive(Clone)]
 pub struct Asset {
     pub kind: u8,
     pub name: String,
@@ -256,8 +259,47 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
     }
 }
 
+/// A list of assets, shared rather than copied.
+pub type Assets = std::sync::Arc<Vec<Asset>>;
+
+/// What a list was made from: the game's lists, the project (its imports,
+/// looked at again every few seconds), and for the search's list its words
+/// and kind.
+type AllKey = (usize, usize, usize, Option<PathBuf>, u64);
+type ShownKey = (AllKey, String, Option<u8>);
+
+/// The lists last made: the Explorer draws every frame it shows, and
+/// making them (thousands of entries) is not redone for each.
+static ALL: Mutex<Option<(AllKey, Assets)>> = Mutex::new(None);
+static SHOWN: Mutex<Option<(ShownKey, Assets)>> = Mutex::new(None);
+
+fn all_key(k: &Kit) -> AllKey {
+    (
+        k.game.attacks.len(),
+        k.game.texts.len(),
+        k.game.tables.objects.len(),
+        super::mod_of(&k.sel).or_else(|| super::current_project(k)),
+        (k.now / 3.) as u64,
+    )
+}
+
 /// Everything the browser can show, before the search.
-fn all(k: &Kit) -> Vec<Asset> {
+fn all(k: &Kit) -> Assets {
+    let key = all_key(k);
+    if let Ok(cache) = ALL.lock()
+        && let Some((was, list)) = cache.as_ref()
+        && *was == key
+    {
+        return list.clone();
+    }
+    let list = std::sync::Arc::new(make_all(k));
+    if let Ok(mut cache) = ALL.lock() {
+        *cache = Some((key, list.clone()));
+    }
+    list
+}
+
+fn make_all(k: &Kit) -> Vec<Asset> {
     let g = &k.game;
     let mut out = Vec::new();
     for a in &g.attacks {
@@ -411,10 +453,17 @@ pub fn picked(k: &Kit) -> Option<super::preview::Want> {
 }
 
 /// What the search and the kind leave.
-pub fn shown(k: &Kit) -> Vec<Asset> {
+pub fn shown(k: &Kit) -> Assets {
+    let key = (all_key(k), k.asset_filter.clone(), k.asset_kind);
+    if let Ok(cache) = SHOWN.lock()
+        && let Some((was, list)) = cache.as_ref()
+        && *was == key
+    {
+        return list.clone();
+    }
     let wanted = k.asset_filter.to_lowercase();
-    all(k)
-        .into_iter()
+    let list: Vec<Asset> = all(k)
+        .iter()
         .filter(|a| k.asset_kind.is_none_or(|kind| a.kind == kind))
         .filter(|a| {
             wanted.is_empty()
@@ -422,7 +471,13 @@ pub fn shown(k: &Kit) -> Vec<Asset> {
                 || a.detail.to_lowercase().contains(&wanted)
                 || a.file.to_lowercase().contains(&wanted)
         })
-        .collect()
+        .cloned()
+        .collect();
+    let list = std::sync::Arc::new(list);
+    if let Ok(mut cache) = SHOWN.lock() {
+        *cache = Some((key, list.clone()));
+    }
+    list
 }
 
 pub fn wheel(k: &mut Kit, by: f32) {
@@ -831,10 +886,10 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let (list_x, list_w, list_top, rows) = list_geometry(k);
     let (top, bottom) = (m[1], m[1] + m[3]);
     let h = bottom - top;
-    // The kinds, one a line, with their counts.
+    // The kinds, one a line, each with its icon and count.
     c.fill([m[0], top, KINDS_W, h], theme::BG_LOW, 1.);
     c.fill([m[0] + KINDS_W - 1., top, 1., h], theme::LINE, 1.);
-    c.label([m[0] + 14., top + 14.], "Game assets");
+    c.label([m[0] + 18., top + 18.], "Game assets");
     let everything = all(k);
     let count = |kind: Option<u8>| {
         everything
@@ -842,40 +897,53 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             .filter(|a| kind.is_none_or(|kk| a.kind == kk))
             .count()
     };
-    let mut kinds: Vec<(Option<u8>, &str)> = vec![(None, "All")];
+    let mut kinds: Vec<(Option<u8>, &str, Icon)> = vec![(None, "All", Icon::Grid)];
     kinds.extend(
         KINDS
             .iter()
             .chain([&TEXT])
-            .map(|(kind, name, _)| (Some(*kind), *name)),
+            .map(|(kind, name, icon)| (Some(*kind), *name, *icon)),
     );
-    let line_h = ((h - 44.) / kinds.len() as f32).clamp(20., 28.);
-    for (n, (kind, name)) in kinds.into_iter().enumerate() {
+    let line_h = ((h - 56.) / kinds.len() as f32).clamp(22., 34.);
+    for (n, (kind, name, icon)) in kinds.into_iter().enumerate() {
         let r = [
-            m[0] + 6.,
-            top + 38. + n as f32 * line_h,
-            KINDS_W - 12.,
+            m[0] + 8.,
+            top + 44. + n as f32 * line_h,
+            KINDS_W - 16.,
             line_h - 2.,
         ];
         let (hot, _) = c.hit(r, Ui::AssetKind(kind), 6.);
-        if k.asset_kind == kind {
+        let on = k.asset_kind == kind;
+        if on {
             c.round(r, 6., theme::SELECT, 1.);
         } else if hot {
             c.round(r, 6., theme::RAISED, 1.);
         }
-        let ty = r[1] + (r[3] - 13.) / 2. - 1.;
-        c.write(Face::Plain, 13., [r[0] + 10., ty], 0., name, theme::INK, 1.);
+        let mid = r[1] + r[3] / 2.;
+        let ink = if on { theme::SKY } else { theme::SOFT };
+        c.icon(icon, [r[0] + 16., mid], 12., ink, 1.);
+        let ty = c.mid(r[1], r[3], 13.5);
+        let name = c.fit(Face::Plain, 13.5, name, r[2] - 72.);
         c.write(
             Face::Plain,
-            11.5,
-            [r[0] + r[2] - 8., ty + 1.],
+            13.5,
+            [r[0] + 32., ty],
+            0.,
+            &name,
+            theme::INK,
+            1.,
+        );
+        c.write(
+            Face::Plain,
+            12.,
+            [r[0] + r[2] - 10., c.mid(r[1], r[3], 12.)],
             1.,
             &count(kind).to_string(),
             theme::FAINT,
             1.,
         );
     }
-    // The search and the list.
+    // The search and the list, in two columns: the name and what it is.
     c.fill([list_x, top, list_w, h], theme::PANEL, 1.);
     c.fill([list_x + list_w - 1., top, 1., h], theme::LINE, 1.);
     let typing = k
@@ -884,7 +952,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         .filter(|t| matches!(t.purpose, Purpose::Ws(Field::AssetSearch)))
         .map(|t| t.text.as_str());
     c.field(
-        [list_x + 12., top + 12., list_w - 24., 30.],
+        [list_x + 16., top + 16., list_w - 32., 32.],
         "",
         &k.asset_filter,
         "Search names and files",
@@ -892,6 +960,21 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         Ui::Type(Field::AssetSearch),
         false,
     );
+    let inner = [list_x + 10., list_w - 20.];
+    let detail_w = (inner[1] * 0.34).clamp(80., 220.);
+    let name_w = inner[1] - detail_w - 44.;
+    let head_y = list_top - 26.;
+    c.label([inner[0] + 32., head_y + 4.], "Name");
+    c.write(
+        Face::Body,
+        11.5,
+        [inner[0] + inner[1] - 10., head_y + 4.],
+        1.,
+        "WHAT IT IS",
+        theme::FAINT,
+        1.,
+    );
+    c.fill([list_x, list_top - 5., list_w, 1.], theme::LINE, 1.);
     let list = shown(k);
     if k.game.attacks.is_empty() {
         let note = if k.game_note.is_empty() {
@@ -926,97 +1009,97 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     }
     for (line, i) in (k.asset_scroll..(k.asset_scroll + rows).min(list.len())).enumerate() {
         let a = &list[i];
-        let r = [
-            list_x + 6.,
-            list_top + line as f32 * ROW,
-            list_w - 12.,
-            ROW - 2.,
-        ];
-        let (hot, _) = c.hit(r, Ui::AssetPick(i), 7.);
+        let r = [inner[0], list_top + line as f32 * ROW, inner[1], ROW - 2.];
+        let (hot, _) = c.hit(r, Ui::AssetPick(i), 6.);
         if i == k.asset_cursor {
-            c.round(r, 7., theme::SELECT, 1.);
+            c.round(r, 6., theme::SELECT, 1.);
         } else if hot {
-            c.round(r, 7., theme::RAISED, 1.);
+            c.round(r, 6., theme::RAISED, 1.);
         }
         c.icon(
             kind_icon(a.kind),
-            [r[0] + 16., r[1] + 14.],
+            [r[0] + 16., r[1] + r[3] / 2.],
             12.,
             theme::SOFT,
             1.,
         );
-        let name = c.fit(Face::Plain, 13.5, &a.name, r[2] * 0.6);
+        let ty = c.mid(r[1], r[3], 13.5);
+        let name = c.fit(Face::Plain, 13.5, &a.name, name_w);
         c.write(
             Face::Plain,
             13.5,
-            [r[0] + 32., r[1] + 6.],
+            [r[0] + 32., ty],
             0.,
             &name,
             theme::INK,
             1.,
         );
-        let detail = c.fit(Face::Plain, 12., &a.detail, r[2] * 0.32);
+        let detail = c.fit(Face::Plain, 12.5, &a.detail, detail_w);
         c.write(
             Face::Plain,
-            12.,
-            [r[0] + r[2] - 8., r[1] + 7.],
+            12.5,
+            [r[0] + r[2] - 10., c.mid(r[1], r[3], 12.5)],
             1.,
             &detail,
             theme::FAINT,
             1.,
         );
     }
+    let shown_words = if list.len() > rows {
+        let last = (k.asset_scroll + rows).min(list.len());
+        format!(
+            "{}-{} of {} · arrows move · Enter uses it",
+            k.asset_scroll + 1,
+            last,
+            list.len()
+        )
+    } else {
+        format!("{} shown · arrows move · Enter uses it", list.len())
+    };
+    let shown_words = c.fit(Face::Plain, 12., &shown_words, list_w - 32.);
     c.write(
         Face::Plain,
         12.,
-        [list_x + 14., bottom - 20.],
+        [list_x + 16., bottom - 26.],
         0.,
-        &format!("{} shown · arrows move · Enter uses it", list.len()),
+        &shown_words,
         theme::FAINT,
         1.,
     );
-    // The preview and what to do with it.
+    // The chosen one: a large preview, then what it is and what to do.
     let (x, w) = (list_x + list_w, m[0] + m[2] - list_x - list_w);
     let Some(a) = list.get(k.asset_cursor) else {
         return;
     };
-    let mut y = top + 16.;
+    let pad = if w > 560. { 32. } else { 20. };
+    let (px, pw) = (x + pad, w - 2. * pad);
+    let mut y = top + 20.;
     if a.preview.is_some() {
-        let ph = ((h * 0.52).round()).clamp(200., 420.);
-        super::flow::draw_preview_in(k, c, [x + 16., y, w - 32., ph]);
-        y += ph + 12.;
+        let ph = (h * 0.62).min(pw * 0.9).max(240f32.min(h * 0.5)).round();
+        super::flow::draw_preview_in(k, c, [px, y, pw, ph]);
+        y += ph + 20.;
+    } else {
+        let tile = [px, y, 64., 64.];
+        c.round(tile, 10., theme::PANEL, 1.);
+        c.icon(
+            kind_icon(a.kind),
+            [tile[0] + 32., tile[1] + 32.],
+            30.,
+            theme::SKY,
+            1.,
+        );
+        y += 84.;
     }
-    let name = c.fit(Face::Bold, 18., &a.name, w - 48.);
-    c.write(Face::Bold, 18., [x + 24., y], 0., &name, theme::INK, 1.);
-    c.write(
+    let name = c.fit(Face::Bold, 21., &a.name, pw);
+    c.write(Face::Bold, 21., [px, y], 0., &name, theme::INK, 1.);
+    let what = c.fit(
         Face::Plain,
-        13.,
-        [x + 24., y + 26.],
-        0.,
+        13.5,
         &format!("{} · {}", kind_name(a.kind), a.detail),
-        theme::SOFT,
-        1.,
+        pw,
     );
-    y += 52.;
-    for line in &a.lines {
-        if y > bottom - 110. {
-            break;
-        }
-        y += c.para(
-            Face::Plain,
-            13.5,
-            [x + 24., y],
-            w - 48.,
-            line,
-            theme::INK,
-            3,
-        ) + 4.;
-    }
-    if !a.file.is_empty() && y < bottom - 96. {
-        let file = c.fit(Face::Plain, 12., &format!("File: {}", a.file), w - 48.);
-        c.write(Face::Plain, 12., [x + 24., y], 0., &file, theme::FAINT, 1.);
-        y += 20.;
-    }
+    c.write(Face::Plain, 13.5, [px, y + 32.], 0., &what, theme::SKY, 1.);
+    y += 62.;
     let project = super::mod_of(&k.sel).or_else(|| super::current_project(k));
     let files = matches!(a.kind, 6..=15) || (a.kind == 1 && a.detail == "moveset");
     let (label, usable, why) = match (a.kind, &project) {
@@ -1032,63 +1115,75 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         }
         _ => ("Add to project".to_owned(), true, None),
     };
-    if matches!(a.kind, 11 | 12) && y < bottom - 100. {
-        c.button(
-            [x + 24., y + 4., 150., 32.],
-            "Play",
-            Some(Icon::Play),
-            Btn::Plain,
-            Some(Ui::AssetPlay(k.asset_cursor)),
-        );
-        let next = PLAYED
-            .lock()
-            .ok()
-            .filter(|p| p.0 == a.file)
-            .map_or_else(|| "Plays its first sound".to_owned(), |p| p.2.clone());
-        c.write(
-            Face::Plain,
-            12.5,
-            [x + 188., y + 13.],
-            0.,
-            &next,
-            theme::FAINT,
-            1.,
-        );
-        y += 44.;
-    }
-    let by = (y + 8.).min(bottom - 46.);
-    if let Some(why) = why {
-        c.para(
-            Face::Plain,
-            12.5,
-            [x + 24., by + 42.],
-            w - 48.,
-            &why,
-            theme::SOFT,
-            2,
-        );
-    }
+    // What to do, under the name; the lines about it below.
+    let bw = (c.measure(Face::Body, 14., &label) + 64.).clamp(200., pw.min(360.));
     c.button(
-        [x + 24., by, 220., 36.],
+        [px, y, bw, 38.],
         &label,
         Some(Icon::Plus),
         Btn::Primary,
         usable.then_some(Ui::AssetUse(k.asset_cursor)),
     );
+    let mut bx = px + bw + 12.;
+    if matches!(a.kind, 11 | 12) {
+        c.button(
+            [bx, y, 120., 38.],
+            "Play",
+            Some(Icon::Play),
+            Btn::Plain,
+            Some(Ui::AssetPlay(k.asset_cursor)),
+        );
+        bx += 132.;
+    }
     if let Some(p) = project {
         let words = c.fit(
             Face::Plain,
             12.5,
             &format!("Into {}", pages::mod_name(&p)),
-            w - 300.,
+            (px + pw - bx).max(0.),
         );
         c.write(
             Face::Plain,
             12.5,
-            [x + 258., by + 10.],
+            [bx, c.mid(y, 38., 12.5)],
             0.,
             &words,
             theme::FAINT,
+            1.,
+        );
+    }
+    y += 52.;
+    if let Some(why) = why {
+        y += c.para(Face::Plain, 13., [px, y], pw, &why, theme::WARN, 3) + 10.;
+    }
+    if matches!(a.kind, 11 | 12) {
+        let next = PLAYED
+            .lock()
+            .ok()
+            .filter(|p| p.0 == a.file)
+            .map_or_else(|| "Play plays its first sound".to_owned(), |p| p.2.clone());
+        let next = c.fit(Face::Plain, 12.5, &next, pw);
+        c.write(Face::Plain, 12.5, [px, y], 0., &next, theme::FAINT, 1.);
+        y += 24.;
+    }
+    c.fill([px, y, pw, 1.], theme::LINE, 1.);
+    y += 14.;
+    for line in &a.lines {
+        if y > bottom - 60. {
+            break;
+        }
+        y += c.para(Face::Plain, 13.5, [px, y], pw, line, theme::INK, 3) + 6.;
+    }
+    if !a.file.is_empty() && y < bottom - 40. {
+        let file = c.fit(Face::Mono, 12., &a.file, pw - 40.);
+        c.write(Face::Plain, 12., [px, y + 2.], 0., "File", theme::FAINT, 1.);
+        c.write(
+            Face::Mono,
+            12.,
+            [px + 36., y + 2.],
+            0.,
+            &file,
+            theme::SOFT,
             1.,
         );
     }

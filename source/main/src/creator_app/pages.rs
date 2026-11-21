@@ -8,7 +8,47 @@ use std::path::{Path, PathBuf};
 
 /// A recipe or `mod.json` as its `{ ... }` block (an empty one when the
 /// file is missing or is not one).
+/// Recipes read lately, by file, with the size and time they were read at:
+/// a page draws from its recipe every frame it shows, and reading and
+/// parsing it again is skipped while the file is unchanged.
+type Loaded = std::collections::HashMap<std::path::PathBuf, (u64, std::time::SystemTime, Value)>;
+static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+
 pub fn load(file: &Path) -> Value {
+    let stamp = std::fs::metadata(file)
+        .ok()
+        .and_then(|m| Some((m.len(), m.modified().ok()?)));
+    if let Some((len, at)) = stamp
+        && let Ok(cache) = LOADED.lock()
+        && let Some((l, t, v)) = cache.as_ref().and_then(|c| c.get(file))
+        && *l == len
+        && *t == at
+    {
+        return v.clone();
+    }
+    let v = read(file);
+    if let Some((len, at)) = stamp
+        && let Ok(mut cache) = LOADED.lock()
+    {
+        let cache = cache.get_or_insert_with(Default::default);
+        if cache.len() > 64 {
+            cache.clear();
+        }
+        cache.insert(file.to_path_buf(), (len, at, v.clone()));
+    }
+    v
+}
+
+/// A recipe about to be written is read again next time.
+pub fn forget(file: &Path) {
+    if let Ok(mut cache) = LOADED.lock()
+        && let Some(c) = cache.as_mut()
+    {
+        c.remove(file);
+    }
+}
+
+fn read(file: &Path) -> Value {
     std::fs::read(file)
         .ok()
         .and_then(|bytes| {
@@ -111,7 +151,9 @@ pub fn written(value: &Value) -> String {
 /// Studio's history first, so the change can be undone.
 pub fn save(file: &Path, value: &Value) -> Result<(), String> {
     super::remember(file);
-    std::fs::write(file, written(value)).map_err(|e| format!("{}: {e}", file.display()))
+    let done = std::fs::write(file, written(value)).map_err(|e| format!("{}: {e}", file.display()));
+    forget(file);
+    done
 }
 
 /// A recipe's name: the one it gives, else its file's.

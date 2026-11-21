@@ -14,7 +14,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let m = Layout::of(k).center;
     let pad = 16.;
     let (x, w) = (m[0] + pad, m[2] - 2. * pad);
-    let hero_h = (m[3] * 0.42).clamp(180., 250.);
+    let hero_h = (m[3] * 0.42).clamp(180., 300.);
     hero(k, c, [x, m[1] + pad, w, hero_h]);
     let mut y = m[1] + pad + hero_h + 12.;
     let left = m[1] + m[3] - y;

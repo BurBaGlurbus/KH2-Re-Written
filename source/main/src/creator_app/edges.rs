@@ -74,6 +74,7 @@ fn lines(k: &Kit) -> Vec<(Edge, Line)> {
     if k.place == Place::Studio
         && k.tool == Tool::Project
         && k.flow.is_some()
+        && !flow::stacked(k)
         && let Some(r) = flow::preview_rect(k)
     {
         out.push((

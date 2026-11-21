@@ -673,8 +673,11 @@ struct Kit {
     exported: Option<PathBuf>,
     /// The creation flow open on one thing of the project.
     flow: Option<flow::Flow>,
-    /// The type picker is shown.
+    /// The type picker is shown, and how many rows it is scrolled.
     picker: bool,
+    picker_scroll: usize,
+    /// How far Settings is scrolled (design pixels).
+    settings_scroll: f32,
     /// How far the list of the project's things is scrolled.
     list_scroll: usize,
     /// The live 3D preview's state.
@@ -726,6 +729,7 @@ static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 /// Called before a file is written: what it held goes into the history.
 pub fn remember(file: &Path) {
     SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pages::forget(file);
     if REPLAYING.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -763,7 +767,7 @@ pub const STATUS_H: f32 = 20.;
 pub mod sizes {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     static SIDE: AtomicU32 = AtomicU32::new(188);
-    static DOCK: AtomicU32 = AtomicU32::new(300);
+    static DOCK: AtomicU32 = AtomicU32::new(360);
     static OUTPUT: AtomicU32 = AtomicU32::new(136);
     /// The Explorer's share of the right dock over the Properties, in %.
     static SPLIT: AtomicU32 = AtomicU32::new(46);
@@ -2453,6 +2457,21 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
             tools::wheel(k, m.wheel);
             return;
         }
+        let picking = k.place == Place::Studio
+            && k.tool == Tool::Project
+            && k.flow.is_none()
+            && !k.store.classic
+            && (k.picker || current_project(k).is_some_and(|p| flow::things(&p).is_empty()));
+        if picking && inside(l.center, at) {
+            let by: i32 = if m.wheel > 0. { -1 } else { 1 };
+            let most = flow::picker_rows_hidden(k) as i32;
+            k.picker_scroll = (k.picker_scroll as i32 + by).clamp(0, most) as usize;
+            return;
+        }
+        if k.place == Place::Settings && inside(l.center, at) {
+            settings::wheel(k, m.wheel);
+            return;
+        }
         let listing = k.place == Place::Studio
             && k.tool == Tool::Project
             && k.flow.is_none()
@@ -2633,6 +2652,14 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 k.mouse.released = true;
                 let m = k.mouse;
                 mouse_input(k, m);
+            }
+        }
+        Some(("hover", at)) => {
+            if let [x, y] = point(at)[..] {
+                k.mouse = Mouse {
+                    at: Some([x, y]),
+                    ..default()
+                };
             }
         }
         Some(("drag", ends)) => {
@@ -3138,6 +3165,7 @@ fn pace(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut redraw: MessageWriter<bevy::window::RequestRedraw>,
     mut winit: ResMut<bevy::winit::WinitSettings>,
+    mut limit: ResMut<visual::frame_limit::FrameLimit>,
 ) {
     use bevy::winit::UpdateMode;
     use std::time::Duration;
@@ -3149,12 +3177,22 @@ fn pace(
     let idle = unattended && k.script_at > k.now + 0.5;
     let shown = window.physical_size().x > 0 && window.physical_size().y > 0;
     let focused = window.focused || unattended;
-    let moving = k.busy
-        || preview::moving(&k)
+    let hands = k.busy
         || k.resizing.is_some()
         || k.drag.is_some()
         || k.mouse.down
         || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.);
+    let moving = hands || preview::moving(&k);
+    // The preview alone moving (30 pictures a second) needs no more
+    // frames than it has; the mouse and easing get the full rate.
+    let fps = if hands || (unattended && !idle) {
+        60
+    } else {
+        30
+    };
+    if limit.fps != Some(fps) {
+        limit.fps = Some(fps);
+    }
     if shown && ((unattended && !idle) || (focused && moving)) {
         redraw.write(bevy::window::RequestRedraw);
     }
@@ -3363,6 +3401,8 @@ fn part() -> crate::host::Part {
         exported: None,
         flow: None,
         picker: false,
+        picker_scroll: 0,
+        settings_scroll: 0.,
         list_scroll: 0,
         preview: preview::View::new(),
         px: 1.,

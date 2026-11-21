@@ -245,11 +245,32 @@ impl Ctx<'_> {
 
     pub fn fit(&mut self, face: Face, size: f32, words: &str, width: f32) -> String {
         let size = self.t(size);
-        let fitted = self.p.fit(face, size, words, width);
+        let fitted = self.cut(face, size, words, width);
         if fitted != words {
             self.last_cut = Some((fitted.clone(), words.to_owned()));
         }
         fitted
+    }
+
+    /// `words` made to fit `width` at text size `size` (already scaled):
+    /// words cut at their end with "…", a path or a name with no spaces in
+    /// its middle (its start and its end both tell).
+    fn cut(&mut self, face: Face, size: f32, words: &str, width: f32) -> String {
+        let pathish = words.contains(['\\', '/']) || !words.contains(' ');
+        if pathish || self.p.measure(face, size, words) <= width {
+            return self.p.fit(face, size, words, width);
+        }
+        let chars: Vec<char> = words.chars().collect();
+        let mut keep = chars.len();
+        while keep > 1 {
+            keep -= 1;
+            let head: String = chars[..keep].iter().collect();
+            let line = format!("{}…", head.trim_end());
+            if self.p.measure(face, size, &line) <= width {
+                return line;
+            }
+        }
+        "…".into()
     }
 
     /// Words in a band `h` high at `at` (left, top): one line when they fit
@@ -319,7 +340,8 @@ impl Ctx<'_> {
         }
         for (i, line) in wrapped.iter().enumerate().take(lines) {
             let line = if i + 1 == lines && wrapped.len() > lines {
-                self.p.fit(face, s, &format!("{line} …"), width)
+                let rest = wrapped[i..].join(" ");
+                self.cut(face, s, &format!("{rest} "), width)
             } else {
                 line.clone()
             };

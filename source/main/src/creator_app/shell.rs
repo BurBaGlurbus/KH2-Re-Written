@@ -111,13 +111,25 @@ fn project(k: &Kit) -> Option<PathBuf> {
     super::current_project(k)
 }
 
+/// The window width from which the ribbon's buttons show their words.
+const RIBBON_WORDS: f32 = 1180.;
+
 /// One ribbon button: `state` 1 shows it switched on, 2 in the accent.
 type RibbonButton<'a> = (&'a str, Icon, Option<Ui>, u8);
 
 /// One big ribbon button (an icon over its word); its width.
 fn rbtn(c: &mut Ctx, x: f32, (label, icon, act, state): RibbonButton) -> f32 {
-    let w = c.measure(Face::Plain, 13., label) + 40.;
+    // A narrow window shows the icons alone, their words as tooltips.
+    let compact = theme::cw() < RIBBON_WORDS;
+    let w = if compact {
+        36.
+    } else {
+        c.measure(Face::Plain, 13., label) + 40.
+    };
     let r = [x, TABS_H + 6., w, TOP_H - TABS_H - 12.];
+    if compact {
+        c.cuts.push((r, label.to_owned()));
+    }
     let available = act.is_some();
     let hot = match act {
         Some(a) => c.hit(r, a, 4.).0,
@@ -137,6 +149,9 @@ fn rbtn(c: &mut Ctx, x: f32, (label, icon, act, state): RibbonButton) -> f32 {
         theme::SOFT
     };
     c.icon(icon, [x + 17., r[1] + r[3] / 2.], 15., icon_ink, 1.);
+    if compact {
+        return w;
+    }
     let ty = c.mid(r[1], r[3], 13.);
     c.write(
         Face::Plain,
