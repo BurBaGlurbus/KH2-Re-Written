@@ -812,6 +812,12 @@ pub fn plan(k: &Kit, a: &Asset) -> Result<(Make, Vec<Setting>), String> {
         }
         11 | 12 => Ok((Make::Sound, vec![(path(&["replaces"]), json!(a.file))])),
         13 => Ok((Make::Map, vec![(path(&["replaces"]), json!(a.file))])),
+        // A model of the project's own: an open character's or enemy's
+        // look, else a Keyblade's model.
+        14 if a.detail == "Your model" && matches!(open, Some(Make::Character | Make::Enemy)) => Ok((
+            open.unwrap_or(Make::Character),
+            vec![(path(&["look"]), json!({"file": a.file}))],
+        )),
         14 if a.detail == "Your model" => Ok((
             Make::Keyblade,
             vec![(path(&["model"]), json!({"file": a.file, "scale": 100, "rotate": [0, 0, 0], "offset": [0, 0, 0]}))],
@@ -828,8 +834,8 @@ pub fn plan(k: &Kit, a: &Asset) -> Result<(Make, Vec<Setting>), String> {
             Ok((Make::Ability, vec![(path(&["imported_animation"]), block)]))
         }
         6 | 7 | 9 => Err(match open {
-            Some(Make::Enemy) => "An enemy's look comes with its game row (Basics, Starts from); a model alone has no row to give it.".into(),
-            _ => "A character, enemy or object model has no recipe field that takes it yet; new enemies start from the game's enemy rows.".into(),
+            Some(Make::Enemy | Make::Character) => "A game model cannot be a look; import a skinned model of your own (Basics, Your own look).".into(),
+            _ => "A character, enemy or object model has no recipe field that takes it yet; a character's or enemy's own look is imported on its Basics step.".into(),
         }),
         15 => Err("Item pictures come with their items; an item recipe changes the picture through the item it is.".into()),
         _ => Err("Nothing takes this yet.".into()),

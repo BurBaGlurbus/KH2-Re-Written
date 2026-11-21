@@ -696,6 +696,8 @@ struct Kit {
     px: f32,
     /// [Test] A window size asked for by the script (`size:WxH`, physical).
     want_size: Option<[u32; 2]>,
+    /// [Test] A display scale asked for by the script (`scale:1.5`).
+    want_scale: Option<f32>,
     /// The window's place last seen, and when it last changed (saved once
     /// it holds still a moment).
     window_seen: Option<workshop::WindowPlace>,
@@ -2653,6 +2655,13 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 k.want_size = Some([w.max(200), h.max(200)]);
             }
         }
+        // [Test] The window as on a display at that scale (`scale:1.25`;
+        // `scale:0` the display's own).
+        Some(("scale", s)) => {
+            if let Ok(s) = s.parse::<f32>() {
+                k.want_scale = Some(s);
+            }
+        }
         Some(("search", text)) => {
             k.asset_filter = text.to_owned();
             k.asset_cursor = 0;
@@ -3495,6 +3504,7 @@ fn part() -> crate::host::Part {
         preview: preview::View::new(),
         px: 1.,
         want_size: None,
+        want_scale: None,
         window_seen: None,
         window_changed: None,
         resizing: None,
@@ -3581,7 +3591,17 @@ pub fn main() -> std::process::ExitCode {
 fn smallest_window(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
     let unattended = std::env::var_os("KH2RW_CREATOR_KEYS").is_some();
     let kept = workshop::Store::load(&crate::mods::state_dir()).window;
+    // [Test] `KH2RW_STUDIO_SCALE=1.5`: the window as on a display at that
+    // scale, to check the layout at 125% and 150%.
+    let scale = std::env::var("KH2RW_STUDIO_SCALE")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| *s > 0.);
     for mut w in &mut windows {
+        if let Some(s) = scale {
+            w.resolution
+                .set_scale_factor_override(Some(s.clamp(0.5, 4.)));
+        }
         w.resize_constraints = bevy::window::WindowResizeConstraints {
             min_width: MIN_WINDOW[0],
             min_height: MIN_WINDOW[1],
@@ -3625,6 +3645,11 @@ fn fit_canvas(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
+    if let Some(s) = k.want_scale.take() {
+        window
+            .resolution
+            .set_scale_factor_override((s > 0.).then_some(s.clamp(0.5, 4.)));
+    }
     if let Some([w, h]) = k.want_size.take() {
         window.set_maximized(false);
         window.resolution.set_physical_resolution(w, h);
