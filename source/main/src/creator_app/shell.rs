@@ -35,9 +35,11 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     }
     if k.place == Place::Setup {
         setup::draw(k, c);
+    } else if k.place == Place::Home {
+        home::draw(k, c);
     } else {
         match k.place {
-            Place::Home => home::draw(k, c),
+            Place::Home => {}
             Place::Projects => projects::draw(k, c),
             Place::Studio => match k.tool {
                 Tool::Project if k.store.classic => draw::middle(k, c),
@@ -286,16 +288,27 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                 "Make",
                 vec![
                     (
-                        "Add a thing",
+                        "Add",
                         Icon::Plus,
-                        has.then_some(Ui::FlowPick),
-                        on(k.picker),
+                        has.then_some(Ui::AddMenu),
+                        on(k.chooser
+                            .as_ref()
+                            .is_some_and(|c| c.title.starts_with("Add"))),
+                    ),
+                    (
+                        "Test room",
+                        Icon::Map,
+                        has.then_some(Ui::FlowList),
+                        on(super::room_view::showing(k)),
                     ),
                     (
                         "Things",
                         Icon::List,
-                        has.then_some(Ui::FlowList),
-                        on(k.place == Place::Studio && k.flow.is_none() && !k.picker),
+                        has.then_some(Ui::Things),
+                        on(k.place == Place::Studio
+                            && k.flow.is_none()
+                            && !k.picker
+                            && k.things_open),
                     ),
                 ],
             );
@@ -601,10 +614,10 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
     let studio = k.place == Place::Studio && k.tool == Tool::Project;
     let things = flow::things(&folder);
     let mut parts = vec![(
-        Icon::List,
-        "Things in this mod".to_owned(),
+        Icon::Map,
+        "Test room".to_owned(),
         Ui::FlowList,
-        studio && k.flow.is_none() && !k.picker,
+        super::room_view::showing(k),
     )];
     let room = ((status_y() - y - 27. * 3.) / 27.).max(0.) as usize;
     for (make, file) in things.iter().take(room) {
@@ -618,8 +631,8 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
     }
     parts.push((
         Icon::Plus,
-        "Add another".to_owned(),
-        Ui::FlowPick,
+        "Add".to_owned(),
+        Ui::AddMenu,
         studio && k.picker,
     ));
     parts.push((

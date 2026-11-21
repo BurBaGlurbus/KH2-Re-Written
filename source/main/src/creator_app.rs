@@ -26,6 +26,7 @@ mod output;
 mod pages;
 mod preview;
 mod projects;
+mod room_view;
 mod settings;
 mod setup;
 mod share;
@@ -408,10 +409,29 @@ pub enum Ui {
     // First run.
     SetupUse(usize),
     SetupBrowse,
-    SetupCheck,
     SetupNext,
     SetupBack,
-    SetupFirstMod,
+    /// Past a game check that did not pass.
+    SetupSkipCheck,
+    /// A folder dialog for the projects (or exports) folder.
+    SetupProjectsBrowse,
+    SetupExportsBrowse,
+    /// Settings' folder dialogs.
+    ProjectsFolderBrowse,
+    ExportsFolderBrowse,
+    /// A project folder chosen with a dialog.
+    OpenProjectBrowse,
+    // The test room view.
+    RoomSelect(room_view::Who),
+    /// Donald (0) or Goofy (1) in or out.
+    RoomParty(usize),
+    /// The Add menu, its items submenu, and a new thing made from one of
+    /// the game's (an item by its name).
+    AddMenu,
+    AddItems,
+    AddLike(flow::Make, &'static str),
+    /// The list of the project's things in place of the test room.
+    Things,
     // Landing page and projects.
     Resume,
     NewProject,
@@ -599,6 +619,11 @@ pub struct Setup {
     pub job: Option<crate::launcher::Job>,
     /// The check's result: the game's build, or why not.
     pub result: Option<Result<String, String>>,
+    /// Next was pressed: the check's pass goes on to the next step.
+    pub go_on: bool,
+    /// Where projects are saved and exports written.
+    pub projects: PathBuf,
+    pub exports: PathBuf,
 }
 
 #[derive(Resource)]
@@ -711,6 +736,10 @@ struct Kit {
     exported: Option<PathBuf>,
     /// The creation flow open on one thing of the project.
     flow: Option<flow::Flow>,
+    /// The project's test room in 3D (its view when nothing is open).
+    room: room_view::View,
+    /// The list of the project's things is shown in place of the room.
+    things_open: bool,
     /// The type picker is shown, and how many rows it is scrolled.
     picker: bool,
     picker_scroll: usize,
@@ -901,7 +930,10 @@ pub struct Layout {
 impl Layout {
     /// Share and Settings are whole pages: the panels step aside for them.
     fn of(k: &Kit) -> Self {
-        let page = matches!(k.place, Place::Share | Place::Settings | Place::Setup);
+        let page = matches!(
+            k.place,
+            Place::Share | Place::Settings | Place::Setup | Place::Home
+        );
         let mut store = k.store.clone();
         if page {
             store.show_explorer = false;
@@ -3285,6 +3317,10 @@ fn update(
         }
         return;
     }
+    // The test room's view flies with the mouse and keys.
+    if room_view::input(k, &keys, &buttons, m) {
+        return;
+    }
     // Keys that work everywhere.
     if ctrl && keys.just_pressed(KeyCode::KeyK) {
         actions::run(k, Ui::Palette);
@@ -3569,7 +3605,8 @@ fn pace(
         || k.carry.is_some()
         || k.file_over.is_some()
         || k.mouse.down
-        || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.);
+        || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.)
+        || room_view::moving(&k);
     let moving = hands || preview::moving(&k);
     // The preview alone moving (30 pictures a second) needs no more
     // frames than it has; the mouse and easing get the full rate.
@@ -3691,8 +3728,14 @@ fn part() -> crate::host::Part {
     if let Some(dir) = creator::game::settings_folder() {
         crate::launcher::set_data_dir(dir);
     }
-    let mods_dir = crate::mods::mods_dir();
     let state_dir = crate::mods::state_dir();
+    let mut store = workshop::Store::load(&state_dir);
+    // The projects folder chosen in the quickstart (a test's mods folder
+    // given by its variable comes first).
+    let mods_dir = match &store.projects_dir {
+        Some(dir) if std::env::var_os(crate::mods::DIR_ENV).is_none() => dir.clone(),
+        _ => crate::mods::mods_dir(),
+    };
     let _ = std::fs::create_dir_all(&mods_dir);
     let (to_worker, jobs) = channel();
     let (answers, from_worker) = channel();
@@ -3703,7 +3746,6 @@ fn part() -> crate::host::Part {
     let script: Vec<String> = std::env::var("KH2RW_CREATOR_KEYS")
         .map(|keys| keys.split(',').map(str::to_owned).collect())
         .unwrap_or_default();
-    let mut store = workshop::Store::load(&state_dir);
     // The linear flow's layout, once: the panels start hidden (View brings
     // each back).
     if !store.flow_layout {
@@ -3715,11 +3757,12 @@ fn part() -> crate::host::Part {
     }
     let os_reduce = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     read_os_motion(os_reduce.clone());
-    let place = if store.first_run_done {
+    let place = if store.quickstart_done {
         Place::Home
     } else {
         Place::Setup
     };
+    let setup = setup::start(&store, &mods_dir);
     let mut kit = Kit {
         mods_dir,
         state_dir,
@@ -3760,7 +3803,7 @@ fn part() -> crate::host::Part {
         renaming: None,
         projects_scroll: 0.,
         tutorial: 0,
-        setup: setup::start(),
+        setup,
         dialog: None,
         chooser: None,
         toast: None,
@@ -3799,6 +3842,8 @@ fn part() -> crate::host::Part {
         art: art::Art::default(),
         exported: None,
         flow: None,
+        room: room_view::View::new(),
+        things_open: false,
         picker: false,
         picker_scroll: 0,
         settings_scroll: 0.,
@@ -3850,10 +3895,19 @@ fn part() -> crate::host::Part {
                     visual::frame_limit::ORIGINAL_FPS,
                 ))
                 .init_resource::<preview::Preview>()
+                .init_resource::<room_view::Scene>()
                 .add_systems(
                     Update,
                     (
-                        (fit_canvas, inject, update, preview::system, draw_system).chain(),
+                        (
+                            fit_canvas,
+                            inject,
+                            update,
+                            preview::system,
+                            room_view::system,
+                            draw_system,
+                        )
+                            .chain(),
                         close,
                         edge_cursor,
                         pace.after(draw_system),

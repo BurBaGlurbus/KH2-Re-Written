@@ -167,6 +167,10 @@ pub fn start_game(
         command
             .env(crate::mods::DIR_ENV, &mods)
             .env("KH2RW_EQUIP_CREATED", "1");
+        // Donald and Goofy as the project's test room has them.
+        if let Some(party) = super::room_view::party_env(folder) {
+            command.env("KH2RW_PARTY", party);
+        }
     }
     command
         .args(args)
@@ -334,6 +338,33 @@ pub fn tick(k: &mut Kit) {
 fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
     match purpose {
         Ui::SetupBrowse => setup::chosen(k, path),
+        Ui::SetupProjectsBrowse => setup::folder_chosen(k, false, path),
+        Ui::SetupExportsBrowse => setup::folder_chosen(k, true, path),
+        Ui::ProjectsFolderBrowse => {
+            use_projects_folder(k, path);
+            let _ = k.store.save(&k.state_dir);
+            toast(k, "Projects are saved in the new folder now.", None);
+        }
+        Ui::ExportsFolderBrowse => {
+            k.store.exports_dir = Some(path);
+            let _ = k.store.save(&k.state_dir);
+            toast(k, "Exports go to the new folder now.", None);
+        }
+        Ui::OpenProjectBrowse => {
+            if path.join("mod.json").is_file() {
+                open_project(k, path);
+            } else {
+                fail(
+                    k,
+                    "That folder is not a project.",
+                    format!(
+                        "{} has no mod.json. Choose the folder of a project (Mythril Studio makes one folder for each).",
+                        path.display()
+                    ),
+                    Some(("Choose again".into(), Ui::OpenProjectBrowse)),
+                );
+            }
+        }
         Ui::FlowOpen(file) => super::flow::chosen_file(k, &file, &path),
         Ui::ImportModelFor(file) => super::flow::import_model(k, &file, &path),
         Ui::ImportAnimationFor(file) => super::flow::import_animation(k, &file, &path),
@@ -873,7 +904,8 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
             }
         }
         Template::Text => super::act(k, Act::NewText(folder.clone())),
-        Template::Blank => k.picker = true,
+        // A blank project opens in its test room.
+        Template::Blank => {}
     }
     reload_projects(k);
     toast(
@@ -988,7 +1020,7 @@ fn export(k: &mut Kit) {
     } else {
         name
     };
-    let out = k.mods_dir.join(crate::mods::EXPORTED);
+    let out = exports_dir(k);
     match crate::mods::export(&folder, &name, &out) {
         Ok(file) => {
             k.exported = Some(file.clone());
@@ -1085,6 +1117,83 @@ fn redo_studio(k: &mut Kit) {
     k.said = "Made the change again.".into();
     super::refresh(k);
     reload_projects(k);
+}
+
+/// The items the Add menu's submenu makes, each from the game's item of
+/// that name.
+const ADD_ITEMS: [(&str, &str, super::flow::Make); 5] = [
+    ("Potion", "Heals HP", super::flow::Make::Item),
+    ("Hi-Potion", "Heals more HP", super::flow::Make::Item),
+    ("Ether", "Restores MP", super::flow::Make::Item),
+    ("Elixir", "Restores HP and MP", super::flow::Make::Item),
+    (
+        "Kingdom Key",
+        "A new Keyblade for Sora",
+        super::flow::Make::Keyblade,
+    ),
+];
+
+/// Where a menu opened from the top bar goes: under the mouse.
+fn menu_at(k: &Kit) -> Option<[f32; 2]> {
+    k.mouse
+        .at
+        .map(|at| [(at[0] - 24.).max(8.), super::TOP_H - 6.])
+}
+
+/// The top bar's Add: everything that can be made (for now items and
+/// potions, abilities and magic).
+fn add_menu(k: &mut Kit) {
+    use super::flow::Make;
+    if super::current_project(k).is_none() {
+        fail(
+            k,
+            "There is no project to add to.",
+            "Create a blank project or open one first.",
+            Some(("Create blank project".into(), Ui::Use(Template::Blank))),
+        );
+        return;
+    }
+    let choices = vec![
+        choice(
+            "Items and potions",
+            "Potions, Ethers, Keyblades...",
+            Make::Item.icon(),
+            Ui::AddItems,
+        ),
+        choice(
+            "Abilities",
+            "A new move or ability for Sora",
+            Make::Ability.icon(),
+            Ui::FlowNew(Make::Ability),
+        ),
+        choice(
+            "Magic",
+            "A new spell",
+            Make::Magic.icon(),
+            Ui::FlowNew(Make::Magic),
+        ),
+    ];
+    let at = menu_at(k);
+    open_chooser(k, "Add", choices, false, at);
+}
+
+/// Where exported projects go: the folder chosen, else `exported` in the
+/// projects folder.
+pub fn exports_dir(k: &Kit) -> PathBuf {
+    k.store
+        .exports_dir
+        .clone()
+        .unwrap_or_else(|| k.mods_dir.join(crate::mods::EXPORTED))
+}
+
+/// Projects are made in and listed from `folder` from now on (kept in the
+/// Studio's settings; the caller saves them).
+pub fn use_projects_folder(k: &mut Kit, folder: PathBuf) {
+    let _ = std::fs::create_dir_all(&folder);
+    k.store.projects_dir = (folder != crate::mods::mods_dir()).then(|| folder.clone());
+    k.mods_dir = folder;
+    reload_projects(k);
+    super::refresh(k);
 }
 
 /// The templates New Project offers.
@@ -1285,12 +1394,78 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 ),
             ));
         }
-        Ui::SetupCheck => setup::check(k),
-        Ui::SetupNext => k.setup.step = (k.setup.step + 1).min(2),
+        Ui::SetupNext => setup::next(k),
         Ui::SetupBack => k.setup.step = k.setup.step.saturating_sub(1),
-        Ui::SetupFirstMod => {
-            setup::finish(k);
-            new_project(k, template_name(Template::Attack), Template::Attack);
+        Ui::SetupSkipCheck => k.setup.step = 1,
+        Ui::SetupProjectsBrowse | Ui::ProjectsFolderBrowse => {
+            let start = if ui == Ui::SetupProjectsBrowse {
+                k.setup.projects.clone()
+            } else {
+                k.mods_dir.clone()
+            };
+            k.dialog = Some((
+                ui,
+                crate::launcher::folder_dialog::open(
+                    "Choose where projects are saved",
+                    Some(&start),
+                ),
+            ));
+        }
+        Ui::SetupExportsBrowse | Ui::ExportsFolderBrowse => {
+            let start = if ui == Ui::SetupExportsBrowse {
+                k.setup.exports.clone()
+            } else {
+                exports_dir(k)
+            };
+            let start = if start.is_dir() {
+                start
+            } else {
+                k.mods_dir.clone()
+            };
+            k.dialog = Some((
+                ui,
+                crate::launcher::folder_dialog::open(
+                    "Choose where exported projects go",
+                    Some(&start),
+                ),
+            ));
+        }
+        Ui::OpenProjectBrowse => {
+            let start = k.mods_dir.clone();
+            k.dialog = Some((
+                Ui::OpenProjectBrowse,
+                crate::launcher::folder_dialog::open("Open a project folder", Some(&start)),
+            ));
+        }
+        Ui::RoomSelect(who) => {
+            k.room.selected = (k.room.selected != Some(who)).then_some(who);
+        }
+        Ui::RoomParty(member) => super::room_view::toggle(k, member),
+        Ui::AddMenu => add_menu(k),
+        Ui::AddItems => {
+            let back = choice("Back", "Everything you can add", Icon::Undo, Ui::AddMenu);
+            let mut choices: Vec<Choice> = ADD_ITEMS
+                .iter()
+                .map(|(name, line, make)| {
+                    choice(*name, *line, make.icon(), Ui::AddLike(*make, name))
+                })
+                .collect();
+            choices.push(back);
+            let at = k.chooser.as_ref().and_then(|c| c.at).or_else(|| menu_at(k));
+            open_chooser(k, "Add an item or potion", choices, false, at);
+        }
+        Ui::AddLike(make, like) => {
+            k.chooser = None;
+            k.place = Place::Studio;
+            k.tool = Tool::Project;
+            super::flow::create_like(k, make, Some(like));
+        }
+        Ui::Things => {
+            k.flow = None;
+            k.picker = false;
+            k.things_open = true;
+            k.place = Place::Studio;
+            k.tool = Tool::Project;
         }
         Ui::Resume => {
             if let Some(folder) = k
@@ -1723,7 +1898,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
         }
         Ui::OpenModsFolder => open_folder(&k.mods_dir.clone()),
         Ui::RerunSetup => {
-            k.setup = setup::start();
+            k.setup = setup::start(&k.store, &k.mods_dir);
             k.place = Place::Setup;
             k.error = None;
         }

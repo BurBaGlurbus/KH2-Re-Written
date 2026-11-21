@@ -503,8 +503,15 @@ pub fn item_value(game: &GameData, item: &creator::game::ItemInfo) -> Value {
 }
 
 /// The first thing of a kind, made from a sensible original of the game
-/// so a beginner changes only what they mean to. The new file, or why not.
-pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, String> {
+/// so a beginner changes only what they mean to (an item or Keyblade from
+/// the game's item named `like`: Potion, Ether, Kingdom Key...). The new
+/// file, or why not.
+pub fn starter_like(
+    make: Make,
+    folder: &Path,
+    game: &GameData,
+    like: Option<&str>,
+) -> Result<Value, String> {
     let missing = || "the game's lists are not read yet (or the game was not found)".to_owned();
     let kind = make.folder();
     let t = &game.tables;
@@ -527,9 +534,9 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
         }
         Make::Item | Make::Keyblade => {
             let (wanted, keyblade) = if make == Make::Keyblade {
-                ("Kingdom Key", true)
+                (like.unwrap_or("Kingdom Key"), true)
             } else {
-                ("Potion", false)
+                (like.unwrap_or("Potion"), false)
             };
             let is_keyblade = |i: &&creator::game::ItemInfo| {
                 creator::game::item_kind(i.kind).eq_ignore_ascii_case("keyblade")
@@ -547,7 +554,11 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
                 .ok_or_else(missing)?;
             let mut v = item_value(game, item);
             v["new"] = json!(true);
-            v["name"] = json!(free_name(folder, kind, &format!("New {}", make.one())));
+            let base = match like {
+                Some(name) => format!("New {name}"),
+                None => format!("New {}", make.one()),
+            };
+            v["name"] = json!(free_name(folder, kind, &base));
             v
         }
         Make::Text => json!({
@@ -2198,6 +2209,11 @@ pub fn open(k: &mut Kit, make: Make, file: PathBuf, step: usize) {
 /// A new thing of a kind in the open project, made from its starter and
 /// opened at Basics.
 pub fn create(k: &mut Kit, make: Make) {
+    create_like(k, make, None);
+}
+
+/// A new thing of a kind, an item made from the game's item of this name.
+pub fn create_like(k: &mut Kit, make: Make, like: Option<&str>) {
     let Some(folder) = super::current_project(k) else {
         super::actions::fail(
             k,
@@ -2207,7 +2223,7 @@ pub fn create(k: &mut Kit, make: Make) {
         );
         return;
     };
-    let value = match starter(make, &folder, &k.game) {
+    let value = match starter_like(make, &folder, &k.game, like) {
         Ok(value) => value,
         Err(why) => {
             super::actions::fail(
@@ -2261,6 +2277,7 @@ pub fn go(k: &mut Kit, step: usize) {
 pub fn leave(k: &mut Kit) {
     k.flow = None;
     k.picker = false;
+    k.things_open = false;
     if let Some(folder) = super::current_project(k) {
         super::select(k, Sel::Mod(folder));
     }
@@ -2418,11 +2435,10 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     c.fill(m, theme::BG, 1.);
     match &k.flow {
         Some(f) => flow_page(k, c, f, m),
-        None if k.picker || super::current_project(k).is_some_and(|p| things(&p).is_empty()) => {
-            picker(k, c, m)
-        }
+        None if k.picker => picker(k, c, m),
         None => match super::current_project(k) {
-            Some(folder) => list(k, c, m, &folder),
+            Some(folder) if k.things_open => list(k, c, m, &folder),
+            Some(folder) => super::room_view::draw(k, c, m, &folder),
             None => nothing_open(c, m),
         },
     }

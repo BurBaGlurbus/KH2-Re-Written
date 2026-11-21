@@ -371,7 +371,10 @@ fn read_dummy() -> DummyAnswer {
 }
 
 /// A model file of the game, decoded with its own textures.
-fn read_model(game: &creator::game::Game, path: &str) -> Result<InspectionModel, String> {
+pub(super) fn read_model(
+    game: &creator::game::Game,
+    path: &str,
+) -> Result<InspectionModel, String> {
     let archive = game.read(path).map_err(|e| format!("{path}: {e}"))?;
     let table = data::bar::read_bar(&archive).map_err(|e| e.to_string())?;
     let slice = |kind: u16| {
@@ -391,7 +394,7 @@ fn read_model(game: &creator::game::Game, path: &str) -> Result<InspectionModel,
 }
 
 /// Motion `id` of the set at `path`, with its first tick and its length.
-fn read_motion(
+pub(super) fn read_motion(
     game: &creator::game::Game,
     path: &str,
     id: u16,

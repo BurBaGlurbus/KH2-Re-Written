@@ -196,7 +196,8 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
             || "Not found yet".to_owned(),
             |f| crate::launcher::plain(&f),
         );
-    let mods = k.mods_dir.display().to_string();
+    let projects = crate::launcher::plain(&k.mods_dir);
+    let exports = crate::launcher::plain(&super::actions::exports_dir(k));
     let motion = |label, m: Motion| (label, k.store.motion == m, Ui::Motion(m));
     let look = vec![
         (
@@ -240,14 +241,20 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         (
             "Game folder",
             "Where the game is installed. Its files are read, never changed.",
-            Control::Button("Find the game again", Icon::Search, Ui::RerunSetup),
+            Control::Button("Run the quickstart", Icon::Search, Ui::RerunSetup),
             Some(game.as_str()),
         ),
         (
-            "Mods folder",
-            "Where your projects and exports are kept.",
-            Control::Button("Open mods folder", Icon::Folder, Ui::OpenModsFolder),
-            Some(mods.as_str()),
+            "Projects folder",
+            "Where new projects are saved and listed. Projects already made stay where they are.",
+            Control::Button("Change...", Icon::Folder, Ui::ProjectsFolderBrowse),
+            Some(projects.as_str()),
+        ),
+        (
+            "Exports folder",
+            "Where Export writes a project's .kh2mod file.",
+            Control::Button("Change...", Icon::Folder, Ui::ExportsFolderBrowse),
+            Some(exports.as_str()),
         ),
         (
             "Panels",

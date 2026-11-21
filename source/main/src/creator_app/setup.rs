@@ -1,15 +1,19 @@
-//! The first run, three steps with one decision each: find the game
-//! (Steam installs found by themselves, or Browse), check its files are the
-//! original ones (the launcher's own check; the Studio never writes them),
-//! and make a first mod from a template.
+//! The quickstart, three questions with one answer each: where the game is
+//! (Steam installs found by themselves, or Browse; Next runs the launcher's
+//! own check of its files, which the Studio never writes), where projects
+//! are saved, and where exported projects go. Each step slides in from the
+//! side it comes from; the Home page follows.
 use super::theme::{self, Btn, Ctx, Icon};
-use super::{Kit, Place, Setup, Ui};
+use super::{Kit, Place, Setup, Ui, workshop};
 use crate::launcher::install;
 use crate::launcher::paint::Face;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-pub fn start() -> Setup {
+/// The steps, in order.
+const STEPS: [&str; 3] = ["Your game", "Projects", "Exports"];
+
+pub fn start(store: &workshop::Store, projects: &Path) -> Setup {
     let dir = install::data_dir();
     let settings = install::load_settings(&dir);
     let mut found: Vec<PathBuf> = settings.game_folder.iter().cloned().collect();
@@ -24,6 +28,12 @@ pub fn start() -> Setup {
         found,
         job: None,
         result: None,
+        go_on: false,
+        projects: projects.to_path_buf(),
+        exports: store
+            .exports_dir
+            .clone()
+            .unwrap_or_else(|| projects.join(crate::mods::EXPORTED)),
     }
 }
 
@@ -56,7 +66,7 @@ pub fn chosen(k: &mut Kit, folder: PathBuf) {
     }
 }
 
-/// Step 2: the launcher's check of the chosen folder, in the background.
+/// The launcher's check of the chosen folder, in the background.
 pub fn check(k: &mut Kit) {
     let Some(folder) = k.setup.chosen.clone() else {
         return;
@@ -65,6 +75,27 @@ pub fn check(k: &mut Kit) {
     let hint = install::load_settings(&dir).manifest;
     k.setup.result = None;
     k.setup.job = Some(crate::launcher::start_check(folder, dir, hint));
+}
+
+/// Next: from the game step it checks the files first and goes on once
+/// they pass; from the last step it finishes.
+pub fn next(k: &mut Kit) {
+    if k.setup.step == 0 {
+        match &k.setup.result {
+            Some(Ok(_)) => k.setup.step = 1,
+            _ if k.setup.job.is_some() => {}
+            _ => {
+                k.setup.go_on = true;
+                check(k);
+            }
+        }
+        return;
+    }
+    if k.setup.step >= 2 {
+        finish(k);
+    } else {
+        k.setup.step += 1;
+    }
 }
 
 pub fn tick(k: &mut Kit) {
@@ -89,333 +120,138 @@ pub fn tick(k: &mut Kit) {
             }
             Err(why) => Err(why),
         });
+        if std::mem::take(&mut k.setup.go_on) && matches!(k.setup.result, Some(Ok(_))) {
+            k.setup.step = 1;
+        }
+    }
+}
+
+/// A folder chosen for projects (`exports` false) or for exports.
+pub fn folder_chosen(k: &mut Kit, exports: bool, folder: PathBuf) {
+    if exports {
+        k.setup.exports = folder;
+    } else {
+        // Exports kept in the projects folder follow it there.
+        let old = k.setup.projects.join(crate::mods::EXPORTED);
+        if k.setup.exports == old {
+            k.setup.exports = folder.join(crate::mods::EXPORTED);
+        }
+        k.setup.projects = folder;
     }
 }
 
 pub fn finish(k: &mut Kit) {
+    let projects = k.setup.projects.clone();
+    let exports = k.setup.exports.clone();
+    let _ = std::fs::create_dir_all(&projects);
     k.store.first_run_done = true;
+    k.store.quickstart_done = true;
+    k.store.exports_dir = (exports != projects.join(crate::mods::EXPORTED)).then_some(exports);
+    super::actions::use_projects_folder(k, projects);
     let _ = k.store.save(&k.state_dir);
     k.place = Place::Home;
 }
 
+/// The card at this window size.
+fn card() -> [f32; 4] {
+    let w = (theme::cw() - 48.).clamp(320., 720.);
+    let h = (theme::ch() - 120.).clamp(420., 500.);
+    [
+        ((theme::cw() - w) / 2.).round(),
+        ((theme::ch() - h) / 2. - 10.).max(16.).round(),
+        w,
+        h,
+    ]
+}
+
 pub fn draw(k: &Kit, c: &mut Ctx) {
-    let r = [(theme::cw() - 760.) / 2., 92., 760., 520.];
-    c.floating(r);
+    let r0 = card();
+    // The card rises into place as the Studio opens.
+    let enter = c.presence("setup-card", true, 0.42, 0.2);
+    let r = [r0[0], r0[1] + (1. - enter) * 18., r0[2], r0[3]];
+    c.floating_alpha(r, enter);
     c.write(
         Face::Bold,
-        13.,
+        12.5,
         [r[0] + 32., r[1] + 26.],
         0.,
-        "MYTHRIL STUDIO · FIRST SETUP",
+        "MYTHRIL STUDIO · QUICKSTART",
         theme::SKY,
-        1.,
+        enter,
     );
-    // The three steps.
-    let names = ["Find your game", "Check it's clean", "Make my first mod"];
-    for (i, name) in names.iter().enumerate() {
-        let x = r[0] + 32. + i as f32 * 236.;
-        let now = k.setup.step as usize;
-        let (fill, ink) = if i < now {
-            (theme::GOOD, theme::BG)
-        } else if i == now {
-            (theme::SKY, theme::BG)
-        } else {
-            (theme::LINE, theme::SOFT)
-        };
-        c.round([x, r[1] + 58., 26., 26.], 13., fill, 1.);
-        if i < now {
-            c.icon(Icon::Check, [x + 13., r[1] + 71.], 12., ink, 1.);
-        } else {
-            c.write(
-                Face::Bold,
-                13.,
-                [x + 13., r[1] + 62.],
-                0.5,
-                &format!("{}", i + 1),
-                ink,
-                1.,
-            );
-        }
-        c.write(
-            Face::Body,
-            14.,
-            [x + 36., r[1] + 62.],
-            0.,
-            name,
-            if i == now { theme::INK } else { theme::SOFT },
-            1.,
-        );
-        if i < 2 {
-            c.fill([x + 180., r[1] + 71., 40., 1.], theme::LINE, 1.);
-        }
+    let now = k.setup.step as usize;
+    // Where the steps are on their way to: 0, 1 or 2, eased.
+    let at = c.tween("setup-step", now as f32, 0.34);
+    steps(c, r, now, at, enter);
+    // The step's page slides in from the side it comes from, and fades.
+    let away = now as f32 - at;
+    let body = [
+        r[0] + 32. + away * 46.,
+        r[1] + 112.,
+        r[2] - 64.,
+        r[3] - 112. - 76.,
+    ];
+    match now {
+        0 => game_step(k, c, body),
+        1 => folder_step(
+            c,
+            body,
+            "Where should projects be saved?",
+            "Each project is a folder of its own in here. You can change it later in Settings.",
+            &k.setup.projects,
+            Ui::SetupProjectsBrowse,
+        ),
+        _ => folder_step(
+            c,
+            body,
+            "Where should exported projects go?",
+            "Export makes one .kh2mod file of a project, ready to share or to drop into a mods folder. It is written here.",
+            &k.setup.exports,
+            Ui::SetupExportsBrowse,
+        ),
     }
-    let y = r[1] + 116.;
-    let x = r[0] + 32.;
-    let w = r[2] - 64.;
-    match k.setup.step {
-        0 => {
-            c.write(
-                Face::Bold,
-                22.,
-                [x, y],
-                0.,
-                "Where is the game?",
-                theme::INK,
-                1.,
-            );
-            c.para(Face::Plain, 14.5, [x, y + 36.], w, "Mythril Studio makes mods for Kingdom Hearts II Final Mix from KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. It looked for it by itself.", theme::SOFT, 2);
-            let mut ry = y + 96.;
-            if k.setup.found.is_empty() {
-                c.icon(Icon::Warn, [x + 10., ry + 14.], 14., theme::WARN, 1.);
-                c.write(
-                    Face::Plain,
-                    14.5,
-                    [x + 28., ry + 4.],
-                    0.,
-                    "Not found on its own. Choose its folder with Browse.",
-                    theme::WARN,
-                    1.,
-                );
-                ry += 44.;
-            }
-            for (i, folder) in k.setup.found.iter().enumerate().take(4) {
-                let rr = [x, ry, w, 44.];
-                let on = k.setup.chosen.as_ref() == Some(folder);
-                let (hot, _) = c.hit(rr, Ui::SetupUse(i), 9.);
-                c.round(
-                    rr,
-                    9.,
-                    if on { theme::SKY } else { theme::LINE },
-                    if on { 0.8 } else { 1. },
-                );
-                c.round(
-                    super::theme::grow(rr, -1.),
-                    8.,
-                    if on {
-                        theme::SELECT
-                    } else if hot {
-                        theme::RAISED
-                    } else {
-                        theme::PANEL
-                    },
-                    1.,
-                );
-                c.icon(
-                    if on { Icon::Check } else { Icon::Folder },
-                    [rr[0] + 22., rr[1] + 22.],
-                    14.,
-                    if on { theme::GOOD } else { theme::SOFT },
-                    1.,
-                );
-                let words = c.fit(
-                    Face::Plain,
-                    14.,
-                    &crate::launcher::plain(folder),
-                    rr[2] - 60.,
-                );
-                c.write(
-                    Face::Plain,
-                    14.,
-                    [rr[0] + 44., rr[1] + 12.],
-                    0.,
-                    &words,
-                    theme::INK,
-                    1.,
-                );
-                ry += 52.;
-            }
-            c.button(
-                [x, ry + 6., 130., 36.],
-                "Browse...",
-                Some(Icon::Folder),
-                Btn::Plain,
-                Some(Ui::SetupBrowse),
-            );
-            let by = r[1] + r[3] - 64.;
-            c.button(
-                [r[0] + r[2] - 162., by, 130., 40.],
-                "Next",
-                Some(Icon::Right),
-                Btn::Primary,
-                k.setup.chosen.is_some().then_some(Ui::SetupNext),
-            );
-        }
-        1 => {
-            c.write(
-                Face::Bold,
-                22.,
-                [x, y],
-                0.,
-                "Is it the original game?",
-                theme::INK,
-                1.,
-            );
-            c.para(Face::Plain, 14.5, [x, y + 36.], w, "A quick check reads the game's files and compares them with the build this program knows. The Studio never writes to them: a mod holds only your changes, read in their place while it is on.", theme::SOFT, 3);
-            let ry = y + 120.;
-            match (&k.setup.job, &k.setup.result) {
-                (Some(job), _) => {
-                    let total = job.total.load(Ordering::Relaxed).max(1);
-                    let done = job.progress.load(Ordering::Relaxed).min(total);
-                    let scanning = job.scanning.load(Ordering::Relaxed);
-                    c.write(
-                        Face::Body,
-                        15.,
-                        [x, ry],
-                        0.,
-                        if scanning {
-                            "Reading every file once (a minute or two the first time)..."
-                        } else {
-                            "Checking..."
-                        },
-                        theme::INK,
-                        1.,
-                    );
-                    // A bar only once there is something long to show.
-                    if scanning {
-                        let bar = [x, ry + 32., w, 10.];
-                        c.round(bar, 5., theme::LINE, 1.);
-                        c.round(
-                            [
-                                bar[0],
-                                bar[1],
-                                (bar[2] * done as f32 / total as f32).max(10.),
-                                bar[3],
-                            ],
-                            5.,
-                            theme::SKY,
-                            1.,
-                        );
-                    }
-                }
-                (None, Some(Ok(build))) => {
-                    c.icon(Icon::Check, [x + 12., ry + 12.], 18., theme::GOOD, 1.);
-                    c.write(
-                        Face::Bold,
-                        16.,
-                        [x + 32., ry],
-                        0.,
-                        "The game's files are the original ones.",
-                        theme::GOOD,
-                        1.,
-                    );
-                    c.write(
-                        Face::Plain,
-                        14.,
-                        [x + 32., ry + 26.],
-                        0.,
-                        build,
-                        theme::SOFT,
-                        1.,
-                    );
-                }
-                (None, Some(Err(why))) => {
-                    c.icon(Icon::Warn, [x + 12., ry + 12.], 18., theme::WARN, 1.);
-                    c.write(
-                        Face::Bold,
-                        16.,
-                        [x + 32., ry],
-                        0.,
-                        "The check did not pass.",
-                        theme::WARN,
-                        1.,
-                    );
-                    c.para(
-                        Face::Plain,
-                        14.,
-                        [x + 32., ry + 26.],
-                        w - 40.,
-                        why,
-                        theme::SOFT,
-                        3,
-                    );
-                    c.button(
-                        [x + 32., ry + 90., 130., 34.],
-                        "Try again",
-                        Some(Icon::Restore),
-                        Btn::Plain,
-                        Some(Ui::SetupCheck),
-                    );
-                }
-                (None, None) => {
-                    c.button(
-                        [x, ry, 180., 40.],
-                        "Check the files",
-                        Some(Icon::Shield),
-                        Btn::Primary,
-                        Some(Ui::SetupCheck),
-                    );
-                }
-            }
-            let by = r[1] + r[3] - 64.;
-            c.button(
-                [x, by, 100., 40.],
-                "Back",
-                None,
-                Btn::Quiet,
-                Some(Ui::SetupBack),
-            );
-            let passed = matches!(k.setup.result, Some(Ok(_)));
-            if !passed && k.setup.job.is_none() && k.setup.result.is_some() {
-                c.button(
-                    [r[0] + r[2] - 332., by, 160., 40.],
-                    "Go on without it",
-                    None,
-                    Btn::Quiet,
-                    Some(Ui::SetupNext),
-                );
-            }
-            c.button(
-                [r[0] + r[2] - 162., by, 130., 40.],
-                "Next",
-                Some(Icon::Right),
-                Btn::Primary,
-                passed.then_some(Ui::SetupNext),
-            );
-        }
-        _ => {
-            c.write(
-                Face::Bold,
-                22.,
-                [x, y],
-                0.,
-                "Make your first mod",
-                theme::INK,
-                1.,
-            );
-            let rr = [x, y + 56., w, 200.];
-            let act = Ui::SetupFirstMod;
-            let (hot, focused) = c.hit(rr, act, theme::CORNER);
-            let lift = c.ease("start0", if hot || focused { 1. } else { 0. });
-            let rr = [rr[0], rr[1] - lift * 3., rr[2], rr[3]];
-            c.panel(rr, theme::mix(theme::PANEL, theme::RAISED, lift));
-            c.icon(Icon::Star, [rr[0] + 40., rr[1] + 44.], 30., theme::SKY, 1.);
-            c.write(
-                Face::Bold,
-                18.,
-                [rr[0] + 24., rr[1] + 84.],
-                0.,
-                "Make my first mod",
-                theme::INK,
-                1.,
-            );
-            c.para(
-                Face::Plain,
-                14.,
-                [rr[0] + 24., rr[1] + 116.],
-                rr[2] - 48.,
-                "Opens a template: a new attack for Sora that you can change, then play in a test room with an enemy.",
-                theme::SOFT,
-                3,
-            );
-            let by = r[1] + r[3] - 64.;
-            c.button(
-                [x, by, 100., 40.],
-                "Back",
-                None,
-                Btn::Quiet,
-                Some(Ui::SetupBack),
-            );
-        }
+    let fade = (away.abs() * 1.6).min(1.);
+    let cover = 1. - (1. - fade) * enter;
+    if cover > 0.01 {
+        c.fill(
+            [r[0] + 2., body[1] - 6., r[2] - 4., body[3] + 12.],
+            theme::RAISED,
+            cover,
+        );
+    }
+    // Back and Next along the bottom.
+    let by = r[1] + r[3] - 62.;
+    if now > 0 {
+        c.button(
+            [r[0] + 24., by, 100., 40.],
+            "Back",
+            None,
+            Btn::Quiet,
+            Some(Ui::SetupBack),
+        );
+    }
+    let checking = k.setup.job.is_some();
+    let (word, act) = match now {
+        0 if checking => ("Checking...", None),
+        0 => ("Next", k.setup.chosen.is_some().then_some(Ui::SetupNext)),
+        1 => ("Next", Some(Ui::SetupNext)),
+        _ => ("Finish", Some(Ui::SetupNext)),
+    };
+    c.button(
+        [r[0] + r[2] - 162., by, 138., 40.],
+        word,
+        (!checking).then_some(if now == 2 { Icon::Check } else { Icon::Right }),
+        Btn::Primary,
+        act,
+    );
+    if now == 0 && !checking && matches!(k.setup.result, Some(Err(_))) {
+        c.button(
+            [r[0] + r[2] - 344., by, 174., 40.],
+            "Go on without it",
+            None,
+            Btn::Quiet,
+            Some(Ui::SetupSkipCheck),
+        );
     }
     c.write(
         Face::Plain,
@@ -424,6 +260,272 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         0.5,
         "Mythril Studio · an unofficial fan project, not affiliated with Square Enix or Disney",
         theme::FAINT,
+        enter,
+    );
+}
+
+/// The three steps across the top, the line between two filling as the
+/// first is passed.
+fn steps(c: &mut Ctx, r: [f32; 4], now: usize, at: f32, alpha: f32) {
+    let left = r[0] + 32.;
+    let gap = (r[2] - 64.) / STEPS.len() as f32;
+    let y = r[1] + 58.;
+    for (i, name) in STEPS.iter().enumerate() {
+        let x = left + i as f32 * gap;
+        let passed = (at - i as f32).clamp(0., 1.);
+        let current = 1. - (at - i as f32).abs().min(1.);
+        let fill = if passed >= 1. {
+            theme::GOOD
+        } else {
+            theme::mix(theme::LINE, theme::SKY, current)
+        };
+        c.round([x, y, 26., 26.], 13., fill, alpha);
+        let ink = if passed >= 1. || current > 0.5 {
+            theme::BG
+        } else {
+            theme::SOFT
+        };
+        if i < now {
+            c.icon(Icon::Check, [x + 13., y + 13.], 12., ink, alpha);
+        } else {
+            c.write(
+                Face::Bold,
+                13.,
+                [x + 13., y + 4.],
+                0.5,
+                &format!("{}", i + 1),
+                ink,
+                alpha,
+            );
+        }
+        c.write(
+            Face::Body,
+            14.,
+            [x + 36., y + 4.],
+            0.,
+            name,
+            if i == now { theme::INK } else { theme::SOFT },
+            alpha,
+        );
+        if i + 1 < STEPS.len() {
+            let words = c.measure(Face::Body, 14., name);
+            let x0 = x + 36. + words + 12.;
+            let x1 = x + gap - 12.;
+            if x1 > x0 + 8. {
+                c.fill([x0, y + 12., x1 - x0, 2.], theme::LINE, alpha);
+                if passed > 0. {
+                    c.fill([x0, y + 12., (x1 - x0) * passed, 2.], theme::GOOD, alpha);
+                }
+            }
+        }
+    }
+}
+
+/// A path in a card: a folder icon and the path, a mark when picked.
+fn path_card(c: &mut Ctx, r: [f32; 4], path: &str, on: bool, act: Ui, key: &str) {
+    let (hot, _) = c.hit(r, act, 9.);
+    let lift = c.ease(key, if hot { 1. } else { 0. });
+    c.round(
+        r,
+        9.,
+        if on { theme::SKY } else { theme::LINE },
+        if on { 0.8 } else { 1. },
+    );
+    c.round(
+        theme::grow(r, -1.),
+        8.,
+        if on {
+            theme::SELECT
+        } else {
+            theme::mix(theme::PANEL, theme::RAISED, lift)
+        },
         1.,
+    );
+    c.icon(
+        if on { Icon::Check } else { Icon::Folder },
+        [r[0] + 22., r[1] + r[3] / 2.],
+        14.,
+        if on { theme::GOOD } else { theme::SOFT },
+        1.,
+    );
+    let words = c.fit(Face::Plain, 14., path, r[2] - 60.);
+    let ty = c.mid(r[1], r[3], 14.);
+    c.write(
+        Face::Plain,
+        14.,
+        [r[0] + 44., ty],
+        0.,
+        &words,
+        theme::INK,
+        1.,
+    );
+}
+
+fn game_step(k: &Kit, c: &mut Ctx, b: [f32; 4]) {
+    let (x, y, w) = (b[0], b[1], b[2]);
+    c.write(
+        Face::Bold,
+        22.,
+        [x, y],
+        0.,
+        "Where is your game?",
+        theme::INK,
+        1.,
+    );
+    c.para(
+        Face::Plain,
+        14.5,
+        [x, y + 36.],
+        w,
+        "KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam. Mythril Studio looked for it by itself: pick it, or Browse to its folder.",
+        theme::SOFT,
+        2,
+    );
+    let mut ry = y + 92.;
+    if k.setup.found.is_empty() {
+        c.icon(Icon::Warn, [x + 10., ry + 12.], 14., theme::WARN, 1.);
+        c.write(
+            Face::Plain,
+            14.5,
+            [x + 28., ry + 2.],
+            0.,
+            "Not found by itself. Choose its folder with Browse.",
+            theme::WARN,
+            1.,
+        );
+        ry += 38.;
+    }
+    for (i, folder) in k.setup.found.iter().enumerate().take(3) {
+        let on = k.setup.chosen.as_ref() == Some(folder);
+        path_card(
+            c,
+            [x, ry, w, 44.],
+            &crate::launcher::plain(folder),
+            on,
+            Ui::SetupUse(i),
+            &format!("setup-found{i}"),
+        );
+        ry += 52.;
+    }
+    c.button(
+        [x, ry + 2., 130., 34.],
+        "Browse...",
+        Some(Icon::Folder),
+        Btn::Plain,
+        Some(Ui::SetupBrowse),
+    );
+    // The check, beside Browse.
+    let sx = x + 146.;
+    let sy = ry + 10.;
+    let room = (w - 170.).max(60.);
+    match (&k.setup.job, &k.setup.result) {
+        (Some(job), _) => {
+            let total = job.total.load(Ordering::Relaxed).max(1);
+            let done = job.progress.load(Ordering::Relaxed).min(total);
+            let scanning = job.scanning.load(Ordering::Relaxed);
+            spinner(c, [sx + 8., sy + 8.]);
+            c.write(
+                Face::Plain,
+                14.,
+                [sx + 24., sy],
+                0.,
+                if scanning {
+                    "Reading the game's files once (a minute or two)..."
+                } else {
+                    "Checking the game's files..."
+                },
+                theme::SOFT,
+                1.,
+            );
+            if scanning {
+                let bar = [sx + 24., sy + 24., room, 6.];
+                c.round(bar, 3., theme::LINE, 1.);
+                c.round(
+                    [
+                        bar[0],
+                        bar[1],
+                        (bar[2] * done as f32 / total as f32).max(6.),
+                        bar[3],
+                    ],
+                    3.,
+                    theme::SKY,
+                    1.,
+                );
+            }
+        }
+        (None, Some(Ok(build))) => {
+            c.icon(Icon::Check, [sx + 8., sy + 8.], 14., theme::GOOD, 1.);
+            let words = c.fit(
+                Face::Plain,
+                14.,
+                &format!("The original game's files ({build})"),
+                room,
+            );
+            c.write(
+                Face::Plain,
+                14.,
+                [sx + 24., sy],
+                0.,
+                &words,
+                theme::GOOD,
+                1.,
+            );
+        }
+        (None, Some(Err(why))) => {
+            c.icon(Icon::Warn, [sx + 8., sy + 8.], 14., theme::WARN, 1.);
+            c.para(
+                Face::Plain,
+                13.5,
+                [sx + 24., sy],
+                room,
+                &format!("The check did not pass: {why}"),
+                theme::WARN,
+                3,
+            );
+        }
+        (None, None) => {}
+    }
+}
+
+/// A ring of dots turning while something works (one still dot with
+/// reduced motion).
+fn spinner(c: &mut Ctx, [x, y]: [f32; 2]) {
+    if c.reduce {
+        c.round([x - 4., y - 4., 8., 8.], 4., theme::SKY, 1.);
+        return;
+    }
+    let turn = c.now * 5.;
+    for i in 0..8 {
+        let a = turn + i as f32 * std::f32::consts::TAU / 8.;
+        let alpha = 0.15 + 0.85 * (i as f32 / 7.);
+        c.round(
+            [x + a.cos() * 6. - 1.5, y + a.sin() * 6. - 1.5, 3., 3.],
+            1.5,
+            theme::SKY,
+            alpha,
+        );
+    }
+    c.busy = true;
+}
+
+fn folder_step(c: &mut Ctx, b: [f32; 4], title: &str, help: &str, path: &Path, browse: Ui) {
+    let (x, y, w) = (b[0], b[1], b[2]);
+    c.write(Face::Bold, 22., [x, y], 0., title, theme::INK, 1.);
+    c.para(Face::Plain, 14.5, [x, y + 36.], w, help, theme::SOFT, 2);
+    let ry = y + 92.;
+    path_card(
+        c,
+        [x, ry, w, 48.],
+        &crate::launcher::plain(path),
+        true,
+        browse.clone(),
+        &format!("setup-path{title}"),
+    );
+    c.button(
+        [x, ry + 60., 150., 34.],
+        "Change...",
+        Some(Icon::Folder),
+        Btn::Plain,
+        Some(browse),
     );
 }

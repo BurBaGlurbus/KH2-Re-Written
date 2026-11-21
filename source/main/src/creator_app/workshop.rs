@@ -33,6 +33,17 @@ pub enum Motion {
 pub struct Store {
     #[serde(default)]
     pub first_run_done: bool,
+    /// The quickstart (game, projects folder, exports folder) was gone
+    /// through; a Studio set up before it shows it once.
+    #[serde(default)]
+    pub quickstart_done: bool,
+    /// Where projects are made and listed (None: the mods folder).
+    #[serde(default)]
+    pub projects_dir: Option<PathBuf>,
+    /// Where exported projects are written (None: `exported` in the
+    /// projects folder).
+    #[serde(default)]
+    pub exports_dir: Option<PathBuf>,
     #[serde(default)]
     pub motion: Motion,
     #[serde(default)]
@@ -120,6 +131,9 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             first_run_done: false,
+            quickstart_done: false,
+            projects_dir: None,
+            exports_dir: None,
             motion: Motion::System,
             sound: false,
             advanced: false,
