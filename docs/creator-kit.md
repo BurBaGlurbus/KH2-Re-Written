@@ -153,6 +153,51 @@ each press). "Use in this ..." fills the open thing's field (a spell's effect, a
 animation, a Keyblade's game model or imported model, a sound or map recipe's file); with nothing of that kind open
 it makes a new one with it; kinds no field takes say why. Not built: drag and drop onto step fields.
 
+## Move builder (T754)
+
+An ability's or a spell's Move step (`creator_app/builder.rs`) replaces its Effects, Animation and Hitboxes steps.
+A move is a timeline of parts, as in skill builders of other games (Animation, Wait, Hitbox, Sound, Velocity,
+Visual...): here the waits are the gaps between the parts' first frames, and the same move shows two ways.
+
+- **Stage** (middle): the live preview grown into a stage: Sora with his Keyblade, the Shadow as a target dummy
+  ahead of him, a floor grid, seen from his side; drag turns, the wheel zooms; it plays at the playhead.
+  Hitboxes are see-through spheres and ovals (filled while they hit), with a side and a top handle to resize and a
+  body to drag; effects are marks where they start, and play there. A dragged shape follows the mouse 1:1 in the
+  plane facing the camera and snaps to a bone, the Keyblade hand or the blade tip (Alt: no snap).
+- **Timeline** (under it): tracks Animation, Hitboxes, Effects, Sounds, Movement, Rules, each in its own colour (its
+  chip, clips, stage shapes, inspector header). Ruler in seconds (60 frames each), playhead, Play (Space), Loop,
+  1x / half / quarter speed, Fit, Ctrl+wheel zoom about the mouse, wheel scroll. Clips move (body) and trim
+  (ends) with snapping to frames, other clips' edges, the playhead and 0 (a short guide shows the snap; Alt: none);
+  past the start a clip resists and settles back. Ctrl or Shift adds to the choice; Delete, Ctrl+D, Ctrl+C and
+  Ctrl+V, arrows (one frame), Home and End. The animation clip's end sets its speed.
+- **Presets** (left): Effects (Sora's own set, the Keyblade's, every spell effect file), Sounds (the install's
+  banks and the Keyblade's own bank 500), Hits (Keyblade swing, sphere at the tip, sphere in front, ring around,
+  tall pillar), Moves (dash forward, hop up, step back, cannot be hurt, next press, can act). Drag one onto the
+  stage (on a bone, the blade tip or the floor) or onto a lane; a click adds it at the playhead.
+- **Inspector** (right): the chosen clip's settings, and a line saying whether its track reaches the game (green)
+  or is preview only (amber, why). With nothing chosen: the whole move (an ability's animation and speed, a
+  spell's looks, moves, sounds and numbers).
+- **Nodes** (in place of the timeline): the move as cards in order of their first frame, Wait pills between.
+- **Copy code / Paste code**: the move's recipe keys (`creator::moves`, `KH2MOVE1.` and URL-safe base64 JSON);
+  Ctrl+V of a code pastes it too. The ability it needs and its cost stay with the mod.
+
+What reaches the game (recipe keys in `create/attacks`):
+
+| Part | Recipe | Carrier | Status |
+| --- | --- | --- | --- |
+| Animation, speed, imported clip | `animation`, `speed`, `imported_animation` | copied motion slots | game (T736-T753) |
+| Keyblade hit | `hits[].frames`, `like`, `power`, `element` | weapon range trigger 10 and a copied `atkp` row | game |
+| Sphere / oval hit | `hits[].shape` (`at`, `offset`, `radius`, `height`) | the rewrite's move runner tests it with the hit's row | rewrite test room |
+| Sound | `sounds[]` (`bank`, `sound`, `frames`) | body frame trigger 8 `[bank, sound]` | game; plays where the bank is loaded |
+| Rule window | `rules[]` (`kind`, `frames`) | body range triggers 27, 11, 1 | game |
+| Effect | `effects[]` (`file`, `element`, `frames`, `at`, `offset`, `scale`, `tint`) | the move runner (`fx_styled`) | rewrite test room |
+| Push | `movement[]` (`frames`, `push`) | the move runner (`Player::push`, eased out) | rewrite test room |
+| Volume of a sound | `sounds[].volume` | none (the trigger has no volume) | preview only |
+| Anything of a spell's timeline | (spell recipe) | none yet: a spell runs the program of the spell it is like | preview only |
+
+Not built: a camera track, variants with conditions, projectiles, game moves as building blocks, box hitboxes (the
+game's attack test takes spheres and ovals only), trims and fades of sounds.
+
 ## A new spell
 
 The game's files hold six spells and its code runs six programs, one per magic type; the numbers row (`magi`) is
@@ -252,8 +297,9 @@ One linear path in the middle, few panels around it:
 Every kind of thing goes the same way: **choose a type** ("What do you want to make?", a card per kind), **fill in
 each step** in order, **test**, then **publish**. Learning one kind teaches all of them.
 
-- **The steps**: Basics, Stats, Effects, Animation, Hitboxes (only where something hits: abilities and magic),
-  Test, Publish. A step bar shows them all; Back and Next walk them; a click on the bar jumps.
+- **The steps**: Basics, Stats, Effects, Animation, Test, Publish; abilities and magic have one Move step (the move
+  builder, above) in place of Effects, Animation and Hitboxes. A step bar shows them all; Back and Next walk them;
+  a click on the bar jumps.
 - **Show more**: each step shows the few rows a beginner needs; "Show more (n)" adds every detailed control of that
   step, the recipe file itself last. The rows are the same controls the classic editor's Properties show: Enter or a
   click changes a row, minus and plus (or Left and Right) step a number, Delete puts back the game's own where a

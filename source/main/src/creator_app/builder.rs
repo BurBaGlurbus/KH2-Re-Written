@@ -1025,6 +1025,9 @@ pub fn sync(k: &mut Kit) {
             file: Some(file.clone()),
             ..State::default()
         };
+    }
+    // The banks' names are read once the sounds are looked at.
+    if k.builder.tab == 1 || k.builder.sel.iter().any(|c| c.track == Track::Sound) {
         ask_banks(k.game.tables.sounds.clone());
     }
     k.preview.rate = k.builder.rate;
@@ -2547,34 +2550,42 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
                 0.12,
             );
         }
-        c.round([r[0] + 12., y + 9., 10., 10.], 3., track.colour(), 1.);
+        c.round(
+            [r[0] + 12., y + 9., 10., 10.],
+            3.,
+            track.colour(),
+            if ok { 1. } else { 0.45 },
+        );
         c.write(
             Face::Body,
             12.5,
             [r[0] + 28., c.mid(y, LANE, 12.5)],
             0.,
             track.word(),
-            theme::SOFT,
+            if ok { theme::SOFT } else { theme::FAINT },
             1.,
         );
+        // A preview-only track: its lane hatched (the reason on the label).
         if !ok {
-            let tag = [r[0] + LABEL_W - 26., y + 7., 18., 14.];
-            c.round(tag, 4., theme::RAISED, 1.);
-            c.write(
-                Face::Bold,
-                9.5,
-                [tag[0] + 9., tag[1] + 0.5],
-                0.5,
-                "P",
-                theme::FAINT,
-                1.,
-            );
-            c.cuts
-                .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
-        } else {
-            c.cuts
-                .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
+            let (x0, x1) = (g.lanes_x, g.lanes_x + g.lanes_w);
+            let mut x = x0 - LANE;
+            while x < x1 {
+                let a = [x.max(x0), y + 1. + (x0 - x).max(0.)];
+                let end = (x + LANE - 2.).min(x1);
+                let b = [end, y + 1. + (end - x)];
+                if b[0] > a[0] {
+                    c.line(
+                        [a[0], y + LANE - 1. - (a[1] - y - 1.)],
+                        [b[0], y + LANE - 1. - (b[1] - y - 1.)],
+                        1.,
+                        rgba(theme::LINE, 0.7),
+                    );
+                }
+                x += 12.;
+            }
         }
+        c.cuts
+            .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
     }
     // The clips.
     let now = k.now;
@@ -2582,6 +2593,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         Some(Drag::Clips(d)) => Some(d),
         _ => None,
     };
+    let view_from_zero = g.first <= 0.5;
     for s in shown {
         let mut f = s.frames;
         if let Some(d) = drag
@@ -2596,8 +2608,15 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
             f = [f[0] + off * (1. - t), f[1] + off * (1. - t)];
         }
         let y = g.lane(s.clip.track) + 4.;
+        // A clip held past the start shows how far it is pulled (it
+        // resists, and settles back at 0 when let go).
+        let pulled = f[0] < 0. && view_from_zero;
         let (x0, x1) = (
-            g.x(f[0]).max(g.lanes_x),
+            if pulled {
+                g.x(f[0]).max(g.lanes_x - 14.)
+            } else {
+                g.x(f[0]).max(g.lanes_x)
+            },
             g.x(f[1]).min(g.lanes_x + g.lanes_w),
         );
         if x1 < g.lanes_x || x0 > g.lanes_x + g.lanes_w {
@@ -2734,16 +2753,6 @@ fn header(k: &Kit, c: &mut Ctx, r: Rect, make: Make) {
         Some(Ui::Build(Do::Rate)),
     );
     x += rw + 14.;
-    let secs = format!("{:.2} s · frame {:.0}", p.tick / FPS, p.tick.floor());
-    c.write(
-        Face::Plain,
-        12.,
-        [x, c.mid(y, 28., 12.)],
-        0.,
-        &secs,
-        theme::SOFT,
-        1.,
-    );
     // The two views and the code, on the right.
     let mut rx = r[0] + r[2] - 8.;
     for (label, d) in [("Paste code", Do::PasteCode), ("Copy code", Do::CopyCode)] {
@@ -2774,6 +2783,19 @@ fn header(k: &Kit, c: &mut Ctx, r: Rect, make: Make) {
             Some(Ui::Build(Do::Fit)),
         );
     }
+    // Where the playhead is, when there is room between the two groups.
+    let secs = format!("{:.2} s · frame {:.0}", p.tick / FPS, p.tick.floor());
+    if x + c.measure(Face::Plain, 12., &secs) + 12. < rx {
+        c.write(
+            Face::Plain,
+            12.,
+            [x, c.mid(y, 28., 12.)],
+            0.,
+            &secs,
+            theme::SOFT,
+            1.,
+        );
+    }
     let _ = make;
 }
 
@@ -2800,7 +2822,8 @@ fn nodes(k: &Kit, c: &mut Ctx, r: Rect, shown: &[Shown], make: Make) {
     let mut x = left;
     let mut last = 0.;
     let shown_y = |y: f32| y >= r[1] + T_HEAD + 2. && y + h <= r[1] + r[3] - 4.;
-    for s in order {
+    let count = order.len();
+    for (n, s) in order.into_iter().enumerate() {
         let wait = s.frames[0] - last;
         if wait >= 1. {
             let words = format!("Wait {:.2} s", wait / FPS);
@@ -2900,7 +2923,9 @@ fn nodes(k: &Kit, c: &mut Ctx, r: Rect, shown: &[Shown], make: Make) {
             c.hit(cr, Ui::Build(Do::Select(Some(s.clip))), 8.);
         }
         x += w;
-        c.icon(Icon::Right, [x + 9., top + h / 2.], 8., theme::FAINT, 1.);
+        if n + 1 < count && shown_y(top) {
+            c.icon(Icon::Right, [x + 9., top + h / 2.], 8., theme::FAINT, 1.);
+        }
         x += 18.;
     }
 }
