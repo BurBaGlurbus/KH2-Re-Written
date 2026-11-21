@@ -674,6 +674,11 @@ struct Kit {
     focus: Option<Ui>,
     focus_visible: bool,
     anims: std::collections::HashMap<u64, f32>,
+    /// [Debug] How fast the Studio's clock runs (`KH2RW_STUDIO_TIME_SCALE`,
+    /// script `timescale:`): 0.25 shows every animation at quarter speed.
+    time_scale: f32,
+    /// The last input was a key: what it changes does not animate.
+    keyed: bool,
     /// Timed changes in progress (press feedback, the builder's settles).
     tweens: std::collections::HashMap<u64, theme::Tween>,
     /// Until when a tooltip opens at once (one was just shown nearby).
@@ -2623,6 +2628,12 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             }
         }
         Some(("shot", file)) => {
+            // (When it was asked for, on the Studio's clock: a slowed
+            // animation's place can be read from it.)
+            eprintln!(
+                "creator: shot {file} at {:.3} (time scale {})",
+                k.now, k.time_scale
+            );
             commands
                 .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
                 .observe(bevy::render::view::screenshot::save_to_disk(PathBuf::from(
@@ -2761,6 +2772,11 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
         Some(("key", spec)) => {
             if let Some(i) = Inject::key(spec) {
                 k.inject.push(i);
+            }
+        }
+        Some(("timescale", s)) => {
+            if let Ok(v) = s.parse::<f32>() {
+                k.time_scale = v.clamp(0.05, 4.);
             }
         }
         Some(("wheel", spec)) => {
@@ -3044,10 +3060,22 @@ fn update(
     mut exit: MessageWriter<AppExit>,
 ) {
     let k = &mut *k;
-    k.dt = time.delta_secs().min(0.1);
+    k.dt = time.delta_secs().min(0.1) * k.time_scale;
     // The clock is real time: the window sleeps between events, and a
-    // toast, the script or a tooltip still keep their times.
-    k.now = k.now.max(real.elapsed_secs());
+    // toast, the script or a tooltip still keep their times. [Debug] A
+    // time scale slows it (and every animation with it).
+    if k.time_scale == 1. {
+        k.now = k.now.max(real.elapsed_secs());
+    } else {
+        k.now += real.delta_secs() * k.time_scale;
+    }
+    // A key pressed: what it changes shows at once; the mouse moving or
+    // pressing gives motion back.
+    if keys.get_just_pressed().next().is_some() {
+        k.keyed = true;
+    } else if buttons.get_just_pressed().next().is_some() {
+        k.keyed = false;
+    }
     // The worker's answers.
     let answers: Vec<FromWorker> = k
         .from_worker
@@ -3137,14 +3165,16 @@ fn update(
                 return;
             }
             scripted(k, &key, &mut commands);
-            k.script_at = k.now + 0.3;
+            // (Steps keep real time under a debug time scale, so a slowed
+            // animation is caught part way.)
+            k.script_at = k.now + 0.3 * k.time_scale;
             // [Test] `idle:SECONDS` leaves the window alone that long (for
             // measuring what an idle Studio costs).
             if let Some(secs) = key
                 .strip_prefix("idle:")
                 .and_then(|s| s.parse::<f32>().ok())
             {
-                k.script_at = k.now + secs;
+                k.script_at = k.now + secs * k.time_scale;
             }
             // After the last step the window stays a moment (a picture
             // asked for is written), then closes.
@@ -3190,6 +3220,9 @@ fn update(
         && let Some(pos) = window.cursor_position()
     {
         m.at = Some([pos.x, pos.y]);
+    }
+    if m.at.is_some() && m.at != k.mouse.at && k.script.is_empty() {
+        k.keyed = false;
     }
     // [Test] While the script's keys are pressed the mouse is where it
     // put it.
@@ -3449,6 +3482,7 @@ fn draw_system(
         down: k.mouse.down,
         dt: k.dt,
         reduce,
+        keyed: k.keyed,
         now: k.now,
         scale: k.store.text_scale as f32 / 100.,
         px: k.px,
@@ -3725,6 +3759,12 @@ fn part() -> crate::host::Part {
         focus: None,
         focus_visible: false,
         anims: std::collections::HashMap::new(),
+        time_scale: std::env::var("KH2RW_STUDIO_TIME_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| (0.05..=4.).contains(v))
+            .unwrap_or(1.),
+        keyed: false,
         tweens: std::collections::HashMap::new(),
         tip_warm: 0.,
         os_reduce,

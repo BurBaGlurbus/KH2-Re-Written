@@ -1143,6 +1143,8 @@ struct Geo {
     lanes_w: f32,
     ruler_y: f32,
     lane_y: f32,
+    /// A lane's height: 28, less (to 18) when the timeline is short.
+    lane_h: f32,
     first: f32,
     span: f32,
 }
@@ -1159,12 +1161,46 @@ impl Geo {
     fn lane(&self, track: Track) -> f32 {
         // (Game moves share the Animation track's lane.)
         let i = TRACKS.iter().position(|t| *t == track).unwrap_or(0);
-        self.lane_y + i as f32 * LANE
+        self.lane_y + i as f32 * self.lane_h
     }
 
     fn px_per_frame(&self) -> f32 {
         self.lanes_w / self.span.max(1.)
     }
+}
+
+/// Clips that overlap on one lane share it in rows: each clip's row and
+/// the lane's number of rows (first fit by start frame).
+fn stacked(shown: &[Shown]) -> std::collections::HashMap<Clip, (usize, usize)> {
+    let mut out = std::collections::HashMap::new();
+    for track in TRACKS {
+        let mut on: Vec<&Shown> = shown
+            .iter()
+            .filter(|s| {
+                s.clip.track == track
+                    || (track == Track::Animation && s.clip.track == Track::GameMove)
+            })
+            .collect();
+        on.sort_by(|a, b| a.frames[0].total_cmp(&b.frames[0]));
+        let mut ends: Vec<f32> = Vec::new();
+        let mut rows = Vec::new();
+        for s in &on {
+            let row = match ends.iter().position(|e| *e <= s.frames[0]) {
+                Some(r) => r,
+                None => {
+                    ends.push(f32::MIN);
+                    ends.len() - 1
+                }
+            };
+            ends[row] = s.frames[1];
+            rows.push((s.clip, row));
+        }
+        let n = ends.len().max(1);
+        for (clip, row) in rows {
+            out.insert(clip, (row, n));
+        }
+    }
+    out
 }
 
 fn total(k: &Kit, v: &Value, make: Make) -> f32 {
@@ -1183,6 +1219,7 @@ fn geo(k: &Kit, r: Rect, v: &Value, make: Make) -> Geo {
         lanes_w: (r[2] - LABEL_W - 12.).max(40.),
         ruler_y: r[1] + T_HEAD,
         lane_y: r[1] + T_HEAD + RULER,
+        lane_h: ((r[3] - T_HEAD - RULER - 8.) / TRACKS.len() as f32).clamp(18., LANE),
         first,
         span: span.max(4.),
     }
@@ -1963,21 +2000,12 @@ pub fn run(k: &mut Kit, d: Do) {
             if let Some((file, _)) = open(k) {
                 let line = creator::moves::code(&pages::load(&file));
                 let copied = super::actions::copy_text(&line);
-                super::say(
-                    k,
-                    Ok(if copied {
-                        "The move's code is copied: paste it anywhere.".into()
-                    } else {
-                        line
-                    }),
-                );
                 k.builder.snapped = None;
-                super::output::say(
-                    k,
-                    super::output::Level::Info,
-                    super::output::From::Studio,
-                    "Move code copied.",
-                );
+                if copied {
+                    super::actions::toast(k, "Move code copied: paste it anywhere.", None);
+                } else {
+                    super::say(k, Ok(line));
+                }
             }
         }
         Do::PasteCode => {
@@ -2921,15 +2949,21 @@ fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
         1 if list.is_empty() => "Reading the game's sound banks...",
         _ => "Drag onto the stage or the timeline, or click to add at the playhead.",
     };
-    let hint_h = c.para(
-        Face::Plain,
-        11.5,
-        [r[0] + 14., top],
-        r[2] - 28.,
-        hint,
-        theme::FAINT,
-        3,
-    );
+    // (A short palette, over a narrow window's inspector, keeps its room
+    // for the presets: the hint shows only where there is room.)
+    let hint_h = if r[3] < 330. && !list.is_empty() {
+        -12.
+    } else {
+        c.para(
+            Face::Plain,
+            11.5,
+            [r[0] + 14., top],
+            r[2] - 28.,
+            hint,
+            theme::FAINT,
+            3,
+        )
+    };
     let cards_top = top + hint_h + 8.;
     let bottom = r[1] + r[3] - 8.;
     let first = k.builder.palette_scroll.max(0.);
@@ -3404,7 +3438,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
     c.panel(r, theme::BG_LOW);
     header(k, c, r, make);
     let g = geo(k, r, v, make);
-    let lanes_bottom = g.lane_y + LANE * TRACKS.len() as f32;
+    let lanes_bottom = g.lane_y + g.lane_h * TRACKS.len() as f32;
     // The ruler: seconds, with marks every so many frames.
     let ppf = g.px_per_frame();
     let step = [1., 2., 5., 10., 15., 30., 60., 120., 300., 600.]
@@ -3452,7 +3486,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         c.fill([r[0] + 1., y, r[2] - 2., 1.], theme::LINE, 0.6);
         if lit {
             c.fill(
-                [g.lanes_x, y + 1., g.lanes_w, LANE - 1.],
+                [g.lanes_x, y + 1., g.lanes_w, g.lane_h - 1.],
                 track.colour(),
                 0.12,
             );
@@ -3466,7 +3500,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         c.write(
             Face::Body,
             12.5,
-            [r[0] + 28., c.mid(y, LANE, 12.5)],
+            [r[0] + 28., c.mid(y, g.lane_h, 12.5)],
             0.,
             track.word(),
             if ok { theme::SOFT } else { theme::FAINT },
@@ -3475,15 +3509,15 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         // A preview-only track: its lane hatched (the reason on the label).
         if !ok {
             let (x0, x1) = (g.lanes_x, g.lanes_x + g.lanes_w);
-            let mut x = x0 - LANE;
+            let mut x = x0 - g.lane_h;
             while x < x1 {
                 let a = [x.max(x0), y + 1. + (x0 - x).max(0.)];
-                let end = (x + LANE - 2.).min(x1);
+                let end = (x + g.lane_h - 2.).min(x1);
                 let b = [end, y + 1. + (end - x)];
                 if b[0] > a[0] {
                     c.line(
-                        [a[0], y + LANE - 1. - (a[1] - y - 1.)],
-                        [b[0], y + LANE - 1. - (b[1] - y - 1.)],
+                        [a[0], y + g.lane_h - 1. - (a[1] - y - 1.)],
+                        [b[0], y + g.lane_h - 1. - (b[1] - y - 1.)],
                         1.,
                         rgba(theme::LINE, 0.7),
                     );
@@ -3492,7 +3526,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
             }
         }
         c.cuts
-            .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
+            .push(([r[0] + 8., y, LABEL_W - 8., g.lane_h], why.into()));
     }
     // The clips.
     let now = k.now;
@@ -3501,6 +3535,7 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         _ => None,
     };
     let view_from_zero = g.first <= 0.5;
+    let stack = stacked(shown);
     for s in shown {
         let mut f = s.frames;
         if let Some(d) = drag
@@ -3514,7 +3549,9 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
             let t = theme::ease_out((now - at) / SETTLE);
             f = [f[0] + off * (1. - t), f[1] + off * (1. - t)];
         }
-        let y = g.lane(s.clip.track) + 4.;
+        let (row, rows) = stack.get(&s.clip).copied().unwrap_or((0, 1));
+        let inner = (g.lane_h - 8.) / rows as f32;
+        let y = g.lane(s.clip.track) + 4. + row as f32 * inner;
         // A clip held past the start shows how far it is pulled (it
         // resists, and settles back at 0 when let go).
         let pulled = f[0] < 0. && view_from_zero;
@@ -3529,7 +3566,12 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         if x1 < g.lanes_x || x0 > g.lanes_x + g.lanes_w {
             continue;
         }
-        let cr = [x0, y, (x1 - x0).max(6.), LANE - 8.];
+        let cr = [
+            x0,
+            y,
+            (x1 - x0).max(6.),
+            inner - if rows > 1 { 1. } else { 0. },
+        ];
         let chosen = k.builder.sel.contains(&s.clip);
         let colour = s.clip.track.colour();
         let hot = c.mouse.is_some_and(|m| inside(cr, m));
@@ -3565,12 +3607,13 @@ fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown
         } else {
             format!("{} · {}", s.name, s.detail)
         };
-        if cr[2] > 26. {
-            let words = c.fit(Face::Body, 11.5, &words, cr[2] - 14.);
+        if cr[2] > 26. && cr[3] >= 9. {
+            let size = if cr[3] < 15. { 10. } else { 11.5 };
+            let words = c.fit(Face::Body, size, &words, cr[2] - 14.);
             c.write(
                 Face::Body,
-                11.5,
-                [cr[0] + 8., c.mid(cr[1], cr[3], 11.5)],
+                size,
+                [cr[0] + 8., c.mid(cr[1], cr[3], size)],
                 0.,
                 &words,
                 ink,
@@ -4217,10 +4260,14 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             k.preview.tick = g.frame(at[0]).clamp(0., k.preview.ticks.max(1.)).round();
             return true;
         }
-        for s in clips(k, &v, make).iter().rev() {
-            let y = g.lane(s.clip.track) + 4.;
+        let all = clips(k, &v, make);
+        let stack = stacked(&all);
+        for s in all.iter().rev() {
+            let (row, rows) = stack.get(&s.clip).copied().unwrap_or((0, 1));
+            let inner = (g.lane_h - 8.) / rows as f32;
+            let y = g.lane(s.clip.track) + 4. + row as f32 * inner;
             let (x0, x1) = (g.x(s.frames[0]), g.x(s.frames[1]));
-            let cr = [x0 - 3., y, (x1 - x0).max(6.) + 6., LANE - 8.];
+            let cr = [x0 - 3., y, (x1 - x0).max(6.) + 6., inner];
             if !inside(cr, at) {
                 continue;
             }
@@ -4691,7 +4738,7 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
             })?;
             Some([
                 g.x((s.frames[0] + s.frames[1]) / 2.),
-                g.lane(s.clip.track) + LANE / 2.,
+                g.lane(s.clip.track) + g.lane_h / 2.,
             ])
         }
         (Some("lane"), Some(track), Some(frame)) => {
@@ -4699,7 +4746,7 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
             let t = TRACKS
                 .into_iter()
                 .find(|t| t.word().to_lowercase().starts_with(&track.to_lowercase()))?;
-            Some([g.x(frame.parse().ok()?), g.lane(t) + LANE / 2.])
+            Some([g.x(frame.parse().ok()?), g.lane(t) + g.lane_h / 2.])
         }
         (Some("bone"), Some(which), _) => {
             let (_, cam) = picture(k, l.stage);

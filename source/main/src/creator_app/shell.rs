@@ -761,10 +761,15 @@ fn toast(k: &Kit, c: &mut Ctx) {
         return;
     };
     let age = k.now - t.at;
-    let show = c.ease("toast", if age < 5.6 { 1. } else { 0. });
+    // Enters in 220 ms on the strong ease-out, leaves faster (150 ms);
+    // with reduced motion it only fades.
+    let show = c.presence("toast", age < 5.6, 0.22, 0.15);
+    if show <= 0.001 {
+        return;
+    }
     let w = (c.measure(Face::Plain, 14., &t.text) + 60. + if t.undo.is_some() { 90. } else { 0. })
         .min(760.);
-    let lift = (1. - show) * 16.;
+    let lift = if c.reduce { 0. } else { (1. - show) * 8. };
     let l = Layout::of(k);
     let bottom = l.output.map_or(status_y(), |o| o[1]);
     let y = if k.run.as_ref().is_some_and(|r| r.card) {
@@ -773,8 +778,14 @@ fn toast(k: &Kit, c: &mut Ctx) {
         bottom - 58.
     };
     let r = [l.center[0] + (l.center[2] - w) / 2., y + lift, w, 44.];
-    c.floating(r);
-    c.icon(Icon::Check, [r[0] + 20., r[1] + 22.], 13., theme::GOOD, 1.);
+    c.floating_alpha(r, show);
+    c.icon(
+        Icon::Check,
+        [r[0] + 20., r[1] + 22.],
+        13.,
+        theme::GOOD,
+        show,
+    );
     let room = r[2] - 50. - if t.undo.is_some() { 90. } else { 0. };
     let text = c.fit(Face::Plain, 14., &t.text, room);
     let ty = c.mid(r[1], r[3], 14.);
@@ -785,7 +796,7 @@ fn toast(k: &Kit, c: &mut Ctx) {
         0.,
         &text,
         theme::INK,
-        1.,
+        show,
     );
     if t.undo.is_some() {
         c.button(

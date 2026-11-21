@@ -74,6 +74,9 @@ pub struct Ctx<'a> {
     pub anims: HashMap<u64, f32>,
     pub dt: f32,
     pub reduce: bool,
+    /// The last input was a key: changes it makes show at once (nothing
+    /// keyboard-triggered animates).
+    pub keyed: bool,
     pub now: f32,
     /// Text size, 1 = as designed.
     pub scale: f32,
@@ -209,7 +212,7 @@ impl Ctx<'_> {
     pub fn ease(&mut self, key: &str, target: f32) -> f32 {
         let k = hash(key);
         let v = self.anims.entry(k).or_insert(target);
-        if self.reduce {
+        if self.reduce || self.keyed {
             *v = target;
         } else {
             *v += (target - *v) * (1. - (-self.dt / 0.055).exp());
@@ -244,8 +247,9 @@ impl Ctx<'_> {
                 time,
             };
         }
-        if self.reduce {
+        if self.reduce || self.keyed {
             t.from = target;
+            t.at = now - t.time;
             return target;
         }
         let p = ((now - t.at) / t.time.max(0.001)).clamp(0., 1.);
@@ -281,6 +285,51 @@ impl Ctx<'_> {
     pub fn panel(&mut self, r: Rect, fill: u32) {
         self.round(r, CORNER, LINE, 1.);
         self.round(grow(r, -1.), CORNER - 1., fill, 1.);
+    }
+
+    /// A floating panel at an opacity (fading in or out).
+    pub fn floating_alpha(&mut self, r: Rect, alpha: f32) {
+        if alpha >= 1. {
+            self.floating(r);
+            return;
+        }
+        for i in 1..=4 {
+            let i = i as f32;
+            self.round(
+                [r[0] - i * 2., r[1] - i + 6., r[2] + i * 4., r[3] + i * 3.],
+                CORNER + i * 2.,
+                0x000000,
+                0.07 * alpha,
+            );
+        }
+        self.round(r, CORNER, LINE, alpha);
+        self.round(grow(r, -1.), CORNER - 1., RAISED, alpha);
+    }
+
+    /// A value going to 1 (entering) over `enter` seconds on the strong
+    /// ease-out, and back to 0 (leaving, faster) over `leave`; a fade only
+    /// with reduced motion is the caller's (this is its opacity too).
+    pub fn presence(&mut self, key: &str, shown: bool, enter: f32, leave: f32) -> f32 {
+        // (Its fade stays with reduced motion: the caller drops the slide.)
+        let (keyed, reduce) = (self.keyed, self.reduce);
+        self.keyed = false;
+        self.reduce = false;
+        // (It starts hidden: the first showing enters too.)
+        let now = self.now;
+        self.tweens.entry(hash(key)).or_insert(Tween {
+            from: 0.,
+            to: 0.,
+            at: now,
+            time: enter,
+        });
+        let v = self.tween(
+            key,
+            if shown { 1. } else { 0. },
+            if shown { enter } else { leave },
+        );
+        self.keyed = keyed;
+        self.reduce = reduce;
+        v
     }
 
     /// A floating panel: the same with a soft shadow under it.
