@@ -1,0 +1,3777 @@
+//! The move builder (docs/creator-kit.md, "Move builder"): an ability's or
+//! a spell's Move step. A 3D stage in the middle (the caster with his
+//! Keyblade and a target dummy, playing at the playhead), a video-editor
+//! timeline under it (one track each for the animation, hitboxes, effects,
+//! sounds, movement and rule windows), presets on the left to drag onto
+//! the stage or the timeline, and the selected clip's settings on the
+//! right. The same move shows as an ordered list of nodes (Animation, Wait,
+//! Hitbox, Sound, Push...) in place of the timeline: two views of the one
+//! recipe, which every change is written to at once (and kept in the
+//! history). A move copies out and pastes in as a code (`creator::moves`).
+//! Each track says whether it reaches the game or is preview only, and why.
+//! [rewrite design: the original has no such tool]
+use super::flow::{self, Make, Step};
+use super::theme::{self, Btn, Ctx, Icon, grow, inside};
+use super::{Act, Kind, Kit, Mouse, Opt, Rect, Row, Seg, Target, Ui, pages};
+use crate::launcher::paint::{Face, rgba};
+use bevy::prelude::Vec3;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The timeline counts in sixtieths of a second, as the game's triggers do.
+pub const FPS: f32 = 60.;
+
+/// The timeline's tracks, top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Track {
+    Animation,
+    Hitbox,
+    Effect,
+    Sound,
+    Movement,
+    Rule,
+}
+
+pub const TRACKS: [Track; 6] = [
+    Track::Animation,
+    Track::Hitbox,
+    Track::Effect,
+    Track::Sound,
+    Track::Movement,
+    Track::Rule,
+];
+
+impl Track {
+    /// The recipe's list the track's clips are (none: the animation).
+    pub fn list(self) -> Option<&'static str> {
+        match self {
+            Track::Animation => None,
+            Track::Hitbox => Some("hits"),
+            Track::Effect => Some("effects"),
+            Track::Sound => Some("sounds"),
+            Track::Movement => Some("movement"),
+            Track::Rule => Some("rules"),
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Track::Animation => "Animation",
+            Track::Hitbox => "Hitboxes",
+            Track::Effect => "Effects",
+            Track::Sound => "Sounds",
+            Track::Movement => "Movement",
+            Track::Rule => "Rules",
+        }
+    }
+
+    pub fn one(self) -> &'static str {
+        match self {
+            Track::Animation => "Animation",
+            Track::Hitbox => "Hitbox",
+            Track::Effect => "Effect",
+            Track::Sound => "Sound",
+            Track::Movement => "Push",
+            Track::Rule => "Rule",
+        }
+    }
+
+    /// The track's own colour: its chip, clips, shapes on the stage and the
+    /// inspector's header.
+    pub fn colour(self) -> u32 {
+        match self {
+            Track::Animation => 0x8f9bff,
+            Track::Hitbox => 0xf26d6d,
+            Track::Effect => 0xf2b84b,
+            Track::Sound => 0x5fd38a,
+            Track::Movement => 0x5aa7ff,
+            Track::Rule => 0xc58cf2,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Track::Animation => Icon::Studio,
+            Track::Hitbox => Icon::Attack,
+            Track::Effect => Icon::Spell,
+            Track::Sound => Icon::Audio,
+            Track::Movement => Icon::Right,
+            Track::Rule => Icon::Shield,
+        }
+    }
+}
+
+/// Whether a track of a kind reaches the game, and the line that says so.
+pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
+    match (make, track) {
+        (Make::Ability, Track::Animation) => {
+            (true, "In the game: a copy of the motion, at its speed.")
+        }
+        (Make::Ability, Track::Hitbox) => (
+            true,
+            "In the game: Keyblade hits are the weapon's own windows; a sphere or oval is tested by the rewrite's move runner.",
+        ),
+        (Make::Ability, Track::Effect) => (
+            true,
+            "In the rewrite's test room (its move runner places them); the original game has no placed effect files.",
+        ),
+        (Make::Ability, Track::Sound) => (
+            true,
+            "In the game: the motion's own sound trigger. A bank plays only where it is loaded.",
+        ),
+        (Make::Ability, Track::Movement) => (
+            true,
+            "In the rewrite's test room: its move runner pushes Sora before collision.",
+        ),
+        (Make::Ability, Track::Rule) => (
+            true,
+            "In the game: the motion's own windows (cannot be hurt, next press, can act).",
+        ),
+        (Make::Magic, Track::Animation) => {
+            (true, "In the game: the cast of the spell it moves like.")
+        }
+        (Make::Magic, _) => (
+            false,
+            "Preview only: a new spell runs the program of the spell it is like, and has no motion of its own to carry this yet.",
+        ),
+        _ => (false, "Preview only."),
+    }
+}
+
+/// One clip: its track and its place in the track's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Clip {
+    pub track: Track,
+    pub index: usize,
+}
+
+/// The builder's buttons and keys.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Play,
+    Loop,
+    Rate,
+    Nodes(bool),
+    Fit,
+    CopyCode,
+    PasteCode,
+    Tab(u8),
+    Select(Option<Clip>),
+    Delete(Clip),
+    PlaySound(usize),
+}
+
+/// A clip being moved or trimmed on the timeline: which part was taken,
+/// where, and the clips with their frames when it started.
+#[derive(Clone, Debug)]
+pub struct ClipDrag {
+    part: u8,
+    grab: f32,
+    from: Vec<(Clip, [f32; 2])>,
+    /// Frames moved, as the mouse says (`raw`) and after snapping.
+    raw: f32,
+    delta: f32,
+    moved: bool,
+}
+
+/// What a press on the stage holds.
+#[derive(Clone, Debug)]
+pub enum StageDrag {
+    Orbit([f32; 2]),
+    /// A placed clip moved in the plane facing the camera (from where it
+    /// was taken).
+    Move {
+        clip: Clip,
+        start: Vec3,
+        from: [f32; 2],
+        moved: bool,
+    },
+    /// A hitbox's handle: 0 its width, 1 its height.
+    Resize {
+        clip: Clip,
+        axis: u8,
+        moved: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum Drag {
+    Scrub,
+    Clips(ClipDrag),
+    Stage(StageDrag),
+}
+
+/// A preset taken from the palette: live once it has moved a little.
+#[derive(Clone, Debug)]
+pub struct Carry {
+    pub tab: u8,
+    pub item: usize,
+    pub from: [f32; 2],
+    pub live: bool,
+}
+
+/// The builder's state in the Studio.
+pub struct State {
+    pub file: Option<PathBuf>,
+    pub sel: Vec<Clip>,
+    pub tab: u8,
+    pub palette_scroll: f32,
+    pub nodes: bool,
+    pub node_scroll: f32,
+    /// The timeline's first frame shown and how many (none: all of it).
+    pub view: Option<[f32; 2]>,
+    pub drag: Option<Drag>,
+    pub carry: Option<Carry>,
+    pub clipboard: Vec<(Track, Value)>,
+    pub loop_on: bool,
+    pub rate: f32,
+    /// The frame a drag last snapped to, and when (a small tick shows).
+    pub snapped: Option<(f32, f32)>,
+    /// Clips settling after a drop: frames they are still off by and when.
+    pub settle: Vec<(Clip, f32, f32)>,
+    /// The playhead last frame (sounds are played as it passes them).
+    last_tick: f32,
+    pub ins_scroll: usize,
+    /// A placed clip being dragged or resized on the stage: shown in place
+    /// of the recipe's until it is let go.
+    pub live: Option<(Clip, Value)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            file: None,
+            sel: Vec::new(),
+            tab: 0,
+            palette_scroll: 0.,
+            nodes: false,
+            node_scroll: 0.,
+            view: None,
+            drag: None,
+            carry: None,
+            clipboard: Vec::new(),
+            loop_on: true,
+            rate: 1.,
+            snapped: None,
+            settle: Vec::new(),
+            last_tick: 0.,
+            ins_scroll: 0,
+            live: None,
+        }
+    }
+}
+
+impl State {
+    /// Something of the builder is moving (a drag, a carry, a settle).
+    pub fn busy(&self, now: f32) -> bool {
+        self.drag.is_some()
+            || self.carry.is_some()
+            || self.settle.iter().any(|s| now - s.2 < SETTLE)
+            || self.snapped.is_some_and(|s| now - s.1 < 0.2)
+    }
+}
+
+/// How long a dropped clip takes to settle.
+const SETTLE: f32 = 0.16;
+
+/// The builder is open: an ability's or a spell's Move step.
+pub fn active(k: &Kit) -> bool {
+    k.flow.as_ref().is_some_and(|f| {
+        f.step() == Step::Move && matches!(f.make, Make::Ability | Make::Magic) && !k.store.classic
+    }) && k.place == super::Place::Studio
+        && k.tool == super::Tool::Project
+}
+
+fn open(k: &Kit) -> Option<(PathBuf, Make)> {
+    let f = k.flow.as_ref()?;
+    Some((f.file.clone(), f.make))
+}
+
+// ---------------------------------------------------------------------------
+// The recipe as clips.
+
+/// A clip as shown: its frames and its words.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub clip: Clip,
+    pub frames: [f32; 2],
+    pub name: String,
+    pub detail: String,
+}
+
+fn frames_of(item: &Value) -> Option<[f32; 2]> {
+    let f = item.get("frames")?;
+    Some([f.get(0)?.as_f64()? as f32, f.get(1)?.as_f64()? as f32])
+}
+
+fn three(item: Option<&Value>) -> Vec3 {
+    let at = |i: usize| {
+        item.and_then(|v| v.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.) as f32
+    };
+    Vec3::new(at(0), at(1), at(2))
+}
+
+fn stem(path: &str) -> String {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .split('.')
+        .next()
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// The animation's length in frames (its clip on the Animation track).
+fn animation_length(k: &Kit, v: &Value, make: Make) -> f32 {
+    let from_game = match make {
+        Make::Ability => pages::animation_of(v.get("animation"), &k.game).map(|a| a.frames as f32),
+        _ => None,
+    };
+    let speed = match make {
+        Make::Ability => v.get("speed").and_then(Value::as_f64).unwrap_or(1.) as f32,
+        _ => 1.,
+    };
+    let own = if k.preview.ticks > 0. {
+        Some(k.preview.ticks)
+    } else {
+        from_game.map(|f| f / speed.max(0.25))
+    };
+    own.unwrap_or(48.).max(1.)
+}
+
+fn anchor_word(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::Number(n)) => format!("bone {n}"),
+        Some(Value::String(s)) => match s.as_str() {
+            "hand" => "Keyblade hand".into(),
+            "tip" => "blade tip".into(),
+            "caster" => "caster".into(),
+            other => other.to_owned(),
+        },
+        _ => "caster".into(),
+    }
+}
+
+/// Every clip of the recipe, track by track.
+pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
+    let mut out = vec![Shown {
+        clip: Clip {
+            track: Track::Animation,
+            index: 0,
+        },
+        frames: [0., animation_length(k, v, make)],
+        name: match make {
+            Make::Ability => match v.get("imported_animation") {
+                Some(_) => "Your own animation".into(),
+                None => pages::shown(v.get("animation")),
+            },
+            _ => {
+                let from = v.get("moves_like").filter(|m| m.is_object()).unwrap_or(v);
+                format!(
+                    "Cast like {}",
+                    from.get("like").and_then(Value::as_str).unwrap_or("fire")
+                )
+            }
+        },
+        detail: String::new(),
+    }];
+    for track in TRACKS.into_iter().skip(1) {
+        let Some(list) = track.list() else { continue };
+        let Some(items) = v.get(list).and_then(Value::as_array) else {
+            continue;
+        };
+        for (index, item) in items.iter().enumerate() {
+            let frames = frames_of(item)
+                .or_else(|| {
+                    let f = item.get("frame")?.as_f64()? as f32;
+                    Some([f, f + 40.])
+                })
+                .unwrap_or([0., 10.]);
+            let (name, detail) = match track {
+                Track::Hitbox => {
+                    let shape = item.get("shape").filter(|s| s.is_object());
+                    let power = item
+                        .get("power")
+                        .and_then(Value::as_u64)
+                        .map_or_else(|| "copied power".to_owned(), |p| format!("power {p}"));
+                    match shape {
+                        Some(s) => {
+                            let r = s.get("radius").and_then(Value::as_f64).unwrap_or(40.);
+                            let h = s.get("height").and_then(Value::as_f64).unwrap_or(r);
+                            (
+                                format!(
+                                    "Hit {} · {}",
+                                    index + 1,
+                                    if (r - h).abs() < 0.5 {
+                                        "sphere"
+                                    } else {
+                                        "oval"
+                                    }
+                                ),
+                                format!("{power} · {}", anchor_word(s.get("at"))),
+                            )
+                        }
+                        None => (format!("Hit {} · Keyblade", index + 1), power),
+                    }
+                }
+                Track::Effect => (
+                    effect_name(k, item.get("file").and_then(Value::as_str).unwrap_or("")),
+                    anchor_word(item.get("at")),
+                ),
+                Track::Sound => {
+                    let number = item.get("bank").and_then(Value::as_u64).unwrap_or(0);
+                    let name = banks()
+                        .iter()
+                        .find(|b| u64::from(b.number) == number)
+                        .map_or_else(|| format!("Bank {number}"), bank_name);
+                    (
+                        format!(
+                            "{name} #{}",
+                            item.get("sound").and_then(Value::as_u64).unwrap_or(0)
+                        ),
+                        format!("bank {number}"),
+                    )
+                }
+                Track::Movement => {
+                    let p = three(item.get("push"));
+                    let words = if p.y.abs() > p.z.abs().max(p.x.abs()) {
+                        if p.y > 0. { "Hop up" } else { "Drop down" }
+                    } else if p.z.abs() >= p.x.abs() {
+                        if p.z >= 0. {
+                            "Push forward"
+                        } else {
+                            "Step back"
+                        }
+                    } else {
+                        "Push sideways"
+                    };
+                    (words.into(), format!("{:.0} units", p.length()))
+                }
+                Track::Rule => (
+                    match item.get("kind").and_then(Value::as_str) {
+                        Some("invincible") => "Cannot be hurt",
+                        Some("next_press") => "Next press",
+                        Some("can_act") => "Can act again",
+                        _ => "Rule",
+                    }
+                    .into(),
+                    String::new(),
+                ),
+                Track::Animation => (String::new(), String::new()),
+            };
+            out.push(Shown {
+                clip: Clip { track, index },
+                frames,
+                name,
+                detail,
+            });
+        }
+    }
+    out
+}
+
+/// An effect file's name: its spell's when it is one, else the file's.
+fn effect_name(k: &Kit, file: &str) -> String {
+    match file.to_ascii_lowercase().as_str() {
+        "obj/p_ex100.a.us" => return "Sora's own effects".into(),
+        "obj/w_ex010.a.us" => return "Kingdom Key's effects".into(),
+        _ => {}
+    }
+    let short = file.rsplit('/').next().unwrap_or(file);
+    let t = &k.game.tables;
+    t.spell_files
+        .iter()
+        .find(|(_, _, f)| f.eq_ignore_ascii_case(short) || f.eq_ignore_ascii_case(file))
+        .and_then(|(ty, tier, _)| {
+            let like = creator::recipe::BEHAVIOURS
+                .iter()
+                .find(|b| b.magic_type == *ty)?
+                .name;
+            k.game
+                .spells
+                .iter()
+                .find(|s| s.like.eq_ignore_ascii_case(like) && s.tier == *tier)
+                .map(|s| format!("{} effect", s.name))
+        })
+        .unwrap_or_else(|| stem(file))
+}
+
+// ---------------------------------------------------------------------------
+// The palette's presets.
+
+/// A preset: the track it makes a clip on, its words, the recipe entry it
+/// makes (without frames) and how long the clip is.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub track: Track,
+    pub name: String,
+    pub detail: String,
+    pub value: Value,
+    pub length: f32,
+    /// It is placed where it is dropped on the stage.
+    pub placed: bool,
+}
+
+pub const TABS: [&str; 4] = ["Effects", "Sounds", "Hits", "Moves"];
+
+/// A sound bank of the install: its file, the number its ids carry and how
+/// many sounds it holds.
+#[derive(Clone, Debug)]
+pub struct Bank {
+    pub file: String,
+    pub number: u16,
+    pub sounds: usize,
+}
+
+/// The install's sound banks, read once in the background.
+static BANKS: Mutex<Option<Vec<Bank>>> = Mutex::new(None);
+static BANKS_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn banks() -> Vec<Bank> {
+    BANKS
+        .lock()
+        .ok()
+        .and_then(|b| b.clone())
+        .unwrap_or_default()
+}
+
+/// A bank's bytes: a file of the install, or (`archive#name`) a bank kept
+/// inside an object's archive as a remaster replacement (the Keyblade's
+/// swings, `obj/W_EX010.a.us#se/obj/se500`).
+pub fn read_bank(game: &creator::game::Game, file: &str) -> Option<Vec<u8>> {
+    match file.split_once('#') {
+        None => game.read(file).ok(),
+        Some((archive, name)) => game
+            .with_library(|lib| {
+                lib.read_replacements(archive)
+                    .ok()?
+                    .into_iter()
+                    .find_map(|r| {
+                        let n = &r.metadata.name_bytes;
+                        let end = n.iter().position(|&b| b == 0).unwrap_or(n.len());
+                        (&n[..end] == name.as_bytes()).then_some(r.bytes)
+                    })
+            })
+            .flatten(),
+    }
+}
+
+/// The Keyblade's own bank (500), as the test room loads it.
+pub const KEYBLADE_BANK: &str = "obj/W_EX010.a.us#se/obj/se500";
+
+fn ask_banks(files: Vec<String>) {
+    if BANKS_ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(game) = creator::game::Game::find() else {
+            return;
+        };
+        let mut out = Vec::new();
+        let extra = [KEYBLADE_BANK.to_owned()];
+        for file in extra.iter().chain(&files) {
+            let Some(bytes) = read_bank(&game, file) else {
+                continue;
+            };
+            if let Ok(bank) = data::scd::read(&bytes) {
+                out.push(Bank {
+                    file: file.clone(),
+                    number: bank.number,
+                    sounds: bank.sound_count(),
+                });
+            }
+        }
+        if let Ok(mut b) = BANKS.lock() {
+            *b = Some(out);
+        }
+    });
+}
+
+/// The banks the rewrite's test room has loaded: the menu sounds, the
+/// Keyblade's, the Shadow's and the resident second bank.
+fn resident(number: u16) -> bool {
+    matches!(number, 500 | 201 | 999) || banks().first().is_some_and(|_| number == menu_bank())
+}
+
+fn menu_bank() -> u16 {
+    banks()
+        .iter()
+        .find(|b| b.file == "se/se000.win32.scd")
+        .map_or(u16::MAX, |b| b.number)
+}
+
+fn bank_name(b: &Bank) -> String {
+    match b.number {
+        500 => "Keyblade swings and hits".into(),
+        201 => "Shadow".into(),
+        999 => "Common battle sounds".into(),
+        _ if b.file == "se/se000.win32.scd" => "Menu sounds".into(),
+        _ => format!("Bank {}", stem(&b.file).trim_start_matches("se")),
+    }
+}
+
+pub fn items(k: &Kit, tab: u8) -> Vec<Item> {
+    let mut out = Vec::new();
+    match tab {
+        0 => {
+            for (file, detail) in [
+                ("obj/P_EX100.a.us", "Sora's own set: pick a part"),
+                ("obj/W_EX010.a.us", "The Keyblade's set: pick a part"),
+            ] {
+                out.push(Item {
+                    track: Track::Effect,
+                    name: effect_name(k, file),
+                    detail: detail.into(),
+                    value: json!({ "file": file, "element": 0, "at": "hand" }),
+                    length: 40.,
+                    placed: true,
+                });
+            }
+            for e in &k.game.tables.effects {
+                let path = if e.contains('/') {
+                    e.clone()
+                } else {
+                    format!("magic/{e}")
+                };
+                out.push(Item {
+                    track: Track::Effect,
+                    name: effect_name(k, &path),
+                    detail: stem(&path),
+                    value: json!({ "file": path, "at": "hand" }),
+                    length: 50.,
+                    placed: true,
+                });
+            }
+        }
+        1 => {
+            for b in banks() {
+                out.push(Item {
+                    track: Track::Sound,
+                    name: bank_name(&b),
+                    detail: format!(
+                        "bank {} · {} sounds{}",
+                        b.number,
+                        b.sounds,
+                        if resident(b.number) {
+                            " · in the test room"
+                        } else {
+                            ""
+                        }
+                    ),
+                    value: json!({ "file": b.file, "bank": b.number, "sound": 0 }),
+                    length: 40.,
+                    placed: false,
+                });
+            }
+        }
+        2 => {
+            let hit = |name: &str, detail: &str, shape: Value| Item {
+                track: Track::Hitbox,
+                name: name.into(),
+                detail: detail.into(),
+                value: json!({ "like": "ground-5", "power": 120, "shape": shape }),
+                length: 8.,
+                placed: true,
+            };
+            out.push(Item {
+                track: Track::Hitbox,
+                name: "Keyblade swing".into(),
+                detail: "The blade's own reach".into(),
+                value: json!({ "like": "ground-5", "power": 120 }),
+                length: 8.,
+                placed: false,
+            });
+            out.push(hit(
+                "Sphere at the tip",
+                "Follows the blade's tip",
+                json!({ "at": "tip", "offset": [0, 0, 0], "radius": 50, "height": 50 }),
+            ));
+            out.push(hit(
+                "Sphere in front",
+                "A punch's reach",
+                json!({ "at": "caster", "offset": [0, 80, 90], "radius": 60, "height": 60 }),
+            ));
+            out.push(hit(
+                "Ring around",
+                "A spin that hits all round",
+                json!({ "at": "caster", "offset": [0, 60, 0], "radius": 180, "height": 70 }),
+            ));
+            out.push(hit(
+                "Tall pillar",
+                "A rising strike",
+                json!({ "at": "caster", "offset": [0, 120, 60], "radius": 60, "height": 150 }),
+            ));
+        }
+        _ => {
+            let push = |name: &str, detail: &str, by: [f32; 3], length: f32| Item {
+                track: Track::Movement,
+                name: name.into(),
+                detail: detail.into(),
+                value: json!({ "push": by }),
+                length,
+                placed: false,
+            };
+            out.push(push("Dash forward", "200 units ahead", [0., 0., 200.], 12.));
+            out.push(push("Hop up", "120 units up", [0., 120., 0.], 10.));
+            out.push(push("Step back", "120 units back", [0., 0., -120.], 10.));
+            let rule = |name: &str, detail: &str, kind: &str, length: f32| Item {
+                track: Track::Rule,
+                name: name.into(),
+                detail: detail.into(),
+                value: json!({ "kind": kind }),
+                length,
+                placed: false,
+            };
+            out.push(rule(
+                "Cannot be hurt",
+                "Hits pass through",
+                "invincible",
+                20.,
+            ));
+            out.push(rule(
+                "Next press",
+                "The combo's next press is taken",
+                "next_press",
+                12.,
+            ));
+            out.push(rule(
+                "Can act again",
+                "Other moves may start",
+                "can_act",
+                10.,
+            ));
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Where things are.
+
+/// The builder's parts on the page.
+#[derive(Clone, Copy, Debug)]
+pub struct Lay {
+    pub palette: Rect,
+    pub stage: Rect,
+    pub timeline: Rect,
+    pub inspector: Rect,
+}
+
+const T_HEAD: f32 = 40.;
+const RULER: f32 = 22.;
+const LANE: f32 = 28.;
+const LABEL_W: f32 = 118.;
+const CARD_H: f32 = 52.;
+
+pub fn lay(k: &Kit) -> Option<Lay> {
+    if !active(k) {
+        return None;
+    }
+    let m = super::Layout::of(k).center;
+    let top = m[1] + flow::HEAD_H;
+    let bottom = m[1] + m[3] - flow::FOOT_H;
+    let a = [m[0] + 20., top + 14., m[2] - 40., bottom - top - 26.];
+    let gap = 14.;
+    let timeline_h = if k.builder.nodes {
+        (a[3] * 0.5).round()
+    } else {
+        (T_HEAD + RULER + LANE * TRACKS.len() as f32 + 12.).min(a[3] * 0.52)
+    };
+    if a[2] < 900. {
+        // A narrow window: presets over the inspector on the left.
+        let side = 232f32.min(a[2] * 0.36);
+        let mid_x = a[0] + side + gap;
+        let mid_w = a[2] - side - gap;
+        let ph = (a[3] * 0.42).round();
+        return Some(Lay {
+            palette: [a[0], a[1], side, ph],
+            inspector: [a[0], a[1] + ph + gap, side, a[3] - ph - gap],
+            stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
+            timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
+        });
+    }
+    let pw = if a[2] < 1180. { 196. } else { 228. };
+    let iw = if a[2] < 1180. { 268. } else { 316. };
+    let mid_x = a[0] + pw + gap;
+    let mid_w = a[2] - pw - iw - 2. * gap;
+    Some(Lay {
+        palette: [a[0], a[1], pw, a[3]],
+        inspector: [a[0] + a[2] - iw, a[1], iw, a[3]],
+        stage: [mid_x, a[1], mid_w, a[3] - timeline_h - gap],
+        timeline: [mid_x, a[1] + a[3] - timeline_h, mid_w, timeline_h],
+    })
+}
+
+/// The timeline's frame scale: the lanes' left and width, the first frame
+/// shown and how many.
+#[derive(Clone, Copy, Debug)]
+struct Geo {
+    lanes_x: f32,
+    lanes_w: f32,
+    ruler_y: f32,
+    lane_y: f32,
+    first: f32,
+    span: f32,
+}
+
+impl Geo {
+    fn x(&self, frame: f32) -> f32 {
+        self.lanes_x + (frame - self.first) / self.span * self.lanes_w
+    }
+
+    fn frame(&self, x: f32) -> f32 {
+        self.first + (x - self.lanes_x) / self.lanes_w * self.span
+    }
+
+    fn lane(&self, track: Track) -> f32 {
+        let i = TRACKS.iter().position(|t| *t == track).unwrap_or(0);
+        self.lane_y + i as f32 * LANE
+    }
+
+    fn px_per_frame(&self) -> f32 {
+        self.lanes_w / self.span.max(1.)
+    }
+}
+
+fn total(k: &Kit, v: &Value, make: Make) -> f32 {
+    clips(k, v, make)
+        .iter()
+        .map(|c| c.frames[1])
+        .fold(0., f32::max)
+        .max(30.)
+        + 12.
+}
+
+fn geo(k: &Kit, r: Rect, v: &Value, make: Make) -> Geo {
+    let [first, span] = k.builder.view.unwrap_or([0., total(k, v, make)]);
+    Geo {
+        lanes_x: r[0] + LABEL_W,
+        lanes_w: (r[2] - LABEL_W - 12.).max(40.),
+        ruler_y: r[1] + T_HEAD,
+        lane_y: r[1] + T_HEAD + RULER,
+        first,
+        span: span.max(4.),
+    }
+}
+
+/// The stage's camera: where a point of the scene lands on the picture.
+#[derive(Clone, Copy, Debug)]
+struct Cam {
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    /// Picture pixels per unit at one unit's depth, and the picture's
+    /// centre.
+    scale: f32,
+    centre: [f32; 2],
+}
+
+/// The vertical field of view the preview renders with.
+const FOV: f32 = 30.;
+
+/// The picture's place in the stage as drawn (fitted), and the camera.
+fn picture(k: &Kit, stage: Rect) -> (Rect, Option<Cam>) {
+    let size = k.preview.size;
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let r = grow(stage, -1.);
+    let s = (r[2] / w).min(r[3] / h);
+    let pic = [
+        r[0] + (r[2] - w * s) / 2.,
+        r[1] + (r[3] - h * s) / 2.,
+        w * s,
+        h * s,
+    ];
+    let cam = k.preview.cam.map(|(eye, at)| {
+        let forward = (at - eye).normalize_or(Vec3::Z);
+        let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = right.cross(forward);
+        Cam {
+            eye,
+            forward,
+            right,
+            up,
+            scale: pic[3] / 2. / (FOV.to_radians() / 2.).tan(),
+            centre: [pic[0] + pic[2] / 2., pic[1] + pic[3] / 2.],
+        }
+    });
+    (pic, cam)
+}
+
+impl Cam {
+    /// A scene point on the picture, and its depth.
+    fn screen(&self, p: Vec3) -> Option<([f32; 2], f32)> {
+        let d = p - self.eye;
+        let z = d.dot(self.forward);
+        if z < 1. {
+            return None;
+        }
+        Some((
+            [
+                self.centre[0] + d.dot(self.right) / z * self.scale,
+                self.centre[1] - d.dot(self.up) / z * self.scale,
+            ],
+            z,
+        ))
+    }
+
+    /// A point `p` moved by a screen step, in the plane through it that
+    /// faces the camera (1:1 with the mouse).
+    fn slide(&self, p: Vec3, by: [f32; 2]) -> Vec3 {
+        let z = (p - self.eye).dot(self.forward).max(1.);
+        p + self.right * (by[0] * z / self.scale) - self.up * (by[1] * z / self.scale)
+    }
+
+    /// Where the line under a screen point meets the floor.
+    fn floor(&self, s: [f32; 2]) -> Option<Vec3> {
+        let dir = (self.forward
+            + self.right * ((s[0] - self.centre[0]) / self.scale)
+            + self.up * ((self.centre[1] - s[1]) / self.scale))
+            .normalize();
+        if dir.y > -0.02 {
+            return None;
+        }
+        let t = -self.eye.y / dir.y;
+        Some(self.eye + dir * t)
+    }
+
+    /// Units per picture pixel at the depth of `p`.
+    fn units(&self, p: Vec3) -> f32 {
+        (p - self.eye).dot(self.forward).max(1.) / self.scale
+    }
+}
+
+/// An anchor's place on the stage now: the caster's feet, the Keyblade
+/// hand, the blade's tip or a bone (model space, with the move's push).
+fn anchor_at(k: &Kit, at: Option<&Value>) -> Vec3 {
+    let v = &k.preview;
+    let feet = Vec3::new(v.offset.x, 0., v.offset.z);
+    match at {
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .and_then(|n| v.bones.get(n as usize).copied())
+            .unwrap_or(feet),
+        Some(Value::String(s)) if s == "hand" => v
+            .hand_bone
+            .and_then(|b| v.bones.get(b).copied())
+            .unwrap_or(feet),
+        Some(Value::String(s)) if s == "tip" => v.tip.unwrap_or(feet),
+        _ => feet,
+    }
+}
+
+/// A placed clip's centre on the stage: its anchor plus its offset.
+fn placed_at(k: &Kit, item: &Value, track: Track) -> Option<Vec3> {
+    let block = match track {
+        Track::Hitbox => item.get("shape").filter(|s| s.is_object())?,
+        Track::Effect => item,
+        _ => return None,
+    };
+    Some(anchor_at(k, block.get("at")) + three(block.get("offset")))
+}
+
+/// The nearest bone (or the blade's tip) to a screen point, within reach:
+/// its recipe word and its place.
+fn snap_bone(k: &Kit, cam: &Cam, s: [f32; 2], reach: f32) -> Option<(Value, Vec3)> {
+    let v = &k.preview;
+    let mut best: Option<(f32, Value, Vec3)> = None;
+    let mut consider = |word: Value, p: Vec3| {
+        if let Some((at, _)) = cam.screen(p) {
+            let d = (at[0] - s[0]).hypot(at[1] - s[1]);
+            if d <= reach && best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, word, p));
+            }
+        }
+    };
+    if let Some(tip) = v.tip {
+        consider(json!("tip"), tip);
+    }
+    for (i, p) in v.bones.iter().enumerate() {
+        let word = if Some(i) == v.hand_bone {
+            json!("hand")
+        } else {
+            json!(i)
+        };
+        consider(word, *p);
+    }
+    best.map(|(_, w, p)| (w, p))
+}
+
+// ---------------------------------------------------------------------------
+// Each frame.
+
+/// Keeps the preview in step with the builder: the stage, the placed
+/// effects and the push at the playhead, the play speed; plays the
+/// sounds the playhead passes.
+pub fn sync(k: &mut Kit) {
+    let on = active(k);
+    if k.preview.stage != on {
+        k.preview.stage = on;
+        k.preview.dirty = true;
+    }
+    if !on {
+        k.preview.placed.clear();
+        k.preview.offset = Vec3::ZERO;
+        k.preview.rate = 1.;
+        k.preview.hold_end = false;
+        return;
+    }
+    let Some((file, make)) = open(k) else { return };
+    if k.builder.file.as_ref() != Some(&file) {
+        k.builder = State {
+            file: Some(file.clone()),
+            ..State::default()
+        };
+        ask_banks(k.game.tables.sounds.clone());
+    }
+    k.preview.rate = k.builder.rate;
+    k.preview.hold_end = !k.builder.loop_on;
+    let v = pages::load(&file);
+    let mut placed = Vec::new();
+    if let Some(items) = v.get("effects").and_then(Value::as_array) {
+        for (i, e) in items.iter().enumerate() {
+            let Some(file_name) = e.get("file").and_then(Value::as_str) else {
+                continue;
+            };
+            let frames = frames_of(e).unwrap_or([0., 40.]);
+            placed.push(super::preview::PlacedFx {
+                key: (i as u64) << 32
+                    | file_name
+                        .bytes()
+                        .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+                        & 0xffff_ffff,
+                file: file_name.to_owned(),
+                element: e
+                    .get("element")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u16::try_from(n).ok()),
+                start: frames[0],
+                end: frames[1],
+                at: anchor_at(k, e.get("at")) + three(e.get("offset")),
+                scale: e.get("scale").and_then(Value::as_f64).unwrap_or(1.) as f32,
+            });
+        }
+    }
+    if placed != k.preview.placed {
+        k.preview.placed = placed;
+        k.preview.dirty = true;
+    }
+    // The pushes up to the playhead (eased out, as the runner does).
+    let tick = k.preview.tick;
+    let mut offset = Vec3::ZERO;
+    if let Some(items) = v.get("movement").and_then(Value::as_array) {
+        for p in items {
+            let f = frames_of(p).unwrap_or([0., 10.]);
+            let t = ((tick - f[0]) / (f[1] - f[0]).max(1.)).clamp(0., 1.);
+            offset += three(p.get("push")) * (1. - (1. - t) * (1. - t));
+        }
+    }
+    if offset != k.preview.offset {
+        k.preview.offset = offset;
+        k.preview.dirty = true;
+    }
+    // Sounds the playing playhead passed.
+    let last = k.builder.last_tick;
+    k.builder.last_tick = tick;
+    if k.preview.playing
+        && let Some(items) = v.get("sounds").and_then(Value::as_array)
+    {
+        for s in items {
+            let start = frames_of(s).map_or(0., |f| f[0]);
+            let passed = if tick >= last {
+                last < start && start <= tick
+            } else {
+                start <= tick || last < start
+            };
+            if passed {
+                sound::play(s);
+            }
+        }
+    }
+    if make == Make::Magic {
+        // (A spell's own look plays over and over as before.)
+    }
+}
+
+/// The preview's sounds: decoded once from the install, mixed by the
+/// rewrite's own mixer on a thread that holds the device only while
+/// sounds play.
+mod sound {
+    use serde_json::Value;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Sender, channel};
+
+    static TO: Mutex<Option<Sender<(String, u16, f32)>>> = Mutex::new(None);
+
+    /// Plays a sound clip of the recipe (`file`, `sound`, `volume`).
+    pub fn play(clip: &Value) {
+        let Some(file) = clip.get("file").and_then(Value::as_str) else {
+            return;
+        };
+        let n = clip.get("sound").and_then(Value::as_u64).unwrap_or(0) as u16;
+        let gain = clip.get("volume").and_then(Value::as_f64).unwrap_or(1.) as f32;
+        let Ok(mut to) = TO.lock() else { return };
+        if to.is_none() {
+            let (tx, rx) = channel::<(String, u16, f32)>();
+            let _ = std::thread::Builder::new()
+                .name("kh2 mod studio sounds".into())
+                .spawn(move || {
+                    let game = creator::game::Game::find().ok();
+                    let mut clips: HashMap<(String, u16), Option<audio::Clip>> = HashMap::new();
+                    let mut out: Option<audio::Output> = None;
+                    loop {
+                        // The device is let go after a few quiet seconds.
+                        let job = match rx.recv_timeout(std::time::Duration::from_secs(4)) {
+                            Ok(job) => job,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                let quiet = out.as_ref().is_none_or(|o| {
+                                    o.mixer.lock().map_or(true, |m| m.voices() == 0)
+                                });
+                                if quiet {
+                                    out = None;
+                                }
+                                continue;
+                            }
+                            Err(_) => return,
+                        };
+                        let (file, n, gain) = job;
+                        let clip = clips
+                            .entry((file.clone(), n))
+                            .or_insert_with(|| decode(game.as_ref()?, &file, n))
+                            .clone();
+                        let Some(clip) = clip else { continue };
+                        if out.is_none() {
+                            out = audio::Output::open().ok();
+                        }
+                        if let Some(o) = &out
+                            && let Ok(mut m) = o.mixer.lock()
+                        {
+                            m.play(clip, u32::from(n) + 1, gain, 1.);
+                        }
+                    }
+                });
+            *to = Some(tx);
+        }
+        if let Some(tx) = to.as_ref() {
+            let _ = tx.send((file.to_owned(), n, gain));
+        }
+    }
+
+    /// Sound `n` of a bank: its first piece of audio.
+    fn decode(game: &creator::game::Game, file: &str, n: u16) -> Option<audio::Clip> {
+        let bytes = super::read_bank(game, file)?;
+        let bank = data::scd::read(&bytes).ok()?;
+        let sound = bank.sound(usize::from(n)).ok()??;
+        let audio = sound
+            .audio
+            .first()
+            .copied()
+            .or_else(|| sound.items.iter().find_map(|i| i.audio))?;
+        let pcm = bank.decode(usize::from(audio)).ok()??;
+        Some(audio::Clip {
+            channels: pcm.channels.max(1),
+            rate: pcm.rate,
+            samples: pcm.samples.into(),
+            loop_frames: None,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Changes.
+
+/// The recipe with `edit` done to it, saved as one change in the history.
+fn change(k: &mut Kit, edit: impl FnOnce(&mut Value)) {
+    let Some((file, _)) = open(k) else { return };
+    let mut v = pages::load(&file);
+    edit(&mut v);
+    let done = super::put(&Target::Whole(file), Some(v));
+    super::say(k, done.map(|()| String::new()));
+    super::refresh(k);
+}
+
+/// A place as a recipe's list, to a tenth of a unit.
+fn tenths(v: Vec3) -> Value {
+    let t = |x: f32| (f64::from(x) * 10.).round() / 10.;
+    json!([t(v.x), t(v.y), t(v.z)])
+}
+
+/// A preset made into a clip at `frame`, placed at `at` on the stage when
+/// given (an anchor word and an offset).
+pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
+    let Some(list) = item.track.list() else {
+        return;
+    };
+    let frame = frame.max(0.).round();
+    let mut entry = item.value.clone();
+    let frames = json!([frame as i64, (frame + item.length).round() as i64]);
+    if let Some(map) = entry.as_object_mut() {
+        map.insert("frames".into(), frames);
+        if let Some((word, offset)) = at {
+            let off = tenths(offset);
+            match item.track {
+                Track::Hitbox => {
+                    if let Some(Value::Object(s)) = map.get_mut("shape") {
+                        s.insert("at".into(), word);
+                        s.insert("offset".into(), off);
+                    }
+                }
+                Track::Effect => {
+                    map.insert("at".into(), word);
+                    map.insert("offset".into(), off);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut index = 0;
+    change(k, |v| {
+        if let Some(map) = v.as_object_mut()
+            && let Value::Array(items) = map.entry(list).or_insert_with(|| json!([]))
+        {
+            items.push(entry);
+            index = items.len() - 1;
+        }
+    });
+    k.builder.sel = vec![Clip {
+        track: item.track,
+        index,
+    }];
+    super::refresh(k);
+    k.builder.settle.push((
+        Clip {
+            track: item.track,
+            index,
+        },
+        0.,
+        k.now,
+    ));
+}
+
+fn delete(k: &mut Kit, chosen: &[Clip]) {
+    let mut gone: Vec<Clip> = chosen
+        .iter()
+        .copied()
+        .filter(|c| c.track != Track::Animation)
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    gone.sort_by_key(|c| std::cmp::Reverse(c.index));
+    // An attack keeps one hit at least.
+    let hits = open(k)
+        .map(|(f, _)| pages::load(&f))
+        .and_then(|v| v.get("hits").and_then(Value::as_array).map(Vec::len))
+        .unwrap_or(0);
+    let hit_gone = gone.iter().filter(|c| c.track == Track::Hitbox).count();
+    if open(k).is_some_and(|(_, m)| m == Make::Ability) && hit_gone >= hits && hits > 0 {
+        gone.retain(|c| c.track != Track::Hitbox || c.index != 0);
+        super::say(k, Ok("An ability keeps one hit at least.".into()));
+    }
+    change(k, |v| {
+        for c in &gone {
+            if let Some(list) = c.track.list()
+                && let Some(items) = v.get_mut(list).and_then(Value::as_array_mut)
+                && c.index < items.len()
+            {
+                items.remove(c.index);
+            }
+        }
+    });
+    k.builder.sel.clear();
+    super::refresh(k);
+}
+
+fn duplicate(k: &mut Kit) {
+    let Some((file, _)) = open(k) else { return };
+    let v = pages::load(&file);
+    let copies: Vec<(Track, Value, f32)> = k
+        .builder
+        .sel
+        .iter()
+        .filter_map(|c| {
+            let item = v.get(c.track.list()?)?.get(c.index)?;
+            let f = frames_of(item)?;
+            Some((c.track, item.clone(), f[1] - f[0] + 1.))
+        })
+        .collect();
+    paste(
+        k,
+        copies
+            .into_iter()
+            .map(|(t, v, by)| (t, v, Some(by)))
+            .collect(),
+    );
+}
+
+/// Clips put back in: each after itself (`Some(by)`, a duplicate) or at
+/// the playhead.
+fn paste(k: &mut Kit, copies: Vec<(Track, Value, Option<f32>)>) {
+    if copies.is_empty() {
+        return;
+    }
+    let tick = k.preview.tick.round();
+    let earliest = copies
+        .iter()
+        .filter_map(|c| frames_of(&c.1))
+        .map(|f| f[0])
+        .fold(f32::MAX, f32::min);
+    let mut made = Vec::new();
+    change(k, |v| {
+        for (track, mut item, by) in copies {
+            let Some(list) = track.list() else { continue };
+            if let Some(f) = frames_of(&item) {
+                let shift = by.unwrap_or(tick - earliest);
+                item["frames"] =
+                    json!([(f[0] + shift).max(0.) as i64, (f[1] + shift).max(0.) as i64]);
+            }
+            if let Some(map) = v.as_object_mut()
+                && let Value::Array(items) = map.entry(list).or_insert_with(|| json!([]))
+            {
+                items.push(item);
+                made.push(Clip {
+                    track,
+                    index: items.len() - 1,
+                });
+            }
+        }
+    });
+    k.builder.sel = made;
+    super::refresh(k);
+}
+
+/// The selected clips' frames moved or trimmed: written as one change.
+fn commit_frames(k: &mut Kit, moved: &[(Clip, [f32; 2])]) {
+    let Some((_, make)) = open(k) else { return };
+    let anim_len = open(k)
+        .map(|(f, m)| {
+            let v = pages::load(&f);
+            pages::animation_of(v.get("animation"), &k.game)
+                .map(|a| a.frames as f32)
+                .unwrap_or(animation_length(k, &v, m))
+        })
+        .unwrap_or(48.);
+    change(k, |v| {
+        for (c, f) in moved {
+            match c.track.list() {
+                Some(list) => {
+                    if let Some(item) = v.get_mut(list).and_then(|l| l.get_mut(c.index)) {
+                        item["frames"] = json!([f[0].round() as i64, f[1].round() as i64]);
+                    }
+                }
+                // The animation's end trimmed: its speed.
+                None if make == Make::Ability => {
+                    let speed = (anim_len / (f[1] - f[0]).max(1.)).clamp(0.25, 4.);
+                    let speed = (speed * 100.).round() / 100.;
+                    if let Some(map) = v.as_object_mut() {
+                        if (speed - 1.).abs() < 0.005 {
+                            map.remove("speed");
+                        } else {
+                            map.insert("speed".into(), json!(speed));
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+    });
+}
+
+/// Runs a builder button or key.
+pub fn run(k: &mut Kit, d: Do) {
+    match d {
+        Do::Play => {
+            if !k.preview.playing && k.preview.tick >= k.preview.ticks - 0.5 {
+                k.preview.tick = 0.;
+            }
+            k.preview.playing = !k.preview.playing;
+        }
+        Do::Loop => k.builder.loop_on = !k.builder.loop_on,
+        Do::Rate => {
+            k.builder.rate = match k.builder.rate {
+                r if r > 0.75 => 0.5,
+                r if r > 0.375 => 0.25,
+                _ => 1.,
+            }
+        }
+        Do::Nodes(on) => k.builder.nodes = on,
+        Do::Fit => k.builder.view = None,
+        Do::Tab(t) => {
+            k.builder.tab = t;
+            k.builder.palette_scroll = 0.;
+        }
+        Do::Select(c) => {
+            k.builder.sel = c.into_iter().collect();
+            k.cursor = 0;
+            k.scroll = 0;
+            super::refresh(k);
+        }
+        Do::Delete(c) => delete(k, &[c]),
+        Do::PlaySound(i) => {
+            if let Some((file, _)) = open(k)
+                && let Some(s) = pages::load(&file)
+                    .get("sounds")
+                    .and_then(|l| l.get(i))
+                    .cloned()
+            {
+                sound::play(&s);
+            }
+        }
+        Do::CopyCode => {
+            if let Some((file, _)) = open(k) {
+                let line = creator::moves::code(&pages::load(&file));
+                let copied = super::actions::copy_text(&line);
+                super::say(
+                    k,
+                    Ok(if copied {
+                        "The move's code is copied: paste it anywhere.".into()
+                    } else {
+                        line
+                    }),
+                );
+                k.builder.snapped = None;
+                super::output::say(
+                    k,
+                    super::output::Level::Info,
+                    super::output::From::Studio,
+                    "Move code copied.",
+                );
+            }
+        }
+        Do::PasteCode => {
+            let text = super::clipboard();
+            paste_code(k, &text);
+        }
+    }
+}
+
+/// A move code laid over the open move (its animation, hits and placed
+/// parts; the ability it needs stays).
+pub fn paste_code(k: &mut Kit, text: &str) {
+    match creator::moves::read(text) {
+        Ok(map) => {
+            change(k, |v| {
+                if let Some(own) = v.as_object_mut() {
+                    for key in ["effects", "sounds", "movement", "rules"] {
+                        own.remove(key);
+                    }
+                    for (key, value) in map {
+                        if key != "name" {
+                            own.insert(key, value);
+                        }
+                    }
+                }
+            });
+            k.builder.sel.clear();
+            super::output::say(
+                k,
+                super::output::Level::Info,
+                super::output::From::Studio,
+                "Move pasted from its code.",
+            );
+        }
+        Err(why) => super::actions::fail(k, "That code could not be pasted.", why, None),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The inspector's rows.
+
+#[allow(clippy::too_many_arguments)]
+fn number_row(
+    file: &Path,
+    label: &str,
+    v: &Value,
+    path: Vec<Seg>,
+    step: f64,
+    range: [f64; 2],
+    base: f64,
+    whole: bool,
+    parent: Option<(Vec<Seg>, Value)>,
+    help: &str,
+) -> Row {
+    let value = pages::get(v, &path)
+        .and_then(Value::as_f64)
+        .map_or_else(|| pages::number(base), pages::number);
+    flow::row(
+        label,
+        value,
+        help,
+        Kind::Number {
+            target: flow::key(file, &path),
+            step,
+            range,
+            whole,
+            base,
+            clear: false,
+            parent,
+        },
+    )
+}
+
+fn pick_row(
+    file: &Path,
+    label: &str,
+    value: String,
+    path: Vec<Seg>,
+    options: Vec<Opt>,
+    help: &str,
+) -> Row {
+    flow::row(
+        label,
+        value,
+        help,
+        Kind::Pick {
+            title: label.to_uppercase(),
+            options,
+            target: flow::key(file, &path),
+        },
+    )
+}
+
+fn opt(label: &str, detail: &str, value: Value) -> Opt {
+    Opt {
+        label: label.into(),
+        detail: detail.into(),
+        value,
+    }
+}
+
+fn anchor_options(current: Option<&Value>) -> Vec<Opt> {
+    let mut out = vec![
+        opt("Caster", "At Sora's feet, turned with him", json!("caster")),
+        opt("Keyblade hand", "Follows the hand", json!("hand")),
+        opt("Blade tip", "Follows the Keyblade's tip", json!("tip")),
+    ];
+    if let Some(Value::Number(n)) = current {
+        out.push(opt(
+            &format!("Bone {n}"),
+            "The bone it was dropped on",
+            json!(n),
+        ));
+    }
+    out
+}
+
+fn frame_rows(file: &Path, v: &Value, at: &[Seg], out: &mut Vec<Row>) {
+    for (i, label) in [(0, "First frame"), (1, "Last frame")] {
+        let mut path = at.to_vec();
+        path.extend([Seg::Key("frames"), Seg::At(i)]);
+        out.push(number_row(
+            file,
+            label,
+            v,
+            path,
+            1.,
+            [0., 30_000.],
+            0.,
+            true,
+            None,
+            "Sixtieths of a second from the start of the move.",
+        ));
+    }
+}
+
+fn offset_rows(file: &Path, v: &Value, at: &[Seg], out: &mut Vec<Row>) {
+    let mut parent = at.to_vec();
+    parent.push(Seg::Key("offset"));
+    for (i, label) in [(2, "Forward"), (1, "Up"), (0, "Side")] {
+        let mut path = parent.clone();
+        path.push(Seg::At(i));
+        out.push(number_row(
+            file,
+            label,
+            v,
+            path,
+            5.,
+            [-5000., 5000.],
+            0.,
+            false,
+            Some((parent.clone(), json!([0, 0, 0]))),
+            "Units from where it is attached, in Sora's facing. Or drag it on the stage.",
+        ));
+    }
+}
+
+fn delete_row(c: Clip) -> Row {
+    flow::row(
+        &format!("Delete this {}", c.track.one().to_lowercase()),
+        "",
+        "Takes it off the timeline (Delete does the same).",
+        Kind::Do(Act::Move(Do::Delete(c))),
+    )
+}
+
+/// The inspector's rows for the selected clip (the whole move's when none
+/// or the animation is selected).
+pub fn rows(k: &Kit) -> Vec<Row> {
+    let Some((file, make)) = open(k) else {
+        return Vec::new();
+    };
+    let v = pages::load(&file);
+    let sel = k.builder.sel.first().copied();
+    let whole = || -> Vec<Row> {
+        match make {
+            Make::Ability => {
+                let (mut simple, more) = flow::step_rows(make, Step::Animation, &file, &k.game);
+                simple.extend(more);
+                simple
+            }
+            _ => {
+                let mut out = Vec::new();
+                for step in [Step::Animation, Step::Effects, Step::Hitboxes] {
+                    let (simple, more) = flow::step_rows(make, step, &file, &k.game);
+                    out.extend(simple);
+                    out.extend(
+                        more.into_iter()
+                            .filter(|r| !r.label.starts_with("Open the recipe")),
+                    );
+                }
+                out
+            }
+        }
+    };
+    let Some(c) = sel.filter(|c| c.track != Track::Animation) else {
+        return whole();
+    };
+    let Some(list) = c.track.list() else {
+        return whole();
+    };
+    let at = vec![Seg::Key(list), Seg::At(c.index)];
+    let Some(item) = pages::get(&v, &at).cloned() else {
+        return whole();
+    };
+    let mut out = Vec::new();
+    match c.track {
+        Track::Hitbox => {
+            let game_rows = pages::hit(&file, c.index, &k.game);
+            out.extend(flow::takes(&game_rows, &["Power", "Copies the hit of"]));
+            frame_rows(&file, &v, &at, &mut out);
+            let shape = item.get("shape").filter(|s| s.is_object());
+            let (kind, r, h) = match shape {
+                Some(s) => {
+                    let r = s.get("radius").and_then(Value::as_f64).unwrap_or(40.);
+                    let h = s.get("height").and_then(Value::as_f64).unwrap_or(r);
+                    (
+                        if (r - h).abs() < 0.5 {
+                            "Sphere"
+                        } else {
+                            "Oval"
+                        },
+                        r,
+                        h,
+                    )
+                }
+                None => ("The Keyblade's own", 0., 0.),
+            };
+            let mut shape_path = at.clone();
+            shape_path.push(Seg::Key("shape"));
+            out.push(pick_row(
+                &file,
+                "Shape",
+                kind.into(),
+                shape_path.clone(),
+                vec![
+                    opt("The Keyblade's own", "The blade's reach, as the game swings it", Value::Null),
+                    opt(
+                        "Sphere",
+                        "A ball of its own (tested by the rewrite's move runner)",
+                        json!({ "at": "tip", "offset": [0, 0, 0], "radius": 50, "height": 50 }),
+                    ),
+                    opt(
+                        "Oval",
+                        "A ball stretched up (tested by the rewrite's move runner)",
+                        json!({ "at": "caster", "offset": [0, 90, 70], "radius": 60, "height": 110 }),
+                    ),
+                ],
+                "The game's attack test takes spheres and spheres stretched up or down: no boxes.",
+            ));
+            if let Some(s) = shape {
+                let mut a = shape_path.clone();
+                a.push(Seg::Key("at"));
+                out.push(pick_row(
+                    &file,
+                    "Attached to",
+                    anchor_word(s.get("at")),
+                    a,
+                    anchor_options(s.get("at")),
+                    "What it follows. Drop or drag it on a bone on the stage to attach it there.",
+                ));
+                let mut rp = shape_path.clone();
+                rp.push(Seg::Key("radius"));
+                out.push(number_row(
+                    &file,
+                    "Width (radius)",
+                    &v,
+                    rp,
+                    5.,
+                    [1., 2000.],
+                    r,
+                    false,
+                    None,
+                    "Half its width. Or drag its side handle on the stage.",
+                ));
+                let mut hp = shape_path.clone();
+                hp.push(Seg::Key("height"));
+                out.push(number_row(
+                    &file,
+                    "Height (half)",
+                    &v,
+                    hp,
+                    5.,
+                    [1., 2000.],
+                    h,
+                    false,
+                    None,
+                    "Half its height. Or drag its top handle on the stage.",
+                ));
+                offset_rows(&file, &v, &shape_path, &mut out);
+            }
+        }
+        Track::Effect => {
+            let mut fp = at.clone();
+            fp.push(Seg::Key("file"));
+            let options: Vec<Opt> = items(k, 0)
+                .into_iter()
+                .filter_map(|i| {
+                    let f = i.value.get("file")?.clone();
+                    Some(opt(&i.name, &i.detail, f))
+                })
+                .collect();
+            let file_name = item.get("file").and_then(Value::as_str).unwrap_or("");
+            out.push(pick_row(
+                &file,
+                "Effect",
+                effect_name(k, file_name),
+                fp,
+                options,
+                "The game's effect file it plays.",
+            ));
+            let mut ep = at.clone();
+            ep.push(Seg::Key("element"));
+            out.push(flow::row(
+                "Part",
+                item.get("element")
+                    .and_then(Value::as_u64)
+                    .map_or_else(|| "all of it".into(), |n| n.to_string()),
+                "One part of the file by its number (Delete: all of it).",
+                Kind::Number {
+                    target: flow::key(&file, &ep),
+                    step: 1.,
+                    range: [0., 1023.],
+                    whole: true,
+                    base: 0.,
+                    clear: true,
+                    parent: None,
+                },
+            ));
+            frame_rows(&file, &v, &at, &mut out);
+            let mut a = at.clone();
+            a.push(Seg::Key("at"));
+            out.push(pick_row(
+                &file,
+                "Attached to",
+                anchor_word(item.get("at")),
+                a,
+                anchor_options(item.get("at")),
+                "Where it starts. Drop or drag it on a bone on the stage.",
+            ));
+            offset_rows(&file, &v, &at, &mut out);
+            let mut sp = at.clone();
+            sp.push(Seg::Key("scale"));
+            out.push(number_row(
+                &file,
+                "Size",
+                &v,
+                sp,
+                0.1,
+                [0.05, 20.],
+                1.,
+                false,
+                None,
+                "Times its own size.",
+            ));
+            let mut tp = at.clone();
+            tp.push(Seg::Key("tint"));
+            let mut op = tp.clone();
+            op.push(Seg::At(3));
+            out.push(number_row(
+                &file,
+                "Opacity",
+                &v,
+                op,
+                0.1,
+                [0., 4.],
+                1.,
+                false,
+                Some((tp.clone(), json!([1, 1, 1, 1]))),
+                "1 is as drawn. In the test room; the preview draws it as drawn.",
+            ));
+        }
+        Track::Sound => {
+            let options: Vec<Opt> = banks()
+                .iter()
+                .map(|b| {
+                    opt(
+                        &bank_name(b),
+                        &format!("bank {} · {} sounds", b.number, b.sounds),
+                        json!({ "file": b.file, "bank": b.number }),
+                    )
+                })
+                .collect();
+            let number = item.get("bank").and_then(Value::as_u64).unwrap_or(0) as u16;
+            out.push(flow::row(
+                "Bank",
+                banks()
+                    .iter()
+                    .find(|b| b.number == number)
+                    .map_or_else(|| format!("bank {number}"), bank_name),
+                if resident(number) {
+                    "Loaded in the test room."
+                } else {
+                    "Not loaded in the test room: it plays only where its world loads it."
+                },
+                Kind::Pick {
+                    title: "BANK".into(),
+                    options,
+                    target: Target::MergeAt(file.clone(), at.clone()),
+                },
+            ));
+            let most = banks()
+                .iter()
+                .find(|b| b.number == number)
+                .map_or(999., |b| b.sounds.saturating_sub(1) as f64);
+            let mut np = at.clone();
+            np.push(Seg::Key("sound"));
+            out.push(number_row(
+                &file,
+                "Sound",
+                &v,
+                np,
+                1.,
+                [0., most.clamp(0., 999.)],
+                0.,
+                true,
+                None,
+                "Its number in the bank. Play it below.",
+            ));
+            out.push(flow::row(
+                "Play it",
+                "",
+                "Plays this sound now.",
+                Kind::Do(Act::Move(Do::PlaySound(c.index))),
+            ));
+            frame_rows(&file, &v, &at, &mut out);
+            let mut vp = at.clone();
+            vp.push(Seg::Key("volume"));
+            out.push(number_row(
+                &file,
+                "Volume",
+                &v,
+                vp,
+                0.1,
+                [0., 2.],
+                1.,
+                false,
+                None,
+                "Preview only: the game's sound trigger has no volume of its own.",
+            ));
+        }
+        Track::Movement => {
+            let mut pp = at.clone();
+            pp.push(Seg::Key("push"));
+            for (i, label) in [(2, "Forward"), (1, "Up"), (0, "Side")] {
+                let mut path = pp.clone();
+                path.push(Seg::At(i));
+                out.push(number_row(
+                    &file,
+                    label,
+                    &v,
+                    path,
+                    10.,
+                    [-3000., 3000.],
+                    0.,
+                    false,
+                    Some((pp.clone(), json!([0, 0, 0]))),
+                    "How far Sora is pushed over the clip, easing out, in his facing.",
+                ));
+            }
+            frame_rows(&file, &v, &at, &mut out);
+        }
+        Track::Rule => {
+            let mut kp = at.clone();
+            kp.push(Seg::Key("kind"));
+            out.push(pick_row(
+                &file,
+                "Rule",
+                match item.get("kind").and_then(Value::as_str) {
+                    Some("invincible") => "Cannot be hurt",
+                    Some("next_press") => "Next press",
+                    Some("can_act") => "Can act again",
+                    _ => "not set",
+                }
+                .into(),
+                kp,
+                vec![
+                    opt("Cannot be hurt", "Range trigger 27", json!("invincible")),
+                    opt(
+                        "Next press",
+                        "The combo's next press is taken (11)",
+                        json!("next_press"),
+                    ),
+                    opt(
+                        "Can act again",
+                        "Other moves may start (1)",
+                        json!("can_act"),
+                    ),
+                ],
+                "A window of the motion's own triggers.",
+            ));
+            frame_rows(&file, &v, &at, &mut out);
+        }
+        Track::Animation => {}
+    }
+    out.push(flow::head(""));
+    out.push(delete_row(c));
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Drawing.
+
+pub fn draw(k: &Kit, c: &mut Ctx) {
+    let Some(l) = lay(k) else { return };
+    let Some((file, make)) = open(k) else { return };
+    let v = pages::load(&file);
+    let shown = clips(k, &v, make);
+    palette(k, c, l.palette);
+    stage(k, c, l.stage, &v, make);
+    if k.builder.nodes {
+        nodes(k, c, l.timeline, &shown, make);
+    } else {
+        timeline(k, c, l.timeline, &v, make, &shown);
+    }
+    inspector(k, c, l.inspector, make, &shown);
+    // The preset being carried, under the mouse.
+    if let (Some(cr), Some(at)) = (&k.builder.carry, c.mouse)
+        && cr.live
+        && let Some(item) = items(k, cr.tab).get(cr.item)
+    {
+        let w = 190.;
+        let r = [at[0] + 12., at[1] + 8., w, 40.];
+        c.round(grow(r, 1.), 8., item.track.colour(), 0.9);
+        c.round(r, 7., theme::RAISED, 0.96);
+        c.round(
+            [r[0] + 8., r[1] + 10., 4., 20.],
+            2.,
+            item.track.colour(),
+            1.,
+        );
+        let name = c.fit(Face::Body, 13., &item.name, w - 28.);
+        c.write(
+            Face::Body,
+            13.,
+            [r[0] + 20., r[1] + 4.],
+            0.,
+            &name,
+            theme::INK,
+            1.,
+        );
+        let hint = if inside(l.stage, at) {
+            if item.placed {
+                "Drop on a bone or the floor"
+            } else {
+                "Drop to add at the playhead"
+            }
+        } else if inside(l.timeline, at) {
+            "Drop on the timeline"
+        } else {
+            "Drag onto the stage or the timeline"
+        };
+        c.write(
+            Face::Plain,
+            11.,
+            [r[0] + 20., r[1] + 22.],
+            0.,
+            hint,
+            theme::SOFT,
+            1.,
+        );
+    }
+}
+
+fn palette(k: &Kit, c: &mut Ctx, r: Rect) {
+    c.panel(r, theme::BG_LOW);
+    c.label([r[0] + 14., r[1] + 12.], "Presets");
+    // The tabs: one segmented row across the panel.
+    let y = r[1] + 34.;
+    let bar = [r[0] + 10., y, r[2] - 20., 28.];
+    c.round(bar, 7., theme::PANEL, 1.);
+    let w = bar[2] / TABS.len() as f32;
+    for (i, word) in TABS.iter().enumerate() {
+        let tr = [bar[0] + i as f32 * w + 2., y + 2., w - 4., 24.];
+        let on = k.builder.tab == i as u8;
+        let (hot, _) = c.hit(tr, Ui::Build(Do::Tab(i as u8)), 6.);
+        let tr = c.pressed(tr, hot, &format!("tab{i}"));
+        if on {
+            c.round(tr, 5., theme::SELECT, 1.);
+        } else if hot {
+            c.round(tr, 5., theme::RAISED, 1.);
+        }
+        let size = if w < 54. { 11.5 } else { 12.5 };
+        c.write(
+            Face::Body,
+            size,
+            [tr[0] + tr[2] / 2., c.mid(tr[1], tr[3], size)],
+            0.5,
+            word,
+            if on { theme::INK } else { theme::SOFT },
+            1.,
+        );
+    }
+    let top = y + 40.;
+    let list = items(k, k.builder.tab);
+    let hint = match k.builder.tab {
+        1 if list.is_empty() => "Reading the game's sound banks...",
+        _ => "Drag onto the stage or the timeline, or click to add at the playhead.",
+    };
+    let hint_h = c.para(
+        Face::Plain,
+        11.5,
+        [r[0] + 14., top],
+        r[2] - 28.,
+        hint,
+        theme::FAINT,
+        3,
+    );
+    let cards_top = top + hint_h + 8.;
+    let bottom = r[1] + r[3] - 8.;
+    let first = k.builder.palette_scroll.max(0.);
+    let mut drawn = Vec::new();
+    for (i, item) in list.iter().enumerate() {
+        let y = cards_top + i as f32 * (CARD_H + 6.) - first;
+        if y + CARD_H < cards_top || y > bottom {
+            continue;
+        }
+        let cr = [r[0] + 10., y, r[2] - 20., CARD_H];
+        if cr[1] < cards_top - 0.5 || cr[1] + cr[3] > bottom + 0.5 {
+            continue;
+        }
+        drawn.push((cr, i));
+        let hot = c.mouse.is_some_and(|m| inside(cr, m)) && k.builder.carry.is_none();
+        let taken = k
+            .builder
+            .carry
+            .as_ref()
+            .is_some_and(|cr| cr.item == i && cr.live);
+        let cr = c.pressed(cr, hot, &format!("card{}:{i}", k.builder.tab));
+        c.round(
+            cr,
+            7.,
+            if hot { 0x323236 } else { theme::PANEL },
+            if taken { 0.5 } else { 1. },
+        );
+        c.round(
+            [cr[0] + 8., cr[1] + 12., 4., cr[3] - 24.],
+            2.,
+            item.track.colour(),
+            1.,
+        );
+        let name = c.fit(Face::Body, 13.5, &item.name, cr[2] - 30.);
+        c.write(
+            Face::Body,
+            13.5,
+            [cr[0] + 20., cr[1] + 8.],
+            0.,
+            &name,
+            theme::INK,
+            1.,
+        );
+        let detail = c.fit(Face::Plain, 11.5, &item.detail, cr[2] - 30.);
+        c.write(
+            Face::Plain,
+            11.5,
+            [cr[0] + 20., cr[1] + 28.],
+            0.,
+            &detail,
+            theme::SOFT,
+            1.,
+        );
+        if hot {
+            c.icon(
+                Icon::Handle,
+                [cr[0] + cr[2] - 14., cr[1] + cr[3] / 2.],
+                11.,
+                theme::FAINT,
+                1.,
+            );
+        }
+    }
+    if let Ok(mut cards) = CARDS.lock() {
+        *cards = drawn;
+    }
+    let content = list.len() as f32 * (CARD_H + 6.);
+    if content > bottom - cards_top {
+        let track = [r[0] + r[2] - 6., cards_top, 3., bottom - cards_top];
+        let thumb = (track[3] * track[3] / content).max(20.);
+        let at =
+            track[1] + (track[3] - thumb) * (first / (content - track[3]).max(1.)).clamp(0., 1.);
+        c.round([track[0], at, 3., thumb], 1.5, theme::LINE, 1.);
+    }
+}
+
+/// The palette's cards as last drawn: where each is and its place.
+static CARDS: Mutex<Vec<(Rect, usize)>> = Mutex::new(Vec::new());
+
+fn card_at(_k: &Kit, _r: Rect, at: [f32; 2]) -> Option<usize> {
+    CARDS
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(r, _)| inside(*r, at))
+        .map(|(_, i)| *i)
+}
+
+/// The stage's drawing stays inside the stage: points are kept to it.
+static CLIP: Mutex<Option<Rect>> = Mutex::new(None);
+
+fn kept(p: [f32; 2]) -> [f32; 2] {
+    match CLIP.lock().ok().and_then(|c| *c) {
+        Some(r) => [p[0].clamp(r[0], r[0] + r[2]), p[1].clamp(r[1], r[1] + r[3])],
+        None => p,
+    }
+}
+
+fn shown_in_clip(p: [f32; 2]) -> bool {
+    CLIP.lock()
+        .ok()
+        .and_then(|c| *c)
+        .is_none_or(|r| inside(r, p))
+}
+
+/// An ellipse's outline (`rx` across, `ry` up and down).
+fn ellipse(c: &mut Ctx, at: [f32; 2], rx: f32, ry: f32, width: f32, colour: u32, alpha: f32) {
+    let n = 40;
+    let pt = |i: usize| {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        [at[0] + rx * a.cos(), at[1] + ry * a.sin()]
+    };
+    for i in 0..n {
+        let (a, b) = (pt(i), pt(i + 1));
+        if shown_in_clip(a) && shown_in_clip(b) {
+            c.line(a, b, width, rgba(colour, alpha));
+        }
+    }
+}
+
+fn disc(c: &mut Ctx, at: [f32; 2], rx: f32, ry: f32, colour: u32, alpha: f32) {
+    let n = 40;
+    let pt = |i: usize| {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        kept([at[0] + rx * a.cos(), at[1] + ry * a.sin()])
+    };
+    let centre = kept(at);
+    for i in 0..n {
+        c.tri([centre, pt(i), pt(i + 1)], rgba(colour, alpha));
+    }
+}
+
+/// A hitbox's shape on the stage: centre and half sizes on the picture.
+fn hit_shape(k: &Kit, cam: &Cam, item: &Value) -> Option<([f32; 2], f32, f32, Vec3)> {
+    let s = item.get("shape").filter(|s| s.is_object())?;
+    let centre = placed_at(k, item, Track::Hitbox)?;
+    let (at, _) = cam.screen(centre)?;
+    let r = s.get("radius").and_then(Value::as_f64).unwrap_or(40.) as f32;
+    let h = s
+        .get("height")
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::from(r)) as f32;
+    let u = cam.units(centre);
+    Some((at, r / u, h / u, centre))
+}
+
+fn stage(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make) {
+    c.panel(r, theme::BG_LOW);
+    let (pic, cam) = picture(k, r);
+    let p = &k.preview;
+    if let (Some(sheet), true) = (p.sheet, p.status.is_empty()) {
+        c.picture(grow(r, -1.), sheet, p.size);
+        super::preview::shown_at(grow(r, -1.), c.px);
+    } else {
+        let words = if p.status.is_empty() {
+            "Setting the stage..."
+        } else {
+            p.status.as_str()
+        };
+        c.para(
+            Face::Plain,
+            13.,
+            [r[0] + 16., r[1] + 16.],
+            r[2] - 32.,
+            words,
+            theme::SOFT,
+            3,
+        );
+    }
+    let carrying = k.builder.carry.as_ref().filter(|cr| cr.live);
+    let over = c.mouse.is_some_and(|m| inside(r, m));
+    if let Some(cr) = carrying
+        && let Some(item) = items(k, cr.tab).get(cr.item)
+    {
+        // The drop target lights up.
+        let colour = item.track.colour();
+        let a = if over { 0.9 } else { 0.35 };
+        for edge in [
+            [r[0], r[1], r[2], 2.],
+            [r[0], r[1] + r[3] - 2., r[2], 2.],
+            [r[0], r[1], 2., r[3]],
+            [r[0] + r[2] - 2., r[1], 2., r[3]],
+        ] {
+            c.fill(edge, colour, a);
+        }
+    }
+    let Some(cam) = cam else { return };
+    if let Ok(mut clip) = CLIP.lock() {
+        *clip = Some(grow(r, -2.));
+    }
+    stage_marks(k, c, r, pic, &cam, v, make);
+    if let Ok(mut clip) = CLIP.lock() {
+        *clip = None;
+    }
+}
+
+fn stage_marks(k: &Kit, c: &mut Ctx, r: Rect, pic: Rect, cam: &Cam, v: &Value, make: Make) {
+    let cam = *cam;
+    let p = &k.preview;
+    let carrying = k.builder.carry.as_ref().filter(|cr| cr.live);
+    // The dummy's name under it.
+    if let Some((at, _)) = cam.screen(super::preview::DUMMY_AT) {
+        c.write(
+            Face::Plain,
+            11.5,
+            [at[0], at[1] + 6.],
+            0.5,
+            "Target",
+            theme::FAINT,
+            1.,
+        );
+    }
+    let tick = p.tick;
+    let sel = &k.builder.sel;
+    // Bones to drop on while a placed preset is carried or a placed clip
+    // is dragged.
+    let placing = carrying
+        .is_some_and(|cr| items(k, cr.tab).get(cr.item).is_some_and(|i| i.placed))
+        || matches!(k.builder.drag, Some(Drag::Stage(StageDrag::Move { .. })));
+    if placing && let Some(m) = c.mouse.filter(|m| inside(pic, *m)) {
+        let near = snap_bone(k, &cam, m, 18.);
+        for (i, b) in p.bones.iter().enumerate() {
+            if let Some((at, _)) = cam.screen(*b).filter(|(s, _)| shown_in_clip(*s)) {
+                let hand = Some(i) == p.hand_bone;
+                c.round(
+                    [at[0] - 2., at[1] - 2., 4., 4.],
+                    2.,
+                    if hand { theme::SKY } else { theme::SOFT },
+                    0.55,
+                );
+            }
+        }
+        if let Some(tip) = p.tip
+            && let Some((at, _)) = cam.screen(tip)
+        {
+            c.round([at[0] - 3., at[1] - 3., 6., 6.], 3., theme::SKY, 0.8);
+        }
+        if let Some((word, b)) = near
+            && let Some((at, _)) = cam.screen(b)
+        {
+            ellipse(c, at, 9., 9., 2., theme::INK, 0.95);
+            let words = match &word {
+                Value::String(s) if s == "hand" => "Keyblade hand".to_owned(),
+                Value::String(s) if s == "tip" => "Blade tip".to_owned(),
+                other => format!("Bone {other}"),
+            };
+            let w = c.measure(Face::Body, 12., &words) + 14.;
+            let tag = [at[0] - w / 2., at[1] - 32., w, 20.];
+            c.round(tag, 5., 0x111113, 0.92);
+            c.write(
+                Face::Body,
+                12.,
+                [at[0], tag[1] + 2.],
+                0.5,
+                &words,
+                theme::INK,
+                1.,
+            );
+        } else if let Some(fl) = cam.floor(m)
+            && let Some((at, _)) = cam.screen(fl)
+        {
+            ellipse(c, at, 12., 4., 1.5, theme::SOFT, 0.8);
+        }
+    }
+    // Hitboxes: their shapes, filled while they hit at the playhead.
+    let live = |clip: Clip, item: &Value| -> Value {
+        match &k.builder.live {
+            Some((c, v)) if *c == clip => v.clone(),
+            _ => item.clone(),
+        }
+    };
+    if let Some(hits) = v.get("hits").and_then(Value::as_array) {
+        for (i, item) in hits.iter().enumerate() {
+            let clip = Clip {
+                track: Track::Hitbox,
+                index: i,
+            };
+            let item = &live(clip, item);
+            let f = frames_of(item).unwrap_or([0., 0.]);
+            let live = tick >= f[0] && tick <= f[1] + 1.;
+            let chosen = sel.contains(&clip);
+            let colour = Track::Hitbox.colour();
+            match hit_shape(k, &cam, item) {
+                Some((at, rx, ry, _)) => {
+                    if live {
+                        disc(c, at, rx, ry, colour, 0.22);
+                    }
+                    ellipse(
+                        c,
+                        at,
+                        rx,
+                        ry,
+                        if chosen { 2. } else { 1.4 },
+                        colour,
+                        if chosen || live { 0.95 } else { 0.5 },
+                    );
+                    // Its middle line, so it reads as a volume.
+                    ellipse(
+                        c,
+                        at,
+                        rx,
+                        ry * 0.22,
+                        1.,
+                        colour,
+                        if chosen { 0.6 } else { 0.25 },
+                    );
+                    if chosen {
+                        for h in [[at[0] + rx, at[1]], [at[0], at[1] - ry]] {
+                            if !shown_in_clip(h) {
+                                continue;
+                            }
+                            let hr = [h[0] - 5., h[1] - 5., 10., 10.];
+                            c.round(grow(hr, 1.), 3., 0x111113, 0.9);
+                            c.round(hr, 2.5, theme::INK, 1.);
+                        }
+                        // The size while a handle is held.
+                        if matches!(k.builder.drag, Some(Drag::Stage(StageDrag::Resize { .. })))
+                            && let Some(s) = item.get("shape")
+                        {
+                            let words = format!(
+                                "{:.0} wide · {:.0} tall",
+                                s.get("radius").and_then(Value::as_f64).unwrap_or(0.) * 2.,
+                                s.get("height").and_then(Value::as_f64).unwrap_or(0.) * 2.
+                            );
+                            let w = c.measure(Face::Body, 12., &words) + 14.;
+                            let tag = kept([at[0] - w / 2., at[1] - ry - 30.]);
+                            let tag = [tag[0], tag[1], w, 20.];
+                            c.round(tag, 5., 0x111113, 0.92);
+                            c.write(
+                                Face::Body,
+                                12.,
+                                [tag[0] + w / 2., tag[1] + 2.],
+                                0.5,
+                                &words,
+                                theme::INK,
+                                1.,
+                            );
+                        }
+                    }
+                }
+                None if live || chosen => {
+                    // A Keyblade hit: the blade from hand to tip.
+                    let hand = p.hand_bone.and_then(|b| p.bones.get(b).copied());
+                    if let (Some(hand), Some(tip)) = (hand, p.tip)
+                        && let (Some((a, _)), Some((b, _))) = (cam.screen(hand), cam.screen(tip))
+                        && shown_in_clip(a)
+                        && shown_in_clip(b)
+                    {
+                        c.line(
+                            a,
+                            b,
+                            if live { 9. } else { 5. },
+                            rgba(colour, if live { 0.45 } else { 0.25 }),
+                        );
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    // Effects: a mark where each starts; the chosen one is named.
+    if let Some(fx) = v.get("effects").and_then(Value::as_array) {
+        for (i, item) in fx.iter().enumerate() {
+            let clip = Clip {
+                track: Track::Effect,
+                index: i,
+            };
+            let item = &live(clip, item);
+            let Some(p3) = placed_at(k, item, Track::Effect) else {
+                continue;
+            };
+            let Some((at, _)) = cam.screen(p3) else {
+                continue;
+            };
+            let chosen = sel.contains(&clip);
+            let colour = Track::Effect.colour();
+            let s = if chosen { 7. } else { 5. };
+            let pts = [
+                [at[0], at[1] - s],
+                [at[0] + s, at[1]],
+                [at[0], at[1] + s],
+                [at[0] - s, at[1]],
+            ];
+            c.tri(
+                [pts[0], pts[1], pts[2]],
+                rgba(colour, if chosen { 1. } else { 0.75 }),
+            );
+            c.tri(
+                [pts[0], pts[2], pts[3]],
+                rgba(colour, if chosen { 1. } else { 0.75 }),
+            );
+            if chosen {
+                ellipse(c, at, s + 5., s + 5., 1.5, colour, 0.8);
+                let words = effect_name(k, item.get("file").and_then(Value::as_str).unwrap_or(""));
+                let w = c.measure(Face::Body, 12., &words) + 14.;
+                let tag = [at[0] - w / 2., at[1] - s - 30., w, 20.];
+                c.round(tag, 5., 0x111113, 0.9);
+                c.write(
+                    Face::Body,
+                    12.,
+                    [at[0], tag[1] + 2.],
+                    0.5,
+                    &words,
+                    theme::INK,
+                    1.,
+                );
+            }
+        }
+    }
+    // What the stage takes.
+    let (ok, _) = reach(make, Track::Effect);
+    let help = if ok {
+        "Drag to turn · wheel to zoom · drag a shape to move it"
+    } else {
+        "Drag to turn · wheel to zoom · effects, hits and sounds of a spell are preview only"
+    };
+    c.write(
+        Face::Plain,
+        11.5,
+        [r[0] + r[2] - 12., r[1] + 10.],
+        1.,
+        help,
+        theme::FAINT,
+        1.,
+    );
+    let rate = match k.builder.rate {
+        x if x > 0.75 => "",
+        x if x > 0.375 => " · half speed",
+        _ => " · quarter speed",
+    };
+    let words = format!("{:.0} / {:.0}{rate}", tick.floor(), p.ticks);
+    c.write(
+        Face::Plain,
+        11.5,
+        [r[0] + 12., r[1] + 10.],
+        0.,
+        &words,
+        theme::SOFT,
+        1.,
+    );
+}
+
+fn timeline(k: &Kit, c: &mut Ctx, r: Rect, v: &Value, make: Make, shown: &[Shown]) {
+    c.panel(r, theme::BG_LOW);
+    header(k, c, r, make);
+    let g = geo(k, r, v, make);
+    let lanes_bottom = g.lane_y + LANE * TRACKS.len() as f32;
+    // The ruler: seconds, with marks every so many frames.
+    let ppf = g.px_per_frame();
+    let step = [1., 2., 5., 10., 15., 30., 60., 120., 300., 600.]
+        .into_iter()
+        .find(|s| s * ppf >= 54.)
+        .unwrap_or(600.);
+    let mut f = (g.first / step).floor() * step;
+    while f <= g.first + g.span {
+        let x = g.x(f);
+        if x >= g.lanes_x - 0.5 {
+            c.fill([x, g.ruler_y + 12., 1., RULER - 12.], theme::LINE, 1.);
+            let words = if step >= 15. {
+                format!("{:.2} s", f / FPS)
+            } else {
+                format!("{f:.0}")
+            };
+            c.write(
+                Face::Plain,
+                10.5,
+                [x + 3., g.ruler_y + 2.],
+                0.,
+                &words,
+                theme::FAINT,
+                1.,
+            );
+            c.fill(
+                [x, g.lane_y, 1., lanes_bottom - g.lane_y],
+                theme::LINE,
+                0.35,
+            );
+        }
+        f += step;
+    }
+    // The lanes.
+    let carrying = k
+        .builder
+        .carry
+        .as_ref()
+        .filter(|cr| cr.live)
+        .and_then(|cr| items(k, cr.tab).get(cr.item).map(|i| i.track));
+    for track in TRACKS {
+        let y = g.lane(track);
+        let (ok, why) = reach(make, track);
+        let lit = carrying == Some(track);
+        c.fill([r[0] + 1., y, r[2] - 2., 1.], theme::LINE, 0.6);
+        if lit {
+            c.fill(
+                [g.lanes_x, y + 1., g.lanes_w, LANE - 1.],
+                track.colour(),
+                0.12,
+            );
+        }
+        c.round([r[0] + 12., y + 9., 10., 10.], 3., track.colour(), 1.);
+        c.write(
+            Face::Body,
+            12.5,
+            [r[0] + 28., c.mid(y, LANE, 12.5)],
+            0.,
+            track.word(),
+            theme::SOFT,
+            1.,
+        );
+        if !ok {
+            let tag = [r[0] + LABEL_W - 26., y + 7., 18., 14.];
+            c.round(tag, 4., theme::RAISED, 1.);
+            c.write(
+                Face::Bold,
+                9.5,
+                [tag[0] + 9., tag[1] + 0.5],
+                0.5,
+                "P",
+                theme::FAINT,
+                1.,
+            );
+            c.cuts
+                .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
+        } else {
+            c.cuts
+                .push(([r[0] + 8., y, LABEL_W - 8., LANE], why.into()));
+        }
+    }
+    // The clips.
+    let now = k.now;
+    let drag = match &k.builder.drag {
+        Some(Drag::Clips(d)) => Some(d),
+        _ => None,
+    };
+    for s in shown {
+        let mut f = s.frames;
+        if let Some(d) = drag
+            && let Some((_, from)) = d.from.iter().find(|(c, _)| *c == s.clip)
+        {
+            f = dragged(d, *from, k);
+        }
+        if let Some((_, off, at)) = k.builder.settle.iter().find(|(c, ..)| *c == s.clip)
+            && now - at < SETTLE
+        {
+            let t = theme::ease_out((now - at) / SETTLE);
+            f = [f[0] + off * (1. - t), f[1] + off * (1. - t)];
+        }
+        let y = g.lane(s.clip.track) + 4.;
+        let (x0, x1) = (
+            g.x(f[0]).max(g.lanes_x),
+            g.x(f[1]).min(g.lanes_x + g.lanes_w),
+        );
+        if x1 < g.lanes_x || x0 > g.lanes_x + g.lanes_w {
+            continue;
+        }
+        let cr = [x0, y, (x1 - x0).max(6.), LANE - 8.];
+        let chosen = k.builder.sel.contains(&s.clip);
+        let colour = s.clip.track.colour();
+        let hot = c.mouse.is_some_and(|m| inside(cr, m));
+        c.round(
+            cr,
+            5.,
+            colour,
+            if chosen {
+                0.92
+            } else if hot {
+                0.62
+            } else {
+                0.48
+            },
+        );
+        if chosen {
+            c.round([cr[0], cr[1] + cr[3] - 2., cr[2], 2.], 1., theme::INK, 0.9);
+        }
+        if (hot || chosen)
+            && cr[2] > 22.
+            && (s.clip.track != Track::Animation || make == Make::Ability)
+        {
+            for x in [cr[0] + 2., cr[0] + cr[2] - 5.] {
+                if s.clip.track == Track::Animation && x < cr[0] + 4. {
+                    continue;
+                }
+                c.round([x, cr[1] + 4., 3., cr[3] - 8.], 1.5, 0x111113, 0.55);
+            }
+        }
+        let ink = if chosen { 0x111113 } else { theme::INK };
+        let words = if s.detail.is_empty() || cr[2] < 120. {
+            s.name.clone()
+        } else {
+            format!("{} · {}", s.name, s.detail)
+        };
+        if cr[2] > 26. {
+            let words = c.fit(Face::Body, 11.5, &words, cr[2] - 14.);
+            c.write(
+                Face::Body,
+                11.5,
+                [cr[0] + 8., c.mid(cr[1], cr[3], 11.5)],
+                0.,
+                &words,
+                ink,
+                1.,
+            );
+        }
+    }
+    // A snap: a short guide on the frame it took.
+    if let Some((f, at)) = k.builder.snapped
+        && now - at < 0.2
+    {
+        let x = g.x(f);
+        let a = 1. - (now - at) / 0.2;
+        c.fill(
+            [x - 0.5, g.lane_y, 1.5, lanes_bottom - g.lane_y],
+            theme::INK,
+            0.55 * a,
+        );
+    }
+    // The playhead.
+    let x = g.x(k.preview.tick);
+    if x >= g.lanes_x - 1. && x <= g.lanes_x + g.lanes_w + 1. {
+        c.fill(
+            [x - 1., g.ruler_y + 4., 2., lanes_bottom - g.ruler_y - 4.],
+            theme::SKY,
+            1.,
+        );
+        c.tri(
+            [
+                [x - 6., g.ruler_y + 2.],
+                [x + 6., g.ruler_y + 2.],
+                [x, g.ruler_y + 10.],
+            ],
+            rgba(theme::SKY, 1.),
+        );
+    }
+}
+
+/// The frames a dragged clip shows: moved, or one end trimmed; past the
+/// timeline's start it resists instead of stopping.
+fn dragged(d: &ClipDrag, from: [f32; 2], _k: &Kit) -> [f32; 2] {
+    let resist = |x: f32| if x >= 0. { x } else { -(-x * 6.) / (6. + -x) };
+    match d.part {
+        0 => [resist((from[0] + d.delta).min(from[1] - 1.)), from[1]],
+        1 => [from[0], (from[1] + d.delta).max(from[0] + 1.)],
+        _ => {
+            let start = from[0] + d.delta;
+            let shown = resist(start);
+            [shown, shown + (from[1] - from[0])]
+        }
+    }
+}
+
+fn header(k: &Kit, c: &mut Ctx, r: Rect, make: Make) {
+    let y = r[1] + 6.;
+    let p = &k.preview;
+    c.icon_button(
+        [r[0] + 8., y, 30., 28.],
+        if p.playing { Icon::Stop } else { Icon::Play },
+        if p.playing {
+            "Pause (Space)"
+        } else {
+            "Play (Space)"
+        },
+        false,
+        Some(Ui::Build(Do::Play)),
+    );
+    let mut x = r[0] + 46.;
+    let lw = c.chip_width("Loop") - 6.;
+    c.chip(
+        [x, y + 2., lw, 24.],
+        "Loop",
+        k.builder.loop_on,
+        Some(Ui::Build(Do::Loop)),
+    );
+    x += lw + 6.;
+    let rate = match k.builder.rate {
+        x if x > 0.75 => "1×",
+        x if x > 0.375 => "½×",
+        _ => "¼×",
+    };
+    let rw = 40.;
+    c.chip(
+        [x, y + 2., rw, 24.],
+        rate,
+        k.builder.rate < 1.,
+        Some(Ui::Build(Do::Rate)),
+    );
+    x += rw + 14.;
+    let secs = format!("{:.2} s · frame {:.0}", p.tick / FPS, p.tick.floor());
+    c.write(
+        Face::Plain,
+        12.,
+        [x, c.mid(y, 28., 12.)],
+        0.,
+        &secs,
+        theme::SOFT,
+        1.,
+    );
+    // The two views and the code, on the right.
+    let mut rx = r[0] + r[2] - 8.;
+    for (label, d) in [("Paste code", Do::PasteCode), ("Copy code", Do::CopyCode)] {
+        let w = c.measure(Face::Body, 14., label) + 22.;
+        rx -= w;
+        c.button([rx, y, w, 28.], label, None, Btn::Quiet, Some(Ui::Build(d)));
+        rx -= 4.;
+    }
+    rx -= 8.;
+    for (label, on) in [("Nodes", true), ("Timeline", false)] {
+        let w = c.chip_width(label) - 6.;
+        rx -= w;
+        c.chip(
+            [rx, y + 2., w, 24.],
+            label,
+            k.builder.nodes == on,
+            Some(Ui::Build(Do::Nodes(on))),
+        );
+        rx -= 4.;
+    }
+    if !k.builder.nodes {
+        let w = c.chip_width("Fit") - 6.;
+        rx -= w + 6.;
+        c.chip(
+            [rx, y + 2., w, 24.],
+            "Fit",
+            k.builder.view.is_none(),
+            Some(Ui::Build(Do::Fit)),
+        );
+    }
+    let _ = make;
+}
+
+/// The move as an ordered list of nodes: each clip by its start, with the
+/// waits between them.
+fn nodes(k: &Kit, c: &mut Ctx, r: Rect, shown: &[Shown], make: Make) {
+    c.panel(r, theme::BG_LOW);
+    header(k, c, r, make);
+    let mut order: Vec<&Shown> = shown.iter().collect();
+    order.sort_by(|a, b| {
+        a.frames[0].total_cmp(&b.frames[0]).then(
+            TRACKS
+                .iter()
+                .position(|t| *t == a.clip.track)
+                .cmp(&TRACKS.iter().position(|t| *t == b.clip.track)),
+        )
+    });
+    let left = r[0] + 14.;
+    let right = r[0] + r[2] - 14.;
+    let h = 76.;
+    let w = 156.;
+    let row_step = h + 14.;
+    let mut top = r[1] + T_HEAD + 10. - k.builder.node_scroll;
+    let mut x = left;
+    let mut last = 0.;
+    let shown_y = |y: f32| y >= r[1] + T_HEAD + 2. && y + h <= r[1] + r[3] - 4.;
+    for s in order {
+        let wait = s.frames[0] - last;
+        if wait >= 1. {
+            let words = format!("Wait {:.2} s", wait / FPS);
+            let ww = c.measure(Face::Plain, 11.5, &words) + 18.;
+            if x + ww > right {
+                x = left;
+                top += row_step;
+            }
+            let pr = [x, top + h / 2. - 12., ww, 24.];
+            if shown_y(top) {
+                c.round(pr, 12., theme::RAISED, 1.);
+                c.write(
+                    Face::Plain,
+                    11.5,
+                    [pr[0] + ww / 2., c.mid(pr[1], 24., 11.5)],
+                    0.5,
+                    &words,
+                    theme::SOFT,
+                    1.,
+                );
+                c.icon(
+                    Icon::Right,
+                    [pr[0] + ww + 9., top + h / 2.],
+                    8.,
+                    theme::FAINT,
+                    1.,
+                );
+            }
+            x += ww + 18.;
+            last = s.frames[0];
+        }
+        if x + w > right {
+            x = left;
+            top += row_step;
+        }
+        let cr = [x, top, w, h];
+        if shown_y(top) {
+            let chosen = k.builder.sel.contains(&s.clip);
+            let hot = c.mouse.is_some_and(|m| inside(cr, m));
+            let cr = c.pressed(cr, hot, &format!("node{:?}{}", s.clip.track, s.clip.index));
+            c.round(
+                cr,
+                8.,
+                if chosen {
+                    theme::SELECT
+                } else if hot {
+                    0x323236
+                } else {
+                    theme::PANEL
+                },
+                1.,
+            );
+            c.round([cr[0], cr[1], cr[2], 4.], 2., s.clip.track.colour(), 1.);
+            c.icon(
+                s.clip.track.icon(),
+                [cr[0] + 18., cr[1] + 22.],
+                12.,
+                s.clip.track.colour(),
+                1.,
+            );
+            c.write(
+                Face::Bold,
+                12.5,
+                [cr[0] + 32., cr[1] + 13.],
+                0.,
+                s.clip.track.one(),
+                theme::INK,
+                1.,
+            );
+            let name = c.fit(Face::Plain, 12., &s.name, cr[2] - 22.);
+            c.write(
+                Face::Plain,
+                12.,
+                [cr[0] + 12., cr[1] + 36.],
+                0.,
+                &name,
+                theme::SOFT,
+                1.,
+            );
+            if cr[3] >= 76. {
+                let line = if s.detail.is_empty() {
+                    format!("frames {:.0}-{:.0}", s.frames[0], s.frames[1])
+                } else {
+                    format!("{} · {:.0}-{:.0}", s.detail, s.frames[0], s.frames[1])
+                };
+                let line = c.fit(Face::Plain, 11., &line, cr[2] - 22.);
+                c.write(
+                    Face::Plain,
+                    11.,
+                    [cr[0] + 12., cr[1] + 56.],
+                    0.,
+                    &line,
+                    theme::FAINT,
+                    1.,
+                );
+            }
+            c.hit(cr, Ui::Build(Do::Select(Some(s.clip))), 8.);
+        }
+        x += w;
+        c.icon(Icon::Right, [x + 9., top + h / 2.], 8., theme::FAINT, 1.);
+        x += 18.;
+    }
+}
+
+fn inspector(k: &Kit, c: &mut Ctx, r: Rect, make: Make, shown: &[Shown]) {
+    c.panel(r, theme::BG_LOW);
+    let sel = k.builder.sel.first().copied();
+    let track = sel.map_or(Track::Animation, |s| s.track);
+    let title = match sel.and_then(|s| shown.iter().find(|x| x.clip == s)) {
+        Some(s) if s.clip.track != Track::Animation => s.name.clone(),
+        _ => match make {
+            Make::Ability => "Whole move".into(),
+            _ => "Whole spell".into(),
+        },
+    };
+    c.round(
+        [r[0] + 1., r[1] + 1., r[2] - 2., 4.],
+        2.,
+        track.colour(),
+        1.,
+    );
+    c.icon(
+        track.icon(),
+        [r[0] + 22., r[1] + 26.],
+        13.,
+        track.colour(),
+        1.,
+    );
+    let t = c.fit(Face::Bold, 15., &title, r[2] - 50.);
+    c.write(
+        Face::Bold,
+        15.,
+        [r[0] + 38., r[1] + 16.],
+        0.,
+        &t,
+        theme::INK,
+        1.,
+    );
+    let (ok, why) = reach(make, track);
+    let (icon, colour) = if ok {
+        (Icon::Check, theme::GOOD)
+    } else {
+        (Icon::Info, theme::WARN)
+    };
+    c.icon(icon, [r[0] + 20., r[1] + 52.], 10., colour, 1.);
+    let line_h = c.para(
+        Face::Plain,
+        11.5,
+        [r[0] + 32., r[1] + 44.],
+        r[2] - 44.,
+        why,
+        colour,
+        3,
+    );
+    let top = r[1] + 50. + line_h + 8.;
+    let row_h = 34.;
+    let bottom = r[1] + r[3] - 8.;
+    let fits = ((bottom - top) / row_h).max(1.) as usize;
+    let first = k.builder.ins_scroll.min(k.rows.len().saturating_sub(fits));
+    let label_w = (r[2] * 0.44).round();
+    for (line, i) in (first..k.rows.len()).take(fits).enumerate() {
+        let row = &k.rows[i];
+        let y = top + line as f32 * row_h;
+        let rr = [r[0] + 8., y, r[2] - 16., row_h - 4.];
+        if row.kind == Kind::Head {
+            if !row.label.is_empty() {
+                c.label([rr[0] + 6., y + 10.], &row.label);
+            }
+            continue;
+        }
+        let on = i == k.cursor;
+        let (hot, _) = c.hit(rr, Ui::Row(i), 6.);
+        let rr = c.pressed(rr, hot, &format!("ins{i}"));
+        c.round(
+            rr,
+            6.,
+            if on {
+                theme::SELECT
+            } else if hot {
+                theme::RAISED
+            } else {
+                theme::PANEL
+            },
+            1.,
+        );
+        if !row.help.is_empty() {
+            c.cuts.push((rr, row.help.clone()));
+        }
+        let action = matches!(row.kind, Kind::Do(_));
+        let label = c.fit(
+            Face::Plain,
+            12.5,
+            &row.label,
+            if action { rr[2] - 20. } else { label_w - 14. },
+        );
+        let ty = c.mid(rr[1], rr[3], 12.5);
+        c.write(
+            Face::Plain,
+            12.5,
+            [rr[0] + 10., ty],
+            0.,
+            &label,
+            if action { theme::SKY } else { theme::SOFT },
+            1.,
+        );
+        let typing = k.typing.as_ref().filter(|t| {
+            on && t.purpose.asks().is_none() && !matches!(t.purpose, super::Purpose::Ws(_))
+        });
+        let value = match typing {
+            Some(t) => format!("{}|", t.text),
+            None => row.value.clone(),
+        };
+        let numberish = matches!(row.kind, Kind::Number { .. });
+        let room = rr[2] - label_w - if numberish { 62. } else { 26. };
+        if !action {
+            let value = c.fit(Face::Body, 12.5, &value, room.max(20.));
+            c.write(
+                Face::Body,
+                12.5,
+                [rr[0] + label_w, ty],
+                0.,
+                &value,
+                if typing.is_some() {
+                    theme::SKY
+                } else {
+                    theme::INK
+                },
+                1.,
+            );
+        }
+        let end = rr[0] + rr[2];
+        match row.kind {
+            Kind::Number { .. } => {
+                for (n, (word, by)) in [("-", -1), ("+", 1)].into_iter().enumerate() {
+                    let b = [end - 56. + n as f32 * 27., rr[1] + 4., 24., rr[3] - 8.];
+                    let (hot, _) = c.hit(b, Ui::RowStep(i, by), 4.);
+                    let b = c.pressed(b, hot, &format!("ins{i}:{by}"));
+                    c.round(b, 4., if hot { 0x46464c } else { theme::RAISED }, 1.);
+                    c.write(
+                        Face::Bold,
+                        13.,
+                        [b[0] + 12., c.mid(b[1], b[3], 13.)],
+                        0.5,
+                        word,
+                        theme::INK,
+                        1.,
+                    );
+                }
+            }
+            Kind::Pick { .. } => c.icon(
+                Icon::Down,
+                [end - 14., rr[1] + rr[3] / 2.],
+                8.,
+                theme::SOFT,
+                1.,
+            ),
+            _ => {}
+        }
+    }
+    if k.rows.len() > fits {
+        let n = k.rows.len() as f32;
+        let track = [r[0] + r[2] - 5., top, 3., fits as f32 * row_h];
+        let thumb = (track[3] * fits as f32 / n).max(16.);
+        let at = track[1] + (track[3] - thumb) * first as f32 / (n - fits as f32).max(1.);
+        c.round([track[0], at, 3., thumb], 1.5, theme::LINE, 1.);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The mouse.
+
+fn snap_candidates(k: &Kit, v: &Value, make: Make, moving: &[Clip]) -> Vec<f32> {
+    let mut out = vec![0., k.preview.tick.round()];
+    for s in clips(k, v, make) {
+        if !moving.contains(&s.clip) {
+            out.extend(s.frames);
+        }
+    }
+    out
+}
+
+/// The mouse in the builder; true when it took it.
+pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
+    let Some(l) = lay(k) else { return false };
+    let Some(at) = m.at else { return false };
+    let Some((file, make)) = open(k) else {
+        return false;
+    };
+    // A preset carried from the palette.
+    if let Some(mut cr) = k.builder.carry.take() {
+        if !cr.live && (at[0] - cr.from[0]).hypot(at[1] - cr.from[1]) > 4. {
+            cr.live = true;
+        }
+        if m.down && !m.released {
+            k.builder.carry = Some(cr);
+            return true;
+        }
+        let Some(item) = items(k, cr.tab).get(cr.item).cloned() else {
+            return true;
+        };
+        if !cr.live {
+            // A click: at the playhead, on the hand for placed presets.
+            let tick = k.preview.tick;
+            add(k, &item, tick, None);
+            return true;
+        }
+        let v = pages::load(&file);
+        if inside(l.stage, at) {
+            let (_, cam) = picture(k, l.stage);
+            let place = if item.placed && !m.alt {
+                cam.and_then(|cam| {
+                    snap_bone(k, &cam, at, 18.)
+                        .map(|(w, _)| (w, Vec3::ZERO))
+                        .or_else(|| {
+                            cam.floor(at)
+                                .map(|f| (json!("caster"), Vec3::new(f.x, 0., f.z)))
+                        })
+                })
+            } else {
+                None
+            };
+            let tick = k.preview.tick;
+            add(k, &item, tick, place);
+        } else if inside(l.timeline, at) && !k.builder.nodes {
+            let g = geo(k, l.timeline, &v, make);
+            let mut frame = g.frame(at[0]).max(0.).round();
+            if !m.alt {
+                for cand in snap_candidates(k, &v, make, &[]) {
+                    if (g.x(cand) - at[0]).abs() < 6. {
+                        frame = cand;
+                    }
+                }
+            }
+            add(k, &item, frame, None);
+        }
+        return true;
+    }
+    // A drag under way.
+    if let Some(drag) = k.builder.drag.take() {
+        let done = !m.down || m.released;
+        match drag {
+            Drag::Scrub => {
+                let v = pages::load(&file);
+                let g = geo(k, l.timeline, &v, make);
+                k.preview.tick = g.frame(at[0]).clamp(0., k.preview.ticks.max(1.)).round();
+                k.preview.playing = false;
+                if !done {
+                    k.builder.drag = Some(Drag::Scrub);
+                }
+            }
+            Drag::Clips(mut d) => {
+                let v = pages::load(&file);
+                let g = geo(k, l.timeline, &v, make);
+                d.raw = g.frame(at[0]) - d.grab;
+                let mut delta = d.raw.round();
+                // Snapping: an edge near another clip's edge, the playhead or
+                // the start (Alt: none).
+                let moving: Vec<Clip> = d.from.iter().map(|x| x.0).collect();
+                if !m.alt
+                    && let Some((c0, f0)) = d.from.first()
+                {
+                    let _ = c0;
+                    let edges: Vec<f32> = match d.part {
+                        0 => vec![f0[0]],
+                        1 => vec![f0[1]],
+                        _ => vec![f0[0], f0[1]],
+                    };
+                    let mut best: Option<(f32, f32)> = None;
+                    for cand in snap_candidates(k, &v, make, &moving) {
+                        for e in &edges {
+                            let px = (g.x(e + d.raw) - g.x(cand)).abs();
+                            if px < 7. && best.is_none_or(|b| px < b.0) {
+                                best = Some((px, cand - e));
+                            }
+                        }
+                    }
+                    if let Some((_, snapped)) = best {
+                        let at_frame = edges[0] + snapped;
+                        if k.builder
+                            .snapped
+                            .is_none_or(|s| s.0 != at_frame || (snapped - delta).abs() > 0.01)
+                            && (snapped - d.delta).abs() > 0.01
+                        {
+                            k.builder.snapped = Some((at_frame, k.now));
+                        }
+                        delta = snapped;
+                    }
+                }
+                d.moved |= delta != d.delta || d.raw.abs() > 0.5;
+                d.delta = delta;
+                if done {
+                    if d.moved {
+                        let new: Vec<(Clip, [f32; 2])> = d
+                            .from
+                            .iter()
+                            .map(|(c, f)| {
+                                let shown = dragged(&d, *f, k);
+                                let start = shown[0].max(0.);
+                                let fixed = [start, shown[1] + (start - shown[0])];
+                                if shown[0] < 0. {
+                                    k.builder.settle.push((*c, shown[0], k.now));
+                                }
+                                (*c, fixed)
+                            })
+                            .collect();
+                        commit_frames(k, &new);
+                    }
+                } else {
+                    k.builder.drag = Some(Drag::Clips(d));
+                }
+            }
+            Drag::Stage(s) => stage_drag(k, s, at, m, done, &l, &file),
+        }
+        return true;
+    }
+    if m.wheel != 0. {
+        if inside(l.timeline, at) && !k.builder.nodes {
+            let v = pages::load(&file);
+            let g = geo(k, l.timeline, &v, make);
+            let [first, span] = [g.first, g.span];
+            let full = total(k, &v, make);
+            if m.ctrl {
+                // Zoom about the mouse.
+                let f = g.frame(at[0]);
+                let span2 = (span * 0.82f32.powf(m.wheel)).clamp(8., full.max(60.) * 4.);
+                let first2 = f - (f - first) * span2 / span;
+                k.builder.view = Some([first2.max(-2.), span2]);
+            } else {
+                let first2 = (first - m.wheel * span * 0.1).clamp(-2., (full - span * 0.5).max(0.));
+                k.builder.view = Some([first2, span]);
+            }
+            return true;
+        }
+        if inside(l.timeline, at) && k.builder.nodes {
+            k.builder.node_scroll = (k.builder.node_scroll - m.wheel * 60.).max(0.);
+            return true;
+        }
+        if inside(l.palette, at) {
+            let count = items(k, k.builder.tab).len() as f32;
+            let most = (count * (CARD_H + 6.) - (l.palette[3] - 160.)).max(0.);
+            k.builder.palette_scroll = (k.builder.palette_scroll - m.wheel * 58.).clamp(0., most);
+            return true;
+        }
+        if inside(l.stage, at) {
+            k.preview.zoom =
+                (k.preview.zoom * if m.wheel > 0. { 1.12 } else { 1. / 1.12 }).clamp(0.3, 6.);
+            k.preview.dirty = true;
+            return true;
+        }
+        if inside(l.inspector, at) {
+            let by = if m.wheel > 0. { -2i32 } else { 2 };
+            k.builder.ins_scroll =
+                (k.builder.ins_scroll as i32 + by).clamp(0, k.rows.len() as i32) as usize;
+            return true;
+        }
+        return false;
+    }
+    if !m.pressed {
+        return false;
+    }
+    // Buttons and rows first.
+    if k.regions.iter().any(|(r, _)| inside(*r, at)) {
+        return false;
+    }
+    if inside(l.palette, at) {
+        if let Some(i) = card_at(k, l.palette, at) {
+            k.builder.carry = Some(Carry {
+                tab: k.builder.tab,
+                item: i,
+                from: at,
+                live: false,
+            });
+        }
+        return true;
+    }
+    let v = pages::load(&file);
+    if inside(l.timeline, at) && !k.builder.nodes {
+        let g = geo(k, l.timeline, &v, make);
+        if at[1] < g.lane_y {
+            k.builder.drag = Some(Drag::Scrub);
+            k.preview.playing = false;
+            k.preview.tick = g.frame(at[0]).clamp(0., k.preview.ticks.max(1.)).round();
+            return true;
+        }
+        for s in clips(k, &v, make).iter().rev() {
+            let y = g.lane(s.clip.track) + 4.;
+            let (x0, x1) = (g.x(s.frames[0]), g.x(s.frames[1]));
+            let cr = [x0 - 3., y, (x1 - x0).max(6.) + 6., LANE - 8.];
+            if !inside(cr, at) {
+                continue;
+            }
+            let part = if s.clip.track == Track::Animation {
+                if make == Make::Ability && at[0] > x1 - 7. {
+                    1
+                } else {
+                    3
+                }
+            } else if at[0] < x0 + 6. && x1 - x0 > 16. {
+                0
+            } else if at[0] > x1 - 6. {
+                1
+            } else {
+                2
+            };
+            if m.ctrl || m.shift {
+                if let Some(p) = k.builder.sel.iter().position(|c| *c == s.clip) {
+                    k.builder.sel.remove(p);
+                } else {
+                    k.builder.sel.push(s.clip);
+                }
+            } else if !k.builder.sel.contains(&s.clip) || part != 2 {
+                k.builder.sel = vec![s.clip];
+            }
+            k.cursor = 0;
+            k.builder.ins_scroll = 0;
+            super::refresh(k);
+            if part == 3 {
+                return true;
+            }
+            let all = clips(k, &v, make);
+            let from: Vec<(Clip, [f32; 2])> = if part == 2 {
+                k.builder
+                    .sel
+                    .iter()
+                    .filter(|c| c.track != Track::Animation)
+                    .filter_map(|c| all.iter().find(|x| x.clip == *c).map(|x| (*c, x.frames)))
+                    .collect()
+            } else {
+                vec![(s.clip, s.frames)]
+            };
+            let grab = g.frame(at[0]);
+            k.builder.drag = Some(Drag::Clips(ClipDrag {
+                part,
+                grab,
+                from,
+                raw: 0.,
+                delta: 0.,
+                moved: false,
+            }));
+            return true;
+        }
+        // Empty lane: scrub there and clear the choice.
+        k.builder.sel.clear();
+        super::refresh(k);
+        k.builder.drag = Some(Drag::Scrub);
+        k.preview.playing = false;
+        k.preview.tick = g.frame(at[0]).clamp(0., k.preview.ticks.max(1.)).round();
+        return true;
+    }
+    if inside(l.stage, at) {
+        let (_, cam) = picture(k, l.stage);
+        if let Some(cam) = cam {
+            // Handles of the chosen hitbox, then shapes and marks.
+            if let Some(c) = k
+                .builder
+                .sel
+                .first()
+                .copied()
+                .filter(|c| c.track == Track::Hitbox)
+                && let Some(item) = v.get("hits").and_then(|h| h.get(c.index))
+                && let Some((p, rx, ry, _)) = hit_shape(k, &cam, item)
+            {
+                for (axis, h) in [(0u8, [p[0] + rx, p[1]]), (1, [p[0], p[1] - ry])] {
+                    if (h[0] - at[0]).hypot(h[1] - at[1]) < 9. {
+                        k.builder.drag = Some(Drag::Stage(StageDrag::Resize {
+                            clip: c,
+                            axis,
+                            moved: false,
+                        }));
+                        return true;
+                    }
+                }
+            }
+            let mut best: Option<(f32, Clip, Vec3)> = None;
+            for track in [Track::Effect, Track::Hitbox] {
+                let Some(list) = v.get(track.list().unwrap_or("")).and_then(Value::as_array) else {
+                    continue;
+                };
+                for (i, item) in list.iter().enumerate() {
+                    let Some(p3) = placed_at(k, item, track) else {
+                        continue;
+                    };
+                    let Some((p, _)) = cam.screen(p3) else {
+                        continue;
+                    };
+                    let reach = match (track, hit_shape(k, &cam, item)) {
+                        (Track::Hitbox, Some((_, rx, ry, _))) => {
+                            let dx = (at[0] - p[0]) / rx.max(6.);
+                            let dy = (at[1] - p[1]) / ry.max(6.);
+                            if dx * dx + dy * dy > 1. {
+                                continue;
+                            }
+                            (dx * dx + dy * dy).sqrt() * 10. + 5.
+                        }
+                        _ => {
+                            let d = (at[0] - p[0]).hypot(at[1] - p[1]);
+                            if d > 12. {
+                                continue;
+                            }
+                            d
+                        }
+                    };
+                    if best.as_ref().is_none_or(|b| reach < b.0) {
+                        best = Some((reach, Clip { track, index: i }, p3));
+                    }
+                }
+            }
+            if let Some((_, clip, start)) = best {
+                k.builder.sel = vec![clip];
+                k.cursor = 0;
+                super::refresh(k);
+                k.builder.drag = Some(Drag::Stage(StageDrag::Move {
+                    clip,
+                    start,
+                    from: at,
+                    moved: false,
+                }));
+                return true;
+            }
+        }
+        k.builder.drag = Some(Drag::Stage(StageDrag::Orbit(at)));
+        return true;
+    }
+    false
+}
+
+fn stage_drag(k: &mut Kit, s: StageDrag, at: [f32; 2], m: Mouse, done: bool, l: &Lay, file: &Path) {
+    let (_, cam) = picture(k, l.stage);
+    match s {
+        StageDrag::Orbit(from) => {
+            k.preview.yaw -= (at[0] - from[0]) * 0.012;
+            k.preview.pitch = (k.preview.pitch + (at[1] - from[1]) * 0.01).clamp(-0.3, 1.3);
+            k.preview.dirty = true;
+            if !done {
+                k.builder.drag = Some(Drag::Stage(StageDrag::Orbit(at)));
+            }
+        }
+        StageDrag::Move {
+            clip,
+            start,
+            from,
+            moved,
+        } => {
+            let moved = moved || (at[0] - from[0]).hypot(at[1] - from[1]) > 2.;
+            if !done {
+                k.builder.drag = Some(Drag::Stage(StageDrag::Move {
+                    clip,
+                    start,
+                    from,
+                    moved,
+                }));
+                // Shown while held (1:1 with the mouse, or on the bone it
+                // snaps to): written on release.
+                if let Some(cam) = cam {
+                    let world = cam.slide(start, [at[0] - from[0], at[1] - from[1]]);
+                    let snap = if m.alt {
+                        None
+                    } else {
+                        snap_bone(k, &cam, at, 14.)
+                    };
+                    let v = pages::load(file);
+                    if let Some(item) = clip.track.list().and_then(|l| v.get(l)?.get(clip.index)) {
+                        let mut live = item.clone();
+                        let block = if clip.track == Track::Hitbox {
+                            live.get_mut("shape")
+                        } else {
+                            Some(&mut live)
+                        };
+                        if let Some(Value::Object(b)) = block {
+                            let (word, offset) = match snap {
+                                Some((w, _)) => (w, Vec3::ZERO),
+                                None => {
+                                    let word = b.get("at").cloned().unwrap_or(json!("caster"));
+                                    let off = world - anchor_at(k, Some(&word));
+                                    (word, off)
+                                }
+                            };
+                            b.insert("at".into(), word);
+                            b.insert("offset".into(), json!([offset.x, offset.y, offset.z]));
+                        }
+                        k.builder.live = Some((clip, live));
+                    }
+                }
+                return;
+            }
+            k.builder.live = None;
+            let (Some(cam), true) = (cam, moved) else {
+                return;
+            };
+            let world = cam.slide(start, [at[0] - from[0], at[1] - from[1]]);
+            let snap = if m.alt {
+                None
+            } else {
+                snap_bone(k, &cam, at, 14.)
+            };
+            let v = pages::load(file);
+            let Some(list) = clip.track.list() else {
+                return;
+            };
+            let Some(item) = v.get(list).and_then(|l| l.get(clip.index)) else {
+                return;
+            };
+            let block = if clip.track == Track::Hitbox {
+                item.get("shape").cloned().unwrap_or(json!({}))
+            } else {
+                item.clone()
+            };
+            let (word, offset) = match snap {
+                Some((w, _)) => (w, Vec3::ZERO),
+                None => {
+                    let word = block.get("at").cloned().unwrap_or(json!("caster"));
+                    (word.clone(), world - anchor_at(k, Some(&word)))
+                }
+            };
+            let off = tenths(offset);
+            change(k, |v| {
+                let Some(item) = v.get_mut(list).and_then(|l| l.get_mut(clip.index)) else {
+                    return;
+                };
+                let target = if clip.track == Track::Hitbox {
+                    item.get_mut("shape")
+                } else {
+                    Some(item)
+                };
+                if let Some(Value::Object(b)) = target {
+                    b.insert("at".into(), word);
+                    b.insert("offset".into(), off);
+                }
+            });
+        }
+        StageDrag::Resize { clip, axis, moved } => {
+            let Some(cam) = cam else { return };
+            let v = pages::load(file);
+            let Some(item) = v.get("hits").and_then(|h| h.get(clip.index)).cloned() else {
+                return;
+            };
+            let Some((p, _, _, centre)) = hit_shape(k, &cam, &item) else {
+                return;
+            };
+            let d = if axis == 0 {
+                (at[0] - p[0]).abs()
+            } else {
+                (p[1] - at[1]).abs()
+            };
+            let size = ((d * cam.units(centre)).max(4.) * 1.).round();
+            let key = if axis == 0 { "radius" } else { "height" };
+            if !done {
+                k.builder.drag = Some(Drag::Stage(StageDrag::Resize {
+                    clip,
+                    axis,
+                    moved: true,
+                }));
+                // The size shows live: written through the file each step
+                // only when let go; the shape follows the mouse meanwhile.
+                let mut live = item.clone();
+                if let Some(Value::Object(s)) = live.get_mut("shape") {
+                    s.insert(key.into(), json!(size));
+                }
+                k.builder.live = Some((clip, live));
+                return;
+            }
+            k.builder.live = None;
+            if moved {
+                change(k, |v| {
+                    if let Some(Value::Object(s)) = v
+                        .get_mut("hits")
+                        .and_then(|h| h.get_mut(clip.index))
+                        .and_then(|h| h.get_mut("shape"))
+                    {
+                        s.insert(key.into(), json!(size));
+                    }
+                });
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Keys.
+
+/// The builder's keys; true when one was taken.
+pub fn keys(
+    k: &mut Kit,
+    keys: &bevy::input::ButtonInput<bevy::input::keyboard::KeyCode>,
+    ctrl: bool,
+    shift: bool,
+) -> bool {
+    use bevy::input::keyboard::KeyCode;
+    if !active(k) || k.focus_visible {
+        return false;
+    }
+    let _ = shift;
+    if keys.just_pressed(KeyCode::Space) {
+        run(k, Do::Play);
+        return true;
+    }
+    let step = keys.just_pressed(KeyCode::ArrowRight) as i32
+        - keys.just_pressed(KeyCode::ArrowLeft) as i32;
+    if step != 0 && !ctrl {
+        k.preview.playing = false;
+        k.preview.tick = (k.preview.tick.round() + step as f32).clamp(0., k.preview.ticks.max(1.));
+        return true;
+    }
+    if keys.just_pressed(KeyCode::Home) {
+        k.preview.playing = false;
+        k.preview.tick = 0.;
+        return true;
+    }
+    if keys.just_pressed(KeyCode::End) {
+        k.preview.playing = false;
+        k.preview.tick = k.preview.ticks.max(1.);
+        return true;
+    }
+    let chosen: Vec<Clip> = k
+        .builder
+        .sel
+        .iter()
+        .copied()
+        .filter(|c| c.track != Track::Animation)
+        .collect();
+    if (keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace))
+        && !chosen.is_empty()
+    {
+        delete(k, &chosen);
+        return true;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyD) && !chosen.is_empty() {
+        duplicate(k);
+        return true;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyC) && !chosen.is_empty() {
+        if let Some((file, _)) = open(k) {
+            let v = pages::load(&file);
+            k.builder.clipboard = chosen
+                .iter()
+                .filter_map(|c| Some((c.track, v.get(c.track.list()?)?.get(c.index)?.clone())))
+                .collect();
+            super::say(k, Ok(format!("{} copied.", k.builder.clipboard.len())));
+        }
+        return true;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyV) {
+        if k.builder.clipboard.is_empty() {
+            let text = super::clipboard();
+            if text.starts_with(creator::moves::PREFIX) {
+                paste_code(k, &text);
+            }
+        } else {
+            let copies = k
+                .builder
+                .clipboard
+                .iter()
+                .map(|(t, v)| (*t, v.clone(), None))
+                .collect();
+            paste(k, copies);
+        }
+        return true;
+    }
+    if keys.just_pressed(KeyCode::Escape) && !k.builder.sel.is_empty() {
+        k.builder.sel.clear();
+        super::refresh(k);
+        return true;
+    }
+    false
+}
+
+/// [Test] A script's builder step (`build:...`).
+pub fn scripted(k: &mut Kit, what: &str) {
+    let mut parts = what.split(':');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("tab"), Some(n), _) => run(k, Do::Tab(n.parse().unwrap_or(0))),
+        (Some("add"), Some(n), _) => {
+            if let Some(item) = items(k, k.builder.tab).get(n.parse().unwrap_or(0)).cloned() {
+                let tick = k.preview.tick;
+                add(k, &item, tick, None);
+            }
+        }
+        (Some("sel"), Some(track), Some(n)) => {
+            let track = TRACKS
+                .into_iter()
+                .find(|t| t.word().to_lowercase().starts_with(&track.to_lowercase()))
+                .unwrap_or(Track::Hitbox);
+            run(
+                k,
+                Do::Select(Some(Clip {
+                    track,
+                    index: n.parse().unwrap_or(0),
+                })),
+            );
+        }
+        (Some("tick"), Some(n), _) => {
+            k.preview.playing = false;
+            k.preview.tick = n.parse().unwrap_or(0.);
+            k.preview.dirty = true;
+        }
+        (Some("nodes"), on, _) => run(k, Do::Nodes(on != Some("off"))),
+        (Some("zoom"), Some(a), Some(b)) => {
+            k.builder.view = Some([a.parse().unwrap_or(0.), b.parse().unwrap_or(60.)]);
+        }
+        (Some("code"), _, _) => run(k, Do::CopyCode),
+        _ => {}
+    }
+}
+
+/// [Test] Where a clip, a card or a shape is on screen, for scripted drags:
+/// `card:<n>`, `clip:<track>:<n>` (its middle), `bone:hand|tip`, `floor`
+/// (in front of the caster), `handle:<n>` (the chosen hitbox's side).
+pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
+    let l = lay(k)?;
+    let (file, make) = open(k)?;
+    let v = pages::load(&file);
+    let mut parts = what.split(':');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("card"), Some(n), _) => {
+            let n: f32 = n.parse().ok()?;
+            let probe = [l.palette[0] + 40., 0.];
+            let top = (0..2000)
+                .map(|y| [probe[0], l.palette[1] + y as f32])
+                .find(|p| card_at(k, l.palette, *p) == Some(0))?[1];
+            Some([probe[0], top + n * (CARD_H + 6.) + CARD_H / 2.])
+        }
+        (Some("clip"), Some(track), Some(n)) => {
+            let g = geo(k, l.timeline, &v, make);
+            let n: usize = n.parse().ok()?;
+            let s = clips(k, &v, make).into_iter().find(|s| {
+                s.clip
+                    .track
+                    .word()
+                    .to_lowercase()
+                    .starts_with(&track.to_lowercase())
+                    && s.clip.index == n
+            })?;
+            Some([
+                g.x((s.frames[0] + s.frames[1]) / 2.),
+                g.lane(s.clip.track) + LANE / 2.,
+            ])
+        }
+        (Some("lane"), Some(track), Some(frame)) => {
+            let g = geo(k, l.timeline, &v, make);
+            let t = TRACKS
+                .into_iter()
+                .find(|t| t.word().to_lowercase().starts_with(&track.to_lowercase()))?;
+            Some([g.x(frame.parse().ok()?), g.lane(t) + LANE / 2.])
+        }
+        (Some("bone"), Some(which), _) => {
+            let (_, cam) = picture(k, l.stage);
+            let p = match which {
+                "tip" => k.preview.tip?,
+                "hand" => k.preview.bones.get(k.preview.hand_bone?).copied()?,
+                n => k.preview.bones.get(n.parse::<usize>().ok()?).copied()?,
+            };
+            cam?.screen(p).map(|s| s.0)
+        }
+        (Some("floor"), _, _) => {
+            let (_, cam) = picture(k, l.stage);
+            cam?.screen(Vec3::new(30., 0., 110.)).map(|s| s.0)
+        }
+        (Some("handle"), Some(n), more) => {
+            let (_, cam) = picture(k, l.stage);
+            let item = v.get("hits")?.get(n.parse::<usize>().ok()?)?;
+            let (p, rx, _, _) = hit_shape(k, &cam?, item)?;
+            let more: f32 = more.and_then(|m| m.parse().ok()).unwrap_or(0.);
+            Some([p[0] + rx + more, p[1]])
+        }
+        (Some("shape"), Some(n), more) => {
+            let (_, cam) = picture(k, l.stage);
+            let item = v.get("hits")?.get(n.parse::<usize>().ok()?)?;
+            let (p, ..) = hit_shape(k, &cam?, item)?;
+            let more: f32 = more.and_then(|m| m.parse().ok()).unwrap_or(0.);
+            Some([p[0] + more, p[1] - more * 0.4])
+        }
+        _ => None,
+    }
+}

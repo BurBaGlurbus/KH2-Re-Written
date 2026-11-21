@@ -217,6 +217,14 @@ impl Effects {
         }
     }
 
+    /// The same with shared pictures already read.
+    pub fn with_common(common: Option<Arc<Dpd>>) -> Self {
+        Effects {
+            common,
+            ..Default::default()
+        }
+    }
+
     /// FUN_1402c6b30 / FUN_1402c7010's per-element start. The element's
     /// sound (> 0) plays at its start, after its start wait. `bone` gives
     /// the matrix of an object's bone code now (FUN_1403b50f0, engine

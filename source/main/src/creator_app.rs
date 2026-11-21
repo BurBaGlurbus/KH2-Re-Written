@@ -15,6 +15,7 @@
 //! [rewrite design: the original has no such tool]
 mod actions;
 mod art;
+mod builder;
 mod carry;
 mod draw;
 mod edges;
@@ -147,6 +148,8 @@ pub enum Act {
     /// A user's skinned model as a character's or enemy's look (a file
     /// dialog).
     ImportLook(PathBuf),
+    /// The move builder's own (an inspector row's).
+    Move(builder::Do),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -320,6 +323,10 @@ struct Mouse {
     released: bool,
     right: bool,
     wheel: f32,
+    /// The keys held with it.
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
 }
 
 /// A recipe for the worker to check against the game: its number (the
@@ -499,6 +506,8 @@ pub enum Ui {
     AssetPlay(usize),
     /// A file dropped on the window, imported into a thing of this kind.
     DropImport(PathBuf, flow::Make),
+    /// The move builder's buttons.
+    Build(builder::Do),
 }
 
 /// One choice of the palette or a menu.
@@ -659,6 +668,10 @@ struct Kit {
     focus: Option<Ui>,
     focus_visible: bool,
     anims: std::collections::HashMap<u64, f32>,
+    /// Timed changes in progress (press feedback, the builder's settles).
+    tweens: std::collections::HashMap<u64, theme::Tween>,
+    /// Until when a tooltip opens at once (one was just shown nearby).
+    tip_warm: f32,
     /// Windows asks for less motion.
     os_reduce: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tool: Tool,
@@ -712,6 +725,8 @@ struct Kit {
     carry: Option<carry::Carry>,
     /// A file from Windows held over the window.
     file_over: Option<PathBuf>,
+    /// The move builder (an ability's or a spell's Move step).
+    builder: builder::State,
 }
 
 /// A panel edge the mouse can drag.
@@ -1884,6 +1899,7 @@ fn act(k: &mut Kit, act: Act) {
             flow::export_rig(k, &model);
             return;
         }
+        Act::Move(d) => builder::run(k, d),
         Act::ImportLook(file) => {
             k.dialog = Some((
                 Ui::ImportLookFor(file),
@@ -2433,6 +2449,9 @@ fn mouse_input(k: &mut Kit, m: Mouse) {
     if carry::pointer(k, m) {
         return;
     }
+    if !covered(k) && k.typing.is_none() && builder::pointer(k, m) {
+        return;
+    }
     if k.pick.is_some() || k.drag.is_some() || asking(k) {
         pointer(k, m);
         return;
@@ -2723,6 +2742,41 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 };
             }
         }
+        // [Test] The move builder: `build:<what>` (builder::scripted);
+        // `hold:<from>;<to>` presses at one place and moves to the other
+        // without letting go, each a builder place (`builder::point`) or
+        // `x,y`; `release` lets go where the mouse is.
+        Some(("build", what)) => builder::scripted(k, what),
+        Some(("hold", ends)) => {
+            let place = |s: &str| {
+                builder::point(k, s).or_else(|| {
+                    let n: Vec<f32> = s.split('/').filter_map(|n| n.trim().parse().ok()).collect();
+                    (n.len() == 2).then(|| [n[0], n[1]])
+                })
+            };
+            if let Some((a, b)) = ends.split_once(';')
+                && let (Some(a), Some(b)) = (place(a), place(b))
+            {
+                let m = Mouse {
+                    at: Some(a),
+                    pressed: true,
+                    down: true,
+                    ..default()
+                };
+                k.mouse = m;
+                mouse_input(k, m);
+                let mid = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+                for at in [mid, b] {
+                    let m = Mouse {
+                        at: Some(at),
+                        down: true,
+                        ..default()
+                    };
+                    k.mouse = m;
+                    mouse_input(k, m);
+                }
+            }
+        }
         Some(("hoverfile", path)) => {
             k.file_over = (!path.is_empty()).then(|| PathBuf::from(path));
         }
@@ -2779,6 +2833,16 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
             "pause" => actions::run(k, Ui::PreviewPlay),
             "f5" => actions::run(k, Ui::Play),
             "more" => actions::run(k, Ui::FlowMore),
+            "release" => {
+                let m = Mouse {
+                    at: k.mouse.at,
+                    released: true,
+                    ..default()
+                };
+                k.mouse = m;
+                mouse_input(k, m);
+            }
+            "space" => builder::run(k, builder::Do::Play),
             "drop" => {
                 let at = k.mouse.at.unwrap_or_default();
                 carry::drop_at(k, at);
@@ -2873,6 +2937,7 @@ fn update(
         }
     }
     actions::tick(k);
+    builder::sync(k);
     // What the preview shows, looked at four times a second (the recipe
     // is read from its file).
     if k.now >= k.preview.check_at {
@@ -2958,6 +3023,9 @@ fn update(
         down: buttons.pressed(MouseButton::Left),
         released: buttons.just_released(MouseButton::Left),
         right: buttons.just_pressed(MouseButton::Right),
+        ctrl,
+        shift,
+        alt: keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]),
         ..default()
     };
     for w in wheel.read() {
@@ -3106,6 +3174,10 @@ fn update(
         carry::cancel(k);
         return;
     }
+    if !covered(k) && builder::keys(k, &keys, ctrl, shift) {
+        mouse_input(k, m);
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         if covered(k) {
             actions::close_overlay(k);
@@ -3217,6 +3289,8 @@ fn draw_system(
         focus: k.focus.clone(),
         focus_visible: k.focus_visible,
         anims: std::mem::take(&mut k.anims),
+        tweens: std::mem::take(&mut k.tweens),
+        down: k.mouse.down,
         dt: k.dt,
         reduce,
         now: k.now,
@@ -3232,9 +3306,19 @@ fn draw_system(
     }
     // The whole text of what was cut short, once the mouse rests on it.
     let under = c.mouse.and_then(|at| c.cut_at(at).map(str::to_owned));
+    // The first tooltip waits; moving on to a neighbour's while one was
+    // just open shows it at once.
+    let warm = k.now < k.tip_warm;
     match (&k.tip, under) {
         (Some((was, _)), Some(now)) if *was == now => {}
-        (_, now) => k.tip = now.map(|words| (words, k.now)),
+        (_, now) => {
+            let since = if warm {
+                k.now - TIP_DELAY - 0.01
+            } else {
+                k.now
+            };
+            k.tip = now.map(|words| (words, since));
+        }
     }
     if let (Some((words, since)), Some(at)) = (&k.tip, c.mouse)
         && k.now - since > TIP_DELAY
@@ -3242,10 +3326,12 @@ fn draw_system(
         && !k.mouse.down
     {
         c.tooltip(at, words);
+        k.tip_warm = k.now + 0.5;
     }
     k.busy = c.busy;
     k.regions = std::mem::take(&mut c.regions);
     k.anims = std::mem::take(&mut c.anims);
+    k.tweens = std::mem::take(&mut c.tweens);
     paint.flush(&mut images, &mut frame);
     k.paint = Some(paint);
 }
@@ -3273,6 +3359,7 @@ fn pace(
     let shown = window.physical_size().x > 0 && window.physical_size().y > 0;
     let focused = window.focused || unattended;
     let hands = k.busy
+        || k.builder.busy(k.now)
         || k.resizing.is_some()
         || k.drag.is_some()
         || k.carry.is_some()
@@ -3480,6 +3567,8 @@ fn part() -> crate::host::Part {
         focus: None,
         focus_visible: false,
         anims: std::collections::HashMap::new(),
+        tweens: std::collections::HashMap::new(),
+        tip_warm: 0.,
         os_reduce,
         tool: Tool::Project,
         before: false,
@@ -3512,6 +3601,7 @@ fn part() -> crate::host::Part {
         busy: false,
         carry: None,
         file_over: None,
+        builder: builder::State::default(),
     };
     // The last project opens (else the first), so the Studio does not start
     // empty.

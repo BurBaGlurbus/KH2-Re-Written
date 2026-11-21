@@ -1740,6 +1740,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
             k.error = None;
             run(k, *fix);
         }
+        Ui::Build(d) => super::builder::run(k, d),
         Ui::PreviewPlay => {
             k.preview.playing = !k.preview.playing;
         }

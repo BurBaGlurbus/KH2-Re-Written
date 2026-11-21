@@ -66,6 +66,9 @@ pub enum Step {
     Effects,
     Animation,
     Hitboxes,
+    /// The move builder: stage, timeline, presets and inspector in one
+    /// (an ability's or a spell's animation, hits, effects, sounds...).
+    Move,
     Test,
     Publish,
 }
@@ -78,6 +81,7 @@ impl Step {
             Step::Effects => "Effects",
             Step::Animation => "Animation",
             Step::Hitboxes => "Hitboxes",
+            Step::Move => "Move",
             Step::Test => "Test",
             Step::Publish => "Publish",
         }
@@ -238,14 +242,26 @@ impl Make {
         }
     }
 
-    /// Its steps; Hitboxes only where something hits.
+    /// Its steps; an ability and a spell are built in one Move step (the
+    /// move builder) in place of Effects, Animation and Hitboxes.
     pub fn steps(self) -> Vec<Step> {
-        let mut steps = vec![Step::Basics, Step::Stats, Step::Effects, Step::Animation];
         if matches!(self, Make::Ability | Make::Magic) {
-            steps.push(Step::Hitboxes);
+            return vec![
+                Step::Basics,
+                Step::Stats,
+                Step::Move,
+                Step::Test,
+                Step::Publish,
+            ];
         }
-        steps.extend([Step::Test, Step::Publish]);
-        steps
+        vec![
+            Step::Basics,
+            Step::Stats,
+            Step::Effects,
+            Step::Animation,
+            Step::Test,
+            Step::Publish,
+        ]
     }
 
     /// Whether what `step` sets reaches the game, from what has been tried
@@ -255,6 +271,9 @@ impl Make {
         use Step::*;
         match (self, step) {
             (_, Test | Publish) => Reach::Game,
+            // T754: each track says for itself (the builder's badges).
+            (Ability | Magic, Move) => Reach::Game,
+            (_, Move) => Reach::Unused("only abilities and spells are built as moves"),
             // T736-T740: made, chosen and hitting in the test rooms.
             (Ability, _) => Reach::Game,
             // T749: a created spell cast with Thunder's pose, Blizzard's
@@ -495,6 +514,10 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
             let mut v: Value =
                 serde_json::from_str(&recipe::starter_attack(&name)).map_err(|e| e.to_string())?;
             v["unlock"] = json!({ "ability": name, "help": "A new move of your own.", "ap": 2 });
+            // A move that does something at once on Play: the Keyblade's
+            // whoosh as its hit lands (bank 500 is loaded wherever Sora is).
+            v["sounds"] = json!([{ "file": super::builder::KEYBLADE_BANK, "bank": 500,
+                "sound": 53, "frames": [15, 45] }]);
             v
         }
         Make::Magic => {
@@ -597,7 +620,12 @@ pub fn starter(make: Make, folder: &Path, game: &GameData) -> Result<Value, Stri
 // ---------------------------------------------------------------------------
 // The rows of a step.
 
-fn row(label: &str, value: impl Into<String>, help: impl Into<String>, kind: Kind) -> Row {
+pub(super) fn row(
+    label: &str,
+    value: impl Into<String>,
+    help: impl Into<String>,
+    kind: Kind,
+) -> Row {
     Row {
         label: label.to_owned(),
         value: value.into(),
@@ -606,11 +634,11 @@ fn row(label: &str, value: impl Into<String>, help: impl Into<String>, kind: Kin
     }
 }
 
-fn head(label: &str) -> Row {
+pub(super) fn head(label: &str) -> Row {
     row(label, "", "", Kind::Head)
 }
 
-fn key(file: &Path, path: &[Seg]) -> Target {
+pub(super) fn key(file: &Path, path: &[Seg]) -> Target {
     Target::Key(file.to_path_buf(), path.to_vec())
 }
 
@@ -627,11 +655,11 @@ fn number(target: Target, step: f64, range: [f64; 2], base: f64) -> Kind {
 }
 
 /// The row labelled `label` of an editor's rows.
-fn take(rows: &[Row], label: &str) -> Option<Row> {
+pub(super) fn take(rows: &[Row], label: &str) -> Option<Row> {
     rows.iter().find(|r| r.label == label).cloned()
 }
 
-fn takes(rows: &[Row], labels: &[&str]) -> Vec<Row> {
+pub(super) fn takes(rows: &[Row], labels: &[&str]) -> Vec<Row> {
     labels.iter().filter_map(|l| take(rows, l)).collect()
 }
 
@@ -876,7 +904,7 @@ fn ability_rows(
             simple.extend(takes(&all, &["+ Add a hit"]));
             (simple, per_hit(&["Delete this hit"]))
         }
-        Step::Test | Step::Publish => (Vec::new(), Vec::new()),
+        Step::Move | Step::Test | Step::Publish => (Vec::new(), Vec::new()),
     }
 }
 
@@ -2128,6 +2156,9 @@ pub fn rows(k: &Kit) -> Vec<Row> {
     if matches!(step, Step::Test | Step::Publish) {
         return Vec::new();
     }
+    if step == Step::Move {
+        return super::builder::rows(k);
+    }
     let (mut simple, more) = step_rows(f.make, step, &f.file, &k.game);
     if f.more && !more.is_empty() {
         simple.push(head("MORE"));
@@ -2139,7 +2170,7 @@ pub fn rows(k: &Kit) -> Vec<Row> {
 /// How many "Show more" rows the step has.
 pub fn more_count(k: &Kit) -> usize {
     k.flow.as_ref().map_or(0, |f| {
-        if matches!(f.step(), Step::Test | Step::Publish) {
+        if matches!(f.step(), Step::Test | Step::Publish | Step::Move) {
             0
         } else {
             step_rows(f.make, f.step(), &f.file, &k.game).1.len()
@@ -2296,8 +2327,8 @@ pub struct Page {
     pub more_y: Option<f32>,
 }
 
-const HEAD_H: f32 = 132.;
-const FOOT_H: f32 = 64.;
+pub const HEAD_H: f32 = 132.;
+pub const FOOT_H: f32 = 64.;
 
 pub fn page(k: &Kit) -> Page {
     let m = Layout::of(k).center;
@@ -2742,6 +2773,7 @@ fn step_words(make: Make, step: Step) -> &'static str {
             Make::Ability => "When the weapon hits: drag the blue bars, or set the frames below.",
             _ => "How far it reaches and how big it is.",
         },
+        Step::Move => "Build it on the stage and the timeline.",
         Step::Test => "Play it in the game with only this project on.",
         Step::Publish => "Make one file players can put in their mods folder.",
     }
@@ -2824,6 +2856,11 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
         }
     }
     c.fill([m[0], m[1] + HEAD_H - 1., m[2], 1.], theme::LINE, 1.);
+    if step == Step::Move {
+        super::builder::draw(k, c);
+        foot(k, c, f, m);
+        return;
+    }
     // The step's heading and whether it reaches the game.
     let p = page(k);
     let a = p.area;
@@ -2888,6 +2925,16 @@ fn flow_page(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
             draw_preview(k, c);
         }
     }
+    foot(k, c, f, m);
+}
+
+/// Back and Next along the bottom of a step.
+fn foot(k: &Kit, c: &mut Ctx, f: &Flow, m: Rect) {
+    let _ = k;
+    let x = m[0] + 32.;
+    let right = m[0] + m[2] - 32.;
+    let steps = f.make.steps();
+    let step = f.step();
     // Back and Next.
     let fy = m[1] + m[3] - FOOT_H + 10.;
     c.fill([m[0], fy - 10., m[2], 1.], theme::LINE, 1.);
@@ -3501,7 +3548,7 @@ fn publish_page(k: &Kit, c: &mut Ctx, p: &Page) {
 /// thing has something to show.
 pub fn preview_rect(k: &Kit) -> Option<Rect> {
     let f = k.flow.as_ref()?;
-    if matches!(f.step(), Step::Test | Step::Publish)
+    if matches!(f.step(), Step::Test | Step::Publish | Step::Move)
         || k.store.classic
         || k.preview.want == super::preview::Want::Nothing
     {

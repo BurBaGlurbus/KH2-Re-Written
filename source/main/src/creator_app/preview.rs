@@ -117,6 +117,25 @@ impl Imported {
     }
 }
 
+/// An effect file the move builder placed: where and when it plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedFx {
+    /// Its clip, for keeping its running elements from frame to frame.
+    pub key: u64,
+    pub file: String,
+    /// One element by its place (none: all).
+    pub element: Option<u16>,
+    pub start: f32,
+    pub end: f32,
+    /// Model space, with the caster's facing (+z forward).
+    pub at: Vec3,
+    pub scale: f32,
+}
+
+/// Where the move builder's target dummy stands (model space, facing the
+/// caster).
+pub const DUMMY_AT: Vec3 = Vec3::new(0., 0., 170.);
+
 /// What the page shows of the preview.
 #[derive(Default)]
 pub struct View {
@@ -147,6 +166,24 @@ pub struct View {
     pub effect: bool,
     /// The camera or the subject changed: render the next frame.
     pub dirty: bool,
+    /// [Move builder] The stage: the target dummy stands in front and the
+    /// camera frames both.
+    pub stage: bool,
+    /// The camera's eye and target at the last picture (model space).
+    pub cam: Option<(Vec3, Vec3)>,
+    /// The subject's bones at the shown tick (model space), the bone that
+    /// holds the Keyblade and the blade's tip.
+    pub bones: Vec<Vec3>,
+    pub hand_bone: Option<usize>,
+    pub tip: Option<Vec3>,
+    /// Effects the move builder placed.
+    pub placed: Vec<PlacedFx>,
+    /// Where the subject stands at the shown tick (a move's pushes).
+    pub offset: Vec3,
+    /// Play speed (1, 0.5, 0.25), and whether the clock stops at the end
+    /// instead of looping.
+    pub rate: f32,
+    pub hold_end: bool,
 }
 
 impl View {
@@ -158,6 +195,7 @@ impl View {
             yaw: 0.5,
             pitch: 0.15,
             zoom: 1.,
+            rate: 1.,
             ..Default::default()
         }
     }
@@ -190,7 +228,31 @@ struct Shown {
     loaded: Loaded,
     centre: Vec3,
     radius: f32,
+    /// The weapon's farthest point from the hand, in the hand joint's
+    /// space (the blade's tip).
+    tip: Option<Vec3>,
 }
+
+/// A placed effect's running elements under their own placed parent.
+struct FxSlot {
+    fx: crate::world_map::effects::Effects,
+    parent: Entity,
+    /// The tick it was stepped to.
+    at: f32,
+}
+
+/// What the effect reader answers: the file and its container with the
+/// shared pictures.
+type FxAnswer = (
+    String,
+    Option<(
+        Arc<data::object_effect::Pax>,
+        Option<data::object_effect::Dpd>,
+    )>,
+);
+
+/// The dummy's model and its standing pose.
+type DummyAnswer = Result<(InspectionModel, Vec<Vec3>), String>;
 
 #[derive(Component)]
 pub struct PreviewCamera;
@@ -228,6 +290,78 @@ pub struct Preview {
     /// The effect playing, and what it was started from (to start again).
     fx: Option<crate::world_map::effects::Effects>,
     fx_pax: Option<Arc<data::object_effect::Pax>>,
+    /// [Move builder] The target dummy (its root), and its reading; the
+    /// stage's floor.
+    dummy: Option<Entity>,
+    floor: Option<Entity>,
+    dummy_job: Option<std::sync::Mutex<Receiver<DummyAnswer>>>,
+    /// The placed effects' reader, what it read, and their running slots.
+    fx_jobs: Option<Sender<String>>,
+    fx_done: Option<std::sync::Mutex<Receiver<FxAnswer>>>,
+    paxes: std::collections::HashMap<String, FxRead>,
+    slots: std::collections::HashMap<u64, FxSlot>,
+    /// The shared effect pictures (`effect/texcommon.dpd`).
+    common: Option<Arc<data::object_effect::Dpd>>,
+}
+
+/// A placed effect file: being read, read (with its shared pictures, taken
+/// by the first slot that starts), or not readable.
+enum FxRead {
+    Asked,
+    Read(Arc<data::object_effect::Pax>),
+    Missing,
+}
+
+/// The effect reader: binds the install once, reads each file asked.
+fn fx_worker(jobs: Receiver<String>, out: Sender<FxAnswer>) {
+    let game = creator::game::Game::find().ok();
+    while let Ok(file) = jobs.recv() {
+        let found = game.as_ref().and_then(|g| {
+            g.with_library(|lib| {
+                let pax = data::object_effect::read_file_pax(lib, &file)?;
+                Some((
+                    Arc::new(pax),
+                    data::object_effect::read_dpd_file(lib, "effect/texcommon.dpd").ok(),
+                ))
+            })
+            .flatten()
+        });
+        if out.send((file, found)).is_err() {
+            return;
+        }
+    }
+}
+
+/// The Shadow standing as its first motion starts.
+fn read_dummy() -> DummyAnswer {
+    let game = creator::game::Game::find()?;
+    let model = read_model(&game, "obj/M_EX020.mdlx")?;
+    let positions = match read_motion(&game, "obj/M_EX020.mset", 0) {
+        Ok((m, start, _)) => {
+            model
+                .skinning
+                .sample_evaluated(&m.motion, start)
+                .ok()
+                .map(|(pose, _)| {
+                    pose.position_bits
+                        .iter()
+                        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                        .collect()
+                })
+        }
+        Err(_) => None,
+    };
+    let positions = positions
+        .or_else(|| {
+            model.poses.first().map(|pose| {
+                pose.position_bits
+                    .iter()
+                    .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                    .collect()
+            })
+        })
+        .ok_or("the Shadow has no pose")?;
+    Ok((model, positions))
 }
 
 /// A model file of the game, decoded with its own textures.
@@ -723,24 +857,309 @@ pub fn system(
             // (the field of view is vertical).
             let aspect = v.size[0] as f32 / v.size[1].max(1) as f32;
             let base = TARGET[0] as f32 / TARGET[1] as f32;
-            let distance = s.radius * 4.6 / v.zoom.max(0.1) * (base / aspect).max(1.);
-            let eye = s.centre
+            // The stage frames the caster and the dummy in front of him.
+            let (centre, radius) = if v.stage {
+                (Vec3::new(0., 76., DUMMY_AT.z * 0.42), 126.)
+            } else {
+                (s.centre, s.radius)
+            };
+            let distance = radius * 4.6 / v.zoom.max(0.1) * (base / aspect).max(1.);
+            let eye = centre
                 + distance
                     * Vec3::new(
                         v.yaw.sin() * v.pitch.cos(),
                         v.pitch.sin(),
                         v.yaw.cos() * v.pitch.cos(),
                     );
-            let placed = Transform::from_translation(eye).looking_at(s.centre, Vec3::Y);
+            let placed = Transform::from_translation(eye).looking_at(centre, Vec3::Y);
             if *t != placed {
                 *t = placed;
                 k.preview.dirty = true;
             }
-            view_eye = Some((eye, s.centre));
+            view_eye = Some((eye, centre));
+            k.preview.cam = Some((eye, centre));
         }
     }
-    // The effect: started on every element at once, again when all end.
     let p = &mut *p;
+    // [Move builder] The stage's floor: a plate a step lighter than the
+    // background with a grid of lines every 50 units.
+    if k.preview.stage && p.floor.is_none() {
+        use crate::test_room::AddFogged;
+        let layer = RenderLayers::layer(LAYER);
+        let plate = |colour: Color, quads: Vec<[Vec3; 4]>, meshes: &mut Assets<Mesh>| {
+            let mut mesh = Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            );
+            let mut at = Vec::new();
+            let mut index = Vec::new();
+            for q in quads {
+                let base = at.len() as u32;
+                at.extend(q.map(|v| v.to_array()));
+                index.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+            let normals = vec![[0., 1., 0.]; at.len()];
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, at);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+            mesh.insert_indices(bevy::mesh::Indices::U32(index));
+            (meshes.add(mesh), colour)
+        };
+        let (lo, hi) = (Vec3::new(-350., 0., -300.), Vec3::new(350., 0., 500.));
+        let quad = |a: Vec3, b: Vec3, y: f32| {
+            [
+                Vec3::new(a.x, y, a.z),
+                Vec3::new(b.x, y, a.z),
+                Vec3::new(b.x, y, b.z),
+                Vec3::new(a.x, y, b.z),
+            ]
+        };
+        let mut lines = Vec::new();
+        let w = 1.1;
+        let mut x = lo.x;
+        while x <= hi.x {
+            lines.push(quad(
+                Vec3::new(x - w, 0., lo.z),
+                Vec3::new(x + w, 0., hi.z),
+                0.3,
+            ));
+            x += 50.;
+        }
+        let mut z = lo.z;
+        while z <= hi.z {
+            lines.push(quad(
+                Vec3::new(lo.x, 0., z - w),
+                Vec3::new(hi.x, 0., z + w),
+                0.3,
+            ));
+            z += 50.;
+        }
+        let root = commands
+            .spawn((Transform::default(), Visibility::Hidden, layer.clone()))
+            .id();
+        for (mesh, colour) in [
+            plate(
+                Color::srgb_u8(0x22, 0x22, 0x25),
+                vec![quad(lo, hi, 0.)],
+                &mut meshes,
+            ),
+            plate(Color::srgb_u8(0x30, 0x30, 0x35), lines, &mut meshes),
+        ] {
+            let material = materials.add_fogged(StandardMaterial {
+                base_color: colour,
+                unlit: true,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            });
+            commands.spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::default(),
+                Visibility::Inherited,
+                ChildOf(root),
+                layer.clone(),
+            ));
+        }
+        p.floor = Some(root);
+        // The stage is seen from Sora's side, the dummy ahead of him.
+        k.preview.yaw = 1.05;
+        k.preview.pitch = 0.2;
+        k.preview.zoom = 1.;
+        k.preview.dirty = true;
+    }
+    if let Some(f) = p.floor {
+        commands.entity(f).insert(if k.preview.stage {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    // [Move builder] The target dummy, read once and shown on the stage.
+    if k.preview.stage && p.dummy.is_none() && p.dummy_job.is_none() {
+        let (tx, rx) = channel();
+        let _ = std::thread::Builder::new()
+            .name("kh2 mod studio dummy".into())
+            .spawn(move || {
+                let _ = tx.send(read_dummy());
+            });
+        p.dummy_job = Some(std::sync::Mutex::new(rx));
+    }
+    let dummy = p
+        .dummy_job
+        .as_ref()
+        .and_then(|j| j.lock().ok().and_then(|r| r.try_recv().ok()));
+    if let Some(answer) = dummy {
+        let layer = RenderLayers::layer(LAYER);
+        let root = commands
+            .spawn((
+                Transform::from_translation(DUMMY_AT)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                Visibility::Hidden,
+                layer.clone(),
+            ))
+            .id();
+        if let Ok((model, positions)) = answer {
+            for (_, entity) in spawn_model(
+                &mut commands,
+                &model,
+                &positions,
+                root,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+            ) {
+                if let Some(entity) = entity {
+                    commands.entity(entity).insert(layer.clone());
+                }
+            }
+        }
+        p.dummy = Some(root);
+        k.preview.dirty = true;
+    }
+    if let Some(d) = p.dummy {
+        let want = if k.preview.stage {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        commands.entity(d).insert(want);
+    }
+    // [Move builder] Placed effects: each runs from its clip's start at
+    // its place while the playhead is inside it (stepped again from the
+    // start when the playhead goes back).
+    if p.fx_jobs.is_none() {
+        let (jobs, inbox) = channel();
+        let (answers, done) = channel();
+        let _ = std::thread::Builder::new()
+            .name("kh2 mod studio effects".into())
+            .spawn(move || fx_worker(inbox, answers));
+        p.fx_jobs = Some(jobs);
+        p.fx_done = Some(std::sync::Mutex::new(done));
+    }
+    let read: Vec<FxAnswer> = p
+        .fx_done
+        .as_ref()
+        .and_then(|d| d.lock().ok().map(|r| r.try_iter().collect()))
+        .unwrap_or_default();
+    for (file, found) in read {
+        let entry = match found {
+            Some((pax, dpd)) => {
+                if p.common.is_none() {
+                    p.common = dpd.map(Arc::new);
+                }
+                FxRead::Read(pax)
+            }
+            None => FxRead::Missing,
+        };
+        p.paxes.insert(file, entry);
+        k.preview.dirty = true;
+    }
+    let tick = k.preview.tick;
+    let placed = if showing {
+        k.preview.placed.clone()
+    } else {
+        Vec::new()
+    };
+    let live: Vec<u64> = placed
+        .iter()
+        .filter(|f| tick >= f.start && tick <= f.end)
+        .map(|f| f.key)
+        .collect();
+    p.slots.retain(|key, slot| {
+        let keep = live.contains(key);
+        if !keep {
+            commands.entity(slot.parent).despawn();
+        }
+        keep
+    });
+    let shared = p.common.clone();
+    for f in &placed {
+        let pax = match p.paxes.get(&f.file) {
+            Some(FxRead::Read(pax)) => pax.clone(),
+            Some(_) => continue,
+            None => {
+                if let Some(jobs) = &p.fx_jobs {
+                    let _ = jobs.send(f.file.clone());
+                }
+                p.paxes.insert(f.file.clone(), FxRead::Asked);
+                continue;
+            }
+        };
+        if !live.contains(&f.key) {
+            continue;
+        }
+        let transform = Transform::from_translation(f.at).with_scale(Vec3::splat(f.scale));
+        // Back before where it was stepped to: started again.
+        if p.slots.get(&f.key).is_some_and(|s| s.at > tick)
+            && let Some(old) = p.slots.remove(&f.key)
+        {
+            commands.entity(old.parent).despawn();
+        }
+        let created = !p.slots.contains_key(&f.key);
+        let slot = p.slots.entry(f.key).or_insert_with(|| {
+            use crate::world_map::effects::{Effects, Start, Step};
+            let parent = commands
+                .spawn((transform, Visibility::Visible, RenderLayers::layer(LAYER)))
+                .id();
+            let mut fx = Effects::with_common(shared.clone());
+            let mut out = Step::default();
+            let indices: Vec<usize> = match f.element {
+                Some(n) => vec![usize::from(n)],
+                None => (0..pax.elements.len()).collect(),
+            };
+            for index in indices {
+                fx.start(
+                    index as u64,
+                    &pax,
+                    Start::Map { index },
+                    |_, _| None,
+                    &mut out,
+                );
+            }
+            FxSlot {
+                fx,
+                parent,
+                at: f.start,
+            }
+        });
+        // It starts where its anchor is at its first frame and stays there
+        // while it plays, as the game's runner places it; a still picture
+        // follows changes to its place.
+        if created || !k.preview.playing {
+            commands.entity(slot.parent).insert(transform);
+        }
+        if let Some((eye, at)) = view_eye {
+            use crate::world_map::effects::{Step, view};
+            let inverse = transform.compute_affine().inverse();
+            let engine = |v: Vec3| [v.x, -v.y, -v.z];
+            let v = view(
+                engine(inverse.transform_point3(eye)),
+                engine(inverse.transform_point3(at)),
+            );
+            let mut out = Step::default();
+            // Whole ticks since it was last stepped (a jump ahead is
+            // caught up, at most four seconds of it).
+            let steps = ((tick - slot.at).floor() as i32).clamp(0, 240);
+            for _ in 0..steps {
+                slot.fx.step(&v, &mut out);
+            }
+            slot.at += steps as f32;
+            // A still picture shows the effect as stepped to.
+            if steps > 0 || created {
+                k.preview.dirty = true;
+            }
+        }
+        crate::world_map::effects::present(
+            &mut commands,
+            &mut slot.fx,
+            Some(slot.parent),
+            &mut meshes,
+            &mut fx_materials,
+            &mut images,
+            &mut fx_seen,
+        );
+    }
+    // The effect: started on every element at once, again when all end.
     if let (Some(fx), Some(pax), Some(s), true) =
         (p.fx.as_mut(), p.fx_pax.clone(), p.shown.as_ref(), showing)
     {
@@ -771,16 +1190,26 @@ pub fn system(
             &mut images,
             &mut fx_seen,
         );
-        for e in &fx_fresh {
-            commands.entity(e).insert(RenderLayers::layer(LAYER));
-        }
+    }
+    // Every effect mesh made here (the look's and the placed ones) is the
+    // preview camera's.
+    for e in &fx_fresh {
+        commands.entity(e).insert(RenderLayers::layer(LAYER));
+        // (Seen from the next picture on.)
+        k.preview.dirty = true;
     }
     if p.shown.is_none() {
         return;
     }
     // The clock.
     if k.preview.playing && k.preview.ticks > 0. {
-        k.preview.tick = (k.preview.tick + k.dt * 60.) % k.preview.ticks;
+        let next = k.preview.tick + k.dt * 60. * k.preview.rate;
+        if k.preview.hold_end && next >= k.preview.ticks {
+            k.preview.tick = k.preview.ticks;
+            k.preview.playing = false;
+        } else {
+            k.preview.tick = next % k.preview.ticks;
+        }
     }
     // Posed (on the CPU) only for a picture about to be rendered.
     let render = p
@@ -794,7 +1223,25 @@ pub fn system(
     let Some(shown) = p.shown.as_ref() else {
         return;
     };
+    if let Some(root) = p.shown.as_ref().map(|s| s.root) {
+        commands
+            .entity(root)
+            .insert(Transform::from_translation(k.preview.offset));
+    }
     if let Some((positions, matrices)) = pose(&shown.loaded, k.preview.tick) {
+        let offset = k.preview.offset;
+        k.preview.bones = matrices
+            .iter()
+            .map(|m| m.w_axis.truncate() + offset)
+            .collect();
+        k.preview.hand_bone = shown.loaded.weapon.as_ref().map(|w| w.1);
+        k.preview.tip = shown
+            .loaded
+            .weapon
+            .as_ref()
+            .and_then(|w| matrices.get(w.1))
+            .zip(shown.tip)
+            .map(|(hand, tip)| hand.transform_point3(tip) + offset);
         if let Some((user, bind)) = &shown.loaded.look {
             let bones: Vec<[f32; 16]> = matrices.iter().map(Mat4::to_cols_array).collect();
             let posed = creator::look::pose(user, bind, &bones);
@@ -851,6 +1298,7 @@ fn show(
     let mut centre = Vec3::ZERO;
     let mut radius = 100.;
     let mut weapon_root = None;
+    let mut tip = None;
     if let Some(model) = &loaded.model {
         let posed = pose(&loaded, 0.);
         let positions = posed.as_ref().map(|p| p.0.clone()).unwrap_or_default();
@@ -927,6 +1375,10 @@ fn show(
                         })
                         .collect(),
                 };
+                tip = positions
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
                 for (_, entity) in spawn_model(
                     commands, weapon, &positions, hand, meshes, materials, images,
                 ) {
@@ -950,6 +1402,7 @@ fn show(
         loaded,
         centre,
         radius: radius.max(10.),
+        tip,
     }
 }
 

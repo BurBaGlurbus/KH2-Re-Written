@@ -85,6 +85,55 @@ pub struct Ctx<'a> {
     pub last_cut: Option<(String, String)>,
     /// Something eased toward its value this frame (draw the next too).
     pub busy: bool,
+    /// The left button is held (a press shows on what is under it).
+    pub down: bool,
+    /// Timed changes (`tween`): from, to, when they started, how long.
+    pub tweens: HashMap<u64, Tween>,
+}
+
+/// A value moving from one place to another over a set time on a curve.
+#[derive(Clone, Copy, Debug)]
+pub struct Tween {
+    pub from: f32,
+    pub to: f32,
+    pub at: f32,
+    pub time: f32,
+}
+
+/// A CSS cubic-bezier(x1, y1, x2, y2) at `x` (0..1): y.
+pub fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    let curve = |a: f32, b: f32, t: f32| {
+        let u = 1. - t;
+        3. * u * u * t * a + 3. * u * t * t * b + t * t * t
+    };
+    // Halving toward the t whose x is `x` (the curve's x always rises).
+    let (mut lo, mut hi) = (0f32, 1f32);
+    let mut t = x;
+    for _ in 0..20 {
+        let at = curve(x1, x2, t);
+        if (at - x).abs() < 1e-4 {
+            break;
+        }
+        if at < x {
+            lo = t;
+        } else {
+            hi = t;
+        }
+        t = (lo + hi) / 2.;
+    }
+    curve(y1, y2, t)
+}
+
+/// The strong ease-out things enter and leave with.
+pub fn ease_out(t: f32) -> f32 {
+    bezier(0.23, 1., 0.32, 1., t)
+}
+
+/// `r` scaled by `s` about its centre.
+pub fn scaled(r: Rect, s: f32) -> Rect {
+    let (w, h) = (r[2] * s, r[3] * s);
+    [r[0] + (r[2] - w) / 2., r[1] + (r[3] - h) / 2., w, h]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,6 +220,52 @@ impl Ctx<'_> {
             }
         }
         *v
+    }
+
+    /// A value moving to `target` over `time` seconds on the strong
+    /// ease-out curve, starting again from where it is whenever the target
+    /// changes; at once with reduced motion.
+    pub fn tween(&mut self, key: &str, target: f32, time: f32) -> f32 {
+        let k = hash(key);
+        let now = self.now;
+        let t = self.tweens.entry(k).or_insert(Tween {
+            from: target,
+            to: target,
+            at: now,
+            time,
+        });
+        if t.to != target {
+            let p = ((now - t.at) / t.time.max(0.001)).clamp(0., 1.);
+            let here = t.from + (t.to - t.from) * ease_out(p);
+            *t = Tween {
+                from: here,
+                to: target,
+                at: now,
+                time,
+            };
+        }
+        if self.reduce {
+            t.from = target;
+            return target;
+        }
+        let p = ((now - t.at) / t.time.max(0.001)).clamp(0., 1.);
+        if p < 1. {
+            self.busy = true;
+        }
+        t.from + (t.to - t.from) * ease_out(p)
+    }
+
+    /// A pressable's rectangle as drawn: a touch smaller while the button
+    /// is held on it (0.97, in 100 ms; back in 160 ms). Motion only: with
+    /// reduced motion it stays put.
+    pub fn pressed(&mut self, r: Rect, hot: bool, key: &str) -> Rect {
+        let held = hot && self.down;
+        let s = self.tween(
+            &format!("press:{key}"),
+            if held { 0.97 } else { 1. },
+            if held { 0.1 } else { 0.16 },
+        );
+        if s == 1. { r } else { scaled(r, s) }
     }
 
     pub fn fill(&mut self, r: Rect, colour: u32, alpha: f32) {
@@ -870,6 +965,7 @@ impl Ctx<'_> {
             None => false,
         };
         let lift = self.ease(&id, if hot { 1. } else { 0. });
+        let r = self.pressed(r, hot, &id);
         let ink = match (kind, available) {
             (_, false) => {
                 self.round(r, 9., LINE, 0.6);
@@ -911,6 +1007,7 @@ impl Ctx<'_> {
             Some(a) => self.hit(r, a, 8.).0,
             None => false,
         };
+        let r = self.pressed(r, hot, &format!("ib{}:{}:{word}", r[0] as i32, r[1] as i32));
         if on {
             self.round(r, 8., SELECT, 1.);
         } else if hot {
@@ -949,6 +1046,11 @@ impl Ctx<'_> {
             Some(a) => self.hit(r, a, r[3] / 2.).0,
             None => false,
         };
+        let r = self.pressed(
+            r,
+            hot,
+            &format!("chip{}:{}:{label}", r[0] as i32, r[1] as i32),
+        );
         let fill = if on {
             SELECT
         } else if hot {
