@@ -106,6 +106,8 @@ fn bullet_at(game: &Game, key: u64) -> Option<([f32; 3], [f32; 3])> {
             let p = game.mickey.as_ref()?.pearls.iter().find(|p| p.fx == key)?;
             Some((p.pos, p.dir))
         })
+        // A created move's effect that follows its anchor (`move_runner`).
+        .or_else(|| game.move_runner.point(key))
 }
 
 /// An instance's world matrix at `at` turned to `dir` (scene coordinates),

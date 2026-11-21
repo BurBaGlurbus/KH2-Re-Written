@@ -130,6 +130,9 @@ pub struct PlacedFx {
     /// Model space, with the caster's facing (+z forward).
     pub at: Vec3,
     pub scale: f32,
+    /// It follows its anchor while it plays (else it stays where it
+    /// started).
+    pub follow: bool,
 }
 
 /// Where the move builder's target dummy stands (model space, facing the
@@ -1122,10 +1125,10 @@ pub fn system(
                 at: f.start,
             }
         });
-        // It starts where its anchor is at its first frame and stays there
-        // while it plays, as the game's runner places it; a still picture
-        // follows changes to its place.
-        if created || !k.preview.playing {
+        // It follows its anchor while it plays (or starts where its anchor
+        // is at its first frame and stays there), as the game's runner
+        // places it; a still picture follows changes to its place.
+        if created || !k.preview.playing || f.follow {
             commands.entity(slot.parent).insert(transform);
         }
         if let Some((eye, at)) = view_eye {

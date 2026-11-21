@@ -55,6 +55,22 @@ pub struct Runner {
     serial: u64,
     /// This tick's volumes: instance key, attack row, spheres.
     pub volumes: Vec<ActiveVolume>,
+    /// Effects that follow their anchor: key, anchor, offset, the tick
+    /// their fade is over; and each one's place and direction this tick
+    /// (`drive_fx::Anchor::Bullet` reads them).
+    follows: Vec<(u64, MoveAnchor, [f32; 3], u64)>,
+    pub points: Vec<(u64, [f32; 3], [f32; 3])>,
+    follow_serial: u64,
+}
+
+/// Keys of the runner's followed effects (`drive_fx::bullet_at`).
+pub const FOLLOW_KEYS: u64 = 0x6d6f_7665 << 32;
+
+impl Runner {
+    /// A followed effect's place and direction this tick.
+    pub fn point(&self, key: u64) -> Option<([f32; 3], [f32; 3])> {
+        self.points.iter().find(|p| p.0 == key).map(|p| (p.1, p.2))
+    }
 }
 
 impl Runner {
@@ -67,6 +83,9 @@ impl Runner {
             scan: None,
             serial: 0,
             volumes: Vec::new(),
+            follows: Vec::new(),
+            points: Vec::new(),
+            follow_serial: 0,
         }
     }
 
@@ -333,6 +352,29 @@ pub fn tick(game: &mut Game) {
     for now in runs(game) {
         play(game, now);
     }
+    follow(game);
+}
+
+/// The followed effects' places this tick: each on its anchor as it is
+/// now, turned with Sora (the effect is placed there before it draws).
+fn follow(game: &mut Game) {
+    let tick = game.tick;
+    let mut follows = std::mem::take(&mut game.move_runner.follows);
+    follows.retain(|f| f.3 > tick);
+    let yaw = game.sora.player.yaw;
+    let dir = [yaw.sin(), 0., yaw.cos()];
+    let points: Vec<(u64, [f32; 3], [f32; 3])> = follows
+        .iter()
+        .map(|&(key, anchor, offset, _)| (key, anchor_point(game, anchor, offset).to_array(), dir))
+        .collect();
+    if game.logging() && tick % 8 == 0 {
+        for (key, at, _) in &points {
+            game.event(serde_json::json!({"event":"move_follow","tick":tick,
+                "key":key & 0xffff_ffff,"at":at}));
+        }
+    }
+    game.move_runner.points = points;
+    game.move_runner.follows = follows;
 }
 
 fn play(game: &mut Game, now: Now) {
@@ -360,6 +402,19 @@ fn play(game: &mut Game, now: Now) {
             continue;
         };
         let life = (at_speed(e.frames[1], speed) - start).max(1.);
+        // A following effect rides a point the runner moves every tick.
+        let anchor = if e.follow {
+            game.move_runner.follow_serial += 1;
+            let key = FOLLOW_KEYS | game.move_runner.follow_serial;
+            game.move_runner
+                .follows
+                .push((key, e.anchor, e.offset, tick + life as u64 + 30));
+            let dir = [yaw.sin(), 0., yaw.cos()];
+            game.move_runner.points.push((key, at.to_array(), dir));
+            drive_fx::Anchor::Bullet(key)
+        } else {
+            drive_fx::Anchor::World { at, pitch: 0., yaw }
+        };
         let ids: Vec<u16> = match e.element {
             Some(n) => pax
                 .elements
@@ -377,7 +432,7 @@ fn play(game: &mut Game, now: Now) {
                         id: *id,
                         owner: MOVE_OWNER,
                     },
-                    anchor: drive_fx::Anchor::World { at, pitch: 0., yaw },
+                    anchor,
                 },
                 drive_fx::Style {
                     scale: e.scale,
@@ -389,7 +444,7 @@ fn play(game: &mut Game, now: Now) {
         }
         log.push(serde_json::json!({"event":"move_effect","tick":tick,"frame":frame,
             "file":e.file,"elements":ids.len(),"anchor":format!("{:?}", e.anchor),"at":at.to_array(),
-            "spell":spell}));
+            "spell":spell,"follow":e.follow}));
     }
     for (n, (hit, atkp)) in m.hits.iter().enumerate() {
         let Some(shape) = hit.shape else { continue };

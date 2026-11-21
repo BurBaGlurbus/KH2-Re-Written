@@ -557,6 +557,7 @@ fn timeline(map: &Map<String, Value>) -> Result<MoveTimeline, Problem> {
             offset: three(e, &at, "offset", 5000.)?,
             scale: real(e, &at, "scale", (0.05, 20.), 1.)? as f32,
             tint,
+            follow: !matches!(e.get("stay"), Some(Value::Bool(true))),
         });
     }
     for (i, e) in blocks(map, "sounds")?.into_iter().enumerate() {
@@ -1033,8 +1034,12 @@ mod tests {
         assert!(!old.has_timeline());
         let text = br#"{ "name": "Dark", "like": "fire",
             "hits": [ { "frames": [20, 30], "like": "ground-5", "power": 120 } ],
+            "effects": [ { "file": "magic/fire_1.mag", "frames": [0, 9], "at": "hand" },
+                { "file": "magic/fire_1.mag", "frames": [0, 9], "stay": true } ],
             "sounds": [ { "bank": 500, "sound": 53, "frames": [20, 50] } ] }"#;
         let s = spell("m", "s", text).unwrap();
+        // Effects follow their anchor unless told to stay.
+        assert!(s.timeline.effects[0].follow && !s.timeline.effects[1].follow);
         assert!(s.has_timeline());
         let shape = s.hits[0].shape.unwrap();
         assert_eq!((shape.anchor, shape.radius), (MoveAnchor::Caster, 60.));

@@ -1071,6 +1071,7 @@ pub fn sync(k: &mut Kit) {
                 end: frames[1],
                 at: anchor_at(k, e.get("at")) + three(e.get("offset")),
                 scale: e.get("scale").and_then(Value::as_f64).unwrap_or(1.) as f32,
+                follow: e.get("stay") != Some(&Value::Bool(true)),
             });
         }
     }
@@ -1801,7 +1802,33 @@ pub fn rows(k: &Kit) -> Vec<Row> {
                 anchor_word(item.get("at")),
                 a,
                 anchor_options(item.get("at")),
-                "Where it starts. Drop or drag it on a bone on the stage.",
+                "What it is attached to. Drop or drag it on a bone on the stage.",
+            ));
+            let mut sp = at.clone();
+            sp.push(Seg::Key("stay"));
+            out.push(pick_row(
+                &file,
+                "While it plays",
+                if item.get("stay") == Some(&Value::Bool(true)) {
+                    "stays where it started"
+                } else {
+                    "follows it"
+                }
+                .into(),
+                sp,
+                vec![
+                    opt(
+                        "Follows it",
+                        "Moves with the hand, the tip or the bone all along",
+                        Value::Null,
+                    ),
+                    opt(
+                        "Stays where it started",
+                        "Left where its anchor was at its first frame",
+                        json!(true),
+                    ),
+                ],
+                "Whether it moves with what it is attached to for its whole length.",
             ));
             offset_rows(&file, &v, &at, &mut out);
             let mut sp = at.clone();

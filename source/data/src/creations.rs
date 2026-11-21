@@ -174,6 +174,9 @@ pub struct MoveEffect {
     pub offset: [f32; 3],
     pub scale: f32,
     pub tint: [f32; 4],
+    /// It follows its anchor for its whole length (the recipe's
+    /// `"stay": true` keeps it where it started).
+    pub follow: bool,
 }
 
 /// A sound of a bank played at a frame: frame trigger 8 with the bank and
