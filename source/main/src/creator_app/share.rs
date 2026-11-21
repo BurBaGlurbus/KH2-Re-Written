@@ -505,7 +505,7 @@ fn preview(
     let r = [
         preview_x(),
         TOP_H + 24.,
-        theme::cw() - preview_x() - 24.,
+        (theme::cw() - preview_x() - 24.).min(720.),
         status_y() - TOP_H - 40.,
     ];
     c.label([r[0], r[1]], "Preview: the mod's page");
