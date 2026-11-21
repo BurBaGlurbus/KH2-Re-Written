@@ -289,7 +289,7 @@ impl Make {
                 "an enemy's moves are its AI script and motion files, which the Studio does not write yet",
             ),
             (Character, Animation) => Reach::Not(
-                "a character's look and moves are its model and motion files; model import is not built yet",
+                "a character's moves are its motion files, which the Studio does not write yet; a look of your own is imported on Basics",
             ),
             (Drive, Animation) => Reach::Not(
                 "a form's moves are its own motion set, which the Studio does not write yet",

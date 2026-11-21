@@ -258,7 +258,10 @@ pub(super) fn read_models(
         .iter()
         .filter(|(path, _)| {
             let lower = path.to_ascii_lowercase();
-            lower.starts_with("create/items/") && lower.ends_with(".json")
+            (lower.starts_with("create/items/")
+                || lower.starts_with("create/characters/")
+                || lower.starts_with("create/enemies/"))
+                && lower.ends_with(".json")
         })
         .map(|(path, source)| (path, source))
         .collect();
@@ -270,6 +273,35 @@ pub(super) fn read_models(
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) else {
             continue;
         };
+        // A character's or an enemy's look, on its game model's skeleton.
+        let folder = path.split('/').nth(1).unwrap_or("").to_ascii_lowercase();
+        if folder != "items" {
+            let Some(file) = v
+                .get("look")
+                .and_then(|l| l.get("file"))
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let Some(skeleton) = ::creator::look::skeleton_of(&folder, &v) else {
+                warnings.push(format!(
+                    "{path} gives a look to a character or enemy whose skeleton is not known yet."
+                ));
+                continue;
+            };
+            match contents.iter().find(|(p, _)| p.eq_ignore_ascii_case(file)) {
+                Some((_, source)) => out.push(super::ItemModel {
+                    key: super::ItemKey::Look(skeleton.to_owned()),
+                    placement: crate::imported_model::Placement::default(),
+                    source: source.clone(),
+                    bones: ::creator::look::bones_by_hand(&v),
+                }),
+                None => warnings.push(format!(
+                    "{path} names the look {file}, which is not in the mod."
+                )),
+            }
+            continue;
+        }
         let Some(model) = v.get("model").filter(|m| m.is_object()) else {
             continue;
         };
@@ -307,6 +339,7 @@ pub(super) fn read_models(
             key,
             placement: crate::imported_model::Placement::of(model),
             source: model_source.clone(),
+            bones: Vec::new(),
         });
     }
     out

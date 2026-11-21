@@ -2349,6 +2349,12 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 Update,
                 (
                     outfit::crown.after(drive_room::present),
+                    super::user_look::present
+                        .after(RoomSet::Present)
+                        .before(RoomSet::Finish),
+                    super::user_look::present_enemy
+                        .after(RoomSet::Present)
+                        .before(RoomSet::Finish),
                     outfit::hud_faces.before(RoomSet::Finish),
                 ),
             );

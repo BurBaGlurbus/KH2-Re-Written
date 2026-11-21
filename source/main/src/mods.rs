@@ -704,6 +704,9 @@ pub fn created_abilities() -> Vec<u16> {
 pub enum ItemKey {
     Game(u16),
     Made(String),
+    /// A character's or an enemy's look: the game model whose skeleton
+    /// moves it (`creator::look::skeleton_of`).
+    Look(String),
 }
 
 /// A user's own model an item recipe gives an item (`"model"`).
@@ -712,11 +715,16 @@ pub struct ItemModel {
     pub key: ItemKey,
     pub placement: crate::imported_model::Placement,
     pub source: data::mod_files::Source,
+    /// A look's joints put on bones by hand.
+    pub bones: Vec<(String, usize)>,
 }
 
 impl PartialEq for ItemModel {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.placement == other.placement && self.source == other.source
+        self.key == other.key
+            && self.placement == other.placement
+            && self.source == other.source
+            && self.bones == other.bones
     }
 }
 
@@ -748,6 +756,7 @@ pub fn item_model(
     let found = all.iter().rev().find(|m| match &m.key {
         ItemKey::Game(id) => *id == item,
         ItemKey::Made(name) => made_id(name) == Some(item),
+        ItemKey::Look(_) => false,
     })?;
     let mut cache = READ_MODELS.lock().ok()?;
     let model = cache
@@ -764,6 +773,38 @@ pub fn item_model(
         })
         .clone()?;
     Some((model, found.placement.clone()))
+}
+
+type Look = (
+    std::sync::Arc<::creator::import::Imported>,
+    Vec<(String, usize)>,
+);
+type ReadLooks = std::sync::Mutex<HashMap<String, Option<Look>>>;
+static READ_LOOKS: std::sync::LazyLock<ReadLooks> = std::sync::LazyLock::new(Default::default);
+
+/// The user's own look the enabled mods give the game model `model`
+/// (`obj/NAME.mdlx`): the skinned model, read once, and its joints put on
+/// bones by hand. [rewrite design]
+pub fn look(model: &str) -> Option<Look> {
+    let found = ITEM_MODELS
+        .get()?
+        .iter()
+        .rev()
+        .find(|m| matches!(&m.key, ItemKey::Look(name) if name == model))?;
+    let mut cache = READ_LOOKS.lock().ok()?;
+    cache
+        .entry(model.to_owned())
+        .or_insert_with(|| {
+            let bytes = found.source.read(64 << 20).ok()?;
+            match ::creator::import::read_gltf(&bytes) {
+                Ok(m) => Some((std::sync::Arc::new(m), found.bones.clone())),
+                Err(e) => {
+                    eprintln!("A mod's look for {model} could not be read: {e}");
+                    None
+                }
+            }
+        })
+        .clone()
 }
 
 /// The new enemies of the enabled mods: (the row each is based on, its own).

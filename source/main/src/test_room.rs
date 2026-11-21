@@ -82,6 +82,7 @@ pub mod sora_capture;
 pub mod spot_sounds;
 pub mod struggle_orbs;
 pub mod tutorial_pause;
+pub mod user_look;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod area_units;

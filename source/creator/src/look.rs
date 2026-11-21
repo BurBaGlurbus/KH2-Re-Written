@@ -19,6 +19,50 @@
 use crate::import::{Imported, UNITS_PER_METRE, trs};
 use data::clip_import::{IDENTITY, Matrix, bone_of, inverse, mul};
 
+/// The game model whose skeleton a recipe's look goes on: a character
+/// recipe's member (Sora, Donald, Goofy) or an enemy recipe's base row
+/// that the rewrite's code names a model for (the Shadow, 34); `folder`
+/// is the recipe's kind folder (`characters` or `enemies`).
+pub fn skeleton_of(folder: &str, v: &serde_json::Value) -> Option<&'static str> {
+    use serde_json::Value;
+    match folder {
+        "characters" => {
+            let who = v
+                .get("records")?
+                .get(0)?
+                .get("Character")
+                .and_then(Value::as_u64)?;
+            match who {
+                1 => Some("P_EX100"),
+                2 => Some("P_EX020"),
+                3 => Some("P_EX030"),
+                _ => None,
+            }
+        }
+        "enemies" => {
+            let base = v
+                .get("base")
+                .and_then(Value::as_u64)
+                .or_else(|| v.get("game")?.get(0)?.get("Id").and_then(Value::as_u64));
+            (base == Some(34)).then_some("M_EX020")
+        }
+        _ => None,
+    }
+}
+
+/// The joints a recipe's look puts on bones by hand (`look.bones`).
+pub fn bones_by_hand(v: &serde_json::Value) -> Vec<(String, usize)> {
+    v.get("look")
+        .and_then(|l| l.get("bones"))
+        .and_then(serde_json::Value::as_object)
+        .map(|b| {
+            b.iter()
+                .filter_map(|(n, v)| Some((n.clone(), v.as_u64()? as usize)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The farthest a joint may be from a bone (game units) to be put on it
 /// by place.
 pub const NEAR: f32 = 4.;

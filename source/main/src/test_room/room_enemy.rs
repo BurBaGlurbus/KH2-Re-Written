@@ -8,6 +8,9 @@ use super::*;
 pub struct EnemyClip {
     pub frames: Vec<Vec<Vec3>>,
     pub bones: Vec<HashMap<usize, Mat4>>,
+    /// Every bone's matrix each frame (root removed), kept only when a
+    /// mod gives the enemy a look of its own (`user_look`).
+    pub look: Vec<Vec<[f32; 16]>>,
     pub root: Vec<Vec3>,
     pub loop_start: u32,
     /// Attack windows (range trigger 10): start, end, ATKP id, group.
@@ -291,10 +294,26 @@ pub fn load_enemy(
         &slots,
     )?;
     let mut clips = HashMap::new();
+    // A mod's own look for the Shadow keeps every bone of each frame.
+    // (Row 34 is the Shadow, M_EX020.)
+    let look = config.enmp_id == 34 && crate::mods::look("M_EX020").is_some();
+    if look
+        && let Ok(rest) = model
+            .skinning
+            .bind_pose(data::model_pose::PoseProfile::Legacy)
+    {
+        super::user_look::set_rest(
+            rest.matrix_bits
+                .iter()
+                .map(|m| m.map(f32::from_bits))
+                .collect(),
+        );
+    }
     for sel in &selected {
         let (clip, key_start) = clip_for(sel)?;
         let mut frames = Vec::new();
         let mut bones = Vec::new();
+        let mut look_bones = Vec::new();
         let mut root = Vec::new();
         let windows: Vec<(u32, u32, u16, u8)> = sel
             .triggers
@@ -336,6 +355,20 @@ pub fn load_enemy(
                     .map(|p| Vec3::from_array(p.map(f32::from_bits)) - r)
                     .collect(),
             );
+            if look {
+                look_bones.push(
+                    pose.matrix_bits
+                        .iter()
+                        .map(|m| {
+                            let mut m = m.map(f32::from_bits);
+                            m[12] -= r.x;
+                            m[13] -= r.y;
+                            m[14] -= r.z;
+                            m
+                        })
+                        .collect(),
+                );
+            }
             bones.push(
                 bone_list
                     .iter()
@@ -353,6 +386,7 @@ pub fn load_enemy(
             EnemyClip {
                 frames,
                 bones,
+                look: look_bones,
                 root,
                 loop_start: clip.loop_start,
                 windows,
