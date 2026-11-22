@@ -782,8 +782,8 @@ struct Kit {
     redo: Vec<Change>,
     /// Saves seen, and when the newest was (the status bar's flash).
     saves_seen: u64,
-    /// When the open projects were last written into their `.ws` files.
-    ws_written: f32,
+    /// When the open projects were last written into their `.msp` files.
+    msp_written: f32,
     saved_at: Option<(f32, std::time::SystemTime)>,
     asset_filter: String,
     asset_kind: Option<u8>,
@@ -3853,7 +3853,7 @@ fn close(
         if let Some(mut run) = k.run.take() {
             let _ = run.child.kill();
         }
-        // The open projects' last changes into their `.ws` files.
+        // The open projects' last changes into their `.msp` files.
         actions::save_project_files(&mut k);
         exit.write(AppExit::Success);
     }
@@ -4000,7 +4000,7 @@ fn part() -> crate::host::Part {
         history_open: false,
         redo: Vec::new(),
         saves_seen: 0,
-        ws_written: 0.,
+        msp_written: 0.,
         saved_at: None,
         asset_filter: String::new(),
         asset_kind: None,

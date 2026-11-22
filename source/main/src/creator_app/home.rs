@@ -63,7 +63,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         ),
         (
             "Open project",
-            "A .ws project file on this PC",
+            "A .msp project file on this PC",
             Icon::Folder,
             Ui::OpenProjectBrowse,
             false,
