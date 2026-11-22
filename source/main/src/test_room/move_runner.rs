@@ -1,4 +1,4 @@
-//! The rewrite's move runner (docs/creator-kit.md, "Move builder"): what a
+//! The rewrite's move runner (Mythril Studio's docs/creator-kit.md, "Move builder"): what a
 //! mod's created attack adds beyond its animation and Keyblade windows,
 //! played while Sora plays that attack's motion. Effect files are started
 //! at their frames where the move builder placed them (on the caster, the

@@ -1930,7 +1930,6 @@ version = "0.1.2"
 dependencies = [
  "data",
  "serde_json",
- "validation",
 ]
 
 [[package]]
@@ -3037,7 +3036,6 @@ dependencies = [
  "stats_alloc",
  "validation",
  "visual",
- "winit",
  "world_map",
 ]
 

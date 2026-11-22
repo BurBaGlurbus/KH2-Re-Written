@@ -1,5 +1,5 @@
 //! A user's skinned model as a look of one of the game's characters or
-//! enemies (docs/creator-kit.md, "Imports"): the model's skin joints are
+//! enemies (Mythril Studio's docs/creator-kit.md, "Imports"): the model's skin joints are
 //! put on the bones of the game's skeleton, and each frame the game's own
 //! bone matrices pose the model. [rewrite design: the original reads only
 //! its own model format]

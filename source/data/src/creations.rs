@@ -1,5 +1,5 @@
 //! New things a mod adds to the game with the Creator Kit
-//! (docs/creator-kit.md): so far, attacks and the abilities that unlock
+//! (Mythril Studio's docs/creator-kit.md): so far, attacks and the abilities that unlock
 //! them. A creation names what it is modelled on and what differs; this
 //! module picks free numbers for it in the installed game and writes the
 //! rows and motion slots the game reads.

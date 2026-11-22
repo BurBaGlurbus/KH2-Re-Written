@@ -1,4 +1,4 @@
-//! Creator Kit recipes in a mod (docs/creator-kit.md): the files under a
+//! Creator Kit recipes in a mod (Mythril Studio's docs/creator-kit.md): the files under a
 //! mod's `create` folder, read (`creator::recipe`, the same reader the
 //! `kh2create` command checks with) into what `data::creations` builds.
 //! [rewrite design: the original has no such tool]

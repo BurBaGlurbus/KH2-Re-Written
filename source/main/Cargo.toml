@@ -36,8 +36,6 @@ stats_alloc = { version = "=0.1.10", optional = true }
 fontdue = { version = "=0.9.4", default-features = false, features = ["std"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 bevy = { version = "=0.19.1", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_log", "bevy_asset", "bevy_window", "bevy_winit", "bevy_render", "bevy_camera", "bevy_image", "bevy_sprite", "bevy_sprite_render", "bevy_core_pipeline", "bevy_pbr", "bmp", "bevy_gilrs", "debug"] }
-# Mythril Studio's window icon (the same winit Bevy opens its windows with).
-winit = { version = "=0.30.13", default-features = false }
 
 # The quick start's folder picker: Windows' own folder dialog.
 [target.'cfg(windows)'.dependencies]
@@ -61,13 +59,6 @@ bench = false
 
 # These tools have no unit tests; the launcher (with the viewers inside it)
 # keeps its own.
-# The Creator Kit's window (docs/creator-kit.md), its own program.
-[[bin]]
-name = "KH2RWCreatorKit"
-path = "src/bin/creator_kit.rs"
-test = false
-bench = false
-
 [[bin]]
 name = "smoke"
 test = false

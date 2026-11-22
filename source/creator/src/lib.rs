@@ -1,13 +1,10 @@
-//! The Creator Kit (docs/creator-kit.md): the recipes a mod's `create`
-//! folder holds, the guide a new mod is given, and what the `kh2create`
-//! command needs from the installed game. The game itself reads recipes
-//! through `recipe`; building them into game data is `data::creations`.
-//! [rewrite design: the original has no such tool]
-pub mod game;
-pub mod guide;
+//! A mod's recipes for new things (its `create` folder): attacks, spells,
+//! items, enemies, game-table edits and imported models and animations,
+//! read and named as the game loads a mod (`main::mods::creator`); building
+//! them into game data is `data::creations`. Mythril Studio, the mod maker
+//! (its own repository), writes them and checks them with this same reader.
+//! [rewrite design: the original has no such recipes]
 pub mod import;
-pub mod kit;
 pub mod look;
-pub mod moves;
 pub mod recipe;
 pub mod tables;

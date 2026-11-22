@@ -4,9 +4,7 @@
 # game and the model/image viewers run inside the launcher executable (it
 # restarts itself with a program name). Other executables that earlier Cargo
 # builds left in the output folder are removed; `cargo build`/`cargo run`
-# writes them again from its cache when asked for them. The Creator Kit's
-# two programs (`build-creator-tools.bat`, docs/creator-kit.md) are left
-# where they are.
+# writes them again from its cache when asked for them.
 param([switch]$Debug, [switch]$Skate3, [switch]$Timings)
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +29,7 @@ try {
     $launcherOutputPath = Join-Path $outputDirectory 'KH2RW Launcher.exe'
     Move-Item -LiteralPath $launcherArtifact.executable -Destination $launcherOutputPath -Force
     Get-ChildItem -LiteralPath $outputDirectory -Filter '*.exe' -File |
-        Where-Object { $_.Name -notin 'KH2RW Launcher.exe', 'KH2RW Creator Kit.exe', 'Mythril Workshop.exe', 'KH2 Mod Studio.exe', 'Mythril Studio.exe', 'kh2create.exe' } |
+        Where-Object { $_.Name -ne 'KH2RW Launcher.exe' } |
         ForEach-Object {
             try {
                 foreach ($companion in '.pdb', '.d') {

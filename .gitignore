@@ -16,7 +16,6 @@
 !/.cargo/config.toml
 !/build.bat
 !/build-mobile.bat
-!/build-creator-tools.bat
 !/build.sh
 !/.github/workflows/*.yml
 !/.github/pull_request_template.md
@@ -28,7 +27,7 @@
 !/validation/src/**/*.rs
 !/source/data/Cargo.toml
 !/source/data/src/**/*.rs
-# The Creator Kit: recipes, the guide and the kh2create command.
+# A mod's recipes for new things, read by the game (Mythril Studio writes them).
 !/source/creator/Cargo.toml
 !/source/creator/src/**/*.rs
 !/source/audio/Cargo.toml
@@ -81,10 +80,6 @@
 !/source/main/assets/development-checker.bmp
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
-!/source/main/assets/mythril-studio-logo.png
-!/source/main/assets/mythril-studio-icon.png
-!/source/main/assets/mythril-studio.ico
-!/source/main/build.rs
 !/docs/**/*.md
 # The mod template (docs/mods.md): an authored mod.json and a generated logo;
 # and the mods folder's own note. Mods put in /mods/ stay out of Git.

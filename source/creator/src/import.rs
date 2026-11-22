@@ -1,4 +1,4 @@
-//! Models and animations from 3D programs (docs/creator-kit.md, "Imports"):
+//! Models and animations from 3D programs (Mythril Studio's docs/creator-kit.md, "Imports"):
 //! a binary glTF (`.glb`) or a glTF with its buffers inside (`.gltf`) read
 //! here; `.blend`, `.fbx` and `.obj` turned into `.glb` first by the user's
 //! own Blender, run without a window. What is read is the mesh (positions,

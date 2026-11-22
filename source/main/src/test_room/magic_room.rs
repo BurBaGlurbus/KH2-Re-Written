@@ -41,7 +41,7 @@ pub struct MagicSource {
     pub texcommon: Option<Arc<object_effect::Dpd>>,
     /// The spells the enabled mods created, by their own magic type: each
     /// runs the program of one of the six with its own attack rows and
-    /// numbers. [rewrite design, docs/creator-kit.md: the game has six
+    /// numbers. [rewrite design, Mythril Studio's docs/creator-kit.md: the game has six
     /// spells and nothing like this]
     pub created: HashMap<u8, Arc<crate::mods::CreatedSpell>>,
 }
