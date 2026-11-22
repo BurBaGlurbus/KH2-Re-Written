@@ -378,7 +378,10 @@ or an assistant. It works offline and only for this rewrite's own mod loader, on
 unofficial fan project, not affiliated with Square Enix or Disney.
 
 **Art.** Mythril Studio's logo (the owner's own picture, 2026-11-22: crossed crystal tools over the name;
-`source/main/assets/mythril-studio-logo.png`, built into the program) is on Home and at the top of the sidebar. The
+`source/main/assets/mythril-studio-logo.png`, built into the program) is on Home and at the top of the sidebar. The app logo (the owner's crystal tools without the name; `assets/mythril-studio.ico`, 16
+to 256 px, and `assets/mythril-studio-icon.png`) is the icon of `Mythril Studio.exe` (`source/main/build.rs` writes
+it as a Windows resource linked into the `KH2RWCreatorKit` program only) and of its window's title bar and taskbar
+button (`creator_app::window_icon`, through winit on the main thread). The
 title painting on the landing page is read from the user's own install while the Studio runs (the title screen's PC
 pictures after `menu/us/title.2ld`: picture 4's painting and picture 3's sketch with their white paper taken out;
 `creator_app/art.rs`). None of the game's is in the repository or written to disk. Without the install the landing

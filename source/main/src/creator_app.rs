@@ -3859,6 +3859,43 @@ fn close(
     }
 }
 
+/// Mythril Studio's app logo (the owner's, 2026-11-22), as the window's icon.
+const APP_ICON: &[u8] = include_bytes!("../assets/mythril-studio-icon.png");
+
+/// The app logo on the window (title bar and taskbar), once the window is
+/// there; on the main thread, where winit keeps its windows.
+fn window_icon(
+    _main: bevy::ecs::system::NonSendMarker,
+    windows: Query<Entity, With<PrimaryWindow>>,
+    mut done: Local<bool>,
+) {
+    if *done {
+        return;
+    }
+    let Ok(entity) = windows.single() else {
+        return;
+    };
+    let Some(icon) = image::load_from_memory(APP_ICON).ok().and_then(|img| {
+        let img = img.to_rgba8();
+        let (w, h) = img.dimensions();
+        winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+    }) else {
+        *done = true;
+        return;
+    };
+    bevy::winit::WINIT_WINDOWS.with_borrow(|all| {
+        if let Some(window) = all.get_window(entity) {
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::WindowExtWindows;
+                window.set_taskbar_icon(Some(icon.clone()));
+            }
+            window.set_window_icon(Some(icon));
+            *done = true;
+        }
+    });
+}
+
 /// Whether Windows is set to show fewer animations ("Animation effects"
 /// off), read once in the background.
 fn read_os_motion(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
@@ -4093,6 +4130,7 @@ fn part() -> crate::host::Part {
                         )
                             .chain(),
                         close,
+                        window_icon,
                         edge_cursor,
                         pace.after(draw_system),
                     ),

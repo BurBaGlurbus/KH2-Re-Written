@@ -48,6 +48,15 @@ The owner gave Mythril Studio's logo in the thread ("this is the logo for mythri
 drawing (720x389, transparent) in `source/main/assets/mythril-studio-logo.png`, built into the program
 (`art::STUDIO_LOGO`), and shown on Home (108 px high, in place of the game's logo and the "MYTHRIL STUDIO" letters)
 and at the top of the sidebar. The game's KH2 logo is no longer read. Checked by pictures `lg0` (Home) and `lg1`
-(sidebar): PASS. The window's and the program file's icon are unchanged.
+(sidebar): PASS.
+
+Then the app logo ("and the application logo"): cropped square with a little room (`assets/mythril-studio-icon.png`,
+256 px) and an `.ico` of 16 to 256 px. `source/main/build.rs` (new) turns the `.ico` into a `.res` (each image an
+`RT_ICON`, one `RT_GROUP_ICON`) linked into `KH2RWCreatorKit` only (`rustc-link-arg-bin`, MSVC targets);
+`creator_app::window_icon` sets it on the window, title bar and taskbar (winit `set_window_icon`,
+`set_taskbar_icon`; `winit` =0.30.13 added to `main`, the version Bevy already uses). Checks: the debug program's
+icon as Windows reads it (`ExtractAssociatedIcon`, picture `exeicon`) is the app logo, PASS; the running window
+answers `WM_GETICON` with an icon for both small and big (`winicon.py`), PASS; clippy PASS. The release
+`Mythril Studio.exe` not rebuilt (the Studio was open).
 
 Verdict: PASS for the rows above; NOT RUN rows stay open.
