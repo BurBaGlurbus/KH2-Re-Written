@@ -513,7 +513,11 @@ attack timeline), working on the same recipes.
 
 ### Home (T756)
 
-A window of its own (no ribbon, sidebar or panels): the logo, **Create blank project** (asks its name, then opens it
+A window of its own (no ribbon, sidebar or panels), filled edge to edge (T765): the logo large at the top with
+**Tutorials**, **Documentation** and **Community** as buttons on the right of its band, **Start from** tiles (Attack, Spell,
+Keyblade tweak, Menu text: a new project from that template) under the three choices, and the recent projects as a
+grid of cards (cover, name, when edited, how many parts) over the rest, sharing the height, with a **New project**
+card after them while there is room. Its parts: **Create blank project** (asks its name, then opens it
 in the test room), **Open project** (a folder dialog; a folder with a `mod.json`), **Settings**, and the **Recent
 projects**: the ones opened last from any folder (kept in `kh2-mod-studio.json`, `recent`), then the rest of the
 projects folder, newest first. Tutorials, Documentation and Community are a line of links at the
