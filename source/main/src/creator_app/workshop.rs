@@ -251,9 +251,9 @@ impl Store {
 /// One of the user's projects, as the Projects page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
-    /// Where it is worked on: a `.mw`'s unpacked copy, or a folder project.
+    /// Where it is worked on: a `.ws`'s unpacked copy, or a folder project.
     pub folder: PathBuf,
-    /// Its project file (`.mw`); None for a folder (the synthetic tests).
+    /// Its project file (`.ws`); None for a folder (the synthetic tests).
     pub file: Option<PathBuf>,
     pub name: String,
     /// The newest change to any of its files.
@@ -314,11 +314,11 @@ pub fn projects(mods_dir: &Path) -> Vec<Project> {
         })
         .collect();
     let mut found: Vec<Project> = if pf::ready() {
-        // Project files; a folder project made before them gets its `.mw`
+        // Project files; a folder project made before them gets its `.ws`
         // beside it (the folder is left as it is) and is listed by that.
         let mut files: Vec<PathBuf> = entries
             .iter()
-            .filter(|p| pf::is_mw(p) && p.is_file())
+            .filter(|p| pf::is_ws(p) && p.is_file())
             .cloned()
             .collect();
         for folder in entries.iter().filter(|p| p.join("mod.json").is_file()) {
@@ -499,7 +499,7 @@ impl Project {
 
 /// The copy of a project file to work in (a folder project as it is).
 fn opened_project(path: &Path) -> Option<Project> {
-    if super::project_file::is_mw(path) {
+    if super::project_file::is_ws(path) {
         super::project_file::unpack(path).ok().map(project)
     } else {
         path.join("mod.json")

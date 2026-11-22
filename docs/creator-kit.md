@@ -553,22 +553,22 @@ the window still waits at 30.
 
 ### Projects
 
-**A project is one `.mw` file; a mod export is a `.kh2mod`** (the owner's rule, T764). A `.mw` is a ZIP of the
-project (`mod.json`, `create/`, its own files), named as the project ("Downward Verdict.mw"). While it is open the
+**A project is one `.ws` file; a mod export is a `.kh2mod`** (the owner's rule, T764). A `.ws` is a ZIP of the
+project (`mod.json`, `create/`, its own files), named as the project ("Downward Verdict.ws"). While it is open the
 Studio works in an unpacked copy under the state folder's `.projects/<path hash>/<name>/` (`creator_app/project_file.rs`;
-the copy's `.mw-source.json` names its file, the file's size and time when they last matched, and the newest change
-then), so the pages, checks, Play and Export keep working on a folder; the copy is written back into the `.mw` 0.3 s
+the copy's `.ws-source.json` names its file, the file's size and time when they last matched, and the newest change
+then), so the pages, checks, Play and Export keep working on a folder; the copy is written back into the `.ws` 0.3 s
 after each saved change, every 3 s for changes made another way, and when the window closes or File > Exit is chosen.
-A `.mw` changed elsewhere is unpacked again when it is next listed or opened; a copy with changes not yet written (the
-Studio stopped) is kept and written. A project folder made before `.mw` files gets its `.mw` beside it the first time
+A `.ws` changed elsewhere is unpacked again when it is next listed or opened; a copy with changes not yet written (the
+Studio stopped) is kept and written. A project folder made before `.ws` files gets its `.ws` beside it the first time
 the projects are listed or it is opened; the folder itself is left as it was (it can be deleted by hand).
 
-The user's own projects: every `.mw` of the projects folder, newest first, as cards with the cover (`mod.json`'s
+The user's own projects: every `.ws` of the projects folder, newest first, as cards with the cover (`mod.json`'s
 `logo`), the name, when it was last edited and how many parts it holds. **Open** (File > Open Project, Ctrl+O, picks a
-`.mw`), **Duplicate** (a copy named "<name> copy", a `.mw` of its own), **Rename** (the name in `mod.json`; the file
-keeps its name) and **Delete** (after a question; the `.mw` is moved to the projects folder's
+`.ws`), **Duplicate** (a copy named "<name> copy", a `.ws` of its own), **Rename** (the name in `mod.json`; the file
+keeps its name) and **Delete** (after a question; the `.ws` is moved to the projects folder's
 `.deleted-projects/<time>/`, not erased). **New Project** offers the templates: Blank, Attack, Spell, Keyblade tweak,
-Menu text; a project is named and saved at once as its `.mw`. The recent list keeps `.mw` paths.
+Menu text; a project is named and saved at once as its `.ws`. The recent list keeps `.ws` paths.
 
 ### The classic editor's centre
 

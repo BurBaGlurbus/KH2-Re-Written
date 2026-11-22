@@ -322,13 +322,13 @@ pub fn tick(k: &mut Kit) {
         k.saves_seen = saves;
         k.saved_at = Some((k.now, std::time::SystemTime::now()));
     }
-    // The open projects written into their `.mw` files: soon after a change
+    // The open projects written into their `.ws` files: soon after a change
     // is saved, and every few seconds for changes made another way.
     let changed = k
         .saved_at
-        .is_some_and(|(at, _)| k.now - at > 0.3 && at > k.mw_written);
-    if changed || k.now - k.mw_written > 3. {
-        k.mw_written = k.now;
+        .is_some_and(|(at, _)| k.now - at > 0.3 && at > k.ws_written);
+    if changed || k.now - k.ws_written > 3. {
+        k.ws_written = k.now;
         save_project_files(k);
     }
     if let Some(run) = k.run.as_mut()
@@ -383,7 +383,7 @@ pub fn tick(k: &mut Kit) {
     }
 }
 
-/// The open projects written into their `.mw` files where they changed.
+/// The open projects written into their `.ws` files where they changed.
 pub fn save_project_files(k: &mut Kit) {
     let mut folders = k.open.clone();
     folders.extend(super::current_project(k));
@@ -413,14 +413,14 @@ fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
             toast(k, "Exports go to the new folder now.", None);
         }
         Ui::OpenProjectBrowse => {
-            if super::project_file::is_mw(&path) || path.join("mod.json").is_file() {
+            if super::project_file::is_ws(&path) || path.join("mod.json").is_file() {
                 open_project(k, path);
             } else {
                 fail(
                     k,
                     "That is not a project.",
                     format!(
-                        "{} is not a Mythril Studio project. Choose a .mw file.",
+                        "{} is not a Mythril Studio project. Choose a .ws file.",
                         path.display()
                     ),
                     Some(("Choose again".into(), Ui::OpenProjectBrowse)),
@@ -1533,7 +1533,7 @@ fn open_project(k: &mut Kit, folder: PathBuf) {
     // A project file opens as its copy; a folder made before project files
     // gets its file beside it first.
     let folder = if super::project_file::ready() {
-        let file = if super::project_file::is_mw(&folder) {
+        let file = if super::project_file::is_ws(&folder) {
             Ok(folder.clone())
         } else if super::project_file::file_of(&folder).is_some() {
             Err(folder.clone())
