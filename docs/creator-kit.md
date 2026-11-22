@@ -191,6 +191,20 @@ window; the ribbon, sidebar and step bar are not shown).
   menu (Duplicate, Switch off or on, Delete); a frame row's name carries its time in seconds; Keys lists the
   builder's keys; Esc sends the settings panel away; Reset view puts the room's camera back; an empty timeline says
   what to drag where.
+- **Animation clips** (T762). A move may hold its own mix of animations, `"animations": [{ "animation": 151 or
+  { "set", "number" }, "frames": [first, last], "from": 6, "speed": 1.5, "fade_in": 6, "fade_out": 4 }]`: each
+  plays where its frames say, from a point of its own, at a speed of its own, after or on top of the ones before
+  it, fading in over what is under it and out at its end; where none plays the last pose holds. The first press on
+  the move's animation clip makes it the mix's first clip (`builder::to_mix`, one change), and from then on its
+  ends cut it (the start edge also moves where it begins in itself) and its middle moves it. An animation clicked
+  in the library goes after the last one, overlapping it by a 6-frame fade in; one dropped goes where it is
+  dropped. Each clip has its own settings: Animation, First and Last frame, Starts at, Speed, Fade in, Fade out,
+  and what every clip has (name, colour, switched off, duplicate, delete). The move's base animation, clicked,
+  shows its own settings (not the whole ability's). In the game (`data::motion_mix`, `data::creations::mixed`) the
+  mix is sampled at 60 frames a second, bone by bone (parent-relative translation and scale in a line, rotation
+  along the shorter arc), into one raw motion in the copied slot, its triggers kept; the Keyblade is held in the
+  hand for its length. The preview plays the same mix. A raw motion carries no root motion: what an animation
+  itself moves Sora by is lost in a mix. An imported animation cannot be cut or mixed yet.
 - **Keys, choosing and scrubbing** (T761, `builder::keys`, `choose`, `choose_row`, `nudge`). While the builder
   is open the arrows, Enter and Delete are its own (before, a held arrow also stepped the settings panel's row,
   and Enter with the panel away pressed a row that was not on screen). Space plays; Left and Right step the

@@ -54,6 +54,7 @@ pub mod model_texture_play;
 pub mod model_texture_routing;
 pub mod motion;
 pub mod motion_eval;
+pub mod motion_mix;
 pub mod motion_trigger;
 pub mod movie_cipher;
 pub mod name_hash;

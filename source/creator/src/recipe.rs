@@ -328,6 +328,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         names_file: NAMES_FILE.to_owned(),
         animation,
         animation_set,
+        layers: layers(map)?,
         like_record: pointer(map, "", "like", (0, 255))?,
         air: flag(when, "when.", "air")?,
         finisher: flag(when, "when.", "finisher")?,
@@ -590,6 +591,100 @@ fn blocks<'a>(
             "a list of up to 64 { ... } blocks",
         )),
     }
+}
+
+/// The move's own mix of animations (`"animations"`, the Ability
+/// Builder's animation clips): each an animation of the character's own
+/// set or of another body's (`{ "set", "number" }`), where it plays
+/// (`frames`), where in it it starts (`from`), its `speed` and its fades.
+/// Switched-off ones are left out.
+pub fn layers(map: &Map<String, Value>) -> Result<Vec<data::motion_mix::Layer>, Problem> {
+    let mut out = Vec::new();
+    for (i, e) in blocks(map, "animations")?.into_iter().enumerate() {
+        if switched_off(e) {
+            continue;
+        }
+        let at = format!("animations[{i}].");
+        let (set, number) = match e.get("animation") {
+            Some(Value::Object(from)) => {
+                let set = from
+                    .get("set")
+                    .and_then(Value::as_str)
+                    .filter(|s| {
+                        s.starts_with("obj/")
+                            && s.ends_with(".mset")
+                            && s.len() < 64
+                            && !s.contains("..")
+                    })
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &format!("{at}animation.set"),
+                            "is not one of the game's motion sets",
+                            "a path like \"obj/P_EX100_BTLF.mset\"",
+                        )
+                    })?;
+                let number = from
+                    .get("number")
+                    .and_then(Value::as_u64)
+                    .filter(|n| *n < 4000)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &format!("{at}animation.number"),
+                            "is missing",
+                            "the motion's number in that set",
+                        )
+                    })?;
+                (Some(set.to_owned()), number as u16)
+            }
+            other => {
+                let number = other
+                    .and_then(Value::as_u64)
+                    .filter(|n| *n < 4000)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &format!("{at}animation"),
+                            "is not an animation's number",
+                            "a whole number from 0 to 3999",
+                        )
+                    })?;
+                (None, number as u16)
+            }
+        };
+        let f = frames(e, &at)?;
+        let real = |key: &str, low: f64, high: f64, default: f64| -> Result<f32, Problem> {
+            match e.get(key) {
+                None | Some(Value::Null) => Ok(default as f32),
+                Some(v) => v
+                    .as_f64()
+                    .filter(|v| (low..=high).contains(v))
+                    .map(|v| v as f32)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            &format!("{at}{key}"),
+                            "is out of range",
+                            &format!("a number from {low} to {high}"),
+                        )
+                    }),
+            }
+        };
+        out.push(data::motion_mix::Layer {
+            set,
+            number,
+            frames: [f32::from(f[0]), f32::from(f[1].max(f[0] + 1))],
+            from: real("from", 0., 30_000., 0.)?,
+            speed: real("speed", 0.1, 4., 1.)?,
+            fade_in: real("fade_in", 0., 600., 0.)?,
+            fade_out: real("fade_out", 0., 600., 0.)?,
+        });
+    }
+    if out.len() > 16 {
+        return Err(Problem::new(
+            "animations",
+            "has more than 16 animations",
+            "at most 16",
+        ));
+    }
+    Ok(out)
 }
 
 /// A clip the Ability Builder switched off (`"off": true`): it stays in the
@@ -1204,6 +1299,33 @@ pub fn imported_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A move's own mix of animations is read: numbers, another set,
+    /// timings and fades; a switched-off one is left out; a bad one is
+    /// named by its place.
+    #[test]
+    fn a_mix_of_animations_is_read() {
+        let text = br#"{ "name": "New", "like": 5, "animation": 151,
+            "hits": [ { "frames": [8, 20], "like": 130 } ],
+            "animations": [
+                { "animation": 151, "frames": [0, 40], "from": 6 },
+                { "animation": { "set": "obj/P_EX100_BTLF.mset", "number": 12 },
+                  "frames": [30, 80], "speed": 1.5, "fade_in": 8, "fade_out": 4 },
+                { "animation": 153, "frames": [80, 90], "off": true } ] }"#;
+        let a = attack("m", "a", text).unwrap();
+        assert_eq!(a.layers.len(), 2);
+        assert_eq!(a.layers[0].frames, [0., 40.]);
+        assert_eq!(a.layers[0].from, 6.);
+        assert_eq!(a.layers[1].set.as_deref(), Some("obj/P_EX100_BTLF.mset"));
+        assert_eq!((a.layers[1].speed, a.layers[1].fade_in), (1.5, 8.));
+        let bad = br#"{ "name": "New", "like": 5, "animation": 151,
+            "hits": [ { "frames": [8, 20], "like": 130 } ],
+            "animations": [ { "animation": 151, "frames": [0, 40], "speed": 9 } ] }"#;
+        assert_eq!(
+            attack("m", "a", bad).unwrap_err().field,
+            "animations[0].speed"
+        );
+    }
 
     /// An animation of another body's set is read with its set.
     #[test]

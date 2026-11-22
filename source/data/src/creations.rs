@@ -447,6 +447,10 @@ pub struct AttackCreation {
     /// as it is, and the weapon is held in the hand for its length.
     /// [rewrite design]
     pub animation_set: Option<String>,
+    /// The move's own mix of animations (`motion_mix`): when there is one,
+    /// the body plays it as one raw motion in place of the copied one and
+    /// the weapon is held in the hand for its length. [rewrite design]
+    pub layers: Vec<crate::motion_mix::Layer>,
     /// The move builder's effects, sounds, pushes and rule windows.
     pub timeline: MoveTimeline,
 }
@@ -852,6 +856,27 @@ fn copy_motion_from(
 /// A weapon motion slot whose motion holds the weapon still, as its own
 /// motion has it at its first frame, for `frames` frames at 60 a second (a
 /// raw motion): the weapon stays where the hand joint carries it.
+/// An attack's mix of animations on its character's skeleton: each
+/// frame's model-space matrices (none: it has no mix).
+fn mixed(
+    a: &AttackCreation,
+    read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+) -> io::Result<Option<Vec<Vec<crate::clip_import::Matrix>>>> {
+    if a.layers.is_empty() {
+        return Ok(None);
+    }
+    let model = a.body_set.replace(".mset", ".mdlx");
+    let skin = crate::clip_import::skinning_of_file(&read(&model)?)?;
+    let mut sources = Vec::new();
+    for l in &a.layers {
+        let set = read(l.set.as_deref().unwrap_or(&a.body_set))?;
+        sources.push(crate::motion_mix::Source::read(&set, l.number)?);
+    }
+    let layers: Vec<(crate::motion_mix::Layer, &crate::motion_mix::Source)> =
+        a.layers.iter().cloned().zip(sources.iter()).collect();
+    crate::motion_mix::mix(&skin, &layers).map(Some)
+}
+
 fn held_weapon(
     slot: &[u8],
     skin: &crate::model_pose::Skinning,
@@ -1521,7 +1546,24 @@ impl Set {
                 out = battle_with(&out, a, n).map_err(named)?;
             }
             let speed = a.speed.unwrap_or(1.);
-            if path == a.body_set {
+            // The move's own mix of animations, when it has one.
+            let mix = if path == a.body_set || path == a.weapon_set {
+                mixed(a, read).map_err(named)?
+            } else {
+                None
+            };
+            if path == a.body_set
+                && let Some(frames) = &mix
+            {
+                let payload = crate::clip_import::raw_motion(frames).map_err(named)?;
+                out = copy_motion(&out, n.animation, n.motion, &|slot| {
+                    with_move_triggers(
+                        &crate::clip_import::with_motion(slot, &payload)?,
+                        &a.timeline,
+                    )
+                })
+                .map_err(named)?;
+            } else if path == a.body_set {
                 match &a.clip {
                     Some(clip) => {
                         let model = a.body_set.replace(".mset", ".mdlx");
@@ -1568,7 +1610,10 @@ impl Set {
                     .filter(|((h, _), _)| h.shape.is_none())
                     .map(|((h, id), row)| (h, id, hit_source(&out, row).map_or(0, |s| s.1)))
                     .collect();
-                if a.animation_set.is_some() || !has_motion(&out, n.animation).map_err(named)? {
+                if mix.is_some()
+                    || a.animation_set.is_some()
+                    || !has_motion(&out, n.animation).map_err(named)?
+                {
                     // The weapon has no motion of its own for this
                     // animation: it is held in the hand as the swing the
                     // first hit is like holds it at its start, for the
@@ -1580,9 +1625,10 @@ impl Set {
                         .or_else(|| hit_source(&out, u16::MAX))
                         .map(|s| s.0)
                         .ok_or_else(|| named(invalid("the weapon has no motion to hold")))?;
-                    let (frames, speed) = match &a.clip {
-                        Some(clip) => (clip.frames.len(), 1.),
-                        None => {
+                    let (frames, speed) = match (&a.clip, &mix) {
+                        (_, Some(mix)) => (mix.len(), 1.),
+                        (Some(clip), None) => (clip.frames.len(), 1.),
+                        (None, None) => {
                             let set = a.animation_set.as_deref().unwrap_or(&a.body_set);
                             let body = read(set).map_err(named)?;
                             let frames = motion_frames(&body, n.animation).map_err(named)?;

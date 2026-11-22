@@ -98,6 +98,7 @@ fn model_want(model: &str, set: Option<&str>) -> super::preview::Want {
         clip: None,
         effect: None,
         look: None,
+        mix: None,
     }
 }
 
@@ -220,6 +221,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                 clip: None,
                 effect: Some(path),
                 look: None,
+                mix: None,
             }),
         });
     }
@@ -260,6 +262,7 @@ fn files(k: &Kit, out: &mut Vec<Asset>) {
                         }),
                         effect: None,
                         look: None,
+                        mix: None,
                     }
                 };
                 out.push(Asset {
@@ -484,6 +487,7 @@ fn sora_motion(number: impl TryInto<u16>) -> super::preview::Want {
         clip: None,
         effect: None,
         look: None,
+        mix: None,
     }
 }
 

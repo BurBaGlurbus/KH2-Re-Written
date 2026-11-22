@@ -76,6 +76,9 @@ pub enum Want {
         /// A user's skinned model drawn on the model's skeleton in place
         /// of the model.
         look: Option<LookWant>,
+        /// The move's own mix of animations (`data::motion_mix`), played
+        /// in place of the motion.
+        mix: Option<Vec<data::motion_mix::Layer>>,
     },
     /// A user's model file alone.
     Imported(Imported),
@@ -486,6 +489,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             clip,
             effect,
             look,
+            mix,
         } => {
             if let Some(file) = effect {
                 let found = game.with_library(|lib| {
@@ -519,6 +523,37 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
             if let (Some(c), Some(m)) = (clip, &loaded.model) {
                 loaded.clip = Some(read_clip(c, &m.skinning, blender.as_deref())?);
             }
+            // A mix of animations: sampled as the game will play it.
+            if let (Some(layers), Some(m)) = (mix.as_ref().filter(|l| !l.is_empty()), &loaded.model)
+            {
+                let own = format!("obj/{model}.mset");
+                let mut sources = Vec::new();
+                for l in layers {
+                    let set = game
+                        .read(l.set.as_deref().unwrap_or(&own))
+                        .map_err(|e| e.to_string())?;
+                    sources.push(
+                        data::motion_mix::Source::read(&set, l.number)
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+                let pairs: Vec<(data::motion_mix::Layer, &data::motion_mix::Source)> =
+                    layers.iter().cloned().zip(sources.iter()).collect();
+                let frames =
+                    data::motion_mix::mix(&m.skinning, &pairs).map_err(|e| e.to_string())?;
+                loaded.clip = Some(
+                    frames
+                        .iter()
+                        .map(|f| {
+                            f.iter()
+                                .map(|m| {
+                                    std::array::from_fn(|c| std::array::from_fn(|r| m[c * 4 + r]))
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                );
+            }
             let joint = weapon_joint(game, model);
             if let Some(i) = imported_weapon {
                 let m = creator::import::read_file(&i.file, blender.as_deref())?;
@@ -534,7 +569,7 @@ fn load(game: &creator::game::Game, want: &Want) -> Result<Loaded, String> {
                     .or(Some((InspectionModel::empty(), joint)));
             } else if let Some(w) = weapon {
                 let held = read_model(game, &format!("obj/{w}.mdlx"))?;
-                if clip.is_some()
+                if (clip.is_some() || mix.as_ref().is_some_and(|l| !l.is_empty()))
                     && let Some((_, id)) = motion
                     && let Ok((m, ..)) = read_motion(game, &format!("obj/{w}.mset"), *id)
                     && let Ok((start, ..)) = m.motion.frame_window()

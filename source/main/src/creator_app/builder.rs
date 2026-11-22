@@ -27,6 +27,9 @@ pub const FPS: f32 = 60.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Track {
     Animation,
+    /// One animation of the move's own mix (`"animations"`): cut, moved,
+    /// on top of or after another, faded in and out.
+    Mix,
     Hitbox,
     Effect,
     Sound,
@@ -38,8 +41,9 @@ pub enum Track {
     GameMove,
 }
 
-pub const TRACKS: [Track; 7] = [
+pub const TRACKS: [Track; 8] = [
     Track::Animation,
+    Track::Mix,
     Track::Hitbox,
     Track::Effect,
     Track::Sound,
@@ -53,6 +57,7 @@ impl Track {
     pub fn list(self) -> Option<&'static str> {
         match self {
             Track::Animation => None,
+            Track::Mix => Some("animations"),
             Track::Hitbox => Some("hits"),
             Track::Effect => Some("effects"),
             Track::Sound => Some("sounds"),
@@ -66,6 +71,7 @@ impl Track {
     pub fn word(self) -> &'static str {
         match self {
             Track::Animation => "Animation",
+            Track::Mix => "Animations",
             Track::Hitbox => "Hitboxes",
             Track::Effect => "Effects",
             Track::Sound => "Sounds",
@@ -78,7 +84,7 @@ impl Track {
 
     pub fn one(self) -> &'static str {
         match self {
-            Track::Animation => "Animation",
+            Track::Animation | Track::Mix => "Animation",
             Track::Hitbox => "Hitbox",
             Track::Effect => "Effect",
             Track::Sound => "Sound",
@@ -93,7 +99,7 @@ impl Track {
     /// inspector's header.
     pub fn colour(self) -> u32 {
         match self {
-            Track::Animation => 0xf5e88a,
+            Track::Animation | Track::Mix => 0xf5e88a,
             Track::Hitbox => 0xf7a8b8,
             Track::Effect => 0xee9cf0,
             Track::Sound => 0x8be8b5,
@@ -106,7 +112,7 @@ impl Track {
 
     fn icon(self) -> Icon {
         match self {
-            Track::Animation => Icon::Studio,
+            Track::Animation | Track::Mix => Icon::Studio,
             Track::Hitbox => Icon::Attack,
             Track::Effect => Icon::Spell,
             Track::Sound => Icon::Audio,
@@ -121,9 +127,14 @@ impl Track {
 /// Whether a track of a kind reaches the game, and the line that says so.
 pub fn reach(make: Make, track: Track) -> (bool, &'static str) {
     match (make, track) {
-        (Make::Ability, Track::Animation) => {
-            (true, "In the game: a copy of the motion, at its speed.")
-        }
+        (Make::Ability, Track::Animation) => (
+            true,
+            "In the game: a copy of the motion, at its speed. Drag its ends to cut it, or add another animation to mix them.",
+        ),
+        (Make::Ability, Track::Mix) => (
+            true,
+            "In the game: the animations are mixed into one motion (their cuts, speeds and fades as here); the Keyblade is held in the hand.",
+        ),
         (Make::Ability, Track::Hitbox) => (
             true,
             "In the game: Keyblade hits are the weapon's own windows; a sphere or oval is tested by the rewrite's move runner.",
@@ -726,6 +737,94 @@ fn anchor_word(v: Option<&Value>) -> String {
 }
 
 /// Every clip of the recipe, track by track.
+/// The move has its own mix of animations.
+pub fn has_mix(v: &Value) -> bool {
+    v.get("animations")
+        .and_then(Value::as_array)
+        .is_some_and(|l| !l.is_empty())
+}
+
+/// An animation's name: one of Sora's (by its number) or of another body's
+/// set (`{ "set", "number" }`).
+fn animation_word(k: &Kit, a: Option<&Value>) -> String {
+    match a {
+        Some(Value::Object(from)) => {
+            let set = from.get("set").and_then(Value::as_str).unwrap_or("");
+            let number = from.get("number").and_then(Value::as_u64).unwrap_or(0);
+            match k.game.borrowed.iter().find(|b| b.set == set) {
+                Some(b) => format!("{} {number}", b.owner),
+                None => format!("{} {number}", stem(set)),
+            }
+        }
+        Some(v) => match v.as_u64() {
+            Some(n) => animation_name(n as u16, &k.game).0,
+            None => pages::shown(Some(v)),
+        },
+        None => "Animation".into(),
+    }
+}
+
+/// An animation's own length in sixtieths of a second, as the game has it.
+fn natural_length(k: &Kit, a: Option<&Value>) -> Option<f32> {
+    match a? {
+        Value::Object(from) => {
+            let set = from.get("set").and_then(Value::as_str)?;
+            let number = from.get("number").and_then(Value::as_u64)? as u16;
+            let b = k.game.borrowed.iter().find(|b| b.set == set)?;
+            Some(b.motions.iter().find(|m| m.0 == number)?.1 as f32)
+        }
+        other => pages::animation_of(Some(other), &k.game).map(|a| a.frames as f32),
+    }
+}
+
+/// The move's one animation made the first clip of its own mix (its cut,
+/// speed and place then change as any clip's). False where it cannot be:
+/// a spell, or an imported animation.
+fn to_mix(k: &mut Kit) -> bool {
+    let Some((file, make)) = open(k) else {
+        return false;
+    };
+    if make != Make::Ability {
+        return false;
+    }
+    let v = pages::load(&file);
+    if has_mix(&v) {
+        return true;
+    }
+    if v.get("imported_animation").is_some_and(Value::is_object) {
+        super::actions::toast(
+            k,
+            "Your own imported animation cannot be cut or mixed yet.",
+            None,
+        );
+        return false;
+    }
+    let animation = match borrowed_of(k, &v) {
+        Some((b, number)) => json!({ "set": b.set, "number": number }),
+        None => match pages::animation_of(v.get("animation"), &k.game) {
+            Some(a) => json!(a.number),
+            None => return false,
+        },
+    };
+    let speed = v
+        .get("speed")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.)
+        .clamp(0.1, 4.);
+    let length = natural_length(k, Some(&animation)).unwrap_or(48.) / speed as f32;
+    let mut first = json!({ "animation": animation, "frames": [0, length.round().max(2.) as i64] });
+    if (speed - 1.).abs() > 0.005 {
+        first["speed"] = json!(speed);
+    }
+    change(k, |v| {
+        if let Some(map) = v.as_object_mut() {
+            map.remove("speed");
+            map.insert("animations".into(), json!([first]));
+        }
+    });
+    true
+}
+
 pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
     let mut out = vec![Shown {
         clip: Clip {
@@ -752,6 +851,9 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
         },
         detail: String::new(),
     }];
+    if has_mix(v) {
+        out.clear();
+    }
     for track in TRACKS.into_iter().skip(1).chain([Track::GameMove]) {
         let Some(list) = track.list() else { continue };
         let Some(items) = v.get(list).and_then(Value::as_array) else {
@@ -765,6 +867,20 @@ pub fn clips(k: &Kit, v: &Value, make: Make) -> Vec<Shown> {
                 })
                 .unwrap_or([0., 10.]);
             let (name, detail) = match track {
+                Track::Mix => {
+                    let fade = |key: &str| item.get(key).and_then(Value::as_f64).unwrap_or(0.);
+                    let mut detail = Vec::new();
+                    if fade("fade_in") > 0. {
+                        detail.push(format!("fade in {}", fade("fade_in")));
+                    }
+                    if fade("fade_out") > 0. {
+                        detail.push(format!("fade out {}", fade("fade_out")));
+                    }
+                    if let Some(speed) = item.get("speed").and_then(Value::as_f64) {
+                        detail.push(format!("{speed}x"));
+                    }
+                    (animation_word(k, item.get("animation")), detail.join(" · "))
+                }
                 Track::Hitbox => {
                     let shape = item.get("shape").filter(|s| s.is_object());
                     let power = item
@@ -912,7 +1028,7 @@ fn colour_of(v: &Value, c: Clip) -> u32 {
 fn can_mute(track: Track) -> bool {
     matches!(
         track,
-        Track::Effect | Track::Sound | Track::Movement | Track::Rule | Track::Camera
+        Track::Mix | Track::Effect | Track::Sound | Track::Movement | Track::Rule | Track::Camera
     )
 }
 
@@ -2631,6 +2747,57 @@ pub fn add(k: &mut Kit, item: &Item, frame: f32, at: Option<(Value, Vec3)>) {
         return;
     }
     if item.track == Track::Animation
+        && let Some(animation) = item.value.get("animation").cloned()
+        && to_mix(k)
+    {
+        let Some((file, make)) = open(k) else { return };
+        let v = pages::load(&file);
+        let last_end = clips(k, &v, make)
+            .iter()
+            .filter(|s| s.clip.track == Track::Mix)
+            .map(|s| s.frames[1])
+            .fold(0f32, f32::max);
+        // (A click: after the last one, overlapping it by its fade.)
+        let start = if frame < 0. {
+            (last_end - 6.).max(0.)
+        } else {
+            frame.max(0.).round()
+        };
+        let length = item.length.max(2.);
+        let fade = if start > 0. { 6 } else { 0 };
+        let mut entry = json!({ "animation": animation,
+            "frames": [start as i64, (start + length).round() as i64] });
+        if fade > 0 {
+            entry["fade_in"] = json!(fade);
+        }
+        let mut index = 0;
+        change(k, |v| {
+            if let Some(map) = v.as_object_mut()
+                && let Value::Array(items) = map.entry("animations").or_insert_with(|| json!([]))
+            {
+                items.push(entry);
+                index = items.len() - 1;
+            }
+        });
+        let clip = Clip {
+            track: Track::Mix,
+            index,
+        };
+        k.builder.sel = vec![clip];
+        k.builder.details = false;
+        super::refresh(k);
+        k.builder.settle.push((clip, 0., k.now));
+        super::actions::toast(
+            k,
+            format!(
+                "Added {} at frame {start}. Drag its ends to cut it; its fades are on the right.",
+                item.name
+            ),
+            Some(super::Undo::Studio),
+        );
+        return;
+    }
+    if item.track == Track::Animation
         && let Some(number) = item.value.get("animation").cloned()
     {
         change(k, |v| {
@@ -2893,6 +3060,21 @@ fn commit_frames(k: &mut Kit, moved: &[(Clip, [f32; 2])]) {
             match c.track.list() {
                 Some(list) => {
                     if let Some(item) = v.get_mut(list).and_then(|l| l.get_mut(c.index)) {
+                        let old = frames_of(item);
+                        if c.track == Track::Mix
+                            && let Some(old) = old
+                            && (old[1] - f[1]).abs() < 0.5
+                            && (old[0] - f[0]).abs() >= 0.5
+                        {
+                            let speed = item.get("speed").and_then(Value::as_f64).unwrap_or(1.);
+                            let from = item.get("from").and_then(Value::as_f64).unwrap_or(0.);
+                            let from = (from + f64::from(f[0] - old[0]) * speed).max(0.);
+                            if from > 0.005 {
+                                item["from"] = json!((from * 100.).round() / 100.);
+                            } else if let Some(map) = item.as_object_mut() {
+                                map.remove("from");
+                            }
+                        }
                         item["frames"] = json!([f[0].round() as i64, f[1].round() as i64]);
                     }
                 }
@@ -3373,6 +3555,11 @@ pub fn rows(k: &Kit) -> Vec<Row> {
             }
         }
     };
+    if sel.is_some_and(|c| c.track == Track::Animation) && make == Make::Ability {
+        let (mut rows, more) = flow::step_rows(make, Step::Animation, &file, &k.game);
+        rows.extend(more);
+        return rows;
+    }
     let Some(c) = sel.filter(|c| c.track != Track::Animation) else {
         return whole();
     };
@@ -3385,6 +3572,86 @@ pub fn rows(k: &Kit) -> Vec<Row> {
     };
     let mut out = Vec::new();
     match c.track {
+        Track::Mix => {
+            let mut pick = at.clone();
+            pick.push(Seg::Key("animation"));
+            let mut options: Vec<Opt> = k
+                .game
+                .animations
+                .iter()
+                .map(|a| {
+                    let (name, group) = animation_name(a.number, &k.game);
+                    opt(&name, group, json!(a.number))
+                })
+                .collect();
+            for b in &k.game.borrowed {
+                for (number, _) in &b.motions {
+                    options.push(opt(
+                        &format!("{} {number}", b.owner),
+                        b.owner,
+                        json!({ "set": b.set, "number": number }),
+                    ));
+                }
+            }
+            out.push(pick_row(
+                &file,
+                "Animation",
+                animation_word(k, item.get("animation")),
+                pick,
+                options,
+                "Which animation this clip plays.",
+            ));
+            frame_rows(&file, &v, &at, &mut out);
+            let mut row = |label: &str,
+                           key: &'static str,
+                           step: f64,
+                           range: [f64; 2],
+                           base: f64,
+                           whole: bool,
+                           help: &str| {
+                let mut path = at.clone();
+                path.push(Seg::Key(key));
+                out.push(number_row(
+                    &file, label, &v, path, step, range, base, whole, None, help,
+                ));
+            };
+            row(
+                "Starts at",
+                "from",
+                1.,
+                [0., 30_000.],
+                0.,
+                false,
+                "Where in the animation it begins (sixtieths of a second). Dragging its start edge moves this.",
+            );
+            row(
+                "Speed",
+                "speed",
+                0.05,
+                [0.1, 4.],
+                1.,
+                false,
+                "How many times as fast as the game's.",
+            );
+            row(
+                "Fade in",
+                "fade_in",
+                1.,
+                [0., 600.],
+                0.,
+                true,
+                "Frames it takes to blend in over what plays before or under it.",
+            );
+            row(
+                "Fade out",
+                "fade_out",
+                1.,
+                [0., 600.],
+                0.,
+                true,
+                "Frames it takes to blend out at its end.",
+            );
+        }
         Track::Hitbox => {
             // (A spell's hits hit with its own copy of its program's first
             // attack row: their power is the spell's, set on its Stats.)
@@ -5335,6 +5602,7 @@ fn inspector(k: &Kit, c: &mut Ctx, r: Rect, make: Make, shown: &[Shown]) {
     let track = sel.map_or(Track::Animation, |s| s.track);
     let title = match sel.and_then(|s| shown.iter().find(|x| x.clip == s)) {
         Some(s) if s.clip.track != Track::Animation => s.name.clone(),
+        Some(_) if make == Make::Ability => "Animation".into(),
         _ => match make {
             Make::Ability => "Ability settings".into(),
             _ => "Spell settings".into(),
@@ -5552,8 +5820,13 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             return true;
         };
         if !cr.live {
-            // A click: at the playhead, on the hand for placed presets.
-            let tick = k.preview.tick;
+            // A click: at the playhead, on the hand for placed presets (an
+            // animation after the others).
+            let tick = if item.track == Track::Animation {
+                -1.
+            } else {
+                k.preview.tick
+            };
             add(k, &item, tick, None);
             return true;
         }
@@ -5822,6 +6095,14 @@ pub fn pointer(k: &mut Kit, m: Mouse) -> bool {
             let cr = [x0 - 3., y, (x1 - x0).max(6.) + 6., inner];
             if !inside(cr, at) {
                 continue;
+            }
+            if s.clip.track == Track::Animation
+                && make == Make::Ability
+                && !m.ctrl
+                && !m.shift
+                && to_mix(k)
+            {
+                return pointer(k, m);
             }
             let part = if s.clip.track == Track::Animation {
                 if make == Make::Ability && at[0] > x1 - 7. {
@@ -6408,7 +6689,11 @@ pub fn scripted(k: &mut Kit, what: &str) {
         (Some("tab"), Some(n), _) => run(k, Do::Tab(n.parse().unwrap_or(0))),
         (Some("add"), Some(n), _) => {
             if let Some(item) = items(k, k.builder.tab).get(n.parse().unwrap_or(0)).cloned() {
-                let tick = k.preview.tick;
+                let tick = if item.track == Track::Animation {
+                    -1.
+                } else {
+                    k.preview.tick
+                };
                 add(k, &item, tick, None);
             }
         }
@@ -6506,6 +6791,26 @@ pub fn point(k: &Kit, what: &str) -> Option<[f32; 2]> {
                 g.x((s.frames[0] + s.frames[1]) / 2.),
                 g.row(i) + g.lane_h / 2.,
             ])
+        }
+        // [Test] A clip's start or end edge: `start:<track>:<n>`, `end:...`.
+        (Some(side @ ("start" | "end")), Some(track), Some(n)) => {
+            let g = geo(k, l.timeline, &v, make);
+            let n: usize = n.parse().ok()?;
+            let all = clips(k, &v, make);
+            let (i, s) = all.iter().enumerate().find(|(_, s)| {
+                s.clip
+                    .track
+                    .word()
+                    .to_lowercase()
+                    .starts_with(&track.to_lowercase())
+                    && s.clip.index == n
+            })?;
+            let x = if side == "start" {
+                g.x(s.frames[0]) + 2.
+            } else {
+                g.x(s.frames[1]) - 2.
+            };
+            Some([x, g.row(i) + g.lane_h / 2.])
         }
         (Some("ruler"), Some(frame), _) => {
             let g = geo(k, l.timeline, &v, make);

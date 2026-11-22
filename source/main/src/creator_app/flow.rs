@@ -3914,6 +3914,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         clip: None,
         effect: None,
         look: None,
+        mix: None,
     };
     let model = |name: &str| Want::Model {
         model: name.to_owned(),
@@ -3923,6 +3924,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
         clip: None,
         effect: None,
         look: None,
+        mix: None,
     };
     match f.make {
         Make::Ability => {
@@ -3936,6 +3938,18 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
             }
             if let (Want::Model { clip, .. }, Some(c)) = (&mut want, clip_of(&f.file, &v)) {
                 *clip = Some(c);
+            }
+            // The move's own mix of animations.
+            if let (
+                Want::Model {
+                    mix, clip: None, ..
+                },
+                Some(map),
+            ) = (&mut want, v.as_object())
+                && let Ok(layers) = creator::recipe::layers(map)
+                && !layers.is_empty()
+            {
+                *mix = Some(layers);
             }
             want
         }
@@ -3991,6 +4005,7 @@ pub fn preview_want(k: &Kit) -> super::preview::Want {
                     clip: None,
                     effect: None,
                     look: None,
+                    mix: None,
                 };
             }
             let field = |key: &str| {
