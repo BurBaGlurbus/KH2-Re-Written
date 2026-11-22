@@ -43,5 +43,5 @@ attacks, spells, items and moves.
 | Full test suite (by instruction) | NOT RUN |
 | The merged launcher and the Studio's Play seen running by hand | NOT RUN |
 
-Verdict: PASS for the rows marked so. Rebuild the launcher with `build.bat`: the one in `targetelease` predates
+Verdict: PASS for the rows marked so. Rebuild the launcher with `build.bat`: the one in `target\release` predates
 this merge.
