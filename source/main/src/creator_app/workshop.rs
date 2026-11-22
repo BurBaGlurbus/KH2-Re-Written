@@ -251,7 +251,10 @@ impl Store {
 /// One of the user's projects, as the Projects page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
+    /// Where it is worked on: a `.mw`'s unpacked copy, or a folder project.
     pub folder: PathBuf,
+    /// Its project file (`.mw`); None for a folder (the synthetic tests).
+    pub file: Option<PathBuf>,
     pub name: String,
     /// The newest change to any of its files.
     pub edited: Option<SystemTime>,
@@ -299,19 +302,41 @@ fn newest_change(place: &Path) -> Option<SystemTime> {
 /// The projects in the mods folder: every folder with a `mod.json`, newest
 /// change first. Folders whose name starts with a dot are left out.
 pub fn projects(mods_dir: &Path) -> Vec<Project> {
-    let mut found: Vec<Project> = fs::read_dir(mods_dir)
+    use super::project_file as pf;
+    let entries: Vec<PathBuf> = fs::read_dir(mods_dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.join("mod.json").is_file()
-                && !p
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
         })
-        .map(project)
         .collect();
+    let mut found: Vec<Project> = if pf::ready() {
+        // Project files; a folder project made before them gets its `.mw`
+        // beside it (the folder is left as it is) and is listed by that.
+        let mut files: Vec<PathBuf> = entries
+            .iter()
+            .filter(|p| pf::is_mw(p) && p.is_file())
+            .cloned()
+            .collect();
+        for folder in entries.iter().filter(|p| p.join("mod.json").is_file()) {
+            if pf::beside(folder).is_some_and(|f| f.is_file()) {
+                continue;
+            }
+            if let Ok(file) = pf::convert(folder) {
+                files.push(file);
+            }
+        }
+        files.iter().filter_map(|f| opened_project(f)).collect()
+    } else {
+        entries
+            .into_iter()
+            .filter(|p| p.join("mod.json").is_file())
+            .map(project)
+            .collect()
+    };
     found.sort_by(|a, b| {
         b.edited
             .cmp(&a.edited)
@@ -325,19 +350,18 @@ pub fn projects(mods_dir: &Path) -> Vec<Project> {
 pub fn recent(opened: &[PathBuf], listed: &[Project]) -> Vec<Project> {
     let mut out: Vec<Project> = opened
         .iter()
-        .filter(|f| f.join("mod.json").is_file())
-        .map(|f| {
+        .filter_map(|f| {
             listed
                 .iter()
-                .find(|p| p.folder == *f)
+                .find(|p| p.key() == f.as_path())
                 .cloned()
-                .unwrap_or_else(|| project(f.clone()))
+                .or_else(|| opened_project(f))
         })
         .collect();
     out.extend(
         listed
             .iter()
-            .filter(|p| !opened.contains(&p.folder))
+            .filter(|p| !opened.iter().any(|f| f.as_path() == p.key()))
             .cloned(),
     );
     out
@@ -452,12 +476,35 @@ fn project(folder: PathBuf) -> Project {
                 .count()
         })
         .sum();
+    let file = super::project_file::file_of(&folder);
     Project {
-        edited: newest_change(&folder),
+        edited: file
+            .as_deref()
+            .and_then(|f| fs::metadata(f).and_then(|m| m.modified()).ok())
+            .or_else(|| newest_change(&folder)),
         cover: cover.is_file().then_some(cover),
         name,
         parts,
         folder,
+        file,
+    }
+}
+
+impl Project {
+    /// What it is known by in the recent list: its file, else its folder.
+    pub fn key(&self) -> &Path {
+        self.file.as_deref().unwrap_or(&self.folder)
+    }
+}
+
+/// The copy of a project file to work in (a folder project as it is).
+fn opened_project(path: &Path) -> Option<Project> {
+    if super::project_file::is_mw(path) {
+        super::project_file::unpack(path).ok().map(project)
+    } else {
+        path.join("mod.json")
+            .is_file()
+            .then(|| project(path.to_path_buf()))
     }
 }
 
@@ -505,6 +552,16 @@ pub fn rename(folder: &Path, name: &str) -> Result<(), String> {
 /// A copy of a project, named "<name> copy", in a folder of its own.
 pub fn duplicate(mods_dir: &Path, project: &Project) -> Result<PathBuf, String> {
     let name = format!("{} copy", project.name);
+    if let Some(file) = &project.file {
+        // A project file: its copy saved first, then copied as a new file.
+        let _ = super::project_file::save_if_changed(&project.folder);
+        let to = super::project_file::free_file(file.parent().unwrap_or(mods_dir), &name);
+        fs::copy(file, &to).map_err(|e| e.to_string())?;
+        let work = super::project_file::unpack(&to)?;
+        rename(&work, &name)?;
+        super::project_file::save_if_changed(&work)?;
+        return Ok(to);
+    }
     let to = free_folder(mods_dir, &name);
     copy_folder(&project.folder, &to).map_err(|e| e.to_string())?;
     rename(&to, &name)?;
@@ -514,9 +571,19 @@ pub fn duplicate(mods_dir: &Path, project: &Project) -> Result<PathBuf, String> 
 /// A project moved out of the mods folder into its `.deleted-projects`
 /// folder (kept, so it can be brought back by hand): where it went.
 pub fn delete(mods_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
-    let name = folder.file_name().ok_or("the project has no folder")?;
     let aside = mods_dir.join(DELETED).join(now_secs().to_string());
     fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+    if let Some(file) = super::project_file::file_of(folder) {
+        // A project file: it goes aside; its copy is let go.
+        let _ = super::project_file::save_if_changed(folder);
+        let to = aside.join(file.file_name().ok_or("the project file has no name")?);
+        fs::rename(&file, &to)
+            .or_else(|_| fs::copy(&file, &to).and_then(|_| fs::remove_file(&file)))
+            .map_err(|e| e.to_string())?;
+        let _ = fs::remove_dir_all(folder);
+        return Ok(to);
+    }
+    let name = folder.file_name().ok_or("the project has no folder")?;
     let to = aside.join(name);
     fs::rename(folder, &to).map_err(|e| e.to_string())?;
     Ok(to)

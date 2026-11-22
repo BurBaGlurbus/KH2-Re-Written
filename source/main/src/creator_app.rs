@@ -27,6 +27,7 @@ mod output;
 mod pages;
 mod presets;
 mod preview;
+mod project_file;
 mod projects;
 mod room_view;
 mod settings;
@@ -781,6 +782,8 @@ struct Kit {
     redo: Vec<Change>,
     /// Saves seen, and when the newest was (the status bar's flash).
     saves_seen: u64,
+    /// When the open projects were last written into their `.mw` files.
+    mw_written: f32,
     saved_at: Option<(f32, std::time::SystemTime)>,
     asset_filter: String,
     asset_kind: Option<u8>,
@@ -3280,6 +3283,7 @@ fn update(
         }
     }
     if std::mem::take(&mut k.quit) {
+        actions::save_project_files(k);
         exit.write(AppExit::Success);
         return;
     }
@@ -3849,6 +3853,8 @@ fn close(
         if let Some(mut run) = k.run.take() {
             let _ = run.child.kill();
         }
+        // The open projects' last changes into their `.mw` files.
+        actions::save_project_files(&mut k);
         exit.write(AppExit::Success);
     }
 }
@@ -3888,6 +3894,7 @@ fn part() -> crate::host::Part {
         crate::launcher::set_data_dir(dir);
     }
     let state_dir = crate::mods::state_dir();
+    project_file::init(&state_dir);
     let mut store = workshop::Store::load(&state_dir);
     // The projects folder chosen in the quickstart (a test's mods folder
     // given by its variable comes first).
@@ -3993,6 +4000,7 @@ fn part() -> crate::host::Part {
         history_open: false,
         redo: Vec::new(),
         saves_seen: 0,
+        mw_written: 0.,
         saved_at: None,
         asset_filter: String::new(),
         asset_kind: None,

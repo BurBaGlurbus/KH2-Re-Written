@@ -322,6 +322,15 @@ pub fn tick(k: &mut Kit) {
         k.saves_seen = saves;
         k.saved_at = Some((k.now, std::time::SystemTime::now()));
     }
+    // The open projects written into their `.mw` files: soon after a change
+    // is saved, and every few seconds for changes made another way.
+    let changed = k
+        .saved_at
+        .is_some_and(|(at, _)| k.now - at > 0.3 && at > k.mw_written);
+    if changed || k.now - k.mw_written > 3. {
+        k.mw_written = k.now;
+        save_project_files(k);
+    }
     if let Some(run) = k.run.as_mut()
         && let Ok(Some(status)) = run.child.try_wait()
     {
@@ -374,6 +383,19 @@ pub fn tick(k: &mut Kit) {
     }
 }
 
+/// The open projects written into their `.mw` files where they changed.
+pub fn save_project_files(k: &mut Kit) {
+    let mut folders = k.open.clone();
+    folders.extend(super::current_project(k));
+    folders.sort();
+    folders.dedup();
+    for folder in folders {
+        if let Err(why) = super::project_file::save_if_changed(&folder) {
+            k.said = format!("The project file could not be written: {why}");
+        }
+    }
+}
+
 /// What a system file dialog answered.
 fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
     match purpose {
@@ -391,14 +413,14 @@ fn chosen_file(k: &mut Kit, purpose: Ui, path: PathBuf) {
             toast(k, "Exports go to the new folder now.", None);
         }
         Ui::OpenProjectBrowse => {
-            if path.join("mod.json").is_file() {
+            if super::project_file::is_mw(&path) || path.join("mod.json").is_file() {
                 open_project(k, path);
             } else {
                 fail(
                     k,
-                    "That folder is not a project.",
+                    "That is not a project.",
                     format!(
-                        "{} has no mod.json. Choose the folder of a project (Mythril Studio makes one folder for each).",
+                        "{} is not a Mythril Studio project. Choose a .mw file.",
                         path.display()
                     ),
                     Some(("Choose again".into(), Ui::OpenProjectBrowse)),
@@ -728,11 +750,14 @@ fn open_menu(k: &mut Kit, i: u8) {
             if has {
                 add("Save", "Ctrl+S", Icon::Check, Ui::Build(Do::Save));
                 if let Some(folder) = super::current_project(k) {
+                    let at = super::project_file::file_of(&folder)
+                        .and_then(|f| f.parent().map(Path::to_path_buf))
+                        .unwrap_or(folder);
                     add(
-                        "Show Project Files",
+                        "Show Project File",
                         "",
                         Icon::Box,
-                        Ui::Kit(Act::OpenFolder(folder)),
+                        Ui::Kit(Act::OpenFolder(at)),
                     );
                 }
                 add("Publish / Export", "", Icon::Export, Ui::Go(Place::Share));
@@ -1064,7 +1089,19 @@ pub fn typed_field(k: &mut Kit, field: Field, text: String) {
 /// A new project, named at once and saved, from a template; it opens in
 /// the Studio.
 fn new_project(k: &mut Kit, name: &str, template: Template) {
-    let folder = workshop::free_folder(&k.mods_dir, name);
+    // A project file in the projects folder, worked on in its copy.
+    let (folder, file) = if super::project_file::ready() {
+        let file = super::project_file::free_file(&k.mods_dir, name);
+        match super::project_file::work_of(&file) {
+            Some(work) => {
+                let _ = std::fs::remove_dir_all(&work);
+                (work, Some(file))
+            }
+            None => (workshop::free_folder(&k.mods_dir, name), None),
+        }
+    } else {
+        (workshop::free_folder(&k.mods_dir, name), None)
+    };
     super::remember(&folder.join("mod.json"));
     if let Err(why) = kit::new(&folder, Some(name)) {
         fail(k, "The project could not be made.", why, None);
@@ -1073,9 +1110,18 @@ fn new_project(k: &mut Kit, name: &str, template: Template) {
     // The command's example attack is for a mod made by hand; a project of
     // the Studio starts with only what is chosen for it.
     let _ = std::fs::remove_file(folder.join("create/attacks/example-attack.json"));
+    if let Some(file) = &file
+        && let Err(why) = super::project_file::adopt(&folder, file)
+    {
+        fail(k, "The project file could not be written.", why, None);
+        return;
+    }
     k.place = Place::Studio;
     k.tool = Tool::Project;
-    k.store.opened(&folder);
+    k.store.opened(file.as_deref().unwrap_or(&folder));
+    if !k.open.contains(&folder) {
+        k.open.push(folder.clone());
+    }
     select(k, Sel::Mod(folder.clone()));
     match template {
         Template::Attack => super::flow::create(k, super::flow::Make::Ability),
@@ -1262,9 +1308,17 @@ fn undo_studio(k: &mut Kit) -> bool {
                     .mods_dir
                     .join(workshop::DELETED)
                     .join(workshop::now_secs().to_string());
-                std::fs::create_dir_all(&aside).and_then(|()| {
-                    std::fs::rename(&folder, aside.join(folder.file_name().unwrap_or_default()))
-                })
+                let file = super::project_file::file_of(&folder);
+                std::fs::create_dir_all(&aside)
+                    .and_then(|()| {
+                        std::fs::rename(&folder, aside.join(folder.file_name().unwrap_or_default()))
+                    })
+                    .and_then(|()| match &file {
+                        Some(f) => {
+                            std::fs::rename(f, aside.join(f.file_name().unwrap_or_default()))
+                        }
+                        None => Ok(()),
+                    })
             } else {
                 Err(e)
             }
@@ -1476,6 +1530,29 @@ fn new_project_menu(k: &mut Kit) {
 
 /// Opens a project in the editor.
 fn open_project(k: &mut Kit, folder: PathBuf) {
+    // A project file opens as its copy; a folder made before project files
+    // gets its file beside it first.
+    let folder = if super::project_file::ready() {
+        let file = if super::project_file::is_mw(&folder) {
+            Ok(folder.clone())
+        } else if super::project_file::file_of(&folder).is_some() {
+            Err(folder.clone())
+        } else if folder.join("mod.json").is_file() {
+            super::project_file::convert(&folder).map_err(|_| folder.clone())
+        } else {
+            Err(folder.clone())
+        };
+        match file.map(|f| super::project_file::unpack(&f)) {
+            Ok(Ok(work)) => work,
+            Ok(Err(why)) => {
+                fail(k, "That project could not be opened.", why, None);
+                return;
+            }
+            Err(folder) => folder,
+        }
+    } else {
+        folder
+    };
     if !folder.join("mod.json").is_file() {
         reload_projects(k);
         fail(
@@ -1491,7 +1568,8 @@ fn open_project(k: &mut Kit, folder: PathBuf) {
     }
     k.tool = Tool::Project;
     k.place = Place::Studio;
-    if k.store.opened(&folder) {
+    let key = super::project_file::file_of(&folder).unwrap_or_else(|| folder.clone());
+    if k.store.opened(&key) {
         k.recent = workshop::recent(&k.store.recent, &k.projects);
         let _ = k.store.save(&k.state_dir);
     }
@@ -1679,7 +1757,12 @@ pub fn run(k: &mut Kit, ui: Ui) {
             let start = k.mods_dir.clone();
             k.dialog = Some((
                 Ui::OpenProjectBrowse,
-                crate::launcher::folder_dialog::open("Open a project folder", Some(&start)),
+                crate::launcher::folder_dialog::open_file_named(
+                    "Open a project",
+                    Some(&start),
+                    "Mythril Studio project",
+                    &[super::project_file::EXT],
+                ),
             ));
         }
         Ui::RoomSelect(who) => {
@@ -1851,7 +1934,7 @@ pub fn run(k: &mut Kit, ui: Ui) {
             k.error = Some(ErrorCard {
                 what: format!("Delete \"{name}\"?"),
                 why: format!(
-                    "Its folder leaves the mods folder and is kept in {} there, so it can be brought back by hand. Exported .kh2mod files stay.",
+                    "Its project file leaves the projects folder and is kept in {} there, so it can be brought back by hand. Exported .kh2mod files stay.",
                     workshop::DELETED
                 ),
                 fix: Some(("Delete".into(), Ui::ProjDeleteYes(folder))),
