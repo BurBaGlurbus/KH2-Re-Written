@@ -180,6 +180,9 @@ BdxEncoder.cs, BdxAsciiModel.cs, BdxHeader.cs, BdxInstruction.cs); the picture
 writer (data/src/imgd_write.rs, with the PS2 swizzle tables) follows
 OpenKh.Imaging/PngImage.cs, Imgd.cs, Imgd.Create.cs, Imgz.cs and
 Ps2.Reform{4,8,32}.cs and Ps2.Repl.cs, all at the same commit (T734, T735).
+Where a changed file's HD pictures belong (data/src/hd_asset_scan.rs, and
+patched_pictures in data/src/mod_files.rs) follows OpenKh.Egs/EgsTools.cs
+(SDasset and ReplaceRemasteredAssets) at the same commit (T747).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

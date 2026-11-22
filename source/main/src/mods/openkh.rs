@@ -31,7 +31,8 @@
 //! - a method the patcher does not know, as `copy` (its own fallback).
 //!
 //! What is not: the other games' methods (`bbsarc`, `kh1ardresource`),
-//! Japanese and Turkish message text, `raw/` files, and `scripts/` and
+//! Japanese and Turkish message text (refused when its file is read; an
+//! install without Japanese never reads it), `raw/` files, and `scripts/` and
 //! `dlls/`: Lua mods poke the original exe's memory, which this game does
 //! not have, and nothing of a mod is ever run. Those are left out and the
 //! Mods screen says how many and which. Assets for `platform: ps2` or
@@ -136,11 +137,11 @@ fn change(
                     out.add("kh2msg with no language");
                     return None;
                 }
-                // (The patcher's other encoders: Japanese and Turkish.)
-                if ["jp", "je", "tr"].contains(&language.to_ascii_lowercase().as_str()) {
-                    out.add("Japanese or Turkish message text");
-                    return None;
-                }
+                // (Japanese and Turkish text, the patcher's other encoders,
+                // is not written here. Mods give it for `msg/jp/...` files,
+                // which an install without Japanese does not have and so
+                // never reads: the change is kept and refused only if its
+                // file is ever read, as OpenKH skips a file the game lacks.)
                 let written = text(source, "name");
                 let Some(file) = own_path(written).and_then(|p| find(contents, &p).cloned()) else {
                     out.missing.push(written.to_owned());
@@ -334,7 +335,13 @@ pub(super) fn read(
             let lower = path.to_ascii_lowercase();
             if path.is_empty() {
                 out.add("a path outside the game's files");
-            } else if lower.starts_with("scripts/") || lower.starts_with("dlls/") {
+            } else if lower.starts_with("scripts/")
+                || lower.starts_with("dlls/")
+                // (Mods that load their own DLL into the original game put
+                // it under `dll/`.)
+                || lower.starts_with("dll/")
+                || lower.ends_with(".dll")
+            {
                 out.add("scripts and DLLs, which are never run");
             } else if lower.starts_with("raw/") {
                 out.add("raw files");

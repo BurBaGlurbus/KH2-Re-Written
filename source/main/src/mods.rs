@@ -33,6 +33,7 @@ use std::sync::OnceLock;
 
 pub mod creator;
 pub mod openkh;
+pub mod pcpatch;
 pub mod screen;
 
 /// The folder mods go in, beside the game's executable.
@@ -70,7 +71,8 @@ Put .kh2mod files in this folder, then choose MODS on the title screen\r\n\
 to turn each one on or off. A mod shows up in the list as soon as it is\r\n\
 here; a change takes effect when the game restarts.\r\n\
 \r\n\
-A mod kept as a plain folder (with a mod.json in it) works here too.\r\n\
+A mod kept as a plain folder (with a mod.json in it) works here too, and\r\n\
+so do OpenKH mods (with a mod.yml) and .kh2pcpatch patches.\r\n\
 The \"exported\" folder is where the Mods screen writes the .kh2mod of a\r\n\
 folder mod; nothing in it is loaded.\r\n";
 
@@ -335,6 +337,8 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
                 // A `.zip` that holds a mod is the same thing by another
                 // name.
                 Some(read_packed(id, &path))
+            } else if is(pcpatch::EXTENSION) {
+                Some(pcpatch::read(id, &path))
             } else if is("7z") || is("rar") {
                 Some(Entry::Broken {
                     id,
@@ -1037,23 +1041,51 @@ pub fn active_files(
     (files, lost)
 }
 
-/// Adds a warning to each mod whose files name nothing the installed game
-/// has (`known`: every path digest of its packages).
+/// Adds a note to each mod whose files name nothing the installed game has
+/// (`known`: every path digest of its packages). Such a file is new to the
+/// game: it is read when something else (a changed table, another file of
+/// the mod) points at it, and a misspelt path replaces nothing. An HD
+/// picture belongs to the file its path starts with (pictures can sit in
+/// folders after their file), or to a file the mod itself adds.
 pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
+    let is_known = |path: &str| known.contains(&data::path_lookup::md5(path.as_bytes()));
     for e in entries {
         let Entry::Mod(m) = e else { continue };
-        let paths = m
+        let own: HashSet<&str> = m
             .files
             .iter()
+            .filter(|f| matches!(f.target, Target::Original { .. }))
             .map(|f| f.target.path())
-            .chain(m.edits.iter().map(|e| e.path.as_str()));
-        let missing: Vec<&str> = paths
-            .filter(|p| !known.contains(&data::path_lookup::md5(p.as_bytes())))
+            .chain(m.edits.iter().map(|e| e.path.as_str()))
+            .collect();
+        let missing: Vec<&str> = m
+            .files
+            .iter()
+            .filter(|f| match &f.target {
+                Target::Original { path } => !is_known(path),
+                Target::Remastered { path, .. } => {
+                    let parts: Vec<&str> = path.split('/').collect();
+                    !(1..=parts.len()).any(|n| {
+                        let file = parts[..n].join("/");
+                        is_known(&file) || own.contains(file.as_str())
+                    })
+                }
+            })
+            .map(|f| f.target.path())
+            // (A file of a region this install does not have is no
+            // mistake: mods carry every region's copies, and OpenKH passes
+            // them over. Nor is a change inside a file the game lacks, which
+            // OpenKH skips without a word.)
+            .filter(|p| {
+                !["/jp/", "/fm/", "/uk/", ".a.jp", ".a.fm", ".a.uk"]
+                    .iter()
+                    .any(|region| p.contains(region))
+            })
             .collect();
         if let Some(first) = missing.first() {
             let n = missing.len();
             m.warnings.push(format!(
-                "{n} file{} match{} nothing in the game, e.g. {first}. Names must match the game's exactly, capitals included.",
+                "{n} file{} match{} nothing in the game, e.g. {first}. A new file is read when something in the mod points at it; to replace a game file the name must match exactly, capitals included.",
                 if n == 1 { "" } else { "s" },
                 if n == 1 { "es" } else { "" },
             ));
@@ -1074,7 +1106,7 @@ pub fn applied() -> &'static [(String, String)] {
 pub fn known_files(source: &data::probe_source::ProbeSource) -> Option<HashSet<[u8; 16]>> {
     let mut known = HashSet::new();
     for index in data::path_lookup::INDEXES {
-        let checked = source.open_index(index).ok()?;
+        let checked = source.open_index_installed(index).ok()?;
         known.extend(checked.inventory.entries.iter().map(|e| e.name_hash));
     }
     Some(known)
@@ -1103,8 +1135,17 @@ pub fn apply_at_start(unattended: bool) {
         })
         .collect();
     for e in &entries {
-        if let Entry::Broken { id, why } = e {
-            eprintln!("\"{id}\" in the mods folder left out: {why}");
+        match e {
+            Entry::Broken { id, why } => {
+                eprintln!("\"{id}\" in the mods folder left out: {why}");
+            }
+            // What the Mods screen says about a mod that is on, in the log too.
+            Entry::Mod(m) if state.on(m) => {
+                for warning in &m.warnings {
+                    eprintln!("Mod \"{}\": {warning}", m.name);
+                }
+            }
+            Entry::Mod(_) => {}
         }
     }
     if !names.is_empty() {
@@ -1214,7 +1255,8 @@ mod tests {
         save_state(&root, &state).unwrap();
         assert_eq!(load_state(&root), state);
 
-        // Files the game does not have are pointed out.
+        // A file the game does not have is pointed out; its HD picture
+        // belongs to it.
         let known = HashSet::from([data::path_lookup::md5(b"obj/OTHER.mdlx")]);
         check_against(&mut entries, &known);
         let Entry::Mod(good) = &entries[0] else {
@@ -1224,7 +1266,7 @@ mod tests {
             good.warnings
                 .last()
                 .unwrap()
-                .starts_with("2 files match nothing")
+                .starts_with("1 file matches nothing")
         );
 
         // The folder mod exported, then read as a `.kh2mod`: the same mod.
@@ -1243,7 +1285,7 @@ mod tests {
         // parts that cannot be applied counted.
         put(
             "okh/k-openkh/mod.yml",
-            b"title: Open Mod # a comment\noriginalAuthor: 'Some''one'\ndescription: >\n  First line\n  goes on.\nassets:\n- name: obj/TEST.mdlx\n  multi:\n    - name: obj/TEST2.mdlx\n  method: copy\n  source:\n  - name: files/model.bin\n- method: binarc\n  name: 00battle.bin\n  source:\n  - method: copy\n    name: atkp\n    type: List\n    source:\n    - name: files/atkp.bin\n  - index: 1 #by its place\n    method: listpatch\n    type: List\n    source:\n    - name: list.yml\n      type: localset\n- name: scripts/x.lua\n  method: copy\n  source: [{name: x.lua}]\n",
+            b"title: Open Mod # a comment\noriginalAuthor:\n  'Some''one\n  else'\ndescription: >\n  First line\n  goes on.\nassets:\n- name: obj/TEST.mdlx\n  multi:\n    - name: obj/TEST2.mdlx\n  method: copy\n  source:\n  - name: files/model.bin\n- method: binarc\n  name: 00battle.bin\n  source:\n  - method: copy\n    name: atkp\n    type: List\n    source:\n    - name: files/atkp.bin\n  - index: 1 #by its place\n    method: listpatch\n    type: List\n    source:\n    - name: list.yml\n      type: localset\n- name: scripts/x.lua\n  method: copy\n  source: [{name: x.lua}]\n",
         );
         put("okh/k-openkh/files/model.bin", b"model");
         put("okh/k-openkh/files/atkp.bin", b"new atkp");
@@ -1258,7 +1300,7 @@ mod tests {
                 open.author.as_str(),
                 open.description.as_str()
             ),
-            ("Open Mod", "Some'one", "First line goes on.")
+            ("Open Mod", "Some'one else", "First line goes on.")
         );
         assert_eq!((open.files.len(), open.edits.len()), (2, 1));
         assert!(
@@ -1266,6 +1308,31 @@ mod tests {
             "{:?}",
             open.warnings
         );
+        // A KHPCPatchManager patch: an HD picture and a file of KH2's
+        // packages, another game's file counted and left out.
+        let mut pc_patch = zip_archive::Writer::new(Vec::new());
+        pc_patch
+            .add(
+                "kh2_first/remastered/menu/us/title.2ld/US_title_2ld7.png",
+                b"hd",
+            )
+            .unwrap();
+        pc_patch
+            .add("kh2_first/original/obj/TEST.mdlx", b"model")
+            .unwrap();
+        pc_patch.add("kh1_first/original/x.bin", b"other").unwrap();
+        put("pcp/Title.kh2pcpatch", &pc_patch.finish().unwrap());
+        let pcp = scan(&root.join("pcp"));
+        let [Entry::Mod(title)] = pcp.as_slice() else {
+            panic!("the patch is one mod: {pcp:?}")
+        };
+        assert_eq!((title.name.as_str(), title.files.len()), ("Title", 2));
+        assert!(title.files.iter().any(|f| f.target
+            == Target::Remastered {
+                path: "menu/us/title.2ld".into(),
+                name: "US_title_2ld7.png".into()
+            }));
+        assert!(title.warnings[0].starts_with("1 of its files are for another game"));
         // Its edit made on a BAR of synthetic bytes: the named entry gets
         // the mod's bytes, the other stays.
         use data::bar::{Bar, BarData, BarItem};

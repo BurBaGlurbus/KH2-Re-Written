@@ -54,12 +54,87 @@ pub fn decode_stored_indices(
     }
     let page_height = if depth == 8 { 64 } else { 128 };
     if !width.is_multiple_of(128) || !height.is_multiple_of(page_height) {
-        return Err(invalid("indexed texture swizzle requires complete pages"));
+        // Smaller than whole pages (mods' models carry 4x4 stand-ins whose
+        // look comes from their HD pictures): the same upload and read,
+        // one pixel at a time, into pages that are partly used.
+        return Ok(decode_partial_pages(data, width, height, depth));
     }
     let bw = width as usize / 128;
     let bh = height as usize / page_height as usize;
     let memory = encode32(data, bw, bh);
     Ok(decode_memory(&memory, bw, bh, depth))
+}
+
+/// `decode_stored_indices` for a texture that does not fill whole pages:
+/// the data uploaded as a 32-bit image (half the width; half the height
+/// at 8 bits, a quarter at 4) into pages as wide as the texture needs,
+/// then read back as indices, by the same GS address tables as the
+/// whole-page path. [rewrite design: the upload rectangle is assumed from
+/// the size, not read from the texture's transfer registers]
+fn decode_partial_pages(data: &[u8], width: u32, height: u32, depth: u32) -> Vec<u8> {
+    let (width, height) = (width as usize, height as usize);
+    let page_height = if depth == 8 { 64 } else { 128 };
+    let bw = width.div_ceil(128);
+    let mut memory = vec![0u8; bw * height.div_ceil(page_height) * 8192];
+    let w32 = (width / 2).max(1);
+    let h32 = (data.len() / 4).div_ceil(w32);
+    for y in 0..h32 {
+        for x in 0..w32 {
+            let source = 4 * (x + w32 * y);
+            let Some(texel) = data.get(source..source + 4) else {
+                continue;
+            };
+            let target = 8192 * (x / 64 + (y / 32) * bw)
+                + 256 * BLOCK32[(x % 64) / 8 + ((y % 32) / 8) * 8]
+                + 64 * ((y % 8) / 2)
+                + 4 * COLUMN32[x % 8 + (y % 2) * 8];
+            if let Some(slot) = memory.get_mut(target..target + 4) {
+                slot.copy_from_slice(texel);
+            }
+        }
+    }
+    let mut output = vec![0u8; data.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = x + width * y;
+            let column = (y % 16) / 4;
+            if depth == 8 {
+                let base = 8192 * (x / 128 + (y / 64) * bw)
+                    + 256 * BLOCK32[(x % 128) / 16 + ((y % 64) / 16) * 8]
+                    + 64 * column;
+                let table = if column % 2 == 0 {
+                    &COLUMN8_0
+                } else {
+                    &COLUMN8_1
+                };
+                let address = table[x % 16 + (y % 4) * 16];
+                if let (Some(v), Some(out)) = (memory.get(base + address), output.get_mut(pixel)) {
+                    *out = *v;
+                }
+            } else {
+                let base = 8192 * (x / 128 + (y / 128) * bw)
+                    + 256 * BLOCK4[(x % 128) / 32 + ((y % 128) / 16) * 4]
+                    + 64 * column;
+                let table = if column % 2 == 0 {
+                    &COLUMN4_0
+                } else {
+                    &COLUMN4_1
+                };
+                let address = table[x % 32 + (y % 4) * 32];
+                let value = memory
+                    .get(base + address / 8)
+                    .map_or(0, |b| (b >> (address % 8)) & 15);
+                if let Some(out) = output.get_mut(pixel / 2) {
+                    *out = if pixel.is_multiple_of(2) {
+                        (*out & 15) | (value << 4)
+                    } else {
+                        (*out & 240) | value
+                    };
+                }
+            }
+        }
+    }
+    output
 }
 
 /// Pure byte rearrangement: no source-file writer or PS2 microprogram executes.

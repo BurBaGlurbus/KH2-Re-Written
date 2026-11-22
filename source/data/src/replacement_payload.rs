@@ -40,7 +40,16 @@ pub fn read_all_replacements<R: Read + Seek>(
     reader: &mut R,
     entry: &HedEntry,
 ) -> io::Result<Vec<ReplacementSample>> {
-    read_replacements(reader, entry, Some(Limits::INSPECTION))
+    // (A file the enabled mods change or bring pictures for can hold more
+    // than the game's own ever does: every language's copies in one list.)
+    let limits = if crate::mod_files::has_pictures(&entry.name_hash)
+        || crate::mod_files::provides(&entry.name_hash)
+    {
+        Limits::MAP
+    } else {
+        Limits::INSPECTION
+    };
+    read_replacements(reader, entry, Some(limits))
 }
 
 /// `read_all_replacements` for a field map, whose textures and effects carry
@@ -52,6 +61,26 @@ pub fn read_map_replacements<R: Read + Seek>(
 ) -> io::Result<Vec<ReplacementSample>> {
     read_replacements(reader, entry, Some(Limits::MAP))
 }
+
+/// The installed remaster picture of `entry` named `name` (as its record
+/// names it, any letter case), read alone: the others are passed over
+/// unread. None when the file has no picture of that name. No mod's
+/// picture stands in for it.
+pub fn read_named_replacement<R: Read + Seek>(
+    reader: &mut R,
+    entry: &HedEntry,
+    name: &str,
+) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        read_replacements_of(reader, entry, Some(Limits::MAP), Some(name))?
+            .pop()
+            .map(|sample| sample.bytes),
+    )
+}
+
+/// The most a mod's changed file may hold when it is read again to place its
+/// pictures.
+const MOD_FILE_LIMIT: u32 = 512 << 20;
 
 /// Count and cumulative allocation bounds of a complete read.
 #[derive(Clone, Copy)]
@@ -76,8 +105,32 @@ fn read_replacements<R: Read + Seek>(
     entry: &HedEntry,
     all: Option<Limits>,
 ) -> io::Result<Vec<ReplacementSample>> {
+    read_replacements_of(reader, entry, all, None)
+}
+
+/// `read_replacements`; with `only`, the one installed picture of that name.
+fn read_replacements_of<R: Read + Seek>(
+    reader: &mut R,
+    entry: &HedEntry,
+    all: Option<Limits>,
+    only: Option<&str>,
+) -> io::Result<Vec<ReplacementSample>> {
     let limits = all.unwrap_or(Limits::INSPECTION);
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    // A file a mod adds has the mod's pictures alone, placed as a mod tool
+    // places them; the game has none by that name.
+    if crate::mod_files::is_added(&entry.name_hash) {
+        if only.is_some() {
+            return Ok(Vec::new());
+        }
+        let file = crate::mod_files::added(&entry.name_hash, MOD_FILE_LIMIT);
+        return Ok(crate::mod_files::patched_pictures(
+            &entry.name_hash,
+            file.as_deref(),
+            Vec::new(),
+            crate::mod_files::PICTURE_LIMIT,
+        ));
+    }
     let package_end = reader.seek(SeekFrom::End(0))?;
     let indexed_end = entry
         .package_offset
@@ -128,9 +181,18 @@ fn read_replacements<R: Read + Seek>(
         if padded > MAX_ORIGINAL_BYTES as u64 || expected as u32 > MAX_ORIGINAL_BYTES {
             return Err(invalid("replacement exceeds 32 MiB inspection limit"));
         }
+        let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
+        let wanted = only.is_none_or(|name| {
+            let end = name_bytes.iter().position(|&b| b == 0).unwrap_or(32);
+            String::from_utf8_lossy(&name_bytes[..end])
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(name)
+        });
         // Include both input and output for compressed data, even though the
         // input can be released between entries. Plain output retains padding.
-        total_allocation += padded + if tag >= 0 { expected as u64 } else { 0 };
+        if wanted {
+            total_allocation += padded + if tag >= 0 { expected as u64 } else { 0 };
+        }
         if total_allocation > limits.bytes {
             return Err(invalid("replacement allocation exceeds the limit"));
         }
@@ -143,38 +205,49 @@ fn read_replacements<R: Read + Seek>(
             .checked_add(padded)
             .filter(|end| *end <= indexed_end)
             .ok_or_else(|| invalid("replacement payload exceeds indexed range"))?;
+        if !wanted {
+            payload_start = payload_end;
+            continue;
+        }
         reader.seek(SeekFrom::Start(payload_start))?;
         let mut bytes = vec![0; padded as usize];
         reader.read_exact(&mut bytes)?;
-        let (mut bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
-        let name_bytes: [u8; 32] = record[..32].try_into().unwrap();
-        // An enabled mod's picture in place of this one (`mod_files`), with
-        // its own length and no padding.
-        let mut declared = expected as u32;
-        let mut padding = tag < 0;
-        if let Some(modded) =
-            crate::mod_files::remastered(&entry.name_hash, &name_bytes, MAX_ORIGINAL_BYTES)
-        {
-            declared = modded.len() as u32;
-            padding = false;
-            bytes = modded;
-        }
+        let (bytes, consumed) = decode_payload(&seed, tag, expected as u32, bytes)?;
         samples.push(ReplacementSample {
             metadata: ReplacementMetadata {
                 ordinal,
                 name_bytes,
                 declared_offset: i32::from_le_bytes(record[32..36].try_into().unwrap()),
                 original_asset_offset: i32::from_le_bytes(record[36..40].try_into().unwrap()),
-                declared_decompressed_length: declared,
+                declared_decompressed_length: expected as u32,
                 compression_tag: tag,
                 package_offset: payload_start,
                 padded_stored_length: padded,
                 compressed_bytes_consumed: consumed,
-                uncompressed_padding_retained: padding,
+                uncompressed_padding_retained: tag < 0,
             },
             bytes,
         });
         payload_start = payload_end;
+    }
+    // The enabled mods' pictures (`mod_files`), placed as the PC mod tools
+    // place them in a patched package. A file the mods change is read
+    // again as they leave it, to find where its pictures now are.
+    if only.is_none() && crate::mod_files::has_pictures(&entry.name_hash) {
+        let changed = if all.is_some() && crate::mod_files::provides(&entry.name_hash) {
+            Some(
+                crate::original_payload::read_original_limited(reader, entry, MOD_FILE_LIMIT)?
+                    .bytes,
+            )
+        } else {
+            None
+        };
+        samples = crate::mod_files::patched_pictures(
+            &entry.name_hash,
+            changed.as_deref(),
+            samples,
+            crate::mod_files::PICTURE_LIMIT,
+        );
     }
     Ok(samples)
 }

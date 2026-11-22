@@ -772,15 +772,18 @@ pub fn load(
     timer.mark("source check");
     let mut actors =
         model_inspection::read_selected_models(source, &base.join(&config.actor_selection))?;
-    if actors.len() != 1 {
-        return Err("test room requires exactly one character model".into());
+    // (An archive with several models gives its first: two mods adding a
+    // model each to one archive leave two, and the game takes the first
+    // of a kind in an archive.)
+    if actors.is_empty() {
+        return Err("the character's archive holds no model".into());
     }
     let mut actor = actors.remove(0);
     actor.merge_parts_by_texture();
     let mut weapons =
         model_inspection::read_selected_models(source, &base.join(&config.weapon_selection))?;
-    if weapons.len() != 1 {
-        return Err("test room requires exactly one weapon model".into());
+    if weapons.is_empty() {
+        return Err("the weapon's archive holds no model".into());
     }
     let mut weapon = weapons.remove(0);
     weapon.merge_parts_by_texture();
@@ -1333,13 +1336,27 @@ pub fn load(
     let mut banks = Banks::default();
     for b in &config.sounds {
         let l = &b.locator;
-        banks.insert(sound::load_bank(
+        let bank = sound::load_bank(
             source,
             &l.index,
             l.ordinal,
             l.name_hash,
             b.replacement.as_deref(),
-        )?)?;
+        );
+        // A bank an object's archive carries can be gone with a mod on: the
+        // PC mod tools keep an archive's sound bank only when the mod's
+        // changed file names one. `load_bank` then reads the game's own
+        // archive for it; should that fail too, the object goes without
+        // its sounds, as it does in the original game with such a mod.
+        match (bank, &b.replacement) {
+            (Ok(bank), _) => {
+                banks.insert(bank)?;
+            }
+            (Err(error), Some(name)) => {
+                eprintln!("Sound bank {name} left out: {error}");
+            }
+            (Err(error), None) => return Err(error),
+        }
     }
     // The limit files' own banks (bank 400 and up, Mushu's voices).
     for (file, bytes) in limit_source.take_banks() {

@@ -47,9 +47,14 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 fn assignments(data: &VpuData, matrices: &[i32]) -> io::Result<Vec<Vec<PositionBinding>>> {
-    if matrices.len() != data.matrix_counts.len() || matrices.iter().any(|&m| m < 0) {
-        return Err(invalid("matrix-list/range disagreement"));
-    }
+    // The packet's own header says how many bones it uses; entries of its
+    // list past that are not read (tool-made models end a group's last
+    // list with a spare one; OpenKH's Kkdf2MdlxParser indexes the list by
+    // the packet's count the same way).
+    let matrices = matrices
+        .get(..data.matrix_counts.len())
+        .filter(|used| used.iter().all(|&m| m >= 0))
+        .ok_or_else(|| invalid("matrix-list/range disagreement"))?;
     let mut flat = Vec::new();
     for (&matrix_index, &count) in matrices.iter().zip(&data.matrix_counts) {
         if count < 0 || flat.len() + count as usize > data.vertex_bits.len() {

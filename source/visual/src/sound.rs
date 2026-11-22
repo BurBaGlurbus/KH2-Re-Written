@@ -8,7 +8,20 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Reads a bank: the entry's original payload, or its named replacement.
+/// A mod's bank that does not read leaves the game's own in use.
 pub fn load_bank(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+    replacement_name: Option<&str>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    data::mod_files::or_installed(&name_hash, "sound bank", || {
+        load_bank_as_read(source, index, ordinal, name_hash, replacement_name)
+    })
+}
+
+fn load_bank_as_read(
     source: &ProbeSource,
     index: &str,
     ordinal: usize,

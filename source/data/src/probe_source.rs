@@ -23,6 +23,9 @@ pub struct ProbeSource {
     /// Each index as last opened and checked: its bytes (hashed against the
     /// bound manifest) and their parsed records.
     indexes: Mutex<Vec<OpenedIndex>>,
+    /// The first index with the enabled mods' new files as records after
+    /// its own (`with_added`), for one table of mods (`mod_files`' count).
+    added: Mutex<Option<(u64, Option<Arc<IndexInventory>>)>>,
 }
 
 struct OpenedIndex {
@@ -307,6 +310,27 @@ pub(crate) fn read_installed(path: &str, limit: u32) -> std::io::Result<Vec<u8>>
         *installed = Some((key, library));
     }
     let (_, library) = installed.as_mut().expect("set above");
+    // One of the game's own HD pictures, as mod tools name them:
+    // `remastered/<the file's path>/<the picture's name>`.
+    if let Some(rest) = path.strip_prefix("remastered/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        let picture = crate::mod_files::as_installed(|| {
+            (1..parts.len()).rev().find_map(|n| {
+                library
+                    .read_replacement_named(&parts[..n].join("/"), &parts[n..].join("/"))
+                    .transpose()
+            })
+        });
+        return match picture {
+            Some(Ok(bytes)) if bytes.len() as u64 <= u64::from(limit) => Ok(bytes),
+            Some(Ok(_)) => Err(std::io::Error::other("the picture is over its size limit")),
+            Some(Err(e)) => Err(other(e)),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("{path} is not in the installed packages"),
+            )),
+        };
+    }
     crate::mod_files::as_installed(|| library.read_limited(path, limit)).map_err(other)
 }
 
@@ -353,6 +377,7 @@ impl ProbeSource {
             manifest,
             session: None,
             indexes: Mutex::new(Vec::new()),
+            added: Mutex::new(None),
         })
     }
 
@@ -471,7 +496,71 @@ impl ProbeSource {
         validation::safe_output(&self.root, path)
     }
 
+    /// `relative` opened and checked, as `open_index_installed`; the first
+    /// index also lists the files the enabled mods add to the game, after
+    /// its own records, so a new file is found and read by index, ordinal
+    /// and name like any other (`mod_files::is_added` tells the readers to
+    /// take it from the mod).
     pub fn open_index(&self, relative: &str) -> ProbeResult<CheckedIndex> {
+        let mut checked = self.open_index_installed(relative)?;
+        if relative == crate::path_lookup::INDEXES[0]
+            && let Some(inventory) = self.with_added(&checked.inventory)
+        {
+            checked.inventory = inventory;
+        }
+        Ok(checked)
+    }
+
+    /// `base` (the first index's records) with a record for each file the
+    /// enabled mods bring that no package has; None when there is none.
+    /// Each new record sits on the first record's bytes in the package:
+    /// they are never read for it.
+    fn with_added(&self, base: &Arc<IndexInventory>) -> Option<Arc<IndexInventory>> {
+        let (generation, hashes) = crate::mod_files::provided()?;
+        if let Ok(kept) = self.added.lock()
+            && let Some((of, inventory)) = kept.as_ref()
+            && *of == generation
+        {
+            return inventory.clone();
+        }
+        let mut installed = Vec::new();
+        for index in crate::path_lookup::INDEXES {
+            installed.push(self.open_index_installed(index).ok()?.inventory);
+        }
+        let added: Vec<[u8; 16]> = hashes
+            .into_iter()
+            .filter(|hash| installed.iter().all(|i| i.first_ordinal(hash).is_none()))
+            .collect();
+        let inventory = base
+            .entries
+            .first()
+            .filter(|_| !added.is_empty())
+            .map(|host| {
+                let mut entries = base.entries.clone();
+                entries.extend(added.iter().map(|&name_hash| crate::HedEntry {
+                    name_hash,
+                    ..host.clone()
+                }));
+                Arc::new(IndexInventory {
+                    record_count: base.record_count,
+                    duplicate_name_hashes: base.duplicate_name_hashes,
+                    unaligned_offsets: base.unaligned_offsets,
+                    overlapping_ranges: base.overlapping_ranges,
+                    name_resolution: base.name_resolution.clone(),
+                    entries,
+                    first_ordinals: Default::default(),
+                })
+            });
+        crate::mod_files::set_added(generation, added.into_iter().collect());
+        if let Ok(mut kept) = self.added.lock() {
+            *kept = Some((generation, inventory.clone()));
+        }
+        inventory
+    }
+
+    /// `relative` opened and checked against the bound manifest: the
+    /// installed index's own records.
+    pub fn open_index_installed(&self, relative: &str) -> ProbeResult<CheckedIndex> {
         if self.session.as_ref().is_some_and(|s| s.get().is_none()) {
             return Err("session source not admitted yet (verify_session)".into());
         }

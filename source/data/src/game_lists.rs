@@ -929,7 +929,11 @@ pub fn patch(kind: &str, old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
             for (reward, by_character) in entries(yaml)? {
                 let reward = named(&[], reward, "a bonus's id")?;
                 for (character, value) in entries(by_character)? {
-                    let character = named(CHARACTERS, character, "a character")?;
+                    // OpenKH keys a bonus's rows by the character's name as
+                    // written; a name outside its list matches no row the
+                    // game has and is added as its own, with the id the
+                    // row itself gives (PatcherProcessor, "bons").
+                    let character = named(CHARACTERS, character, "a character").ok();
                     let mut new = typed(BONS, value)?;
                     let given =
                         |key: &str| value.as_object().is_some_and(|m| get(m, key).is_some());
@@ -937,10 +941,10 @@ pub fn patch(kind: &str, old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
                         new.insert("RewardId".into(), Value::from(reward));
                     }
                     if !given("CharacterId") {
-                        new.insert("CharacterId".into(), Value::from(character));
+                        new.insert("CharacterId".into(), Value::from(character.unwrap_or(0)));
                     }
                     match table.records.iter().position(|r| {
-                        int(r, "RewardId") == reward && int(r, "CharacterId") == character
+                        int(r, "RewardId") == reward && Some(int(r, "CharacterId")) == character
                     }) {
                         Some(i) => table.records[i] = new,
                         // With the reward's other characters, as OpenKH

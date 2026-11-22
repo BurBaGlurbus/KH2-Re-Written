@@ -61,6 +61,10 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
     out
 }
 
+/// The `index` of a file the installed game does not have and an enabled
+/// mod brings (`mod_files::added`): no package holds it.
+pub const MODS: &str = "a mod";
+
 /// The six checked indexes of one bound source, opened once.
 pub struct Library {
     indexes: Vec<(&'static str, CheckedIndex)>,
@@ -86,7 +90,8 @@ impl Library {
     /// Every index holding `name`, in package order.
     pub fn find_all(&self, name: &str) -> Vec<Found> {
         let hash = md5(name.as_bytes());
-        self.indexes
+        let found: Vec<Found> = self
+            .indexes
             .iter()
             .filter_map(|(index, checked)| {
                 // (The index's own map: shared by every library over it.)
@@ -97,7 +102,16 @@ impl Library {
                     name_hash: hash,
                 })
             })
-            .collect()
+            .collect();
+        // A file no package has, brought by an enabled mod.
+        if found.is_empty() && crate::mod_files::provides(&hash) {
+            return vec![Found {
+                index: MODS,
+                ordinal: 0,
+                name_hash: hash,
+            }];
+        }
+        found
     }
 
     /// Every record of every index, in package order.
@@ -148,6 +162,10 @@ impl Library {
     }
 
     pub fn read_found_limited(&mut self, found: &Found, limit: u32) -> Result<Vec<u8>> {
+        if found.index == MODS {
+            return crate::mod_files::added(&found.name_hash, limit)
+                .ok_or_else(|| "the mod's file could not be read".into());
+        }
         let (_, checked) = self
             .indexes
             .iter_mut()
@@ -181,6 +199,30 @@ impl Library {
         self.read_replacements_with(name, crate::replacement_payload::read_map_replacements)
     }
 
+    /// The installed remaster picture `picture` of the installed file
+    /// `name` (`read_named_replacement`); None when the game has no such
+    /// file or picture.
+    pub fn read_replacement_named(&mut self, name: &str, picture: &str) -> Result<Option<Vec<u8>>> {
+        let Some(found) = self.find(name).filter(|found| found.index != MODS) else {
+            return Ok(None);
+        };
+        let (_, checked) = self
+            .indexes
+            .iter_mut()
+            .find(|(i, _)| *i == found.index)
+            .ok_or("index not open")?;
+        let entry = checked
+            .inventory
+            .entries
+            .get(found.ordinal)
+            .ok_or("entry outside index")?;
+        Ok(crate::replacement_payload::read_named_replacement(
+            &mut checked.reader,
+            entry,
+            picture,
+        )?)
+    }
+
     fn read_replacements_with(
         &mut self,
         name: &str,
@@ -192,6 +234,18 @@ impl Library {
         let found = self
             .find(name)
             .ok_or_else(|| format!("{name} is not in the installed packages"))?;
+        if found.index == MODS {
+            // A mod's new file: its HD pictures are the mod's own, placed
+            // as a mod tool places them.
+            let limit = crate::original_payload::MAX_ORIGINAL_BYTES;
+            let file = crate::mod_files::added(&found.name_hash, limit);
+            return Ok(crate::mod_files::patched_pictures(
+                &found.name_hash,
+                file.as_deref(),
+                Vec::new(),
+                crate::mod_files::PICTURE_LIMIT,
+            ));
+        }
         let (_, checked) = self
             .indexes
             .iter_mut()

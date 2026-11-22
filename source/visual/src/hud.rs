@@ -44,6 +44,21 @@ pub fn load_nth(
     name: &[u8; 4],
     nth: Option<usize>,
 ) -> Result<Sheet, Box<dyn std::error::Error>> {
+    // (A mod's archive without this sheet, or with one that does not read,
+    // leaves the game's own in use.)
+    data::mod_files::or_installed(&name_hash, &String::from_utf8_lossy(name), || {
+        load_nth_as_read(source, index, ordinal, name_hash, name, nth)
+    })
+}
+
+fn load_nth_as_read(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+    name: &[u8; 4],
+    nth: Option<usize>,
+) -> Result<Sheet, Box<dyn std::error::Error>> {
     let invalid = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_owned());
     let mut checked = source.open_index(index)?;
     let entry = checked
@@ -85,10 +100,6 @@ pub fn load_nth(
     };
     let sequence = sprite_sequence::read(slice(seq_entry)?)?;
     let header = image_structure::read_imgd_header(slice(images[image_slot])?)?;
-    let first_image = replacements
-        .len()
-        .checked_sub(images.len())
-        .ok_or("fewer HD replacements than IMGDs")?;
     let decode = |hd: &replacement_payload::ReplacementSample| {
         hd_image::decode_hd_image(&hd.bytes, hd.metadata.declared_decompressed_length as usize)
             .map(|d| (d.width, d.height, d.pixels_rgba))
@@ -101,9 +112,13 @@ pub fn load_nth(
         let (from, size) = (entry.offset as u32 as u64, entry.size as u32 as u64);
         (from..from + size).contains(&at)
     });
-    let indexed = own.unwrap_or(&replacements[first_image + image_slot]);
-    let (width, height, rgba) = match decode(indexed) {
-        Ok(d) => d,
+    // A file an enabled mod changes keeps an HD picture for this IMGD only
+    // where one names it: the pictures the game keeps for its own file are
+    // not taken by their place in the list.
+    let modded = data::mod_files::provides(&name_hash) || data::mod_files::is_added(&name_hash);
+    let hd_pixels = |indexed: &replacement_payload::ReplacementSample| -> Result<(u32, u32, Vec<u8>), Box<dyn std::error::Error>> {
+      match decode(indexed) {
+        Ok(d) => Ok(d),
         // Some archives (a limit file) keep other replacements (a sound
         // bank) after the images: the IMGDs' replacements are then the run
         // of consecutive replacements that upscale every IMGD, in order, by
@@ -135,23 +150,82 @@ pub fn load_nth(
                 .rev()
                 .find(|&k| fits(k).is_some())
                 .ok_or(e)?;
-            replacements
+            Ok(replacements
                 .get(start + image_slot)
                 .and_then(|r| decode(r).ok())
-                .ok_or("HUD IMGD absent")?
+                .ok_or("HUD IMGD absent")?)
         }
+      }
+    };
+    let hd = || -> Result<(u32, u32, Vec<u8>), Box<dyn std::error::Error>> {
+        let indexed = match own {
+            Some(own) => own,
+            None if modded => return Err("no HD picture is kept for this IMGD".into()),
+            None => {
+                let first_image = replacements
+                    .len()
+                    .checked_sub(images.len())
+                    .ok_or("fewer HD replacements than IMGDs")?;
+                &replacements[first_image + image_slot]
+            }
+        };
+        hd_pixels(indexed)
+    };
+    let (width, height, rgba) = match hd() {
+        Ok(d) => d,
+        // The IMGD's own pixels, as the PC game draws a picture with no HD
+        // one kept for it (a mod's sheet made for the PS2 game).
+        Err(e) if modded => data::imgd_write::rgba(slice(images[image_slot])?).map_err(|_| e)?,
+        Err(e) => return Err(e),
     };
     let (w, h) = (header.width as u32, header.height as u32);
-    let scale = width / w;
-    if scale == 0 || width != w * scale || height != h * scale {
-        return Err("HD replacement is not an integer upscale of the IMGD".into());
+    if w == 0 || h == 0 {
+        return Err("HUD IMGD has no size".into());
     }
+    let scale = width / w;
+    let (width, height, rgba, scale) = if scale > 0 && width == w * scale && height == h * scale {
+        (width, height, rgba, scale)
+    } else {
+        // A mod's HD picture of another size (the game scales it to the
+        // IMGD's frame): resampled to the nearest whole multiple, so the
+        // sheet's frames still land on it.
+        let scale = ((width as f32 / w as f32).round() as u32).clamp(1, 16);
+        let rgba = resample(&rgba, width, height, w * scale, h * scale);
+        (w * scale, h * scale, rgba, scale)
+    };
     Ok(Sheet {
         sequence,
         texture_size: [width, height],
         texture_rgba: rgba,
         texel_scale: scale,
     })
+}
+
+/// `rgba` (`from_w` x `from_h`) at `to_w` x `to_h`, by bilinear filtering.
+pub(crate) fn resample(rgba: &[u8], from_w: u32, from_h: u32, to_w: u32, to_h: u32) -> Vec<u8> {
+    let (fw, fh) = (from_w.max(1) as usize, from_h.max(1) as usize);
+    let texel = |x: usize, y: usize, c: usize| -> f32 {
+        f32::from(
+            rgba.get((x.min(fw - 1) + y.min(fh - 1) * fw) * 4 + c)
+                .copied()
+                .unwrap_or(0),
+        )
+    };
+    let mut out = Vec::with_capacity(to_w as usize * to_h as usize * 4);
+    for y in 0..to_h as usize {
+        let sy = ((y as f32 + 0.5) * fh as f32 / to_h as f32 - 0.5).max(0.0);
+        let (y0, ty) = (sy.floor() as usize, sy.fract());
+        for x in 0..to_w as usize {
+            let sx = ((x as f32 + 0.5) * fw as f32 / to_w as f32 - 0.5).max(0.0);
+            let (x0, tx) = (sx.floor() as usize, sx.fract());
+            for c in 0..4 {
+                let top = texel(x0, y0, c) * (1.0 - tx) + texel(x0 + 1, y0, c) * tx;
+                let bottom = texel(x0, y0 + 1, c) * (1.0 - tx) + texel(x0 + 1, y0 + 1, c) * tx;
+                out.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+            }
+        }
+    }
+    out
 }
 
 /// Sora's starting HP and MP from the battle archive's PLRP table (public

@@ -27,9 +27,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .position(|&b| b == 0)
                 .unwrap_or(32);
             println!(
-                "  {k}: {} ({} bytes)",
+                "  {k}: {} ({} bytes, for the asset at {:#x})",
                 String::from_utf8_lossy(&r.metadata.name_bytes[..end]),
-                r.metadata.declared_decompressed_length
+                r.metadata.declared_decompressed_length,
+                r.metadata.original_asset_offset
             );
         }
     }

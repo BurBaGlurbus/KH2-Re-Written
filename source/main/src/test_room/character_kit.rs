@@ -261,6 +261,10 @@ fn read_with_fallback(
     lenient: bool,
     ids: &[u16],
 ) -> Result<Vec<motion::SelectedMotion>, Box<dyn std::error::Error>> {
+    // A mod's set need not hold every motion the kit asks for (a character
+    // swap keeps the ones its author made): the set's first motion stands
+    // in for a missing one, as for the kits read leniently.
+    let lenient = lenient || data::mod_files::provides(&set.name_hash);
     let mut found = motion::read_motion_ids_optional(source, set, ids)?;
     if found.iter().any(Option::is_none)
         && let Some(f) = fallback

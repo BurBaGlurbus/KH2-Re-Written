@@ -157,8 +157,8 @@ fn invalid(message: &str) -> io::Error {
 fn reserve(bytes: &mut usize, additional: usize) -> io::Result<()> {
     *bytes = bytes
         .checked_add(additional)
-        .filter(|&n| n <= 128 * 1024 * 1024)
-        .ok_or_else(|| invalid("inspection texture cumulative RGBA exceeds 128 MiB"))?;
+        .filter(|&n| n <= 1024 * 1024 * 1024)
+        .ok_or_else(|| invalid("inspection texture cumulative RGBA exceeds 1 GiB"))?;
     Ok(())
 }
 /// How an admitted replacement decodes: a BC3 mip chain, or one image of
@@ -166,6 +166,10 @@ fn reserve(bytes: &mut usize, additional: usize) -> io::Result<()> {
 enum Admitted {
     Chain,
     Single(u32, u32),
+    /// A replacement that is no picture this reader takes (a mod's file of
+    /// another kind under a picture's name, or one past the budget): its
+    /// texture draws from the original pixels.
+    Skip,
 }
 
 /// A replacement's header checks and its share of the RGBA budget.
@@ -175,8 +179,12 @@ fn admit(replacement: &ReplacementSample, total_rgba: &mut usize) -> io::Result<
     let count = bytes
         .get(28..32)
         .map(|v| u32::from_le_bytes(v.try_into().unwrap()));
-    if bytes.starts_with(b"DDS ") && count.is_some_and(|n| n > 1) {
-        let layout = hd_image::read_bc3_mip_layout(bytes, declared)?;
+    // (A picture with smaller levels that is not the installed kind of
+    // chain, as mods bring them, is taken by its first level alone.)
+    if bytes.starts_with(b"DDS ")
+        && count.is_some_and(|n| n > 1)
+        && let Ok(layout) = hd_image::read_bc3_mip_layout(bytes, declared)
+    {
         reserve(total_rgba, layout.rgba_byte_count)?;
         return Ok(Admitted::Chain);
     }
@@ -227,6 +235,7 @@ fn decode_admitted_one(
                 serde_json::to_value(chain.pixel_decode_profile)?,
             )
         }
+        Admitted::Skip => return Err(invalid("replacement is not a picture this reader takes")),
         Admitted::Single(width, height) => {
             let decoded = hd_image::decode_hd_image_with_profile(
                 bytes,
@@ -355,37 +364,15 @@ pub fn read_textures(
         })
         .collect();
     // Each replacement is admitted in order against the budget from its
-    // header alone; the admitted ones then decode on several threads. The
-    // first error in replacement order wins and the budget is left as it was
-    // after that replacement's admission, as when they decoded one by one.
-    let mut plans = Vec::new();
-    let mut budget_after = Vec::new();
-    let mut admission_error = None;
-    for replacement in replacements {
-        match admit(replacement.borrow(), total_rgba) {
-            Ok(plan) => {
-                plans.push(plan);
-                budget_after.push(*total_rgba);
-            }
-            Err(e) => {
-                admission_error = Some(e);
-                break;
-            }
-        }
-    }
-    let decoded = decode_admitted(replacements, &plans);
-    for (i, image) in decoded.into_iter().enumerate() {
-        match image {
-            Ok(image) => images.push(image),
-            Err(e) => {
-                *total_rgba = budget_after[i];
-                return Err(e);
-            }
-        }
-    }
-    if let Some(e) = admission_error {
-        return Err(e);
-    }
+    // header alone; the admitted ones then decode on several threads. One
+    // that is not admitted or does not decode has no image here, and the
+    // texture it was for binds its original pixels (`bind_hd_or_original`):
+    // the installed pictures all decode, a mod's may not.
+    let plans: Vec<Admitted> = replacements
+        .iter()
+        .map(|replacement| admit(replacement.borrow(), total_rgba).unwrap_or(Admitted::Skip))
+        .collect();
+    images.extend(decode_admitted(replacements, &plans).into_iter().flatten());
     Ok(InspectionTextures {
         texture_bar_ordinal,
         modes: modes.to_vec(),

@@ -430,7 +430,8 @@ pub fn assemble(text: &str) -> io::Result<Vec<u8>> {
 }
 
 fn assemble_text(text: &str) -> Parsed<Vec<u8>> {
-    let text = text.replace("\r\n", "\n");
+    // (A lone `\r` ends a line too, as OpenKH's grammar has it.)
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     let separators: Vec<usize> = lines
         .iter()

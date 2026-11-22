@@ -718,6 +718,45 @@ pub fn evaluate_shared(
     frame: f32,
     shared: usize,
 ) -> io::Result<Evaluated> {
+    // A motion made for a longer skeleton than the model's (a mod's model
+    // under a motion set another mod, or the game, brings): the model's
+    // bones take their own joints of it and the rest of the motion's are
+    // dropped, in place of refusing the pose.
+    // [rewrite design: the original writes the extra joints past the
+    // model's own with nothing to draw them]
+    if m.raw.is_none() && m.bone_count > bones.len() {
+        let mut longer = bones.to_vec();
+        longer.resize_with(m.bone_count, || BoneRecord {
+            header_i32: [0, -1, 0, 0],
+            header_i16: [0; 8],
+            transform_bits: [
+                1f32.to_bits(),
+                1f32.to_bits(),
+                1f32.to_bits(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        });
+        let mut evaluated = evaluate(&longer, m, frame)?;
+        let helpers = evaluated.joints.split_off(m.bone_count);
+        evaluated.joints.truncate(bones.len());
+        evaluated.chains.retain(|c| c.joint + 1 < bones.len());
+        evaluated.joints.extend(helpers);
+        return Ok(evaluated);
+    }
+    // A motion for a shorter skeleton drives the bones it has.
+    let shared = if m.raw.is_none() {
+        shared.min(m.bone_count)
+    } else {
+        shared
+    };
     if shared >= bones.len() {
         return evaluate(bones, m, frame);
     }
