@@ -81,6 +81,7 @@
 !/source/main/assets/development-checker.bmp
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
+!/source/main/assets/mythril-studio-logo.png
 !/docs/**/*.md
 # The mod template (docs/mods.md): an authored mod.json and a generated logo;
 # and the mods folder's own note. Mods put in /mods/ stay out of Git.
