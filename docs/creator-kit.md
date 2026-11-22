@@ -161,7 +161,7 @@ Sounds, VFX, Nodes) with a search, a settings panel that slides in from the righ
 Pause, Loop, speed, Undo, Redo, Save and Test in game along the top. It replaces the Move step's page (T754, T755,
 below: the same recipe keys, the same carriers into the game) and is a window of its own: an ability or a spell
 opens straight into it (`flow::open` goes to the Move step; `shell::draw` draws `builder::draw` over the whole
-window; the ribbon, sidebar and step bar are not shown).
+window under the menu bar; the ribbon, sidebar and step bar are not shown).
 
 - **Start question** (`Ui::FlowNew(Ability)` opens it, `builder::shape_new` applies it): checkmarks Ground attack,
   Air attack and Finisher. Ground: `when.air` false. Air: the move starts from Sora's plain air swing (`air-2`).
@@ -205,6 +205,13 @@ window; the ribbon, sidebar and step bar are not shown).
   along the shorter arc), into one raw motion in the copied slot, its triggers kept; the Keyblade is held in the
   hand for its length. The preview plays the same mix. A raw motion carries no root motion: what an animation
   itself moves Sora by is lost in a mix. An imported animation cannot be cut or mixed yet.
+- **Menu bar, flying, box choosing, frame rate** (T763). The menu bar (File, Edit, View, Help) is over the builder
+  too; Edit holds Undo, Redo, Cut, Copy, Paste, Duplicate, Delete and Select All for the chosen clips. W A S D move
+  the stage's camera at any time (Q and E down and up, Shift faster; `preview::View::pan`, Reset view puts it back);
+  Ctrl with a letter keeps its shortcut. A press on an empty part of the rows held and dragged draws a box: the clips
+  it touches are chosen (added to the choice with Ctrl or Shift; `Drag::Marquee`); a press without a drag still
+  puts the playhead there and clears the choice. **Sound while scrubbing** (Settings, View menu; `Store::scrub_sound`)
+  plays the sounds the playhead passes while it is dragged.
 - **Keys, choosing and scrubbing** (T761, `builder::keys`, `choose`, `choose_row`, `nudge`). While the builder
   is open the arrows, Enter and Delete are its own (before, a held arrow also stepped the settings panel's row,
   and Enter with the panel away pressed a row that was not on screen). Space plays; Left and Right step the
@@ -525,7 +532,24 @@ pages' preview (its own camera and layer) and only when something changed.
   (`"test_room": {"donald": false, "goofy": true}`, which the game reads past) and given to the game by Play as its
   `KH2RW_PARTY` list (`test_room::party_names`; a list with no name when both are out). Undo takes a switch back.
 - **Play in the test room** and **Add to the project** are on the panel. Things (ribbon) shows the old list of the
-  project's things in its place.
+  project's things in its place. The panel closes with its X and comes back from its **Test room** button (T763).
+
+### Menu bar and frame rate (T763)
+
+A menu bar runs along the very top of every page but Home and the quickstart (`shell::menu_bar`, `Ui::Menu`,
+`actions::open_menu`): **File** (New Project Ctrl+N, Open Project Ctrl+O, Recent Projects, All Projects, Home, Save,
+Show Project Files, Publish / Export, Settings, Exit), **Edit** (Undo, Redo, History, the builder's clip commands,
+Add, Search), **View** (Sidebar, Explorer, Properties, Output, Reset Layout, Test Room, Things, Game Assets, Classic
+Editor, Sound While Scrubbing, 3D View Frame Rate, text size, Less Motion, Raw Data) and **Help** (Keys, Tutorials,
+Documentation, Community, Plugins, About). A drop-down opens under its word; the words stay live while one is open.
+The sidebar's list of places (Home, New, Open, Recent, Settings, About) moved into File; the sidebar keeps the logo
+and the open project's parts, and folds away with its X (View, Sidebar brings it back; `Store::sidebar_hidden`).
+The ribbon's View and Help tabs are the menus now.
+
+**3D view frame rate** (Settings, View menu; `Store::view_fps`, 0 = the display's): whatever moves (the 3D views,
+the mouse, easing) runs at the display's refresh rate (`bevy::window::Monitor::refresh_rate_millihertz`, the highest
+of the monitors) or the rate chosen (30 to 360); the preview renders at the same rate (`preview::set_rate`). At rest
+the window still waits at 30.
 
 ### Projects
 

@@ -38,8 +38,9 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     } else if k.place == Place::Home {
         home::draw(k, c);
     } else if super::builder::active(k) {
-        // The Ability Builder is a window of its own.
+        // The Ability Builder is a window of its own (under the menu bar).
         super::builder::draw(k, c);
+        menu_bar(k, c);
         if !modal {
             game_card(k, c);
         }
@@ -71,10 +72,13 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         super::carry::draw(k, c);
         toast(k, c);
     }
+    let menu = k.chooser.as_ref().is_some_and(|ch| ch.menu.is_some());
     if modal {
         c.regions.clear();
         c.mouse = mouse;
-        c.fill([0., 0., theme::cw(), theme::ch()], 0x000000, 0.45);
+        if !menu {
+            c.fill([0., 0., theme::cw(), theme::ch()], 0x000000, 0.45);
+        }
     }
     if k.history_open {
         draw::history(k, c);
@@ -83,7 +87,16 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         draw::pick_list(k, c);
     }
     if let Some(ch) = &k.chooser {
-        chooser(ch, c);
+        if ch.menu.is_some() {
+            // The menu bar stays live over its open menu (another word
+            // opens its own).
+            if !matches!(k.place, Place::Home | Place::Setup) {
+                menu_bar(k, c);
+            }
+            drop_down(ch, c);
+        } else {
+            chooser(ch, c);
+        }
     }
     if let Some(t) = k.typing.as_ref()
         && let Some(asks) = t.purpose.asks()
@@ -319,78 +332,8 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
     c.fill([0., 0., theme::cw(), TABS_H], 0x1d1d1f, 1.);
     c.fill([0., TABS_H, theme::cw(), TOP_H - TABS_H], 0x2a2a2d, 1.);
     c.fill([0., TOP_H - 1., theme::cw(), 1.], theme::LINE, 1.);
-    let tabs = [
-        (Ribbon::Home, "Home"),
-        (Ribbon::View, "View"),
-        (Ribbon::Help, "Help"),
-    ];
-    let mut x = 12.;
-    for (tab, word) in tabs {
-        let w = c.measure(Face::Body, 13., word) + 28.;
-        let r = [x, 0., w, TABS_H];
-        let (hot, _) = c.hit(r, Ui::Tab(tab), 0.);
-        let on = k.ribbon == tab;
-        if on {
-            c.fill([x, TABS_H - 2., w, 2.], theme::ACCENT, 1.);
-        } else if hot {
-            c.fill(r, theme::RAISED, 0.6);
-        }
-        let ty = c.mid(0., TABS_H, 13.);
-        c.write(
-            Face::Body,
-            13.,
-            [x + w / 2., ty],
-            0.5,
-            word,
-            if on {
-                theme::SKY
-            } else if hot {
-                theme::INK
-            } else {
-                theme::SOFT
-            },
-            1.,
-        );
-        x += w;
-    }
-    // The project's name, and search (the palette).
-    let name = project(k).map_or_else(|| "No project open".to_owned(), |f| pages::mod_name(&f));
-    let name = c.fit(Face::Plain, 12.5, &name, 300.);
-    let ty = c.mid(0., TABS_H, 12.5);
-    c.write(
-        Face::Plain,
-        12.5,
-        [search_rect()[0] - 16., ty],
-        1.,
-        &name,
-        theme::SOFT,
-        1.,
-    );
-    let (hot, _) = c.hit(search_rect(), Ui::Palette, 4.);
-    c.round(
-        search_rect(),
-        4.,
-        if hot { 0x5a5a62 } else { theme::LINE },
-        1.,
-    );
-    c.round(grow(search_rect(), -1.), 3., theme::BG_LOW, 1.);
-    c.icon(
-        Icon::Search,
-        [search_rect()[0] + 13., search_rect()[1] + 11.],
-        11.,
-        theme::SOFT,
-        1.,
-    );
-    let ty = c.mid(search_rect()[1], search_rect()[3], 12.);
-    c.write(
-        Face::Plain,
-        12.,
-        [search_rect()[0] + 26., ty],
-        0.,
-        "Search or jump to (Ctrl+K)",
-        theme::FAINT,
-        1.,
-    );
+    menu_bar(k, c);
+    let _ = Ribbon::Home;
     let folder = project(k);
     let in_project = |act: fn(PathBuf) -> Act| folder.clone().map(|f| Ui::Kit(act(f)));
     let has = folder.is_some();
@@ -400,8 +343,9 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
     let stop = running.then_some(Ui::StopGame);
     let on = |b: bool| u8::from(b);
     let x = 4.;
-    match k.ribbon {
-        Ribbon::Home => {
+    // (The View and Help tabs are menus of the menu bar now.)
+    {
+        {
             let x = group(
                 c,
                 x,
@@ -495,117 +439,74 @@ fn ribbon(k: &Kit, c: &mut Ctx) {
                 )],
             );
         }
-        Ribbon::View => {
-            let s = &k.store;
-            let reduced = s.motion == super::workshop::Motion::Reduced;
-            let x = group(
-                c,
-                x,
-                "Panels",
-                vec![
-                    (
-                        "Explorer",
-                        Icon::List,
-                        Some(Ui::Panel(Panel::Explorer)),
-                        on(s.show_explorer),
-                    ),
-                    (
-                        "Properties",
-                        Icon::Grid,
-                        Some(Ui::Panel(Panel::Properties)),
-                        on(s.show_properties),
-                    ),
-                    (
-                        "Output",
-                        Icon::Log,
-                        Some(Ui::Panel(Panel::Output)),
-                        on(s.show_output),
-                    ),
-                    ("Reset", Icon::Restore, Some(Ui::ResetLayout), 0),
-                ],
-            );
-            let x = group(
-                c,
-                x,
-                "Editor",
-                vec![
-                    (
-                        "Classic editor",
-                        Icon::Studio,
-                        Some(Ui::Classic),
-                        on(s.classic),
-                    ),
-                    (
-                        "Game assets",
-                        Icon::Search,
-                        Some(Ui::Browse(None)),
-                        on(k.place == Place::Studio && k.tool == Tool::Assets),
-                    ),
-                ],
-            );
-            group(
-                c,
-                x,
-                "Display",
-                vec![
-                    (
-                        "Smaller",
-                        Icon::Down,
-                        (s.text_scale > 90).then_some(Ui::TextSize(-10)),
-                        0,
-                    ),
-                    (
-                        "Larger",
-                        Icon::Up,
-                        (s.text_scale < 130).then_some(Ui::TextSize(10)),
-                        0,
-                    ),
-                    ("Raw data", Icon::Code, Some(Ui::Raw(!k.raw)), on(k.raw)),
-                    (
-                        "Less motion",
-                        Icon::Eye,
-                        Some(Ui::Motion(if reduced {
-                            super::workshop::Motion::System
-                        } else {
-                            super::workshop::Motion::Reduced
-                        })),
-                        on(reduced),
-                    ),
-                ],
-            );
-        }
-        Ribbon::Help => {
-            group(
-                c,
-                x,
-                "Help",
-                vec![
-                    (
-                        "Tutorials",
-                        Icon::Play,
-                        Some(Ui::Go(Place::Tutorials)),
-                        on(k.place == Place::Tutorials),
-                    ),
-                    ("Docs", Icon::Text, Some(Ui::Docs), 0),
-                    (
-                        "Plugins",
-                        Icon::Box,
-                        Some(Ui::Go(Place::Plugins)),
-                        on(k.place == Place::Plugins),
-                    ),
-                    (
-                        "About",
-                        Icon::Info,
-                        Some(Ui::Go(Place::About)),
-                        on(k.place == Place::About),
-                    ),
-                ],
-            );
-        }
     }
 }
 
-/// The sidebar's logo: the game's own, read from the install, with "MOD
+/// The menu bar along the very top: File, Edit, View and Help open their
+/// drop-downs; the open project's name and the search on the right.
+pub fn menu_bar(k: &Kit, c: &mut Ctx) {
+    c.fill([0., 0., theme::cw(), TABS_H], 0x1d1d1f, 1.);
+    let open = k.chooser.as_ref().and_then(|ch| ch.menu);
+    for (i, word) in actions::MENUS.iter().enumerate() {
+        let i = i as u8;
+        let r = [actions::menu_x(i), 2., 50., TABS_H - 4.];
+        let (hot, _) = c.hit(r, Ui::Menu(i), 4.);
+        let on = open == Some(i);
+        let lift = c.ease(&format!("menu{i}"), if hot || on { 1. } else { 0. });
+        if lift > 0. {
+            c.round(r, 4., if on { theme::SELECT } else { theme::RAISED }, lift);
+        }
+        let ty = c.mid(0., TABS_H, 13.);
+        c.write(
+            Face::Body,
+            13.,
+            [r[0] + r[2] / 2., ty],
+            0.5,
+            word,
+            if on || hot { theme::INK } else { theme::SOFT },
+            1.,
+        );
+    }
+    let name = project(k).map_or_else(|| "No project open".to_owned(), |f| pages::mod_name(&f));
+    let name = c.fit(Face::Plain, 12.5, &name, 300.);
+    let ty = c.mid(0., TABS_H, 12.5);
+    c.write(
+        Face::Plain,
+        12.5,
+        [search_rect()[0] - 16., ty],
+        1.,
+        &name,
+        theme::SOFT,
+        1.,
+    );
+    let (hot, _) = c.hit(search_rect(), Ui::Palette, 4.);
+    c.round(
+        search_rect(),
+        4.,
+        if hot { 0x5a5a62 } else { theme::LINE },
+        1.,
+    );
+    c.round(grow(search_rect(), -1.), 3., theme::BG_LOW, 1.);
+    c.icon(
+        Icon::Search,
+        [search_rect()[0] + 13., search_rect()[1] + 11.],
+        11.,
+        theme::SOFT,
+        1.,
+    );
+    let ty = c.mid(search_rect()[1], search_rect()[3], 12.);
+    c.write(
+        Face::Plain,
+        12.,
+        [search_rect()[0] + 26., ty],
+        0.,
+        "Search or jump to (Ctrl+K)",
+        theme::FAINT,
+        1.,
+    );
+}
+
+/// The sidebar's logo/// The sidebar's logo: the game's own, read from the install, with "MOD
 /// STUDIO" under it; the name in plain letters where it is not found.
 fn logo(k: &Kit, c: &mut Ctx) {
     let r = [30., TOP_H + 10., side_w() - 60., 58.];
@@ -665,6 +566,18 @@ fn side_item(c: &mut Ctx, y: f32, h: f32, (icon, word, act, on): (Icon, &str, Ui
 }
 
 fn sidebar(k: &Kit, c: &mut Ctx) {
+    if side_w() <= 0. {
+        // Folded: a small button brings it back.
+        let b = [4., TOP_H + 6., 24., 24.];
+        c.icon_button(
+            b,
+            Icon::Right,
+            "Show the sidebar",
+            false,
+            Some(Ui::ToggleSidebar),
+        );
+        return;
+    }
     c.fill([0., TOP_H, side_w(), status_y() - TOP_H], 0x1f1f21, 1.);
     c.fill(
         [side_w() - 1., TOP_H, 1., status_y() - TOP_H],
@@ -684,39 +597,15 @@ fn sidebar(k: &Kit, c: &mut Ctx) {
         );
     }
     logo(k, c);
-    let items = [
-        (
-            Icon::Home,
-            "Home",
-            Ui::Go(Place::Home),
-            k.place == Place::Home,
-        ),
-        (Icon::Plus, "New Project", Ui::NewProject, false),
-        (
-            Icon::Folder,
-            "Open Project",
-            Ui::Go(Place::Projects),
-            k.place == Place::Projects,
-        ),
-        (Icon::History, "Recent Projects", Ui::Recent, false),
-        (
-            Icon::Settings,
-            "Settings",
-            Ui::Go(Place::Settings),
-            k.place == Place::Settings,
-        ),
-        (
-            Icon::Info,
-            "About",
-            Ui::Go(Place::About),
-            k.place == Place::About,
-        ),
-    ];
-    let mut y = TOP_H + 100.;
-    for item in items {
-        side_item(c, y, 32., item);
-        y += 32.;
-    }
+    let fold = [side_w() - 30., TOP_H + 6., 24., 24.];
+    c.icon_button(
+        fold,
+        Icon::Close,
+        "Hide the sidebar",
+        false,
+        Some(Ui::ToggleSidebar),
+    );
+    let mut y = TOP_H + 96.;
     // The open project's parts.
     let Some(folder) = folder else {
         return;
@@ -951,6 +840,61 @@ fn toast(k: &Kit, c: &mut Ctx) {
             Some(Icon::Undo),
             Btn::Quiet,
             Some(Ui::ToastUndo),
+        );
+    }
+}
+
+/// A menu bar's drop-down: plain rows with their keys on the right; it
+/// unfolds from its word.
+fn drop_down(ch: &super::Chooser, c: &mut Ctx) {
+    let shown = ch.shown();
+    let row = 28.;
+    let w = 280.;
+    let h = shown.len() as f32 * row + 10.;
+    let [x, y] = ch.at.unwrap_or([8., TABS_H]);
+    let open = c.presence(&format!("drop{}", ch.menu.unwrap_or(0)), true, 0.16, 0.1);
+    let shown_h = (h * (0.85 + 0.15 * open)).round();
+    let r = [x, y + 2., w, shown_h];
+    c.floating_alpha(r, open);
+    for (i, choice) in shown.iter().enumerate() {
+        let rr = [x + 5., y + 7. + i as f32 * row, w - 10., row - 2.];
+        if rr[1] + rr[3] > r[1] + r[3] {
+            break;
+        }
+        let (hot, _) = c.hit(rr, Ui::Choice(i), 4.);
+        if hot || i == ch.cursor && !c.mouse.is_some_and(|m| super::theme::inside(r, m)) {
+            c.round(
+                rr,
+                4.,
+                if hot { theme::SELECT } else { theme::RAISED },
+                open,
+            );
+        }
+        c.icon(
+            choice.icon,
+            [rr[0] + 14., rr[1] + rr[3] / 2.],
+            12.,
+            theme::SOFT,
+            open,
+        );
+        let ty = c.mid(rr[1], rr[3], 13.);
+        c.write(
+            Face::Plain,
+            13.,
+            [rr[0] + 32., ty],
+            0.,
+            &choice.label,
+            theme::INK,
+            open,
+        );
+        c.write(
+            Face::Plain,
+            12.,
+            [rr[0] + rr[2] - 10., ty + 1.],
+            1.,
+            &choice.detail,
+            theme::FAINT,
+            open,
         );
     }
 }

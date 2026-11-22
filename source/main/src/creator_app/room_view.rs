@@ -127,6 +127,8 @@ pub struct View {
     pub status: String,
     /// The characters are in.
     pub ready: bool,
+    /// The panel on the right is closed (a small button opens it).
+    pub panel_hidden: bool,
 }
 
 impl View {
@@ -143,6 +145,7 @@ impl View {
             party: None,
             status: String::new(),
             ready: false,
+            panel_hidden: false,
         };
         v.home();
         v
@@ -363,7 +366,7 @@ pub fn input(
     // What floats over the view (its panel, a note, the game's card) keeps
     // its own clicks.
     let over = inside(r, at)
-        && !inside(panel_rect(r), at)
+        && (v.panel_hidden || !inside(panel_rect(r), at))
         && !k.regions.iter().any(|(region, _)| inside(*region, at));
     if over && m.wheel != 0. {
         v.eye += fwd * m.wheel * 160. * fast;
@@ -513,13 +516,27 @@ fn hint(c: &mut Ctx, m: Rect) {
 /// The panel on the right: who is in the room when testing begins, Add
 /// and Play.
 fn panel(k: &Kit, c: &mut Ctx, m: Rect, party: [bool; 2]) {
-    let shown = c.presence("room-panel", true, 0.34, 0.15);
+    let shown = c.presence("room-panel", !k.room.panel_hidden, 0.26, 0.15);
+    if shown <= 0.01 {
+        // Closed: a small button opens it again.
+        let b = [m[0] + m[2] - 118., m[1] + 14., 104., 28.];
+        c.button(
+            b,
+            "Test room",
+            Some(Icon::List),
+            Btn::Plain,
+            Some(Ui::RoomPanel),
+        );
+        return;
+    }
     let r0 = panel_rect(m);
     let r = [r0[0] + (1. - shown) * 24., r0[1], r0[2], r0[3]];
     c.floating_alpha(r, shown);
     let (x, w) = (r[0] + 16., r[2] - 32.);
     let mut y = r[1] + 16.;
     c.write(Face::Bold, 16., [x, y], 0., "Test room", theme::INK, shown);
+    let close = [r[0] + r[2] - 34., r[1] + 12., 24., 24.];
+    c.icon_button(close, Icon::Close, "Close", false, Some(Ui::RoomPanel));
     y += 24.;
     c.para(
         Face::Plain,

@@ -27,8 +27,20 @@ pub const TARGET: [u32; 2] = [1000, 760];
 /// The largest picture rendered: past this the picture is scaled up, which
 /// keeps a maximized 4K window's preview from costing four times as much.
 const MOST: [u32; 2] = [1600, 1200];
-/// Frames a second while it moves (playing, turning, an effect).
-const RATE: f32 = 30.;
+/// Frames a second while it moves (playing, turning, an effect): the 3D
+/// views' rate (Settings), the display's by default.
+static RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4270_0000); // 60.0
+
+pub fn set_rate(fps: f32) {
+    RATE.store(
+        fps.clamp(20., 360.).to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn rate() -> f32 {
+    f32::from_bits(RATE.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 /// Set when a page draws the preview this frame, with the size it is drawn
 /// at in window pixels: the next frame renders it only then, at that size.
@@ -189,6 +201,8 @@ pub struct View {
     /// [Move builder] The move's camera at the shown tick: how far it
     /// looks at the dummy, and its shake (side, up).
     pub camera: (f32, [f32; 2]),
+    /// Where W A S D moved the camera's centre (model space).
+    pub pan: Vec3,
     /// Play speed (1, 0.5, 0.25), and whether the clock stops at the end
     /// instead of looping.
     pub rate: f32,
@@ -886,7 +900,7 @@ pub fn system(
         // Rendered only while a page shows it, and then only when
         // something changed, at `RATE` while it moves.
         let moving = k.preview.playing && k.preview.ticks > 0. || p.fx.is_some();
-        let due = k.now - p.rendered_at >= 1. / RATE - 0.002;
+        let due = k.now - p.rendered_at >= 1. / rate() - 0.002;
         let render = showing && (k.preview.dirty || k.now < p.settle_until || (moving && due));
         if render {
             p.rendered_at = k.now;
@@ -907,6 +921,7 @@ pub fn system(
             } else {
                 (s.centre, s.radius)
             };
+            let centre = centre + v.pan;
             let distance = radius * 4.6 / v.zoom.max(0.1) * (base / aspect).max(1.);
             let mut eye = centre
                 + distance

@@ -408,7 +408,7 @@ pub enum Template {
     Blank,
 }
 
-/// The panels the View tab shows and hides.
+/// The panels the View menu shows and hides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Explorer,
@@ -460,6 +460,20 @@ pub enum Ui {
     AddItem(usize),
     /// The list of the project's things in place of the test room.
     Things,
+    /// One of the menu bar's menus (File, Edit, View, Help).
+    Menu(u8),
+    /// The sidebar folded away or back.
+    ToggleSidebar,
+    /// Sounds while the timeline is scrubbed, on or off.
+    ToggleScrubSound,
+    /// The 3D views' frames a second (0: the display's).
+    ViewFps(u32),
+    /// The 3D views' frame rates offered (a menu).
+    ViewFpsMenu,
+    /// The test room's panel closed or opened.
+    RoomPanel,
+    /// The Studio closed (File, Exit).
+    Quit,
     /// A new ability's start question: one of its checkmarks (0 ground,
     /// 1 air, 2 finisher), and Create.
     AbilityKind(u8),
@@ -582,6 +596,8 @@ pub struct Chooser {
     pub search: bool,
     /// Where it opens (a menu under its button); None: the palette's place.
     pub at: Option<[f32; 2]>,
+    /// A menu of the menu bar (its place there): drawn as a drop-down.
+    pub menu: Option<u8>,
 }
 
 impl Chooser {
@@ -782,6 +798,8 @@ struct Kit {
     flow: Option<flow::Flow>,
     /// A new ability is being asked about (its start question is shown).
     new_ability: Option<NewAbility>,
+    /// File, Exit was chosen.
+    quit: bool,
     /// The project's test room in 3D (its view when nothing is open).
     room: room_view::View,
     /// The list of the project's things is shown in place of the room.
@@ -892,8 +910,10 @@ pub mod sizes {
     static OUTPUT: AtomicU32 = AtomicU32::new(136);
     /// The Explorer's share of the right dock over the Properties, in %.
     static SPLIT: AtomicU32 = AtomicU32::new(46);
+    static FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     pub fn set(store: &super::workshop::Store) {
+        FOLDED.store(store.sidebar_hidden, Relaxed);
         SIDE.store(store.side_w, Relaxed);
         DOCK.store(store.dock_w, Relaxed);
         OUTPUT.store(store.output_h, Relaxed);
@@ -902,6 +922,9 @@ pub mod sizes {
 
     /// The sidebar's width, kept to 150-320 and a fifth of the window.
     pub fn side_w() -> f32 {
+        if FOLDED.load(Relaxed) {
+            return 0.;
+        }
         let most = (super::theme::cw() * 0.22).max(150.);
         (SIDE.load(Relaxed) as f32).clamp(150., 320f32.min(most))
     }
@@ -962,7 +985,7 @@ pub fn pick_rows() -> usize {
     (((theme::ch() - 40. - 104.) / PICK_ROW) as usize).clamp(6, 20)
 }
 
-/// Where the centre and the panels are this frame, from the View tab's
+/// Where the centre and the panels are this frame, from the View menu's
 /// choices: the Explorer over the Properties on the right, the Output
 /// along the bottom of the centre.
 #[derive(Clone, Copy, Debug)]
@@ -2914,6 +2937,7 @@ fn scripted(k: &mut Kit, key: &str, commands: &mut Commands) {
                 },
                 wheel: Some(lines),
                 stage: 0,
+                hold: 0,
             });
         }
         Some(("hold", ends)) => {
@@ -3055,11 +3079,17 @@ struct Inject {
     keys: Vec<KeyCode>,
     wheel: Option<f32>,
     stage: u8,
+    /// Frames the keys stay held (`key:w*30`).
+    hold: u32,
 }
 
 impl Inject {
-    /// `ctrl+d`, `shift+right`, `space`, `home`...
+    /// `ctrl+d`, `shift+right`, `space`, `home`... (`*N`: held N frames).
     fn key(spec: &str) -> Option<Self> {
+        let (spec, hold) = match spec.split_once('*') {
+            Some((s, n)) => (s, n.parse().unwrap_or(0)),
+            None => (spec, 0),
+        };
         let mut keys = Vec::new();
         for part in spec.to_ascii_lowercase().split('+') {
             let code = match part {
@@ -3086,6 +3116,11 @@ impl Inject {
                 "y" => KeyCode::KeyY,
                 "x" => KeyCode::KeyX,
                 "s" => KeyCode::KeyS,
+                "w" => KeyCode::KeyW,
+                "q" => KeyCode::KeyQ,
+                "e" => KeyCode::KeyE,
+                "n" => KeyCode::KeyN,
+                "o" => KeyCode::KeyO,
                 "m" => KeyCode::KeyM,
                 "l" => KeyCode::KeyL,
                 "f" => KeyCode::KeyF,
@@ -3102,6 +3137,7 @@ impl Inject {
             keys,
             wheel: None,
             stage: 0,
+            hold,
         })
     }
 }
@@ -3158,6 +3194,7 @@ fn inject(
             }
             first.stage = 2;
         }
+        2 if first.hold > 0 => first.hold -= 1,
         2 => first.stage = 3,
         _ => {
             for code in first.keys.iter().rev() {
@@ -3241,6 +3278,10 @@ fn update(
                 carry::dropped_file(k, path_buf.clone());
             }
         }
+    }
+    if std::mem::take(&mut k.quit) {
+        exit.write(AppExit::Success);
+        return;
     }
     actions::tick(k);
     builder::sync(k);
@@ -3405,6 +3446,14 @@ fn update(
     // Keys that work everywhere.
     if ctrl && keys.just_pressed(KeyCode::KeyK) {
         actions::run(k, Ui::Palette);
+        return;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyN) {
+        actions::run(k, Ui::Use(Template::Blank));
+        return;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyO) {
+        actions::run(k, Ui::OpenProjectBrowse);
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyZ) {
@@ -3665,6 +3714,7 @@ fn draw_system(
 fn pace(
     k: Res<Kit>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    monitors: Query<&bevy::window::Monitor>,
     mut redraw: MessageWriter<bevy::window::RequestRedraw>,
     mut winit: ResMut<bevy::winit::WinitSettings>,
     mut limit: ResMut<visual::frame_limit::FrameLimit>,
@@ -3689,10 +3739,19 @@ fn pace(
         || k.saved_at.is_some_and(|(t, _)| k.now - t < 1.)
         || room_view::moving(&k);
     let moving = hands || preview::moving(&k);
-    // The preview alone moving (30 pictures a second) needs no more
-    // frames than it has; the mouse and easing get the full rate.
-    let fps = if hands || (unattended && !idle) {
-        60
+    // Whatever moves (the 3D views, the mouse, easing) runs at the
+    // display's refresh rate, or the rate chosen in Settings.
+    let display = monitors
+        .iter()
+        .filter_map(|m| m.refresh_rate_millihertz)
+        .max()
+        .map_or(60, |mhz| (mhz + 500) / 1000)
+        .clamp(30, 360);
+    DISPLAY_HZ.store(display, std::sync::atomic::Ordering::Relaxed);
+    let view = view_fps(&k.store);
+    preview::set_rate(view as f32);
+    let fps = if hands || moving || (unattended && !idle) {
+        view as u16
     } else {
         30
     };
@@ -3728,6 +3787,22 @@ fn pace(
     }
     if winit.unfocused_mode != unfocused_mode {
         winit.unfocused_mode = unfocused_mode;
+    }
+}
+
+/// The display's refresh rate, as the window system last said.
+static DISPLAY_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(60);
+
+/// The display's refresh rate.
+pub fn display_hz() -> u32 {
+    DISPLAY_HZ.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The 3D views' frames a second: the chosen rate, else the display's.
+pub fn view_fps(store: &workshop::Store) -> u32 {
+    match store.view_fps {
+        0 => display_hz(),
+        n => n.clamp(30, 360),
     }
 }
 
@@ -3929,6 +4004,7 @@ fn part() -> crate::host::Part {
         exported: None,
         flow: None,
         new_ability: None,
+        quit: false,
         room: room_view::View::new(),
         things_open: false,
         picker: false,

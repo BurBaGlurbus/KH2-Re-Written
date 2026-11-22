@@ -685,7 +685,162 @@ pub fn open_chooser(
         scroll: 0,
         search,
         at,
+        menu: None,
     });
+}
+
+/// The menu bar's menus: their words and where each opens.
+pub const MENUS: [&str; 4] = ["File", "Edit", "View", "Help"];
+
+/// A menu's left edge on the menu bar.
+pub fn menu_x(i: u8) -> f32 {
+    8. + f32::from(i) * 52.
+}
+
+/// One of the menu bar's menus, as a drop-down under its word.
+fn open_menu(k: &mut Kit, i: u8) {
+    use super::builder::Do;
+    let builder = super::builder::active(k);
+    let has = super::current_project(k).is_some();
+    let history = super::HISTORY.lock().map(|h| h.len()).unwrap_or(0);
+    let on = |b: bool| if b { "On" } else { "" };
+    let mut c: Vec<Choice> = Vec::new();
+    let mut add = |label: &str, detail: &str, icon: Icon, act: Ui| {
+        c.push(choice(label, detail, icon, act));
+    };
+    match i {
+        0 => {
+            add(
+                "New Project",
+                "Ctrl+N",
+                Icon::Plus,
+                Ui::Use(Template::Blank),
+            );
+            add(
+                "Open Project...",
+                "Ctrl+O",
+                Icon::Folder,
+                Ui::OpenProjectBrowse,
+            );
+            add("Recent Projects", "", Icon::History, Ui::Recent);
+            add("All Projects", "", Icon::Grid, Ui::Go(Place::Projects));
+            add("Home", "", Icon::Home, Ui::Go(Place::Home));
+            if has {
+                add("Save", "Ctrl+S", Icon::Check, Ui::Build(Do::Save));
+                if let Some(folder) = super::current_project(k) {
+                    add(
+                        "Show Project Files",
+                        "",
+                        Icon::Box,
+                        Ui::Kit(Act::OpenFolder(folder)),
+                    );
+                }
+                add("Publish / Export", "", Icon::Export, Ui::Go(Place::Share));
+            }
+            add("Settings", "", Icon::Settings, Ui::Go(Place::Settings));
+            add("Exit", "Alt+F4", Icon::Close, Ui::Quit);
+        }
+        1 => {
+            if history > 0 {
+                add("Undo", "Ctrl+Z", Icon::Undo, Ui::Undo);
+            }
+            if !k.redo.is_empty() {
+                add("Redo", "Ctrl+Y", Icon::Redo, Ui::Redo);
+            }
+            add("History", "", Icon::History, Ui::History);
+            if builder {
+                add("Cut", "Ctrl+X", Icon::Copy, Ui::Build(Do::Cut));
+                add("Copy", "Ctrl+C", Icon::Copy, Ui::Build(Do::Copy));
+                add("Paste", "Ctrl+V", Icon::Copy, Ui::Build(Do::Paste));
+                add("Duplicate", "Ctrl+D", Icon::Copy, Ui::Build(Do::Duplicate));
+                add("Delete", "Del", Icon::Cross, Ui::Build(Do::DeleteChosen));
+                add(
+                    "Select All",
+                    "Ctrl+A",
+                    Icon::Check,
+                    Ui::Build(Do::SelectAll),
+                );
+            }
+            if has {
+                add("Add...", "", Icon::Plus, Ui::AddMenu);
+            }
+            add("Search the Studio", "Ctrl+K", Icon::Search, Ui::Palette);
+        }
+        2 => {
+            let st = &k.store;
+            add(
+                "Sidebar",
+                on(!st.sidebar_hidden),
+                Icon::List,
+                Ui::ToggleSidebar,
+            );
+            add(
+                "Explorer",
+                on(st.show_explorer),
+                Icon::List,
+                Ui::Panel(Panel::Explorer),
+            );
+            add(
+                "Properties",
+                on(st.show_properties),
+                Icon::Grid,
+                Ui::Panel(Panel::Properties),
+            );
+            add(
+                "Output",
+                on(st.show_output),
+                Icon::Log,
+                Ui::Panel(Panel::Output),
+            );
+            add("Reset Layout", "", Icon::Restore, Ui::ResetLayout);
+            if has {
+                add("Test Room", "", Icon::Map, Ui::FlowList);
+                add("Things", "", Icon::List, Ui::Things);
+            }
+            add("Game Assets", "", Icon::Search, Ui::Browse(None));
+            add("Classic Editor", on(st.classic), Icon::Studio, Ui::Classic);
+            add(
+                "Sound While Scrubbing",
+                on(st.scrub_sound),
+                Icon::Audio,
+                Ui::ToggleScrubSound,
+            );
+            let fps = match st.view_fps {
+                0 => format!("Display ({} Hz)", super::display_hz()),
+                n => format!("{n} fps"),
+            };
+            add("3D View Frame Rate", &fps, Icon::Eye, Ui::ViewFpsMenu);
+            add("Larger Text", "", Icon::Up, Ui::TextSize(10));
+            add("Smaller Text", "", Icon::Down, Ui::TextSize(-10));
+            let reduced = st.motion == workshop::Motion::Reduced;
+            add(
+                "Less Motion",
+                on(reduced),
+                Icon::Eye,
+                Ui::Motion(if reduced {
+                    workshop::Motion::System
+                } else {
+                    workshop::Motion::Reduced
+                }),
+            );
+            add("Raw Data", on(k.raw), Icon::Code, Ui::Raw(!k.raw));
+        }
+        _ => {
+            if builder {
+                add("Keys", "", Icon::Info, Ui::Build(Do::Keys));
+            }
+            add("Tutorials", "", Icon::Play, Ui::Go(Place::Tutorials));
+            add("Documentation", "", Icon::Text, Ui::Docs);
+            add("Community", "", Icon::Info, Ui::Community);
+            add("Plugins", "", Icon::Box, Ui::Go(Place::Plugins));
+            add("About Mythril Studio", "", Icon::Info, Ui::Go(Place::About));
+        }
+    }
+    let title = MENUS.get(usize::from(i)).copied().unwrap_or("Menu");
+    open_chooser(k, title, c, false, Some([menu_x(i), super::TABS_H]));
+    if let Some(ch) = k.chooser.as_mut() {
+        ch.menu = Some(i);
+    }
 }
 
 /// Starts typing into one of the Studio's fields, with what it holds.
@@ -1551,6 +1706,64 @@ pub fn run(k: &mut Kit, ui: Ui) {
                 super::flow::create_like(k, make, Some(start));
             }
         }
+        Ui::Menu(i) => {
+            let same = k.chooser.as_ref().and_then(|c| c.menu) == Some(i);
+            k.chooser = None;
+            if !same {
+                open_menu(k, i);
+            }
+        }
+        Ui::ToggleSidebar => {
+            k.store.sidebar_hidden = !k.store.sidebar_hidden;
+            super::sizes::set(&k.store);
+            let _ = k.store.save(&k.state_dir);
+        }
+        Ui::ToggleScrubSound => {
+            k.store.scrub_sound = !k.store.scrub_sound;
+            let _ = k.store.save(&k.state_dir);
+            toast(
+                k,
+                if k.store.scrub_sound {
+                    "Sounds play while the timeline is scrubbed."
+                } else {
+                    "Scrubbing is quiet."
+                },
+                None,
+            );
+        }
+        Ui::ViewFps(fps) => {
+            k.store.view_fps = fps;
+            let _ = k.store.save(&k.state_dir);
+        }
+        Ui::ViewFpsMenu => {
+            let hz = super::display_hz();
+            let mut c = vec![choice(
+                "Match the display",
+                format!("{hz} Hz"),
+                Icon::Eye,
+                Ui::ViewFps(0),
+            )];
+            for fps in [30, 60, 120, 144, 165, 240] {
+                c.push(choice(
+                    format!("{fps} fps"),
+                    "",
+                    Icon::Eye,
+                    Ui::ViewFps(fps),
+                ));
+            }
+            open_chooser(
+                k,
+                "3D view frame rate",
+                c,
+                false,
+                Some([menu_x(2), super::TABS_H]),
+            );
+            if let Some(ch) = k.chooser.as_mut() {
+                ch.menu = Some(2);
+            }
+        }
+        Ui::RoomPanel => k.room.panel_hidden = !k.room.panel_hidden,
+        Ui::Quit => k.quit = true,
         Ui::Things => {
             k.flow = None;
             k.picker = false;

@@ -51,6 +51,15 @@ pub struct Store {
     /// The projects opened last, newest first (from any folder).
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// The sidebar is folded away (View, or its own button).
+    #[serde(default)]
+    pub sidebar_hidden: bool,
+    /// Sounds play as the timeline's playhead is dragged over them.
+    #[serde(default)]
+    pub scrub_sound: bool,
+    /// The 3D views' frames a second (0: the display's refresh rate).
+    #[serde(default)]
+    pub view_fps: u32,
     #[serde(default)]
     pub motion: Motion,
     #[serde(default)]
@@ -66,7 +75,7 @@ pub struct Store {
     /// Text size, 100 = as designed (90 to 130).
     #[serde(default = "hundred")]
     pub text_scale: u32,
-    /// The panels shown (View tab).
+    /// The panels shown (View menu).
     #[serde(default = "yes")]
     pub show_explorer: bool,
     #[serde(default = "yes")]
@@ -142,6 +151,9 @@ impl Default for Store {
             projects_dir: None,
             exports_dir: None,
             recent: Vec::new(),
+            sidebar_hidden: false,
+            scrub_sound: false,
+            view_fps: 0,
             motion: Motion::System,
             sound: false,
             advanced: false,

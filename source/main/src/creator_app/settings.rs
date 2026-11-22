@@ -199,7 +199,26 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let projects = crate::launcher::plain(&k.mods_dir);
     let exports = crate::launcher::plain(&super::actions::exports_dir(k));
     let motion = |label, m: Motion| (label, k.store.motion == m, Ui::Motion(m));
+    let hz = format!("Display ({} Hz)", super::display_hz());
+    let fps = |label, n: u32| (label, k.store.view_fps == n, Ui::ViewFps(n));
     let look = vec![
+        (
+            "3D view frame rate",
+            "How smooth the 3D views move: as fast as the display refreshes, or a rate of your own.",
+            Control::Chips(vec![
+                fps(hz.as_str(), 0),
+                fps("60", 60),
+                fps("120", 120),
+                fps("144", 144),
+            ]),
+            None,
+        ),
+        (
+            "Sound while scrubbing",
+            "Sounds play as the timeline's playhead is dragged over them.",
+            Control::Toggle(k.store.scrub_sound, Ui::ToggleScrubSound, "scrub-sound"),
+            None,
+        ),
         (
             "Motion",
             "How much moves: as Windows is set, less, or all of it.",
@@ -258,7 +277,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
         ),
         (
             "Panels",
-            "Drag a panel's edge to size it. The Explorer, Properties and Output close with their X and come back from the View tab; Reset puts them and their sizes back.",
+            "Drag a panel's edge to size it. The Explorer, Properties and Output close with their X and come back from the View menu; Reset puts them and their sizes back.",
             Control::Button("Reset layout", Icon::Restore, Ui::ResetLayout),
             None,
         ),
@@ -275,7 +294,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     ry += section(c, [rx, ry, col], span, "Game and mods", folders) + GAP;
     // The keys under the shorter column.
     let (kx, ky) = if two { (x, ly) } else { (x, ry) };
-    let keys_h = HEAD + 5. * 26. + 10.;
+    let keys_h = HEAD + 6. * 26. + 10.;
     if ky + keys_h > top && ky < bottom {
         c.panel(clip([kx, ky, col, keys_h], bottom), theme::PANEL);
         if ky + 10. >= top {
@@ -284,6 +303,7 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     }
     let keys = [
         ("Ctrl+K", "Search and go anywhere"),
+        ("Ctrl+N / Ctrl+O", "New project / open a project"),
         ("F5", "Play"),
         ("Ctrl+Z / Ctrl+Y", "Undo / redo in the Studio"),
         ("Ctrl+1 to 4", "Home, Projects, Editor, Export"),
