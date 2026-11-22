@@ -42,4 +42,12 @@ Exports were `.kh2mod` already. A project was a folder with a `mod.json`; Open P
 - Ctrl+N on Home does nothing yet (Home's keys are its own); the Create blank project card does the same.
 - A `.msp` changed elsewhere while the Studio has unwritten changes in its copy is unpacked again over them.
 
+## Follow-up: the Studio's logo
+
+The owner gave Mythril Studio's logo in the thread ("this is the logo for mythril studio"). It is cropped to its
+drawing (720x389, transparent) in `source/main/assets/mythril-studio-logo.png`, built into the program
+(`art::STUDIO_LOGO`), and shown on Home (108 px high, in place of the game's logo and the "MYTHRIL STUDIO" letters)
+and at the top of the sidebar. The game's KH2 logo is no longer read. Checked by pictures `lg0` (Home) and `lg1`
+(sidebar): PASS. The window's and the program file's icon are unchanged.
+
 Verdict: PASS for the rows above; NOT RUN rows stay open.

@@ -34,23 +34,22 @@ pub fn draw(k: &Kit, c: &mut Ctx) {
     let ly = top + rise(0.);
     match k.art.logo {
         Some((sheet, size)) => {
-            let h = 64.;
+            let h = 108.;
             let lw = h * size[0] as f32 / size[1].max(1) as f32;
-            c.picture([x, ly, lw.min(w * 0.6), h], sheet, size);
+            c.picture([x - 6., ly, lw.min(w * 0.6), h], sheet, size);
         }
         None => {
-            c.write(Face::Bold, 34., [x, ly + 8.], 0., "KH2", theme::INK, enter);
+            c.write(
+                Face::Bold,
+                15.,
+                [x + 2., ly + 74.],
+                0.,
+                "MYTHRIL STUDIO",
+                theme::SKY,
+                enter,
+            );
         }
     }
-    c.write(
-        Face::Bold,
-        15.,
-        [x + 2., ly + 74.],
-        0.,
-        "MYTHRIL STUDIO",
-        theme::SKY,
-        enter,
-    );
     let y0 = ly + 116.;
     let left_w = if wide { 300. } else { w };
     let buttons = [

@@ -506,33 +506,29 @@ pub fn menu_bar(k: &Kit, c: &mut Ctx) {
     );
 }
 
-/// The sidebar's logo/// The sidebar's logo: the game's own, read from the install, with "MOD
-/// STUDIO" under it; the name in plain letters where it is not found.
+/// The sidebar's logo: Mythril Studio's own (the name in letters until it
+/// is uploaded).
 fn logo(k: &Kit, c: &mut Ctx) {
-    let r = [30., TOP_H + 10., side_w() - 60., 58.];
     match k.art.logo {
-        Some((sheet, size)) => c.picture(r, sheet, size),
+        Some((sheet, size)) => {
+            // Its own shape, centred, clear of the fold button.
+            let w = (side_w() - 64.).max(40.);
+            let h = (w * size[1] as f32 / size[0].max(1) as f32).min(80.);
+            let w = h * size[0] as f32 / size[1].max(1) as f32;
+            c.picture([(side_w() - w) / 2., TOP_H + 8., w, h], sheet, size);
+        }
         None => {
             c.write(
                 Face::Bold,
-                34.,
-                [side_w() / 2., TOP_H + 34.],
+                16.,
+                [side_w() / 2., TOP_H + 40.],
                 0.5,
-                "KH2",
-                theme::INK,
+                "MYTHRIL STUDIO",
+                theme::SKY,
                 1.,
             );
         }
     }
-    c.write(
-        Face::Bold,
-        16.,
-        [side_w() / 2., TOP_H + 72.],
-        0.5,
-        "MYTHRIL STUDIO",
-        theme::SKY,
-        1.,
-    );
 }
 
 fn side_item(c: &mut Ctx, y: f32, h: f32, (icon, word, act, on): (Icon, &str, Ui, bool)) {

@@ -377,11 +377,12 @@ It edits the same recipe files the command and the game read, so nothing made in
 or an assistant. It works offline and only for this rewrite's own mod loader, on Windows first. About says it is an
 unofficial fan project, not affiliated with Square Enix or Disney.
 
-**Art.** The Kingdom Hearts II logo in the sidebar and the title painting on the landing page are read from the
-user's own install while the Studio runs (the title screen's PC pictures after `menu/us/title.2ld`: the heart and
-the wordmark of picture 7 put together, picture 4's painting and picture 3's sketch with their white paper taken
-out; `creator_app/art.rs`). None of it is in the repository or written to disk. Without the install the sidebar says
-"MYTHRIL STUDIO" in plain letters and the landing page keeps its drawn night sky.
+**Art.** Mythril Studio's logo (the owner's own picture, 2026-11-22: crossed crystal tools over the name;
+`source/main/assets/mythril-studio-logo.png`, built into the program) is on Home and at the top of the sidebar. The
+title painting on the landing page is read from the user's own install while the Studio runs (the title screen's PC
+pictures after `menu/us/title.2ld`: picture 4's painting and picture 3's sketch with their white paper taken out;
+`creator_app/art.rs`). None of the game's is in the repository or written to disk. Without the install the landing
+page keeps its drawn night sky.
 
 ### The layout
 
