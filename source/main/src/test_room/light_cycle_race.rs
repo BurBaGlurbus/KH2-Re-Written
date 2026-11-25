@@ -45,10 +45,14 @@ pub fn sheet(source: &data::probe_source::ProbeSource) -> Option<visual::hud::Sh
         .ok()
 }
 
+/// [Test] The turns `KH2RW_CYCLE_TURN` has taken.
+static TURNS_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// FUN_14040c640 for one frame, after the zones asked (FUN_14040c550). A
 /// taken side is the rider's obj+0xe18, which TRPLAYER slot 4 turns by.
 ///
-/// `KH2RW_CYCLE_TURN=left|right` [Test] takes each offered turn that way.
+/// `KH2RW_CYCLE_TURN=left|right[,left|right...]` [Test] takes each offered
+/// turn that way: the nth turn the nth entry, the last entry after that.
 pub fn prompt_tick(game: &mut Game) {
     if game.sora.player.cycle_tuning.is_none() {
         game.world_signals.cycle_prompt = Default::default();
@@ -62,7 +66,12 @@ pub fn prompt_tick(game: &mut Game) {
         game.input_queues.pad.pressed & TURN_RIGHT != 0,
     );
     if offered && game.world_signals.cycle_prompt.state == 2 {
-        match tour.as_deref() {
+        let n = TURNS_TAKEN.load(std::sync::atomic::Ordering::Relaxed);
+        let pick = tour.as_deref().and_then(|t| {
+            let list: Vec<&str> = t.split(',').map(str::trim).collect();
+            list.get(n).or(list.last()).copied()
+        });
+        match pick {
             Some("left") => left = true,
             Some("right") => right = true,
             _ => {}
@@ -73,6 +82,7 @@ pub fn prompt_tick(game: &mut Game) {
     let (plays, taken) = game.world_signals.cycle_prompt.update(left, right, free);
     if let Some(side) = taken {
         game.sora.player.cycle.turn = Some(side);
+        TURNS_TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if before != game.world_signals.cycle_prompt.state || taken.is_some() {
         let tick = game.tick;
