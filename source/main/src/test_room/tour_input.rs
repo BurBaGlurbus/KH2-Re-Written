@@ -2,6 +2,8 @@
 //! here once per tick and falls back to the pad when no tour drives that
 //! part of the input; the order of the tours below is the order they win in.
 
+use super::party_items_tour;
+use super::room_camera::ride_tour_holds;
 use super::room_input::{AUTOPLAY_TALK_END, autoplay_input};
 use super::room_state::Game;
 use super::{
@@ -9,7 +11,7 @@ use super::{
     party_anim_tour, sephiroth, summon_tour,
 };
 use bevy::prelude::*;
-use player::Action;
+use player::{Action, abilities, magic};
 use visual::field_command_menu::{Buttons, CommandMenu};
 
 /// The test-room autoplay's command menu presses: up at 7690 (back to
@@ -180,4 +182,92 @@ pub fn setup(game: &mut Game, tick: u64) {
             it.stock.insert(c, 1);
         }
     }
+}
+
+/// The tours' and the autoplay's spells and items this tick, over the
+/// player's (`cast`, `menu_item`), and the Magic tour's ability switches.
+/// `layer_on` is the room extension's hook: a layer's run casts nothing.
+pub fn casts(
+    game: &mut Game,
+    tick: u64,
+    (mut cast, mut menu_item): (Option<u8>, Option<usize>),
+    layer_on: fn(&Game) -> bool,
+) -> (Option<u8>, Option<usize>) {
+    if game.tours.magic {
+        // The Magic Lock-On probes switch the ability the tick before.
+        match magic_tour::lock_on(tick, game.magic_shift) {
+            Some(true) => game
+                .sora
+                .player
+                .abilities
+                .set(abilities::bit::MAGIC_LOCK_ON),
+            Some(false) => game
+                .sora
+                .player
+                .abilities
+                .clear(abilities::bit::MAGIC_LOCK_ON),
+            None => {}
+        }
+        cast = magic_tour::cast(tick, game.magic_shift);
+        if magic_tour::chain(tick, game.magic_shift) {
+            game.sora.player.abilities.set(abilities::bit::COMBO_MASTER);
+        }
+        game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
+    }
+    if game.tours.enemy_battle {
+        cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
+    }
+    if game.autoplay.is_some()
+        && !game.tours.enemy_battle
+        && !game.tours.sephiroth
+        && !game.tours.magic
+        && game.ability_tour.is_none()
+        && game.autoplay_end != AUTOPLAY_TALK_END
+        && !layer_on(game)
+    {
+        cast = match tick {
+            700 => Some(magic::FIRE),
+            800 => Some(magic::BLIZZARD),
+            900 => Some(magic::THUNDER),
+            1000 => Some(magic::MAGNET),
+            1100 => Some(magic::REFLECT),
+            1250 => Some(magic::CURE),
+            _ => None,
+        };
+    }
+    if game.autoplay.is_some()
+        && !game.tours.enemy_battle
+        && !game.tours.sephiroth
+        && !game.tours.magic
+        && game.ability_tour.is_none()
+        && game.autoplay_end != AUTOPLAY_TALK_END
+        && !layer_on(game)
+    {
+        // The unattended run uses the Potion and the Ether.
+        menu_item = match tick {
+            1400 => Some(0),
+            1460 => Some(1),
+            _ => menu_item,
+        };
+    }
+    if game.tours.party_items {
+        // [Tour setup] Sora's slots hold the three items before each use.
+        if party_items_tour::use_slot(tick + 1).is_some()
+            && let Some(rt) = game.items.as_mut()
+        {
+            rt.slots = party_items_tour::SLOTS.to_vec();
+        }
+        if let Some(k) = party_items_tour::wear(tick) {
+            for (i, m) in game.party.iter_mut().enumerate() {
+                m.hp = m.max_hp / 3;
+                m.mp.cur = 0;
+                if k == 2 && i == 1 {
+                    m.hp = 0;
+                    m.follower.ko(m.kind.ko_time);
+                }
+            }
+        }
+        menu_item = party_items_tour::use_slot(tick).or(menu_item);
+    }
+    (cast, menu_item)
 }

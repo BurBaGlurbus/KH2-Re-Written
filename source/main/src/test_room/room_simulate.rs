@@ -12,7 +12,7 @@ use super::room_camera::{
 };
 use super::room_effects::{sora_dust, start_map_effects};
 use super::room_enemy::combat_tick;
-use super::room_input::{AUTOPLAY_GUARDS, AUTOPLAY_TALK_END};
+use super::room_input::AUTOPLAY_GUARDS;
 use super::room_music::battle_target;
 use super::room_sound::{
     SE_CLOSE, SE_CURSOR, SE_DECK, SE_LOCK, SE_OPEN, SE_UNLOCK, sora_sounds, sora_vibration,
@@ -23,9 +23,9 @@ use super::{
     Stage, boss, carpet_room, current_event, drive_room, enemy_battle, enemy_battle_tour,
     enemy_gallery, enemy_target, extension, game_save, item_room, light_cycle_race,
     limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck, minigame_room,
-    move_runner, party_anim_tour, party_hit_tour, party_items_tour, party_limit, party_room,
-    pooh_room, prize_room, reaction_command, rival, second_deck, shortcut_menu, skateboard_room,
-    sora_capture, spell_fx, story_events, summon, summon_tour, wall_hit,
+    move_runner, party_anim_tour, party_hit_tour, party_limit, party_room, pooh_room, prize_room,
+    reaction_command, rival, second_deck, shortcut_menu, skateboard_room, sora_capture, spell_fx,
+    story_events, summon, summon_tour, wall_hit,
 };
 use crate::area;
 use bevy::prelude::*;
@@ -1137,82 +1137,8 @@ pub fn simulate(
                 menu_item.or_else(|| game.items.as_ref().and_then(|it| it.slot_for_command(cmd)));
         }
     }
-    if game.tours.magic {
-        // The Magic Lock-On probes switch the ability the tick before.
-        match magic_tour::lock_on(tick, game.magic_shift) {
-            Some(true) => game
-                .sora
-                .player
-                .abilities
-                .set(abilities::bit::MAGIC_LOCK_ON),
-            Some(false) => game
-                .sora
-                .player
-                .abilities
-                .clear(abilities::bit::MAGIC_LOCK_ON),
-            None => {}
-        }
-        cast = magic_tour::cast(tick, game.magic_shift);
-        if magic_tour::chain(tick, game.magic_shift) {
-            game.sora.player.abilities.set(abilities::bit::COMBO_MASTER);
-        }
-        game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
-    }
-    if game.tours.enemy_battle {
-        cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
-    }
-    if game.autoplay.is_some()
-        && !game.tours.enemy_battle
-        && !game.tours.sephiroth
-        && !game.tours.magic
-        && game.ability_tour.is_none()
-        && game.autoplay_end != AUTOPLAY_TALK_END
-        && !(room_hooks.layer_on)(&game)
-    {
-        cast = match tick {
-            700 => Some(magic::FIRE),
-            800 => Some(magic::BLIZZARD),
-            900 => Some(magic::THUNDER),
-            1000 => Some(magic::MAGNET),
-            1100 => Some(magic::REFLECT),
-            1250 => Some(magic::CURE),
-            _ => None,
-        };
-    }
-    if game.autoplay.is_some()
-        && !game.tours.enemy_battle
-        && !game.tours.sephiroth
-        && !game.tours.magic
-        && game.ability_tour.is_none()
-        && game.autoplay_end != AUTOPLAY_TALK_END
-        && !(room_hooks.layer_on)(&game)
-    {
-        // The unattended run uses the Potion and the Ether.
-        menu_item = match tick {
-            1400 => Some(0),
-            1460 => Some(1),
-            _ => menu_item,
-        };
-    }
-    if game.tours.party_items {
-        // [Tour setup] Sora's slots hold the three items before each use.
-        if party_items_tour::use_slot(tick + 1).is_some()
-            && let Some(rt) = game.items.as_mut()
-        {
-            rt.slots = party_items_tour::SLOTS.to_vec();
-        }
-        if let Some(k) = party_items_tour::wear(tick) {
-            for (i, m) in game.party.iter_mut().enumerate() {
-                m.hp = m.max_hp / 3;
-                m.mp.cur = 0;
-                if k == 2 && i == 1 {
-                    m.hp = 0;
-                    m.follower.ko(m.kind.ko_time);
-                }
-            }
-        }
-        menu_item = party_items_tour::use_slot(tick).or(menu_item);
-    }
+    // The tours' and the autoplay's spells and items (tour_input.rs).
+    (cast, menu_item) = tour_input::casts(&mut game, tick, (cast, menu_item), room_hooks.layer_on);
     // The bench's spells, item and Drive, and no others (the unattended
     // script's would take their turns).
     let (cast, menu_item) = if drive.commands_only {
