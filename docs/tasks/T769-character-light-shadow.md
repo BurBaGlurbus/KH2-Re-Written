@@ -61,7 +61,11 @@ headless, read-only project copy) outputs: `research\lighting-parity-20261124\g\
   (FUN_140473300 stores the register per context, FUN_1404726b0 writes the constant). No packed XYOFFSET constant is
   in the code; its value during dk::Glow comes from the packet stream at run time and needs a capture of the
   running game. T768's placement stays [I].
-- **Shadow edge:** ours is firmer than the original's soft edge. Open.
+- **Shadow edge (checked 2026-11-25):** the silhouette size is right. Sora and Roxas (P_EX100, P_EX110) have objentry
+  +0x56 = 2; FUN_1403cd820 passes type − 1 to FUN_1403cd500 (model flag bit 9), and FUN_1401ac690 draws class 0/1/2
+  at 64/128/256 texels, so 128, as `ShadowCaster::texels`. With the light's alpha the edge at Resolution 100% and
+  200% (`final-feet.png`) reads as soft as the original's; no change. The original game was not launched (burba
+  skipped the runtime capture), so the glow XYOFFSET and the lamp tiles' stencil stay as traced.
 
 ## Checks
 
