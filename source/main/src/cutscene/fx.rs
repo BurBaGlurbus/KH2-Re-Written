@@ -12,34 +12,21 @@
 use super::ActorRuntime;
 use super::load::{EffectFiles, EventCrowd, FrameTrigger};
 use crate::fx_host::layer_rank;
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::{
     event_script::Command,
-    object_effect::{self, Dpd, OmdHeader, OmdMesh, Pax},
+    object_effect::{Dpd, Pax},
 };
 use event::{Timeline, event_camera};
 use std::{collections::HashMap, sync::Arc};
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
-
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    /// Draw layer rank (pppRyjMngFlag): negative behind, positive in front.
-    layer: i8,
-}
 
 /// An effect that follows an actor: its bone's matrix (or the actor's own
 /// for bone 0x4000) times the element's local transform, every tick.
@@ -627,76 +614,14 @@ impl Fx {
         layer: i8,
         scene: &impl Fn([f32; 3]) -> [f32; 3],
     ) {
-        // A depth-only draw writes no colour.
-        if d.depth_only {
-            return;
-        }
-        let cached = self
-            .models
-            .entry((Arc::as_ptr(dpd) as usize, d.model))
-            .or_insert_with(|| {
-                let m = dpd.models.get(&d.model)?;
-                let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-                let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-                Some((header, meshes))
-            });
-        let Some((header, meshes)) = cached.as_ref() else {
-            return;
+        let target = crate::fx_host::ModelTarget {
+            models: &mut self.models,
+            batches: &mut self.batches,
+            missing: &mut self.missing,
+            common: self.common.as_ref(),
+            label: "cutscene model",
         };
-        let vertex = |i: u16| -> Option<[f32; 3]> {
-            let v = match &d.vertices {
-                Some(o) => o.get(i as usize).copied(),
-                None => dpd.vertex(d.model, i),
-            }?;
-            let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-            Some(scene([p[0], p[1], p[2]]))
-        };
-        let blend = Blend::of(model_alpha(header.alpha, d.mode));
-        let repeat = header.flags & 4 != 0;
-        let part = d.rgba.map(|c| c as f32 / 128.);
-        for mesh in meshes {
-            let texture = if mesh.textured {
-                let Some(t) = TexKey::pick(dpd, mask, self.common.as_ref(), mesh.tex0) else {
-                    let at = Arc::as_ptr(dpd) as usize;
-                    report_missing(&mut self.missing, at, mesh.tex0, "cutscene model");
-                    continue;
-                };
-                Some(t)
-            } else {
-                None
-            };
-            let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-            let batch = self
-                .batches
-                .entry(BatchKey {
-                    texture,
-                    blend,
-                    repeat,
-                    layer,
-                })
-                .or_default();
-            for t in &mesh.triangles {
-                let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                    continue;
-                };
-                for (k, point) in [a, b, c].iter().enumerate() {
-                    batch.positions.push(*point);
-                    let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                    let su = d.scroll[0] >> shift;
-                    let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                    batch.uvs.push([
-                        u.wrapping_add(su) as f32 / 4096.,
-                        v.wrapping_add(sv) as f32 / 4096.,
-                    ]);
-                    // VS 005: sat(vertex/255 Â· part/128) Â· 255/128.
-                    let c = t.colour[k];
-                    let out: [f32; 4] = std::array::from_fn(|i| {
-                        ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                    });
-                    batch.colors.push(out);
-                }
-            }
-        }
+        crate::fx_host::model(target, dpd, mask, d, layer, scene);
     }
 
     fn image(&mut self, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {

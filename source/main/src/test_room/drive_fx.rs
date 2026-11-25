@@ -18,16 +18,17 @@ use super::clip_poses::ClipPoses;
 use super::room_area::{AreaRes, SceneRoot, from_world, to_world};
 use super::room_simulate::game_view;
 use super::room_state::{CameraOnly, CameraRig, Game};
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
 use crate::fx_host::{layer_rank, scene_to_effect as to_game, unit_axes};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::object_effect;
-use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
+use data::object_effect::{Dpd, Pax};
 use player::Action;
 use std::collections::HashMap;
 use std::sync::Arc;
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// A start request: the PAX, the element id, and whether it binds to Sora.
 pub struct FxRequest {
@@ -279,19 +280,6 @@ fn tinted(c: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
-
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    layer: i8,
-}
 
 struct Bind {
     bone: i16,
@@ -1559,81 +1547,14 @@ fn model(
     layer: i8,
     scene: &impl Fn([f32; 3]) -> [f32; 3],
 ) {
-    // A depth-only draw writes no colour.
-    if d.depth_only {
-        return;
-    }
-    let DriveFx {
-        models,
-        batches,
-        missing,
-        common,
-        ..
-    } = fx;
-    let cached = models
-        .entry((Arc::as_ptr(dpd) as usize, d.model))
-        .or_insert_with(|| {
-            let m = dpd.models.get(&d.model)?;
-            let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-            let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-            Some((header, meshes))
-        });
-    let Some((header, meshes)) = cached.as_ref() else {
-        return;
+    let target = crate::fx_host::ModelTarget {
+        models: &mut fx.models,
+        batches: &mut fx.batches,
+        missing: &mut fx.missing,
+        common: fx.common.as_ref(),
+        label: "drive model",
     };
-    let vertex = |i: u16| -> Option<[f32; 3]> {
-        let v = match &d.vertices {
-            Some(o) => o.get(i as usize).copied(),
-            None => dpd.vertex(d.model, i),
-        }?;
-        let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-        Some(scene([p[0], p[1], p[2]]))
-    };
-    let blend = Blend::of(model_alpha(header.alpha, d.mode));
-    let repeat = header.flags & 4 != 0;
-    let part = d.rgba.map(|c| c as f32 / 128.);
-    for mesh in meshes {
-        let texture = if mesh.textured {
-            let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
-                report_missing(missing, Arc::as_ptr(dpd) as usize, mesh.tex0, "drive model");
-                continue;
-            };
-            Some(t)
-        } else {
-            None
-        };
-        let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-        // The mesh's triangles follow the batch's earlier ones, as they did
-        // when each mesh made its own batch first.
-        let batch = batches
-            .entry(BatchKey {
-                texture,
-                blend,
-                repeat,
-                layer,
-            })
-            .or_default();
-        for t in &mesh.triangles {
-            let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                continue;
-            };
-            for (k, point) in [a, b, c].iter().enumerate() {
-                batch.positions.push(*point);
-                let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                let su = d.scroll[0] >> shift;
-                let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                batch.uvs.push([
-                    u.wrapping_add(su) as f32 / 4096.,
-                    v.wrapping_add(sv) as f32 / 4096.,
-                ]);
-                let c = t.colour[k];
-                let out: [f32; 4] = std::array::from_fn(|i| {
-                    ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                });
-                batch.colors.push(out);
-            }
-        }
-    }
+    crate::fx_host::model(target, dpd, mask, d, layer, scene);
 }
 
 fn image(fx: &mut DriveFx, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {
