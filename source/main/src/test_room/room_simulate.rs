@@ -1808,7 +1808,7 @@ pub fn simulate(
         .as_deref()
         .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
         || tutorial.as_deref().is_some_and(|t| t.open())
-        || game.pete_curtain
+        || game.mission_state.pete_curtain
         || super::enemy_script::fighters_teamwork()
             .lock()
             .is_ok_and(|t| t.life.exists && t.life.ending);
