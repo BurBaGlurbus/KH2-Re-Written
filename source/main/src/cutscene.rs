@@ -339,6 +339,7 @@ fn room_animation(
             if m.extension.colour.w > 0. {
                 m.extension = visual::area_fog::FogExt {
                     unlit: m.extension.unlit,
+                    tint: m.extension.tint,
                     ..ext.clone()
                 };
             }

@@ -728,6 +728,7 @@ impl Plugin for GlowPlugin {
             crate::lens_probe::LensProbePlugin,
             crate::refraction::RefractionPlugin,
             crate::actor_shadow::ActorShadowPlugin,
+            crate::actor_light::ActorLightPlugin,
         ))
         .add_systems(PostUpdate, clear_stencil);
         let Some(render) = app.get_sub_app_mut(RenderApp) else {

@@ -9,6 +9,7 @@
 struct FogExt {
     param: vec4<f32>,
     colour: vec4<f32>,
+    tint: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> fog: FogExt;
@@ -24,23 +25,26 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(vertex_output, is_front);
-#ifdef VERTEX_COLORS
     // Pixel shaders 039 / 026: `c = tex * vc` on the stored (gamma) texel,
-    // vc = raw / 128. Bevy multiplies the decoded (linear) texel, which turns
+    // vc = raw / 128 times the draw colour (cbShaderParam[1]: a character's
+    // light, `tint`). Bevy multiplies the decoded (linear) texel, which turns
     // a vertex colour of 0.5 into about 0.73 of the stored value and 1.5
     // into about 1.2: baked shadows came out faint and lit faces flat. Take
     // the colour back out and multiply it in on the stored value.
+    var scale = vec3<f32>(1.0);
+    var decoded = pbr_input.material.base_color.rgb;
+#ifdef VERTEX_COLORS
     let vc = vertex_output.color.rgb;
-    let decoded = select(
-        pbr_input.material.base_color.rgb / max(vc, vec3<f32>(1e-5)),
-        vec3<f32>(0.0),
-        vc <= vec3<f32>(1e-5),
-    );
+    decoded = select(decoded / max(vc, vec3<f32>(1e-5)), vec3<f32>(0.0), vc <= vec3<f32>(1e-5));
+    scale = vc;
+#endif
+    if fog.tint.w > 0.5 {
+        scale = scale * fog.tint.rgb;
+    }
     pbr_input.material.base_color = vec4<f32>(
-        to_linear(to_gamma(decoded) * vc),
+        to_linear(to_gamma(decoded) * scale),
         pbr_input.material.base_color.a,
     );
-#endif
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
 #ifdef FOG_UNLIT

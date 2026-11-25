@@ -341,6 +341,9 @@ pub struct LoadedRoom {
     pub camera_collisions: Vec<room_collision::RoomCollision>,
     /// The map's type-14 environment record.
     pub environment: Option<Environment>,
+    /// The map's COL_ collision (type 15): the light index under a
+    /// character (`actor_light`).
+    pub light_floor: Option<room_collision::RoomCollision>,
 }
 
 /// Type-14 environment record (draw-01 §8.1, FUN_14016fa90).
@@ -348,6 +351,8 @@ pub struct LoadedRoom {
 pub struct Environment {
     /// Screen clear colour (+0x00).
     pub clear: [u8; 3],
+    /// The light table (+0x04, 16 RGBA entries, FUN_14016f650).
+    pub lights: [[u8; 4]; 16],
     /// Fog colour (+0x44) and near/far/min/max floats (+0x48..0x58).
     pub fog: crate::area_fog::FogParams,
 }
@@ -362,6 +367,10 @@ impl Environment {
         let b = d.get(..0x58)?;
         Some(Environment {
             clear: [b[0], b[1], b[2]],
+            lights: std::array::from_fn(|k| {
+                let o = 4 + 4 * k;
+                [b[o], b[o + 1], b[o + 2], b[o + 3]]
+            }),
             fog: crate::area_fog::FogParams {
                 colour: [b[0x44], b[0x45], b[0x46]],
                 near,
@@ -624,6 +633,12 @@ pub fn load_room_archive(
             .find(|e| e.entry_type == 14 && e.size >= 0x58)
             .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
             .and_then(Environment::read),
+        light_floor: table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == 15 && e.size > 0)
+            .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
+            .and_then(|b| room_collision::read(b).ok()),
     })
 }
 
@@ -1102,6 +1117,7 @@ pub fn arena(half_size: f32, wall_height: f32, tile: f32) -> (LoadedRoom, ArenaM
             camera_triangles,
             camera_collisions: Vec::new(),
             environment: None,
+            light_floor: None,
         },
         ArenaMesh {
             positions,

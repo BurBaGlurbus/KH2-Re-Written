@@ -276,11 +276,13 @@ pub fn spawn_skinned_model(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Vec<(usize, Option<Entity>)> {
-    // The field draws its shadow model under it (visual::actor_shadow).
+    // The field draws its shadow model under it (visual::actor_shadow) and
+    // lights it with the area's light under its feet (visual::actor_light).
     if let Some(shadow) = &model.skinning.shadow {
-        commands
-            .entity(parent)
-            .insert(visual::actor_shadow::ShadowCaster::new(shadow.clone()));
+        commands.entity(parent).insert((
+            visual::actor_shadow::ShadowCaster::new(shadow.clone()),
+            visual::actor_light::LitActor::default(),
+        ));
     }
     spawn_parts(
         commands,
@@ -508,6 +510,11 @@ pub fn spawn_room(
     let mut shadow_receivers = visual::actor_shadow::ShadowReceivers::default();
     // The area's type-14 record: screen clear colour and fog (draw-01 §8.1).
     visual::area_fog::set_current(room.environment.map(|e| e.fog));
+    // Its light table and COL_ floor light the characters (FUN_140170c10).
+    commands.insert_resource(visual::actor_light::AreaLight::new(
+        room.environment.map_or([[0x80; 4]; 16], |e| e.lights),
+        room.light_floor.as_ref(),
+    ));
     if let Some(e) = &room.environment {
         commands.insert_resource(ClearColor(Color::srgb_u8(
             e.clear[0], e.clear[1], e.clear[2],

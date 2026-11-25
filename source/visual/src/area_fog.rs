@@ -74,6 +74,10 @@ pub struct FogExt {
     pub param: Vec4,
     #[uniform(100)]
     pub colour: Vec4,
+    /// A character's light (`actor_light`): rgb multiplies the stored
+    /// colour (0x80 = 1.0, cbShaderParam[1]) when w is set.
+    #[uniform(100)]
+    pub tint: Vec4,
     /// The base material is unlit (copied from it by [`material`]): its
     /// pipeline is built without Bevy's lighting code, which an unlit draw
     /// never runs but whose registers slowed every fragment (T713: the
@@ -173,6 +177,7 @@ impl FogExt {
                         p.colour[2] as f32 / 255.,
                         1.,
                     ),
+                    tint: Vec4::ZERO,
                     unlit: false,
                 }
             }
