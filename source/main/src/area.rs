@@ -448,6 +448,13 @@ pub(crate) fn map_collision(map: &[u8], mask: u64) -> Result<collision::World> {
 /// normal (0, −1, 0), no material).
 pub const FLOOR_NONE: ([f32; 3], u8) = ([0., -1., 0.], 0);
 
+/// A lock of the map world's interior state (it changes through `&self`,
+/// as the player's `World` calls it). A panic while one was held leaves the
+/// state as it was, so the frames after go on instead of panicking again.
+fn held<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub struct MapWorld {
     world: collision::World,
     /// Floor normal from the previous tick (obj+0x768 is −normal), (0, −1,
@@ -554,7 +561,7 @@ impl MapWorld {
         meshes: Vec<(i32, collision::World)>,
     ) -> u32 {
         let id = NEXT_COLLIDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut list = self.colliders.lock().expect("colliders");
+        let mut list = held(&self.colliders);
         list.retain(|c| c.owner != owner);
         list.push(ObjectColliders {
             owner,
@@ -576,7 +583,7 @@ impl MapWorld {
 
     /// The owner's FUN_1403bab20 flags for its riders, kept with its meshes.
     pub fn set_lets_riders_off(&self, owner: u64, lets_off: bool) {
-        let mut list = self.colliders.lock().expect("colliders");
+        let mut list = held(&self.colliders);
         for c in list.iter_mut().filter(|c| c.owner == owner) {
             c.lets_riders_off = lets_off;
         }
@@ -584,16 +591,13 @@ impl MapWorld {
 
     /// FUN_140409de0: the meshes of objects `keep` refuses leave the solve.
     pub fn retain_colliders(&self, keep: impl Fn(u64) -> bool) {
-        self.colliders
-            .lock()
-            .expect("colliders")
-            .retain(|c| keep(c.owner));
+        held(&self.colliders).retain(|c| keep(c.owner));
     }
 
     /// FUN_14040a380: each mesh of `owner` takes the engine matrix its bone
     /// code gives (`place`, None leaves it where it was).
     pub fn place_colliders(&self, owner: u64, place: impl Fn(i32) -> Option<[f32; 16]>) {
-        let mut list = self.colliders.lock().expect("colliders");
+        let mut list = held(&self.colliders);
         for c in list.iter_mut().filter(|c| c.owner == owner) {
             for m in &mut c.meshes {
                 if let Some(matrix) = place(m.bone) {
@@ -608,7 +612,7 @@ impl MapWorld {
     /// FUN_140409fc0 / FUN_14040a060) and their `_bone` forms (FUN_140409f60
     /// / FUN_14040a000).
     pub fn switch_colliders(&self, owner: u64, bone: Option<i32>, on: bool) {
-        let mut list = self.colliders.lock().expect("colliders");
+        let mut list = held(&self.colliders);
         for c in list.iter_mut().filter(|c| c.owner == owner) {
             for m in c
                 .meshes
@@ -628,7 +632,7 @@ impl MapWorld {
     /// For each of `owner`'s meshes, the share of its polygons that face up
     /// (a walkable floor) as it stands now.
     pub fn collider_floors(&self, owner: u64) -> Vec<f32> {
-        let list = self.colliders.lock().expect("colliders");
+        let list = held(&self.colliders);
         list.iter()
             .filter(|c| c.owner == owner)
             .flat_map(|c| &c.meshes)
@@ -646,17 +650,15 @@ impl MapWorld {
     /// What Sora rides, kept across another body's moves through this map
     /// (the party members move through the same solver).
     pub fn riding(&self) -> Option<(u64, usize)> {
-        *self.riding.lock().expect("riding")
+        *held(&self.riding)
     }
     pub fn set_riding(&self, riding: Option<(u64, usize)>) {
-        *self.riding.lock().expect("riding") = riding;
+        *held(&self.riding) = riding;
     }
 
     /// An object's collider id, if it has meshes.
     pub fn collider_id(&self, owner: u64) -> Option<u32> {
-        self.colliders
-            .lock()
-            .expect("colliders")
+        held(&self.colliders)
             .iter()
             .find(|c| c.owner == owner)
             .map(|c| c.id)
@@ -666,7 +668,7 @@ impl MapWorld {
     /// mesh, where that mesh's last placement carries a point at `at`
     /// (scene) and by how much it turns his heading (scene yaw).
     pub fn ride(&self, at: Vec3) -> Option<(Vec3, f32)> {
-        let riding = (*self.riding.lock().expect("riding"))?;
+        let riding = (*held(&self.riding))?;
         self.ride_on(riding, at.to_array())
             .map(|(d, turn, _)| (Vec3::from_array(d), turn))
     }
@@ -684,7 +686,7 @@ impl MapWorld {
             self.set_riding(None);
             return None;
         };
-        let normal = *self.floor_normal.lock().expect("floor normal");
+        let normal = *held(&self.floor_normal);
         let m = self.body_move_riding(
             &SORA_BODY,
             at,
@@ -703,7 +705,7 @@ impl MapWorld {
     /// owner lets riders off the edges (FUN_1403bab20).
     pub fn ride_on(&self, riding: (u64, usize), at: [f32; 3]) -> Option<([f32; 3], f32, bool)> {
         let (owner, mesh) = riding;
-        let list = self.colliders.lock().expect("colliders");
+        let list = held(&self.colliders);
         let c = list.iter().find(|c| c.owner == owner)?;
         let m = c.meshes.get(mesh)?;
         let previous = m.previous?;
@@ -718,10 +720,7 @@ impl MapWorld {
     /// the kept ones and returns those (a second Sora moves against the same
     /// map between two swaps).
     pub fn swap_floor_state(&self, state: ([f32; 3], u8)) -> ([f32; 3], u8) {
-        let normal = std::mem::replace(
-            &mut *self.floor_normal.lock().expect("floor normal"),
-            state.0,
-        );
+        let normal = std::mem::replace(&mut *held(&self.floor_normal), state.0);
         let ground = self
             .floor_ground
             .swap(state.1, std::sync::atomic::Ordering::Relaxed);
@@ -817,7 +816,7 @@ impl MapWorld {
         &self,
         f: impl FnOnce(&[collision::Collider<'_>], &[(u64, usize)]) -> R,
     ) -> R {
-        let list = self.colliders.lock().expect("colliders");
+        let list = held(&self.colliders);
         let mut owners = Vec::new();
         let colliders: Vec<collision::Collider<'_>> = list
             .iter()
@@ -903,7 +902,7 @@ impl MapWorld {
     /// (FUN_140409f30 then FUN_140409e70), as the executable's solve every
     /// tick does. Returns the feet.
     pub fn stand_body(&self, at: [f32; 3]) -> [f32; 3] {
-        let normal = *self.floor_normal.lock().expect("floor normal");
+        let normal = *held(&self.floor_normal);
         let m = self.body_move_riding(&SORA_BODY, at, [0.; 3], false, normal, None, ([0.; 3], 0.));
         self.set_riding(m.floor_mesh);
         m.position
@@ -1018,12 +1017,12 @@ impl player::World for MapWorld {
         if !airborne {
             // FUN_1403b9090: the move is turned into the floor plane,
             // keeping its length (n = obj+0x768 = −floor normal).
-            let n = *self.floor_normal.lock().expect("floor normal");
+            let n = *held(&self.floor_normal);
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
         // FUN_1403b9090 sets CB+0x84 to DAT_14074b064 while obj+0x9d8 holds
         // a ridden object, else 0.
-        let snap = if self.riding.lock().expect("riding").is_some() {
+        let snap = if held(&self.riding).is_some() {
             enemy::env::RIDE_SNAP
         } else {
             0.
@@ -1051,7 +1050,7 @@ impl player::World for MapWorld {
                 .and_then(|i| owners.get(i).copied());
             (s, floor, riding)
         });
-        *self.riding.lock().expect("riding") = riding;
+        *held(&self.riding) = riding;
         let floor_bits = if s.ray_missed {
             u32::MAX
         } else {
@@ -1059,7 +1058,7 @@ impl player::World for MapWorld {
         };
         self.last_floor
             .store(floor_bits, std::sync::atomic::Ordering::Relaxed);
-        *self.floor_normal.lock().expect("floor normal") = floor.normal;
+        *held(&self.floor_normal) = floor.normal;
         self.floor_ground
             .store(floor.ground, std::sync::atomic::Ordering::Relaxed);
         // Airborne: landing needs a floor while not rising (disp.y ≥ 0 in
