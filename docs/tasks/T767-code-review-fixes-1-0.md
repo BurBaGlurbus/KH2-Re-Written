@@ -222,3 +222,59 @@ used for the comparisons (`%USERPROFILE%\kh2-t767-out`) were deleted afterwards.
 
 Verdict for this run: the refactors listed above PASS against the run comparisons; the items listed as still open
 are NOT RUN. Next task: typed scene requests and the rest of the `Game` groups, then the long loops.
+
+## Third run (2026-11-25): long functions, `Game` groups, scene options, title and launcher
+
+Pure refactors on local `main` after `5a52aef9`, one step per commit:
+
+| Commits | Change |
+| --- | --- |
+| `dd893172`, `dc05a265`, `9c27813a`, `b89c44f9`, `b401d61c`, `cb2b1bb8`, `b5155e2a`, `d0acb413`, `a732b478` | `simulate` in named steps: `field_presses` (input locks and stick, `FieldPresses`), `lock_on`, `shortcut_command`, `magic_lock_on`, `issue_commands`, `sora_step`, `sora_own_step`, `after_sora_step`, `field_after_step` (1,014 lines at `5a52aef9` to 367; 1,106 in the review) |
+| `24c1101f`, `ce63fff1`, `be54fbd9`, `cb1b67c9`, `cc80750c` | `room_load::load`: `start_background`, `room_banks`, `magic_names`, `second_deck_tables`, `area_talk`, `game_over_source`, `actor_and_weapon` |
+| `b796ef3d`, `5b827c6f`, `313c39df` | `Game`: fourteen more groups (`input_queues`, `target_state`, `fx_state`, `hit_state`, `party_state`, `body_display`, `unattended`, `sound_requests`, `screen_state`, `world_signals`, `actor_state`, `limits`, `battle_rules`, `sora_record`); 23 groups now hold about 250 fields, and 42 stay at the top (the subsystems themselves: `sora`, `party`, `drive`, `magic`, `enemy`, `save`, `world`, ...) |
+| `20decfcd`, `87d1cbbb` | Every `KH2RW_*` read of the `.ok()` / `is_some()` / `is_none()` kind in `main` and `visual` goes through `visual::env`'s read-once cache (81 reads) |
+| `96ef22ed` | `parse_room_options` fills `RoomOptions` (now with `RoomOptions::defaults`) through four readers by area: `run_option`, `start_option`, `soak_option`, `tour_option`; the parse loop is 20 lines |
+| `2edefdf2` | The title's `tick` (489 lines) in steps: `apply_gains`, `read_input`, `layouts_and_draw`, `music`, `start_title`, `new_game_dialog`, `theater_frame`, `file_menu_frame`, `title_events` (99 lines left) |
+| `143adc8f` | The launcher's `update` (378 lines) in steps: `boot`, `dropped_files`, `background_work`, `list_input` (90 left; `act` is 149). The window and `WinitSettings` are passed as `Mut`/`ResMut`, so change detection fires only on a write, as before |
+| `c87fb519` | The last local little-endian helpers call `data::bytes` (`mixdata`, `motion`, `motion_eval`, `gummi_table` keep their panics on a short read; `balloon_bounce` and `drive_room` keep their `None`) |
+
+Not done, and why:
+
+- **Long functions still over ~300 lines:** `party_room::tick` (1,105), `enemy_battle_hits::tick` (1,051; its per-actor
+  loop), `prepare_with` (1,034, most of it the `Game` literal), `load_kit` (921), `combat_tick`, `drive_fx::tick`,
+  `magic::tick`, the world map's `prepare` and `load` (757). Their loop bodies share dozens of locals that later
+  steps read back; splitting further means context structs carried through each loop, a redesign rather than a move.
+- **Typed scene requests (`host::Request`):** left as program name plus arguments. `prepare` runs on worker threads
+  ahead of the hand-over (`host` prefetch, `world_landing`'s decode ahead), and the parsers read files while they parse
+  (`--load-image` reads the save image). Typed requests built by the senders would move those reads, and the errors
+  they raise, to the sending part. The receiving side is now typed (`RoomOptions`, `MapOptions`).
+- **One typed settings struct for the switches:** not made. The cache already reads each switch once per process; the
+  direct reads left (`if let Ok(v) = std::env::var(..)`, `match`) run once at setup or in the research binaries.
+- **Globals to resources / reset on `host::leave`:** not moved. `leave` runs while the next part may already be
+  prepared on a worker thread, and option parsing sets the tour switches (`magic_tour`, `BOSS_FIGHT`) for the part
+  being prepared, so a reset there would clear the next part's settings. The host channels and render-world statics
+  cross threads or sub-apps by design.
+- **Thread pool:** the 44 `std::thread::spawn` calls stay. Moving them to Bevy's task pools changes when loads finish
+  relative to frames, which the run comparisons would show as behaviour, not a refactor.
+
+Checks: `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` on the touched crates after every commit
+(`dd893172` went in with two clippy findings, fixed in `dc05a265`); no tests run, per the short-run rule. Release builds
+of `git archive` exports, the same runs as before:
+
+| Comparison | Result |
+| --- | --- |
+| `5a52aef9` against `a732b478` (the `simulate` steps) | PASS: every game record matches in all five runs; 146 of 148 captures identical, one a tick apart, one the frame base runs also differ in |
+| `5a52aef9` against `313c39df` (the `load` steps and `Game` groups) | PASS: every game record matches; 143 identical, 3 a tick apart, 2 differing at the same tick: the known frame and one with Donald's pose a little apart, identical on a second run of the same build (144 identical) |
+| `5a52aef9` against `87d1cbbb` (everything above) | PASS: every game record matches in all five runs; 146 of 148 captures identical, the known frame and one with no pixel more than 16 levels apart |
+| Title runs, `5a52aef9` against `87d1cbbb`: `--autoplay`, `--autoplay-files`, `--autoplay-theater` | PASS: 17, 6 and 6 captures all identical; every record matches except the background music decode's arrival tick and, in one run, the exit tick one later, which follow the decode thread |
+
+The launcher change has no unattended run. It was checked by building and by the start below.
+
+`build.bat` at the end: built `KH2RW Launcher.exe` (1.0.0, from `87d1cbbb`); old `lib*.rlib`/`.d` leftovers from
+earlier builds in `target\release` (one was `libskate_source`) were removed, so the folder holds the launcher, its
+`.d` and `.pdb`. Started as `room ... area-tt05-01.json --frames 400`, it loaded the Twilight Town room ("Test room
+ready") and exited with 0. The comparison exports and builds (`%USERPROFILE%\kh2-t767-out`) were deleted.
+
+Verdict for this run: the refactors above PASS against the run comparisons; the items under "Not done" are NOT RUN.
+The eh22 out-of-memory crash was not looked at, as asked. Next task: context structs for the long per-actor loops
+(`party_room::tick`, `enemy_battle_hits::tick`), if wanted.
