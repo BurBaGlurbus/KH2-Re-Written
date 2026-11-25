@@ -1908,7 +1908,13 @@ pub fn tick(
                                 Some([m[12], -m[13], -m[14], top])
                             })
                             .collect();
-                        joined = Some((meshes.meshes.len(), meshes.solid, at, Vec::new()));
+                        joined = Some((
+                            meshes.meshes.len(),
+                            meshes.solid,
+                            at,
+                            Vec::new(),
+                            Vec::new(),
+                        ));
                     }
                     map.place_colliders(actor.id, place);
                     let lets_off = match &battle.brain {
@@ -1918,11 +1924,13 @@ pub fn tick(
                     map.set_lets_riders_off(actor.id, lets_off);
                     if let Some(j) = joined.as_mut() {
                         j.3 = map.collider_floors(actor.id);
+                        j.4 = map.collider_attack_polygons(actor.id);
                     }
                 }
-                if let Some((meshes, solid, at, floors)) = joined {
+                if let Some((meshes, solid, at, floors, attack)) = joined {
                     let record = serde_json::json!({"event":"object_colliders","tick":tick,
                         "actor":actor.id,"meshes":meshes,"solid":solid,"frames":at,"floors":floors,
+                        "attack_polygons":attack,
                         "position":actor.position.to_array()});
                     game.event(record);
                 }

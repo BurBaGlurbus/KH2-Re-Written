@@ -92,8 +92,16 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
     } else if game.tours.enemy_battle {
         // A ride tour stops the tour's attacks once it drops Sora, so only its
         // stick moves him.
-        let attack =
-            enemy_battle_tour::attack_pressed(tick) && !super::room_camera::ride_tour_holds(tick);
+        // `KH2RW_TOUR_RIDE_ATTACK=<n>` [tour aid]: once dropped, Sora
+        // attacks every n ticks where he stands (an attack ray on the
+        // ridden meshes).
+        let ride_attack = super::room_camera::ride_tour_holds(tick)
+            && visual::env::var("KH2RW_TOUR_RIDE_ATTACK")
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n > 0 && tick.is_multiple_of(n));
+        let attack = enemy_battle_tour::attack_pressed(tick)
+            && !super::room_camera::ride_tour_holds(tick)
+            || ride_attack;
         (Vec2::ZERO, false, attack)
     } else if game.tours.enemy {
         (Vec2::ZERO, false, false)

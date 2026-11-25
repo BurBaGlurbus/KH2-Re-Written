@@ -72,6 +72,9 @@ pub struct Contact {
     pub pitch: f32,
     pub yaw: f32,
     pub material: u32,
+    /// The object mesh hit (`area::MapWorld::attack_line`'s token; 0 the
+    /// map).
+    pub mesh: u32,
 }
 
 impl WallHit {
@@ -133,10 +136,10 @@ pub fn map_contact(world: &RoomWorld, row: Row, previous: Vec3, current: Vec3) -
     if !row.env {
         return None;
     }
-    let hit = world.attack_hit(previous, current).or_else(|| {
+    let (hit, mesh) = world.attack_hit_mesh(previous, current).or_else(|| {
         // The second segment: straight down by the row's reach.
         (row.reach != 0)
-            .then(|| world.attack_hit(current, current - Vec3::Y * row.reach as f32))
+            .then(|| world.attack_hit_mesh(current, current - Vec3::Y * row.reach as f32))
             .flatten()
     })?;
     // FUN_1403b7710: the pitch and yaw of the polygon's normal.
@@ -146,6 +149,7 @@ pub fn map_contact(world: &RoomWorld, row: Row, previous: Vec3, current: Vec3) -
         pitch: (-n[1]).atan2(n[0].hypot(n[2])),
         yaw: n[0].atan2(n[2]),
         material: hit.material,
+        mesh,
     })
 }
 
@@ -237,6 +241,6 @@ pub fn tick(game: &mut Game, tick: u64) {
         game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"wall_hit","tick":tick,
-        "position":contact.point.to_array(),"material":contact.material,
+        "position":contact.point.to_array(),"material":contact.material,"mesh":contact.mesh,
         "effect":row.effect,"recoil":recoil.map(|a| format!("{a:?}"))}));
 }

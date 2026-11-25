@@ -746,6 +746,23 @@ impl MapWorld {
             .collect()
     }
 
+    /// Each of `owner`'s meshes' attack polygons (attribute bit 7, the ones
+    /// FUN_140171090's class 4 tests).
+    pub fn collider_attack_polygons(&self, owner: u64) -> Vec<usize> {
+        let list = held(&self.colliders);
+        list.iter()
+            .filter(|c| c.owner == owner)
+            .flat_map(|c| &c.meshes)
+            .map(|m| {
+                m.world
+                    .polygons()
+                    .iter()
+                    .filter(|p| p.attr & 0x80 != 0)
+                    .count()
+            })
+            .collect()
+    }
+
     /// [Tour aid] The centre of `owner`'s largest floor polygon (one that
     /// faces up) as its meshes stand now, scene side: where a tour drops a
     /// body to ride it.

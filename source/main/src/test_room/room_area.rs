@@ -42,9 +42,15 @@ impl RoomWorld {
     /// An attack volume's segment against the map's attack polygons (scene
     /// coordinates in and out); the room's own triangles have none.
     pub fn attack_hit(&self, from: Vec3, to: Vec3) -> Option<::collision::AttackHit> {
+        self.attack_hit_mesh(from, to).map(|(hit, _)| hit)
+    }
+
+    /// [`RoomWorld::attack_hit`] and the object mesh it crossed (0: the
+    /// map; FUN_140171090 tries the objects' meshes first).
+    pub fn attack_hit_mesh(&self, from: Vec3, to: Vec3) -> Option<(::collision::AttackHit, u32)> {
         match self {
             RoomWorld::Triangles(_) => None,
-            RoomWorld::Map(w) => w.attack_hit(from.to_array(), to.to_array()),
+            RoomWorld::Map(w) => w.attack_line(from.to_array(), to.to_array(), 4),
         }
     }
 
