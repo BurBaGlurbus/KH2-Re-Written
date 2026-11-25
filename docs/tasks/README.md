@@ -554,3 +554,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T820](T820-light-cycle-rider-commands.md) | The Light Cycle rider's button rows (mode 9: Cross 0x191, Square 0x192, Jump 0x193) play their motions 0xb5-0xbd; run aids for the race (#169) | PASS for the commands; the race's clear open. |
 | [T821](T821-member-one-solve.md) | The party members' walk, knock-slide and root motion go through the map as one solve a tick (FUN_1403b9090 / FUN_1403b89a0) (#155) | PASS (party tours unchanged). |
 | [T822](T822-attack-ray-object-mesh-run.md) | Sora attacking on the Groundshaker: the attack line meets its meshes' 120/116 class-4 polygons, no crossing in the run; wall hits name the mesh, ride-attack tour aid (#156) | PASS (run). |
+| [T823](T823-scd-bus-census.md) | Bus census of the install's bgm/se banks (bus 1 holds 5486 sound effects); a menu's pause ducks only the music streams (#182) | PASS. |

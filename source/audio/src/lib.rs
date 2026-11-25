@@ -435,17 +435,27 @@ impl Mixer {
             if v.paused {
                 return true;
             }
-            let music = gains.music_keys.contains(&v.key) || v.clip.bus == MUSIC_BUS;
+            // The music streams (FUN_140138e80's list at DAT_140713470) are
+            // the music keys; bus 1 also holds many sound effects (5486
+            // sounds in 298 `se` banks against one `bgm` bank, T823), which
+            // take the BGM volume but not the menu's pause.
+            let stream = gains.music_keys.contains(&v.key);
+            let music = stream || v.clip.bus == MUSIC_BUS;
             let on_paused_bus = !music && PAUSED_BUSES.contains(&v.clip.bus);
             // A menu's pause: the buses stand still once faded out; mode 1
-            // stops the music as well.
-            if (on_paused_bus && menu.mode != 0 && menu.level <= 0.) || (music && menu.mode == 1) {
+            // stops the music streams as well.
+            if (on_paused_bus && menu.mode != 0 && menu.level <= 0.) || (stream && menu.mode == 1) {
                 return true;
             }
             let bus = if v.muted {
                 0.
             } else if music {
-                gains.music * if menu.mode == 2 { MENU_MUSIC_DUCK } else { 1. }
+                gains.music
+                    * if stream && menu.mode == 2 {
+                        MENU_MUSIC_DUCK
+                    } else {
+                        1.
+                    }
             } else if v.clip.bus == VOICE_BUS {
                 gains.voices * menu.level
             } else if on_paused_bus {
