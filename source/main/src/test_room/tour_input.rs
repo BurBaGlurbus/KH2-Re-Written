@@ -87,7 +87,11 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
     } else if game.tours.sephiroth {
         sephiroth::tour_input(game, tick)
     } else if game.tours.enemy_battle {
-        (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
+        // A ride tour stops the tour's attacks once it drops Sora, so only its
+        // stick moves him.
+        let attack =
+            enemy_battle_tour::attack_pressed(tick) && !super::room_camera::ride_tour_holds(tick);
+        (Vec2::ZERO, false, attack)
     } else if game.tours.enemy {
         (Vec2::ZERO, false, false)
     } else if game.tours.party_anim {
