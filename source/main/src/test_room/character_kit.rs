@@ -437,6 +437,285 @@ fn build_all<J: Sync, R: Send>(jobs: &[J], build: &(impl Fn(&J) -> R + Sync)) ->
         .collect()
 }
 
+/// What `load_kit`'s clip build reads of the kit being loaded: the models,
+/// their skins and bones, the weapon motions and the shapes.
+struct ClipBuild<'a> {
+    weapon: &'a model_inspection::InspectionModel,
+    weapon2: &'a Option<model_inspection::InspectionModel>,
+    body: &'a Vec<(usize, Vec3, f32, bool)>,
+    effect_bones: &'a Vec<usize>,
+    attack_bones: &'a Vec<usize>,
+    target_shape: &'a Option<object_collision::Entry>,
+    actor: &'a model_inspection::InspectionModel,
+    weapon_motions: &'a [HashMap<usize, motion::SelectedMotion>; 2],
+    basic_fk: bool,
+    shared_bones: usize,
+    skin: &'a Arc<Skin>,
+    weapon_joint: usize,
+    second_joint: Option<usize>,
+    weapon_skins: &'a [Arc<data::model_pose::Skinning>; 2],
+    weapon_bank: Option<u16>,
+    weapon2_bank: Option<u16>,
+    /// Each Keyblade's reach (`blade_reach`).
+    blade_reach: [f32; 2],
+}
+
+/// One clip's frames: what is evaluated when shown, the matrices the
+/// simulation reads, and the evaluation statistics.
+fn build_clip(
+    cx: &ClipBuild<'_>,
+    selected: &motion::SelectedMotion,
+    end: u32,
+    key_start: u32,
+) -> BuiltClip {
+    let weapon = cx.weapon;
+    let weapon2 = cx.weapon2;
+    let body = cx.body;
+    let effect_bones = cx.effect_bones;
+    let attack_bones = cx.attack_bones;
+    let target_shape = cx.target_shape;
+    let actor = cx.actor;
+    let weapon_motions = cx.weapon_motions;
+    let basic_fk = cx.basic_fk;
+    let shared_bones = cx.shared_bones;
+    let skin = cx.skin;
+    let weapon_joint = cx.weapon_joint;
+    let second_joint = cx.second_joint;
+    let weapon_skins = cx.weapon_skins;
+    let weapon_bank = cx.weapon_bank;
+    let weapon2_bank = cx.weapon2_bank;
+    let blade_reach = cx.blade_reach;
+    let mut stats = [0usize; 4];
+    let mut frames = Vec::with_capacity(end as usize);
+    let mut frame_bones = Vec::new();
+    let mut has_joints = false;
+    let mut hand = Vec::with_capacity(end as usize);
+    let mut hand2 = Vec::new();
+    let mut root = Vec::with_capacity(end as usize);
+    let mut blade = Vec::new();
+    let mut blade2 = Vec::new();
+    // FUN_1401a7af0's return: the blade bone's length (record +0x1c),
+    // which a swing trail's ratios multiply (FUN_1403b54f0).
+    let bone_length = |m: &model_inspection::InspectionModel| {
+        m.skinning
+            .bones
+            .get(2)
+            .map_or(0., |b| f32::from_bits(b.transform_bits[3]))
+    };
+    let blade_length = [
+        bone_length(weapon),
+        bone_length(weapon2.as_ref().unwrap_or(weapon)),
+    ];
+    let mut body_frames = Vec::new();
+    // The bones a created move places its parts on (`move_runner`).
+    let move_bones: Vec<usize> = crate::mods::created_moves()
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|m| {
+            let hits = m.hits.iter().filter_map(|(h, _)| h.shape.map(|s| s.anchor));
+            let effects = m.timeline.effects.iter().map(|e| e.anchor);
+            hits.chain(effects).collect::<Vec<_>>()
+        })
+        .filter_map(|a| match a {
+            data::creations::MoveAnchor::Bone(b) => Some(usize::from(b)),
+            _ => None,
+        })
+        .collect();
+    let body_bones: Arc<[usize]> = {
+        let mut ids: Vec<usize> = body
+            .iter()
+            .map(|&(b, ..)| b)
+            .chain(effect_bones.iter().copied())
+            .chain(attack_bones.iter().copied())
+            .chain(move_bones.iter().copied())
+            .chain(
+                target_shape
+                    .filter(|s| s.bone >= 0 && s.bone != 0x4000)
+                    .map(|s| s.bone as usize),
+            )
+            .filter(|&b| b < actor.skinning.bones.len())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into()
+    };
+    // Attack volumes: the weapon motion's range triggers 10.
+    let own_hits = |m: &motion::SelectedMotion| -> Vec<(u32, u32, u16, u8)> {
+        m.triggers
+            .iter()
+            .flat_map(|t| &t.records.ranges)
+            .filter(|r| r.trigger == 10 && r.parameters.len() >= 2)
+            .map(|r| {
+                (
+                    r.start_frame.max(0) as u32,
+                    if r.end_frame < 0 {
+                        end
+                    } else {
+                        r.end_frame as u32
+                    },
+                    r.parameters[0] as u16,
+                    r.parameters[1] as u8,
+                )
+            })
+            .collect()
+    };
+    let hits = weapon_motions[0]
+        .get(&selected.slot)
+        .map(own_hits)
+        .unwrap_or_default();
+    let hits2 = weapon_motions[1]
+        .get(&selected.slot)
+        .map(own_hits)
+        .unwrap_or_default();
+    // The weapon motion's range trigger 12 marks the swing trail
+    // (each slot's own motion).
+    let trail_windows = |k: usize| -> Vec<(u32, u32)> {
+        weapon_motions[k]
+            .get(&selected.slot)
+            .map(|m| {
+                m.triggers
+                    .iter()
+                    .flat_map(|t| &t.records.ranges)
+                    .filter(|r| r.trigger == 12)
+                    .map(|r| {
+                        (
+                            r.start_frame.max(0) as u32,
+                            if r.end_frame < 0 {
+                                end
+                            } else {
+                                r.end_frame as u32
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let trails = trail_windows(0);
+    let trails2 = trail_windows(1);
+    for offset in 0..=end {
+        let frame = key_start + offset;
+        for (k, blade_k) in [&mut blade, &mut blade2].into_iter().enumerate() {
+            if let Some(own) = weapon_motions[k].get(&selected.slot) {
+                let model = if k == 1 {
+                    weapon2.as_ref().unwrap_or(weapon)
+                } else {
+                    weapon
+                };
+                let (pose, _) = model.skinning.sample_evaluated(&own.motion, frame as f32)?;
+                if let Some(m) = pose.matrix_bits.get(2) {
+                    blade_k.push(Mat4::from_cols_array(&m.map(f32::from_bits)));
+                }
+            }
+        }
+        let pose = if basic_fk {
+            root.push(Vec3::ZERO);
+            actor.skinning.sample_fk(&selected.motion, frame)?
+        } else {
+            let (mut pose, evaluated) = evaluate_matrices(
+                &actor.skinning,
+                &selected.motion,
+                frame as f32,
+                shared_bones,
+            )?;
+            // Root motion moves the player; the rendered pose
+            // stays at the player origin.
+            let r = evaluated.root_translation;
+            root.push(Vec3::from_array(r));
+            // Raw-matrix motions have no joints to blend; the
+            // others are evaluated and skinned when shown
+            // (`ClipPoses::posed`).
+            has_joints = evaluated.joints.len() >= skin.parents.len();
+            for p in &mut pose.position_bits {
+                *p = std::array::from_fn(|i| (f32::from_bits(p[i]) - r[i]).to_bits());
+            }
+            for m in &mut pose.matrix_bits {
+                for i in 0..3 {
+                    m[12 + i] = (f32::from_bits(m[12 + i]) - r[i]).to_bits();
+                }
+            }
+            let s = evaluated.stats;
+            stats[0] += s.constraints_applied;
+            stats[1] += s.ik_chains_solved;
+            stats[2] += s.expressions_applied;
+            stats[3] += s.unsupported_constraints;
+            pose
+        };
+        body_frames.push(BoneMatrices {
+            bones: body_bones.clone(),
+            matrices: body_bones
+                .iter()
+                .map(|&b| Mat4::from_cols_array(&pose.matrix_bits[b].map(f32::from_bits)))
+                .collect(),
+        });
+        // Row-vector matrices: the row-major words are Bevy's
+        // column-major layout of the same transform.
+        hand.push(Mat4::from_cols_array(
+            &pose.matrix_bits[weapon_joint].map(f32::from_bits),
+        ));
+        if let Some(j) = second_joint {
+            hand2.push(Mat4::from_cols_array(
+                &pose.matrix_bits[j].map(f32::from_bits),
+            ));
+        }
+        if !has_joints {
+            frames.push(
+                pose.position_bits
+                    .iter()
+                    .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+                    .collect(),
+            );
+            frame_bones.push(
+                pose.matrix_bits
+                    .iter()
+                    .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+                    .collect(),
+            );
+        }
+    }
+    Ok((
+        ClipPoses {
+            frames,
+            frame_bones,
+            motion: has_joints.then(|| Arc::new(selected.motion.clone())),
+            key_start,
+            skin: Some(skin.clone()),
+            weapon: hand,
+            weapon2: hand2,
+            weapon_motions: std::array::from_fn(|k| {
+                weapon_motions[k]
+                    .get(&selected.slot)
+                    .map(|own| WeaponMotion {
+                        motion: Arc::new(own.motion.clone()),
+                        skinning: weapon_skins[k].clone(),
+                    })
+            }),
+            root,
+            blade,
+            blade2,
+            blade_length,
+            blade_reach,
+            hits,
+            hits2,
+            trails,
+            trails2,
+            actor_hits: own_hits(selected),
+            body: body_frames,
+            sounds: weapon_motions[0]
+                .get(&selected.slot)
+                .map(|own| sound_triggers(own, weapon_bank.map_or(WEAPON_BANK, |b| b as i16)))
+                .unwrap_or_default(),
+            // Slot 1's Keyblade plays the same slot (FUN_1403c8cd0); a
+            // Keyblade with no bank record passes no gated trigger.
+            sounds2: weapon_motions[1]
+                .get(&selected.slot)
+                .map(|own| sound_triggers(own, weapon2_bank.map_or(-1, |b| b as i16)))
+                .unwrap_or_default(),
+        },
+        stats,
+    ))
+}
+
 pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::error::Error>> {
     let KitInputs {
         form,
@@ -843,238 +1122,27 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
             }),
         _ => None,
     };
-    // One clip's frames: what is evaluated when shown, the matrices the
-    // simulation reads, and the evaluation statistics.
+    let cx = ClipBuild {
+        weapon: &weapon,
+        weapon2: &weapon2,
+        body: &body,
+        effect_bones: &effect_bones,
+        attack_bones: &attack_bones,
+        target_shape: &target_shape,
+        actor: &actor,
+        weapon_motions: &weapon_motions,
+        basic_fk,
+        shared_bones,
+        skin: &skin,
+        weapon_joint,
+        second_joint,
+        weapon_skins: &weapon_skins,
+        weapon_bank,
+        weapon2_bank,
+        blade_reach,
+    };
     let build = |selected: &motion::SelectedMotion, end: u32, key_start: u32| -> BuiltClip {
-        let mut stats = [0usize; 4];
-        let mut frames = Vec::with_capacity(end as usize);
-        let mut frame_bones = Vec::new();
-        let mut has_joints = false;
-        let mut hand = Vec::with_capacity(end as usize);
-        let mut hand2 = Vec::new();
-        let mut root = Vec::with_capacity(end as usize);
-        let mut blade = Vec::new();
-        let mut blade2 = Vec::new();
-        // FUN_1401a7af0's return: the blade bone's length (record +0x1c),
-        // which a swing trail's ratios multiply (FUN_1403b54f0).
-        let bone_length = |m: &model_inspection::InspectionModel| {
-            m.skinning
-                .bones
-                .get(2)
-                .map_or(0., |b| f32::from_bits(b.transform_bits[3]))
-        };
-        let blade_length = [
-            bone_length(&weapon),
-            bone_length(weapon2.as_ref().unwrap_or(&weapon)),
-        ];
-        let mut body_frames = Vec::new();
-        // The bones a created move places its parts on (`move_runner`).
-        let move_bones: Vec<usize> = crate::mods::created_moves()
-            .unwrap_or_default()
-            .iter()
-            .flat_map(|m| {
-                let hits = m.hits.iter().filter_map(|(h, _)| h.shape.map(|s| s.anchor));
-                let effects = m.timeline.effects.iter().map(|e| e.anchor);
-                hits.chain(effects).collect::<Vec<_>>()
-            })
-            .filter_map(|a| match a {
-                data::creations::MoveAnchor::Bone(b) => Some(usize::from(b)),
-                _ => None,
-            })
-            .collect();
-        let body_bones: Arc<[usize]> = {
-            let mut ids: Vec<usize> = body
-                .iter()
-                .map(|&(b, ..)| b)
-                .chain(effect_bones.iter().copied())
-                .chain(attack_bones.iter().copied())
-                .chain(move_bones.iter().copied())
-                .chain(
-                    target_shape
-                        .filter(|s| s.bone >= 0 && s.bone != 0x4000)
-                        .map(|s| s.bone as usize),
-                )
-                .filter(|&b| b < actor.skinning.bones.len())
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.into()
-        };
-        // Attack volumes: the weapon motion's range triggers 10.
-        let own_hits = |m: &motion::SelectedMotion| -> Vec<(u32, u32, u16, u8)> {
-            m.triggers
-                .iter()
-                .flat_map(|t| &t.records.ranges)
-                .filter(|r| r.trigger == 10 && r.parameters.len() >= 2)
-                .map(|r| {
-                    (
-                        r.start_frame.max(0) as u32,
-                        if r.end_frame < 0 {
-                            end
-                        } else {
-                            r.end_frame as u32
-                        },
-                        r.parameters[0] as u16,
-                        r.parameters[1] as u8,
-                    )
-                })
-                .collect()
-        };
-        let hits = weapon_motions[0]
-            .get(&selected.slot)
-            .map(own_hits)
-            .unwrap_or_default();
-        let hits2 = weapon_motions[1]
-            .get(&selected.slot)
-            .map(own_hits)
-            .unwrap_or_default();
-        // The weapon motion's range trigger 12 marks the swing trail
-        // (each slot's own motion).
-        let trail_windows = |k: usize| -> Vec<(u32, u32)> {
-            weapon_motions[k]
-                .get(&selected.slot)
-                .map(|m| {
-                    m.triggers
-                        .iter()
-                        .flat_map(|t| &t.records.ranges)
-                        .filter(|r| r.trigger == 12)
-                        .map(|r| {
-                            (
-                                r.start_frame.max(0) as u32,
-                                if r.end_frame < 0 {
-                                    end
-                                } else {
-                                    r.end_frame as u32
-                                },
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let trails = trail_windows(0);
-        let trails2 = trail_windows(1);
-        for offset in 0..=end {
-            let frame = key_start + offset;
-            for (k, blade_k) in [&mut blade, &mut blade2].into_iter().enumerate() {
-                if let Some(own) = weapon_motions[k].get(&selected.slot) {
-                    let model = if k == 1 {
-                        weapon2.as_ref().unwrap_or(&weapon)
-                    } else {
-                        &weapon
-                    };
-                    let (pose, _) = model.skinning.sample_evaluated(&own.motion, frame as f32)?;
-                    if let Some(m) = pose.matrix_bits.get(2) {
-                        blade_k.push(Mat4::from_cols_array(&m.map(f32::from_bits)));
-                    }
-                }
-            }
-            let pose = if basic_fk {
-                root.push(Vec3::ZERO);
-                actor.skinning.sample_fk(&selected.motion, frame)?
-            } else {
-                let (mut pose, evaluated) = evaluate_matrices(
-                    &actor.skinning,
-                    &selected.motion,
-                    frame as f32,
-                    shared_bones,
-                )?;
-                // Root motion moves the player; the rendered pose
-                // stays at the player origin.
-                let r = evaluated.root_translation;
-                root.push(Vec3::from_array(r));
-                // Raw-matrix motions have no joints to blend; the
-                // others are evaluated and skinned when shown
-                // (`ClipPoses::posed`).
-                has_joints = evaluated.joints.len() >= skin.parents.len();
-                for p in &mut pose.position_bits {
-                    *p = std::array::from_fn(|i| (f32::from_bits(p[i]) - r[i]).to_bits());
-                }
-                for m in &mut pose.matrix_bits {
-                    for i in 0..3 {
-                        m[12 + i] = (f32::from_bits(m[12 + i]) - r[i]).to_bits();
-                    }
-                }
-                let s = evaluated.stats;
-                stats[0] += s.constraints_applied;
-                stats[1] += s.ik_chains_solved;
-                stats[2] += s.expressions_applied;
-                stats[3] += s.unsupported_constraints;
-                pose
-            };
-            body_frames.push(BoneMatrices {
-                bones: body_bones.clone(),
-                matrices: body_bones
-                    .iter()
-                    .map(|&b| Mat4::from_cols_array(&pose.matrix_bits[b].map(f32::from_bits)))
-                    .collect(),
-            });
-            // Row-vector matrices: the row-major words are Bevy's
-            // column-major layout of the same transform.
-            hand.push(Mat4::from_cols_array(
-                &pose.matrix_bits[weapon_joint].map(f32::from_bits),
-            ));
-            if let Some(j) = second_joint {
-                hand2.push(Mat4::from_cols_array(
-                    &pose.matrix_bits[j].map(f32::from_bits),
-                ));
-            }
-            if !has_joints {
-                frames.push(
-                    pose.position_bits
-                        .iter()
-                        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
-                        .collect(),
-                );
-                frame_bones.push(
-                    pose.matrix_bits
-                        .iter()
-                        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                        .collect(),
-                );
-            }
-        }
-        Ok((
-            ClipPoses {
-                frames,
-                frame_bones,
-                motion: has_joints.then(|| Arc::new(selected.motion.clone())),
-                key_start,
-                skin: Some(skin.clone()),
-                weapon: hand,
-                weapon2: hand2,
-                weapon_motions: std::array::from_fn(|k| {
-                    weapon_motions[k]
-                        .get(&selected.slot)
-                        .map(|own| WeaponMotion {
-                            motion: Arc::new(own.motion.clone()),
-                            skinning: weapon_skins[k].clone(),
-                        })
-                }),
-                root,
-                blade,
-                blade2,
-                blade_length,
-                blade_reach,
-                hits,
-                hits2,
-                trails,
-                trails2,
-                actor_hits: own_hits(selected),
-                body: body_frames,
-                sounds: weapon_motions[0]
-                    .get(&selected.slot)
-                    .map(|own| sound_triggers(own, weapon_bank.map_or(WEAPON_BANK, |b| b as i16)))
-                    .unwrap_or_default(),
-                // Slot 1's Keyblade plays the same slot (FUN_1403c8cd0); a
-                // Keyblade with no bank record passes no gated trigger.
-                sounds2: weapon_motions[1]
-                    .get(&selected.slot)
-                    .map(|own| sound_triggers(own, weapon2_bank.map_or(-1, |b| b as i16)))
-                    .unwrap_or_default(),
-            },
-            stats,
-        ))
+        build_clip(&cx, selected, end, key_start)
     };
     let mut jobs: Vec<(&motion::SelectedMotion, u32, u32)> = Vec::new();
     let mut clip_list: Vec<(Clip, usize)> = Vec::new();
