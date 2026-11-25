@@ -752,6 +752,10 @@ pub struct Mission {
     /// second type-22 entry of 00battle.bin [I], unless a kind-13 record
     /// names the mission's own, mission +0xc8).
     complete_event: Option<Overlay>,
+    /// The kind-3 sub-record's failure overlay (FUN_1403a31a0 case 2 ->
+    /// mission +0xf8), which `trap_mission_failed` plays (FUN_1403a3800 ->
+    /// FUN_1403fb000(+0xf8, +0x10, 0)): a current event like the others.
+    fail_event: Option<Overlay>,
     /// +0x08: the mission's kind (0x1e for the Coliseum's).
     pub kind: u8,
     /// The kind-5 records' counts (FUN_1403fc210: number, first value,
@@ -1142,6 +1146,7 @@ impl Mission {
         let mut boss_entry = None;
         let mut start_entry = None;
         let mut clear_entry = None;
+        let mut fail_entry = None;
         let mut start_layout = None;
         let mut counts = Vec::new();
         let mut combo = None;
@@ -1168,6 +1173,9 @@ impl Mission {
             }
             if kind == 2 {
                 boss_entry = rec.get(at + 4).map(|&b| b as usize);
+            }
+            if kind == 3 {
+                fail_entry = rec.get(at + 4).map(|&b| b as usize);
             }
             if kind == 10 {
                 limit_cost = i32_at(at + 4).filter(|&c| c != 0);
@@ -1346,6 +1354,10 @@ impl Mission {
             })
         });
         let boss_event = boss_entry.and_then(entry).and_then(Overlay::read);
+        let fail_event = fail_entry
+            .filter(|&e| e != 0)
+            .and_then(entry)
+            .and_then(Overlay::read);
         let start_event = start_entry
             .filter(|&e| e != 0)
             .and_then(entry)
@@ -1375,6 +1387,7 @@ impl Mission {
             boss_event,
             clear_event,
             complete_event,
+            fail_event,
             kind: *rec.get(8)?,
             counts,
             combo,
@@ -1417,6 +1430,7 @@ impl Mission {
             &self.boss_event,
             &self.clear_event,
             &self.complete_event,
+            &self.fail_event,
         ]
         .into_iter()
         .flatten()
@@ -1426,9 +1440,14 @@ impl Mission {
     /// The fade the running overlays draw (at their own event frames).
     pub fn fade(&self) -> Option<[f32; 4]> {
         let mut out = None;
-        for o in [&self.start_event, &self.boss_event, &self.clear_event]
-            .into_iter()
-            .flatten()
+        for o in [
+            &self.start_event,
+            &self.boss_event,
+            &self.clear_event,
+            &self.fail_event,
+        ]
+        .into_iter()
+        .flatten()
         {
             if let Some(c) = o.fade() {
                 out = Some(c);
@@ -1522,7 +1541,7 @@ pub fn mission_tick(
                         .collect();
                     game.event(serde_json::json!({"event":"mission_start","id":id,"name":name,
                         "flags":m.flags,"bonus":m.bonus,"clear_sound":m.clear_sound,
-                        "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some(),
+                        "boss_overlay":m.boss_event.is_some(),"clear_overlay":m.clear_event.is_some(),"fail_overlay":m.fail_event.is_some(),
                         "gauge_widgets":widgets}));
                     if let Ok(mut t) = enemy_script::fighters_teamwork().lock() {
                         t.life = enemy::world::MissionLife {
@@ -1848,6 +1867,11 @@ pub fn mission_tick(
                     if sound != 0 {
                         game.sound_queue.push((sound, "mission_failed"));
                     }
+                    // FUN_1403fb000(+0xf8): the failure overlay starts (none
+                    // when the record has no kind-3 sub-record).
+                    if let Some(o) = game.mission.as_mut().and_then(|m| m.fail_event.as_mut()) {
+                        o.frame = Some(0.);
+                    }
                     game.mission_state.mission_failed = true;
                 }
                 // FUN_1403a3f60: the message in the information bar; 0 is
@@ -1921,6 +1945,7 @@ pub fn mission_tick(
             ("start", &mut m.start_event, Anchor::Sora),
             ("boss", &mut m.boss_event, Anchor::DeadBoss),
             ("clear", &mut m.clear_event, Anchor::Sora),
+            ("fail", &mut m.fail_event, Anchor::Sora),
         ] {
             let Some(o) = o.as_mut() else {
                 continue;
@@ -1993,7 +2018,7 @@ pub fn mission_tick(
             m.state = 5;
             done = true;
         }
-        let speeds = [&m.start_event, &m.boss_event, &m.clear_event]
+        let speeds = [&m.start_event, &m.boss_event, &m.clear_event, &m.fail_event]
             .into_iter()
             .flatten()
             .filter(|o| o.running())

@@ -32,8 +32,7 @@
 //! A summon's own object camera (1:157, object_camera.rs) is current for
 //! the room while it plays. [Not built] Another script's object camera
 //! (1:157 / 1:164 / 1:219) counts only in its own script world
-//! (`World::camera_event`), not for the other scripts; the mission's
-//! failure overlay is not read.
+//! (`World::camera_event`), not for the other scripts.
 use super::room_state::Game;
 use super::{boss, summon};
 use bevy::prelude::*;
