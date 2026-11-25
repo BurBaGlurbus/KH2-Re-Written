@@ -404,6 +404,39 @@ pub fn head_shape(archive: &[u8]) -> Option<object_collision::Entry> {
     first_head(&shapes, object_collision::default_groups(table).ok()?)
 }
 
+/// Builds every job on up to 8 threads (each takes every n-th job) and
+/// returns the results in the jobs' order. The clips are independent, so
+/// the order they finish in does not matter.
+fn build_all<J: Sync, R: Send>(jobs: &[J], build: &(impl Fn(&J) -> R + Sync)) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 8);
+    let mut built: Vec<Option<R>> = (0..jobs.len()).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|t| {
+                scope.spawn(move || {
+                    jobs.iter()
+                        .enumerate()
+                        .skip(t)
+                        .step_by(threads)
+                        .map(|(i, job)| (i, build(job)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for worker in workers {
+            for (i, result) in worker.join().expect("clip worker") {
+                built[i] = Some(result);
+            }
+        }
+    });
+    built
+        .into_iter()
+        .map(|r| r.expect("every clip built"))
+        .collect()
+}
+
 pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::error::Error>> {
     let KitInputs {
         form,
@@ -1085,38 +1118,13 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
             "inertia":clip.inertia,"turn_to_target":clip.turn_to_target,"face_target":clip.face_target,"takeoff":clip.takeoff,"effects":clip.effects}));
         clip_list.push((clip, index));
     }
-    // The clips are independent: evaluate them on several threads (each
-    // takes every n-th), then keep them in their first-use order.
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .clamp(1, 8);
-    let mut built: Vec<Option<BuiltClip>> = (0..jobs.len()).map(|_| None).collect();
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|t| {
-                let (jobs, build) = (&jobs, &build);
-                scope.spawn(move || {
-                    jobs.iter()
-                        .enumerate()
-                        .skip(t)
-                        .step_by(threads)
-                        .map(|(i, &(selected, end, key_start))| {
-                            (i, build(selected, end, key_start))
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        for worker in workers {
-            for (i, result) in worker.join().expect("clip worker") {
-                built[i] = Some(result);
-            }
-        }
+    let built = build_all(&jobs, &|&(selected, end, key_start)| {
+        build(selected, end, key_start)
     });
     let mut clip_poses = Vec::with_capacity(jobs.len());
     let mut eval_totals = [0usize; 4];
     for result in built {
-        let (poses, stats) = result.expect("every clip built")?;
+        let (poses, stats) = result?;
         for (total, s) in eval_totals.iter_mut().zip(stats) {
             *total += s;
         }
