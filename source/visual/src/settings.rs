@@ -132,6 +132,9 @@ pub struct Settings {
     /// size in Window mode, the video mode in Fullscreen. None: the
     /// camp's Window Size.
     pub resolution: Option<[u32; 2]>,
+    /// Button Calibration's maps, one per generic pad by its name.
+    #[serde(default)]
+    pub pad_maps: Vec<crate::pad_map::PadMap>,
     /// A window wider than 16:9 shows more of the scene at the sides
     /// (true) or the 16:9 picture with black bars (false).
     pub wide_fill: bool,
@@ -238,6 +241,7 @@ impl Default for Settings {
             display: 0,
             window_size: 0,
             resolution: None,
+            pad_maps: Vec::new(),
             wide_fill: true,
             vsync: false,
             frame_cap: DEFAULT_FRAME_CAP,

@@ -56,6 +56,7 @@ use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
 use visual::settings::{DISPLAY_MODES, SavedKeys, Settings};
 
+mod calibration;
 mod choices;
 mod first_run;
 mod lists;
@@ -197,6 +198,8 @@ pub struct GameSettings {
     edit: Option<choices::Edit>,
     /// The held directions' repeat (FUN_1404efe10).
     repeat: Repeat,
+    /// Button Calibration (CPadCalibration) while it is up.
+    calibration: Option<calibration::Calibration>,
 }
 
 /// The overlay's pad word's repeat bits (FUN_1404efe10, per pad block at
@@ -548,7 +551,7 @@ pub fn tick(
     mut gs: ResMut<GameSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
     settings: Option<ResMut<SettingsRes>>,
     mut controls: ResMut<Controls>,
     mut filter: ResMut<ScreenFilterSettings>,
@@ -578,7 +581,11 @@ pub fn tick(
     let input = Input {
         keys: &keys,
         mouse: &mouse,
-        pads: pads.iter().collect(),
+        pads: pads.iter().map(|(g, _)| g).collect(),
+        pad_names: pads
+            .iter()
+            .map(|(_, n)| n.map(|n| n.as_str().to_owned()).unwrap_or_default())
+            .collect(),
     };
     run(
         &mut gs,
@@ -596,6 +603,8 @@ pub(crate) struct Input<'a> {
     pub keys: &'a ButtonInput<KeyCode>,
     pub mouse: &'a ButtonInput<MouseButton>,
     pub pads: Vec<&'a Gamepad>,
+    /// The pads' names (Button Calibration keeps its maps by them).
+    pub pad_names: Vec<String>,
 }
 
 /// One frame of the overlay over any part: opens it when `allowed` and Esc
@@ -701,6 +710,14 @@ fn frame(
                 // No: leave without saving.
                 to_page(gs, Page::Keyboard, 1);
             }
+        }
+        return;
+    }
+    // Button Calibration holds the screen while it is up.
+    if gs.calibration.is_some() {
+        let tick = game.tick();
+        if let Some(e) = calibration::tick(gs, p, input, settings, frames, tick) {
+            game.event(e);
         }
         return;
     }
@@ -1000,7 +1017,11 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes, control
             gs.column = 0;
             gs.band = pages::Band::default();
         }
-        Page::Gamepad if gs.cursor == 2 => gs.menu.play(Cue::Refused),
+        // CGamePadMenu's Button Calibration row opens CPadCalibration.
+        Page::Gamepad if gs.cursor == 2 => {
+            gs.menu.play(Cue::Decide);
+            gs.calibration = Some(calibration::Calibration::open());
+        }
         Page::Keys => {
             let (_, function) = key_config::ROWS[gs.cursor];
             if key_config::locks(function) & (1 << gs.column) != 0 {
@@ -1236,6 +1257,9 @@ pub fn draw(
     }
     if let Some(panel) = &gs.panel {
         choices::draw(menu, f, panel, &settings.current, &controls);
+    }
+    if let Some(c) = &gs.calibration {
+        calibration::draw(menu, f, c);
     }
     let Some(art) = &menu.art else { return };
     let hints = match page {

@@ -41,6 +41,7 @@ pub mod mission_banner;
 pub mod mission_timer;
 pub mod new_game;
 pub mod overlay;
+pub mod pad_map;
 pub mod par;
 pub mod pause_definition;
 pub mod pause_menu;

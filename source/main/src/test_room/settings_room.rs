@@ -412,6 +412,8 @@ pub fn apply_settings(
     audio: Res<Audio>,
     monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
+    // Button Calibration's maps, for the device read.
+    visual::pad_map::set_maps(&settings.current.pad_maps);
     // The monitor's video modes, for the Game Settings' Display Resolution
     // (CResolution's EnumDisplaySettingsA list).
     let monitor = monitors.single().ok();
