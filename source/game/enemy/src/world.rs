@@ -1131,6 +1131,29 @@ fn progress_word(flag: u32) -> (usize, u32) {
     )
 }
 
+/// The control-off bits (DAT_142a171e8, one per object type; 8 words): set
+/// and cleared by FUN_1403bf2c0 / FUN_1403bf2e0, which `func_obj_control_off`
+/// / `_on` reach from every script world, and emptied at an area's start
+/// (FUN_1403bf810 from FUN_14039ca10). One store for the whole game, like the
+/// executable's array.
+static CONTROL_OFF: std::sync::Mutex<[u32; 8]> = std::sync::Mutex::new([0; 8]);
+
+/// Whether control bit `index` is off (FUN_1403bfa40's first term: Sora's
+/// own index is 0, FUN_1403b5dc0 answering 0 for the player class).
+pub fn control_off_test(index: u32) -> bool {
+    CONTROL_OFF.lock().is_ok_and(|c| {
+        c.get((index >> 5) as usize)
+            .is_some_and(|w| w >> (index & 31) & 1 != 0)
+    })
+}
+
+/// FUN_1403bf810: every control bit back on (an area starts).
+pub fn clear_control_off() {
+    if let Ok(mut c) = CONTROL_OFF.lock() {
+        *c = [0; 8];
+    }
+}
+
 /// The host hands the scripts the progress flags (every tick it keeps them).
 pub fn set_progress_words(words: &[u32]) {
     if let Ok(mut p) = PROGRESS.lock() {
@@ -1960,6 +1983,15 @@ impl World {
             self.control_off[w] |= bit;
         } else {
             self.control_off[w] &= !bit;
+        }
+        if let Ok(mut c) = CONTROL_OFF.lock()
+            && let Some(word) = c.get_mut(w)
+        {
+            if off {
+                *word |= bit;
+            } else {
+                *word &= !bit;
+            }
         }
     }
 

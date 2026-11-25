@@ -1682,14 +1682,18 @@ pub fn simulate(
     // FUN_140152a90), while the system tutorial window is up (FUN_1403bbea0:
     // DAT_142a16328, YS::WINDOW_SYSTEM_TUTORIAL) or while the scripts' status
     // bit 20 holds, or while a mission has ended (FUN_1403a3a70: mission +4
-    // bit 4, which its end sequences set and `trap_mission_return` clears).
-    // [U] The per-type control-off bit and +0x124 bit 21 (FUN_1403bfa40) are
-    // not modelled; Sora's +0x9b8 bit 7 is taken as set.
+    // bit 4, which its end sequences set and `trap_mission_return` clears),
+    // or while Sora's control is off (FUN_1403bfa40: bit 0 of DAT_142a171e8,
+    // his type index being 0; scripts set it with `func_obj_control_off(0)`).
+    // [U] The engine's own setters of that bit (event start FUN_1403ad2d0,
+    // FUN_140401410) and +0x124 bit 21 are not modelled; Sora's +0x9b8 bit
+    // 7 is taken as set.
     let follow_closed = area
         .as_deref()
         .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
         || tutorial.as_deref().is_some_and(|t| t.open())
         || game.mission_state.pete_curtain
+        || enemy::world::control_off_test(0)
         || super::enemy_script::fighters_teamwork()
             .lock()
             .is_ok_and(|t| t.life.exists && t.life.ending);

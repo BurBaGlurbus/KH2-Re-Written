@@ -831,6 +831,8 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.struggle_prize = struggle_orbs::has_prize(&next.state);
     game.struggle_orbs.clear();
     game.mission_state.no_gameover_raised = false;
+    // FUN_14039ca10 -> FUN_1403bf810: the control-off bits start clear.
+    enemy::world::clear_control_off();
     area.current = next;
     area.loads += 1;
     // The old place's mission goes with it (FUN_1403a3460); the new place

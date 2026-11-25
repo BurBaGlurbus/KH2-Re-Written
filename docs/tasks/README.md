@@ -550,3 +550,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T816](T816-battle-state-limit-term.md) | The battle state holds while a party limit runs (FUN_1403d8ad0 = the limit manager's DAT_142a24cc0) (#163) | PASS at build level; FUN_1403c5bd0's list open. |
 | [T817](T817-progress-is-second.md) | `progress_is_second` (0:70) reads progress word 0x21 bit 11, flag 0x102b, instead of answering 0 (#61) | PASS at build level. |
 | [T818](T818-robot-rides-sora.md) | The Surveillance Robot rides Sora in Snag (`obj_attach(robot, Sora, 0x4002, 1)`) and is let go when his captures leave range 13; flag-1 let-go and heading for every class (#186) | PASS (hb17 tour). |
+| [T819](T819-follow-gate-control-off.md) | Mode 6's follow gate shuts while Sora's control-off bit (DAT_142a171e8 bit 0, FUN_1403bfa40) is set; one store for the scripts' control bits, cleared at area start (#53) | PASS at build level. |
