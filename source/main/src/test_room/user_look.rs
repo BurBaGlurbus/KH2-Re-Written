@@ -151,16 +151,20 @@ pub fn present(
     };
     // The shown bones: the GPU-skinned body's, else this frame's clip
     // frame (the CPU path keeps only vertices).
-    let bones: Vec<[f32; 16]> = if game.display_bones.is_empty() {
+    let bones: Vec<[f32; 16]> = if game.pose_display.display_bones.is_empty() {
         let clip = game.poses[&game.sora.player.pose_key()];
-        let frame = game.display_frame;
+        let frame = game.pose_display.display_frame;
         game.clip_poses[clip]
             .frame_bones(frame)
             .iter()
             .map(Mat4::to_cols_array)
             .collect()
     } else {
-        game.display_bones.iter().map(Mat4::to_cols_array).collect()
+        game.pose_display
+            .display_bones
+            .iter()
+            .map(Mat4::to_cols_array)
+            .collect()
     };
     let posed = creator::look::pose(&model, &bind, &bones);
     if state.root != Some(root) || parts.is_empty() {

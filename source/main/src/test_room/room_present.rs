@@ -132,16 +132,20 @@ pub fn present(params: PresentParams) {
     }
     let action = game.sora.player.action;
     let started = game.action_started;
-    let previous = game.shown_action;
-    if game.shown_action != Some((action, started)) {
-        if game.shown_action.is_some() {
-            game.blend_from = Some((game.display.clone(), game.display_hand, game.action_started));
+    let previous = game.pose_display.shown_action;
+    if game.pose_display.shown_action != Some((action, started)) {
+        if game.pose_display.shown_action.is_some() {
+            game.pose_display.blend_from =
+                Some((game.display.clone(), game.display_hand, game.action_started));
             // (`display_bones` is written again below before anything reads it.)
-            game.blend_from_bones = std::mem::take(&mut game.display_bones);
-            game.blend_from_joints = std::mem::take(&mut game.display_joints);
-            game.blend_from_chains = std::mem::take(&mut game.display_chains);
+            game.pose_display.blend_from_bones =
+                std::mem::take(&mut game.pose_display.display_bones);
+            game.pose_display.blend_from_joints =
+                std::mem::take(&mut game.pose_display.display_joints);
+            game.pose_display.blend_from_chains =
+                std::mem::take(&mut game.pose_display.display_chains);
         }
-        game.shown_action = Some((action, started));
+        game.pose_display.shown_action = Some((action, started));
     }
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
     let clip = game.poses[&game.sora.player.pose_key()];
@@ -174,7 +178,7 @@ pub fn present(params: PresentParams) {
     let (_, target, target_joints, target_chains) =
         shown_target.as_ref().expect("target pose kept");
     // The bones go into last frame's buffer (it is written back below).
-    let mut bones = std::mem::take(&mut game.display_bones);
+    let mut bones = std::mem::take(&mut game.pose_display.display_bones);
     bones.clear();
     let target = match target {
         ShownShape::Vertices(v) => v.clone(),
@@ -196,7 +200,7 @@ pub fn present(params: PresentParams) {
             .zip(&game.display)
             .map(|(a, b)| a.distance(*b))
             .fold(0f32, f32::max);
-        Some((format!("{from:?}"), jump, game.display_frame))
+        Some((format!("{from:?}"), jump, game.pose_display.display_frame))
     } else {
         None
     };
@@ -209,14 +213,14 @@ pub fn present(params: PresentParams) {
     // (FUN_1403c8a40, FUN_1403c6740), and takes durations of 2 or less as no
     // blend; the weight is that clock over the duration.
     // Into last frame's buffers (written back below).
-    let mut shown_joints = std::mem::take(&mut game.display_joints);
+    let mut shown_joints = std::mem::take(&mut game.pose_display.display_joints);
     shown_joints.clear();
     if let Some(joints) = target_joints {
         shown_joints.extend_from_slice(joints);
     }
-    let mut shown_chains = std::mem::take(&mut game.display_chains);
+    let mut shown_chains = std::mem::take(&mut game.pose_display.display_chains);
     shown_chains.clone_from(target_chains);
-    if let Some((from, from_hand, start)) = &game.blend_from {
+    if let Some((from, from_hand, start)) = &game.pose_display.blend_from {
         // A held clock (an unattended capture) shows the tick itself.
         let overstep = if virt.is_paused() {
             0.
@@ -231,22 +235,22 @@ pub fn present(params: PresentParams) {
             1.
         };
         if weight >= 1. {
-            game.blend_from = None;
-            game.blend_from_joints.clear();
-            game.blend_from_chains.clear();
-            game.blend_from_bones.clear();
+            game.pose_display.blend_from = None;
+            game.pose_display.blend_from_joints.clear();
+            game.pose_display.blend_from_chains.clear();
+            game.pose_display.blend_from_bones.clear();
         } else if let (Some(skin), Some(to)) = (&skin, target_joints)
-            && game.blend_from_joints.len() == to.len()
+            && game.pose_display.blend_from_joints.len() == to.len()
             && let Ok(pose) = {
                 shown_joints = data::motion_eval::blend_poses_with_chains(
                     &skin.parents,
                     &skin.helpers,
                     &data::motion_eval::ChainBlend {
                         lengths: &skin.lengths,
-                        from: &game.blend_from_chains,
+                        from: &game.pose_display.blend_from_chains,
                         to: target_chains,
                     },
-                    &game.blend_from_joints,
+                    &game.pose_display.blend_from_joints,
                     to,
                     weight,
                 );
@@ -289,8 +293,8 @@ pub fn present(params: PresentParams) {
             if gpu {
                 // Each vertex follows one bone, so its point between the
                 // two poses is its bone's matrix between them.
-                if game.blend_from_bones.len() == bones.len() {
-                    for (b, f) in bones.iter_mut().zip(&game.blend_from_bones) {
+                if game.pose_display.blend_from_bones.len() == bones.len() {
+                    for (b, f) in bones.iter_mut().zip(&game.pose_display.blend_from_bones) {
                         *b = *f + (*b - *f) * weight;
                     }
                 }
@@ -317,8 +321,8 @@ pub fn present(params: PresentParams) {
     if summon::sora_camera_pose(&game).is_some() {
         hand = Transform::IDENTITY;
     }
-    game.display_joints = shown_joints;
-    game.display_chains = shown_chains;
+    game.pose_display.display_joints = shown_joints;
+    game.pose_display.display_chains = shown_chains;
     game.display_hand = hand;
     if let Ok((mut transform, mut visibility)) = hands.single_mut() {
         *transform = hand;
@@ -366,8 +370,8 @@ pub fn present(params: PresentParams) {
         }
     }
     game.display = display;
-    game.display_bones = bones;
-    game.display_frame = frame;
+    game.pose_display.display_bones = bones;
+    game.pose_display.display_frame = frame;
     // The Keyblade's own motion (key chain and blade) at the same frame:
     // its bones' matrices when it is skinned on the GPU, else its vertices.
     if game.weapon_skinned {

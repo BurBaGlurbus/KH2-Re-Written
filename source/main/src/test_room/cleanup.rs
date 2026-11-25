@@ -132,15 +132,15 @@ pub fn census(
         "actor_scan":game.actor_scan.len(),"voice_slots":game.enemy_voice_slots.len(),
         "fx_live":game.fx_live.len(),"motion_sounds":game.motion_sounds.len(),
         "actor_held":game.actor_held.len(),"actor_centres":game.actor_centres.len(),
-        "actor_stopped":game.actor_stopped.len(),"party_voices":game.party_voices.len(),
-        "mission_damage_seen":game.mission_damage_seen.len(),
+        "actor_stopped":game.sound_state.actor_stopped.len(),"party_voices":game.sound_state.party_voices.len(),
+        "mission_damage_seen":game.mission_state.mission_damage_seen.len(),
         "voice_banks":game.enemy_voice_banks.len(),
         "reflected":game.magic.as_ref().map(|m| m.reflected.len()),
         "spells":game.magic.as_ref().map(|m| m.spells.len()),
         "enemy_seen":game.enemy.as_ref().map(|r| r.instance_seen.len()),
         "enemy_previous":game.enemy.as_ref().map(|r| r.previous.len() + r.claw_previous.len())});
     let queues = serde_json::json!({"sound":game.sound_queue.len(),
-        "sound_stops":game.sound_stops.len(),"loop_stops":game.loop_stops.len(),"fx":game.fx_queue.len(),
+        "sound_stops":game.sound_state.sound_stops.len(),"loop_stops":game.sound_state.loop_stops.len(),"fx":game.fx_queue.len(),
         "styled":game.fx_styled.len(),"calls":game.fx_calls.len(),
         "release":game.fx_release.len(),"effects":game.effect_queue.len(),
         "party_items":game.party_items.len()});
@@ -309,8 +309,8 @@ pub fn each_sora(game: &mut Game, mut f: impl FnMut(&mut Game)) {
 /// The queues' ceilings, every frame; returns how many requests went.
 fn cap_queues(game: &mut Game) -> usize {
     let over = cap(&mut game.sound_queue, MAX_QUEUE)
-        + cap(&mut game.sound_stops, MAX_QUEUE)
-        + cap(&mut game.loop_stops, MAX_QUEUE)
+        + cap(&mut game.sound_state.sound_stops, MAX_QUEUE)
+        + cap(&mut game.sound_state.loop_stops, MAX_QUEUE)
         + cap(&mut game.fx_queue, MAX_QUEUE)
         + cap(&mut game.fx_styled, MAX_QUEUE)
         + cap(&mut game.fx_calls, MAX_QUEUE)
@@ -382,9 +382,9 @@ pub fn run(
             .filter(|&shown| shown != 0);
         let (mut drive_fx, mut spell_fx, mut legacy_fx, mut loops) = (0, 0, 0, 0);
         if plan.ends {
-            let mut stops = std::mem::take(&mut game.sound_stops);
+            let mut stops = std::mem::take(&mut game.sound_state.sound_stops);
             drive_fx = drive.end_fighters(plan.fade, &mut stops, kept);
-            game.sound_stops = stops;
+            game.sound_state.sound_stops = stops;
             spell_fx = spell.end_all(plan.fade);
             legacy_fx = legacy.running.len();
             for r in &mut legacy.running {

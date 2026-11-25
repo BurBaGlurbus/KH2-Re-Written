@@ -584,10 +584,10 @@ pub fn decide(
             if limit {
                 game.limit_request = command;
             } else if summon {
-                game.summon_request = command;
+                game.summon_asks.summon_request = command;
             } else if genie {
                 // FUN_1403a8b10: the command goes to its target, Genie.
-                game.genie_command = command;
+                game.summon_asks.genie_command = command;
             }
             Decision::None
         }
@@ -597,7 +597,7 @@ pub fn decide(
                 serde_json::json!({"event":"second_deck_command","tick":tick,
                 "row":1,"command":DISMISS,"built":true}),
             );
-            game.summon_dismiss = true;
+            game.summon_asks.summon_dismiss = true;
             Decision::None
         }
         Decision::Execute(row) if row > 0 => {

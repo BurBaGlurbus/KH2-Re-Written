@@ -124,7 +124,7 @@ pub fn music_tick(
     }
     let Some(output) = &audio.output else { return };
     // Something else has the voices.
-    if game.music_held {
+    if game.menu_asks.music_held {
         return;
     }
     // Room entry: the field track at full level, no fade.

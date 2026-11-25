@@ -557,7 +557,7 @@ pub fn camp_tick(params: CampTickParams) {
             0
         } else if game.versus {
             // A screen's script's keys.
-            std::mem::take(&mut game.camp_press)
+            std::mem::take(&mut game.menu_asks.camp_press)
         } else {
             AUTOPLAY_CAMP
                 .iter()
@@ -585,8 +585,12 @@ pub fn camp_tick(params: CampTickParams) {
     if debug.open {
         return;
     }
-    if game.versus && c.open.is_none() && game.camp_request.is_none() && c.pad.pressed & 0x2 != 0 {
-        game.start_pressed = true;
+    if game.versus
+        && c.open.is_none()
+        && game.menu_asks.camp_request.is_none()
+        && c.pad.pressed & 0x2 != 0
+    {
+        game.menu_asks.start_pressed = true;
     }
     if shop_room::tick(c, &mut game, &mut audio, &mut frame, &mut images) {
         return;
@@ -966,10 +970,10 @@ pub fn camp_tick(params: CampTickParams) {
         // A member being replaced: the camp's order is read from the field.
         && game.party.iter().all(|m| m.replacing.is_none())
         && (c.pad.pressed & 0x2 != 0
-            || std::mem::take(&mut game.camp_open_request)
+            || std::mem::take(&mut game.menu_asks.camp_open_request)
             || (game.party_notice.is_some() && game.tick > NOTICE_AFTER))
         && !game.talking
-        && (!game.versus || game.camp_request.is_some())
+        && (!game.versus || game.menu_asks.camp_request.is_some())
     {
         let notice = if game.tick > NOTICE_AFTER {
             game.party_notice.take()
@@ -1008,7 +1012,7 @@ pub fn camp_tick(params: CampTickParams) {
         }
         // A screen's request: its entries (the camp's own by id)
         // and its pages on the Config screen, the cursor on its first entry.
-        let (menu, s) = if let Some(req) = game.camp_request.take() {
+        let (menu, s) = if let Some(req) = game.menu_asks.camp_request.take() {
             data.entries = req
                 .entries
                 .iter()
@@ -1794,7 +1798,7 @@ pub fn save_menu_tick(
 ) -> bool {
     let tick = game.tick;
     let mut sounds = Vec::new();
-    if std::mem::take(&mut game.save_menu_wanted) && !c.menu_up() {
+    if std::mem::take(&mut game.menu_asks.save_menu_wanted) && !c.menu_up() {
         if c.files.is_none()
             && let Some(source) = c.picture_source.clone()
         {
@@ -1872,7 +1876,7 @@ pub fn save_menu_tick(
             }
             save::menu::Event::Saved { slot } => {
                 f.last_slot = Some(slot);
-                game.files_saved += 1;
+                game.menu_asks.files_saved += 1;
                 if let Some(path) = &game.save.dump {
                     use save::menu::Backend;
                     if let Err(e) = std::fs::write(path, f.backend.capture().bytes()) {

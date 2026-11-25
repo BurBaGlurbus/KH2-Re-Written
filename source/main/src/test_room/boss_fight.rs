@@ -43,10 +43,10 @@ pub fn tick(
     // The mission's clear ends with the signal that hands the area on; with no
     // mission the room waits a moment.
     let over = match game.mission.as_ref() {
-        Some(_) => game.mission_cleared,
+        Some(_) => game.mission_state.mission_cleared,
         None => fight.down_at.is_some_and(|at| tick >= at + OUTRO_DELAY),
     };
-    if over || game.mission_failed {
+    if over || game.mission_state.mission_failed {
         fight.ended = true;
         let name = if over {
             "boss_fight_won"

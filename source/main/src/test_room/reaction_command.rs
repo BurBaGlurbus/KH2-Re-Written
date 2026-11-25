@@ -448,7 +448,7 @@ pub fn tick(
         .map_or(&[][..], |a| a.current.save_points.as_slice());
     // The place a save written here records.
     if !save_points.is_empty() {
-        game.save_place = area.as_deref().map(|a| (a.current.world, a.current.area));
+        game.menu_asks.save_place = area.as_deref().map(|a| (a.current.world, a.current.area));
     }
     if game.tours.save_point
         && let Some(&(at, _)) = save_points.first()
@@ -466,7 +466,7 @@ pub fn tick(
             game.rc_queued = true;
         }
         if tick == SAVE_TOUR_END - 1 {
-            let saved = game.files_saved;
+            let saved = game.menu_asks.files_saved;
             let pass = saved > 0;
             game.autoplay_failed |= !pass;
             game.event(
@@ -1223,7 +1223,7 @@ fn carry_out(
         // FUN_1403a8b10 case 0x37: the save point's menu (FUN_1403a5650(7),
         // FUN_1402e4950); the camp hosts it.
         rc::Source::Shape if c.command == SAVE_COMMAND => {
-            game.save_menu_wanted = true;
+            game.menu_asks.save_menu_wanted = true;
             game.event(
                 serde_json::json!({"event":"save_menu_requested","tick":tick,
                 "save_point":c.target.owner - SAVE_POINT}),
@@ -1231,7 +1231,7 @@ fn carry_out(
         }
         // FUN_1403a8b10 case 0x20: the chest opens (chest.rs).
         rc::Source::Shape if (CHEST..CHEST + 0x100).contains(&c.target.owner) => {
-            game.chest_wanted = Some((c.target.owner - CHEST) as usize);
+            game.treasure.chest_wanted = Some((c.target.owner - CHEST) as usize);
         }
         // The board's script, trigger 11 with Hop On (skateboard_room.rs).
         rc::Source::Shape
@@ -1242,7 +1242,7 @@ fn carry_out(
         }
         // FUN_1403a8b10 case 0x7f, FUN_1403aabe0: a shop's signal.
         rc::Source::Shape if (SHOP..SHOP + 0x100).contains(&c.target.owner) => {
-            game.shop_wanted = Some((c.target.owner - SHOP) as i16);
+            game.menu_asks.shop_wanted = Some((c.target.owner - SHOP) as i16);
         }
         // FUN_1403a8b10 case 0x1e (the talk's op 3) or 0x7f: the signal.
         rc::Source::Shape if (GATE..GATE + 0x100).contains(&c.target.owner) => {

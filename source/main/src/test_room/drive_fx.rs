@@ -759,7 +759,7 @@ pub fn tick(
             r.instance.release();
             // The save point's loop (se000 #29) ends with its element.
             if let Some(id) = r.sound_id.take() {
-                game.sound_stops.push(id);
+                game.sound_state.sound_stops.push(id);
             }
         }
     }
@@ -833,7 +833,7 @@ pub fn tick(
             .filter(|r| r.group.is_some() && group.is_none_or(|g| r.group == Some(g)))
         {
             if let Some(id) = r.sound_id {
-                game.sound_stops.push(id);
+                game.sound_state.sound_stops.push(id);
             }
         }
         fx.running
@@ -1179,9 +1179,10 @@ pub fn tick(
         // elements at a black tint.
         if let Some(id) = r.followed {
             if r.hidden {
-                game.sound_mute.push(id);
+                game.sound_state.sound_mute.push(id);
             } else {
-                game.sound_follow
+                game.sound_state
+                    .sound_follow
                     .push((id, effect_point(&r.instance.world)));
             }
         }
@@ -1306,7 +1307,7 @@ pub fn tick(
     super::cleanup::end_element_loops(
         ended,
         |id| fx.running.iter().any(|r| r.followed == Some(id)),
-        &mut game.loop_stops,
+        &mut game.sound_state.loop_stops,
     );
     for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
         game.trail_live[slot] = fx

@@ -314,10 +314,10 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
             // [I] The generator's state is the process's; the room's starts
             // at 1 for each summon.
             let mut rng = ScriptRandom::default();
-            game.summon_form = genie_pick(&mut rng, &forms);
+            game.summon_asks.summon_form = genie_pick(&mut rng, &forms);
         }
     } else if command == PETER_PAN {
-        game.summon_form = 1;
+        game.summon_asks.summon_form = 1;
     }
     // FUN_1403de610: the Summon Effects option (FUN_1402e4fa0); 2 plays the
     // event once per summon (DAT_142a24ed8, keyed by DAT_1409acdd5, read as
@@ -327,20 +327,20 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .as_ref()
         .and_then(|s| s.rows.iter().position(|r| r.command == command))
         .unwrap_or(0) as u32;
-    let seen = game.summons_seen & 1 << index != 0;
+    let seen = game.summon_asks.summons_seen & 1 << index != 0;
     let appear = match game.config_flags >> 9 & 3 {
         1 => true,
         2 => !seen,
         _ => false,
     };
     if appear {
-        game.summons_seen |= 1 << index;
+        game.summon_asks.summons_seen |= 1 << index;
     }
     let wait = game
         .summons
         .as_ref()
         .map_or(0., |s| if appear { s.appear_wait } else { s.wait });
-    game.summon_serial += 1;
+    game.summon_asks.summon_serial += 1;
     game.summon = Some(Summoned {
         state: state::OUT,
         command,
@@ -353,7 +353,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         aside: None,
         stored: stored.clone(),
         called: tick,
-        serial: game.summon_serial,
+        serial: game.summon_asks.summon_serial,
         camera: None,
         view: None,
         task_over: false,
@@ -811,13 +811,13 @@ pub fn tick(
             && let Some(row) = game.summons.as_ref().and_then(|s| s.rows.get(k)).copied()
         {
             game.sora.player.drive.level = game.sora.player.drive.max;
-            game.summon_request = Some(row.command);
+            game.summon_asks.summon_request = Some(row.command);
         }
         if super::summon_tour::dismiss(tick) {
-            game.summon_dismiss = true;
+            game.summon_asks.summon_dismiss = true;
         }
     }
-    if let Some(cmd) = game.summon_request.take() {
+    if let Some(cmd) = game.summon_asks.summon_request.take() {
         // The summon decodes while Sora calls it (`prepare_ahead`).
         if let Some(row) = game
             .summons
@@ -844,7 +844,7 @@ pub fn tick(
             ),
         }
     }
-    if std::mem::take(&mut game.summon_dismiss) {
+    if std::mem::take(&mut game.summon_asks.summon_dismiss) {
         dismiss(game, tick);
     }
     let Some(mut s) = game.summon.take() else {
@@ -962,7 +962,7 @@ pub fn tick(
         }
         a.sora_hp = hp;
         // A form picked from the deck goes to Genie (trigger 11).
-        if let Some(cmd) = game.genie_command.take() {
+        if let Some(cmd) = game.summon_asks.genie_command.take() {
             a.brain.command(cmd, 0, None);
             game.event(serde_json::json!({"event":"genie_command","tick":tick,"command":cmd}));
         }
@@ -994,7 +994,7 @@ pub fn tick(
         start_cameras(game, a, &mut s.camera, tick);
         play_sounds(game, a, s.serial, tick);
         if let Some(form) = a.brain.genie_form.take() {
-            game.summon_form = form;
+            game.summon_asks.summon_form = form;
             game.event(serde_json::json!({"event":"genie_form","tick":tick,"form":form}));
         }
         // `reraise` captures Sora: motion 252, then idle.
@@ -1661,7 +1661,7 @@ fn spawn(
             &game.world,
             game.sora.player.position,
             &mut rng,
-            &mut game.summon_octant,
+            &mut game.summon_asks.summon_octant,
         )
     };
     let yaw = (game.sora.player.position[0] - at[0]).atan2(game.sora.player.position[2] - at[2]);
@@ -1715,7 +1715,7 @@ fn spawn(
         );
     }
     if command == GENIE {
-        brain.set_genie_form(genie_form_command(game.summon_form));
+        brain.set_genie_form(genie_form_command(game.summon_asks.summon_form));
     }
     if std::env::var_os("KH2_SUMMON_TRACE").is_some() {
         brain.trace();

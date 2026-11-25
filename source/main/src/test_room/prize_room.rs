@@ -174,7 +174,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         items,
         save,
         magic,
-        treasure_items,
+        treasure: super::room_state::Treasure { treasure_items, .. },
         party,
         fx_calls,
         defeated_keys,

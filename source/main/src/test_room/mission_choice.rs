@@ -133,7 +133,7 @@ pub fn tick(
     let choice = &mut *choice;
     let tick = game.tick;
     if choice.open.is_none() {
-        let Some((id, coliseum)) = game.choice_wanted.take() else {
+        let Some((id, coliseum)) = game.mission_state.choice_wanted.take() else {
             return;
         };
         if choice.src.is_none() && !choice.failed {

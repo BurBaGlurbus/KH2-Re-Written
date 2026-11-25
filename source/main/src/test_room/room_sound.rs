@@ -208,7 +208,7 @@ pub fn object_sound(id: u32, at: [f32; 3], weapon: Option<SoundWeapon>) -> (u32,
 /// Keyblade's own archive (`Game::keyblade_banks`); the room's Kingdom Key
 /// bank is 500 itself ([`WEAPON_BANK`]), so its ids keep their thousand.
 pub fn keyblade_sound_weapon(game: &Game, slot: usize) -> Option<SoundWeapon> {
-    let bank = game.keyblade_banks.get(slot).copied().flatten();
+    let bank = game.sound_state.keyblade_banks.get(slot).copied().flatten();
     keyblade_origin(game, slot).map(|at| SoundWeapon { at, bank })
 }
 
@@ -272,7 +272,7 @@ pub(super) fn sound_owner_seen(game: &Game, owner: motion_sound::Owner) -> motio
         },
         Owner::Actor(id) => match game.actor_poses.get(&id) {
             None => Seen::Gone,
-            Some(p) => other(p.0.to_array(), game.actor_stopped.contains(&id)),
+            Some(p) => other(p.0.to_array(), game.sound_state.actor_stopped.contains(&id)),
         },
         Owner::RoomEnemy => match game.enemy.as_ref() {
             Some(rt) if !rt.enemy.gone => other(rt.enemy.position, false),
@@ -351,11 +351,11 @@ pub fn vibration_library(battle: &[u8]) -> Option<player::vibration::Library> {
 pub fn sora_vibration(game: &mut Game) {
     let key = (game.action_started, game.sora.player.action);
     let frame = game.sora.player.motion_frame(&game.clips);
-    let from = match game.vibration_scan {
+    let from = match game.vibrations.vibration_scan {
         Some((s, a, f)) if (s, a) == key && f <= frame => Some(f),
         _ => None,
     };
-    game.vibration_scan = Some((key.0, key.1, frame));
+    game.vibrations.vibration_scan = Some((key.0, key.1, frame));
     let due: Vec<u8> = game
         .sora
         .player
@@ -366,14 +366,14 @@ pub fn sora_vibration(game: &mut Game) {
         .map(|&(_, id)| id)
         .collect();
     for id in due {
-        if let Some(wave) = game.vibration.as_ref().and_then(|l| l.find(id)) {
-            game.rumble.start(wave);
+        if let Some(wave) = game.vibrations.vibration.as_ref().and_then(|l| l.find(id)) {
+            game.vibrations.rumble.start(wave);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"vibration_start","tick":tick,"id":id}));
         }
     }
-    game.motors = game.rumble.tick();
-    game.motors_fresh = true;
+    game.vibrations.motors = game.vibrations.rumble.tick();
+    game.vibrations.motors_fresh = true;
 }
 
 /// The pad's motors (FUN_14039bbe0 → XInputSetState): sent once per
@@ -385,10 +385,10 @@ pub fn rumble_output(
     pads: Query<Entity, (With<Gamepad>, Without<crate::touch_controls::VirtualPad>)>,
     mut requests: MessageWriter<GamepadRumbleRequest>,
 ) {
-    if !std::mem::take(&mut game.motors_fresh) {
+    if !std::mem::take(&mut game.vibrations.motors_fresh) {
         return;
     }
-    let (strong_motor, weak_motor) = player::vibration::motors(game.motors);
+    let (strong_motor, weak_motor) = player::vibration::motors(game.vibrations.motors);
     for gamepad in &pads {
         if strong_motor == 0. && weak_motor == 0. {
             requests.write(GamepadRumbleRequest::Stop { gamepad });
@@ -420,12 +420,16 @@ pub fn sora_sounds(game: &mut Game) {
     // FUN_1403c8e90 linked to his. [I] A new (start, action) here is such a
     // start.
     let key = (started, game.sora.player.action);
-    if game.move_se_scan.is_some_and(|(s, a, _)| (s, a) != key) {
+    if game
+        .sound_state
+        .move_se_scan
+        .is_some_and(|(s, a, _)| (s, a) != key)
+    {
         game.clear_slot_sounds(Owner::Sora);
         game.clear_slot_sounds(Owner::Keyblade(0));
         game.clear_slot_sounds(Owner::Keyblade(1));
     }
-    let from = match game.sound_frame {
+    let from = match game.sound_state.sound_frame {
         Some((s, f)) if s == started && f <= frame => Some(f),
         _ => None,
     };
@@ -436,7 +440,7 @@ pub fn sora_sounds(game: &mut Game) {
     let blade = keyblade_origin(game, 0).unwrap_or(origin);
     let weapon = SoundWeapon {
         at: blade,
-        bank: game.keyblade_banks[0],
+        bank: game.sound_state.keyblade_banks[0],
     };
     let due: Vec<u32> = game.clip_poses[clip]
         .sounds
@@ -449,7 +453,7 @@ pub fn sora_sounds(game: &mut Game) {
         game.play_slot_sound_as(id, played, "swing", Owner::Keyblade(0), at);
     }
     form_blade_sound::play(game, clip, from, frame);
-    game.sound_frame = Some((started, frame));
+    game.sound_state.sound_frame = Some((started, frame));
     // Frame trigger 14 (FUN_140404d00 → FUN_1403d69b0): a battle voice,
     // none in Antiform.
     let anti = game
@@ -487,11 +491,11 @@ pub fn sora_sounds(game: &mut Game) {
     // The looped frame, so a walking or running cycle plays its triggers
     // again each time it wraps (a wrap clears the scan, as for swings).
     let looped = game.sora.player.motion_frame(&game.clips);
-    let from = match game.move_se_scan {
+    let from = match game.sound_state.move_se_scan {
         Some((s, a, f)) if (s, a) == key && f <= looped => Some(f),
         _ => None,
     };
-    game.move_se_scan = Some((key.0, key.1, looped));
+    game.sound_state.move_se_scan = Some((key.0, key.1, looped));
     let moves: Vec<u32> = clip
         .sounds
         .iter()
@@ -500,17 +504,17 @@ pub fn sora_sounds(game: &mut Game) {
         .collect();
     // Frame trigger 2: footsteps on the floor polygon's material. Only map
     // collision has materials; the arena's triangles do not.
-    let from = match game.step_scan {
+    let from = match game.sound_state.step_scan {
         Some((s, a, f)) if (s, a) == key && f <= looped => Some(f),
         _ => None,
     };
-    game.step_scan = Some((key.0, key.1, looped));
+    game.sound_state.step_scan = Some((key.0, key.1, looped));
     if let RoomWorld::Map(map) = &game.world {
         let material = map.floor_ground();
         for &(at, p0) in &clip.steps {
             if from.is_none_or(|f| at > f)
                 && at <= looped
-                && let Some(id) = game.steps.id(game.step_bank, p0, material)
+                && let Some(id) = game.steps.id(game.sound_state.step_bank, p0, material)
             {
                 game.sound_at.push((id, "footstep", origin));
             }
@@ -543,7 +547,7 @@ pub fn play_sounds(
     let tick = game.tick;
     // Sound banks a new kit read (its Keyblades' own); one whose number is
     // already held is not replaced.
-    for bytes in std::mem::take(&mut game.pending_banks) {
+    for bytes in std::mem::take(&mut game.sound_state.pending_banks) {
         if let Ok(number) = data::scd::read(&bytes).map(|b| b.number)
             && !audio.banks.numbers().contains(&number)
             && let Err(error) = audio.banks.insert(bytes)
@@ -554,7 +558,7 @@ pub fn play_sounds(
     // With the Preload setting, banks registered since last tick and the
     // next areas' ambient beds decode on a thread of their own before they
     // first play.
-    let warm = std::mem::take(&mut game.warm_sounds);
+    let warm = std::mem::take(&mut game.sound_state.warm_sounds);
     audio.banks.warm_fresh(&warm, crate::preload::wanted());
     // The blows a party member takes play at it (FUN_1403dadf0 at the
     // struck target); its battle lines go to its voice player.
@@ -589,17 +593,17 @@ pub fn play_sounds(
         if !faded.is_empty() {
             game.event(serde_json::json!({"event":"slot_sound_fade","tick":tick,"keys":faded}));
         }
-        for key in std::mem::take(&mut game.sound_key_stops) {
+        for key in std::mem::take(&mut game.sound_state.sound_key_stops) {
             mixer.stop(key);
         }
     } else {
         game.sound_fades.clear();
-        game.sound_key_stops.clear();
+        game.sound_state.sound_key_stops.clear();
     }
     let mut requests = std::mem::take(&mut game.sound_queue);
     // A map effect that ended fades its sound over half a second
     // (FUN_1401de500 with 0x78 units).
-    for id in std::mem::take(&mut game.sound_stops) {
+    for id in std::mem::take(&mut game.sound_state.sound_stops) {
         if let Some(output) = &audio.output
             && let Ok(mut mixer) = output.mixer.lock()
         {
@@ -609,7 +613,7 @@ pub fn play_sounds(
     // A spell or Drive element that finished ends its looping sound the way
     // a map effect's does (Magnet's hum went on for good, and each cast
     // added another).
-    let loop_stops = std::mem::take(&mut game.loop_stops);
+    let loop_stops = std::mem::take(&mut game.sound_state.loop_stops);
     if !loop_stops.is_empty()
         && let Some(output) = &audio.output
         && let Ok(mut mixer) = output.mixer.lock()
@@ -642,7 +646,7 @@ pub fn play_sounds(
     // The room's ambient bed (FUN_140154fd0 / FUN_140155380): a bed that
     // is unchanged continues; a changed one fades out over two seconds
     // while the new one starts at once.
-    if game.ambient != audio.ambient {
+    if game.sound_state.ambient != audio.ambient {
         if let Some(old) = audio.ambient
             && let Some(output) = &audio.output
             && let Ok(mut mixer) = output.mixer.lock()
@@ -650,8 +654,8 @@ pub fn play_sounds(
             mixer.fade(AMBIENT_KEY | old, 0., 2., audio::FadeEnd::Stop);
             game.event(serde_json::json!({"event":"sound_fade","tick":tick,"id":old}));
         }
-        audio.ambient = game.ambient;
-        if let Some(id) = game.ambient {
+        audio.ambient = game.sound_state.ambient;
+        if let Some(id) = game.sound_state.ambient {
             requests.push((id | AMBIENT_KEY, "ambient"));
         }
     }
@@ -725,7 +729,7 @@ pub fn play_sounds(
     let listener = rig
         .as_ref()
         .map(|r| audio::spatial::Listener::looking(r.camera.eye, r.camera.look_at));
-    let range = game.sound_range;
+    let range = game.sound_state.sound_range;
     for (id, cause, at) in std::mem::take(&mut game.sound_at) {
         let placed = listener.map_or((1., audio::spatial::centred()), |l| {
             l.place(to_world(at), range)
@@ -753,7 +757,7 @@ pub fn play_sounds(
         {
             // A followed request starts even when silent here: it may come
             // into range as its source moves.
-            let follows = game.sound_follow.iter().any(|f| f.0 == id);
+            let follows = game.sound_state.sound_follow.iter().any(|f| f.0 == id);
             if gain > 0. || follows {
                 playing.insert(id, (r.raw, r.music, r.positional()));
                 // A 3D-bus sound also feeds the room reverb [I: which voices
@@ -782,8 +786,8 @@ pub fn play_sounds(
         };
         let (gain, pan) = r.placed(placed);
         let gain = gain * shape.volume;
-        game.move_sound_serial = game.move_sound_serial.wrapping_add(1);
-        let key = 0x6d00_0000 | (game.move_sound_serial & 0xff_ffff);
+        game.sound_state.move_sound_serial = game.sound_state.move_sound_serial.wrapping_add(1);
+        let key = 0x6d00_0000 | (game.sound_state.move_sound_serial & 0xff_ffff);
         let mut longest = 0f32;
         if let Some(output) = output.as_ref()
             && let Ok(mut mixer) = output.mixer.lock()
@@ -818,7 +822,9 @@ pub fn play_sounds(
             None => f32::INFINITY,
         };
         if end.is_finite() {
-            game.move_sound_ends.push((key, end as u64, fade));
+            game.sound_state
+                .move_sound_ends
+                .push((key, end as u64, fade));
         }
         game.event(
             serde_json::json!({"event":"move_sound_shaped","tick":tick,"id":id,
@@ -827,14 +833,15 @@ pub fn play_sounds(
             "fade_out_at":end.is_finite().then_some(end),"seconds":longest}),
         );
     }
-    if !game.move_sound_ends.is_empty() {
+    if !game.sound_state.move_sound_ends.is_empty() {
         let due: Vec<(u32, u64, f32)> = game
+            .sound_state
             .move_sound_ends
             .iter()
             .copied()
             .filter(|e| e.1 <= tick)
             .collect();
-        game.move_sound_ends.retain(|e| e.1 > tick);
+        game.sound_state.move_sound_ends.retain(|e| e.1 > tick);
         if let Some(output) = audio.output.as_ref()
             && let Ok(mut mixer) = output.mixer.lock()
         {
@@ -914,7 +921,7 @@ pub fn play_sounds(
     if let Some(output) = audio.output.as_ref()
         && let Ok(mut mixer) = output.mixer.lock()
     {
-        mixer.set_reverb(game.reverb_wet);
+        mixer.set_reverb(game.sound_state.reverb_wet);
     }
     if let Some(l) = listener.as_ref()
         && !game.spots.is_empty()
@@ -963,8 +970,8 @@ pub fn play_sounds(
     }
     // A playing request follows its effect (FUN_1401deee0 every frame;
     // FUN_1401374e0 then moves the voice).
-    let follow = std::mem::take(&mut game.sound_follow);
-    let mute = std::mem::take(&mut game.sound_mute);
+    let follow = std::mem::take(&mut game.sound_state.sound_follow);
+    let mute = std::mem::take(&mut game.sound_state.sound_mute);
     let Audio {
         output,
         placed,

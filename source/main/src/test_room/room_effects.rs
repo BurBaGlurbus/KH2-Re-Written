@@ -930,11 +930,11 @@ pub fn dust_ground_bit(ground: u8) -> u8 {
 pub fn sora_dust(game: &mut Game) {
     let key = (game.action_started, game.sora.player.action);
     let looped = game.sora.player.motion_frame(&game.clips);
-    let from = match game.dust_scan {
+    let from = match game.sound_state.dust_scan {
         Some((s, a, f)) if (s, a) == key && f <= looped => Some(f),
         _ => None,
     };
-    game.dust_scan = Some((key.0, key.1, looped));
+    game.sound_state.dust_scan = Some((key.0, key.1, looped));
     let (Some(pax), RoomWorld::Map(map)) = (game.map_pax.clone(), &game.world) else {
         return;
     };

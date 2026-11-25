@@ -681,24 +681,29 @@ pub fn area_transition(params: AreaTransitionParams) {
     let collision = next.take_collision();
     // FUN_140172a30 at collision load: the flagged polygons' spot sounds.
     let spot = game
+        .sound_state
         .step_info
         .as_ref()
         .filter(|(w, _)| *w == next.world)
         .and_then(|(_, i)| i.spot(next.area));
     game.spots = spot_sounds::collect(&collision, spot);
-    game.reverb_wet = audio::reverb::PRESET_WET
+    game.sound_state.reverb_wet = audio::reverb::PRESET_WET
         * audio::reverb::level(
-            game.step_info
+            game.sound_state
+                .step_info
                 .as_ref()
                 .filter(|(w, _)| *w == next.world)
                 .map_or(-1, |(_, i)| i.reverb(next.area)),
         );
     game.world = RoomWorld::Map(MapWorld::new(collision));
-    game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
-    game.ambient = room_ambient(&game.step_info, next.world, next.area);
-    game.warm_sounds = neighbour_ambients(&game.step_info, &next);
-    game.sound_range =
-        audio::spatial::silence_range(room_rate(&game.step_info, next.world, next.area));
+    game.sound_state.step_bank = step_room_bank(&game.sound_state.step_info, next.world, next.area);
+    game.sound_state.ambient = room_ambient(&game.sound_state.step_info, next.world, next.area);
+    game.sound_state.warm_sounds = neighbour_ambients(&game.sound_state.step_info, &next);
+    game.sound_state.sound_range = audio::spatial::silence_range(room_rate(
+        &game.sound_state.step_info,
+        next.world,
+        next.area,
+    ));
     let (position, yaw) = next.player;
     // A new object in the new room; what belongs to Sora stays his.
     let mut fresh = Player::new(position.to_array(), yaw);
@@ -798,15 +803,15 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.colosseum_prize = boss::has_colosseum_prize(&next.state);
     game.struggle_prize = struggle_orbs::has_prize(&next.state);
     game.struggle_orbs.clear();
-    game.no_gameover_raised = false;
+    game.mission_state.no_gameover_raised = false;
     area.current = next;
     area.loads += 1;
     // The old place's mission goes with it (FUN_1403a3460); the new place
     // loads its own (FUN_1403a3fa0), as a cup's next round does.
     game.mission = None;
-    game.mission_tried = false;
-    game.mission_cleared = false;
-    game.mission_failed = false;
+    game.mission_state.mission_tried = false;
+    game.mission_state.mission_cleared = false;
+    game.mission_state.mission_failed = false;
     // The old area's effects end with it; the new area's start next tick.
     game.fx_clear_map.push(None);
     game.map_fx_pending = true;

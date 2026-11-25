@@ -63,6 +63,7 @@ pub fn tick(game: &mut Game) {
             .is_some_and(boss::Mission::overlay_running);
         let h = game.current_event;
         let mickey = game
+            .mickey_state
             .mickey_event
             .as_ref()
             .is_some_and(|(o, _)| o.is_running());
@@ -135,7 +136,8 @@ fn limit_camera_tick(game: &mut Game) {
 
 /// FUN_1403ac220 for the room.
 pub fn is_current(game: &Game) -> bool {
-    game.mickey_event
+    game.mickey_state
+        .mickey_event
         .as_ref()
         .is_some_and(|(o, _)| o.is_running())
         || game.chest_camera.is_some()

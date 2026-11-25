@@ -30,7 +30,7 @@ pub fn read_pad(
     let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
     let menu = camp.is_some_and(|c| c.menu_up())
         || game_over.is_some_and(|g| g.menu_up())
-        || game.menu_held;
+        || game.menu_asks.menu_held;
     let mode = if menu {
         controller::MODE_TITLE
     } else {

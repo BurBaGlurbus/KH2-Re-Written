@@ -178,7 +178,7 @@ pub fn tick(
 ) {
     let Some(mut area) = area else { return };
     let tick = game.tick;
-    let wanted = game.chest_wanted.take();
+    let wanted = game.treasure.chest_wanted.take();
     if game.tours.chest {
         tour(&mut game, &area, tick);
     }
@@ -234,7 +234,7 @@ pub fn tick(
                 && t == EVENT_WINDOW_TICK
                 && let Some(item) = chest.item
             {
-                game.treasure_events.push(item);
+                game.treasure.treasure_events.push(item);
             }
             if t < TURN_TICKS && !chest.kind.big {
                 let to = chest.position - sora;
@@ -314,7 +314,7 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     // FUN_1403a1b20 hands it to the box window, which waits out Sora's motion.
     // A big chest's waits in the ring for its event's op 0x3b.
     if !big {
-        game.treasure_boxes.push(item);
+        game.treasure.treasure_boxes.push(item);
     }
     game.event(
         serde_json::json!({"event":"chest_open","tick":tick,"object":chest.object,

@@ -1784,7 +1784,8 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
     let shown = d.shown;
     d.previous_shown = shown;
     // The kit's Keyblades' own sound banks, registered by play_sounds.
-    game.pending_banks
+    game.sound_state
+        .pending_banks
         .extend(std::mem::take(&mut incoming.bank_bytes));
     // The swings' blade spheres follow the kit (the room Keyblade's map test
     // and, when there is an enemy, its hit test).
@@ -1811,11 +1812,14 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         obj_shapes: std::mem::replace(&mut game.sora_obj_shapes, incoming.obj_shapes),
         item_point: std::mem::replace(&mut game.sora_item_point, incoming.item_point),
         weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
-        keyblade_banks: std::mem::replace(&mut game.keyblade_banks, incoming.keyblade_banks),
+        keyblade_banks: std::mem::replace(
+            &mut game.sound_state.keyblade_banks,
+            incoming.keyblade_banks,
+        ),
         bank_bytes: Vec::new(),
     };
     let tick = game.tick;
-    let banks = game.keyblade_banks;
+    let banks = game.sound_state.keyblade_banks;
     game.event(
         serde_json::json!({"event":"keyblade_sound_banks","tick":tick,"form":form,"banks":banks}),
     );
@@ -2720,15 +2724,15 @@ pub fn present(params: PresentParams) {
     g.weapon2_skinned = weapon2_skinned;
     g.weapon_rigid = weapon_rigid;
     g.display = pose;
-    g.display_bones.clear();
-    g.blend_from_bones.clear();
+    g.pose_display.display_bones.clear();
+    g.pose_display.blend_from_bones.clear();
     g.weapon_display = weapon_pose;
-    g.blend_from = None;
-    g.display_joints.clear();
-    g.blend_from_joints.clear();
-    g.display_chains.clear();
-    g.blend_from_chains.clear();
-    g.shown_action = None;
+    g.pose_display.blend_from = None;
+    g.pose_display.display_joints.clear();
+    g.pose_display.blend_from_joints.clear();
+    g.pose_display.display_chains.clear();
+    g.pose_display.blend_from_chains.clear();
+    g.pose_display.shown_action = None;
     if let Some(log) = imported_log {
         g.event(log);
     }

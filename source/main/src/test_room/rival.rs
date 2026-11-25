@@ -252,10 +252,10 @@ pub fn swap(game: &mut Game, rival: &mut Rival) {
     x(&mut game.fx_live, &mut o.fx_live);
     x(&mut game.trail_live, &mut o.trail_live);
     x(&mut game.trail_length, &mut o.trail_length);
-    x(&mut game.sound_frame, &mut o.scans.sound_frame);
-    x(&mut game.move_se_scan, &mut o.scans.move_se);
-    x(&mut game.step_scan, &mut o.scans.step);
-    x(&mut game.dust_scan, &mut o.scans.dust);
+    x(&mut game.sound_state.sound_frame, &mut o.scans.sound_frame);
+    x(&mut game.sound_state.move_se_scan, &mut o.scans.move_se);
+    x(&mut game.sound_state.step_scan, &mut o.scans.step);
+    x(&mut game.sound_state.dust_scan, &mut o.scans.dust);
     if let Some(v) = game.voices.as_mut() {
         x(&mut v.scan, &mut o.scans.voice);
     }

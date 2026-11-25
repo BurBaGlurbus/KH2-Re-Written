@@ -679,9 +679,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         let muted = bound.is_some_and(|t| t.muted);
         if let Some(id) = r.followed {
             if muted {
-                game.sound_mute.push(id);
+                game.sound_state.sound_mute.push(id);
             } else {
-                game.sound_follow.push((id, w3(&world)));
+                game.sound_state.sound_follow.push((id, w3(&world)));
             }
         }
         let q = r.instance.frame(&view, &mut fx.rng);
@@ -744,7 +744,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     super::cleanup::end_element_loops(
         ended,
         |id| fx.running.iter().any(|r| r.followed == Some(id)),
-        &mut game.loop_stops,
+        &mut game.sound_state.loop_stops,
     );
     // A finished effect stays known as dead for one tick so the loops see it.
     game.fx_live = live;

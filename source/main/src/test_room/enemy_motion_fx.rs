@@ -24,9 +24,9 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
     // FUN_1403baad0: an object with stop requests is stopped; its slot
     // sounds are muted while it is.
     if battle.brain.stopped() {
-        game.actor_stopped.insert(actor.id);
+        game.sound_state.actor_stopped.insert(actor.id);
     } else {
-        game.actor_stopped.remove(&actor.id);
+        game.sound_state.actor_stopped.remove(&actor.id);
     }
     // What an effect started with it reads (FUN_1402c5f70, FUN_1402c58f0):
     // its motion, its hidden bit [I: a script's class hide is taken as

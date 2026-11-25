@@ -30,7 +30,7 @@ pub fn play(game: &mut Game, clip: usize, from: Option<u32>, frame: u32) {
     let blade = keyblade_origin(game, 1).unwrap_or(game.sora.player.position);
     let weapon = SoundWeapon {
         at: blade,
-        bank: game.keyblade_banks[1],
+        bank: game.sound_state.keyblade_banks[1],
     };
     for id in due {
         let (played, at) = object_sound(id, blade, Some(weapon));

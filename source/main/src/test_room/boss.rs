@@ -427,7 +427,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             _ => {}
         }
         let hp = std::mem::take(&mut a.sora_hp);
-        game.jigsaw_got.append(&mut a.jigsaw);
+        game.treasure.jigsaw_got.append(&mut a.jigsaw);
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
@@ -1504,8 +1504,8 @@ pub fn mission_tick(
                     (a.current.world, a.current.area, a.loads),
                 )
             });
-    if game.mission.is_none() && !game.mission_tried && spawns_ready {
-        game.mission_tried = true;
+    if game.mission.is_none() && !game.mission_state.mission_tried && spawns_ready {
+        game.mission_state.mission_tried = true;
         if let Some((id, name)) = area
             .as_ref()
             .and_then(|a| a.current.state.setup.missions.first().cloned())
@@ -1687,7 +1687,11 @@ pub fn mission_tick(
         for actor in &mut gallery.actors {
             if let Some(other) = enemy_battle::fighter_brain(actor) {
                 let (id, count) = other.damage_count();
-                let seen = game.mission_damage_seen.insert(id, count).unwrap_or(0);
+                let seen = game
+                    .mission_state
+                    .mission_damage_seen
+                    .insert(id, count)
+                    .unwrap_or(0);
                 if count != seen {
                     struck.push(id);
                 }
@@ -1795,7 +1799,7 @@ pub fn mission_tick(
         if let Some(e) = game.enemy.as_mut() {
             e.rng = rng;
         }
-        game.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
+        game.mission_state.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
         if let Some(fault) = script.fault.take() {
             game.event(serde_json::json!({"event":"mission_fault","tick":tick,"fault":fault}));
         }
@@ -1819,7 +1823,7 @@ pub fn mission_tick(
                     let code = complete_code(game.mission.as_ref(), area.as_deref(), arg);
                     end_mission(&mut game, area.as_deref(), code, arg)
                 }
-                enemy::world::MissionCall::Exit(_) => game.mission_cleared = true,
+                enemy::world::MissionCall::Exit(_) => game.mission_state.mission_cleared = true,
                 // thunk_FUN_1403a3800: the record's +0x18 sound (bank 0).
                 // [U] Its game-over overlays and jump.
                 enemy::world::MissionCall::Failed => {
@@ -1827,7 +1831,7 @@ pub fn mission_tick(
                     if sound != 0 {
                         game.sound_queue.push((sound, "mission_failed"));
                     }
-                    game.mission_failed = true;
+                    game.mission_state.mission_failed = true;
                 }
                 // FUN_1403a3f60: the message in the information bar; 0 is
                 // the mission's objective.
@@ -1849,7 +1853,7 @@ pub fn mission_tick(
                 // FUN_1403a3ec0: the failed state lifted (the crate cleared
                 // +4 bit 4 and the lock). [U] FUN_1403ab4a0's battle state
                 // and the status bit 1 the room does not keep.
-                enemy::world::MissionCall::Return => game.mission_failed = false,
+                enemy::world::MissionCall::Return => game.mission_state.mission_failed = false,
                 // [U] FUN_1403a3e90's pause menu entry: the room keeps no
                 // per-kind pause entries.
                 enemy::world::MissionCall::ResetPauseMode => {}
@@ -2017,7 +2021,7 @@ pub fn mission_tick(
         game.sound_queue.push((0x1b68, "mission_repeat_clear"));
     }
     if done {
-        game.mission_cleared = true;
+        game.mission_state.mission_cleared = true;
         let end = game.mission.as_ref().and_then(|m| m.end);
         let kind = game.mission.as_ref().map_or(0, |m| m.kind);
         // [I] The entry's event takes the screen over with its own fades
@@ -2216,7 +2220,7 @@ fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
             serde_json::json!({"event":"mission_end_menu","tick":tick,"menu":0x1a,
             "code":code,"arg":arg}),
         );
-        game.choice_wanted = Some((mission_choice::REPEAT_CLEAR_MENU, kind == 0x1e));
+        game.mission_state.choice_wanted = Some((mission_choice::REPEAT_CLEAR_MENU, kind == 0x1e));
         return;
     }
     if story_events::enabled() {

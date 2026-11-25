@@ -238,7 +238,7 @@ pub fn tick(
             // The mission's clear (boss.rs) ends with the signal that starts
             // event 602; without a mission the room waits a moment.
             let over = match game.mission.as_ref() {
-                Some(_) => game.mission_cleared,
+                Some(_) => game.mission_state.mission_cleared,
                 None => fight.won_at.is_some_and(|at| tick >= at + OUTRO_DELAY),
             };
             if let (Some(_), Some(file)) = (fight.won_at, game.sephiroth_result.clone())

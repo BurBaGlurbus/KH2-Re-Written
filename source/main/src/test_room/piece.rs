@@ -52,7 +52,7 @@ pub fn tick(
     mut camp: Option<ResMut<CampRes>>,
 ) {
     // FUN_140431820: `jigsaw_get(puzzle, piece)` sets the owned bit alone.
-    for got in std::mem::take(&mut game.jigsaw_got) {
+    for got in std::mem::take(&mut game.treasure.jigsaw_got) {
         if let Some(c) = camp.as_mut() {
             c.puzzles.owned.insert(got);
         }
@@ -110,7 +110,7 @@ fn take(game: &mut Game, p: &mut FieldPiece, k: usize, camp: Option<&mut CampRes
         // FUN_1403e7570, then FUN_1403ad9a0(name) → FUN_1401595d0.
         c.puzzles.owned.insert((r.puzzle, r.piece));
         if let Some(name) = c.journal_source.as_ref().and_then(|j| j.texts.get(&r.name)) {
-            game.treasure_texts.push(name.clone());
+            game.treasure.treasure_texts.push(name.clone());
         }
     }
     // FUN_1402be6a0(handle, 8.0), then effect 1 and the object's removal.

@@ -829,7 +829,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
         write_progress(a.source.progress(), &mut p, &mut d);
     }
     // FUN_1403a8b10 case 0x37: the save point's own world and area.
-    if let Some((world, area)) = game.save_place {
+    if let Some((world, area)) = game.menu_asks.save_place {
         p.world = world;
         p.area = area;
     }

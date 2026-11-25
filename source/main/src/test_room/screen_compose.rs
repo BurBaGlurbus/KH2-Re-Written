@@ -299,7 +299,8 @@ pub fn compose_2d(params: Compose2dParams) {
     }
     // A mission clear's overlay fades, or King Mickey's event's.
     let overlay_fade = game.mission.as_ref().and_then(|m| m.fade()).or_else(|| {
-        game.mickey_event
+        game.mickey_state
+            .mickey_event
             .as_ref()
             .filter(|(o, _)| o.is_running())
             .and_then(|(o, _)| o.fade())

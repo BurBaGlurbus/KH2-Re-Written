@@ -68,7 +68,7 @@ pub fn field_touch(
         }
         return;
     }
-    if game.menu_held {
+    if game.menu_asks.menu_held {
         return;
     }
     let Some(m) = hud.as_deref_mut().and_then(|h| h.menu.as_mut()) else {

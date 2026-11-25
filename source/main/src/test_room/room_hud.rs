@@ -314,10 +314,10 @@ pub fn hud_tick(
     let Hud { sheets, panels, .. } = &mut *hud;
     panels.update(&sheets[0].sequence);
     // FUN_1403c4330: `09 icon name`.
-    for t in std::mem::take(&mut game.treasure_texts) {
+    for t in std::mem::take(&mut game.treasure.treasure_texts) {
         hud.treasure.push_prize(t);
     }
-    for id in std::mem::take(&mut game.treasure_items) {
+    for id in std::mem::take(&mut game.treasure.treasure_items) {
         let text = camp.as_ref().and_then(|c| {
             let r = c.source.items.table.iter().find(|r| r.id == id)?;
             let mut t = vec![0x09, r.icon];
@@ -329,7 +329,7 @@ pub fn hud_tick(
         }
     }
     // FUN_140159550: the item's name alone, and its picture.
-    for id in std::mem::take(&mut game.treasure_boxes) {
+    for id in std::mem::take(&mut game.treasure.treasure_boxes) {
         let Some(c) = camp.as_ref() else { continue };
         let Some(r) = c.source.items.table.iter().find(|r| r.id == id) else {
             continue;
@@ -344,7 +344,7 @@ pub fn hud_tick(
         hud.treasure.push_box(r.name.clone(), picture, ipic);
     }
     // FUN_140158ee0: the name, the description and the picture.
-    for id in std::mem::take(&mut game.treasure_events) {
+    for id in std::mem::take(&mut game.treasure.treasure_events) {
         let Some(c) = camp.as_ref() else { continue };
         let Some(r) = c.source.items.table.iter().find(|r| r.id == id) else {
             continue;

@@ -243,19 +243,19 @@ pub fn open(
         }
     }
     if let Some((signal, munny)) = tour_request(game.tick) {
-        game.shop_wanted = Some(signal);
+        game.menu_asks.shop_wanted = Some(signal);
         if let (Some(m), Some(rt)) = (munny, game.enemy.as_mut()) {
             rt.munny = m;
         }
     }
-    let Some(signal) = game.shop_wanted else {
+    let Some(signal) = game.menu_asks.shop_wanted else {
         return;
     };
     // FUN_1401515c0: refused while an overlay is up.
     if c.menu_up() {
         return;
     }
-    game.shop_wanted = None;
+    game.menu_asks.shop_wanted = None;
     if let Err(e) = load_art(c, &mut frame, &mut images) {
         game.event(serde_json::json!({"event":"shop_refused","signal":signal,"error":e}));
         return;

@@ -199,7 +199,7 @@ pub fn roll(game: &mut Game, area: Option<&AreaRes>) -> bool {
     let (Some(base), Some(least)) = (sstm(game, 0xd8), sstm(game, 0xdc)) else {
         return false;
     };
-    let roll = game.mickey_rng.step();
+    let roll = game.mickey_state.mickey_rng.step();
     let tick = game.tick;
     // [I] With no Mickey object for the place (memt's slot 10, which
     // FUN_140415880 loads) there is nothing to make, so no prompt.
@@ -338,7 +338,7 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
         .find(|(n, _)| *n == name)
         .and_then(|(_, b)| boss::Overlay::at(b, yaw, at));
     let started = overlay.is_some();
-    game.mickey_event = overlay.map(|o| (o, base));
+    game.mickey_state.mickey_event = overlay.map(|o| (o, base));
     game.mickey_camera = None;
     game.event(serde_json::json!({"event":"mickey_event","tick":tick,
         "name":String::from_utf8_lossy(&name).trim_end_matches('\0'),
@@ -355,7 +355,7 @@ fn event_tick(game: &mut Game) {
     let at = Vec3::from_array(game.sora.player.position);
     let sora = (game.sora.player.yaw, at);
     let tick = game.tick;
-    let Some((o, _)) = game.mickey_event.as_mut() else {
+    let Some((o, _)) = game.mickey_state.mickey_event.as_mut() else {
         game.mickey_camera = None;
         return;
     };
@@ -365,14 +365,14 @@ fn event_tick(game: &mut Game) {
     for tag in tags {
         game.event(serde_json::json!({"event":"mickey_event_tag","tick":tick,"tag":tag}));
     }
-    let Some((o, base)) = game.mickey_event.as_mut() else {
+    let Some((o, base)) = game.mickey_state.mickey_event.as_mut() else {
         return;
     };
     let base = *base;
     let running = o.is_running();
     game.mickey_camera = view;
     if !running {
-        game.mickey_event = None;
+        game.mickey_state.mickey_event = None;
         game.event(serde_json::json!({"event":"mickey_event_end","tick":tick,
             "base":format!("{base:?}")}));
     } else if tick.is_multiple_of(30)
@@ -500,7 +500,7 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         .as_ref()
         .is_some_and(|d| d.outfit == Some(u32::from(object)) && !d.outfit_pending);
     let lying_drawn = lying.is_some();
-    game.mickey_lying = lying;
+    game.mickey_state.mickey_lying = lying;
     // FUN_1404158c0: his ring starts with 0xbbc2 (FUN_14042af30).
     let mut messages = mickey::messages::Messages::default();
     messages.restart(mickey::messages::ARRIVAL, mickey::messages::FRAMES);
@@ -595,7 +595,7 @@ fn hand_back(game: &mut Game, m: &MickeyTurn) {
     game.sora.vitals.hp = hp;
     game.sora.player.mp = m.sora_mp;
     game.sora.player.abilities = m.sora_abilities.clone();
-    game.mickey_lying = None;
+    game.mickey_state.mickey_lying = None;
     for &i in &m.left {
         if let Some(member) = game.party.get_mut(i) {
             member.stored = false;
@@ -751,12 +751,14 @@ fn show_message(game: &mut Game, m: &mut MickeyTurn) {
 fn step_friends_fade(game: &mut Game) {
     let tick = game.tick;
     let mut shown = Vec::new();
-    for (i, f) in &mut game.mickey_friends_fade {
+    for (i, f) in &mut game.mickey_state.mickey_friends_fade {
         if f.step(1.) && f.rate == 0. {
             shown.push(*i);
         }
     }
-    game.mickey_friends_fade.retain(|(_, f)| f.rate != 0.);
+    game.mickey_state
+        .mickey_friends_fade
+        .retain(|(_, f)| f.rate != 0.);
     for i in shown {
         game.event(serde_json::json!({"event":"mickey_friend_shown","tick":tick,"member":i}));
     }
@@ -773,12 +775,18 @@ pub fn friends_fade(
     parts: Query<(&party_room::PartyPart, &MeshMaterial3d<FogMaterial>)>,
     mut faded: Local<Vec<usize>>,
 ) {
-    let now: Vec<usize> = game.mickey_friends_fade.iter().map(|(i, _)| *i).collect();
+    let now: Vec<usize> = game
+        .mickey_state
+        .mickey_friends_fade
+        .iter()
+        .map(|(i, _)| *i)
+        .collect();
     if now.is_empty() && faded.is_empty() {
         return;
     }
     for (part, material) in &parts {
         let alpha = match game
+            .mickey_state
             .mickey_friends_fade
             .iter()
             .find(|(i, _)| *i == part.member)
@@ -907,7 +915,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
     // FUN_140416100: Mickey's slot 0xfd on Sora, then his event "10" based
     // on Sora. The stand-up waits for Sora's own kit when it was not built
     // ahead (`stand_up`).
-    game.mickey_stand_up = Some(m.object);
+    game.mickey_state.mickey_stand_up = Some(m.object);
     stand_up(game);
     start_event(game, &m.events, REVIVE_EVENT, EventBase::Sora);
 }
@@ -925,8 +933,10 @@ fn friends_back(game: &mut Game, left: &[usize]) {
     for &i in left {
         let mut f = enemy::sysobj::Fade::default();
         f.start(0., 1., FRIEND_FADE_FRAMES);
-        game.mickey_friends_fade.retain(|(k, _)| *k != i);
-        game.mickey_friends_fade.push((i, f));
+        game.mickey_state
+            .mickey_friends_fade
+            .retain(|(k, _)| *k != i);
+        game.mickey_state.mickey_friends_fade.push((i, f));
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let yaw = game.sora.player.yaw;
@@ -956,7 +966,7 @@ fn friends_back(game: &mut Game, left: &[usize]) {
 /// holding Sora's rig "0010"), then motion 0. [I] It plays once Sora's own
 /// kit is back, a few frames after the hand-back here, not on the frame.
 fn stand_up(game: &mut Game) {
-    let Some(object) = game.mickey_stand_up else {
+    let Some(object) = game.mickey_state.mickey_stand_up else {
         return;
     };
     if !game
@@ -966,7 +976,7 @@ fn stand_up(game: &mut Game) {
     {
         return;
     }
-    game.mickey_stand_up = None;
+    game.mickey_state.mickey_stand_up = None;
     let tick = game.tick;
     let clip = boss::capture_clip(u32::from(object), STAND_UP_SLOT);
     let played = clip.is_some_and(|c| game.sora.player.capture_motion(c, 0., &game.clips));
@@ -1249,7 +1259,7 @@ pub fn present(params: PresentParams) {
         mut shown,
         mut indices,
     } = params;
-    let Some(l) = game.mickey_lying.as_ref() else {
+    let Some(l) = game.mickey_state.mickey_lying.as_ref() else {
         for (e, ..) in &roots {
             commands.entity(e).despawn();
         }
