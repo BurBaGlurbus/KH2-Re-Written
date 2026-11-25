@@ -448,6 +448,11 @@ pub trait Env {
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         None
     }
+    /// Whether Sora's motion holds range 13 on this tick's frame (+0x18c
+    /// bit 15), when the host plays him.
+    fn player_motion_holds(&self) -> Option<bool> {
+        None
+    }
     /// Sora's motion id (+0x180; a captured motion's is the captor's slot)
     /// and whether it has played out, when the host plays him.
     fn player_motion(&self) -> Option<(u32, bool)> {

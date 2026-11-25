@@ -1153,6 +1153,17 @@ impl Player {
             .fold(0, |bits, w| bits | 1 << (w.2 - 16))
     }
 
+    /// Motion range 13 on the current frame (+0x18c bit 15): an object
+    /// attached to him with flag bit 0 stays only while it holds
+    /// (FUN_1403b4980). M_EX770's robot rides his captures 253-256 on it.
+    pub fn holds_attached(&self, clips: &Clips) -> bool {
+        let frame = self.motion_frame(clips);
+        self.clip(clips)
+            .windows
+            .iter()
+            .any(|w| w.2 == 13 && (w.0..=w.1).contains(&frame))
+    }
+
     /// Motion range 20 (FUN_14040d810 case 0x14): a command offered on the
     /// manager's record 1 each tick the range holds (M_EX770's capture 254
     /// holds Sparkle Ray, command 28).

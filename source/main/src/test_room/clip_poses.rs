@@ -296,8 +296,9 @@ pub fn clip_for(
             }
             0 | 1 => clip.actionable.push((start, stop)),
             // Script windows (16..19), reaction offers (20), the partner's
-            // command (25) and the state (26).
-            16..=20 | 25 | 26 => {
+            // command (25), the state (26) and the hold (13, +0x18c bit 15:
+            // what is attached to him with flag 1 stays, FUN_1403b4980).
+            13 | 16..=20 | 25 | 26 => {
                 let p = record.parameters.first().copied().unwrap_or(0);
                 clip.windows.push((start, stop, record.trigger, p));
             }

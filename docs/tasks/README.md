@@ -549,3 +549,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T815](T815-sound-buses-menu-pause.md) | Sound buses: bus 1 takes the music volume; a menu pauses buses 2, 3, 5-8 and halves (or, with an event current, stops) the music (FUN_140138e80 via FUN_1402eb810) (#182) | PASS at build level. |
 | [T816](T816-battle-state-limit-term.md) | The battle state holds while a party limit runs (FUN_1403d8ad0 = the limit manager's DAT_142a24cc0) (#163) | PASS at build level; FUN_1403c5bd0's list open. |
 | [T817](T817-progress-is-second.md) | `progress_is_second` (0:70) reads progress word 0x21 bit 11, flag 0x102b, instead of answering 0 (#61) | PASS at build level. |
+| [T818](T818-robot-rides-sora.md) | The Surveillance Robot rides Sora in Snag (`obj_attach(robot, Sora, 0x4002, 1)`) and is let go when his captures leave range 13; flag-1 let-go and heading for every class (#186) | PASS (hb17 tour). |

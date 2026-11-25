@@ -926,6 +926,7 @@ pub fn tick(
             player_zone: game.sora_zone,
             // The limit scene plays its own stand-in of Sora.
             player_ranges: None,
+            player_holds: None,
             player_motion: None,
             player_obj: None,
             partner_obj: None,

@@ -1743,18 +1743,15 @@ impl World {
             // builds its matrix on its holder's: code 0x4002 is the
             // holder's model matrix (+0x808, FUN_1403b50f0: the one its own
             // bones hang from, and the one a camera event of a type other
-            // than 2 is based on). [I] Carried out for a friend on Sora's
+            // than 2 is based on). [I] Carried out for an object on Sora's
             // own frame (codes 0x4000 and 0x4002, where the summons ride
-            // him): it takes his heading, so its motion plays in the frame
-            // his own model is drawn in. Its `appear` motion and that
-            // event's camera then agree: Stitch's, Peter Pan's and Chicken
-            // Little's cameras look at where the model is. A bone's own
-            // turn is the host's and is not read.
-            if object.friend.is_some()
-                && a.to == PLAYER_OBJECT
-                && a.flags & 2 == 0
-                && matches!(a.bone, 0x4000 | 0x4002)
-            {
+            // him and the Surveillance Robot holds him in Snag): it takes
+            // his heading, so its motion plays in the frame his own model is
+            // drawn in. A summon's `appear` motion and that event's camera
+            // then agree: Stitch's, Peter Pan's and Chicken Little's cameras
+            // look at where the model is. A bone's own turn is the host's
+            // and is not read.
+            if a.to == PLAYER_OBJECT && a.flags & 2 == 0 && matches!(a.bone, 0x4000 | 0x4002) {
                 object.sys.yaw = env.player_yaw();
             }
         }

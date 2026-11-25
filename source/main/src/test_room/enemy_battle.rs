@@ -1607,6 +1607,7 @@ pub fn tick(
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
             a.facts.player_zone = game.sora_zone;
+            a.facts.player_holds = Some(game.sora.player.holds_attached(&game.clips));
             a.facts.player_ranges = Some((
                 game.sora.player.script_ranges(&game.clips),
                 game.sora.player.reaction_state(&game.clips),

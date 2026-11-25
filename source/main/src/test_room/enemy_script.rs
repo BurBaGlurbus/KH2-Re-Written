@@ -168,6 +168,8 @@ pub struct HostFacts {
     pub player_zone: Option<u32>,
     /// Sora's script window bits and range-26 state on this tick's frame.
     pub player_ranges: Option<(u8, Option<u16>)>,
+    /// Sora's motion holds range 13 on this tick's frame.
+    pub player_holds: Option<bool>,
     /// Sora's motion id (a capture's is the captor's slot) and whether it
     /// has played out.
     pub player_motion: Option<(u32, bool)>,
@@ -240,6 +242,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         self.facts.player_ranges
+    }
+    fn player_motion_holds(&self) -> Option<bool> {
+        self.facts.player_holds
     }
     fn player_motion(&self) -> Option<(u32, bool)> {
         self.facts.player_motion
