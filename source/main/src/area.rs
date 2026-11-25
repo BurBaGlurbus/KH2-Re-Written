@@ -455,11 +455,61 @@ fn held<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A vector the map world changes through `&self` without a lock: each
+/// component is an atomic holding its bits (one thread moves through the
+/// world at a time, so the three never mix two writes).
+struct AtomicVec3([std::sync::atomic::AtomicU32; 3]);
+
+impl AtomicVec3 {
+    fn new(v: [f32; 3]) -> Self {
+        Self(v.map(|c| std::sync::atomic::AtomicU32::new(c.to_bits())))
+    }
+    fn get(&self) -> [f32; 3] {
+        std::array::from_fn(|i| {
+            f32::from_bits(self.0[i].load(std::sync::atomic::Ordering::Relaxed))
+        })
+    }
+    fn set(&self, v: [f32; 3]) {
+        for (cell, c) in self.0.iter().zip(v) {
+            cell.store(c.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn replace(&self, v: [f32; 3]) -> [f32; 3] {
+        let old = self.get();
+        self.set(v);
+        old
+    }
+}
+
+/// What Sora rides (owner and mesh), changed through `&self` without a lock.
+#[derive(Default)]
+struct AtomicRiding {
+    some: std::sync::atomic::AtomicBool,
+    owner: std::sync::atomic::AtomicU64,
+    mesh: std::sync::atomic::AtomicUsize,
+}
+
+impl AtomicRiding {
+    fn get(&self) -> Option<(u64, usize)> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.some
+            .load(Relaxed)
+            .then(|| (self.owner.load(Relaxed), self.mesh.load(Relaxed)))
+    }
+    fn set(&self, riding: Option<(u64, usize)>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (owner, mesh) = riding.unwrap_or_default();
+        self.owner.store(owner, Relaxed);
+        self.mesh.store(mesh, Relaxed);
+        self.some.store(riding.is_some(), Relaxed);
+    }
+}
+
 pub struct MapWorld {
     world: collision::World,
     /// Floor normal from the previous tick (obj+0x768 is −normal), (0, −1,
     /// 0) engine-side without a floor.
-    floor_normal: std::sync::Mutex<[f32; 3]>,
+    floor_normal: AtomicVec3,
     /// Material of the floor polygon last hit (poly byte 0, 0 without one):
     /// the footstep sound's material (obj+0x780).
     floor_ground: std::sync::atomic::AtomicU8,
@@ -468,7 +518,7 @@ pub struct MapWorld {
     colliders: std::sync::Mutex<Vec<ObjectColliders>>,
     /// What Sora stood on after his last move (obj+0x9d8, FUN_140409e70):
     /// the owner and mesh.
-    riding: std::sync::Mutex<Option<(u64, usize)>>,
+    riding: AtomicRiding,
     /// Sora's last solve's floor height (CB+0x68, obj+0x738; engine Y), or
     /// None when its floor ray missed (CB+0x74 bit 1); f32 bits, `u32::MAX`
     /// for None.
@@ -544,10 +594,10 @@ impl MapWorld {
     pub fn new(world: collision::World) -> Self {
         Self {
             world,
-            floor_normal: std::sync::Mutex::new(FLOOR_NONE.0),
+            floor_normal: AtomicVec3::new(FLOOR_NONE.0),
             floor_ground: std::sync::atomic::AtomicU8::new(FLOOR_NONE.1),
             colliders: std::sync::Mutex::new(Vec::new()),
-            riding: std::sync::Mutex::new(None),
+            riding: AtomicRiding::default(),
             last_floor: std::sync::atomic::AtomicU32::new(u32::MAX),
         }
     }
@@ -650,10 +700,10 @@ impl MapWorld {
     /// What Sora rides, kept across another body's moves through this map
     /// (the party members move through the same solver).
     pub fn riding(&self) -> Option<(u64, usize)> {
-        *held(&self.riding)
+        self.riding.get()
     }
     pub fn set_riding(&self, riding: Option<(u64, usize)>) {
-        *held(&self.riding) = riding;
+        self.riding.set(riding);
     }
 
     /// An object's collider id, if it has meshes.
@@ -668,7 +718,7 @@ impl MapWorld {
     /// mesh, where that mesh's last placement carries a point at `at`
     /// (scene) and by how much it turns his heading (scene yaw).
     pub fn ride(&self, at: Vec3) -> Option<(Vec3, f32)> {
-        let riding = (*held(&self.riding))?;
+        let riding = self.riding.get()?;
         self.ride_on(riding, at.to_array())
             .map(|(d, turn, _)| (Vec3::from_array(d), turn))
     }
@@ -686,7 +736,7 @@ impl MapWorld {
             self.set_riding(None);
             return None;
         };
-        let normal = *held(&self.floor_normal);
+        let normal = self.floor_normal.get();
         let m = self.body_move_riding(
             &SORA_BODY,
             at,
@@ -720,7 +770,7 @@ impl MapWorld {
     /// the kept ones and returns those (a second Sora moves against the same
     /// map between two swaps).
     pub fn swap_floor_state(&self, state: ([f32; 3], u8)) -> ([f32; 3], u8) {
-        let normal = std::mem::replace(&mut *held(&self.floor_normal), state.0);
+        let normal = self.floor_normal.replace(state.0);
         let ground = self
             .floor_ground
             .swap(state.1, std::sync::atomic::Ordering::Relaxed);
@@ -902,7 +952,7 @@ impl MapWorld {
     /// (FUN_140409f30 then FUN_140409e70), as the executable's solve every
     /// tick does. Returns the feet.
     pub fn stand_body(&self, at: [f32; 3]) -> [f32; 3] {
-        let normal = *held(&self.floor_normal);
+        let normal = self.floor_normal.get();
         let m = self.body_move_riding(&SORA_BODY, at, [0.; 3], false, normal, None, ([0.; 3], 0.));
         self.set_riding(m.floor_mesh);
         m.position
@@ -1017,12 +1067,12 @@ impl player::World for MapWorld {
         if !airborne {
             // FUN_1403b9090: the move is turned into the floor plane,
             // keeping its length (n = obj+0x768 = −floor normal).
-            let n = *held(&self.floor_normal);
+            let n = self.floor_normal.get();
             d = collision::project_on_floor(d, [-n[0], -n[1], -n[2]]);
         }
         // FUN_1403b9090 sets CB+0x84 to DAT_14074b064 while obj+0x9d8 holds
         // a ridden object, else 0.
-        let snap = if held(&self.riding).is_some() {
+        let snap = if self.riding.get().is_some() {
             enemy::env::RIDE_SNAP
         } else {
             0.
@@ -1050,7 +1100,7 @@ impl player::World for MapWorld {
                 .and_then(|i| owners.get(i).copied());
             (s, floor, riding)
         });
-        *held(&self.riding) = riding;
+        self.riding.set(riding);
         let floor_bits = if s.ray_missed {
             u32::MAX
         } else {
@@ -1058,7 +1108,7 @@ impl player::World for MapWorld {
         };
         self.last_floor
             .store(floor_bits, std::sync::atomic::Ordering::Relaxed);
-        *held(&self.floor_normal) = floor.normal;
+        self.floor_normal.set(floor.normal);
         self.floor_ground
             .store(floor.ground, std::sync::atomic::Ordering::Relaxed);
         // Airborne: landing needs a floor while not rising (disp.y ≥ 0 in
