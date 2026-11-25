@@ -174,7 +174,7 @@ pub fn sora_item_point(game: &Game) -> Option<Vec3> {
 /// a skeleton bone's entry through that bone (obj+0x9b8 bit 10, which the
 /// motion calculation FUN_1403beec0 / FUN_1403bfab0 sets for every posed
 /// object), an origin code's through the object's own matrix.
-pub fn sora_entry_point(game: &Game, c: &object_collision::Entry) -> Option<Vec3> {
+pub fn sora_entry_point(game: &Game, c: &data::object_collision::Entry) -> Option<Vec3> {
     let pose = sora_pose(game);
     let m = match usize::try_from(c.bone) {
         Ok(b) if b < 0x4000 => {
