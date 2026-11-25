@@ -6,6 +6,7 @@ pub mod menu;
 pub mod rail;
 pub mod record;
 pub mod rules;
+pub mod script;
 pub mod ship;
 
 pub use record::{

@@ -148,6 +148,24 @@ pub struct SpawnGroup {
     pub interval: u8,
     /// +0x40 + 0x28 k: the three slots' object ids and counts (+4).
     pub slots: [(i32, u8); 3],
+    /// Each slot's parameters as an enemy of it gets them at obj+0x200
+    /// (FUN_1401ef230 -> FUN_1401e74b0), from the slot's bytes: +0 = +8,
+    /// +1 = +0x10, +2 = +0x11, +4 = +0xc, +8 = +0x14, +0xc..+0x14 =
+    /// +0x18..+0x20, +0x14..+0x1c = +0x20..+0x28, +0x1c = +5 (a word).
+    pub params: [[u8; 32]; 3],
+}
+
+/// FUN_1401ef230's block for one 0x28-byte slot.
+fn slot_params(slot: &[u8]) -> [u8; 32] {
+    let mut p = [0u8; 32];
+    p[0] = slot[8];
+    p[1] = slot[0x10];
+    p[2] = slot[0x11];
+    p[4..8].copy_from_slice(&slot[0xc..0x10]);
+    p[8..0xc].copy_from_slice(&slot[0x14..0x18]);
+    p[0xc..0x1c].copy_from_slice(&slot[0x18..0x28]);
+    p[0x1c] = slot[5];
+    p
 }
 
 impl SpawnGroup {
@@ -225,6 +243,10 @@ impl Stage {
                         i32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]),
                         r[at + 4],
                     )
+                }),
+                params: std::array::from_fn(|k| {
+                    let at = 0x40 + 0x28 * k;
+                    slot_params(&r[at..at + 0x28])
                 }),
             })
             .collect()

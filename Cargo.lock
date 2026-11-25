@@ -2593,6 +2593,9 @@ dependencies = [
 [[package]]
 name = "gummi"
 version = "1.0.0"
+dependencies = [
+ "enemy",
+]
 
 [[package]]
 name = "half"

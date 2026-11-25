@@ -28,6 +28,8 @@ pub struct Group {
     pub formation: u8,
     pub interval: u8,
     pub slots: [(i32, u8); 3],
+    /// Each slot's obj+0x200 block (`data::gummi_stage::SpawnGroup::params`).
+    pub params: [[u8; 32]; 3],
 }
 
 impl Group {
@@ -35,10 +37,10 @@ impl Group {
         self.slots.iter().map(|s| u32::from(s.1)).sum()
     }
 
-    fn object(&self, mut n: u32) -> Option<i32> {
-        for &(object, count) in &self.slots {
+    fn object(&self, mut n: u32) -> Option<(i32, usize)> {
+        for (k, &(object, count)) in self.slots.iter().enumerate() {
             if n < u32::from(count) {
-                return Some(object);
+                return Some((object, k));
             }
             n -= u32::from(count);
         }
@@ -93,6 +95,10 @@ pub struct Enemy {
     pub scale: f32,
     /// FUN_140214190: the hit flash (obj+0x454 = 8 frames).
     pub flash: f32,
+    /// obj+0x200: the slot's parameters (the script reads them).
+    pub params: [u8; 32],
+    /// FUN_1401e7040 (obj+0x1fc bit 1): the enemy fades out and goes.
+    pub gone: bool,
 }
 
 impl Enemy {
@@ -141,6 +147,7 @@ pub enum Event {
         group: u16,
     },
     Spawn {
+        enemy: usize,
         group: usize,
         object: i32,
         position: [f32; 3],
@@ -235,7 +242,7 @@ impl Script {
                     break;
                 }
                 let n = g.in_wave;
-                if let Some(object) = group.object(n) {
+                if let Some((object, slot)) = group.object(n) {
                     let o = formation(group.formation, n, count);
                     let at = std::array::from_fn(|k| group.position[k] + o[k]);
                     let at = if group.rail_relative { place(at) } else { at };
@@ -246,8 +253,11 @@ impl Script {
                         hp,
                         scale,
                         flash: 0.,
+                        params: group.params[slot],
+                        gone: false,
                     });
                     out.push(Event::Spawn {
+                        enemy: self.enemies.len() - 1,
                         group: g.group,
                         object,
                         position: at,
@@ -278,7 +288,7 @@ impl Script {
     /// Returns (enemy, destroyed) when it struck one.
     pub fn shot(&mut self, at: [f32; 3], radius: f32, damage: i32) -> Option<(usize, bool)> {
         let (i, e) = self.enemies.iter_mut().enumerate().find(|(_, e)| {
-            !e.destroyed() && {
+            !e.destroyed() && !e.gone && {
                 let d: f32 = (0..3).map(|k| (e.position[k] - at[k]).powi(2)).sum();
                 d.sqrt() <= radius * e.scale.max(0.1)
             }

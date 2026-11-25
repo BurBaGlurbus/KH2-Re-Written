@@ -64,6 +64,11 @@ struct Flight {
     script: gummi::enemy::Script,
     /// `enemyparam.bin`: object id -> (HP, scale).
     enemy_param: std::collections::HashMap<i32, (i32, f32)>,
+    /// The enemies' object scripts whose every call is built
+    /// (`gummi::script::BUILT`), by object id.
+    programs: std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>>,
+    /// The enemies running one (enemy index, its script).
+    scripted: Vec<(usize, gummi::script::Scripted)>,
     pad: controller::Pad,
     /// This frame's raw buttons and left stick from the devices.
     raw: u64,
@@ -262,15 +267,22 @@ fn tick(mut flight: ResMut<Flight>) {
                     "distance":frame.distance})
             }
             gummi::enemy::Event::Spawn {
+                enemy,
                 group,
                 object,
                 position,
                 hp,
-            } => serde_json::json!({"event":"gummi_spawn","tick":tick,"group":group,
-                "object":object,"position":position,"hp":hp}),
+            } => {
+                if let Some(program) = f.programs.get(&object).cloned() {
+                    start_script(f, enemy, &program, &frame);
+                }
+                serde_json::json!({"event":"gummi_spawn","tick":tick,"group":group,
+                "object":object,"position":position,"hp":hp,"enemy":enemy})
+            }
         };
         f.log.push(entry);
     }
+    run_scripts(f, &frame);
     // The shots against the enemies (stage space); a shot that strikes one
     // is spent [I].
     let mut hits = Vec::new();
@@ -529,6 +541,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 formation: g.formation,
                 interval: g.interval,
                 slots: g.slots,
+                params: g.params,
             })
             .collect(),
     );
@@ -551,6 +564,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .count(),
         enemy_param.len()
     );
+    let programs = enemy_programs(&mut library, &stage);
+    let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
+    scripted_ids.sort_unstable();
+    eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
     let missile = library
         .read("gumibattle/missileparam.bin")
         .ok()
@@ -582,6 +599,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 shots_fired: 0,
                 script,
                 enemy_param,
+                programs,
+                scripted: Vec::new(),
                 pad: controller::Pad::default(),
                 raw: 0,
                 stick: [0.; 3],
@@ -633,4 +652,150 @@ fn unpause_after_warmup(
 /// launcher menu.
 pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
     crate::host::run_program("gummi", args)
+}
+
+/// The object scripts (model archive `obj/<model>.mdlx`, type 3) of the
+/// stage's enemies whose every call `gummi::script::BUILT` carries out.
+fn enemy_programs(
+    library: &mut Library,
+    stage: &data::gummi_stage::Stage,
+) -> std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>> {
+    let mut out = std::collections::HashMap::new();
+    // The flight's own object entries (FUN_1401e2370 loads them first),
+    // in 00objentry's format.
+    let Ok(objects) = library
+        .read("50gumientry.bin")
+        .map_err(|e| e.to_string())
+        .and_then(|b| data::objentry::read(&b).map_err(|e| e.to_string()))
+    else {
+        return out;
+    };
+    let mut ids: Vec<i32> = stage
+        .spawn_groups()
+        .iter()
+        .flat_map(|g| g.slots.iter().filter(|s| s.1 > 0).map(|s| s.0))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    // Why the others are not run, for the console.
+    let mut no_program = Vec::new();
+    let mut missing: std::collections::BTreeMap<(u16, u16), u32> = Default::default();
+    for id in ids {
+        let Some(entry) = objects.iter().find(|o| o.object_id as i32 == id) else {
+            no_program.push((id, "objentry"));
+            continue;
+        };
+        let name = String::from_utf8_lossy(&entry.model_name).into_owned();
+        let Ok(archive) = library.read(&format!("obj/{name}.mdlx")) else {
+            no_program.push((id, "archive"));
+            continue;
+        };
+        let Ok(table) = data::bar::read_bar(&archive) else {
+            no_program.push((id, "bar"));
+            continue;
+        };
+        let Some(payload) = table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == 3 && e.offset >= 0 && e.size != 0)
+            .and_then(|e| archive.get(e.offset as usize..e.offset as usize + e.size as usize))
+        else {
+            no_program.push((id, "no type 3"));
+            continue;
+        };
+        let Ok(code) = data::bdscript::Program::read(payload).and_then(|p| p.direct_graph()) else {
+            no_program.push((id, "program"));
+            continue;
+        };
+        let mut built = true;
+        for call in code.iter().filter_map(|i| i.trap()) {
+            if !gummi::script::BUILT
+                .iter()
+                .any(|b| b.0 == call.0 && b.1 == call.1)
+            {
+                built = false;
+                *missing.entry(call).or_default() += 1;
+            }
+        }
+        if built {
+            out.insert(id, std::sync::Arc::new(payload.to_vec()));
+        }
+    }
+    eprintln!(
+        "Gummi enemy scripts: no readable program for {no_program:?}; calls not built: {missing:?}"
+    );
+    out
+}
+
+/// The ship's place in stage space.
+fn ship_place(f: &Flight, frame: &gummi::rail::Frame) -> [f32; 3] {
+    in_frame(&frame.matrix, f.ship.offset)
+}
+
+fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>) {
+    let tick = f.tick;
+    for e in events {
+        let entry = match e {
+            gummi::script::Event::Weapon { kind } => {
+                serde_json::json!({"event":"gummi_weapon","tick":tick,"enemy":enemy,"kind":kind})
+            }
+            gummi::script::Event::Fire { weapons } => {
+                serde_json::json!({"event":"gummi_enemy_fire","tick":tick,"enemy":enemy,
+                    "weapons":weapons})
+            }
+            gummi::script::Event::Leave => {
+                serde_json::json!({"event":"gummi_enemy_leave","tick":tick,"enemy":enemy})
+            }
+        };
+        f.log.push(entry);
+    }
+}
+
+/// OBJ_INIT for a new enemy with a built script.
+fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rail::Frame) {
+    let ship = ship_place(f, frame);
+    let mut view = gummi::script::Frame {
+        enemy: &mut f.script.enemies[enemy],
+        ship,
+        frame_time: 1.,
+    };
+    let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
+        return;
+    };
+    let tick = f.tick;
+    let s = &scripted.state;
+    f.log.push(
+        serde_json::json!({"event":"gummi_script_start","tick":tick,"enemy":enemy,
+        "object":f.script.enemies[enemy].object,"motion":s.motion,"weapons":s.weapons.len(),
+        "fault":scripted.fault.map(|e| format!("{e:?}"))}),
+    );
+    script_events(f, enemy, events);
+    f.scripted.push((enemy, scripted));
+}
+
+/// OBJ_MAIN of every scripted enemy still there.
+fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
+    let ship = ship_place(f, frame);
+    let mut scripted = std::mem::take(&mut f.scripted);
+    scripted.retain(|(enemy, _)| {
+        let e = &f.script.enemies[*enemy];
+        !e.destroyed() && !e.gone
+    });
+    for (enemy, s) in &mut scripted {
+        let mut view = gummi::script::Frame {
+            enemy: &mut f.script.enemies[*enemy],
+            ship,
+            frame_time: 1.,
+        };
+        let events = s.tick(&mut view);
+        script_events(f, *enemy, events);
+        if let Some(fault) = s.fault.take() {
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_script_fault","tick":tick,
+                "enemy":*enemy,"fault":format!("{fault:?}")}));
+        }
+    }
+    scripted.retain(|(_, s)| s.running());
+    f.scripted = scripted;
 }
