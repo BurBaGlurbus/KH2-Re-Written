@@ -1572,6 +1572,25 @@ pub fn tick(
             continue;
         }
         battle.started = true;
+        // `KH2RW_CYCLE_BRAKE=<units>` [Test]: on the Light Cycle, while a
+        // live rider rides behind Sora within that distance, Sora's kept
+        // forward speed is dropped for the next step, so the rider comes
+        // alongside where the autoplay's swings reach it. Not a rule of
+        // the original.
+        if game.sora.player.cycle_tuning.is_some()
+            && battle.brain.hp() > 0
+            && let Some(reach) =
+                visual::env::var("KH2RW_CYCLE_BRAKE").and_then(|v| v.parse::<f32>().ok())
+        {
+            let at = battle.brain.position();
+            let p = game.sora.player.position;
+            let (s, c) = game.sora.player.yaw.sin_cos();
+            let (dx, dz) = (at[0] - p[0], at[2] - p[2]);
+            let ahead = dx * s + dz * c;
+            if ahead < 0. && dx.hypot(dz) < reach {
+                game.sora.player.cycle.speed = 0.;
+            }
+        }
         // On the Light Cycle the riders' places every second, beside
         // Sora's (the race's runs read them).
         if game.sora.player.cycle_tuning.is_some() && tick.is_multiple_of(60) {
