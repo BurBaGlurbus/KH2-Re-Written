@@ -3199,12 +3199,22 @@ fn world_players(game: &mut Game) {
     if riding != game.sora.player.cycle_tuning.is_some()
         && let Some(t) = cycle.or(game.sora.player.cycle_tuning)
     {
+        let tick = game.tick;
         let Game { sora, clips, .. } = &mut *game;
         sora.player.cycle_tuning = cycle;
         sora.player.cycle = player::light_cycle::Cycle::start(&t);
-        if riding {
-            sora.player
-                .play_motion(player::light_cycle::motion::START, 0., clips);
+        if riding
+            && sora
+                .player
+                .play_motion(player::light_cycle::motion::START, 0., clips)
+        {
+            // TRPLAYER's init plays 0x2c as the place loads (FUN_140402fe0),
+            // so it runs beside the race's start event. The rider's kit is
+            // built while the place plays, so a late body starts the motion
+            // as far in as the place has run [I], and rides when the event
+            // ends, as the original's does.
+            let end = sora.player.clip(clips).end;
+            sora.player.frame = (tick as u32).min(end);
         }
     }
     // Slot 22's motion 0x1e, then the game over (FUN_1403fcd20).
