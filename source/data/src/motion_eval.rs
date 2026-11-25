@@ -690,10 +690,12 @@ impl Limiter {
 }
 
 fn half(b: &[u8], at: usize) -> i16 {
-    i16::from_le_bytes([b[at], b[at + 1]])
+    // A short read panics, as the slice index did.
+    crate::bytes::i16_le(b, at).expect("motion data in range")
 }
 fn word(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::u32_le(b, at).expect("motion data in range")
 }
 fn float(b: &[u8], at: usize) -> f32 {
     f32::from_bits(word(b, at))

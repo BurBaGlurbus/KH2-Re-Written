@@ -100,7 +100,8 @@ fn name(bytes: &[u8]) -> String {
 }
 
 fn int(r: &[u8], at: usize) -> i32 {
-    i32::from_le_bytes(r[at..at + 4].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::i32_le(r, at).expect("gummi record in range")
 }
 
 impl MenuEntry {

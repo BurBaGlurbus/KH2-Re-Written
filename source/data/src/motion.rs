@@ -71,7 +71,8 @@ fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
     std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()))
 }
 fn half(bytes: &[u8], at: usize) -> i16 {
-    i16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::i16_le(bytes, at).expect("motion data in range")
 }
 fn count(value: u32) -> io::Result<usize> {
     if value > 262144 {

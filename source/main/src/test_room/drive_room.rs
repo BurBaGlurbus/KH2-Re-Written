@@ -185,7 +185,7 @@ pub fn file_pax(library: &mut Library, path: &str) -> Option<data::object_effect
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    b.get(at..at + 2).map(|w| u16::from_le_bytes([w[0], w[1]]))
+    data::bytes::u16_le(b, at)
 }
 
 impl FormSources {

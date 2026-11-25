@@ -108,11 +108,13 @@ fn records<'a>(
 }
 
 fn h(r: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([r[at], r[at + 1]])
+    // A short read panics, as the slice index did.
+    crate::bytes::u16_le(r, at).expect("mixdata record in range")
 }
 
 fn w(r: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(r[at..at + 4].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::u32_le(r, at).expect("mixdata record in range")
 }
 
 pub fn read(bar: &[u8]) -> io::Result<MixData> {
