@@ -804,80 +804,41 @@ fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing)
     }
 }
 
-/// One tick: start the queued elements, follow Sora, step every instance
-/// and batch what it drew.
-pub fn tick(
-    mut game: ResMut<Game>,
-    rig: Res<CameraRig>,
-    mut fx: ResMut<DriveFx>,
-    mut sparks: ResMut<super::SparkRing>,
-    mut area: Option<ResMut<AreaRes>>,
-    projection: Query<&Projection, CameraOnly>,
-    pooh: Res<super::pooh_room::PoohLink>,
+/// What the steps of `tick` read of this frame and leave unchanged.
+#[derive(Clone, Copy)]
+struct FrameView<'a> {
+    tick: u64,
+    /// The camera's view matrix and its inverse as columns.
+    view: [[f32; 4]; 4],
+    camera_matrix: [[f32; 4]; 4],
+    /// Where the room's enemy stands and its height (an effect's target).
+    enemy_at: Option<([f32; 3], f32)>,
+    /// Sora's place, turn and bones for bound effects.
+    pose: &'a SoraPose,
+    /// Each rival's Sora pose, by the rival's index.
+    rival_poses: &'a [(u8, SoraPose)],
+}
+
+/// The effects asked for this tick start: each request's anchor, place and
+/// turn, its instance (or a held start), its sound and its record.
+#[allow(clippy::too_many_arguments)]
+fn start_requests(
+    frame: &FrameView<'_>,
+    requests: Vec<(Placed, Style)>,
+    game: &mut ResMut<Game>,
+    fx: &mut ResMut<DriveFx>,
+    sparks: &mut ResMut<super::SparkRing>,
+    sounds: &mut Vec<(u32, [f32; 3])>,
+    log: &mut Vec<serde_json::Value>,
 ) {
-    let view = game_view(rig.camera.eye, rig.camera.look_at);
-    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
-    let mut held = 0usize;
-    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    let camera_matrix = view_inverse.to_cols_array_2d();
-    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
-        .into_iter()
-        .map(|p| (p, Style::default()))
-        .collect();
-    requests.append(&mut game.fx_state.fx_styled);
-    // Objects replaced this tick: the Sora (None the room's) and the kit.
-    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
-    if let Some(d) = game.drive.as_mut() {
-        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
-            (
-                Placed {
-                    req,
-                    anchor: Anchor::Sora,
-                },
-                Style::default(),
-            )
-        }));
-        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
-    }
-    for r in &mut game.rivals {
-        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
-        swapped.extend(old.map(|old| (Some(r.slot), old)));
-    }
-    // A Sora who left takes his effects with him.
-    {
-        let rivals = &game.rivals;
-        fx.running
-            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
-    }
-    let enemy_at = game
-        .enemy
-        .as_ref()
-        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
-    end_effects(&mut game, &mut fx, &mut sparks);
-    let pose = sora_pose(&game);
-    let rival_poses = rival_poses(&mut game);
-    let mut sounds = Vec::new();
-    let mut log = Vec::new();
-    let tick = game.tick;
-    // Waiting effect sounds count down one tick at a time, as the instance's
-    // start wait does, and play when their element starts.
-    for r in fx.running.iter_mut() {
-        if let Some(id) = r.sound
-            && r.sound_wait > 0.
-        {
-            r.sound_wait -= 1.;
-            if r.sound_wait <= 0. {
-                sounds.push((id, effect_point(&r.instance.world)));
-                r.sound = None;
-                r.followed = Some(id);
-            }
-        }
-    }
-    // An object's effects fade with it when it is replaced (the swap
-    // re-points only elements with flag 0x200, FUN_1402c4480).
-    for (sora, old) in swapped {
-        fx.fade_owner(sora, old);
-    }
+    let FrameView {
+        tick,
+        camera_matrix,
+        enemy_at,
+        pose,
+        rival_poses,
+        ..
+    } = *frame;
     for (Placed { req, anchor }, style) in requests {
         let element = match anchor {
             Anchor::Map { index } => req.pax.elements.get(index),
@@ -930,7 +891,7 @@ pub fn tick(
                             None => continue,
                         }
                     }
-                    _ => &pose,
+                    _ => pose,
                 };
                 motion = (element.flags & 0x21 == 0x21).then_some(pose.motion);
                 if element.flags & 0x20000 != 0 {
@@ -976,7 +937,7 @@ pub fn tick(
                 ::effect::instance_matrix(to_world(at.to_array()), [pitch, yaw, 0.], scale),
             ),
             Anchor::Bullet(key) => {
-                let Some((pos, dir)) = bullet_at(&game, key) else {
+                let Some((pos, dir)) = bullet_at(game, key) else {
                     continue;
                 };
                 bullet = Some((key, scale));
@@ -1078,54 +1039,37 @@ pub fn tick(
             });
         }
     }
-    let evicted = fx.cap_running();
-    if evicted > 0 {
-        game.event(
-            serde_json::json!({"event":"effect_ceiling","tick":tick,"kind":"drive",
-            "evicted":evicted}),
-        );
-    }
-    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
-    // at the instance's place (FUN_1402be970).
-    for (s, at) in sounds {
-        game.sound_requests
-            .sound_at
-            .push((s, "drive_effect_se", at));
-    }
-    for v in log {
-        game.event(v);
-    }
-    let pose = sora_pose(&game);
-    let fx = &mut *fx;
-    clear_batches(&mut fx.batches);
-    fx.dirty = true;
-    let mut quads: Vec<Drawn<Quad>> = Vec::new();
-    let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
-    let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
-    let mut unsupported = Vec::new();
-    // The rivals' trails' points (each rival's state swapped in).
-    let mut rival_trails = Vec::new();
-    let mut rivals = std::mem::take(&mut game.rivals);
-    for rv in &mut rivals {
-        super::rival::swap(&mut game, rv);
-        for (i, r) in fx.running.iter().enumerate() {
-            if r.rival == Some(rv.slot)
-                && let Some((slot, bone)) = &r.trail
-            {
-                rival_trails.push((i, super::weapon_trail::points(&game, bone, *slot)));
-            }
-        }
-        super::rival::swap(&mut game, rv);
-    }
-    game.rivals = rivals;
-    let black_switch = map_black_switch(&mut fx.map_black, game.screen_state.scene_tint);
-    if let Some(hidden) = black_switch {
-        game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
-    }
+}
+
+/// Each running effect's frame: its place follows its anchor, it steps,
+/// and its quads, models, triangles and sounds join the frame's lists.
+#[allow(clippy::too_many_arguments)]
+fn draw_running(
+    frame: &FrameView<'_>,
+    fx: &mut DriveFx,
+    rig: &Res<CameraRig>,
+    game: &mut ResMut<Game>,
+    rival_trails: Vec<(usize, Option<[[f32; 3]; 2]>)>,
+    black_switch: Option<bool>,
+    hidden: &Option<(::effect::occlusion::Clip, Vec<::effect::occlusion::Frustum>)>,
+    held: &mut usize,
+    unsupported: &mut Vec<u32>,
+    quads: &mut Vec<Drawn<Quad>>,
+    draws: &mut Vec<Drawn<ModelDraw>>,
+    triangles: &mut Vec<(i8, Vec<::effect::Triangle>)>,
+) {
+    let FrameView {
+        view,
+        camera_matrix,
+        enemy_at,
+        pose,
+        rival_poses,
+        ..
+    } = *frame;
     for (i, r) in fx.running.iter_mut().enumerate() {
         let own = match r.rival {
             Some(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| &p.1),
-            None => Some(&pose),
+            None => Some(pose),
         };
         if let (Some(b), Some(own)) = (r.bind.as_mut(), own) {
             // FUN_1402c58f0: flag 2 binds only until the start wait has
@@ -1174,12 +1118,12 @@ pub fn tick(
         }
         if let Some((slot, bone)) = &r.trail {
             r.instance.trail = match r.rival {
-                None => super::weapon_trail::points(&game, bone, *slot),
+                None => super::weapon_trail::points(game, bone, *slot),
                 Some(_) => rival_trails.iter().find(|t| t.0 == i).and_then(|t| t.1),
             };
         }
         if let Some((key, scale)) = r.bullet
-            && let Some((pos, dir)) = bullet_at(&game, key)
+            && let Some((pos, dir)) = bullet_at(game, key)
         {
             r.instance.world = aimed(pos, dir, scale);
         }
@@ -1239,7 +1183,7 @@ pub fn tick(
         {
             r.instance.occluded = ::effect::occlusion::occluded(clip, frusta, &r.instance.bounds());
             if r.instance.occluded && r.instance.view_clip_stop() {
-                held += 1;
+                *held += 1;
             }
         }
         let mut q = r.instance.frame(&view, &mut fx.rng);
@@ -1295,53 +1239,20 @@ pub fn tick(
             triangles.push((layer, t));
         }
     }
-    if tick.is_multiple_of(60)
-        && let Some((_, frusta)) = &hidden
-    {
-        let map = fx.running.iter().filter(|r| r.group.is_some()).count();
-        if map > 0 {
-            game.event(serde_json::json!({"event":"map_fx_visibility","tick":tick,
-                "map_effects":map,"held":held,"occluders":frusta.len()}));
-        }
-    }
-    let ended: Vec<(u16, u64)> = fx
-        .running
-        .iter()
-        .filter(|r| r.instance.finished())
-        .filter_map(|r| r.styled.map(|t| (r.owner.into(), tick - t)))
-        .collect();
-    for (owner, age) in ended {
-        game.event(
-            serde_json::json!({"event":"look_layer_end","tick":tick,"owner":owner,"age":age}),
-        );
-    }
-    let ended: Vec<u32> = fx
-        .running
-        .iter()
-        .filter(|r| r.instance.finished())
-        .filter_map(|r| r.followed)
-        .collect();
-    fx.running.retain(|r| !r.instance.finished());
-    super::cleanup::end_element_loops(
-        ended,
-        |id| fx.running.iter().any(|r| r.followed == Some(id)),
-        &mut game.sound_state.loop_stops,
-    );
-    for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
-        game.fx_state.trail_live[slot] = fx
-            .running
-            .iter()
-            .any(|r| r.owner == owner && !r.instance.is_released());
-    }
-    for rv in &mut game.rivals {
-        for slot in 0..2 {
-            let owner = super::weapon_trail::owner(Some(rv.slot), slot);
-            rv.own.trail_live[slot] = fx
-                .running
-                .iter()
-                .any(|r| r.owner == owner && !r.instance.is_released());
-        }
-    }
+}
+
+/// The point-drawn objects: prizes on the ground and in flight, Balloon
+/// Bounce's thrown prizes, the Struggle's orbs, the area's crowds and a
+/// limit's shot pool, each as program 203 quads.
+fn prize_points(
+    tick: u64,
+    view: [[f32; 4]; 4],
+    fx: &mut DriveFx,
+    game: &mut ResMut<Game>,
+    pooh: &Res<super::pooh_room::PoohLink>,
+    area: &mut Option<ResMut<AreaRes>>,
+    quads: &mut Vec<Drawn<Quad>>,
+) {
     // The prizes on the ground and in flight (obj/PRIZE.mdlx, program 203):
     // billboards at each prize's centre.
     if let (Some((dpd, prize)), Some(rt)) = (&fx.prize, game.enemy.as_ref()) {
@@ -1479,6 +1390,213 @@ pub fn tick(
             quads.push((dpd.clone(), [0xff; 16], 0, list));
         }
     }
+}
+
+/// One tick: start the queued elements, follow Sora, step every instance
+/// and batch what it drew.
+pub fn tick(
+    mut game: ResMut<Game>,
+    rig: Res<CameraRig>,
+    mut fx: ResMut<DriveFx>,
+    mut sparks: ResMut<super::SparkRing>,
+    mut area: Option<ResMut<AreaRes>>,
+    projection: Query<&Projection, CameraOnly>,
+    pooh: Res<super::pooh_room::PoohLink>,
+) {
+    let view = game_view(rig.camera.eye, rig.camera.look_at);
+    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
+    let mut held = 0usize;
+    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
+    let camera_matrix = view_inverse.to_cols_array_2d();
+    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
+        .into_iter()
+        .map(|p| (p, Style::default()))
+        .collect();
+    requests.append(&mut game.fx_state.fx_styled);
+    // Objects replaced this tick: the Sora (None the room's) and the kit.
+    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
+    if let Some(d) = game.drive.as_mut() {
+        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
+            (
+                Placed {
+                    req,
+                    anchor: Anchor::Sora,
+                },
+                Style::default(),
+            )
+        }));
+        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
+    }
+    for r in &mut game.rivals {
+        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
+        swapped.extend(old.map(|old| (Some(r.slot), old)));
+    }
+    // A Sora who left takes his effects with him.
+    {
+        let rivals = &game.rivals;
+        fx.running
+            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
+    }
+    let enemy_at = game
+        .enemy
+        .as_ref()
+        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
+    end_effects(&mut game, &mut fx, &mut sparks);
+    let pose = sora_pose(&game);
+    let rival_poses = rival_poses(&mut game);
+    let mut sounds = Vec::new();
+    let mut log = Vec::new();
+    let tick = game.tick;
+    // Waiting effect sounds count down one tick at a time, as the instance's
+    // start wait does, and play when their element starts.
+    for r in fx.running.iter_mut() {
+        if let Some(id) = r.sound
+            && r.sound_wait > 0.
+        {
+            r.sound_wait -= 1.;
+            if r.sound_wait <= 0. {
+                sounds.push((id, effect_point(&r.instance.world)));
+                r.sound = None;
+                r.followed = Some(id);
+            }
+        }
+    }
+    // An object's effects fade with it when it is replaced (the swap
+    // re-points only elements with flag 0x200, FUN_1402c4480).
+    for (sora, old) in swapped {
+        fx.fade_owner(sora, old);
+    }
+    let frame = FrameView {
+        tick,
+        view,
+        camera_matrix,
+        enemy_at,
+        pose: &pose,
+        rival_poses: &rival_poses,
+    };
+    start_requests(
+        &frame,
+        requests,
+        &mut game,
+        &mut fx,
+        &mut sparks,
+        &mut sounds,
+        &mut log,
+    );
+    let evicted = fx.cap_running();
+    if evicted > 0 {
+        game.event(
+            serde_json::json!({"event":"effect_ceiling","tick":tick,"kind":"drive",
+            "evicted":evicted}),
+        );
+    }
+    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
+    // at the instance's place (FUN_1402be970).
+    for (s, at) in sounds {
+        game.sound_requests
+            .sound_at
+            .push((s, "drive_effect_se", at));
+    }
+    for v in log {
+        game.event(v);
+    }
+    let pose = sora_pose(&game);
+    let fx = &mut *fx;
+    clear_batches(&mut fx.batches);
+    fx.dirty = true;
+    let mut quads: Vec<Drawn<Quad>> = Vec::new();
+    let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
+    let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
+    let mut unsupported = Vec::new();
+    // The rivals' trails' points (each rival's state swapped in).
+    let mut rival_trails = Vec::new();
+    let mut rivals = std::mem::take(&mut game.rivals);
+    for rv in &mut rivals {
+        super::rival::swap(&mut game, rv);
+        for (i, r) in fx.running.iter().enumerate() {
+            if r.rival == Some(rv.slot)
+                && let Some((slot, bone)) = &r.trail
+            {
+                rival_trails.push((i, super::weapon_trail::points(&game, bone, *slot)));
+            }
+        }
+        super::rival::swap(&mut game, rv);
+    }
+    game.rivals = rivals;
+    let black_switch = map_black_switch(&mut fx.map_black, game.screen_state.scene_tint);
+    if let Some(hidden) = black_switch {
+        game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
+    }
+    let frame = FrameView {
+        tick,
+        view,
+        camera_matrix,
+        enemy_at,
+        pose: &pose,
+        rival_poses: &rival_poses,
+    };
+    draw_running(
+        &frame,
+        fx,
+        &rig,
+        &mut game,
+        rival_trails,
+        black_switch,
+        &hidden,
+        &mut held,
+        &mut unsupported,
+        &mut quads,
+        &mut draws,
+        &mut triangles,
+    );
+    if tick.is_multiple_of(60)
+        && let Some((_, frusta)) = &hidden
+    {
+        let map = fx.running.iter().filter(|r| r.group.is_some()).count();
+        if map > 0 {
+            game.event(serde_json::json!({"event":"map_fx_visibility","tick":tick,
+                "map_effects":map,"held":held,"occluders":frusta.len()}));
+        }
+    }
+    let ended: Vec<(u16, u64)> = fx
+        .running
+        .iter()
+        .filter(|r| r.instance.finished())
+        .filter_map(|r| r.styled.map(|t| (r.owner.into(), tick - t)))
+        .collect();
+    for (owner, age) in ended {
+        game.event(
+            serde_json::json!({"event":"look_layer_end","tick":tick,"owner":owner,"age":age}),
+        );
+    }
+    let ended: Vec<u32> = fx
+        .running
+        .iter()
+        .filter(|r| r.instance.finished())
+        .filter_map(|r| r.followed)
+        .collect();
+    fx.running.retain(|r| !r.instance.finished());
+    super::cleanup::end_element_loops(
+        ended,
+        |id| fx.running.iter().any(|r| r.followed == Some(id)),
+        &mut game.sound_state.loop_stops,
+    );
+    for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
+        game.fx_state.trail_live[slot] = fx
+            .running
+            .iter()
+            .any(|r| r.owner == owner && !r.instance.is_released());
+    }
+    for rv in &mut game.rivals {
+        for slot in 0..2 {
+            let owner = super::weapon_trail::owner(Some(rv.slot), slot);
+            rv.own.trail_live[slot] = fx
+                .running
+                .iter()
+                .any(|r| r.owner == owner && !r.instance.is_released());
+        }
+    }
+    prize_points(tick, view, fx, &mut game, &pooh, &mut area, &mut quads);
     visual::refraction::publish(
         visual::refraction::Host::Drive,
         visual::refraction::room_scene(&view),
