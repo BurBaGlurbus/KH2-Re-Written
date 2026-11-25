@@ -20,8 +20,14 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 21] = [
+pub const BUILT: [(u16, u16, u32); 27] = [
     (0, 3, 0x4000_0000),
+    (0, 16, 0x4000_0001),
+    (0, 17, 0x4000_0001),
+    (0, 18, 0x4000_0002),
+    (3, 66, 0x4000_0001),
+    (3, 96, 0x1),
+    (3, 129, 0x4),
     (3, 4, 0x4000_0002),
     (3, 5, 0x4000_0001),
     (3, 7, 0x4000_0005),
@@ -169,6 +175,8 @@ pub struct State {
     pub weapons: Vec<Weapon>,
     /// Fire requests made (3:8 reaching a weapon of its group).
     pub fired: u32,
+    /// 3:96: obj+0x48 zeroed.
+    pub stopped: bool,
 }
 
 /// What one run did, for the flight's log.
@@ -199,13 +207,23 @@ pub struct Frame<'a> {
     pub paths: &'a [crate::path::Path],
     /// The rail's frame to the stage's (a path with flags bit 0).
     pub on_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
+    /// The scripts' shared random generator (DAT_1407535c0).
+    pub rng: &'a mut enemy::world::Lcg,
 }
 
 struct Calls<'a, 'b> {
     frame: &'a mut Frame<'b>,
     state: &'a mut State,
     events: Vec<Event>,
+    /// DAT_14072fe50: the 16-byte cell 3:66 answers with.
+    cell: [f32; 4],
 }
+
+/// Where the script reads `cell`.
+const CELL: u32 = 0x6000_2000;
+
+/// DAT_1405b4d30: 2^-32.
+const RANDOM_SCALE: f32 = 2.328_306_4e-10;
 
 impl Scripted {
     /// OBJ_INIT with the object, then OBJ_MAIN made for the next frames.
@@ -222,6 +240,7 @@ impl Scripted {
             frame,
             state: &mut me.state,
             events: Vec::new(),
+            cell: [0.; 4],
         };
         let init = instance.trigger(enemy::object::INIT);
         if init > 0 {
@@ -248,6 +267,7 @@ impl Scripted {
             frame,
             state: &mut self.state,
             events: Vec::new(),
+            cell: [0.; 4],
         };
         match script::tick_tree(&mut self.instance, main, &mut calls, BUDGET) {
             Exit::Halt => {}
@@ -336,6 +356,13 @@ impl Host for Calls<'_, '_> {
         self.frame.frame_time
     }
 
+    fn peek(&self, address: u32) -> Option<u32> {
+        let k = address.checked_sub(CELL)?;
+        (k % 4 == 0)
+            .then(|| self.cell.get(k as usize / 4).map(|v| v.to_bits()))
+            .flatten()
+    }
+
     fn trap_flags(&self, table: u16, index: u16) -> Option<u32> {
         flags(table, index)
     }
@@ -350,6 +377,27 @@ impl Host for Calls<'_, '_> {
         match (table, index) {
             // trap_frametime.
             (0, 3) => args[0] = Slot::float(self.frame.frame_time),
+            // trap_random_get (FUN_14041dbf0): `state / ((2^32 + n - 1) / n)`.
+            (0, 16) => {
+                let n = args[0].value;
+                if n == 0 {
+                    return Err(Fault::DivideByZero);
+                }
+                let state = self.frame.rng.step();
+                let step = (u64::from(n - 1) + 0x1_0000_0000) / u64::from(n);
+                args[0] = Slot::int((u64::from(state) / step) as u32 as i32);
+            }
+            // trap_random_getf (FUN_14041dc40).
+            (0, 17) => {
+                let state = self.frame.rng.step();
+                args[0] = Slot::float(state as f32 * RANDOM_SCALE * float(args[0]));
+            }
+            // trap_random_range (FUN_14041dc80).
+            (0, 18) => {
+                let (a, b) = (float(args[0]), float(args[1]));
+                let state = self.frame.rng.step();
+                args[0] = Slot::float((b - a) * state as f32 * RANDOM_SCALE + a);
+            }
             (3, _) => self.gummi(m, index, args)?,
             _ => return Err(Fault::Trap { table, index }),
         }
@@ -478,6 +526,23 @@ impl Calls<'_, '_> {
                     self.state.queued.remove(0);
                 }
                 self.state.queued.push((int(args[1]), float(args[2])));
+            }
+            // FUN_140227090 -> FUN_1401e6ba0: the object's place (obj+8;
+            // [I] a rail-relative object's is not turned, FUN_1401e8140).
+            66 => {
+                let p = self.frame.enemy.position;
+                self.cell = [p[0], p[1], p[2], 1.];
+                args[0] = Slot::address(CELL);
+            }
+            // FUN_1401e7240: obj+0x48 scaled by 0.
+            96 => self.state.stopped = true,
+            // FUN_140227790 -> FUN_140216ab0 (id, then the third and second
+            // arguments).
+            129 => {
+                if self.state.queued.len() == 4 {
+                    self.state.queued.remove(0);
+                }
+                self.state.queued.push((int(args[1]), float(args[3])));
             }
             // obj+0xd0.
             39 => args[0] = Slot::int(self.state.motion),

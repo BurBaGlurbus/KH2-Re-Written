@@ -217,22 +217,16 @@ impl Follower {
         let dir = path.direction(t);
         let up = path.up(t);
         if self.offset_on {
-            // FUN_1401404c0's frame from up and the direction.
+            // FUN_1401404c0 writes only the first row of an identity matrix:
+            // up x direction, normalised (FUN_140142080); the offset's y and
+            // z stay as they are (FUN_14013f900).
             let x = normalized([
                 up[1] * dir[2] - up[2] * dir[1],
                 up[2] * dir[0] - up[0] * dir[2],
                 up[0] * dir[1] - up[1] * dir[0],
             ]);
-            let y = [
-                dir[1] * x[2] - dir[2] * x[1],
-                dir[2] * x[0] - dir[0] * x[2],
-                dir[0] * x[1] - dir[1] * x[0],
-            ];
             let o = self.offset;
-            at = add(
-                at,
-                add(add(scale(x, o[0]), scale(y, o[1])), scale(dir, o[2])),
-            );
+            at = add(at, add(scale(x, o[0]), [0., o[1], o[2]]));
         }
         // FUN_140213ee0 at a frame time of 1: every other step the run
         // grows by twice the speed, and the distance looked up is the mean

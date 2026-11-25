@@ -187,6 +187,11 @@ pub struct Ship {
     /// Flag 0x4000: rolling; 0x80: a dodge runs.
     pub rolling: bool,
     pub dodging: bool,
+    /// Enemy shots that struck, and their damage in all ([U] the ship's HP,
+    /// FUN_14052e5d0 over the chosen ship's blocks into obj+0x570, is not
+    /// read).
+    pub hits_taken: u32,
+    pub damage_taken: i32,
 }
 
 /// FUN_140225f10 / FUN_140226120: a stat's factor, `stat / 100 + 1`
@@ -300,6 +305,21 @@ impl Ship {
         }
         // FUN_1401e94a0: the offset's z falls back into the plane.
         self.offset[2] += (0. - self.offset[2]) * 0.2;
+    }
+
+    /// FUN_1401ff340: an enemy shot's hit. While the invincibility runs
+    /// (flag 0x20) it does nothing; else the invincibility starts
+    /// (playerparam +0x6c) and the damage lands (FUN_140225e60 on the HP).
+    /// [U] The shield blocks (FUN_1401ffae0/af0), flags 0x400000 / 0x40000
+    /// / 0x10 and the HP's hit kinds are not modelled. True when it struck.
+    pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
+        if self.invincible > 0. {
+            return false;
+        }
+        self.invincible = p.hit_invincible;
+        self.hits_taken += 1;
+        self.damage_taken += damage;
+        true
     }
 
     /// The ship's roll about its forward axis: bank plus barrel roll

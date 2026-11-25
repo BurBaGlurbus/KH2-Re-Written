@@ -59,8 +59,11 @@ struct Flight {
     missile: Option<MissileParam>,
     /// Missile records 0..4, the enemies' guns'.
     enemy_missiles: Vec<Option<MissileParam>>,
-    /// Shots the enemies' guns fired.
+    /// Shots the enemies' guns fired, and those in flight (stage space).
     enemy_shots: u32,
+    enemy_flying: Vec<Shot>,
+    /// The scripts' random generator (DAT_1407535c0).
+    rng: enemy::world::Lcg,
     gun: Gun,
     shots: Vec<Shot>,
     shots_fired: u32,
@@ -291,6 +294,38 @@ fn tick(mut flight: ResMut<Flight>) {
         f.log.push(entry);
     }
     run_scripts(f, &frame);
+    // The enemy shots (FUN_14023d8d0) and their hits on the ship
+    // (FUN_14021ee20 -> FUN_1401ff340).
+    let ship_at = ship_place(f, &frame);
+    let mut struck = Vec::new();
+    {
+        let Flight {
+            enemy_flying,
+            ship,
+            param,
+            ..
+        } = &mut *f;
+        enemy_flying.retain_mut(|s| {
+            if !s.tick(1.) {
+                return false;
+            }
+            let d: f32 = (0..3).map(|k| (s.position[k] - ship_at[k]).powi(2)).sum();
+            if d.sqrt() <= HIT_REACH {
+                if ship.hit(param, s.damage) {
+                    struck.push(s.damage);
+                }
+                return false;
+            }
+            true
+        });
+    }
+    for damage in struck {
+        let tick = f.tick;
+        f.log.push(
+            serde_json::json!({"event":"gummi_ship_hit","tick":tick,"damage":damage,
+            "hits":f.ship.hits_taken,"damage_total":f.ship.damage_taken}),
+        );
+    }
     if f.tick.is_multiple_of(30) {
         let tick = f.tick;
         let on_paths: Vec<_> = f
@@ -642,6 +677,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 missile,
                 enemy_missiles,
                 enemy_shots: 0,
+                enemy_flying: Vec::new(),
+                rng: enemy::world::Lcg::default(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
                 shots_fired: 0,
@@ -813,6 +850,7 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
         frame_time: 1.,
         paths: &s.paths,
         on_rail: &on_rail,
+        rng: &mut f.rng,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
         return;
@@ -845,11 +883,32 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
             frame_time: 1.,
             paths: &script.paths,
             on_rail: &on_rail,
+            rng: &mut f.rng,
         };
         let events = s.tick(&mut view);
         script_events(f, *enemy, events);
-        // The enemy's guns (gb::GUN): [U] the shots are counted, not flown.
+        // The enemy's guns (gb::GUN), their shots (gb::ENEMY_SHOT).
         let volleys = s.guns(1.);
+        let e = &f.script.enemies[*enemy];
+        for v in &volleys {
+            let (Some(m), Some(w)) = (
+                v.record
+                    .and_then(|r| f.enemy_missiles.get(r as usize).copied().flatten()),
+                s.state.weapons.get(v.weapon),
+            ) else {
+                continue;
+            };
+            if let Some((muzzle, dir)) = gun_aim(e.position, s.state.facing, w, v.turn) {
+                f.enemy_flying.push(Shot {
+                    position: muzzle,
+                    direction: dir,
+                    speed: v.speed,
+                    accel: m.accel,
+                    life: m.life,
+                    damage: m.damage,
+                });
+            }
+        }
         if !volleys.is_empty() {
             let tick = f.tick;
             f.enemy_shots += volleys.len() as u32;
@@ -890,4 +949,39 @@ fn path_takers(library: &mut Library) -> std::collections::HashSet<i32> {
         .filter(|o| matches!(o.object_type, 3 | 4 | 8 | 13))
         .map(|o| o.object_id as i32)
         .collect()
+}
+
+/// FUN_1401f1b20 for an enemy's weapon, in stage space: the muzzle and the
+/// shot's direction. [I] The object's matrix (obj+0x68) is taken as its
+/// facing (obj+0x28) for the model's -Z, with +Y up: G_EX200's guns sit at
+/// (0, 0, -50) pointing (0, 0, -1), and an enemy that turns to the ship
+/// (3:10) shoots at it. A spread turns the direction about the up axis.
+fn gun_aim(
+    at: [f32; 3],
+    facing: [f32; 3],
+    w: &gummi::script::Weapon,
+    turn: f32,
+) -> Option<([f32; 3], [f32; 3])> {
+    let len = (facing[0] * facing[0] + facing[1] * facing[1] + facing[2] * facing[2]).sqrt();
+    if len == 0. {
+        return None;
+    }
+    let back = facing.map(|c| -c / len);
+    let up = [0., 1., 0.];
+    let side = [
+        up[1] * back[2] - up[2] * back[1],
+        up[2] * back[0] - up[0] * back[2],
+        up[0] * back[1] - up[1] * back[0],
+    ];
+    let world = |v: [f32; 4]| -> [f32; 3] {
+        std::array::from_fn(|k| side[k] * v[0] + up[k] * v[1] + back[k] * v[2])
+    };
+    let muzzle = world(w.offset);
+    let d = world(w.direction);
+    let (s, c) = turn.sin_cos();
+    let d = [d[0] * c + d[2] * s, d[1], -d[0] * s + d[2] * c];
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        .sqrt()
+        .max(f32::MIN_POSITIVE);
+    Some((std::array::from_fn(|k| at[k] + muzzle[k]), d.map(|c| c / n)))
 }
