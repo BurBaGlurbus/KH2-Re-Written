@@ -158,3 +158,15 @@ Not started, for these reasons; each stays open:
   change to measure, not a restructuring.
 - **Research probes out of the default members:** not done: the reorganization plan records the owner's decision
   D-5 to leave the probes where they are (`docs/repo-reorganization-plan.md`).
+
+## Stage 6: build and run
+
+`build.bat` (no Skate 3 flag any more) built the release launcher in 3 min 45 s from the working tree (which also held
+other people's uncommitted edits); `target\release` holds only `KH2RW Launcher.exe` (1.0.0). Started plainly, it
+reached its first frame (launcher decoded in 252 ms, menu sounds loaded) and was closed. Started as
+`KH2RW Launcher.exe room ... area-tt05-01.json --frames 400`, it loaded the Twilight Town room ("Test room ready"),
+ran its 400 frames and exited with 0.
+
+Verdict: stages 1 to 3 PASS; stage 4 PARTIAL (what was done is PASS against the base runs); stage 5 NOT RUN.
+Next task: the items left open above, starting with the four `test_room` files still on `use super::*` and the
+three minigame statics, once the files holding other people's edits are committed.
