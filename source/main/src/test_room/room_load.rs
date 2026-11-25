@@ -797,6 +797,68 @@ fn ability_source(
     })
 }
 
+/// What the camp, journal and music decode into on their own thread.
+type Background = std::thread::JoinHandle<
+    Result<
+        (
+            Option<super::camp_load::CampSource>,
+            Option<super::camp_load::JournalSource>,
+            Option<[Vec<u8>; 2]>,
+        ),
+        String,
+    >,
+>;
+
+/// The camp, journal and music decode on a thread of their own while the
+/// rest loads: they need only the archives and their locators.
+fn start_background(
+    source: &Arc<ProbeSource>,
+    battle: &[u8],
+    system: &[u8],
+    config: &Config,
+) -> Background {
+    let (source, battle, system) = (source.clone(), battle.to_vec(), system.to_vec());
+    let (camp_l, journal_l) = (config.camp.clone(), config.journal.clone());
+    let (menu, music_l) = (config.menu.clone(), config.music.clone());
+    std::thread::spawn(move || -> Result<_, String> {
+        let fail = |e: Box<dyn std::error::Error>| e.to_string();
+        let camp = match (&camp_l, &menu) {
+            (Some(l), Some(m)) => {
+                Some(load_camp_source(&source, l, m, &battle, &system).map_err(fail)?)
+            }
+            _ => None,
+        };
+        let journal = match (&journal_l, &menu, &camp) {
+            (Some(j), Some(m), Some(_)) => {
+                Some(load_journal(&source, j, &m.messages, &system).map_err(fail)?)
+            }
+            _ => None,
+        };
+        let music = match &music_l {
+            Some(m) => Some([
+                sound::load_bank(
+                    &source,
+                    &m.field.index,
+                    m.field.ordinal,
+                    m.field.name_hash,
+                    None,
+                )
+                .map_err(fail)?,
+                sound::load_bank(
+                    &source,
+                    &m.battle.index,
+                    m.battle.ordinal,
+                    m.battle.name_hash,
+                    None,
+                )
+                .map_err(fail)?,
+            ]),
+            None => None,
+        };
+        Ok((camp, journal, music))
+    })
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1022,48 +1084,7 @@ pub fn load(
     });
     // The camp, journal and music decode on a thread of their own while the
     // rest loads: they need only the archives and their locators.
-    let background = {
-        let (source, battle, system) = (source.clone(), battle.clone(), system.clone());
-        let (camp_l, journal_l) = (config.camp.clone(), config.journal.clone());
-        let (menu, music_l) = (config.menu.clone(), config.music.clone());
-        std::thread::spawn(move || -> Result<_, String> {
-            let fail = |e: Box<dyn std::error::Error>| e.to_string();
-            let camp = match (&camp_l, &menu) {
-                (Some(l), Some(m)) => {
-                    Some(load_camp_source(&source, l, m, &battle, &system).map_err(fail)?)
-                }
-                _ => None,
-            };
-            let journal = match (&journal_l, &menu, &camp) {
-                (Some(j), Some(m), Some(_)) => {
-                    Some(load_journal(&source, j, &m.messages, &system).map_err(fail)?)
-                }
-                _ => None,
-            };
-            let music = match &music_l {
-                Some(m) => Some([
-                    sound::load_bank(
-                        &source,
-                        &m.field.index,
-                        m.field.ordinal,
-                        m.field.name_hash,
-                        None,
-                    )
-                    .map_err(fail)?,
-                    sound::load_bank(
-                        &source,
-                        &m.battle.index,
-                        m.battle.ordinal,
-                        m.battle.name_hash,
-                        None,
-                    )
-                    .map_err(fail)?,
-                ]),
-                None => None,
-            };
-            Ok((camp, journal, music))
-        })
-    };
+    let background = start_background(source, &battle, &system, &config);
     let ability_source = ability_source(sstm_bytes, sstm_offset, &system, &battle)?;
     let (params, prty_index, prty_offset) =
         player_params(&objects, &config.player_object_name, pref, &sstm)?;
