@@ -925,21 +925,20 @@ pub fn created_spells() -> Vec<CreatedSpell> {
         .zip(set.numbered_spells().unwrap_or_default())
         .map(|(s, n)| {
             // Its hits take its own copy of the row they name among the
-            // program's, else of the program's first.
-            let first = n.attacks.first().map_or(0, |a| a.1);
-            let row = |like: &data::creations::Pointer| match like {
-                data::creations::Pointer::Number(r) => {
-                    n.attacks.iter().find(|a| a.0 == *r).map_or(first, |a| a.1)
-                }
-                data::creations::Pointer::Name(_) => first,
-            };
+            // program's, else of the program's first; a hit with hit
+            // effects of its own, its own copy of that (`hit_row`).
             CreatedSpell {
                 magic_type: n.magic_type,
                 base: s.base,
                 attacks: n.attacks.clone(),
                 numbers: s.numbers.clone(),
                 name: s.name.clone(),
-                hits: s.hits.iter().map(|h| (h.clone(), row(&h.like))).collect(),
+                hits: s
+                    .hits
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| (h.clone(), n.hit_row(i, &h.like)))
+                    .collect(),
                 timeline: s.timeline.clone(),
                 programs: s.programs.clone(),
             }

@@ -106,9 +106,13 @@ impl Source {
     }
 
     /// Every bone's model-space matrix at its own time `t` (60ths, held at
-    /// the end).
+    /// the end). A motion's keys run at 60 a second whatever frame rate it
+    /// declares (Sora's sets declare 30: attack 151's window is 0..24, its
+    /// keys 0..48), as the test room samples them (`clip_for`: the first
+    /// key is the first frame times 60 / fps, then one key a tick).
     fn pose(&self, skin: &Skinning, t: f32) -> io::Result<Vec<Matrix>> {
-        let frame = (self.first + t.max(0.) * self.fps / 60.).min(self.last);
+        let scale = 60. / self.fps;
+        let frame = (self.first * scale + t.max(0.)).min(self.last * scale);
         let (matrices, _) = skin.evaluated_matrices(&self.motion, frame)?;
         Ok(matrices
             .iter()

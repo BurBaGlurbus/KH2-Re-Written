@@ -84,6 +84,36 @@ pub struct Hit {
     /// sphere or oval); the hit is then not a weapon window but the
     /// rewrite's move runner's. [rewrite design]
     pub shape: Option<HitShape>,
+    /// What it does to the enemy it hits, over the copied row's.
+    pub on_hit: OnHit,
+}
+
+/// What a created hit does to the enemy it hits, where it differs from the
+/// row it copies (none keeps the row's). The row's fields are written only
+/// into the created hit's own copies of the row (`add_attack`), so the
+/// game's attacks keep theirs. [rewrite design: Mythril Studio's hit
+/// inspector]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OnHit {
+    /// The reaction (`battle_tables::Attack::reaction`, +0x0a): 0 none, 1
+    /// push back, 2 flinch, 3 flinch and push back, 4 knock away, 14 big
+    /// stagger (`player::combat::reaction_class`).
+    pub reaction: Option<u8>,
+    /// KB1 (+0x0c): the knock slide's strength, or a blow's throw up.
+    pub knockback: Option<i16>,
+    /// KB2 (+0x0e): a blow's throw back.
+    pub throw: Option<i16>,
+    /// Interval (+0x26): ticks before it may hit the same enemy again (0
+    /// once).
+    pub interval: Option<u8>,
+    /// Ticks the room holds still when it lands: no row has such a field;
+    /// the rewrite's move runner holds the room (`move_runner::Runner`).
+    pub hit_stop: Option<u8>,
+    /// HpDrain (+0x2f): HP Sora gets back when it lands (FUN_1403d1730).
+    pub hp_back: Option<u8>,
+    /// DriveDrain (+0x29): Drive gauge Sora gains when it lands on an
+    /// enemy (FUN_1403a8800: x0.75 on a small one, in full on a boss).
+    pub drive: Option<u8>,
 }
 
 /// Where a placed part of a move sits: at the caster's feet, in the
@@ -94,8 +124,14 @@ pub struct Hit {
 pub enum MoveAnchor {
     #[default]
     Caster,
+    /// The enemy Sora last hit (at its feet), while that hit was at most
+    /// this many ticks ago; without one the part is not placed (a hit) or
+    /// sits on Sora (an effect). [rewrite design: Mythril Studio's Last hit]
+    LastHit(u16),
     Hand,
     Tip,
+    /// Halfway along the Keyblade, between the hand and the tip.
+    Shaft,
     Bone(u16),
     Hit(u16),
 }
@@ -110,8 +146,11 @@ impl MoveAnchor {
                 .map(Self::Bone),
             serde_json::Value::String(s) => match s.to_ascii_lowercase().as_str() {
                 "caster" | "feet" | "root" => Some(Self::Caster),
+                // (Its time is the block's `within`: the recipe reader.)
+                "last hit" | "last_hit" => Some(Self::LastHit(120)),
                 "hand" => Some(Self::Hand),
                 "tip" | "blade" => Some(Self::Tip),
+                "shaft" => Some(Self::Shaft),
                 other => match other.strip_prefix("hit ") {
                     // "hit 1" is the first hit.
                     Some(n) => n
@@ -135,8 +174,10 @@ impl MoveAnchor {
     pub fn word(self) -> serde_json::Value {
         match self {
             Self::Caster => "caster".into(),
+            Self::LastHit(_) => "last hit".into(),
             Self::Hand => "hand".into(),
             Self::Tip => "tip".into(),
+            Self::Shaft => "shaft".into(),
             Self::Bone(n) => n.into(),
             Self::Hit(n) => format!("hit {}", n + 1).into(),
         }
@@ -156,6 +197,26 @@ pub struct HitShape {
     /// A hit that flies (a projectile): none for one that stays on its
     /// anchor.
     pub travel: Option<Travel>,
+    /// A capsule: the volume runs from its anchor (with the offset) to
+    /// this place on the caster (the blade's tip for one along the
+    /// Keyblade), tested as a row of spheres of its radius, as the game
+    /// tests the Keyblade's own. None: one sphere or oval. [rewrite design]
+    pub to: Option<MoveAnchor>,
+}
+
+/// The centres of a capsule's spheres from `a` to `b` of `radius`: one
+/// at each end and enough between that each overlaps the next by half
+/// (at most 12).
+pub fn capsule_centres(a: [f32; 3], b: [f32; 3], radius: f32) -> Vec<[f32; 3]> {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let n = ((len / radius.max(1.)).ceil() as usize).clamp(1, 11);
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
+        })
+        .collect()
 }
 
 /// How a flying hit moves over its window: from where it starts, `speed`
@@ -333,6 +394,10 @@ pub struct MoveTimeline {
     pub pushes: Vec<MovePush>,
     pub rules: Vec<MoveRule>,
     pub camera: Vec<MoveCamera>,
+    /// "Last hit" windows: what the move does to the enemy Sora last hit.
+    pub last_hit: Vec<MoveLastHit>,
+    /// What the move's hits start where they land (a hit's `on_hit`).
+    pub landings: Vec<MoveLanding>,
 }
 
 impl MoveTimeline {
@@ -342,7 +407,110 @@ impl MoveTimeline {
             && self.pushes.is_empty()
             && self.rules.is_empty()
             && self.camera.is_empty()
+            && self.last_hit.is_empty()
+            && self.landings.is_empty()
     }
+}
+
+/// What one of the move's hits (`hit`, its place among the hits the move
+/// keeps) starts each time it lands on an enemy, at the enemy: an effect
+/// file's elements, a bank's sound, a white screen flash over `flash`
+/// ticks and a camera shake (strength, ticks). [rewrite design: Mythril
+/// Studio's On hit section, carried by the rewrite's move runner]
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MoveLanding {
+    pub hit: u16,
+    pub effect: Option<LandingEffect>,
+    /// Bank, sound and volume.
+    pub sound: Option<(u16, u16, f32)>,
+    pub flash: u8,
+    pub shake: Option<(f32, u16)>,
+}
+
+/// An effect started where a hit lands: its file, one element by its place
+/// (none: every element) and its size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LandingEffect {
+    pub file: String,
+    pub element: Option<u16>,
+    pub scale: f32,
+}
+
+/// A "Last hit" window: while it runs, if the enemy Sora last hit (with any
+/// attack) was hit at most `within` ticks ago, the move acts on that enemy
+/// for the rest of the window; with none, it does nothing. A pull stops
+/// `near` its goal; Sora homing in moves at most `speed` units a tick and
+/// stops `near` the enemy. Only created moves have one, so the game's own
+/// attacks never act on the last-hit enemy. [rewrite design: Mythril
+/// Studio's Last hit node]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveLastHit {
+    pub frames: [i16; 2],
+    pub within: u16,
+    pub act: LastHitAct,
+    pub speed: f32,
+    pub near: f32,
+    /// Which enemy it acts on.
+    pub pick: LastHitPick,
+    /// What a pulled or held enemy does when the window ends.
+    pub release: Release,
+    /// The condition is asked every tick, not once: the window stops acting
+    /// while no hit is recent enough and acts again once one is.
+    pub every: bool,
+}
+
+/// Which enemy a "Last hit" window acts on once Sora's last hit is recent
+/// enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LastHitPick {
+    /// The one that hit struck.
+    #[default]
+    LastHit,
+    /// The locked target (none locked: the one last hit).
+    Locked,
+    /// The enemy nearest Sora.
+    Nearest,
+    /// Every enemy Sora hit within the window's time.
+    AllHit,
+}
+
+/// What a pulled or held enemy does when its "Last hit" window ends.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Release {
+    /// It is let go where it is (its own moves and gravity take over).
+    #[default]
+    LetGo,
+    /// It is dropped to the floor under it at once.
+    Drop,
+    /// It is thrown along Sora's facing at this many units a tick.
+    Fling(f32),
+    /// It is knocked down (the game's knock away reaction).
+    KnockDown,
+}
+
+/// What a "Last hit" window does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LastHitAct {
+    /// The enemy is drawn to a place: `to` (Sora, his hand, the Keyblade's
+    /// shaft or tip, a bone) plus `offset` (side, up, forward in Sora's
+    /// facing), followed as it moves, or (`fixed`) left where it was when
+    /// the pull began. It gets there over `ticks` (0 at once) and is held
+    /// there until the window ends.
+    Pull {
+        to: MoveAnchor,
+        offset: [f32; 3],
+        fixed: bool,
+        ticks: u16,
+    },
+    /// Sora moves toward the enemy, turned to face it.
+    Home,
+    /// Sora is put `near` the enemy at once (on his side of it), turned to
+    /// face it, as the window first acts.
+    Teleport,
+    /// Sora turns to face the enemy for the rest of the window.
+    Face,
+    /// The enemy is held where it was as the window first acted.
+    Hold,
 }
 
 /// The frame trigger that plays a sound (FUN_14040dd70 case 8).
@@ -548,6 +716,50 @@ pub struct SpellNumbers {
     pub attacks: Vec<(u16, u16)>,
     /// Each tier: the tier, its own command, and the command it copies.
     pub tiers: Vec<(u8, u16, u16)>,
+    /// Each of the timeline's hits with hit effects, a hit stop or an On
+    /// hit of its own: its own copy of the spell's row it hits with, so its
+    /// reaction, knockback, throw and hits again are its own and the move
+    /// runner knows it by its row (0: it hits with the spell's row).
+    /// [rewrite design]
+    pub hit_rows: Vec<u16>,
+}
+
+impl SpellNumbers {
+    /// The spell's own row a timeline hit copies: its copy of the program's
+    /// row the hit names (`like`), else of the program's first.
+    pub fn spell_row(&self, like: &Pointer) -> u16 {
+        let first = self.attacks.first().map_or(0, |a| a.1);
+        match like {
+            Pointer::Number(r) => self
+                .attacks
+                .iter()
+                .find(|a| a.0 == *r)
+                .map_or(first, |a| a.1),
+            Pointer::Name(_) => first,
+        }
+    }
+
+    /// The row timeline hit `index` hits with: its own copy when it has
+    /// one, else the spell's row.
+    pub fn hit_row(&self, index: usize, like: &Pointer) -> u16 {
+        match self.hit_rows.get(index).copied() {
+            Some(own) if own != 0 => own,
+            _ => self.spell_row(like),
+        }
+    }
+}
+
+impl OnHit {
+    /// Whether it changes a field of the row it is written into (a hit
+    /// stop is the move runner's, not the row's).
+    pub fn changes_row(&self) -> bool {
+        self.reaction.is_some()
+            || self.knockback.is_some()
+            || self.throw.is_some()
+            || self.interval.is_some()
+            || self.hp_back.is_some()
+            || self.drive.is_some()
+    }
 }
 
 /// The numbers given to a new ability.
@@ -736,13 +948,43 @@ fn attack_rows(atkp: &[u8]) -> io::Result<(usize, u16)> {
 /// `atkp` with a copy of every row of attack `like` added under the id
 /// `id`, with the hit's changes.
 fn add_attack(atkp: &[u8], hit: &Hit, like: u16, id: u16) -> io::Result<Vec<u8>> {
-    copy_rows(
+    let mut out = copy_rows(
         atkp,
         like,
         id,
         &|_, old| hit.power.unwrap_or(old),
         hit.element,
-    )
+    )?;
+    // What it does to the enemy, in its own copies only (the new id's).
+    let on = hit.on_hit;
+    let (count, _) = attack_rows(&out)?;
+    for row in out[8..8 + count * ATTACK_ROW]
+        .as_chunks_mut::<ATTACK_ROW>()
+        .0
+    {
+        if u16::from_le_bytes([row[2], row[3]]) != id {
+            continue;
+        }
+        if let Some(r) = on.reaction {
+            row[0x0a] = r;
+        }
+        if let Some(k) = on.knockback {
+            row[0x0c..0x0e].copy_from_slice(&k.to_le_bytes());
+        }
+        if let Some(t) = on.throw {
+            row[0x0e..0x10].copy_from_slice(&t.to_le_bytes());
+        }
+        if let Some(n) = on.interval {
+            row[0x26] = n;
+        }
+        if let Some(n) = on.drive {
+            row[0x29] = n;
+        }
+        if let Some(n) = on.hp_back {
+            row[0x2f] = n;
+        }
+    }
+    Ok(out)
 }
 
 /// `atkp` with a copy of every row of attack `like` added under the id
@@ -883,8 +1125,14 @@ fn held_weapon(
     frames: usize,
 ) -> io::Result<Vec<u8>> {
     let selected = crate::motion::read_anb(slot, 0).map_err(|e| invalid(e.to_string()))?;
-    let (start, ..) = selected.motion.frame_window()?;
-    let (matrices, _) = skin.evaluated_matrices(&selected.motion, start)?;
+    // Its first key (keys run at 60 a second, `motion_mix::Source::pose`).
+    let (start, _, fps, _) = selected.motion.frame_window()?;
+    let fps = if (1. ..=240.).contains(&fps) {
+        fps
+    } else {
+        60.
+    };
+    let (matrices, _) = skin.evaluated_matrices(&selected.motion, start * 60. / fps)?;
     let held: Vec<crate::clip_import::Matrix> = matrices
         .iter()
         .map(|m| std::array::from_fn(|i| m[i / 4][i % 4]))
@@ -1186,14 +1434,13 @@ impl Set {
                 continue;
             }
             files.push(file);
+            // A language the installed game does not have (no file, or one
+            // that is not a message file) is passed over, as `apply` passes
+            // over writing to it.
             let Ok(bytes) = read(file) else { continue };
-            let archive = bar::parse_bar(&bytes)?;
-            let highest = message::read_messages(messages_of(&archive)?)?
-                .entries
-                .iter()
-                .map(|m| m.id as u16 & 0x7fff)
-                .max()
-                .unwrap_or(0);
+            let Ok(highest) = highest_message(&bytes) else {
+                continue;
+            };
             next = next.max(highest + 1);
         }
         if next == 0 && !files.is_empty() {
@@ -1266,6 +1513,22 @@ impl Set {
                     .checked_add(1)
                     .ok_or_else(|| invalid("no attack row id is left"))?;
             }
+            let mut hit_rows = Vec::with_capacity(s.hits.len());
+            for (i, hit) in s.hits.iter().enumerate() {
+                // (A hit stop or an On hit is found by the hit's row, so a
+                // hit with one gets a row of its own too.)
+                let own = hit.on_hit.changes_row()
+                    || hit.on_hit.hit_stop.is_some()
+                    || s.timeline.landings.iter().any(|l| usize::from(l.hit) == i);
+                if own && !attacks.is_empty() {
+                    hit_rows.push(*next_attack);
+                    *next_attack = next_attack
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("no attack row id is left"))?;
+                } else {
+                    hit_rows.push(0);
+                }
+            }
             out.push(SpellNumbers {
                 magic_type,
                 command,
@@ -1273,6 +1536,7 @@ impl Set {
                 name: *next_message,
                 attacks,
                 tiers,
+                hit_rows,
             });
             *next_message += 1;
         }
@@ -1851,7 +2115,8 @@ fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec
         // Kind 1: tested against the current target only.
         record[1] = 1;
     }
-    let ptya = insert_record(&ptya, a.record_set, index, &record)?;
+    let at = ahead_of(&ptya, offset, index, &record);
+    let ptya = insert_record(&ptya, a.record_set, at, &record)?;
     for item in &mut archive.items {
         match &item.name_bytes {
             b"atkp" => item.data = BarData::Bytes(atkp.clone()),
@@ -1861,6 +2126,26 @@ fn battle_with(battle: &[u8], a: &AttackCreation, n: &Numbers) -> io::Result<Vec
     }
     archive.layout = None;
     Ok(bar::write_bar(&archive))
+}
+
+/// Where a created record goes in its set: before its `like` (`index`),
+/// or before the first record ahead of that one which the game's chooser
+/// could play in its place (record +1 is 1-3, the same ground or air and
+/// finisher kind, no ability of its own). The game plays the first record
+/// that fits in list order, so without this an earlier game attack of the
+/// same kind (ground-finisher-1 before ground-finisher-2, any enemy in
+/// reach) would always win and the created attack never play.
+fn ahead_of(ptya: &[u8], offset: usize, index: usize, record: &[u8; RECORD]) -> usize {
+    let kind =
+        |r: &[u8]| u32::from_le_bytes(r[4..8].try_into().unwrap()) & (FLAG_AIR | FLAG_FINISHER);
+    let wanted = kind(record);
+    (0..index)
+        .find(|&i| {
+            let at = offset + 4 + i * RECORD;
+            let r = &ptya[at..at + RECORD];
+            (1..=3).contains(&r[1]) && kind(r) == wanted && r[0x40..0x42] == [0, 0]
+        })
+        .unwrap_or(index)
 }
 
 /// The message list in a system message file (its one filled entry).
@@ -1923,8 +2208,24 @@ fn system_with(system: &[u8], u: &Unlock, n: &AbilityNumbers) -> io::Result<Vec<
     Ok(with_entry(archive, Some(b"item"), out))
 }
 
+/// The highest message id of a system message file.
+fn highest_message(file: &[u8]) -> io::Result<u16> {
+    let archive = bar::parse_bar(file)?;
+    Ok(message::read_messages(messages_of(&archive)?)?
+        .entries
+        .iter()
+        .map(|m| m.id as u16 & 0x7fff)
+        .max()
+        .unwrap_or(0))
+}
+
 /// A system message file with new messages: each an id and its text.
 fn messages_with(file: &[u8], texts: &[(u16, &String)]) -> io::Result<Vec<u8>> {
+    if file.is_empty() {
+        return Err(invalid(
+            "the installed game has no message file in this language; its text is left out",
+        ));
+    }
     let archive = bar::parse_bar(file)?;
     let mut changes = Vec::with_capacity(texts.len());
     for (id, text) in texts {
@@ -2009,6 +2310,20 @@ fn spell_battle_with(battle: &[u8], s: &SpellCreation, n: &SpellNumbers) -> io::
             (u32::from(old) * percent(sub) / 100).min(u32::from(u16::MAX)) as u16
         };
         atkp = copy_rows(&atkp, like, id, &power, s.element)?;
+    }
+    // Timeline hits with hit effects of their own: a copy of the spell's
+    // row each hits with, with its changes (its power and element stay
+    // the spell's).
+    for (i, hit) in s.hits.iter().enumerate() {
+        let Some(own) = n.hit_rows.get(i).copied().filter(|r| *r != 0) else {
+            continue;
+        };
+        let plain = Hit {
+            power: None,
+            element: None,
+            ..hit.clone()
+        };
+        atkp = add_attack(&atkp, &plain, n.spell_row(&hit.like), own)?;
     }
     for item in &mut archive.items {
         match &item.name_bytes {
@@ -2646,6 +2961,7 @@ mod tests {
             power: Some(200),
             element: None,
             shape: None,
+            on_hit: OnHit::default(),
         };
         let shape = hit_source(&set, 130).map_or(0, |s| s.1);
         assert_eq!(shape, 7);
@@ -2738,5 +3054,101 @@ mod tests {
         assert_eq!((stats[1].id, stats[1].strength, stats[1].magic), (8, 42, 1));
         assert_eq!(stats[1].ability, 400);
         assert_eq!(rows[0], item_table::read(table).unwrap()[0]);
+    }
+
+    /// A hit's reaction, knockback, throw and interval are written into its
+    /// own copies of the row it is like (each sub-row), and the game's own
+    /// rows stay byte for byte as they were; a hit with none set copies the
+    /// row as it is.
+    #[test]
+    fn hit_effects_change_only_the_created_rows() {
+        let row = |sub: u8, id: u16| {
+            let mut r = [0u8; ATTACK_ROW];
+            r[0] = sub;
+            r[2..4].copy_from_slice(&id.to_le_bytes());
+            r[6..8].copy_from_slice(&100u16.to_le_bytes());
+            r[0x0a] = 3;
+            r[0x0c..0x0e].copy_from_slice(&20i16.to_le_bytes());
+            r[0x26] = 0;
+            r
+        };
+        let mut atkp = vec![0u8, 0, 0, 0, 3, 0, 0, 0];
+        for r in [row(0, 130), row(1, 130), row(0, 131)] {
+            atkp.extend(r);
+        }
+        atkp.extend([9, 9, 9, 9]);
+        let mut hit = Hit {
+            frames: [8, 20],
+            like: Pointer::Number(130),
+            power: None,
+            element: None,
+            shape: None,
+            on_hit: OnHit {
+                reaction: Some(4),
+                knockback: Some(-12),
+                throw: Some(6),
+                interval: Some(5),
+                hit_stop: Some(4),
+                hp_back: Some(3),
+                drive: Some(7),
+            },
+        };
+        let out = add_attack(&atkp, &hit, 130, 2000).unwrap();
+        assert_eq!(out[8..8 + 3 * ATTACK_ROW], atkp[8..8 + 3 * ATTACK_ROW]);
+        assert_eq!(out[out.len() - 4..], [9, 9, 9, 9]);
+        let rows = out[8..out.len() - 4].as_chunks::<ATTACK_ROW>().0;
+        assert_eq!(rows.len(), 5);
+        for (sub, new) in rows[3..].iter().enumerate() {
+            assert_eq!(
+                (new[0], u16::from_le_bytes([new[2], new[3]])),
+                (sub as u8, 2000)
+            );
+            assert_eq!(new[0x0a], 4);
+            assert_eq!(i16::from_le_bytes([new[0x0c], new[0x0d]]), -12);
+            assert_eq!(i16::from_le_bytes([new[0x0e], new[0x0f]]), 6);
+            assert_eq!(new[0x26], 5);
+            assert_eq!((new[0x29], new[0x2f]), (7, 3));
+            assert_eq!(new[6..8], 100u16.to_le_bytes());
+        }
+        hit.on_hit = OnHit::default();
+        let plain = add_attack(&atkp, &hit, 130, 2000).unwrap();
+        let rows = plain[8..plain.len() - 4].as_chunks::<ATTACK_ROW>().0;
+        assert_eq!(rows[3][4..], row(0, 130)[4..]);
+        assert_eq!(rows[4][4..], row(1, 130)[4..]);
+    }
+
+    /// Synthetic: a created ground finisher goes ahead of the first game
+    /// record the chooser could play in its place (ground-finisher-1, any
+    /// enemy), not just before its `like` (ground-finisher-2); an ability
+    /// attack, an air one and one only the game's code plays are passed.
+    #[test]
+    fn a_created_attack_goes_ahead_of_its_rivals() {
+        let rec = |id: u8, chosen: u8, flags: u32, ability: u16| {
+            let mut r = [0u8; RECORD];
+            r[0] = id;
+            r[1] = chosen;
+            r[4..8].copy_from_slice(&flags.to_le_bytes());
+            r[0x40..0x42].copy_from_slice(&ability.to_le_bytes());
+            r
+        };
+        let set = [
+            rec(0, 1, 0, 0),
+            rec(26, 2, FLAG_FINISHER, 94),
+            rec(9, 2, FLAG_FINISHER | FLAG_AIR, 0),
+            rec(37, 0, FLAG_FINISHER, 0),
+            rec(2, 2, FLAG_FINISHER, 0),
+            rec(3, 3, FLAG_FINISHER, 0),
+        ];
+        let mut ptya = (set.len() as u32).to_le_bytes().to_vec();
+        for r in &set {
+            ptya.extend(r);
+        }
+        let created = rec(200, 3, FLAG_FINISHER, 300);
+        assert_eq!(ahead_of(&ptya, 0, 5, &created), 4);
+        // Going ahead of ground-finisher-1 itself: nothing is ahead of it.
+        assert_eq!(ahead_of(&ptya, 0, 4, &created), 4);
+        // An air finisher goes ahead of the air one.
+        let air = rec(201, 2, FLAG_FINISHER | FLAG_AIR, 300);
+        assert_eq!(ahead_of(&ptya, 0, 5, &air), 2);
     }
 }

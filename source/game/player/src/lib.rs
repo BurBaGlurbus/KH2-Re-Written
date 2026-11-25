@@ -696,6 +696,12 @@ pub struct Player {
     /// summed into the movement by FUN_1403b89a0 before collision); taken
     /// once.
     pub push: [f32; 3],
+    /// The rewrite's move runner holds Sora's height: a created attack with
+    /// an up or down push plays, from its first such push to its motion's
+    /// end. A rising push then lifts a ground attack off the floor as a
+    /// climbing root does, and gravity holds as under a no-gravity range.
+    /// The game's own moves never set it. [rewrite design]
+    pub move_hover: bool,
     /// Lion Sora's dash numbers: set while the body is kind 7 (P_LK100),
     /// None otherwise.
     pub lion_tuning: Option<lion::Tuning>,
@@ -883,6 +889,7 @@ impl Player {
             scripted_air: false,
             hang: None,
             push: [0.; 3],
+            move_hover: false,
             lion_tuning: None,
             lion: None,
             merman_tuning: None,

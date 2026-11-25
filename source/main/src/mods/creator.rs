@@ -506,11 +506,16 @@ mod tests {
                 .unwrap(),
         )]);
         let set = motion_set();
+        // A language the game does not have: no file, or (French here) a
+        // file that is not a message list. Both are passed over; the
+        // creation still numbers and writes its ability.
+        let not_messages = archive(vec![(2, b"font", vec![0; 16])]);
         let installed = |path: &str| -> std::io::Result<Vec<u8>> {
             match path {
                 "00battle.bin" => Ok(battle.clone()),
                 "03system.bin" => Ok(system.clone()),
                 "msg/us/sys.bar" => Ok(sys.clone()),
+                "msg/fr/sys.bar" => Ok(not_messages.clone()),
                 path if path.starts_with("msg/") => Err(std::io::ErrorKind::NotFound.into()),
                 _ => Ok(set.clone()),
             }

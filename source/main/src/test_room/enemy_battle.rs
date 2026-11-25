@@ -1518,6 +1518,13 @@ fn pass_shouts(game: &mut Game, actors: &mut [super::enemy_gallery::GalleryActor
 }
 
 pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
+    // What created hits start where they landed, as they land (a hit stop
+    // or not).
+    super::move_runner::land(&mut game);
+    // A created hit's hit stop holds the enemies with Sora (`simulate`).
+    if game.move_runner.holding() {
+        return;
+    }
     let tick = game.tick.saturating_sub(1);
     let forward_kinematics_only = gallery.forward_kinematics_only;
     let Some(rt) = game.enemy.as_mut() else {
@@ -1720,10 +1727,13 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 // FUN_1403b9090 → FUN_14040ad70: Sora and the actor push
                 // each other apart by weight. [I] Once a tick after the
                 // actor moved; the pushed positions skip the wall sweep.
+                // (Not while a created move's Last hit pull holds it on
+                // Sora, `move_runner`.)
                 if battle.brain.alive()
                     && !battle.brain.gone()
                     && battle.brain.pushes_sora()
                     && !game.sora.player.dead()
+                    && !game.move_runner.held.contains(&actor.id)
                 {
                     let mut sora = super::actor_push::sora(
                         &game.sora_obj_shapes,

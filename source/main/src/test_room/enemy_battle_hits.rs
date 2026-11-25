@@ -161,6 +161,8 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         ],
         members: game.party.iter().map(|m| m.sound_weapon()).collect(),
     };
+    // Created moves' Last hit pulls, their goals on Sora as he now stands.
+    let pulls = super::move_runner::pull_goals(game);
     let Game {
         sora: Fighter { player, vitals, .. },
         clips,
@@ -432,7 +434,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         })
         .collect();
     let damage_motion = (10..=39).contains(&player.motion_id(clips));
-    for actor in actors {
+    for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
             continue;
         };
@@ -725,6 +727,13 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 }
                 if v.member.is_none() {
                     player.connected = true;
+                    // A created hit's hit stop and On hit, at the enemy's
+                    // middle (`move_runner`). [rewrite design]
+                    let middle = battle.brain.position();
+                    move_runner.landed(v.atkp, [middle[0], middle[1] + 60., middle[2]]);
+                    // The enemy last hit, for created moves' Last hit
+                    // windows and parts (`move_runner`). [rewrite design]
+                    move_runner.struck(actor.id, tick);
                     // FUN_1403d1730: ATKP +0x2f comes back as HP (vt+0xe8,
                     // FUN_1403a75f0 -> FUN_1403d5e50).
                     vitals.hp =
@@ -1331,6 +1340,176 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             if !direct {
                 battle.brain.attack_reached_player(script_slot, atkp);
             }
+        }
+    }
+    // Created moves' Last hit pulls draw the enemies they act on toward
+    // their goals, the rest of the way over the ticks left (then held
+    // there), stopped by the map's walls and kept above its floor; a window
+    // that ended lets its enemies go as it says; and where every live enemy
+    // stands is kept for the windows' next tick (the enemy last hit's too:
+    // none once it is gone or defeated). [rewrite design]
+    move_runner.last_hit_at = None;
+    move_runner.held.clear();
+    move_runner.enemies.clear();
+    let releases = std::mem::take(&mut move_runner.releases);
+    let last = move_runner.last_hit.map(|l| l.0);
+    // The room's own enemy (`room_enemy::combat_tick` records it).
+    let room = super::magic_room::ROOM_ENEMY;
+    {
+        let e = &mut rt.enemy;
+        if rt.enabled && !e.gone && e.alive() {
+            let mine: Vec<_> = pulls.iter().filter(|p| p.who == room).collect();
+            let at = Vec3::from_array(e.position);
+            let to = pulled(at, &mine, world);
+            if to != at {
+                e.position = to.to_array();
+            }
+            if let Some(g) = mine.first()
+                && tick.is_multiple_of(4)
+            {
+                event(
+                    log,
+                    serde_json::json!({"event":"move_pull","tick":tick,"enemy":room,
+                    "at":e.position,"goal":g.goal,"left":g.left}),
+                );
+            }
+            for (_, how, facing) in releases.iter().filter(|r| r.0 == room) {
+                let_go_shadow(e, *how, *facing, world);
+                event(
+                    log,
+                    serde_json::json!({"event":"move_release","tick":tick,"enemy":room,
+                    "how":format!("{how:?}"),"at":e.position}),
+                );
+            }
+            move_runner.enemies.push((room, e.position));
+            if last == Some(room) {
+                move_runner.last_hit_at = Some(e.position);
+            }
+            if !mine.is_empty() {
+                move_runner.held.push(room);
+            }
+        }
+    }
+    for actor in actors.iter_mut() {
+        let id = actor.id;
+        let Some(battle) = actor
+            .battle
+            .as_mut()
+            .filter(|b| b.error.is_none() && b.brain.alive())
+        else {
+            continue;
+        };
+        let mine: Vec<_> = pulls.iter().filter(|p| p.who == id).collect();
+        let at = Vec3::from_array(battle.brain.position());
+        let to = pulled(at, &mine, world);
+        if to != at {
+            battle.brain.nudge((to - at).to_array());
+        }
+        for &(_, how, facing) in releases.iter().filter(|r| r.0 == id) {
+            event(
+                log,
+                serde_json::json!({"event":"move_release","tick":tick,"enemy":id,
+                "how":format!("{how:?}"),"at":battle.brain.position()}),
+            );
+            match &mut battle.brain {
+                super::enemy_battle::Brain::Shadow(s) => let_go_shadow(s, how, facing, world),
+                brain => {
+                    // (Other kinds have no knock away the runner can start:
+                    // a fling or knock down slides them along Sora's
+                    // facing, walls stopping them.)
+                    let at = Vec3::from_array(brain.position());
+                    let by = match how {
+                        data::creations::Release::LetGo => continue,
+                        data::creations::Release::Drop => {
+                            let floor = world.floor(at.x, at.z, at.y + 30.).unwrap_or(at.y);
+                            Vec3::new(0., floor.min(at.y) - at.y, 0.)
+                        }
+                        data::creations::Release::Fling(speed) => {
+                            Vec3::from_array(facing) * speed * 8.
+                        }
+                        data::creations::Release::KnockDown => Vec3::from_array(facing) * 120.,
+                    };
+                    let goal = super::move_runner::PullGoal {
+                        who: id,
+                        goal: (at + by).to_array(),
+                        left: 1.,
+                        near: 0.,
+                    };
+                    let to = pulled(at, &[&goal], world);
+                    brain.nudge((to - at).to_array());
+                }
+            }
+        }
+        let p = battle.brain.position();
+        move_runner.enemies.push((id, p));
+        if last == Some(id) {
+            move_runner.last_hit_at = Some(p);
+        }
+        if !mine.is_empty() {
+            move_runner.held.push(id);
+        }
+    }
+}
+
+/// Where an enemy at `at` goes this tick under its Last hit pulls: toward
+/// each goal the rest of the way over its ticks left (stopping `near` it),
+/// its feet stopped by the map's walls and kept on or above the floor.
+/// [rewrite design]
+fn pulled(
+    at: Vec3,
+    pulls: &[&super::move_runner::PullGoal],
+    world: &super::room_area::RoomWorld,
+) -> Vec3 {
+    let mut p = at;
+    for g in pulls {
+        let d = Vec3::from_array(g.goal) - p;
+        let gap = d.length() - g.near;
+        if gap > 0. {
+            p += d.normalize_or_zero() * gap / g.left.max(1.);
+        }
+    }
+    if p == at {
+        return p;
+    }
+    let [x, z] = world.resolve_walls([p.x, p.z], 30., p.y + 10., p.y + 100.);
+    p.x = x;
+    p.z = z;
+    if let Some(floor) = world.floor(p.x, p.z, p.y.max(at.y) + 60.) {
+        p.y = p.y.max(floor);
+    }
+    p
+}
+
+/// A Shadow a Last hit window let go: dropped to the floor under it, or
+/// knocked away by the game's own blow along Sora's facing (flung low at a
+/// speed, or knocked down at its own blow's height and speed).
+/// [rewrite design]
+fn let_go_shadow(
+    e: &mut player::shadow::Shadow,
+    how: data::creations::Release,
+    facing: [f32; 3],
+    world: &super::room_area::RoomWorld,
+) {
+    use data::creations::Release;
+    let blow = |knockback: [i16; 2]| player::combat::AttackParams {
+        reaction: 4,
+        knockback,
+        ..Default::default()
+    };
+    match how {
+        Release::LetGo => {}
+        Release::Drop => {
+            let [x, y, z] = e.position;
+            if let Some(floor) = world.floor(x, z, y + 30.) {
+                e.position[1] = floor.min(y);
+            }
+        }
+        Release::Fling(speed) => {
+            // (Thrown low: a little up, so it flies before it lands.)
+            let _ = e.take_damage(0, facing, false, &blow([4, speed.round() as i16]), true);
+        }
+        Release::KnockDown => {
+            let _ = e.take_damage(0, facing, false, &blow([0, 0]), true);
         }
     }
 }

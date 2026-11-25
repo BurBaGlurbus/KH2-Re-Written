@@ -95,6 +95,15 @@ pub fn read_original_limited<R: Read + Seek>(
             compressed_bytes_consumed: None,
         });
     }
+    // Its record with every mod set aside (`mod_files::as_installed`): the
+    // installed game has no such file. (The record sits on another file's
+    // bytes, which are not this one.)
+    if crate::mod_files::listed_added(&entry.name_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the installed game has no such file (a mod adds it)",
+        ));
+    }
     let package_end = reader.seek(SeekFrom::End(0))?;
     if entry.stored_length < 16
         || entry

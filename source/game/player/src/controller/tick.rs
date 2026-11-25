@@ -404,7 +404,11 @@ impl Player {
                 let root = self.root_delta(clips);
                 disp[0] += root[0];
                 disp[2] += root[2];
-                if root[1] > 0. {
+                // A created attack's rising push lifts him the same way
+                // (`move_hover`; the ground mode would turn it into the
+                // floor plane, where an upward push is nothing).
+                let pushed_up = self.move_hover && self.push[1] > 0.;
+                if root[1] > 0. || pushed_up {
                     // A root that climbs (Finishing Leap, motion 167: 150 up
                     // under a no-gravity range from tick 1) lifts Sora off
                     // the floor: FUN_1403b7ca0 adds the root's Y in every
@@ -414,7 +418,7 @@ impl Player {
                     self.arc = actor_physics::Arc::fall(self.position[1], 0.);
                     self.air_velocity = [0.; 2];
                     self.sampler.reset();
-                    disp[1] += root[1];
+                    disp[1] += root[1].max(0.);
                 }
                 let recovery = self.frame >= clip.blend_to_idle.unwrap_or(clip.end);
                 let ready = self.command_window(clips);
@@ -701,7 +705,9 @@ impl Player {
             // holds (obj+0x18c & 0x1000020, bit 6): Finishing Leap's hop
             // comes back to the floor at tick 28 and strikes from there
             // before its leap.
-            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame);
+            // A created attack's held height (`move_hover`) skips it too, so
+            // a push back down to the floor does not cut the move short.
+            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame) || self.move_hover;
             if airborne && moved.on_floor && !took_off && !frozen {
                 // Landing switches to the ground mode and plays the land
                 // motion (FUN_1403cb940: obj+0x11c = 5, which FUN_1403d78d0
@@ -768,5 +774,106 @@ impl Player {
             }
         }
         step
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    /// A flat floor at 0 with no walls.
+    struct Flat;
+
+    impl World for Flat {
+        fn floor(&self, _: f32, _: f32, top: f32) -> Option<f32> {
+            (top >= 0.).then_some(0.)
+        }
+
+        fn resolve_walls(&self, at: [f32; 2], _: f32, _: f32, _: f32) -> [f32; 2] {
+            at
+        }
+    }
+
+    /// A push straight up on the floor is turned into the floor plane
+    /// (nothing is left of it), so a created attack's rising push lifts Sora
+    /// off the floor while `move_hover` holds, keeps his height until it
+    /// ends, and then he falls; the game's own moves (no hover) are as they
+    /// were.
+    #[test]
+    fn a_created_attacks_rising_push_lifts_and_holds_sora() {
+        let clip = Clip::looping(100, 100);
+        let clips = Clips {
+            idle: clip.clone(),
+            walk: clip.clone(),
+            run: clip.clone(),
+            field_idle: clip.clone(),
+            field_walk: clip.clone(),
+            field_run: clip.clone(),
+            lowered_walk: clip.clone(),
+            lowered_run: clip.clone(),
+            draw: None,
+            put_away: None,
+            jump: clip.clone(),
+            fall: clip.clone(),
+            land: clip.clone(),
+            records: vec![ptya::Record::default()],
+            attacks: vec![AttackStep {
+                clip: clip.clone(),
+                hop: 0.,
+                hop_speed: 0.,
+                hop_max: 0.,
+                hop_min: 0.,
+                hop_speed_min: 0.,
+                hop_reach: 0.,
+                hop_jump_reach: false,
+                blend: 0.,
+                root: Vec::new(),
+            }],
+            spells: Vec::new(),
+            hurt: Vec::new(),
+            guard: None,
+            guard_recoil: None,
+            wall_recoil: None,
+            item: None,
+            drive: None,
+            drive_in: None,
+            growth: Vec::new(),
+            scripted: Vec::new(),
+        };
+        let p = Params {
+            walk_speed: 4.,
+            run_speed: 8.,
+            jump_height: 100.,
+            turn_speed: 0.2,
+            fall_max: 30.,
+            land_inertia: 0.9,
+            land_drag: 0.9,
+            head_height: 150.,
+            hang: Default::default(),
+            step_height: 10.,
+            walk_threshold: 0.8,
+            radius: 30.,
+            height: 160.,
+        };
+        // Ten ticks of 12 up, the hover held for twenty.
+        let run = |hover: bool| {
+            let mut sora = Player::new([0.; 3], 0.);
+            sora.action = Action::Attack(0);
+            (0..40)
+                .map(|t| {
+                    sora.move_hover = hover && t < 20;
+                    if t < 10 {
+                        sora.push = [0., 12., 0.];
+                    }
+                    sora.tick(&Input::default(), &p, &clips, &Flat);
+                    sora.position[1]
+                })
+                .collect::<Vec<f32>>()
+        };
+        assert!(run(false).iter().all(|y| *y == 0.));
+        let held = run(true);
+        assert!((held[9] - 120.).abs() < 1e-3, "{held:?}");
+        assert!((held[19] - 120.).abs() < 1e-3, "{held:?}");
+        assert!(held[39] < 100., "{held:?}");
     }
 }

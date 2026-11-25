@@ -692,6 +692,14 @@ pub fn is_added(name_hash: &[u8; 16]) -> bool {
     if AS_INSTALLED.get() {
         return false;
     }
+    listed_added(name_hash)
+}
+
+/// Whether the file whose path hashes to `name_hash` is listed as one an
+/// enabled mod adds, mods set aside or not. Its record in the first index
+/// sits on another file's bytes (`ProbeSource::open_index`), so with mods
+/// set aside it is not there at all, rather than that other file.
+pub fn listed_added(name_hash: &[u8; 16]) -> bool {
     let generation = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     ADDED.read().is_ok_and(|slot| {
         slot.as_ref()

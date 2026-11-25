@@ -852,6 +852,13 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             // FUN_1403d12c0: the attacker's obj+0x120 bit 25, which lets
             // the next press chain the combo.
             player.connected = true;
+            // A created hit's hit stop, and the room's enemy as the enemy
+            // last hit, for created moves' Last hit windows and parts
+            // (`move_runner`), as `enemy_battle_hits` does for the
+            // gallery's. [rewrite design]
+            let middle = rt.enemy.position;
+            move_runner.landed(atkp, [middle[0], middle[1] + 60., middle[2]]);
+            move_runner.struck(magic_room::ROOM_ENEMY, tick);
             // FUN_1403d1730: ATKP +0x2f comes back as HP (vt+0xe8,
             // FUN_1403a75f0 -> FUN_1403d5e50).
             vitals.hp = (vitals.hp + i32::from(rows[row].hp_drain)).min(vitals.target.max_hp);
@@ -1355,10 +1362,13 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     // apart by weight (a dead or gone Shadow has no active shapes,
     // FUN_1403ba970). [I] Resolved once a tick after both moved; the
     // pushed positions skip the wall sweep.
+    // (Not while a created move's Last hit pull holds it on Sora: pushed
+    // apart, he would slide away from where the pull puts it, `move_runner`.)
     if rt.enabled
         && !rt.enemy.gone
         && rt.enemy.current_act() != Some(shadow::ActKind::Dead)
         && !player.dead()
+        && !move_runner.held.contains(&magic_room::ROOM_ENEMY)
     {
         let mut sora = actor_push::sora(sora_obj_shapes, *sora_weight, player, clips);
         let mut other = player::body_push::Body {

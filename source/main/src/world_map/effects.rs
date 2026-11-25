@@ -188,6 +188,10 @@ pub struct Effects {
     pub map_mask: u64,
     /// The map's elements were hidden when the event's widgets came.
     pub map_hidden: bool,
+    /// A colour over every draw, [red, green, blue, opacity] (none: as
+    /// drawn), as the room's styled effects take a look's tint
+    /// (`drive_fx::Style::tint`). [rewrite design: Mythril Studio's preview]
+    pub tint: Option<[f32; 4]>,
 }
 
 impl Effects {
@@ -429,7 +433,7 @@ impl Effects {
         let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
         let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
         for r in self.running.iter_mut() {
-            let q = r.instance.frame(view, &mut self.rng);
+            let mut q = r.instance.frame(view, &mut self.rng);
             for &k in &r.instance.unsupported {
                 if !self.reported.contains(&k) {
                     self.reported.push(k);
@@ -440,8 +444,26 @@ impl Effects {
             // A program this translation lacks: stepped, not shown; a
             // hidden element is stepped and not drawn either (FUN_1402bd830).
             let complete = r.instance.unsupported.is_empty() && !r.hidden;
-            let d = std::mem::take(&mut r.instance.model_draws);
-            let t = std::mem::take(&mut r.instance.triangles);
+            let mut d = std::mem::take(&mut r.instance.model_draws);
+            let mut t = std::mem::take(&mut r.instance.triangles);
+            if let Some(tint) = self.tint.filter(|t| *t != [1.; 4]) {
+                let mul = |c: [f32; 4]| -> [f32; 4] { std::array::from_fn(|i| c[i] * tint[i]) };
+                let byte = |c: [u8; 4]| -> [u8; 4] {
+                    std::array::from_fn(|i| (f32::from(c[i]) * tint[i]).clamp(0., 255.) as u8)
+                };
+                for quad in &mut q {
+                    quad.colour = mul(quad.colour);
+                    if let Some(c) = quad.corner_colours.as_mut() {
+                        *c = c.map(mul);
+                    }
+                }
+                for m in &mut d {
+                    m.rgba = byte(m.rgba);
+                }
+                for x in &mut t {
+                    x.colours = x.colours.map(byte);
+                }
+            }
             let layer = layer_rank(r.instance.layer());
             let mask = r.instance.use_texture();
             if complete && !q.is_empty() {

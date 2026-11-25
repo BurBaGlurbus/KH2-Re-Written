@@ -735,6 +735,13 @@ pub fn simulate(
     pooh: Res<pooh_room::PoohLink>,
     mut minigames: ResMut<minigame_room::MinigameLink>,
 ) {
+    // A created hit's hit stop: Sora, the camera and the room's tick hold
+    // still here for its ticks (the enemies in `enemy_battle::tick`;
+    // effects, summons and the HUD keep playing); presses stay queued for
+    // the tick after. Only a created move's hits have one. [rewrite design]
+    if game.move_runner.hold() {
+        return;
+    }
     let tick = game.tick;
     // Every owned Drive form's kit is built ahead, one at a time off the
     // main thread, so pressing Drive never waits on its load: the swap

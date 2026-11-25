@@ -591,7 +591,9 @@ impl Player {
         if let Some(row) = self.glide {
             return self.glide_velocity(&row, height);
         }
-        let floating = Clip::within(&self.clip(clips).no_gravity, self.frame);
+        // A created attack's up or down push holds the height too
+        // (`move_hover`, the rewrite's move runner).
+        let floating = Clip::within(&self.clip(clips).no_gravity, self.frame) || self.move_hover;
         // FUN_1403b4780 (the per-frame update): when a no-gravity range has
         // just ended the arc is re-seeded as a plain fall from the current
         // height, starting at the last tick's actual vertical speed (zero
