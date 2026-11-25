@@ -553,6 +553,8 @@ pub struct RideLog {
     pub floor_on_object: std::sync::atomic::AtomicBool,
     /// [Log] The last move made while riding.
     pub solve: std::sync::Mutex<Option<RideSolve>>,
+    /// The last move's edge probe found no floor, so only the ride was kept.
+    pub edge_refused: std::sync::atomic::AtomicBool,
 }
 
 /// [Log] A player-solver move made while riding (FUN_1403b9090 with obj+0x9d8 set).
@@ -1143,7 +1145,13 @@ impl player::World for MapWorld {
         airborne: bool,
         body: &player::Body,
     ) -> player::Collided {
-        self.collide_riding(start, displacement, [0.; 3], airborne, body)
+        self.collide_riding(start, displacement, [0.; 3], airborne, false, body)
+    }
+
+    fn last_edge_refused(&self) -> bool {
+        self.ride_log
+            .edge_refused
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn last_floor_on_object(&self) -> bool {
@@ -1158,6 +1166,7 @@ impl player::World for MapWorld {
         displacement: player::Vec3,
         carry: player::Vec3,
         airborne: bool,
+        refuse_edges: bool,
         _body: &player::Body,
     ) -> player::Collided {
         let mut d = engine(displacement);
@@ -1180,13 +1189,13 @@ impl player::World for MapWorld {
         // FUN_1403bab20's rider branch: riding an object that does not let
         // riders off, a grounded move is probed lengthened by 0.2 x the body
         // radius (DAT_14074b060), plus the ride (FUN_1403ba750); with no
-        // floor there only the ride is kept. [U] Its other terms (range
-        // 0x1d, a battle object's knock-back, objentry type 0xf) are not
-        // read for Sora or the members here.
+        // floor there only the ride is kept. Its other terms are the body's
+        // own (`refuse_edges`: range 0x1d, a battle object's knock-slide;
+        // objentry type 0xf, which spares the leader).
         let lets_off = ridden.is_none_or(|(owner, _)| self.lets_riders_off(owner));
         let moved = d;
         let mut refused = false;
-        if !airborne && !lets_off {
+        if !airborne && (refuse_edges || !lets_off) {
             let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             if len > 0. {
                 let k = (enemy::sysobj::EDGE_PROBE * SORA_BODY.radius + len) / len;
@@ -1212,6 +1221,9 @@ impl player::World for MapWorld {
                 }
             }
         }
+        self.ride_log
+            .edge_refused
+            .store(refused, std::sync::atomic::Ordering::Relaxed);
         // The ride joins the move after the projection, unturned.
         let d = [0, 1, 2].map(|i| d[i] + c[i]);
         // FUN_14016fec0 with the objects' meshes that are switched on.

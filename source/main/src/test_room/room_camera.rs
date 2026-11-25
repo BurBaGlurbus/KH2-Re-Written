@@ -121,6 +121,12 @@ pub(super) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
     })
 }
 
+/// [Tour aid] A ride tour (`KH2RW_TOUR_RIDE`) has dropped Sora: from then on
+/// the enemy-combat tour neither attacks, casts, guards nor places him.
+pub(super) fn ride_tour_holds(tick: u64) -> bool {
+    tour_ride().is_some_and(|(at, _, _)| tick >= at)
+}
+
 /// FUN_1403b58c0 for Sora: the centre of the first live HEAD entry (kind
 /// 0x11) of his collision list, else that of his TARGET entry
 /// (FUN_1403bdde0), scene side, placed by FUN_1403c9c00

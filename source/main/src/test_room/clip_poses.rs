@@ -309,6 +309,9 @@ pub fn clip_for(
             42 => clip.inertia.push((start, stop)),
             44 => clip.heavy.push((start, stop)),
             31 => clip.fixed.push((start, stop)),
+            // obj+0x18c bit 23 (FUN_14040d810 case 0x1d): no stepping off
+            // an edge (FUN_1403bab20).
+            29 => clip.no_edge.push((start, stop)),
             // 28 turns toward the lock-on target, 22 toward the command
             // target; one enemy here, so they are the same.
             28 | 22 => {

@@ -702,8 +702,19 @@ impl Player {
                 height: p.height,
                 step: p.step_height,
             };
-            let moved = world.collide_riding(self.position, disp, carry, airborne, &body);
+            // FUN_1403bab20 for the body itself: range 0x1d, or the knock-slide
+            // still running (a battle object, +0x6c8 bit 1, whose +0xd30 is
+            // above 0 after this tick's step; Sora is one, FUN_1403d5840 ->
+            // FUN_1403d2da0). The leader's objentry type never refuses.
+            let refuse_edges =
+                Clip::within(&self.clip(clips).no_edge, self.frame) || self.knock.is_some();
+            let moved =
+                world.collide_riding(self.position, disp, carry, airborne, refuse_edges, &body);
             self.on_object = world.last_floor_on_object();
+            // A refused edge ends a battle object's knock-slide.
+            if world.last_edge_refused() {
+                self.knock = None;
+            }
             // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
             // SSTM +0x00 of its rise bumped the head; the ride counts in both.
             let rise = disp[1] + carry[1];

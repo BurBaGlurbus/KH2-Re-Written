@@ -148,6 +148,9 @@ pub struct Clip {
     /// Range trigger 31 (obj+0x18c bit 25): the object cannot be pushed
     /// (FUN_1403ba7d0).
     pub fixed: Vec<(u32, u32)>,
+    /// Range trigger 29 (obj+0x18c bit 23): the object may not step off an
+    /// edge (FUN_1403bab20).
+    pub no_edge: Vec<(u32, u32)>,
     /// Range trigger 28: turn toward the target by up to `deg` per tick.
     pub turn_to_target: Vec<(u32, u32, f32)>,
     /// Frame trigger 21: turn toward the target by up to `deg` at a tick.
@@ -571,15 +574,20 @@ pub trait World {
     /// FUN_1403b9090 takes the ride's displacement (FUN_14040a0a0, `carry`)
     /// apart from the move and the push, and adds it only after a grounded
     /// move is turned into the floor plane. A world without object meshes
-    /// adds it to the move.
+    /// adds it to the move. `refuse_edges`: FUN_1403bab20 answers yes for
+    /// the body itself (a motion range 0x1d, a battle object's knock-slide);
+    /// a world without the executable's solver ignores it.
+    #[allow(clippy::too_many_arguments)]
     fn collide_riding(
         &self,
         start: Vec3,
         displacement: Vec3,
         carry: Vec3,
         airborne: bool,
+        refuse_edges: bool,
         body: &Body,
     ) -> Collided {
+        let _ = refuse_edges;
         let d = [0, 1, 2].map(|i| displacement[i] + carry[i]);
         self.collide(start, d, airborne, body)
     }
@@ -590,6 +598,13 @@ pub trait World {
     /// (FUN_140409e70) and carries the body on the next one. A world without
     /// object meshes never has one.
     fn last_floor_on_object(&self) -> bool {
+        false
+    }
+
+    /// The last solve's edge probe (FUN_1403bab20 -> FUN_1403ba750) found no
+    /// floor, so the move was dropped and only the ride kept; a battle
+    /// object's knock-slide then ends (+0xd24..+0xd30 cleared).
+    fn last_edge_refused(&self) -> bool {
         false
     }
 }

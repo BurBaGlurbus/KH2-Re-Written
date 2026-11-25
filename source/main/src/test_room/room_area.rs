@@ -95,17 +95,25 @@ impl World for RoomWorld {
         displacement: player::Vec3,
         carry: player::Vec3,
         airborne: bool,
+        refuse_edges: bool,
         body: &player::Body,
     ) -> player::Collided {
+        let (s, d, c, a, e) = (start, displacement, carry, airborne, refuse_edges);
         match self {
-            RoomWorld::Triangles(w) => w.collide_riding(start, displacement, carry, airborne, body),
-            RoomWorld::Map(w) => w.collide_riding(start, displacement, carry, airborne, body),
+            RoomWorld::Triangles(w) => w.collide_riding(s, d, c, a, e, body),
+            RoomWorld::Map(w) => w.collide_riding(s, d, c, a, e, body),
         }
     }
     fn last_floor_on_object(&self) -> bool {
         match self {
             RoomWorld::Triangles(_) => false,
             RoomWorld::Map(w) => w.last_floor_on_object(),
+        }
+    }
+    fn last_edge_refused(&self) -> bool {
+        match self {
+            RoomWorld::Triangles(_) => false,
+            RoomWorld::Map(w) => w.last_edge_refused(),
         }
     }
 }

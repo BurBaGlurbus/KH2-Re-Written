@@ -1015,10 +1015,12 @@ pub fn simulate(
             )
         });
         let guarding = matches!(game.sora.player.action, Action::Guard | Action::GuardRecoil);
-        !game.tours.magic && !game.tours.sephiroth && AUTOPLAY_GUARDS.contains(&tick)
-            || game.tours.limit_form && limit_form_tour::guard(tick, claw, guarding)
-            || game.tours.magic && magic_tour::guard(tick, game.magic_shift).0
-            || game.tours.enemy_battle && enemy_battle_tour::guard_pressed(tick)
+        !game.magic_tour && !game.sephiroth_tour && AUTOPLAY_GUARDS.contains(&tick)
+            || game.limit_form_tour && limit_form_tour::guard(tick, claw, guarding)
+            || game.magic_tour && magic_tour::guard(tick, game.magic_shift).0
+            || game.enemy_battle_tour
+                && enemy_battle_tour::guard_pressed(tick)
+                && !ride_tour_holds(tick)
     } else {
         std::mem::take(&mut game.guard_queued)
     } && !talking;
@@ -1200,8 +1202,8 @@ pub fn simulate(
         }
         game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
     }
-    if game.tours.enemy_battle {
-        cast = cast.or_else(|| enemy_battle_tour::cast(tick));
+    if game.enemy_battle_tour {
+        cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
     }
     if game.autoplay.is_some()
         && !game.tours.enemy_battle
@@ -1423,6 +1425,9 @@ pub fn simulate(
                 && let Ok(mut s) = map.ride_log.solve.lock()
             {
                 *s = None;
+                map.ride_log
+                    .edge_refused
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
             }
             if let RoomWorld::Map(map) = world
                 && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
@@ -1432,6 +1437,15 @@ pub fn simulate(
                 rode = Some((carry, turn));
             }
             let step = sora.player.tick(&input, params, clips, world);
+            // [Log] FUN_1403bab20 held Sora at an edge this tick off a ride
+            // (a range 0x1d, a knock-slide); a ride's own refusals are in
+            // `sora_rides`.
+            if rode.is_none() && player::World::last_edge_refused(&game.world) {
+                let p = &game.sora.player;
+                let record = serde_json::json!({"event":"sora_edge_held","tick":tick,
+                    "position":p.position,"knock":p.knock.is_some()});
+                game.event(record);
+            }
             if let Some((carry, turn)) = rode {
                 let (on, solve) = match &game.world {
                     RoomWorld::Map(map) => {
