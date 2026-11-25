@@ -1136,52 +1136,9 @@ pub(super) fn prepare_with(
     let warm_sounds = loaded.area.as_ref().map_or_else(Vec::new, |(_, a)| {
         super::room_area::neighbour_ambients(&loaded.step_info, a)
     });
-    let area_res = loaded.area.map(|(mut source, mut current)| {
-        let here = (current.world, current.area, current.state.entrance);
-        enemy::world::set_place(enemy::world::Place {
-            world: current.world,
-            area: current.area,
-            entrance: current.state.entrance,
-            programs: current.programs,
-        });
-        if current.world_points.contains(&true) {
-            source
-                .progress_mut()
-                .enter_world_point(current.world, current.area);
-        }
-        AreaRes {
-            music: Some(std::mem::take(&mut current.music)),
-            rendered: current.npcs.len(),
-            loads: 0,
-            bg_mask: current.state.setup.bg_mask,
-            banner: place_banner(&source, current.world, current.area),
-            guide: None,
-            guide_hold: 0,
-            visited: std::iter::once((current.world, current.area)).collect(),
-            groups: Vec::new(),
-            source,
-            current,
-            previous: None,
-            pending: None,
-            // FUN_1401561b0 mode 1: a world change fades in from black over
-            // n = 15 with no iris.
-            transition: (arrival == 1).then(|| {
-                let mut fade = Fade::default();
-                fade.fade_in(15, false);
-                Transition {
-                    stage: Stage::Opening,
-                    iris: None,
-                    fade,
-                    target: here,
-                    arrival: None,
-                    job: None,
-                }
-            }),
-            explore: !stay && !soak && !room_survey,
-            talk_npc: None,
-            was_talking: false,
-        }
-    });
+    let area_res = loaded
+        .area
+        .map(|area| area_setup(area, arrival, !stay && !soak && !room_survey));
     let talk_room = loaded.npc.is_some();
     let mut player = Player::new(loaded.spawn.to_array(), loaded.yaw);
     player.ceiling_stop = loaded.sstm.ceiling_stop;
@@ -1982,6 +1939,59 @@ pub(super) fn prepare_with(
         room_systems(app);
     });
     Ok((part, part_args))
+}
+
+/// The first area's `AreaRes`: the script place, the world point, the music,
+/// the banner and, after a world change, the fade in from black.
+fn area_setup(
+    (mut source, mut current): (crate::area::AreaSource, crate::area::LoadedArea),
+    arrival: u8,
+    explore: bool,
+) -> AreaRes {
+    let here = (current.world, current.area, current.state.entrance);
+    enemy::world::set_place(enemy::world::Place {
+        world: current.world,
+        area: current.area,
+        entrance: current.state.entrance,
+        programs: current.programs,
+    });
+    if current.world_points.contains(&true) {
+        source
+            .progress_mut()
+            .enter_world_point(current.world, current.area);
+    }
+    AreaRes {
+        music: Some(std::mem::take(&mut current.music)),
+        rendered: current.npcs.len(),
+        loads: 0,
+        bg_mask: current.state.setup.bg_mask,
+        banner: place_banner(&source, current.world, current.area),
+        guide: None,
+        guide_hold: 0,
+        visited: std::iter::once((current.world, current.area)).collect(),
+        groups: Vec::new(),
+        source,
+        current,
+        previous: None,
+        pending: None,
+        // FUN_1401561b0 mode 1: a world change fades in from black over
+        // n = 15 with no iris.
+        transition: (arrival == 1).then(|| {
+            let mut fade = Fade::default();
+            fade.fade_in(15, false);
+            Transition {
+                stage: Stage::Opening,
+                iris: None,
+                fade,
+                target: here,
+                arrival: None,
+                job: None,
+            }
+        }),
+        explore,
+        talk_npc: None,
+        was_talking: false,
+    }
 }
 
 /// The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a room
