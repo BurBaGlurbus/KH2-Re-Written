@@ -20,12 +20,19 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 30] = [
+pub const BUILT: [(u16, u16, u32); 37] = [
     (0, 3, 0x4000_0000),
+    (0, 4, 0x4000_0002),
+    (0, 5, 0x4000_0002),
+    (0, 7, 0x4000_0001),
+    (0, 23, 0x4000_0001),
     (0, 16, 0x4000_0001),
     (0, 17, 0x4000_0001),
     (0, 18, 0x4000_0002),
+    (3, 6, 0x4000_0007),
+    (3, 11, 0x2),
     (3, 18, 0x4000_0002),
+    (3, 25, 0x2),
     (3, 66, 0x4000_0001),
     (3, 69, 0x4000_0001),
     (3, 80, 0x4000_0001),
@@ -86,6 +93,10 @@ pub struct Weapon {
     pub burst_count: u8,
     /// +0x84: the burst timer.
     pub burst_timer: f32,
+    /// 3:6: the joint it sits on (+0x40, +0x44).
+    pub joint: Option<(i32, i32)>,
+    /// 3:25: +0x97 (flag 0x10).
+    pub option: u8,
 }
 
 /// One shot a weapon fired (FUN_1401f1110 -> FUN_1401f0c50): its weapon,
@@ -222,10 +233,11 @@ struct Calls<'a, 'b> {
     state: &'a mut State,
     events: Vec<Event>,
     /// DAT_14072fe50: the 16-byte cell 3:66 answers with.
-    cell: [f32; 4],
+    cell: [[f32; 4]; 3],
 }
 
-/// Where the script reads `cell`.
+/// Where the script reads `cell`: one 16-byte cell for the place calls
+/// (DAT_14072fe50), then 0:4's and 0:5's own.
 const CELL: u32 = 0x6000_2000;
 
 /// DAT_1405b4d30: 2^-32.
@@ -246,7 +258,7 @@ impl Scripted {
             frame,
             state: &mut me.state,
             events: Vec::new(),
-            cell: [0.; 4],
+            cell: [[0.; 4]; 3],
         };
         let init = instance.trigger(enemy::object::INIT);
         if init > 0 {
@@ -273,7 +285,7 @@ impl Scripted {
             frame,
             state: &mut self.state,
             events: Vec::new(),
-            cell: [0.; 4],
+            cell: [[0.; 4]; 3],
         };
         match script::tick_tree(&mut self.instance, main, &mut calls, BUDGET) {
             Exit::Halt => {}
@@ -332,6 +344,11 @@ impl Calls<'_, '_> {
     }
 }
 
+/// A vector with its NaN lanes zeroed (`read_sanitized`).
+fn sanitized(m: &Memory<'_>, handle: u32) -> Result<[f32; 4], Fault> {
+    Ok(vector(m, handle)?.map(|c| if c.is_nan() { 0. } else { c }))
+}
+
 fn vector(m: &Memory<'_>, handle: u32) -> Result<[f32; 4], Fault> {
     let mut v = [0f32; 4];
     for (k, lane) in v.iter_mut().enumerate() {
@@ -363,9 +380,9 @@ impl Host for Calls<'_, '_> {
     }
 
     fn peek(&self, address: u32) -> Option<u32> {
-        let k = address.checked_sub(CELL)?;
-        (k % 4 == 0)
-            .then(|| self.cell.get(k as usize / 4).map(|v| v.to_bits()))
+        let k = address.checked_sub(CELL)? as usize;
+        k.is_multiple_of(4)
+            .then(|| self.cell.get(k / 16).map(|c| c[(k % 16) / 4].to_bits()))
             .flatten()
     }
 
@@ -383,6 +400,31 @@ impl Host for Calls<'_, '_> {
         match (table, index) {
             // trap_frametime.
             (0, 3) => args[0] = Slot::float(self.frame.frame_time),
+            // trap_vector_add / trap_vector_sub (FUN_14013fce0 /
+            // FUN_14013fd20), into their own cells.
+            (0, 4) | (0, 5) => {
+                let a = sanitized(m, args[0].value)?;
+                let b = sanitized(m, args[1].value)?;
+                let k = usize::from(index - 3);
+                self.cell[k] =
+                    std::array::from_fn(|i| if index == 4 { b[i] + a[i] } else { a[i] - b[i] });
+                args[0] = Slot::address(CELL + 16 * k as u32);
+            }
+            // trap_vector_normalize: in place, the length in w, answered.
+            (0, 7) => {
+                let h = args[0].value;
+                let v = vector(m, h)?;
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if len != 0. {
+                    for (k, lane) in v.iter().take(3).enumerate() {
+                        m.write_f32(h + 4 * k as u32, lane / len);
+                    }
+                }
+                m.write_f32(h + 12, len);
+                args[0] = Slot::float(len);
+            }
+            // trap_absf.
+            (0, 23) => args[0] = Slot::float(float(args[0]).abs()),
             // trap_random_get (FUN_14041dbf0): `state / ((2^32 + n - 1) / n)`.
             (0, 16) => {
                 let n = args[0].value;
@@ -461,14 +503,19 @@ impl Calls<'_, '_> {
             // the spawn).
             5 => args[0] = Slot::int(self.frame.enemy.follower.is_some() as i32),
             // FUN_140215450: a weapon on the object's list (+0x478).
-            7 => {
+            // FUN_140227d60 -> FUN_140215580: as 3:7 on a joint (+0x40 /
+            // +0x44, FUN_1401f22d0); [U] the joint's place is not read, the
+            // weapon sits at its offset from the object.
+            7 | 6 => {
                 let offset = vector(m, args[1].value)?;
                 let direction = vector(m, args[2].value)?;
+                let (kind, speed) = if index == 7 { (3, 4) } else { (5, 6) };
                 let w = Weapon {
-                    kind: int(args[3]),
+                    kind: int(args[kind]),
                     offset,
                     direction,
-                    speed: float(args[4]),
+                    speed: float(args[speed]),
+                    joint: (index == 6).then(|| (int(args[3]), int(args[4]))),
                     ..Weapon::default()
                 };
                 self.state.weapons.push(w);
@@ -515,6 +562,27 @@ impl Calls<'_, '_> {
                 w.flags |= 4;
                 w.burst = (a, b);
             }
+            // FUN_1401f2610: flag 0x10, +0x97 (0..=255).
+            25 => {
+                let v = int(args[1]).clamp(0, 255) as u8;
+                let w = self.weapon(args[0].value)?;
+                w.flags |= 0x10;
+                w.option = v;
+            }
+            // FUN_140215d20: the facing turned toward the ship by a share
+            // (0..=1) of the way.
+            11 => {
+                let t = float(args[1]).clamp(0., 1.);
+                let e = self.frame.enemy.position;
+                let d: [f32; 3] = std::array::from_fn(|k| self.frame.ship[k] - e[k]);
+                let unit = |v: [f32; 3]| {
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    if l != 0. { v.map(|c| c / l) } else { v }
+                };
+                let d = unit(d);
+                let f = self.state.facing;
+                self.state.facing = unit(std::array::from_fn(|k| f[k] + (d[k] - f[k]) * t));
+            }
             // FUN_1401f2600.
             24 => self.weapon(args[0].value)?.rail_local = true,
             // FUN_1401f2530.
@@ -537,7 +605,7 @@ impl Calls<'_, '_> {
             // [I] a rail-relative object's is not turned, FUN_1401e8140).
             66 => {
                 let p = self.frame.enemy.position;
-                self.cell = [p[0], p[1], p[2], 1.];
+                self.cell[0] = [p[0], p[1], p[2], 1.];
                 args[0] = Slot::address(CELL);
             }
             // FUN_1401e7240: obj+0x48 scaled by 0.
@@ -560,7 +628,7 @@ impl Calls<'_, '_> {
             // (FUN_1401e8300(·, 0) for an object not on it).
             69 => {
                 let p = (self.frame.to_rail)(self.frame.enemy.position);
-                self.cell = [p[0], p[1], p[2], 1.];
+                self.cell[0] = [p[0], p[1], p[2], 1.];
                 args[0] = Slot::address(CELL);
             }
             // FUN_140227430: the spawn block's +0x14.

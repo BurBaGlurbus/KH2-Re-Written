@@ -570,3 +570,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T836](T836-light-cycle-waves.md) | Light Cycle: [Test] KH2RW_CYCLE_BRAKE lets the autoplay reach a rider behind Sora; waves 2 and 3 spawn as each is cleared, count 5 → 1 (#169) | PASS to count 1; clear NOT RUN. |
 | [T837](T837-gummi-ship-hp.md) | Gummi flight: the ship's HP summed from its blueprint's blocks (FUN_14052e5d0; planset entry via --ship), hit kinds, destruction ends the flight; calls 3:18, 3:69, 3:80 (#142) | PASS for the slice. |
 | [T838](T838-light-cycle-aid-tries.md) | Light Cycle: brake-until-alongside and swing-side steering aids tried (fewer riders destroyed) and dropped; the ~7,490 game overs are the straight's wall (#169) | FAIL for the clear (not reached). |
+| [T839](T839-gummi-second-enemy-types.md) | Gummi flight: calls 0:4, 0:5, 0:7, 0:23, 3:6, 3:11, 3:25; G_EX300 and G_EX300_R now run their scripts (#142) | PASS. |
