@@ -573,3 +573,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T839](T839-gummi-second-enemy-types.md) | Gummi flight: calls 0:4, 0:5, 0:7, 0:23, 3:6, 3:11, 3:25; G_EX300 and G_EX300_R now run their scripts (#142) | PASS. |
 | [T840](T840-light-cycle-turn-sequence.md) | Light Cycle: [Test] KH2RW_CYCLE_TURN takes a comma list of turns; second prompt offers left only; clear left to a hand check (#169) | Clear NOT RUN. |
 | [T841](T841-script-black-screen-fades.md) | Script calls 0:87 / 0:88 carry out the black screen fades; trap 6:0 shake and range 0x33 traced, readers not found (#61, #163) | PASS by reading; run NOT RUN. |
+| [T842](T842-gummi-calls-fixrad-rot-angle.md) | Gummi flight: calls 0:43, 0:83, 3:2, 3:29, 3:34 (no third enemy type yet) (#142) | PASS for the calls. |

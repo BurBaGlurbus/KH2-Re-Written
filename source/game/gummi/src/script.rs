@@ -20,12 +20,17 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 37] = [
+pub const BUILT: [(u16, u16, u32); 42] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
     (0, 7, 0x4000_0001),
     (0, 23, 0x4000_0001),
+    (0, 43, 0x4000_0001),
+    (0, 83, 0x4000_0003),
+    (3, 2, 0x1),
+    (3, 29, 0x4000_0001),
+    (3, 34, 0x1),
     (0, 16, 0x4000_0001),
     (0, 17, 0x4000_0001),
     (0, 18, 0x4000_0002),
@@ -193,6 +198,8 @@ pub struct State {
     pub stopped: bool,
     /// obj+0x48: 3:18's direction and value.
     pub velocity: [f32; 4],
+    /// obj+0x1f8 bits 3:34 sets ([U] what they change is not traced).
+    pub flags_1f8: u32,
 }
 
 /// What one run did, for the flight's log.
@@ -233,7 +240,7 @@ struct Calls<'a, 'b> {
     state: &'a mut State,
     events: Vec<Event>,
     /// DAT_14072fe50: the 16-byte cell 3:66 answers with.
-    cell: [[f32; 4]; 3],
+    cell: [[f32; 4]; 4],
 }
 
 /// Where the script reads `cell`: one 16-byte cell for the place calls
@@ -258,7 +265,7 @@ impl Scripted {
             frame,
             state: &mut me.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 3],
+            cell: [[0.; 4]; 4],
         };
         let init = instance.trigger(enemy::object::INIT);
         if init > 0 {
@@ -285,7 +292,7 @@ impl Scripted {
             frame,
             state: &mut self.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 3],
+            cell: [[0.; 4]; 4],
         };
         match script::tick_tree(&mut self.instance, main, &mut calls, BUDGET) {
             Exit::Halt => {}
@@ -425,6 +432,24 @@ impl Host for Calls<'_, '_> {
             }
             // trap_absf.
             (0, 23) => args[0] = Slot::float(float(args[0]).abs()),
+            // trap_fixrad (FUN_14041e5e0): the angle wrapped (FUN_1403b6f20),
+            // 0 when not finite.
+            (0, 43) => {
+                let a = float(args[0]);
+                args[0] = Slot::float(if a.is_finite() {
+                    enemy::traps::math::wrap_angle(a)
+                } else {
+                    0.
+                });
+            }
+            // trap_vector_rot, as the field's 0:83 (`enemy::traps::homing`),
+            // into its own cell.
+            (0, 83) => {
+                let v = sanitized(m, args[0].value)?;
+                let axis = sanitized(m, args[1].value)?;
+                self.cell[3] = enemy::traps::homing::rotate(v, axis, float(args[2]));
+                args[0] = Slot::address(CELL + 48);
+            }
             // trap_random_get (FUN_14041dbf0): `state / ((2^32 + n - 1) / n)`.
             (0, 16) => {
                 let n = args[0].value;
@@ -561,6 +586,48 @@ impl Calls<'_, '_> {
                 let w = self.weapon(args[0].value)?;
                 w.flags |= 4;
                 w.burst = (a, b);
+            }
+            // FUN_1402268c0 -> the object's table +0x28; for gb::ENEMY
+            // FUN_1402128d0 -> FUN_1401e53b0: obj+0x1fc bit 0, the object
+            // goes at once ([U] its bit 5 branch FUN_1401e5a10 is not
+            // traced).
+            2 => {
+                if !self.frame.enemy.gone {
+                    self.frame.enemy.gone = true;
+                    self.events.push(Event::Leave);
+                }
+            }
+            // FUN_140228010 -> FUN_140213810: the angle (degrees,
+            // DAT_1405b4a18) between the facing and the way to the ship
+            // (FUN_1403b7510). [U] The joint's facing (obj+0x1fc bit 5) is
+            // not read.
+            29 => {
+                let e = self.frame.enemy.position;
+                let d: [f32; 3] = std::array::from_fn(|k| self.frame.ship[k] - e[k]);
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let f = self.state.facing;
+                let dot = if l > 0. {
+                    (f[0] * d[0] + f[1] * d[1] + f[2] * d[2]) / l
+                } else {
+                    1.
+                };
+                let a = if dot >= 1. {
+                    0.
+                } else if dot <= -1. {
+                    std::f32::consts::PI
+                } else {
+                    dot.acos()
+                };
+                args[0] = Slot::float(a * 57.295_776);
+            }
+            // FUN_140226ab0 -> FUN_1401e55f0: obj+0x1f8 bit 2, and bit 4
+            // unless the model is G_EB100 / G_EB110 (objects 1216 / 1217 in
+            // `50gumientry.bin`).
+            34 => {
+                self.state.flags_1f8 |= 4;
+                if !matches!(self.frame.enemy.object, 1216 | 1217) {
+                    self.state.flags_1f8 |= 0x10;
+                }
             }
             // FUN_1401f2610: flag 0x10, +0x97 (0..=255).
             25 => {

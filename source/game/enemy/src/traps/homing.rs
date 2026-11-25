@@ -130,8 +130,7 @@ fn vector_rotx(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
 fn vector_rot(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let v = read_sanitized(ctx, m, args[0].value)?;
     let axis = read_sanitized(ctx, m, args[1].value)?;
-    let matrix = axis_angle(axis, wrap_pi(args[2].as_float()));
-    let r = apply(&matrix, v);
+    let r = rotate(v, axis, args[2].as_float());
     let cell = ctx.world.static_cell(0, 83, 0);
     for (k, lane) in r.iter().enumerate() {
         ctx.write_f32(m, cell + 4 * k as u32, *lane);
@@ -141,6 +140,12 @@ fn vector_rot(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
 }
 
 /// FUN_1403b6f20.
+/// 0:83's turn: `v` about `axis` by `angle` (wrapped into (-pi, pi]), with
+/// NaN-free inputs; shared with the gummi scripts' table 0.
+pub fn rotate(v: [f32; 4], axis: [f32; 4], angle: f32) -> [f32; 4] {
+    apply(&axis_angle(axis, wrap_pi(angle)), v)
+}
+
 fn wrap_pi(a: f32) -> f32 {
     use std::f32::consts::PI;
     if 0.0 < a {
