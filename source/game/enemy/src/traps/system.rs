@@ -88,7 +88,8 @@ fn progress_check_flag(
     _: &mut Memory<'_>,
     args: &mut Args,
 ) -> Result<(), Fault> {
-    let set = ctx.env.progress_flag(args[0].value);
+    let flag = args[0].value;
+    let set = ctx.env.progress_flag(flag) || crate::world::progress_test(flag);
     args[0] = Slot::int(set as i32);
     Ok(())
 }

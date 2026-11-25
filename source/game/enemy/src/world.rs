@@ -1116,6 +1116,63 @@ pub struct Place {
     pub programs: [i16; 3],
 }
 
+/// The game's progress flags (DAT_1409ab5c0..) as the host last handed them
+/// over, and the flags scripts set since (0:14 FUN_14041db40 ->
+/// FUN_14039afc0), for the host to set with their scripts.
+static PROGRESS: std::sync::Mutex<(Vec<u32>, Vec<u32>)> =
+    std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+/// FUN_14039a980's word and bit: 8 words a world (`flag >> 10`).
+fn progress_word(flag: u32) -> (usize, u32) {
+    let world = (flag as i32 >> 10).max(0) as usize;
+    (
+        world * 8 + ((flag & 0x3ff) >> 5) as usize,
+        1 << (flag & 0x1f),
+    )
+}
+
+/// The host hands the scripts the progress flags (every tick it keeps them).
+pub fn set_progress_words(words: &[u32]) {
+    if let Ok(mut p) = PROGRESS.lock() {
+        p.0.clear();
+        p.0.extend_from_slice(words);
+    }
+}
+
+/// FUN_14039a980 on the handed-over flags (0xffff is never set).
+pub fn progress_test(flag: u32) -> bool {
+    if flag == 0xffff {
+        return false;
+    }
+    let (w, bit) = progress_word(flag);
+    PROGRESS
+        .lock()
+        .is_ok_and(|p| p.0.get(w).is_some_and(|v| v & bit != 0))
+}
+
+/// 0:14: the flag is set for the scripts at once and queued for the host.
+pub fn progress_request(flag: u32) {
+    if flag == 0xffff {
+        return;
+    }
+    let (w, bit) = progress_word(flag);
+    if let Ok(mut p) = PROGRESS.lock() {
+        if p.0.len() <= w {
+            p.0.resize(w + 1, 0);
+        }
+        p.0[w] |= bit;
+        p.1.push(flag);
+    }
+}
+
+/// The flags scripts set since the last call.
+pub fn take_progress_requests() -> Vec<u32> {
+    PROGRESS
+        .lock()
+        .map(|mut p| std::mem::take(&mut p.1))
+        .unwrap_or_default()
+}
+
 /// The current place (0x140717008), which `area_battle_set` (FUN_14042e390)
 /// and `area_entrance` (FUN_14042e3d0) answer. The host sets it when a place
 /// becomes current.

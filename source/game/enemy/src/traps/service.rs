@@ -306,7 +306,6 @@ forward_traps! {
     command_override = "command_override", None, Some(2), None;
     screen_whitein = "func_screen_whitein", None, None, None;
     camera_reset = "camera_reset", None, None, None;
-    progress_set_flag = "progress_set_flag", None, None, None;
     message_open = "message_open", None, None, None;
     message_close = "message_close", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
@@ -808,6 +807,13 @@ fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
 fn unit_enemy_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let n = ctx.env.service_value("unit_enemy_count", 0);
     args[0] = Slot::int(n);
+    Ok(())
+}
+
+/// 0:14 FUN_14041db40 -> FUN_14039afc0: set a game progress flag (with its
+/// script, which the host runs when it takes the request).
+fn progress_set_flag(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    crate::world::progress_request(args[0].value);
     Ok(())
 }
 

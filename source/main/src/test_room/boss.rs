@@ -1792,6 +1792,19 @@ pub fn mission_tick(
         // The menu flags are the save's (DAT_1409abc40): the script sees the
         // area's and its writes go back through FUN_1403e3930 / FUN_1403e3910
         // (0:69 runs the link table, FUN_1403f0ea0).
+        // The progress flags scripts set (0:14) go to the area's progress
+        // with their scripts (FUN_14039afc0); the scripts then see the area's.
+        if let Some(a) = area.as_deref_mut() {
+            for flag in enemy::world::take_progress_requests() {
+                if !a.source.progress().test(flag) {
+                    a.source.progress_mut().set(flag);
+                    let tick = game.tick;
+                    game.event(serde_json::json!({"event":"script_progress_flag",
+                        "tick":tick,"flag":flag}));
+                }
+            }
+            enemy::world::set_progress_words(a.source.progress().flag_words());
+        }
         let menu_before = area
             .as_deref()
             .map(|a| a.source.progress().world.menu_flags.to_vec());
