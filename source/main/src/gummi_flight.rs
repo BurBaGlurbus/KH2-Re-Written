@@ -60,6 +60,10 @@ struct Flight {
     gun: Gun,
     shots: Vec<Shot>,
     shots_fired: u32,
+    /// The stage script: zones, generators, enemies.
+    script: gummi::enemy::Script,
+    /// `enemyparam.bin`: object id -> (HP, scale).
+    enemy_param: std::collections::HashMap<i32, (i32, f32)>,
     pad: controller::Pad,
     /// This frame's raw buttons and left stick from the devices.
     raw: u64,
@@ -86,6 +90,15 @@ struct FlightCamera;
 
 /// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6).
 const BASIC_GUN_DAMAGE: i32 = 35;
+
+/// FUN_140151ae0's difficulty while the flight has no save behind it.
+/// [I] Standard.
+const DIFFICULTY: u8 = 1;
+
+/// [I] The reach of a shot on an enemy, times its `enemyparam` scale: the
+/// exe tests the shot against the enemy model's collision shapes
+/// (FUN_1401e5b60), which are not read here.
+const HIT_REACH: f32 = 100.;
 /// The basic gun's missile record (FUN_1401f0290(·, 5)).
 const BASIC_GUN_MISSILE: i32 = 5;
 
@@ -229,6 +242,60 @@ fn tick(mut flight: ResMut<Flight>) {
         }
     }
     f.shots.retain_mut(|s| s.tick(1.));
+    // FUN_1401ee780: the stage script at the stage's distance (stage
+    // +0x18).
+    let param = &f.enemy_param;
+    let events = f.script.tick(
+        frame.distance,
+        DIFFICULTY,
+        |object| param.get(&object).copied(),
+        // [I] FUN_1401eae80's rail placement is read as the current rail
+        // frame.
+        |p| in_frame(&frame.matrix, p),
+        1.,
+    );
+    for e in events {
+        let tick = f.tick;
+        let entry = match e {
+            gummi::enemy::Event::Zone { index, group } => {
+                serde_json::json!({"event":"gummi_zone","tick":tick,"index":index,"group":group,
+                    "distance":frame.distance})
+            }
+            gummi::enemy::Event::Spawn {
+                group,
+                object,
+                position,
+                hp,
+            } => serde_json::json!({"event":"gummi_spawn","tick":tick,"group":group,
+                "object":object,"position":position,"hp":hp}),
+        };
+        f.log.push(entry);
+    }
+    // The shots against the enemies (stage space); a shot that strikes one
+    // is spent [I].
+    let mut hits = Vec::new();
+    {
+        let Flight { shots, script, .. } = &mut *f;
+        shots.retain(|s| {
+            let at = in_frame(&frame.matrix, s.position);
+            match script.shot(at, HIT_REACH, s.damage) {
+                Some(h) => {
+                    hits.push(h);
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+    for (enemy, destroyed) in hits {
+        let tick = f.tick;
+        let e = f.script.enemies[enemy];
+        f.log.push(
+            serde_json::json!({"event":"gummi_hit","tick":tick,"enemy":enemy,
+            "object":e.object,"hp":e.hp,"destroyed":destroyed,
+            "destroyed_total":f.script.destroyed}),
+        );
+    }
     if f.tick.is_multiple_of(20) {
         let s = &f.ship;
         let world = in_frame(&frame.matrix, s.offset);
@@ -320,7 +387,8 @@ fn finish(
     for line in flight.log.drain(..) {
         println!("{line}");
     }
-    // [Not built] The flight's own numbers: no ship, no score yet.
+    // [Not built] The flight's score and medals; the destroyed count is the
+    // script's.
     if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {
         let mut args = vec![
             "wm".to_owned(),
@@ -330,10 +398,11 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:0:0:0:0",
+            "{}:{}:{}:0:0:{}:0",
             flight.route,
             flight.level,
-            u8::from(flight.ex)
+            u8::from(flight.ex),
+            flight.script.destroyed
         ));
         crate::save_files::start_next(args);
     }
@@ -433,6 +502,55 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     // FUN_1401fbd60 / FUN_1401fbd10(0) and FUN_1401f0590.
     let param = PlayerParam::read(&library.read("gumibattle/playerparam.bin")?, 0)
         .ok_or("playerparam.bin has no record 0")?;
+    // The stage script's zones and spawn groups (FUN_1401efb50) and the
+    // enemies' records (FUN_1401f27b0).
+    let script = gummi::enemy::Script::new(
+        stage
+            .zones()
+            .iter()
+            .map(|z| gummi::enemy::Zone {
+                group: z.group,
+                distance: z.distance,
+                chained: z.chained != 0,
+            })
+            .collect(),
+        stage
+            .spawn_groups()
+            .iter()
+            .map(|g| gummi::enemy::Group {
+                zone: g.zone,
+                delay: g.delay,
+                position: g.position,
+                rail_relative: g.rail_relative != 0,
+                wave_pause: g.wave_pause,
+                waves: g.waves,
+                difficulty: g.difficulty,
+                held: g.held != 0,
+                formation: g.formation,
+                interval: g.interval,
+                slots: g.slots,
+            })
+            .collect(),
+    );
+    let enemy_param: std::collections::HashMap<i32, (i32, f32)> = library
+        .read("gumibattle/enemyparam.bin")
+        .ok()
+        .and_then(|b| data::gummi_table::read_enemyparam(&b))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| (e.object, (e.hp, e.scale)))
+        .collect();
+    eprintln!(
+        "Gummi script: {} zones, {} spawn groups ({} on the rail), {} enemy records",
+        stage.zones().len(),
+        stage.spawn_groups().len(),
+        stage
+            .spawn_groups()
+            .iter()
+            .filter(|g| g.rail_relative != 0)
+            .count(),
+        enemy_param.len()
+    );
     let missile = library
         .read("gumibattle/missileparam.bin")
         .ok()
@@ -462,6 +580,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
                 shots_fired: 0,
+                script,
+                enemy_param,
                 pad: controller::Pad::default(),
                 raw: 0,
                 stick: [0.; 3],

@@ -203,3 +203,27 @@ pub fn read_digit_styles(bar: &[u8]) -> Option<Vec<DigitStyle>> {
         })
         .collect()
 }
+
+/// One `gumibattle/enemyparam.bin` record (64 bytes, "1i 1s 2c 1i 4c 1f 4c
+/// 2f 1i 28c"; FUN_1401f27b0 loads it, FUN_1401f2720 finds a record by id).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnemyParam {
+    /// +0: the enemy's object id.
+    pub object: i32,
+    /// +0x10: the size scale (FUN_140212f80 scales the object by it).
+    pub scale: f32,
+    /// +0x20: the HP (obj+0x450): 0 never takes damage (FUN_140214190).
+    pub hp: i32,
+}
+
+pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
+    records(bytes, 0x40)?
+        .map(|r| {
+            Some(EnemyParam {
+                object: i32::from_le_bytes(r.get(0..4)?.try_into().ok()?),
+                scale: f32::from_le_bytes(r.get(0x10..0x14)?.try_into().ok()?),
+                hp: i32::from_le_bytes(r.get(0x20..0x24)?.try_into().ok()?),
+            })
+        })
+        .collect()
+}
