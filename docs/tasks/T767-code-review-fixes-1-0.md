@@ -49,3 +49,15 @@ Left as history (not instructions): the task records, the published changelog se
 | `cargo clippy -p main --all-targets` | PASS, no warnings |
 | `cargo build -p main --bin KH2RW --locked` (dev) | PASS |
 | Tours / tests | NOT RUN for this stage: the mode only ran after J was pressed, so the field's frames are unchanged |
+
+## Stage 2: version 1.0
+
+`[workspace.package] version` is `1.0.0` (was 0.1.2), so every crate, `Cargo.lock`'s workspace entries and the
+Android APK's version name (read from `Cargo.toml` by `tools/Build-Android.ps1`; code 10000) say 1.0. No launcher,
+title or settings screen prints the version, and no tracked guide states it. Dependency versions are unchanged. The
+local, Git-ignored changelog (`changelog/CHANGELOG-0.1.6.md`) is titled `# 1.0`, and `CHANGELOG.md` names 1.0 as the
+next update.
+
+| Check | Result |
+| --- | --- |
+| `cargo build -p main --bin KH2RW --locked` (dev) | PASS (`main v1.0.0`) |
