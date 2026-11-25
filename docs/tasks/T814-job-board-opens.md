@@ -24,13 +24,13 @@ Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\g_*`, `jb*`.
 | --- | --- |
 | `cargo clippy -p main --locked` | PASS |
 | tt06 with `KH2RW_TOUR_WORLD_MENU=60:62` | PASS: HELP WANTED opens with Mail Delivery, Cargo Climb and Grandstander, NEW badges and the first job's poster text (`jb2`) |
-| Picking a job (`--party-camp-tour`, `KH2RW_TOUR_KEYS=80:4,110:4`) | FAIL: decide on Mail Delivery opens "Choose this Job?", but the confirm shows one row (No) with the cursor on an empty row, and the second decide plays the decide sound without closing the screen, so no answer (0x3c) was raised (`jb3`) |
+| Picking a job (`--party-camp-tour`, `KH2RW_TOUR_WORLD_MENU=60:62 KH2RW_TOUR_KEYS=80:4,100:4,120:64,140:4`) | PASS (`jb6`, round 5): the first press only settles the list (as any press before it settles), decide opens "Choose this Job?" on No (the record's default), Left moves to Yes, decide closes the screen at 171 and raises 0x3c; the area entry jumps to tt06 program 195 and TT06_LETTER_02 starts. Round 4's `jb3` had pressed decide only once in the confirm (its first press was the settle) and caught Yes mid fade-in, which looked like one row |
+| The job from the board to its pay (`jb7`, the same with `KH2RW_TOUR_SIGNAL=700:123`) | PASS: the mission starts from the board's answer; the end signal at 700 ends it, NEW RECORD at 701, the wage paid (munny 0 to 50) |
 
 ## Uncertainty
 
 - [U] Where 0x65 (the Seven Wonders notebook) is raised: not in tt05, tt06, tt07.
-- [U] Why the board's confirm draws one row and does not close: not traced in this pass.
 
 ## Verdict
 
-PARTIAL: the board opens; picking a job does not finish yet.
+PASS: the board opens, a job is picked and started from it, and it pays at its end (the letters themselves forced by the end signal, not delivered).
