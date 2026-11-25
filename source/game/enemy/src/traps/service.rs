@@ -16,8 +16,8 @@ use super::math::{native, read_native};
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::class_flag;
 use crate::world::{
-    Ctx, Event, LIGHT_HANDLES, Light, ObjId, PLAYER_OBJECT, SysRef, TrapFn, VACUUM_HANDLES, Vacuum,
-    status,
+    Ctx, Event, LIGHT_HANDLES, Light, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef, TrapFn,
+    VACUUM_HANDLES, Vacuum, status,
 };
 
 type Args = [Slot; 16];
@@ -76,6 +76,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 31) => screen_whiteout,
         (0, 88) => screen_fadein,
         (0, 104) => sound_set_bgse_volume,
+        (0, 65) => sound_play_system,
+        (1, 261) => sheet_munny,
+        (1, 280) => sheet_add_munny,
         (1, 164) => object_camera_start_global,
         (1, 193) => camera_warp,
         (1, 207) => camera_watch,
@@ -805,6 +808,41 @@ fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
 fn unit_enemy_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let n = ctx.env.service_value("unit_enemy_count", 0);
     args[0] = Slot::int(n);
+    Ok(())
+}
+
+/// 0:65 FUN_14041e830: system sound `id` (FUN_1401df790(2, id, 0, 0x3fff,
+/// 0x40), the call FUN_1401dd170 makes for se000 sounds such as the timer's
+/// numerals), handed to the host with the widgets' sounds. The Twilight
+/// Town jobs play their new-record sound (10) this way.
+fn sound_play_system(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = args[0].as_int();
+    if let Ok(mut t) = ctx.world.teamwork.lock() {
+        t.sounds.push(id);
+    }
+    Ok(())
+}
+
+/// 1:261 FUN_1404311c0: the save's munny (+0x2440), as the host handed it
+/// over this frame.
+fn sheet_munny(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let munny = ctx.world.teamwork.lock().map_or(0, |t| t.munny);
+    args[0] = Slot::int(munny as i32);
+    Ok(())
+}
+
+/// 1:280 FUN_1404311e0 -> FUN_140302470: adds `n` to the save's munny,
+/// held at 999999 when the unsigned sum reaches a million, and answers the
+/// new total. The Twilight Town jobs pay their wage this way.
+fn sheet_add_munny(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let n = args[0].as_int();
+    let total = ctx.world.teamwork.lock().map_or(0, |mut t| {
+        let sum = t.munny.wrapping_add(n as u32);
+        t.munny = if sum < 1_000_000 { sum } else { MUNNY_CAP };
+        t.munny_set = Some(t.munny);
+        t.munny
+    });
+    args[0] = Slot::int(total as i32);
     Ok(())
 }
 

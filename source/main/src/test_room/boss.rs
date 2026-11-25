@@ -1611,9 +1611,25 @@ pub fn mission_tick(
         if game.mission.is_none() && t.life.exists {
             t.life = Default::default();
         }
-        // The widgets' warning sounds (FUN_1401de0c0, bank 0).
+        // The widgets' warning sounds (FUN_1401de0c0, bank 0) and the
+        // scripts' system sounds (0:65).
         for sound in std::mem::take(&mut t.sounds) {
             game.sound_queue.push((sound as u32, "mission_warning"));
+        }
+        // The sheet's munny (save +0x2440): a script's new total (1:280)
+        // is kept, then the scripts see the save's.
+        let tick = game.tick;
+        let mut changed = None;
+        if let Some(rt) = game.enemy.as_mut() {
+            if let Some(m) = t.munny_set.take() {
+                changed = Some((rt.munny, m));
+                rt.munny = m;
+            }
+            t.munny = rt.munny;
+        }
+        if let Some((before, after)) = changed {
+            game.event(serde_json::json!({"event":"script_munny","tick":tick,
+                "before":before,"after":after}));
         }
         if game.mission.is_some() {
             t.combo_tick(game.game_speed);

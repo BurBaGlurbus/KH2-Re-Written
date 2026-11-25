@@ -307,10 +307,19 @@ pub struct Teamwork {
     /// The mission's life (DAT_142a0ff68 and its +4 bits), which gates the
     /// table-4 natives.
     pub life: MissionLife,
-    /// Warning sounds the widgets asked for (FUN_1401de0c0, bank 0), for
-    /// the host to play.
+    /// Warning sounds the widgets asked for (FUN_1401de0c0, bank 0) and the
+    /// scripts' system sounds (0:65, FUN_1401df790 category 2), for the
+    /// host to play.
     pub sounds: Vec<i32>,
+    /// The save's munny (+0x2440) as the host last handed it over, for the
+    /// sheet natives 1:261 and 1:280.
+    pub munny: u32,
+    /// A new munny total a script made (1:280), for the host to keep.
+    pub munny_set: Option<u32>,
 }
+
+/// The munny cap FUN_140302470 holds the save to.
+pub const MUNNY_CAP: u32 = 999_999;
 
 /// The mission object's existence and its +4 bits as the table-4 natives
 /// see them. Most natives act only while a mission exists
