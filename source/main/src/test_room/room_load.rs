@@ -901,6 +901,90 @@ fn room_banks(
     Ok(banks)
 }
 
+/// The spells' names for the Magic submenu (cmd +8 message ids), the party
+/// list's names and the item commands' names, from the menu's messages.
+fn magic_names(
+    source: &Arc<ProbeSource>,
+    magic_src: Option<magic_room::MagicSource>,
+    menu: Option<&super::camp_load::MenuSources>,
+) -> Result<Option<magic_room::MagicSource>, Box<dyn std::error::Error>> {
+    // The spells' names for the Magic submenu (cmd +8 message ids).
+    let magic_src = match (magic_src, menu) {
+        (Some(mut m), Some(menu)) => {
+            let mut wanted: Vec<(u16, u32)> = m
+                .records
+                .iter()
+                .filter_map(|r| m.commands.get(&r.command).map(|c| (r.command, c.name)))
+                .collect();
+            // The party list's names (message 0x851e + the character id).
+            wanted.extend((0..3).map(|i| (magic_room::MEMBER_NAMES + i, 0x51f + i as u32)));
+            // The item commands (execute 3) for the Items submenu, and
+            // command 0's name for an empty shortcut.
+            wanted.extend(
+                m.commands
+                    .values()
+                    .filter(|c| c.execute == 3 || c.id == 0)
+                    .map(|c| (c.id, c.name)),
+            );
+            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
+            let texts = hud::load_messages_optional(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &ids,
+            )?;
+            for ((cmd, _), text) in wanted.into_iter().zip(texts) {
+                if let Some(t) = text {
+                    m.names.insert(cmd, t);
+                }
+            }
+            Some(m)
+        }
+        (m, _) => m,
+    };
+    Ok(magic_src)
+}
+
+/// The second deck's tables (00battle sumn / limt, 03system cmd and item)
+/// and its labels from the menu's messages.
+fn second_deck_tables(
+    source: &Arc<ProbeSource>,
+    menu: Option<&super::camp_load::MenuSources>,
+    battle: &[u8],
+    system: &[u8],
+) -> Result<Option<second_deck::SecondDeck>, Box<dyn std::error::Error>> {
+    // The second deck's tables (00battle sumn / limt, 03system cmd and
+    // item) and its labels.
+    let second_deck = match menu {
+        Some(menu) => match second_deck::load(battle, system) {
+            Ok(mut d) => {
+                let wanted = d.wanted_names();
+                let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
+                let texts = hud::load_messages_optional(
+                    source,
+                    &menu.messages.index,
+                    menu.messages.ordinal,
+                    menu.messages.name_hash,
+                    &ids,
+                )?;
+                for ((cmd, _), text) in wanted.into_iter().zip(texts) {
+                    if let Some(t) = text {
+                        d.names.insert(cmd, t);
+                    }
+                }
+                Some(d)
+            }
+            Err(e) => {
+                eprintln!("second command deck tables: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+    Ok(second_deck)
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1539,69 +1623,8 @@ pub fn load(
         m.heal_lift = sora_heal_lift;
         m
     });
-    // The spells' names for the Magic submenu (cmd +8 message ids).
-    let magic_src = match (magic_src, &config.menu) {
-        (Some(mut m), Some(menu)) => {
-            let mut wanted: Vec<(u16, u32)> = m
-                .records
-                .iter()
-                .filter_map(|r| m.commands.get(&r.command).map(|c| (r.command, c.name)))
-                .collect();
-            // The party list's names (message 0x851e + the character id).
-            wanted.extend((0..3).map(|i| (magic_room::MEMBER_NAMES + i, 0x51f + i as u32)));
-            // The item commands (execute 3) for the Items submenu, and
-            // command 0's name for an empty shortcut.
-            wanted.extend(
-                m.commands
-                    .values()
-                    .filter(|c| c.execute == 3 || c.id == 0)
-                    .map(|c| (c.id, c.name)),
-            );
-            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
-            let texts = hud::load_messages_optional(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &ids,
-            )?;
-            for ((cmd, _), text) in wanted.into_iter().zip(texts) {
-                if let Some(t) = text {
-                    m.names.insert(cmd, t);
-                }
-            }
-            Some(m)
-        }
-        (m, _) => m,
-    };
-    // The second deck's tables (00battle sumn / limt, 03system cmd and
-    // item) and its labels.
-    let second_deck = match &config.menu {
-        Some(menu) => match second_deck::load(&battle, &system) {
-            Ok(mut d) => {
-                let wanted = d.wanted_names();
-                let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
-                let texts = hud::load_messages_optional(
-                    source,
-                    &menu.messages.index,
-                    menu.messages.ordinal,
-                    menu.messages.name_hash,
-                    &ids,
-                )?;
-                for ((cmd, _), text) in wanted.into_iter().zip(texts) {
-                    if let Some(t) = text {
-                        d.names.insert(cmd, t);
-                    }
-                }
-                Some(d)
-            }
-            Err(e) => {
-                eprintln!("second command deck tables: {e}");
-                None
-            }
-        },
-        None => None,
-    };
+    let magic_src = magic_names(source, magic_src, config.menu.as_ref())?;
+    let second_deck = second_deck_tables(source, config.menu.as_ref(), &battle, &system)?;
     // The summons: the `sumn` rows and the SSTM record (03system pref).
     let summons = second_deck.as_ref().and_then(|d| {
         let pref = bar_entry(&system, b"pref").ok()?;
