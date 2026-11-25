@@ -20,12 +20,12 @@ use super::room_sound::{
 use super::room_state::{CameraRig, FadeRamp, Game, Hud};
 use super::tour_input;
 use super::{
-    Stage, boss, carpet_room, current_event, deck_tour, drive_room, enemy_battle,
-    enemy_battle_tour, enemy_gallery, enemy_target, extension, game_save, item_room,
-    light_cycle_race, limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck,
-    minigame_room, move_runner, party_anim_tour, party_hit_tour, party_items_tour, party_limit,
-    party_room, pooh_room, prize_room, reaction_command, rival, second_deck, shortcut_menu,
-    skateboard_room, sora_capture, spell_fx, story_events, summon, summon_tour, wall_hit,
+    Stage, boss, carpet_room, current_event, drive_room, enemy_battle, enemy_battle_tour,
+    enemy_gallery, enemy_target, extension, game_save, item_room, light_cycle_race,
+    limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck, minigame_room,
+    move_runner, party_anim_tour, party_hit_tour, party_items_tour, party_limit, party_room,
+    pooh_room, prize_room, reaction_command, rival, second_deck, shortcut_menu, skateboard_room,
+    sora_capture, spell_fx, story_events, summon, summon_tour, wall_hit,
 };
 use crate::area;
 use bevy::prelude::*;
@@ -923,53 +923,8 @@ pub fn simulate(
     } else {
         face
     };
-    // The limit tour: full MP before each limit, and Trinity Limit.
-    if game.tours.limit {
-        if limit_tour::refill(tick) {
-            game.sora.player.mp.cur = game.sora.player.mp.max;
-            game.sora.player.mp.remaining = 0.;
-            game.sora.player.mp.total = 0.;
-            game.sora.player.mp_charging = false;
-            // [Tour setup] Sora stands STAND_OFF units in front of the
-            // Shadow, facing it, as a player would walk up before a limit.
-            if let Some(rt) = game.enemy.as_ref() {
-                let e = rt.enemy.position;
-                game.sora.player.position = [e[0], e[1], e[2] + limit_tour::STAND_OFF];
-                game.sora.player.yaw = std::f32::consts::PI;
-            }
-        }
-        if tick == 1
-            && let Some(&bit) = game
-                .second_deck
-                .as_ref()
-                .and_then(|d| d.ability_bits.get(&limit_tour::TRINITY_ABILITY))
-        {
-            game.sora.player.abilities.set(bit);
-        }
-        // [Tour setup] Donald and Goofy hold their limits' abilities: the
-        // Limit list tests each row on its first participant's own block.
-        if tick == 1
-            && let Some(d) = game.second_deck.as_ref()
-        {
-            let held = d.limit_bits();
-            for m in &mut game.party {
-                for &(character, bit) in &held {
-                    if character == m.kind.character {
-                        m.abilities.set(bit);
-                    }
-                }
-            }
-        }
-    }
-    // The deck and summon tours own the summon charms.
-    if (game.tours.deck || game.tours.summon)
-        && tick == 1
-        && let Some(it) = game.items.as_mut()
-    {
-        for c in deck_tour::CHARMS {
-            it.stock.insert(c, 1);
-        }
-    }
+    // The limit, deck and summon tours' setup (tour_input.rs).
+    tour_input::setup(&mut game, tick);
     let world_index = area.as_deref().map(|a| a.current.world);
     let menu = command_menu(
         &mut game,

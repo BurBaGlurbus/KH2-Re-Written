@@ -128,3 +128,56 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         return None;
     })
 }
+
+/// The tours' changes to the field before the command menu runs: the limit
+/// tour's MP, stand-off and limit abilities, and the deck and summon tours'
+/// summon charms.
+pub fn setup(game: &mut Game, tick: u64) {
+    // The limit tour: full MP before each limit, and Trinity Limit.
+    if game.tours.limit {
+        if limit_tour::refill(tick) {
+            game.sora.player.mp.cur = game.sora.player.mp.max;
+            game.sora.player.mp.remaining = 0.;
+            game.sora.player.mp.total = 0.;
+            game.sora.player.mp_charging = false;
+            // [Tour setup] Sora stands STAND_OFF units in front of the
+            // Shadow, facing it, as a player would walk up before a limit.
+            if let Some(rt) = game.enemy.as_ref() {
+                let e = rt.enemy.position;
+                game.sora.player.position = [e[0], e[1], e[2] + limit_tour::STAND_OFF];
+                game.sora.player.yaw = std::f32::consts::PI;
+            }
+        }
+        if tick == 1
+            && let Some(&bit) = game
+                .second_deck
+                .as_ref()
+                .and_then(|d| d.ability_bits.get(&limit_tour::TRINITY_ABILITY))
+        {
+            game.sora.player.abilities.set(bit);
+        }
+        // [Tour setup] Donald and Goofy hold their limits' abilities: the
+        // Limit list tests each row on its first participant's own block.
+        if tick == 1
+            && let Some(d) = game.second_deck.as_ref()
+        {
+            let held = d.limit_bits();
+            for m in &mut game.party {
+                for &(character, bit) in &held {
+                    if character == m.kind.character {
+                        m.abilities.set(bit);
+                    }
+                }
+            }
+        }
+    }
+    // The deck and summon tours own the summon charms.
+    if (game.tours.deck || game.tours.summon)
+        && tick == 1
+        && let Some(it) = game.items.as_mut()
+    {
+        for c in deck_tour::CHARMS {
+            it.stock.insert(c, 1);
+        }
+    }
+}
