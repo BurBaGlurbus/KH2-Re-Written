@@ -1885,8 +1885,10 @@ pub fn mission_tick(
                             o.end()
                         });
                     let tick = game.tick;
-                    game.event(serde_json::json!({"event":"mission_fail_overlay","tick":tick,
-                        "end_frame":end}));
+                    game.event(
+                        serde_json::json!({"event":"mission_fail_overlay","tick":tick,
+                        "end_frame":end}),
+                    );
                     game.mission_state.mission_failed = true;
                 }
                 // FUN_1403a3f60: the message in the information bar; 0 is
