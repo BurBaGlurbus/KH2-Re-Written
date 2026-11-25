@@ -1656,21 +1656,8 @@ pub(super) fn prepare_with(
         },
     };
     game.event(loaded.summary);
-    // The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a
-    // room change sets them in `area_transition`).
-    if let Some((world, area)) = first_room {
-        game.sound_state.sound_range =
-            audio::spatial::silence_range(room_rate(&game.sound_state.step_info, world, area));
-        let row = game
-            .sound_state
-            .step_info
-            .as_ref()
-            .filter(|(w, _)| *w == world);
-        game.sound_state.reverb_wet = audio::reverb::PRESET_WET
-            * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
-        if let RoomWorld::Map(map) = &game.world {
-            game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
-        }
+    if let Some(room) = first_room {
+        first_room_sound(&mut game, room);
     }
     game.refresh_gear();
     {
@@ -1689,36 +1676,15 @@ pub(super) fn prepare_with(
     let mut drive_fx = drive_fx::DriveFx::default();
     game.reaction_commands = loaded.reaction_commands.take();
     game.sora_weight = loaded.sora_weight;
-    if let Some(mut src) = loaded.forms.take() {
-        drive_fx = drive_fx::DriveFx::new(
-            src.texcommon.take(),
-            src.prize_pax.take(),
-            src.prize_tt_pax.take(),
-            src.prize_po_pax.take(),
+    if let Some(src) = loaded.forms.take() {
+        drive_fx = drive_setup(
+            &mut game,
+            src,
+            &source,
+            loaded.enemy_character,
+            loaded.kit.pax.take(),
+            area_res.as_ref(),
         );
-        let mut d = drive_room::DriveRt::new(src, Arc::clone(&source), loaded.enemy_character);
-        if let Some(p) = loaded.kit.pax.take() {
-            d.paxes.insert(0, Arc::new(p));
-        }
-        game.sora.player.drive.max = drive_room::ROOM_DRIVE_MAX;
-        // Test-room choice: the gauge starts full (FUN_1403c2020), so every
-        // owned form can be tried at once; unattended runs keep it empty.
-        if game.autoplay.is_none() {
-            game.sora.player.drive.refill();
-        }
-        game.event(serde_json::json!({"event":"drive_forms","form_objects":d.src.form_objects,
-            "commands":d.src.form_command,"owned":d.forms.owned,
-            "records":d.forms.records.iter().map(|r| serde_json::json!({"level":r.level,"keyblade":r.keyblade,
-                "abilities":r.abilities})).collect::<Vec<_>>(),"enemy_character":loaded.enemy_character}));
-        game.drive = Some(d);
-        // The room's body is the place's (`memt`), from its first frame.
-        if let Some(area) = area_res.as_ref() {
-            let player = player::light_cycle::place_player(
-                area.current.members.player,
-                area.current.state.setup.missions.iter().map(|m| m.0),
-            );
-            drive_room::start_on_place(&mut game, player);
-        }
     }
     let output = if loaded.banks.numbers().is_empty() {
         None
@@ -2016,6 +1982,65 @@ pub(super) fn prepare_with(
         room_systems(app);
     });
     Ok((part, part_args))
+}
+
+/// The first room's 12soundinfo row: 3D rate, reverb, spot sounds (a room
+/// change sets them in `area_transition`).
+fn first_room_sound(game: &mut Game, (world, area): (u8, u8)) {
+    game.sound_state.sound_range =
+        audio::spatial::silence_range(room_rate(&game.sound_state.step_info, world, area));
+    let row = game
+        .sound_state
+        .step_info
+        .as_ref()
+        .filter(|(w, _)| *w == world);
+    game.sound_state.reverb_wet =
+        audio::reverb::PRESET_WET * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
+    if let RoomWorld::Map(map) = &game.world {
+        game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
+    }
+}
+
+/// The Drive forms (`DriveRt`), their effects and prize sprites
+/// (`DriveFx`), the gauge, and the place's body from the first frame.
+fn drive_setup(
+    game: &mut Game,
+    mut src: drive_room::FormSources,
+    source: &Arc<ProbeSource>,
+    enemy_character: u16,
+    kit_pax: Option<data::object_effect::Pax>,
+    area_res: Option<&AreaRes>,
+) -> drive_fx::DriveFx {
+    let drive_fx = drive_fx::DriveFx::new(
+        src.texcommon.take(),
+        src.prize_pax.take(),
+        src.prize_tt_pax.take(),
+        src.prize_po_pax.take(),
+    );
+    let mut d = drive_room::DriveRt::new(src, Arc::clone(source), enemy_character);
+    if let Some(p) = kit_pax {
+        d.paxes.insert(0, Arc::new(p));
+    }
+    game.sora.player.drive.max = drive_room::ROOM_DRIVE_MAX;
+    // Test-room choice: the gauge starts full (FUN_1403c2020), so every
+    // owned form can be tried at once; unattended runs keep it empty.
+    if game.autoplay.is_none() {
+        game.sora.player.drive.refill();
+    }
+    game.event(serde_json::json!({"event":"drive_forms","form_objects":d.src.form_objects,
+        "commands":d.src.form_command,"owned":d.forms.owned,
+        "records":d.forms.records.iter().map(|r| serde_json::json!({"level":r.level,"keyblade":r.keyblade,
+            "abilities":r.abilities})).collect::<Vec<_>>(),"enemy_character":enemy_character}));
+    game.drive = Some(d);
+    // The room's body is the place's (`memt`), from its first frame.
+    if let Some(area) = area_res {
+        let player = player::light_cycle::place_player(
+            area.current.members.player,
+            area.current.state.setup.missions.iter().map(|m| m.0),
+        );
+        drive_room::start_on_place(game, player);
+    }
+    drive_fx
 }
 
 /// The room's own enemy (the Shadow): its runtime on `game`, Sora's
