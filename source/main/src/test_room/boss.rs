@@ -1876,9 +1876,17 @@ pub fn mission_tick(
                     }
                     // FUN_1403fb000(+0xf8): the failure overlay starts (none
                     // when the record has no kind-3 sub-record).
-                    if let Some(o) = game.mission.as_mut().and_then(|m| m.fail_event.as_mut()) {
-                        o.frame = Some(0.);
-                    }
+                    let end = game
+                        .mission
+                        .as_mut()
+                        .and_then(|m| m.fail_event.as_mut())
+                        .map(|o| {
+                            o.frame = Some(0.);
+                            o.end()
+                        });
+                    let tick = game.tick;
+                    game.event(serde_json::json!({"event":"mission_fail_overlay","tick":tick,
+                        "end_frame":end}));
                     game.mission_state.mission_failed = true;
                 }
                 // FUN_1403a3f60: the message in the information bar; 0 is

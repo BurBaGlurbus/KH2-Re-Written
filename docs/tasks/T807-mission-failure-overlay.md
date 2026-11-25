@@ -22,7 +22,8 @@ Private evidence (outside the checkout): FUN_1403a3800 in `%LOCALAPPDATA%\KH2Fin
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all`, `cargo clippy -p main --locked` | PASS |
-| Hayner rematch lost on time (calls `trap_mission_failed` at its end) | see the round-2 run note below |
+| Hayner rematch (`struggle-tt04-hayner.json`, `--autoplay`), lost by `KH2RW_TOUR_SIGNAL=600:90` | PASS: `mission_start` reports a failure overlay; `trap_mission_failed` at tick 600 starts it (`mission_fail_overlay`, EndFrame 500), the room's current event stays on through it. Left to time out instead (3602), the same, but the autoplay's camp was open, so the room's field (and its current-event log) was not running |
+| What the overlay shows next to the installed game | NOT RUN |
 
 ## Uncertainty
 
