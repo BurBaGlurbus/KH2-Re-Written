@@ -84,7 +84,10 @@ pub fn read_body(body: &[u8]) -> io::Result<Option<Patch>> {
     let id_map_at = offset_at(body, 24)?;
     let animations_at = offset_at(body, 28)?;
     let pixels_at = offset_at(body, 32)?;
-    let default = i32::from_le_bytes(body[36..40].try_into().unwrap());
+    let default = crate::bytes::or_invalid(
+        crate::bytes::i32_le(body, 36),
+        "TEXA field outside its chunk",
+    )?;
     let id_map = (0..=(max_id - min_id) as usize)
         .map(|i| u16_at(body, id_map_at + i * 2))
         .collect::<io::Result<Vec<_>>>()?;
