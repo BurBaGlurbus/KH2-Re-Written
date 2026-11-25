@@ -278,3 +278,57 @@ ready") and exited with 0. The comparison exports and builds (`%USERPROFILE%\kh2
 Verdict for this run: the refactors above PASS against the run comparisons; the items under "Not done" are NOT RUN.
 The eh22 out-of-memory crash was not looked at, as asked. Next task: context structs for the long per-actor loops
 (`party_room::tick`, `enemy_battle_hits::tick`), if wanted.
+
+## Fourth run (2026-11-25): the long functions, with context structs
+
+The coordinator's last round, from `ab328424`: the functions the report's item 5 names, one commit each. Each moves
+phases of the function into named functions that share a small context struct declared beside it (shared fields
+borrowed, or copied when they are plain values). The moved code keeps its text and order; where a phase was the tail
+of a loop, its `continue`s became `return`s.
+
+| Function | Lines before | After | Commit | How |
+| --- | --- | --- | --- | --- |
+| `party_room::tick` | 1,105 | 320 | `28cd6b2a` | `MemberView` (the tick's reads); `member_act`, `member_step`, `member_weapon_and_voices`, `member_items_and_acts`, `member_bash_volumes`, `member_cast`, `member_claws_and_windows`, `member_weapon_hits`, `items_due` |
+| `enemy_battle_hits::tick` | 1,051 | 218 | `c0d73137` | `Hits` (the tick's reads and the game state the per-actor loop changes) and `ActorRef` (the actor's id, place and error beside its battle); `actor_aim_and_prizes`, `outgoing_contact`, `actor_takes_hit`, `script_objects_take_hits`, `sora_attack_candidates`, `attack_contacts`, `party_takes_attacks`, `sora_takes_hit` |
+| `room_enemy::combat_tick` | 918 | 329 | `d6f084f2` | `CombatView`; `weapon_volumes`, `spell_volumes`, `enemy_takes_hit`, `claws_on_sora`, `clash_lands`, `sora_takes_claw`; the hit tuples are named aliases |
+| `room_launch::prepare_with` | 1,034 | 646 | `5c33fc08` | `RoomPart` (what the part goes in with) and `install_room` in place of the part's closure; 20 of `Game`'s group literals in `start_<group>` functions; `start_member`, `start_camp` |
+| `character_kit::load_kit` | 921 | 710 | `76dc302b` | `ClipBuild`; the clip build closure is `build_clip` |
+| `drive_fx::tick` | 749 | 279 | `1fdd90ad` | `FrameView`; `start_requests`, `draw_running`, `prize_points`. The `Game`, `DriveFx` and area resources are passed as `ResMut`, so change detection fires on a write only, as before |
+| `player::magic::Spell::tick` | 724 | 108 | `57d13a15` | `CastStep` (the tick's and spell's reads, with `release_effect`); `fire_tick`, `blizzard_tick`, `thunder_tick`, `cure_tick`, `magnet_tick`, `reflect_tick` |
+
+Still over 300 lines, and why:
+
+- `prepare_with` (646): most of what is left is the `Game` literal's own fields and the options it reads. The literal
+  moves about 25 fields out of the decoded room, some by value and some through `take()`, in the literal's order;
+  moving it whole needs a struct of those fields built field by field, which this round did not do. The groups that
+  read the decode take the fields they use one by one.
+- `load_kit` (710): the collision-shape block assigns eight locals declared before it, and the `Clips` literal reads
+  twenty locals and two closures; each would become a function returning a tuple or taking the closures as
+  parameters. Left for another pass.
+- `combat_tick` (329) and `party_room::tick` (320) are near the mark; most of the rest is the `Game` destructure.
+
+Checks: `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` on `main` (and `player`) after every
+function; no tests run, per the short-run rule. Two commits from another session (`cca4a8b4`, `e9bc5ae8`, T820: the
+Light Cycle rider's commands) landed between these and are in the head build; none of the runs below enters the
+Light Cycle race.
+
+Release builds of `git archive` exports, `ab328424` against `57d13a15` (all seven functions), with the usual runs:
+
+| Run | Result |
+| --- | --- |
+| Arena autoplay | PASS: all 558 game records match; 143 of 148 captures identical, 3 a tick apart, 2 (frames 5 and 128) differing at the same tick |
+| Board, po08, po07, al14 | PASS: every game record matches (144, 180, 51, 76) |
+| Arena again, both builds | Frames 5 and 128 differ between two runs of the base build too, and frames 5, 18, 20 and 128 between two runs of the head build: they are run-to-run noise, not the change |
+
+`..\Mythril-Studio` was checked with `cargo check --offline` (its `Cargo.lock` restored afterwards). Everything it
+takes from `kh2rw::test_room` still resolves. It does not build for an older reason: `studio/src/builder.rs` builds
+an `audio::Clip` without the `bus` field that T804 (`8dec393e`) added before this round.
+
+At the end: the comparison builds (`%USERPROFILE%\kh2-t767-out`) were deleted; `build.bat` built
+`KH2RW Launcher.exe` from `57d13a15`; started as `room ... area-tt05-01.json --frames 400` it loaded the Twilight
+Town room ("Test room ready") and exited with 0.
+
+Verdict for this round: the seven splits PASS against the run comparisons. `prepare_with` (646) and `load_kit` (710)
+are still over 300 lines for the reasons above (NOT RUN as further splits). Next task: the `Game` literal of
+`prepare_with` as one built struct, and `load_kit`'s shape block and `Clips` literal, if wanted; Mythril-Studio's
+`audio::Clip` call needs the `bus` field (its own repository).
