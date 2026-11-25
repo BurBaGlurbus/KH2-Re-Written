@@ -2119,6 +2119,8 @@ impl ScriptBrain {
                         name @ ("camera_watch"
                         | "func_screen_whiteout"
                         | "func_screen_whitein"
+                        | "screen_fadeout"
+                        | "screen_fadein"
                         | "camera_reset"
                         | "obj_show_picture"),
                     object,

@@ -74,6 +74,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 54) => effect_dir,
         // Requests handed on.
         (0, 31) => screen_whiteout,
+        (0, 87) => screen_fadeout,
         (0, 88) => screen_fadein,
         (0, 104) => sound_set_bgse_volume,
         (0, 65) => sound_play_system,
@@ -320,6 +321,7 @@ forward_traps! {
     message_close = "message_close", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
+    screen_fadeout = "screen_fadeout", None, None, None;
     sound_set_bgse_volume = "sound_set_bgse_volume", None, None, None;
     camera_start_global = "obj_camera_start_global", Some(0), None, None;
     camera_warp = "camera_warp", None, None, None;

@@ -406,7 +406,9 @@ pub enum Watch {
 /// carries them out after the objects: Sora's captures and queued motions,
 /// then the presentation calls (`camera_watch` is camera mode 3,
 /// `func_screen_whiteout` / `func_screen_whitein` the global screen fade
-/// FUN_140156ce0 / FUN_140156c90 with `(int)(x / 2.0)`).
+/// FUN_140156ce0 / FUN_140156c90 with `(int)(x / 2.0)` and white 1,
+/// `screen_fadeout` / `screen_fadein` (0:87 / 0:88, FUN_14041de30 /
+/// FUN_14041de70) the same with white 0).
 pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
@@ -520,6 +522,18 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 "func_screen_whitein" => {
                     let n = (f32::from_bits(words[0]) / 2.0) as i32;
                     game.screen_state.screen_fade.fade_in(n.max(0) as u32, true);
+                }
+                "screen_fadeout" => {
+                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
+                    game.screen_state
+                        .screen_fade
+                        .fade_out(n.max(0) as u32, false);
+                }
+                "screen_fadein" => {
+                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
+                    game.screen_state
+                        .screen_fade
+                        .fade_in(n.max(0) as u32, false);
                 }
                 _ => {}
             }
