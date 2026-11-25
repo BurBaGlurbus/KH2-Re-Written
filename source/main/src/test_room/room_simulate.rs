@@ -66,6 +66,7 @@ fn command_menu(
     world_index: Option<u8>,
     decide: bool,
     input: DeckInput,
+    boards: &mut skateboard_room::Boards,
 ) -> MenuTick {
     let tick = game.tick;
     let DeckInput {
@@ -173,7 +174,7 @@ fn command_menu(
         }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
-        if let Some(rows) = skateboard_room::menu().or_else(minigame_room::vehicle_menu) {
+        if let Some(rows) = boards.menu().or_else(minigame_room::vehicle_menu) {
             let names = game.reaction_commands.as_ref().map(|r| &r.names);
             for (i, row) in m.menu.items.iter_mut().enumerate() {
                 match rows.get(i) {
@@ -529,10 +530,10 @@ fn command_menu(
             (d, _) => d,
         };
         // A riding menu row goes to the board's script (skateboard_room.rs).
-        let decision = match (decision, skateboard_room::menu()) {
+        let decision = match (decision, boards.menu()) {
             (Decision::Execute(row) | Decision::Open(row), Some(rows)) => {
                 if let Some(&cmd) = rows.get(row) {
-                    skateboard_room::choose(cmd);
+                    boards.choose(cmd);
                 }
                 Decision::None
             }
@@ -726,6 +727,7 @@ pub fn simulate(
     mut camp: Option<ResMut<CampRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     mut targeting: ResMut<enemy_target::Targeting>,
+    mut boards: ResMut<skateboard_room::Boards>,
 ) {
     let tick = game.tick;
     // Every owned Drive form's kit is built ahead, one at a time off the
@@ -847,7 +849,7 @@ pub fn simulate(
     // out (FUN_1403de610 clears it).
     let talking = game.talking
         || area.as_deref().is_some_and(|a| a.transition.is_some())
-        || skateboard_room::riding()
+        || boards.riding()
         || carpet_room::riding()
         || minigame_room::holds_sora()
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
@@ -989,6 +991,7 @@ pub fn simulate(
             talking,
             scripted_menu,
         },
+        &mut boards,
     );
     let (attack, sub_was_open, menu_cast, mut menu_item, denied, cursor_moved) = (
         menu.attack,
@@ -1586,7 +1589,7 @@ pub fn simulate(
                         });
                     }
                 } else if let ::area::Request::Rail { id } = request {
-                    skateboard_room::rail_zone(id);
+                    boards.rail_zone(id);
                 } else if let ::area::Request::Group { object } = request {
                     a.groups.push(object);
                 } else if let ::area::Request::CyclePrompt { mask, show } = request {

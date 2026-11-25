@@ -402,6 +402,7 @@ pub fn tick(
     talk: Option<Res<Talk>>,
     hud: Option<ResMut<Hud>>,
     area: Option<Res<AreaRes>>,
+    mut boards: ResMut<super::skateboard_room::Boards>,
 ) {
     let tick = game.tick;
     let mut gallery = gallery;
@@ -473,7 +474,7 @@ pub fn tick(
             );
         }
     }
-    let mut inputs = inputs(&game, actors, talk.as_deref(), &state, menu_kind);
+    let mut inputs = inputs(&game, actors, talk.as_deref(), &state, menu_kind, &boards);
     // The area's save points (REACTION entries of SAVE_POINT, command 0x37).
     for (k, &(at, e)) in save_points.iter().enumerate() {
         inputs.shapes.push(rc::Shape {
@@ -511,7 +512,7 @@ pub fn tick(
         }
     }
     // The area's skateboards (Hop On, skateboard_room.rs).
-    inputs.shapes.extend(super::skateboard_room::shapes());
+    inputs.shapes.extend(boards.shapes());
     // The area's shops.
     if let Some(a) = area.as_deref() {
         for g in &a.current.shops {
@@ -684,7 +685,7 @@ pub fn tick(
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, row, tick);
+            carry_out(&mut game, actors, c, row, tick, &mut boards);
         }
         Some(rc::Press::Refused) => game.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
@@ -730,7 +731,7 @@ pub fn tick(
                 source: rc::Source::Offered,
                 ..Default::default()
             };
-            carry_out(&mut game, actors, c, row, tick);
+            carry_out(&mut game, actors, c, row, tick, &mut boards);
         }
     }
     game.reaction = state;
@@ -744,6 +745,7 @@ fn inputs(
     talk: Option<&Talk>,
     state: &State,
     menu_kind: Option<u8>,
+    boards: &super::skateboard_room::Boards,
 ) -> rc::Inputs {
     let mut shapes = Vec::new();
     for actor in actors {
@@ -943,7 +945,7 @@ fn inputs(
         .or_else(super::pooh_room::offer)
         // The board's Grind while a rail is in reach (skateboard_room.rs).
         .or_else(|| {
-            super::skateboard_room::grind_offer().map(|(c, owner)| {
+            boards.grind_offer().map(|(c, owner)| {
                 (
                     c,
                     rc::Target {
@@ -1132,6 +1134,7 @@ fn carry_out(
     c: rc::Candidate,
     row: Option<rc::Row>,
     tick: u64,
+    boards: &mut super::skateboard_room::Boards,
 ) {
     // FUN_140415500: Mickey's own commands.
     if c.target.owner == super::mickey::OWNER {
@@ -1148,7 +1151,7 @@ fn carry_out(
             if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
                 .contains(&c.target.owner) =>
         {
-            super::skateboard_room::grind_taken();
+            boards.grind_taken();
         }
         rc::Source::Shape | rc::Source::Partner | rc::Source::Offered if c.target.owner < SORA => {
             // Sora's update (FUN_1403a89a0) runs the request the same tick
@@ -1222,7 +1225,7 @@ fn carry_out(
             if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
                 .contains(&c.target.owner) =>
         {
-            super::skateboard_room::hop_on(c.target.owner);
+            boards.hop_on(c.target.owner);
         }
         // FUN_1403a8b10 case 0x7f, FUN_1403aabe0: a shop's signal.
         rc::Source::Shape if (SHOP..SHOP + 0x100).contains(&c.target.owner) => {

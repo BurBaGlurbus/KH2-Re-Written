@@ -20,8 +20,6 @@ use player::reaction_command as rc;
 use player::skateboard::{self as board, Event as BoardEvent, Frame, Rider};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use visual::area_fog::FogMaterial;
 use visual::controller;
 
@@ -43,19 +41,25 @@ const MOUNT_SLOT: i32 = 252;
 const JUMP_BIT: u64 = 0x100;
 const REACTION_BIT: u64 = 0x400;
 
-static RIDING: AtomicBool = AtomicBool::new(false);
-static SHAPES: Mutex<Vec<rc::Shape>> = Mutex::new(Vec::new());
-static WANTED: Mutex<Option<usize>> = Mutex::new(None);
-/// The riding command menu's rows this tick (FUN_1404064d0), and a row the
-/// player chose.
-static MENU: Mutex<Option<[u16; 3]>> = Mutex::new(None);
-static CHOSEN: Mutex<Option<u16>> = Mutex::new(None);
-/// The player's rail (+0xddc: the kind-10 point whose zone he entered last,
-/// FUN_1403fe320 case 9), Grind (523) offered on the manager's record 1
-/// this tick, and Grind taken.
-static RAIL_ID: Mutex<Option<u16>> = Mutex::new(None);
-static GRIND_OFFER: Mutex<Option<u32>> = Mutex::new(None);
-static GRIND_TAKEN: AtomicBool = AtomicBool::new(false);
+/// What the boards share with the reaction search and the command menu
+/// (`Boards`' methods below). It goes with the room's resources, so it
+/// starts empty each time the room does.
+#[derive(Default)]
+struct Link {
+    riding: bool,
+    shapes: Vec<rc::Shape>,
+    wanted: Option<usize>,
+    /// The riding command menu's rows this tick (FUN_1404064d0), and a row
+    /// the player chose.
+    menu: Option<[u16; 3]>,
+    chosen: Option<u16>,
+    /// The player's rail (+0xddc: the kind-10 point whose zone he entered
+    /// last, FUN_1403fe320 case 9), Grind (523) offered on the manager's
+    /// record 1 this tick, and Grind taken.
+    rail_id: Option<u16>,
+    grind_offer: Option<u32>,
+    grind_taken: bool,
+}
 
 /// Grind's command (FUN_1403b2850(mgr, 1, 523, board, 1, 100)).
 pub const GRIND: u16 = 523;
@@ -73,32 +77,49 @@ const HEELFLIP_WINDOW: f32 = 24.;
 /// Method Grab (513) and Air Walk (514) only work in the air.
 const AIR_ONLY: [u16; 2] = [513, 514];
 
-/// The riding menu's three commands while Sora rides (the command menu
-/// shows them in place of its rows).
-pub fn menu() -> Option<[u16; 3]> {
-    MENU.lock().ok().and_then(|m| *m)
-}
-
-/// A kind-10 zone named the player's rail.
-pub fn rail_zone(id: u16) {
-    if let Ok(mut r) = RAIL_ID.lock() {
-        *r = Some(id);
+impl Boards {
+    /// The riding menu's three commands while Sora rides (the command menu
+    /// shows them in place of its rows).
+    pub fn menu(&self) -> Option<[u16; 3]> {
+        self.link.menu
     }
-}
 
-/// Grind on the manager's record 1 (owner: the board) while the rail is in
-/// reach.
-pub fn grind_offer() -> Option<(u16, u32)> {
-    GRIND_OFFER
-        .lock()
-        .ok()
-        .and_then(|o| *o)
-        .map(|owner| (GRIND, owner))
-}
+    /// A kind-10 zone named the player's rail.
+    pub fn rail_zone(&mut self, id: u16) {
+        self.link.rail_id = Some(id);
+    }
 
-/// Grind was taken: the board's script runs `skateboard_ride_edge` (6:39).
-pub fn grind_taken() {
-    GRIND_TAKEN.store(true, Ordering::Relaxed);
+    /// Grind on the manager's record 1 (owner: the board) while the rail is
+    /// in reach.
+    pub fn grind_offer(&self) -> Option<(u16, u32)> {
+        self.link.grind_offer.map(|owner| (GRIND, owner))
+    }
+
+    /// Grind was taken: the board's script runs `skateboard_ride_edge`
+    /// (6:39).
+    pub fn grind_taken(&mut self) {
+        self.link.grind_taken = true;
+    }
+
+    /// A row of the riding menu was chosen.
+    pub fn choose(&mut self, command: u16) {
+        self.link.chosen = Some(command);
+    }
+
+    /// Sora is on a board: the field's own movement leaves the pad alone.
+    pub fn riding(&self) -> bool {
+        self.link.riding
+    }
+
+    /// The boards' Hop On shapes for the reaction search.
+    pub fn shapes(&self) -> Vec<rc::Shape> {
+        self.link.shapes.clone()
+    }
+
+    /// The reaction search took board `owner`'s Hop On.
+    pub fn hop_on(&mut self, owner: u32) {
+        self.link.wanted = Some((owner - BOARD) as usize);
+    }
 }
 
 /// A rail: a kind-10 point's walk path as the rider's route (+0x630,
@@ -181,30 +202,6 @@ fn rails(area: &AreaRes) -> HashMap<u16, enemy::route::Route> {
     out
 }
 
-/// A row of the riding menu was chosen.
-pub fn choose(command: u16) {
-    if let Ok(mut c) = CHOSEN.lock() {
-        *c = Some(command);
-    }
-}
-
-/// Sora is on a board: the field's own movement leaves the pad alone.
-pub fn riding() -> bool {
-    RIDING.load(Ordering::Relaxed)
-}
-
-/// The boards' Hop On shapes for the reaction search.
-pub fn shapes() -> Vec<rc::Shape> {
-    SHAPES.lock().map(|s| s.clone()).unwrap_or_default()
-}
-
-/// The reaction search took board `owner`'s Hop On.
-pub fn hop_on(owner: u32) {
-    if let Ok(mut w) = WANTED.lock() {
-        *w = Some((owner - BOARD) as usize);
-    }
-}
-
 struct Board {
     object: u32,
     /// Its objentry model name (F_TT010, F_TT010_SORA, ...).
@@ -237,6 +234,7 @@ pub struct Boards {
     drawn: Option<u32>,
     models: HashMap<u32, Option<Arc<PosedModel>>>,
     rails: HashMap<u16, enemy::route::Route>,
+    link: Link,
 }
 
 fn is_board(name: &[u8]) -> bool {
@@ -309,10 +307,8 @@ pub fn tick(
         boards.list.clear();
         boards.ride = None;
         boards.rails = rails(&area);
-        if let Ok(mut r) = RAIL_ID.lock() {
-            *r = None;
-        }
-        RIDING.store(false, Ordering::Relaxed);
+        boards.link.rail_id = None;
+        boards.link.riding = false;
         for s in &area.current.spawns {
             let Some(o) = area.source.object(s.entity.object) else {
                 continue;
@@ -361,7 +357,7 @@ pub fn tick(
                     "shape":[b.shape.group,b.shape.argument,b.shape.radius,b.shape.height,
                         b.shape.position_height],
                     "row":row,"offer":offer,
-                    "shapes":shapes().len()}),
+                    "shapes":boards.link.shapes.len()}),
                 );
             }
         }
@@ -394,12 +390,10 @@ pub fn tick(
             })
             .collect()
     };
-    if let Ok(mut s) = SHAPES.lock() {
-        *s = offers;
-    }
+    boards.link.shapes = offers;
     // Trigger 11, Hop On: the capture, `skateboard_ride` (6:32) and
     // `obj_set_skateboard_mode(rider, 1)` (1:302).
-    let wanted = WANTED.lock().ok().and_then(|mut w| w.take());
+    let wanted = boards.link.wanted.take();
     if let Some(k) = wanted
         && boards.ride.is_none()
         && let Some(b) = boards.list.get(k)
@@ -441,33 +435,31 @@ pub fn tick(
         apply(&mut game, object, events, tick);
     }
     let Some(k) = boards.ride.as_ref().map(|r| r.board) else {
-        RIDING.store(false, Ordering::Relaxed);
-        if let Ok(mut m) = MENU.lock() {
-            *m = None;
-        }
+        boards.link.riding = false;
+        boards.link.menu = None;
         return;
     };
     // The tour picks Heelflip (509) riding and Method Grab (513) in the air.
     if tour() && tick == 120 {
-        choose(HEELFLIP);
+        boards.choose(HEELFLIP);
     }
     if tour() && tick == 270 {
-        choose(513);
+        boards.choose(513);
     }
-    let chosen = CHOSEN.lock().ok().and_then(|mut c| c.take());
-    RIDING.store(true, Ordering::Relaxed);
+    let chosen = boards.link.chosen.take();
+    boards.link.riding = true;
     let object = boards.list[k].object;
     // Triangle: Get Off (330): `obj_detach`, Sora's motion 0.
     if game.pad.pressed & REACTION_BIT != 0 || chosen == Some(GET_OFF) || tour() && tick == 420 {
         game.event(serde_json::json!({"event":"skateboard_get_off","tick":tick}));
         boards.ride = None;
-        RIDING.store(false, Ordering::Relaxed);
-        if let Ok(mut m) = MENU.lock() {
-            *m = None;
-        }
+        boards.link.riding = false;
+        boards.link.menu = None;
         return;
     }
-    let Boards { ride, rails, .. } = &mut *boards;
+    let Boards {
+        ride, rails, link, ..
+    } = &mut *boards;
     let Some(ride) = ride.as_mut() else {
         return;
     };
@@ -514,11 +506,11 @@ pub fn tick(
         ];
         ride.rider.position = [at[0] - dz / len * 120., at[1], at[2] + dx / len * 120.];
         ride.rider.yaw = dx.atan2(dz);
-        rail_zone(id);
+        link.rail_id = Some(id);
     }
     // Grind taken: `skateboard_ride_edge` (6:39) on the player's rail.
-    let rail_id = RAIL_ID.lock().ok().and_then(|r| *r);
-    let grind = GRIND_TAKEN.swap(false, Ordering::Relaxed);
+    let rail_id = link.rail_id;
+    let grind = std::mem::take(&mut link.grind_taken);
     let mut events = Vec::new();
     let mut rail = rail_id.and_then(|id| rails.get_mut(&id).map(|route| RouteRail { id, route }));
     if grind && let Some(r) = rail.as_mut() {
@@ -532,9 +524,7 @@ pub fn tick(
     ));
     let offered = events.iter().any(|e| matches!(e, BoardEvent::OfferGrind));
     let ground = grind && rail.is_some();
-    if let Ok(mut o) = GRIND_OFFER.lock() {
-        *o = offered.then_some(BOARD + k as u32);
-    }
+    link.grind_offer = offered.then_some(BOARD + k as u32);
     ride.normal = floor.normal.get();
     if ground {
         game.event(serde_json::json!({"event":"skateboard_grind","tick":tick,"rail":rail_id}));
@@ -565,9 +555,7 @@ pub fn tick(
         BoardEvent::CommandMenu(rows) => Some(*rows),
         _ => None,
     });
-    if let Ok(mut m) = MENU.lock() {
-        *m = rows;
-    }
+    link.menu = rows;
     if events
         .iter()
         .any(|e| matches!(e, BoardEvent::Motion { rider, .. } if *rider == board::motion::OLLIE))
