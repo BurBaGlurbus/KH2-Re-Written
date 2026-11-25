@@ -561,7 +561,7 @@ pub fn camp_tick(params: CampTickParams) {
         }
     }
     let tick = game.tick;
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         let logical = if let Some(tour) = &game.ability_tour {
             tour.logical(game.tick)
         } else if game.tours.save_point {
@@ -789,7 +789,7 @@ pub fn camp_tick(params: CampTickParams) {
             let Game {
                 party,
                 ability_source,
-                party_reload,
+                party_state: crate::test_room::room_state::PartyState { party_reload, .. },
                 party_limits,
                 ..
             } = &mut *game;
@@ -837,7 +837,7 @@ pub fn camp_tick(params: CampTickParams) {
                 .collect();
             // The reserve's own record, as the camp left it (FUN_14036b210: its
             // new weapon reloads nothing until it joins).
-            if let Some(r) = game.reserve.as_mut()
+            if let Some(r) = game.party_state.reserve.as_mut()
                 && let Some(m) = menu
                     .data
                     .items
@@ -877,7 +877,7 @@ pub fn camp_tick(params: CampTickParams) {
                     .party
                     .iter()
                     .position(|m| game_save::character_type(m.kind.character) == l.party_type)
-                && let Some(new) = game.reserve.take()
+                && let Some(new) = game.party_state.reserve.take()
             {
                 let m = &game.party[i];
                 let object = area.as_deref().and_then(|a| {
@@ -887,7 +887,7 @@ pub fn camp_tick(params: CampTickParams) {
                         .get(l.party_type as usize)
                         .copied()
                 });
-                game.reserve = Some(party_room::Reserve {
+                game.party_state.reserve = Some(party_room::Reserve {
                     character: m.kind.character,
                     object: object.unwrap_or(0),
                     save: m.save,
@@ -946,7 +946,7 @@ pub fn camp_tick(params: CampTickParams) {
     } else if let Some(open) = c.journal.as_mut() {
         let j = c.journal_source.as_ref().expect("journal source");
         // The left stick drives the Characters page's free hand.
-        let stick = if game.autoplay.is_some() {
+        let stick = if game.unattended.autoplay.is_some() {
             [0.; 3]
         } else {
             controller::analog(data.left)
@@ -994,12 +994,12 @@ pub fn camp_tick(params: CampTickParams) {
         && game.party.iter().all(|m| m.replacing.is_none())
         && (c.pad.pressed & 0x2 != 0
             || std::mem::take(&mut game.menu_asks.camp_open_request)
-            || (game.party_notice.is_some() && game.tick > NOTICE_AFTER))
+            || (game.party_state.party_notice.is_some() && game.tick > NOTICE_AFTER))
         && !game.talking
         && (!game.versus || game.menu_asks.camp_request.is_some())
     {
         let notice = if game.tick > NOTICE_AFTER {
-            game.party_notice.take()
+            game.party_state.party_notice.take()
         } else {
             None
         };
@@ -1199,7 +1199,7 @@ fn camp_inputs(
         .collect();
     // The party list holds the row's fourth too (FUN_1402fc360); its model is
     // the member after the two in the field.
-    if let Some(r) = &game.reserve {
+    if let Some(r) = &game.party_state.reserve {
         party.push(CampMember {
             character: r.character,
             hp: r.hp,
@@ -1826,7 +1826,7 @@ pub fn save_menu_tick(
             && let Some(source) = c.picture_source.clone()
         {
             // Unattended runs save into generated files kept in memory.
-            let backend = if game.autoplay.is_some() {
+            let backend = if game.unattended.autoplay.is_some() {
                 Ok(crate::save_files::FileBackend::in_memory(
                     crate::save_files::synthetic_container(),
                 ))

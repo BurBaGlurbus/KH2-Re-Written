@@ -529,18 +529,20 @@ fn command_menu(
         match decision {
             Decision::Open(_) => {
                 cursor_moved = false;
-                game.sound_queue.push((SE_OPEN, "menu_open"));
+                game.sound_requests.sound_queue.push((SE_OPEN, "menu_open"));
             }
             Decision::Execute(_) | Decision::ExecuteSub { .. } => cursor_moved = false,
             Decision::Closed => {
                 cursor_moved = false;
-                game.sound_queue.push((SE_CLOSE, "menu_close"));
+                game.sound_requests
+                    .sound_queue
+                    .push((SE_CLOSE, "menu_close"));
             }
             // The deck swap plays se000 #20 (FUN_1401dd170(0x14)); a cursor
             // move in the same frame plays its own sound.
             Decision::Toggled => {
                 cursor_moved = m.menu.cursor != before.1;
-                game.sound_queue.push((SE_DECK, "menu_deck"));
+                game.sound_requests.sound_queue.push((SE_DECK, "menu_deck"));
                 game.event(serde_json::json!({"event":"command_deck","tick":tick,
                     "kind":m.menu.kind,"cursor":m.menu.cursor}));
             }
@@ -673,7 +675,7 @@ fn command_menu(
                                 },
                             });
                         }
-                        game.cure_pick = Some(index);
+                        game.party_state.cure_pick = Some(index);
                         m.menu.open_sub(4, items);
                     }
                     _ => {
@@ -685,16 +687,16 @@ fn command_menu(
                 }
             }
             // The party list: the picked member is the Cure's target.
-            Decision::ExecuteSub { row: 0, index } if game.cure_pick.is_some() => {
-                let pick = game.cure_pick.take();
+            Decision::ExecuteSub { row: 0, index } if game.party_state.cure_pick.is_some() => {
+                let pick = game.party_state.cure_pick.take();
                 menu_cast = game
                     .magic
                     .as_ref()
                     .and_then(|mg| mg.menu_types.get(pick?).copied());
-                game.cure_target = index;
+                game.party_state.cure_target = index;
             }
             // Backing out of the list returns to the Magic list.
-            Decision::Closed if game.cure_pick.take().is_some() => {
+            Decision::Closed if game.party_state.cure_pick.take().is_some() => {
                 let mp = game.sora.player.mp;
                 if let Some(mg) = game.magic.as_mut() {
                     let list = mg.menu_list(&mp);
@@ -801,7 +803,7 @@ fn field_after_step(
         // [U] The party members and the objects scripts made are not
         // tagged; Sora's spawn serial is taken as 0.
         let zones = &a.current.state;
-        if game.sora_zone.is_none() {
+        if game.world_signals.sora_zone.is_none() {
             let points: Vec<_> = zones
                 .objects
                 .iter()
@@ -813,12 +815,14 @@ fn field_after_step(
                 .collect();
             game.event(serde_json::json!({"event":"zone_tag_points","tick":tick,"points":points}));
         }
-        let (tag, signals) =
-            zones.zone_tag(probe.position, game.sora_zone.unwrap_or(::area::NO_ZONE));
-        if game.sora_zone != Some(tag) {
+        let (tag, signals) = zones.zone_tag(
+            probe.position,
+            game.world_signals.sora_zone.unwrap_or(::area::NO_ZONE),
+        );
+        if game.world_signals.sora_zone != Some(tag) {
             game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":"sora","tag":tag as i32}));
         }
-        game.sora_zone = Some(tag);
+        game.world_signals.sora_zone = Some(tag);
         let mut posted: Vec<(i32, i32)> = signals.iter().map(|&c| (c as i32, 0)).collect();
         let mut tags = Vec::new();
         for actor in &gallery.actors {
@@ -828,6 +832,7 @@ fn field_after_step(
             };
             let p = brain.position();
             let previous = game
+                .world_signals
                 .actor_zones
                 .iter()
                 .find(|(id, _)| *id == actor.id)
@@ -840,8 +845,8 @@ fn field_after_step(
             posted.extend(signals.iter().map(|&c| (c as i32, serial)));
             tags.push((actor.id, tag));
         }
-        game.actor_zones = tags;
-        game.mission_signals.extend(posted);
+        game.world_signals.actor_zones = tags;
+        game.world_signals.mission_signals.extend(posted);
         let blocked = a.source.blocked_destinations();
         let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
         for request in area::requests(&mut a.current.state, &probe, is_blocked) {
@@ -896,10 +901,12 @@ fn field_after_step(
             } else if let ::area::Request::Group { object } = request {
                 a.groups.push(object);
             } else if let ::area::Request::CyclePrompt { mask, show } = request {
-                game.cycle_prompt.ask(mask, show);
+                game.world_signals.cycle_prompt.ask(mask, show);
             } else if let ::area::Request::Signal { signal, id } = request {
                 // FUN_1403fe320 type 3: FUN_1403aabe0(hdr+0x1c, id), once.
-                game.mission_signals.push((signal as i32, i32::from(id)));
+                game.world_signals
+                    .mission_signals
+                    .push((signal as i32, i32::from(id)));
             } else if let ::area::Request::BgGroups { on, off } = request {
                 for (bit, state) in [(on, true), (off, false)] {
                     if let Some(bit) = bit {
@@ -928,7 +935,7 @@ fn field_after_step(
     // The Light Cycle's prompt task (FUN_14040c640) after the zones asked.
     light_cycle_race::prompt_tick(&mut *game);
     // [Tour aid] `KH2RW_TOUR_FIELD_JUMP` (game_save.rs).
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
         && let Some(place) = game_save::tour_field_jump(tick)
     {
@@ -937,19 +944,24 @@ fn field_after_step(
     // A door's fade to black is done: the next world opens (game_save.rs).
     if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
         && a.pending.is_some()
-        && let Some(place) = game.door_out
+        && let Some(place) = game.world_signals.door_out
     {
         game_save::jump_to_field(&mut *game, c, Some(&*a), place);
     }
     // A gate's reaction was taken (reaction_command.rs), a world
     // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
     // cup's Yes jumps to its battle program (FUN_14030a3b0).
-    let program = game.answer_jump.take();
+    let program = game.world_signals.answer_jump.take();
     let raised = program
         .map(|_| (-1, 0, true))
-        .or_else(|| game.answer_signal.take().map(|s| (s, 0, true)))
         .or_else(|| {
-            let k = game.gate_wanted.take()?;
+            game.world_signals
+                .answer_signal
+                .take()
+                .map(|s| (s, 0, true))
+        })
+        .or_else(|| {
+            let k = game.world_signals.gate_wanted.take()?;
             let gate = area.as_deref()?.current.gates.get(k).copied()?;
             Some((gate.signal, gate.command, false))
         });
@@ -962,7 +974,7 @@ fn field_after_step(
         let jump = if let Some((p, entrance)) = program {
             a.source.program_jump(a.current.world, p, entrance)
         } else if menu {
-            game.world_menu_wanted = Some(signal);
+            game.world_signals.world_menu_wanted = Some(signal);
             None
         } else {
             a.source.signal_jump(&a.current.state.setup.events, signal)
@@ -985,7 +997,7 @@ fn field_after_step(
                 // world starts as a landing does (T324).
                 let new_world = world != a.current.world && programs == [-1; 3] && camp.is_some();
                 if new_world {
-                    game.door_out = Some((world, place, entrance));
+                    game.world_signals.door_out = Some((world, place, entrance));
                 }
                 a.transition = Some(Transition {
                     stage: Stage::Black,
@@ -1017,7 +1029,8 @@ fn field_after_step(
     combat_tick(&mut *game, tick);
     prize_room::tick(&mut *game, tick);
     if game.tours.magic
-        && let Some((member, spell, heal)) = magic_tour::party_cast(tick, game.magic_shift)
+        && let Some((member, spell, heal)) =
+            magic_tour::party_cast(tick, game.unattended.magic_shift)
     {
         let ordered = party_room::order_cast(&mut *game, member, spell, heal);
         game.event(
@@ -1157,13 +1170,15 @@ fn lock_on(
         _ => false,
     };
     if selected.locked && (!game.target_state.target_locked || other_actor) {
-        game.sound_queue.push((SE_LOCK, "lock_on"));
+        game.sound_requests.sound_queue.push((SE_LOCK, "lock_on"));
     } else if !selected.locked
         && game.target_state.target_locked
         && (toggle
             || before.is_some_and(|id| enemy_target::untargetable_but_present(game, gallery, id)))
     {
-        game.sound_queue.push((SE_UNLOCK, "lock_off"));
+        game.sound_requests
+            .sound_queue
+            .push((SE_UNLOCK, "lock_off"));
     }
     game.target_state.target_locked = selected.locked;
     // FUN_1403d7520: the hop's vector is the target's TARGET point minus
@@ -1311,7 +1326,8 @@ fn field_presses(
     let direction = forward * stick.y + right * stick.x;
     // Unattended area runs head for an exit that does not lead back to the
     // previous area, so each run walks a chain of areas.
-    let (direction, stick) = match area.filter(|a| a.explore && game.autoplay.is_some()) {
+    let (direction, stick) = match area.filter(|a| a.explore && game.unattended.autoplay.is_some())
+    {
         Some(a) if a.pending.is_none() && a.transition.is_none() => {
             let p = game.sora.player.position;
             match area::exit_target(&a.current.state, a.previous, [p[0], p[2]]) {
@@ -1377,13 +1393,13 @@ fn shortcut_command(
             .map_or(0, |r| r.colour)
     });
     if shortcut_colour.is_some_and(|c| matches!(c, 5 | 6)) {
-        game.sound_queue.push((5, "menu_denied"));
+        game.sound_requests.sound_queue.push((5, "menu_denied"));
     }
     if slot != 0 && !talking && shortcut_colour.is_some_and(|c| c < 4) {
         let k = slot.trailing_zeros() as usize;
         let cmd = game.shortcuts[k];
         // FUN_1403f22e0: a shortcut's Cure heals Sora, with no party list.
-        game.cure_target = 0;
+        game.party_state.cure_target = 0;
         // FUN_1403f29e0: in Limit Form every non-item slot is a limit.
         let item = game
             .magic
@@ -1527,7 +1543,7 @@ fn after_sora_step(
             .is_some_and(boss::Mission::script_camera);
     current_event::tick(&mut *game);
     keyblade_tick(&mut *game, tick);
-    if game.tours.magic && magic_tour::probing(tick, game.magic_shift) {
+    if game.tours.magic && magic_tour::probing(tick, game.unattended.magic_shift) {
         let p = &game.sora.player;
         let record = serde_json::json!({"event":"move_probe","tick":tick,
             "action":format!("{:?}", p.action),"motion":p.motion_id(&game.clips),
@@ -1730,14 +1746,16 @@ pub fn simulate(
     let jump = jump && !sub_was_open;
     // Cursor moves play system sound 1 (FUN_1403bc640/FUN_1403b11e0).
     if cursor_moved {
-        game.sound_queue.push((SE_CURSOR, "menu_cursor"));
+        game.sound_requests
+            .sound_queue
+            .push((SE_CURSOR, "menu_cursor"));
     }
     if denied {
-        game.sound_queue.push((5, "menu_denied"));
+        game.sound_requests.sound_queue.push((5, "menu_denied"));
     }
     // Guard (Square): F or the pad's west button; unattended runs guard
     // just before two of the Shadow's claws.
-    let guard = if game.autoplay.is_some() {
+    let guard = if game.unattended.autoplay.is_some() {
         let claw = game.enemy.as_ref().is_some_and(|rt| {
             matches!(
                 rt.enemy.current_act(),
@@ -1747,7 +1765,7 @@ pub fn simulate(
         let guarding = matches!(game.sora.player.action, Action::Guard | Action::GuardRecoil);
         !game.tours.magic && !game.tours.sephiroth && AUTOPLAY_GUARDS.contains(&tick)
             || game.tours.limit_form && limit_form_tour::guard(tick, claw, guarding)
-            || game.tours.magic && magic_tour::guard(tick, game.magic_shift).0
+            || game.tours.magic && magic_tour::guard(tick, game.unattended.magic_shift).0
             || game.tours.enemy_battle
                 && enemy_battle_tour::guard_pressed(tick)
                 && !ride_tour_holds(tick)
@@ -1756,7 +1774,7 @@ pub fn simulate(
     } && !talking;
     // The Jump button up this tick (logical 0x100 not held): cuts a rising
     // jump. Unattended runs hold it.
-    let jump_up = game.autoplay.is_none() && game.input_queues.pad.held & 0x100 == 0;
+    let jump_up = game.unattended.autoplay.is_none() && game.input_queues.pad.held & 0x100 == 0;
     let (target, hop_vector, shapes, nearby) =
         lock_on(&mut game, &gallery, &mut targeting, attack, tick);
     // An outside driver: a hold, a bench, a script, two more buttons.
@@ -1795,9 +1813,9 @@ pub fn simulate(
         guard: guard && !frozen,
         // Square held (logical 0x200).
         guard_held: !frozen
-            && (game.autoplay.is_none() && game.input_queues.pad.held & 0x200 != 0
+            && (game.unattended.autoplay.is_none() && game.input_queues.pad.held & 0x200 != 0
                 || script.is_some_and(|p| p.guard_held)
-                || game.tours.magic && magic_tour::guard(tick, game.magic_shift).1),
+                || game.tours.magic && magic_tour::guard(tick, game.unattended.magic_shift).1),
         target: target.map(|t| [t[0], t[2]]),
         hop_vector,
         target_reach: target.map_or(0., |t| t[3]),
@@ -2000,13 +2018,13 @@ fn camera_tick(
     let mut zoom = 0f32;
     let mut right_stick = 0f32;
     let mut mouse_pitch = 0f32;
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         // Unattended runs orbit 180 degrees to check Sora from the front.
         if (660..720).contains(&tick) && !game.tours.sephiroth {
             turn = 1.;
         }
         // The survey looks all around each room.
-        if game.room_survey {
+        if game.unattended.room_survey {
             turn = 1.;
         }
     } else {
@@ -2053,7 +2071,7 @@ fn camera_tick(
     camera.reset_pitch = game.input_queues.pad.pressed & 0x2_0000 != 0;
     camera.head_lift = game.params.head_height;
     camera.first_person_ok = first_person_allowed(&game.sora.player, &game.clips);
-    if game.autoplay.is_none() && game.input_queues.pad.held & 0xc_0000 != 0 {
+    if game.unattended.autoplay.is_none() && game.input_queues.pad.held & 0xc_0000 != 0 {
         let [_, y, magnitude] = controller::analog(game.input_queues.pad_data.right);
         camera.look = y * magnitude;
     }
@@ -2226,12 +2244,16 @@ pub(super) fn keyblade_tick(game: &mut Game, tick: u64) {
     let variant = p.clip(&game.clips).slot & 3;
     let was = p.weapon.shown;
     if game.sora.player.weapon.tick(motion, variant, false)
-        && let Some(pax) = game.weapon_pax.clone().filter(|p| p.by_id(0).is_some())
+        && let Some(pax) = game
+            .body_display
+            .weapon_pax
+            .clone()
+            .filter(|p| p.by_id(0).is_some())
     {
         // [I] At the hand: effects have no weapon object to bind to yet.
         let root = Transform::from_translation(Vec3::from_array(game.sora.player.position))
             .with_rotation(Quat::from_rotation_y(game.sora.player.yaw));
-        let at = root.transform_point(game.display_hand.translation);
+        let at = root.transform_point(game.body_display.display_hand.translation);
         game.fx_state.fx_calls.push(spell_fx::Call {
             pax: Some(pax),
             fx: player::magic::Fx::Start {

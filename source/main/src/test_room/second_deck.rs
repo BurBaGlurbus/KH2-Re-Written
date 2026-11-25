@@ -505,7 +505,7 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
 
 /// The battle flag as the room keeps it (party room or Drive state).
 pub fn battle(game: &Game) -> bool {
-    game.party_battle.on || game.drive.as_ref().is_some_and(|d| d.battle.on)
+    game.party_state.party_battle.on || game.drive.as_ref().is_some_and(|d| d.battle.on)
 }
 
 /// This frame's second-deck rows, and the open list's colours.
@@ -577,7 +577,7 @@ pub fn decide(
                 "built":limit || summon || genie || member.is_some()}),
             );
             if member.is_some() {
-                game.party_change_request = member;
+                game.party_state.party_change_request = member;
             }
             // A party limit starts with the tick's Sora update (party_limit);
             // a summon with the summon tick (summon.rs).

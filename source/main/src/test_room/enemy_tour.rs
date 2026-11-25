@@ -51,7 +51,7 @@ pub fn tick(
                 let at = Vec3::from_array(game.sora.player.position) + Vec3::new(x, 0., 350.);
                 gallery.queue_summon(index, at, std::f32::consts::PI);
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
             }
         }
     }
@@ -86,7 +86,7 @@ pub fn tick(
                     "actor":id,"choice":choice,"source_action_candidate":source_action,
                     "semantic_action":"NOT QUALIFIED"}));
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
             }
         }
     }

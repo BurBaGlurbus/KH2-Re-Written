@@ -206,7 +206,7 @@ pub fn sync(
 ) {
     let Some(mut model) = model else { return };
     sync_sora(&mut commands, &game, &mut model, &roots, &mut spawn);
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     if loading.as_ref().is_some_and(|l| l.2.is_finished())
@@ -235,7 +235,8 @@ pub fn sync(
         .enumerate()
         .map(|(i, m)| (i + 1, Wanted::Field(m.kind.clone())))
         .chain(
-            game.reserve
+            game.party_state
+                .reserve
                 .as_ref()
                 .filter(|r| r.object != 0)
                 .map(|r| (3, Wanted::Object(r.object))),

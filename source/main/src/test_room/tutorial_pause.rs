@@ -120,7 +120,7 @@ pub fn tick(
     let pause = &mut *pause;
     let tick = game.tick;
     let mut pressed = camp.as_ref().map_or(0, |c| c.pad.pressed);
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && let Some((at, close)) = autoplay_presses()
     {
         pressed = if tick == at || tick == close { 0x2 } else { 0 };

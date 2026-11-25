@@ -435,7 +435,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         // FUN_1403aabe0's signals go to the mission's trigger 10.
-        game.mission_signals.append(&mut a.signals);
+        game.world_signals.mission_signals.append(&mut a.signals);
         if !captures.is_empty() {
             // The partner (+0x2b0) the search offers range 25's command for
             // is the object holding Sora's capture: FUN_1403c6cc0 →
@@ -513,11 +513,13 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 }
                 "func_screen_whiteout" => {
                     let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_fade.fade_out(n.max(0) as u32, true);
+                    game.screen_state
+                        .screen_fade
+                        .fade_out(n.max(0) as u32, true);
                 }
                 "func_screen_whitein" => {
                     let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_fade.fade_in(n.max(0) as u32, true);
+                    game.screen_state.screen_fade.fade_in(n.max(0) as u32, true);
                 }
                 _ => {}
             }
@@ -556,7 +558,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         }
     }
     game.sora.player.push = pull;
-    game.party_push = party;
+    game.party_state.party_push = party;
     // The lights' scene tint (FUN_1403f7040), over every actor's pool.
     let mut tint = [0x80u32; 3];
     for actor in actors.iter() {
@@ -582,8 +584,8 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             }
         }
     }
-    game.scene_tint = tint.map(|v| v.min(255) as u8);
-    game.screen_fade.update(1.0);
+    game.screen_state.scene_tint = tint.map(|v| v.min(255) as u8);
+    game.screen_state.screen_fade.update(1.0);
 }
 
 /// FUN_1401626f0: the map chunks' and the actors' colour is the scene tint
@@ -610,10 +612,10 @@ pub fn map_tint(
     // A summon's script keeps Sora and the summon out of its own dark
     // light (`summon::keeps_colour`).
     let keeps = summon::keeps_colour(&game);
-    if *last == Some((game.scene_tint, keeps)) {
+    if *last == Some((game.screen_state.scene_tint, keeps)) {
         return;
     }
-    *last = Some((game.scene_tint, keeps));
+    *last = Some((game.screen_state.scene_tint, keeps));
     let mut kept = std::collections::HashSet::new();
     if keeps.0 {
         kept.extend(sora.iter().map(|m| m.0.id()));
@@ -621,7 +623,7 @@ pub fn map_tint(
     if keeps.1 {
         kept.extend(summoned.iter().map(|m| m.0.id()));
     }
-    let [r, g, b] = game.scene_tint.map(|c| f32::from(c) / 128.);
+    let [r, g, b] = game.screen_state.scene_tint.map(|c| f32::from(c) / 128.);
     let textured: Vec<_> = materials
         .iter()
         .filter(|(_, m)| m.base.base_color_texture.is_some())
@@ -637,7 +639,7 @@ pub fn map_tint(
             };
         }
     }
-    if let Some(fog) = visual::area_fog::tinted_colour(game.scene_tint) {
+    if let Some(fog) = visual::area_fog::tinted_colour(game.screen_state.scene_tint) {
         let ids: Vec<_> = materials
             .iter()
             .filter(|(_, m)| m.extension.colour.w > 0. && m.extension.colour != fog)
@@ -1612,7 +1614,7 @@ pub fn mission_tick(
                     if m.message != 0
                         && let Some(text) = mission_text(&gallery.source, world, m.message)
                     {
-                        game.info_texts.push(text);
+                        game.unattended.info_texts.push(text);
                     }
                     // Kind 12 (FUN_1403a31a0 case 0xb): Drive points in
                     // Drive mode, as the mission loads.
@@ -1648,7 +1650,9 @@ pub fn mission_tick(
         // The widgets' warning sounds (FUN_1401de0c0, bank 0) and the
         // scripts' system sounds (0:65).
         for sound in std::mem::take(&mut t.sounds) {
-            game.sound_queue.push((sound as u32, "mission_warning"));
+            game.sound_requests
+                .sound_queue
+                .push((sound as u32, "mission_warning"));
         }
         // The sheet's munny (save +0x2440): a script's new total (1:280)
         // is kept, then the scripts see the save's.
@@ -1688,24 +1692,25 @@ pub fn mission_tick(
             game.event(serde_json::json!({"event":"mission_counts","tick":tick,
                 "counts":counts,"combo":combo,"best_combo":best,"world_work":work}));
         }
-        game.mission_signals.extend(fired);
+        game.world_signals.mission_signals.extend(fired);
     }
     let tick = game.tick;
     // `KH2RW_TOUR_SIGNAL=<tick>:<code>[:<arg>]`: FUN_1403aabe0 is called then.
     if let Some(v) = visual::env::var("KH2RW_TOUR_SIGNAL") {
         let n: Vec<i32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
         if n.first() == Some(&(tick as i32)) && n.len() >= 2 {
-            game.mission_signals
+            game.world_signals
+                .mission_signals
                 .push((n[1], n.get(2).copied().unwrap_or(0)));
         }
     }
-    let signals = std::mem::take(&mut game.mission_signals);
+    let signals = std::mem::take(&mut game.world_signals.mission_signals);
     for &(code, arg) in &signals {
         game.event(serde_json::json!({"event":"mission_signal","tick":tick,"code":code,"arg":arg}));
     }
     // FUN_1403aabe0: the mission's trigger 10 first, then the area's entries.
     if story_events::enabled() {
-        game.story_signals.extend(&signals);
+        game.world_signals.story_signals.extend(&signals);
     } else if let Some(a) = area.as_mut() {
         // Without the story the entries still switch their spawn points
         // (FUN_1403f60d0 → FUN_1403f61a0): a cleared unit's 3 opens the
@@ -1869,7 +1874,9 @@ pub fn mission_tick(
         }
         // The mission's own 1:41 calls raise signals too; they reach its
         // trigger 10 on the next step.
-        game.mission_signals.append(&mut script.signals);
+        game.world_signals
+            .mission_signals
+            .append(&mut script.signals);
         if let Some(m) = game.mission.as_mut() {
             m.script = Some(script);
         }
@@ -1893,7 +1900,9 @@ pub fn mission_tick(
                 enemy::world::MissionCall::Failed => {
                     let sound = game.mission.as_ref().map_or(0, |m| m.fail_sound);
                     if sound != 0 {
-                        game.sound_queue.push((sound, "mission_failed"));
+                        game.sound_requests
+                            .sound_queue
+                            .push((sound, "mission_failed"));
                     }
                     // FUN_1403fb000(+0xf8): the failure overlay starts (none
                     // when the record has no kind-3 sub-record).
@@ -1926,7 +1935,7 @@ pub fn mission_tick(
                         .filter(|&id| id != 0)
                         .and_then(|id| mission_text(&gallery.source, world, id))
                     {
-                        game.info_texts.push(text);
+                        game.unattended.info_texts.push(text);
                     }
                 }
                 // FUN_1403a3ec0: the failed state lifted (the crate cleared
@@ -2083,8 +2092,8 @@ pub fn mission_tick(
             "eye":view.eye.to_array(),"target":view.target.to_array(),"roll":view.roll,
             "fov":view.fov,"blur":blur.map(|b| b.0),"overlays":format!("{frames:?}")}));
     }
-    game.overlay_camera = camera;
-    game.overlay_blur = blur;
+    game.screen_state.overlay_camera = camera;
+    game.screen_state.overlay_blur = blur;
     for (which, tag, frame) in tag_log {
         game.event(
             serde_json::json!({"event":"overlay_tag","tick":tick,"overlay":which,
@@ -2094,11 +2103,13 @@ pub fn mission_tick(
     if fade_out {
         // FUN_140156ce0(fade, 0xf, 0): black over n = 15, held until the
         // area's entry the end raises takes the screen over.
-        game.screen_fade.fade_out(15, false);
+        game.screen_state.screen_fade.fade_out(15, false);
         game.event(serde_json::json!({"event":"overlay_screen_fade","tick":tick}));
     }
     if repeat_sound {
-        game.sound_queue.push((0x1b68, "mission_repeat_clear"));
+        game.sound_requests
+            .sound_queue
+            .push((0x1b68, "mission_repeat_clear"));
     }
     if done {
         game.mission_state.mission_cleared = true;
@@ -2113,7 +2124,7 @@ pub fn mission_tick(
             .and_then(|m| m.boss_event.as_ref())
             .is_some_and(|o| o.screen_request)
         {
-            game.screen_fade = Default::default();
+            game.screen_state.screen_fade = Default::default();
         }
         raise_end(&mut game, kind, end);
         game.event(serde_json::json!({"event":"mission_clear","tick":tick,"end":end}));
@@ -2151,7 +2162,7 @@ fn reserved_signals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) 
     }
     team.reserved
         .retain(|r| !fired.iter().any(|&(code, _)| code == r.code));
-    game.mission_signals.extend(fired);
+    game.world_signals.mission_signals.extend(fired);
 }
 
 /// FUN_14040b9e0's reach: a flying medal arrives within this of its object.
@@ -2269,7 +2280,9 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
     game.battle_won = true;
     if sound != 0 {
         // FUN_1401de0c0: bank 0 sound `sound`.
-        game.sound_queue.push((sound, "mission_clear"));
+        game.sound_requests
+            .sound_queue
+            .push((sound, "mission_clear"));
     }
     if bonus != 0
         && let Some(bons) = game.drive.as_ref().map(|d| d.src.growth.bons.clone())
@@ -2304,7 +2317,7 @@ fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
         return;
     }
     if story_events::enabled() {
-        game.story_signals.push((code, arg));
+        game.world_signals.story_signals.push((code, arg));
     }
 }
 

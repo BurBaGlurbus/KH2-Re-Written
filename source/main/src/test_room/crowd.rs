@@ -224,7 +224,7 @@ impl Host for Field<'_> {
     }
 
     fn signal(&mut self, signal: i32) {
-        self.game.mission_signals.push((signal, 0));
+        self.game.world_signals.mission_signals.push((signal, 0));
         let tick = self.game.tick;
         self.game
             .event(serde_json::json!({"event":"crowd_signal","tick":tick,"signal":signal}));

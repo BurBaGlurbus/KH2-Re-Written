@@ -98,7 +98,7 @@ pub fn update(game: &mut Game, menu: &mut CommandMenu, was_up: bool, free: bool)
     if held && free {
         if !was_up {
             menu.close_sub();
-            game.cure_pick = None;
+            game.party_state.cure_pick = None;
         }
         menu.shortcut = rows(game);
         menu.list = Some(SHORTCUT_SELECTORS.to_vec());

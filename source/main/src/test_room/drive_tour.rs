@@ -140,9 +140,12 @@ fn log(game: &mut Game, event: &str, form: u8, extra: serde_json::Value) {
 
 /// One screenshot at `at` (or the next tick it can).
 fn shot(game: &mut Game, at: u64) {
-    let from = game.captures_taken.min(game.captures.len());
-    let k = from + game.captures[from..].partition_point(|&t| t <= at);
-    game.captures.insert(k, at.max(game.tick + 1));
+    let from = game
+        .unattended
+        .captures_taken
+        .min(game.unattended.captures.len());
+    let k = from + game.unattended.captures[from..].partition_point(|&t| t <= at);
+    game.unattended.captures.insert(k, at.max(game.tick + 1));
 }
 
 fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
@@ -150,7 +153,7 @@ fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<
     let Some(&want) = tour.forms.get(tour.index) else {
         if tour.phase != Phase::Done {
             tour.phase = Phase::Done;
-            game.autoplay_end = tick + END_AFTER;
+            game.unattended.autoplay_end = tick + END_AFTER;
             log(game, "drive_tour_done", 0, serde_json::json!({}));
         }
         return None;

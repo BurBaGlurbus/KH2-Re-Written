@@ -51,17 +51,17 @@ pub fn sheet(source: &data::probe_source::ProbeSource) -> Option<visual::hud::Sh
 /// `KH2RW_CYCLE_TURN=left|right` [Test] takes each offered turn that way.
 pub fn prompt_tick(game: &mut Game) {
     if game.sora.player.cycle_tuning.is_none() {
-        game.cycle_prompt = Default::default();
+        game.world_signals.cycle_prompt = Default::default();
         return;
     }
     let tour = std::env::var("KH2RW_CYCLE_TURN").ok();
-    let offered = game.cycle_prompt.request & 2 != 0;
-    let mask = game.cycle_prompt.mask;
+    let offered = game.world_signals.cycle_prompt.request & 2 != 0;
+    let mask = game.world_signals.cycle_prompt.mask;
     let (mut left, mut right) = (
         game.input_queues.pad.pressed & TURN_LEFT != 0,
         game.input_queues.pad.pressed & TURN_RIGHT != 0,
     );
-    if offered && game.cycle_prompt.state == 2 {
+    if offered && game.world_signals.cycle_prompt.state == 2 {
         match tour.as_deref() {
             Some("left") => left = true,
             Some("right") => right = true,
@@ -69,26 +69,26 @@ pub fn prompt_tick(game: &mut Game) {
         }
     }
     let free = player::light_cycle::prompt_free(game.sora.player.motion_id(&game.clips));
-    let before = game.cycle_prompt.state;
-    let (plays, taken) = game.cycle_prompt.update(left, right, free);
+    let before = game.world_signals.cycle_prompt.state;
+    let (plays, taken) = game.world_signals.cycle_prompt.update(left, right, free);
     if let Some(side) = taken {
         game.sora.player.cycle.turn = Some(side);
     }
-    if before != game.cycle_prompt.state || taken.is_some() {
+    if before != game.world_signals.cycle_prompt.state || taken.is_some() {
         let tick = game.tick;
-        let state = game.cycle_prompt.state;
+        let state = game.world_signals.cycle_prompt.state;
         game.event(
             serde_json::json!({"event":"cycle_prompt","tick":tick,"state":state,
             "mask":mask,"taken":taken.map(|s| format!("{s:?}"))}),
         );
     }
-    game.cycle_prompt_plays.extend(plays);
+    game.world_signals.cycle_prompt_plays.extend(plays);
 }
 
 /// The arrows: made when a Light Cycle mission's sheet is loaded, then each
 /// frame the task's plays and one step of both sprites.
 pub fn hud_update(game: &mut Game, hud: &mut Hud) {
-    let plays = std::mem::take(&mut game.cycle_prompt_plays);
+    let plays = std::mem::take(&mut game.world_signals.cycle_prompt_plays);
     let Some(sheet) = game.mission.as_ref().and_then(|m| m.cycle_sheet.clone()) else {
         hud.cycle_prompt = None;
         return;

@@ -694,7 +694,7 @@ pub fn tick(
             "arg":arg}),
         );
     }
-    game.mission_signals.extend(signals);
+    game.world_signals.mission_signals.extend(signals);
     // A summoner's call (M_EX740, `enemy_summon_entry`) adds a fighter of its
     // own, with a serial past the area's.
     let summoned: Vec<_> = gallery

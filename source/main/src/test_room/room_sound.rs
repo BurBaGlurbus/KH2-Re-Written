@@ -272,7 +272,7 @@ pub(super) fn sound_owner_seen(game: &Game, owner: motion_sound::Owner) -> motio
             Some(m) if m.stored || m.away => Seen::Hidden,
             Some(m) => party(m.sound_weapon().map_or(m.follower.position, |w| w.at)),
         },
-        Owner::Actor(id) => match game.actor_poses.get(&id) {
+        Owner::Actor(id) => match game.actor_state.actor_poses.get(&id) {
             None => Seen::Gone,
             Some(p) => other(p.0.to_array(), game.sound_state.actor_stopped.contains(&id)),
         },
@@ -516,9 +516,12 @@ pub fn sora_sounds(game: &mut Game) {
         for &(at, p0) in &clip.steps {
             if from.is_none_or(|f| at > f)
                 && at <= looped
-                && let Some(id) = game.steps.id(game.sound_state.step_bank, p0, material)
+                && let Some(id) =
+                    game.sound_requests
+                        .steps
+                        .id(game.sound_state.step_bank, p0, material)
             {
-                game.sound_at.push((id, "footstep", origin));
+                game.sound_requests.sound_at.push((id, "footstep", origin));
             }
         }
     }
@@ -570,7 +573,7 @@ pub fn play_sounds(
         for (i, m) in g.party.iter_mut().enumerate() {
             let at = m.follower.position;
             for (id, cause) in m.sounds_out.drain(..) {
-                g.sound_at.push((id, cause, at));
+                g.sound_requests.sound_at.push((id, cause, at));
             }
             lines.extend(m.voice_lines.drain(..).map(|l| (i, l)));
         }
@@ -586,7 +589,7 @@ pub fn play_sounds(
         && let Ok(mut mixer) = output.mixer.lock()
     {
         let mut faded = Vec::new();
-        for key in std::mem::take(&mut game.sound_fades) {
+        for key in std::mem::take(&mut game.sound_requests.sound_fades) {
             if mixer.playing(key) {
                 mixer.fade(key, 0., motion_sound::SLOT_FADE, audio::FadeEnd::Stop);
                 faded.push(key);
@@ -599,10 +602,10 @@ pub fn play_sounds(
             mixer.stop(key);
         }
     } else {
-        game.sound_fades.clear();
+        game.sound_requests.sound_fades.clear();
         game.sound_state.sound_key_stops.clear();
     }
-    let mut requests = std::mem::take(&mut game.sound_queue);
+    let mut requests = std::mem::take(&mut game.sound_requests.sound_queue);
     // A map effect that ended fades its sound over half a second
     // (FUN_1401de500 with 0x78 units).
     for id in std::mem::take(&mut game.sound_state.sound_stops) {
@@ -663,10 +666,10 @@ pub fn play_sounds(
     }
     // The battle actors' voice slots (FUN_1403ce260): a gallery actor's
     // line plays at it and moves with it; the others' play centred.
-    let mut slots = std::mem::take(&mut game.enemy_voice_slots);
+    let mut slots = std::mem::take(&mut game.sound_requests.enemy_voice_slots);
     for (&speaker, slot) in slots.iter_mut() {
         let mixer = audio.output.as_ref().and_then(|o| o.mixer.lock().ok());
-        let counter = &mut game.sound_keys;
+        let counter = &mut game.sound_requests.sound_keys;
         let (stop, play) = slot.update(
             |key| mixer.as_ref().is_some_and(|m| m.playing(key)),
             || motion_sound::next_key(counter),
@@ -675,8 +678,12 @@ pub fn play_sounds(
             m.stop(key);
         }
         if let Some((line, key)) = play {
-            let pose = game.actor_poses.get(&speaker).map(|p| p.0.to_array());
-            game.sound_owned.push(motion_sound::Request {
+            let pose = game
+                .actor_state
+                .actor_poses
+                .get(&speaker)
+                .map(|p| p.0.to_array());
+            game.sound_requests.sound_owned.push(motion_sound::Request {
                 key,
                 id: line,
                 cause: "enemy_voice",
@@ -686,7 +693,7 @@ pub fn play_sounds(
             });
         }
     }
-    game.enemy_voice_slots = slots;
+    game.sound_requests.enemy_voice_slots = slots;
     // Sora's and the members' voice players (FUN_1403ce260).
     {
         let mut mixer = audio.output.as_ref().and_then(|o| o.mixer.lock().ok());
@@ -732,7 +739,7 @@ pub fn play_sounds(
         .as_ref()
         .map(|r| audio::spatial::Listener::looking(r.camera.eye, r.camera.look_at));
     let range = game.sound_state.sound_range;
-    for (id, cause, at) in std::mem::take(&mut game.sound_at) {
+    for (id, cause, at) in std::mem::take(&mut game.sound_requests.sound_at) {
         let placed = listener.map_or((1., audio::spatial::centred()), |l| {
             l.place(to_world(at), range)
         });
@@ -778,7 +785,7 @@ pub fn play_sounds(
     // A created move's shaped sounds (`move_runner`): at their volume, the
     // start cut off, faded in; faded out before their end or at the frame
     // they stop. [rewrite design]
-    for (id, at, shape, speed) in std::mem::take(&mut game.move_sounds) {
+    for (id, at, shape, speed) in std::mem::take(&mut game.sound_requests.move_sounds) {
         let placed = listener.map_or((1., audio::spatial::centred()), |l| {
             l.place(to_world(at), range)
         });
@@ -858,7 +865,7 @@ pub fn play_sounds(
     }
     // Requests an object owns, each under its own key: placed at the owner
     // (or centred without one) and followed below while they play.
-    for r in std::mem::take(&mut game.sound_owned) {
+    for r in std::mem::take(&mut game.sound_requests.sound_owned) {
         let Audio {
             output,
             banks,
@@ -926,19 +933,19 @@ pub fn play_sounds(
         mixer.set_reverb(game.sound_state.reverb_wet);
     }
     if let Some(l) = listener.as_ref()
-        && !game.spots.is_empty()
+        && !game.sound_requests.spots.is_empty()
     {
-        let (start, stop) = spot_sounds::step(&mut game.spots, l);
+        let (start, stop) = spot_sounds::step(&mut game.sound_requests.spots, l);
         let Audio { output, banks, .. } = &mut *audio;
         for (i, at) in start {
-            let id = game.spots[i].sound;
+            let id = game.sound_requests.spots[i].sound;
             let key = spot_sounds::SPOT_KEY | i as u32;
             let Ok(Some(r)) = banks.request(id) else {
                 continue;
             };
             let (gain, pan) = r.placed(l.place(at, range));
-            game.spots[i].follow = Some((r.raw, r.music));
-            let polygon = game.spots[i].polygon;
+            game.sound_requests.spots[i].follow = Some((r.raw, r.music));
+            let polygon = game.sound_requests.spots[i].polygon;
             game.event(serde_json::json!({"event":"spot_sound","tick":tick,"id":id,
                 "polygon":polygon,"at":at,"gain":gain,"pan":pan}));
             if let Some(output) = output.as_ref()
@@ -954,13 +961,13 @@ pub fn play_sounds(
         {
             for i in stop {
                 mixer.stop(spot_sounds::SPOT_KEY | i as u32);
-                let polygon = game.spots[i].polygon;
+                let polygon = game.sound_requests.spots[i].polygon;
                 game.event(serde_json::json!({"event":"spot_sound_stop","tick":tick,
                     "polygon":polygon}));
             }
             // A playing spot is heard from its fixed place as the camera
             // moves (the LayoutManager's per-VSYNC distance and pan).
-            for (i, s) in game.spots.iter().enumerate() {
+            for (i, s) in game.sound_requests.spots.iter().enumerate() {
                 if let (spot_sounds::State::Playing(at), Some((raw, music))) = (&s.state, s.follow)
                 {
                     let (v, pan) = l.place(*at, range);
@@ -987,7 +994,7 @@ pub fn play_sounds(
         // FUN_1403c73c0 at the end of each object's update: motion-sound
         // slots whose own request has ended are freed (this tick's starts
         // count as live).
-        for slots in game.motion_sounds.values_mut() {
+        for slots in game.sound_requests.motion_sounds.values_mut() {
             slots.refresh(|key| mixer.playing(key));
         }
         // The owned requests still playing follow their owner, or are
@@ -1059,7 +1066,7 @@ pub fn play_sounds(
         }
     } else {
         // No output: nothing plays on, so every slot frees.
-        for slots in game.motion_sounds.values_mut() {
+        for slots in game.sound_requests.motion_sounds.values_mut() {
             slots.refresh(|_| false);
         }
         owned.clear();

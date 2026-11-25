@@ -68,7 +68,7 @@ pub fn afterimage(
         .drive
         .as_ref()
         .and_then(drive_room::DriveRt::afterimage);
-    let overlay = game.overlay_blur.filter(|_| drive.is_none());
+    let overlay = game.screen_state.overlay_blur.filter(|_| drive.is_none());
     let seq_blur = overlay.map(|o| o.0).or(game_over.and_then(|g| g.blur()));
     let alpha = drive.or(seq_blur);
     let zoom = if drive.is_some() {
@@ -291,10 +291,10 @@ pub fn compose_2d(params: Compose2dParams) {
         }
     }
     // The global fade a script drives (white flashes), at priority 330000.
-    if game.screen_fade.state != fade::State::Idle
+    if game.screen_state.screen_fade.state != fade::State::Idle
         && let Some(white) = c.white_sheet
     {
-        let ([r, g, b, a], _) = game.screen_fade.colour();
+        let ([r, g, b, a], _) = game.screen_state.screen_fade.colour();
         frame.fill(white, [r.min(1.), g.min(1.), b.min(1.), a]);
     }
     // A mission clear's overlay fades, or King Mickey's event's.

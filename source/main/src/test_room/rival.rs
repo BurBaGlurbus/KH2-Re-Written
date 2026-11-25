@@ -214,8 +214,8 @@ pub fn own_from(game: &Game, kit: &RivalKit, slot: u8) -> Own {
         selected_target: None,
         target_locked: false,
         cure_target: 0,
-        weapon_pax: game.weapon_pax.clone(),
-        weapon2_pax: game.weapon2_pax.clone(),
+        weapon_pax: game.body_display.weapon_pax.clone(),
+        weapon2_pax: game.body_display.weapon2_pax.clone(),
         blades,
         body: kit.body.clone(),
         fx_live: HashMap::new(),
@@ -252,9 +252,9 @@ pub fn swap(game: &mut Game, rival: &mut Rival) {
         &mut o.selected_target,
     );
     x(&mut game.target_state.target_locked, &mut o.target_locked);
-    x(&mut game.cure_target, &mut o.cure_target);
-    x(&mut game.weapon_pax, &mut o.weapon_pax);
-    x(&mut game.weapon2_pax, &mut o.weapon2_pax);
+    x(&mut game.party_state.cure_target, &mut o.cure_target);
+    x(&mut game.body_display.weapon_pax, &mut o.weapon_pax);
+    x(&mut game.body_display.weapon2_pax, &mut o.weapon2_pax);
     x(&mut game.fx_state.fx_live, &mut o.fx_live);
     x(&mut game.fx_state.trail_live, &mut o.trail_live);
     x(&mut game.fx_state.trail_length, &mut o.trail_length);
@@ -293,8 +293,8 @@ impl Rival {
             own: Box::new(own_from(game, kit, slot)),
             floor: None,
             shown: Shown {
-                part_indices: game.part_indices.clone(),
-                weapon_indices: [game.weapon_indices.clone(), Vec::new()],
+                part_indices: game.body_display.part_indices.clone(),
+                weapon_indices: [game.body_display.weapon_indices.clone(), Vec::new()],
                 ..Shown::default()
             },
         })

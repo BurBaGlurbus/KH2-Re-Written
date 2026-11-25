@@ -339,7 +339,7 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
         .and_then(|(_, b)| boss::Overlay::at(b, yaw, at));
     let started = overlay.is_some();
     game.mickey_state.mickey_event = overlay.map(|o| (o, base));
-    game.mickey_camera = None;
+    game.screen_state.mickey_camera = None;
     game.event(serde_json::json!({"event":"mickey_event","tick":tick,
         "name":String::from_utf8_lossy(&name).trim_end_matches('\0'),
         "base":format!("{base:?}"),"started":started,"yaw":yaw,"at":at.to_array()}));
@@ -356,7 +356,7 @@ fn event_tick(game: &mut Game) {
     let sora = (game.sora.player.yaw, at);
     let tick = game.tick;
     let Some((o, _)) = game.mickey_state.mickey_event.as_mut() else {
-        game.mickey_camera = None;
+        game.screen_state.mickey_camera = None;
         return;
     };
     // Its Tags go through FUN_1403ac630 as every camera event's: [I] no
@@ -370,7 +370,7 @@ fn event_tick(game: &mut Game) {
     };
     let base = *base;
     let running = o.is_running();
-    game.mickey_camera = view;
+    game.screen_state.mickey_camera = view;
     if !running {
         game.mickey_state.mickey_event = None;
         game.event(serde_json::json!({"event":"mickey_event_end","tick":tick,
@@ -743,7 +743,7 @@ fn show_message(game: &mut Game, m: &mut MickeyTurn) {
     game.event(serde_json::json!({"event":"mickey_message","tick":tick,
         "id":id,"found":text.is_some(),"bytes":text.as_ref().map(Vec::len)}));
     if let Some(t) = text {
-        game.info_texts.push(t);
+        game.unattended.info_texts.push(t);
     }
 }
 
@@ -1019,7 +1019,7 @@ fn pearl_candidates(game: &Game) -> Vec<player::pearl::Candidate> {
             centre: t.centre,
         });
     }
-    for g in &game.gallery_targets {
+    for g in &game.party_state.gallery_targets {
         out.push(player::pearl::Candidate {
             key: g.key,
             centre: g.centre.to_array(),

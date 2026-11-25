@@ -493,7 +493,7 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
                 .iter()
                 .filter(|a| !a.kind.scripts.is_empty())
                 .all(|a| a.error.is_none() && a.battle.as_ref().is_some_and(|b| b.error.is_none()));
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         game.event(
             serde_json::json!({"event":"area_enemies_verdict","tick":tick,"pass":pass,
             "actors":gallery.actors.len(),"installed_comparison":"NOT RUN"}),
@@ -543,7 +543,7 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             let (ran, clean) = (checks.ran, checks.clean);
             game.event(serde_json::json!({"event":"enemy_roster_done","tick":tick,
                 "ran":ran,"clean":clean,"installed_comparison":"NOT RUN"}));
-            game.autoplay_end = tick;
+            game.unattended.autoplay_end = tick;
             return;
         };
         let at = Vec3::from_array(game.sora.player.position) + Vec3::new(0., 0., 250.);
@@ -717,7 +717,7 @@ pub fn tick(
                     "tick":tick,"model":model,"debug_position":at.to_array(),
                     "authored_debug_placement":true}));
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
                 game.event(
                     serde_json::json!({"event":"enemy_combat_tour_missing_model",
                     "tick":tick,"model":model}),
@@ -727,7 +727,7 @@ pub fn tick(
     }
     if tick == 60 {
         if let Err(error) = enemy_target::set_scan(&mut game, camp.as_deref_mut(), true) {
-            game.autoplay_failed = true;
+            game.unattended.autoplay_failed = true;
             game.event(
                 serde_json::json!({"event":"combat_tour_scan_failed","tick":tick,"reason":error}),
             );
@@ -772,7 +772,7 @@ pub fn tick(
     if [80, 140].contains(&tick) {
         let enabled = tick == 140;
         if let Err(error) = enemy_target::set_scan(&mut game, camp.as_deref_mut(), enabled) {
-            game.autoplay_failed = true;
+            game.unattended.autoplay_failed = true;
             game.event(
                 serde_json::json!({"event":"combat_tour_scan_failed","tick":tick,"reason":error}),
             );
@@ -839,7 +839,7 @@ pub fn tick(
             && checks.scan_locked
             && checks.lock_released
             && checks.cycled;
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         let incoming = game.hit_state.enemy_incoming_hits;
         let outgoing = game.hit_state.enemy_outgoing_hits;
         game.event(serde_json::json!({"event":"enemy_combat_tour_verdict",

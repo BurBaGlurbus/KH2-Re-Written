@@ -231,7 +231,7 @@ pub fn tick(game: &mut Game, tick: u64) {
     let slot = usize::from(hand == 1);
     let at = keyblade_origin(game, slot).unwrap_or(game.sora.player.position);
     let (id, at) = super::object_sound(CLANK_SOUND, at, super::keyblade_sound_weapon(game, slot));
-    game.sound_at.push((id, "wall_hit", at));
+    game.sound_requests.sound_at.push((id, "wall_hit", at));
     let recoil = game.sora.player.wall_recoil(&game.wall.sstm, &game.clips);
     if recoil.is_some() {
         game.hit_state.action_started = tick;

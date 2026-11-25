@@ -111,7 +111,7 @@ pub fn tick(
     if *arrived == Some(a.loads) {
         // Signals raised in the area (FUN_1403aabe0 step 4), the mission
         // having had them first.
-        for (code, arg) in std::mem::take(&mut game.story_signals) {
+        for (code, arg) in std::mem::take(&mut game.world_signals.story_signals) {
             if a.transition.is_some() || OTHER_HANDLERS.contains(&code) {
                 continue;
             }
@@ -123,16 +123,16 @@ pub fn tick(
         }
         return;
     }
-    game.story_signals.clear();
+    game.world_signals.story_signals.clear();
     *arrived = Some(a.loads);
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
     // stands for the arrival's signal 0.
-    if let Some((position, yaw, end)) = game.story_resume.take() {
+    if let Some((position, yaw, end)) = game.world_signals.story_resume.take() {
         game.sora.player.position = position;
         game.sora.player.yaw = yaw;
         if end {
-            game.story_signals.push((EVENT_END, 0));
+            game.world_signals.story_signals.push((EVENT_END, 0));
         }
         let record = serde_json::json!({"event":"story_resume","tick":game.tick,
             "world":a.current.world,"area":a.current.area,"position":position});
@@ -150,18 +150,18 @@ pub fn tick(
         }
     }
     let Some(index) = ::area::script::find_entry(&a.current.state.setup.events, 0, 0) else {
-        game.event_skipped = false;
+        game.world_signals.event_skipped = false;
         return;
     };
     // FUN_1403a55b0: after a skipped event, an entry of mode 2 or 3 without
     // bits 0x40 and 0x80, in an area with no mission, fires with no event and
     // its jump follows at once; the chain stops at the first that can't.
-    let skip = game.event_skipped
+    let skip = game.world_signals.event_skipped
         && a.current.state.setup.missions.is_empty()
         && a.current.state.setup.events[index]
             .event
             .is_some_and(|(_, mode)| matches!(mode & 0x3f, 2 | 3) && mode & 0xc0 == 0);
-    game.event_skipped = skip;
+    game.world_signals.event_skipped = skip;
     run_entry(&mut game, &camp, a, index, 0, None, skip);
 }
 
@@ -347,7 +347,7 @@ fn run_entry(
                 );
             }
             None => {
-                game.party_notice = notice;
+                game.party_state.party_notice = notice;
                 game_save::jump_to_world_map(game, camp, Some(&*a));
             }
         }
@@ -384,7 +384,7 @@ fn run_entry(
         None => {
             // [I] FUN_140152a90 waits for the camp: the notice opens as the
             // next room starts here, where no camp waits for the jump.
-            game.party_notice = notice;
+            game.party_state.party_notice = notice;
             // FUN_1403a46e0's mode from the jump's fade word (s5), then
             // FUN_140156520: bit 31 only stores the arrival, 1 fades out to
             // black and 2 to white over 15, 0 closes the iris.
@@ -437,7 +437,7 @@ pub(super) fn leave_mode(
     let mut image = game_save::capture(game, c, Some(a));
     image.seal();
     let args = game.save.args.clone();
-    let unattended = game.autoplay.is_some() && !crate::save_files::chain_test();
+    let unattended = game.unattended.autoplay.is_some() && !crate::save_files::chain_test();
     let (root, manifest) = match (args.first(), args.get(1)) {
         (Some(r), Some(m)) => (
             r.to_string_lossy().into_owned(),
@@ -481,7 +481,7 @@ pub(super) fn leave_mode(
             String::new(),
         ]),
         (_, None) => {
-            game.screen_fade.fade_out(15, false);
+            game.screen_state.screen_fade.fade_out(15, false);
             crate::host::handoff("Title")
         }
     };
@@ -554,7 +554,7 @@ fn start_event(
     if (world, programs[0]) == crate::ending::CHAIN_START {
         image.seal();
         let args = game.save.args.clone();
-        let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+        let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
             && crate::save_files::write_handoff(&image).is_ok()
             && match (args.first(), args.get(1)) {
                 (Some(root), Some(manifest)) => {
@@ -612,7 +612,7 @@ fn start_event(
             })
     };
     // An unattended run stops at the hand-over: its captures are the room's.
-    let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+    let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
             (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(

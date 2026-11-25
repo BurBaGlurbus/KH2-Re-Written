@@ -173,7 +173,7 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
     let mut sounds = Vec::new();
     let lift = game.magic.as_ref().map_or(85., |m| m.src.body_lift);
     let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, lift, &mut sounds);
-    game.sound_at.extend(sounds);
+    game.sound_requests.sound_at.extend(sounds);
     game.struggle_orbs = orbs;
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));

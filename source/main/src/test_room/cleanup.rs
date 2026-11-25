@@ -128,22 +128,22 @@ pub fn census(
         "world":census.area.as_ref().map(|a| a.current.world),
         "area":census.area.as_ref().map(|a| a.current.area)});
     let maps = serde_json::json!({"victim_hits":game.hit_state.victim_hits.len(),
-        "actor_poses":game.actor_poses.len(),"actor_bones":game.actor_bones.len(),
-        "actor_scan":game.actor_scan.len(),"voice_slots":game.enemy_voice_slots.len(),
-        "fx_live":game.fx_state.fx_live.len(),"motion_sounds":game.motion_sounds.len(),
-        "actor_held":game.actor_held.len(),"actor_centres":game.actor_centres.len(),
+        "actor_poses":game.actor_state.actor_poses.len(),"actor_bones":game.actor_state.actor_bones.len(),
+        "actor_scan":game.actor_state.actor_scan.len(),"voice_slots":game.sound_requests.enemy_voice_slots.len(),
+        "fx_live":game.fx_state.fx_live.len(),"motion_sounds":game.sound_requests.motion_sounds.len(),
+        "actor_held":game.actor_held.len(),"actor_centres":game.actor_state.actor_centres.len(),
         "actor_stopped":game.sound_state.actor_stopped.len(),"party_voices":game.sound_state.party_voices.len(),
         "mission_damage_seen":game.mission_state.mission_damage_seen.len(),
-        "voice_banks":game.enemy_voice_banks.len(),
+        "voice_banks":game.sound_requests.enemy_voice_banks.len(),
         "reflected":game.magic.as_ref().map(|m| m.reflected.len()),
         "spells":game.magic.as_ref().map(|m| m.spells.len()),
         "enemy_seen":game.enemy.as_ref().map(|r| r.instance_seen.len()),
         "enemy_previous":game.enemy.as_ref().map(|r| r.previous.len() + r.claw_previous.len())});
-    let queues = serde_json::json!({"sound":game.sound_queue.len(),
+    let queues = serde_json::json!({"sound":game.sound_requests.sound_queue.len(),
         "sound_stops":game.sound_state.sound_stops.len(),"loop_stops":game.sound_state.loop_stops.len(),"fx":game.fx_state.fx_queue.len(),
         "styled":game.fx_state.fx_styled.len(),"calls":game.fx_state.fx_calls.len(),
         "release":game.fx_state.fx_release.len(),"effects":game.fx_state.effect_queue.len(),
-        "party_items":game.party_items.len()});
+        "party_items":game.party_state.party_items.len()});
     let line = serde_json::json!({"event":"census","tick":game.tick,"seconds":now,
         "entities":entities.count_spawned(),"assets":assets,"effects":effects,"sound":sound,
         "place":place,"maps":maps,"queues":queues,"soras":soras,"net":net});
@@ -308,7 +308,7 @@ pub fn each_sora(game: &mut Game, mut f: impl FnMut(&mut Game)) {
 
 /// The queues' ceilings, every frame; returns how many requests went.
 fn cap_queues(game: &mut Game) -> usize {
-    let over = cap(&mut game.sound_queue, MAX_QUEUE)
+    let over = cap(&mut game.sound_requests.sound_queue, MAX_QUEUE)
         + cap(&mut game.sound_state.sound_stops, MAX_QUEUE)
         + cap(&mut game.sound_state.loop_stops, MAX_QUEUE)
         + cap(&mut game.fx_state.fx_queue, MAX_QUEUE)
@@ -317,7 +317,7 @@ fn cap_queues(game: &mut Game) -> usize {
         + cap(&mut game.fx_state.fx_release, MAX_QUEUE)
         + cap(&mut game.fx_state.fx_clear_map, MAX_QUEUE)
         + cap(&mut game.fx_state.effect_queue, MAX_QUEUE)
-        + cap(&mut game.party_items, MAX_QUEUE);
+        + cap(&mut game.party_state.party_items, MAX_QUEUE);
     if let Some(rt) = game.enemy.as_mut()
         && rt.previous.len() + rt.claw_previous.len() > MAX_MAP
     {
@@ -415,13 +415,13 @@ pub fn run(
             game.fx_state.effect_queue.clear();
         }
         if plan.actors {
-            game.actor_poses.clear();
-            game.actor_bones.clear();
-            game.actor_centres.clear();
-            game.actor_scan.clear();
+            game.actor_state.actor_poses.clear();
+            game.actor_state.actor_bones.clear();
+            game.actor_state.actor_centres.clear();
+            game.actor_state.actor_scan.clear();
             game.actor_held.clear();
             game.hit_state.victim_hits.clear();
-            game.enemy_voice_slots.clear();
+            game.sound_requests.enemy_voice_slots.clear();
         }
         let (mut caches, mut clips) = (Released::default(), 0);
         if plan.caches {

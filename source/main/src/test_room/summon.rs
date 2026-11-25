@@ -923,7 +923,7 @@ pub fn tick(
             player_air: game.sora.player.in_air(),
             player_star: false,
             player_centre: super::SORA_OBJ[2],
-            player_zone: game.sora_zone,
+            player_zone: game.world_signals.sora_zone,
             // The limit scene plays its own stand-in of Sora.
             player_ranges: None,
             player_holds: None,
@@ -1295,11 +1295,13 @@ fn carry_out_requests(
         match name {
             "func_screen_whiteout" => {
                 let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                game.screen_fade.fade_out(n.max(0) as u32, true);
+                game.screen_state
+                    .screen_fade
+                    .fade_out(n.max(0) as u32, true);
             }
             "func_screen_whitein" => {
                 let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                game.screen_fade.fade_in(n.max(0) as u32, true);
+                game.screen_state.screen_fade.fade_in(n.max(0) as u32, true);
             }
             "camera_reset" => rig.recenter_queued = true,
             "obj_show_picture" => {
@@ -1520,18 +1522,21 @@ fn want_archives(game: &Game, objects: &[u32]) {
 fn play_sounds(game: &mut Game, a: &mut Actor, serial: u64, tick: u64) {
     let key = VOICE_KEY | serial;
     let (position, yaw) = (a.position(), a.yaw());
-    game.actor_poses.insert(key, (position, yaw));
+    game.actor_state.actor_poses.insert(key, (position, yaw));
     let reports = a.brain.take_reports();
     // The place is given in the engine's frame (y down).
     for &(id, [x, y, z]) in &reports.sounds {
         if let Ok(id) = u32::try_from(id) {
-            game.sound_at.push((id, "summon_script_se", [x, -y, -z]));
+            game.sound_requests
+                .sound_at
+                .push((id, "summon_script_se", [x, -y, -z]));
         }
     }
-    let bank = game.enemy_voice_banks.get(&a.entry).copied();
+    let bank = game.sound_requests.enemy_voice_banks.get(&a.entry).copied();
     for &(id, priority) in &reports.voices {
         let taken = match (bank, u32::try_from(id)) {
             (Some(bank), Ok(line)) => game
+                .sound_requests
                 .enemy_voice_slots
                 .entry(key)
                 .or_default()
@@ -2070,7 +2075,7 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
             key,
             facing,
             tick,
-            (&mut game.sound_at, None),
+            (&mut game.sound_requests.sound_at, None),
             &mut game.log,
         );
         if landed.is_some() {
@@ -2171,7 +2176,7 @@ fn land_swings(game: &mut Game, a: &mut Actor, tick: u64) {
                 key,
                 facing,
                 tick,
-                (&mut game.sound_at, None),
+                (&mut game.sound_requests.sound_at, None),
                 &mut game.log,
             );
             if landed.is_some() {
@@ -2239,7 +2244,7 @@ fn finish(game: &mut Game, s: Summoned, tick: u64) {
     let key = VOICE_KEY | s.serial;
     game.clear_slot_sounds(super::motion_sound::Owner::Summon);
     game.forget_actor(key);
-    game.actor_poses.remove(&key);
+    game.actor_state.actor_poses.remove(&key);
     game.event(serde_json::json!({"event":"summon_end","tick":tick,"command":s.command}));
 }
 

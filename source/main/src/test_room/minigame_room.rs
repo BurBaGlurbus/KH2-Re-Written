@@ -493,7 +493,7 @@ pub fn tick(
     // The escape raises 0x15 every second tick past its last frame, and the
     // course keeps running until the mission hands the area on.
     for signal in signals {
-        game.mission_signals.push((signal as i32, 0));
+        game.world_signals.mission_signals.push((signal as i32, 0));
         if run.ended {
             continue;
         }

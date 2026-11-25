@@ -129,10 +129,11 @@ fn want_voices(source: &data::probe_source::ProbeSource, objects: &[u32]) {
 /// voice slots play it (FUN_1403ce260). `index` tells apart objects of one
 /// kind.
 fn say(game: &mut Game, object: u32, index: u64, line: u16, priority: i32) {
-    let bank = game.enemy_voice_banks.get(&object).copied();
+    let bank = game.sound_requests.enemy_voice_banks.get(&object).copied();
     let key = VOICE_KEY | u64::from(object) << 8 | index;
     let taken = bank.is_some_and(|b| {
-        game.enemy_voice_slots
+        game.sound_requests
+            .enemy_voice_slots
             .entry(key)
             .or_default()
             .request(u32::from(b) * 1000 + u32::from(line), priority)
@@ -1295,7 +1296,7 @@ pub fn tick(
                     "counter":counter,"delta":delta,"score":g.score}),
                 );
             }
-            ObjEvent::Signal(s) => game.mission_signals.push((s, 0)),
+            ObjEvent::Signal(s) => game.world_signals.mission_signals.push((s, 0)),
             ObjEvent::Combo(c) => g.world.mg.combo = c,
             ObjEvent::Remove(Who::Object(n)) => removed.push(n),
             ObjEvent::Prizes(p) => {
@@ -1354,7 +1355,7 @@ pub fn tick(
         {
             m.add(0, p, &mut mission_events);
         }
-        game.sound_at.push((
+        game.sound_requests.sound_at.push((
             PRIZE_SOUND,
             "balloon_bounce_prize",
             from_world(at).to_array(),
@@ -1694,7 +1695,9 @@ fn slide_tick(
                     "kind":kind,"arg":arg,"frames":frames}),
                 );
             }
-            pooh::Event::Signal { signal, arg } => game.mission_signals.push((signal, arg)),
+            pooh::Event::Signal { signal, arg } => {
+                game.world_signals.mission_signals.push((signal, arg))
+            }
             _ => {}
         }
     }
@@ -2364,7 +2367,7 @@ fn rescue_tick(
             if let Some(&p) = pooh::PRIZE_POINTS.get(usize::from(kind)) {
                 prize_points.push(p);
             }
-            game.sound_at.push((
+            game.sound_requests.sound_at.push((
                 PRIZE_SOUND,
                 "blustery_rescue_prize",
                 from_world(at).to_array(),
@@ -2493,7 +2496,9 @@ fn rescue_tick(
                     "outcome":format!("{e:?}"),"scroll":r.game.scroll.pos}),
                 );
             }
-            pooh::Event::Signal { signal, arg } => game.mission_signals.push((signal, arg)),
+            pooh::Event::Signal { signal, arg } => {
+                game.world_signals.mission_signals.push((signal, arg))
+            }
             _ => {}
         }
     }

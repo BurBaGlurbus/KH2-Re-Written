@@ -468,7 +468,7 @@ pub fn tick(
         if tick == SAVE_TOUR_END - 1 {
             let saved = game.menu_asks.files_saved;
             let pass = saved > 0;
-            game.autoplay_failed |= !pass;
+            game.unattended.autoplay_failed |= !pass;
             game.event(
                 serde_json::json!({"event":"save_point_tour_verdict","tick":tick,
                 "pass":pass,"files_saved":saved}),
@@ -697,7 +697,7 @@ pub fn tick(
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
             carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh);
         }
-        Some(rc::Press::Refused) => game.sound_queue.push((5, "menu_denied")),
+        Some(rc::Press::Refused) => game.sound_requests.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
             // [Run log] Why a shown command was not taken.
             let action = format!(
@@ -1093,7 +1093,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         rc::Source::Offered if game.party_limit.is_some() => {
             // The autoplay taps a Limit Form limit's follow-up every 10
             // ticks (T210).
-            let form = game.autoplay.is_some()
+            let form = game.unattended.autoplay.is_some()
                 && tick.is_multiple_of(10)
                 && game
                     .party_limit
@@ -1114,9 +1114,9 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         {
             enemy_battle_tour::reaction_press(tick)
         }
-        rc::Source::Offered => game.autoplay.is_some(),
+        rc::Source::Offered => game.unattended.autoplay.is_some(),
         rc::Source::Shape if c.target.owner == TALK => {
-            game.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
+            game.unattended.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
         }
         // The area tour takes every reaction command an enemy offers.
         rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {
@@ -1249,7 +1249,7 @@ fn carry_out(
         }
         // FUN_1403a8b10 case 0x1e (the talk's op 3) or 0x7f: the signal.
         rc::Source::Shape if (GATE..GATE + 0x100).contains(&c.target.owner) => {
-            game.gate_wanted = Some((c.target.owner - GATE) as usize);
+            game.world_signals.gate_wanted = Some((c.target.owner - GATE) as usize);
         }
         rc::Source::Auto(item) => {
             let Some(row) = game

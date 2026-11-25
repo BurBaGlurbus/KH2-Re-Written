@@ -394,7 +394,7 @@ pub fn crown(
 
 /// The crown shown now, 0..=3: the menu's choice, else FUN_1403a9e20's count.
 pub fn crown_level(game: &Game, camp: Option<&CampRes>) -> usize {
-    if let Some(choice) = game.cheats.crown {
+    if let Some(choice) = game.unattended.cheats.crown {
         return usize::from(choice).min(3);
     }
     let stock = game
@@ -506,7 +506,7 @@ pub fn wears_crown(game: &Game) -> bool {
 /// starts, so a member who is not here stays out.
 pub fn enter_place(game: &mut Game, members: &crate::area::Members) {
     drive_room::wear_place(game, members.player);
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     for &object in &members.friends {
@@ -666,7 +666,7 @@ pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
         if level == 0 {
             drive_room::set_outfit(game, None);
         }
-        game.cheats.crown = Some(level as u8);
+        game.unattended.cheats.crown = Some(level as u8);
         game.event(serde_json::json!({"event":"outfit_tour_crown","tick":tick,"level":level}));
     } else if step == outfits.len() + TOUR_CROWNS {
         // A real Drive: the gauge's face follows the form.

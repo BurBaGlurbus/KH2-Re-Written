@@ -41,7 +41,7 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
                 "world":world,"row":row}),
             );
         }
-        CHANGE => game.party_change_request = Some(DONALD),
+        CHANGE => game.party_state.party_change_request = Some(DONALD),
         LIMIT => {
             // The limit whose first participant is a guest in the field.
             let guest = game

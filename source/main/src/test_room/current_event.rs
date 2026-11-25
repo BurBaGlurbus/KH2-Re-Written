@@ -71,7 +71,7 @@ pub fn tick(game: &mut Game) {
             .mickey_event
             .as_ref()
             .is_some_and(|(o, _)| o.is_running());
-        let chest = game.chest_camera.is_some();
+        let chest = game.screen_state.chest_camera.is_some();
         game.event(
             serde_json::json!({"event":"current_event","tick":tick,"on":now,
             "mickey":mickey,"chest":chest,"mission":mission,"game_over":h.game_over,
@@ -104,7 +104,7 @@ pub fn start_limit_camera(
         .iter()
         .find(|(n, _)| *n == name)
         .and_then(|(_, script)| boss::Overlay::at(script, yaw + std::f32::consts::PI, place));
-    game.limit_camera = None;
+    game.screen_state.limit_camera = None;
     game.current_event.limit_camera = game.limit_event.is_some();
     game.current_event.limit_camera
 }
@@ -119,13 +119,13 @@ fn limit_camera_tick(game: &mut Game) {
     let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
     let tick = game.tick;
     let Some(o) = game.limit_event.as_mut() else {
-        game.limit_camera = None;
+        game.screen_state.limit_camera = None;
         game.current_event.limit_camera = false;
         return;
     };
     let view = o.step(step);
     let running = o.is_running();
-    game.limit_camera = view;
+    game.screen_state.limit_camera = view;
     if !running {
         game.limit_event = None;
         game.current_event.limit_camera = false;
@@ -144,7 +144,7 @@ pub fn is_current(game: &Game) -> bool {
         .mickey_event
         .as_ref()
         .is_some_and(|(o, _)| o.is_running())
-        || game.chest_camera.is_some()
+        || game.screen_state.chest_camera.is_some()
         || game
             .mission
             .as_ref()

@@ -109,16 +109,16 @@ pub fn open(
     let Some(mut c) = camp else { return };
     let c = &mut *c;
     if let Some(signal) = tour_request(game.tick) {
-        game.world_menu_wanted = Some(signal);
+        game.world_signals.world_menu_wanted = Some(signal);
     }
-    let Some(signal) = game.world_menu_wanted else {
+    let Some(signal) = game.world_signals.world_menu_wanted else {
         return;
     };
     // FUN_1401515c0: nothing opens over another menu.
     if c.menu_up() {
         return;
     }
-    game.world_menu_wanted = None;
+    game.world_signals.world_menu_wanted = None;
     let Some(kind) = world_menu::for_signal(signal) else {
         return;
     };
@@ -222,9 +222,9 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
         // FUN_1402f5e50: the answer is raised once the screen is gone.
         let answer = state.answer;
         if answer != 0 {
-            game.answer_signal = Some(answer);
+            game.world_signals.answer_signal = Some(answer);
         }
-        game.answer_jump = state.jump;
+        game.world_signals.answer_jump = state.jump;
         // FUN_1403e68f0 after the cup's jump: the world work's score (+4),
         // best combo (+0xc) and +0x14..+0x1b start again, and reset kind
         // 0xc heals the party and ends a form (FUN_1403a5650). The kill

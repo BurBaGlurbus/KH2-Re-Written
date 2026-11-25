@@ -338,10 +338,11 @@ pub fn camera_control(
     let extra_view = (hooks().camera_view)(&game, fov).or(rig.extra_view);
 
     let (pose, fov) = match game
+        .screen_state
         .overlay_camera
-        .or(game.mickey_camera)
-        .or(game.chest_camera)
-        .or(game.limit_camera)
+        .or(game.screen_state.mickey_camera)
+        .or(game.screen_state.chest_camera)
+        .or(game.screen_state.limit_camera)
         .or_else(|| summon::camera_view(&game))
         .or(extra_view)
     {
@@ -363,7 +364,7 @@ pub fn camera_control(
         None => {
             // A created move's camera (`move_runner`): turned toward the
             // locked target, shaken across the view. [rewrite design]
-            let (turn, shake) = game.move_camera;
+            let (turn, shake) = game.screen_state.move_camera;
             let mut look = look_at;
             let mut eye = eye;
             if turn > 0.

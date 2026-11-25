@@ -193,7 +193,7 @@ pub fn strip_departing(game: &mut Game, old: &[u8; 4], new: &[u8; 4]) {
             strip(&mut m.save);
         }
     }
-    if let Some(r) = game.reserve.as_mut()
+    if let Some(r) = game.party_state.reserve.as_mut()
         && left.contains(&character_type(r.character))
     {
         strip(&mut r.save);
@@ -706,7 +706,7 @@ fn world_map_request(game: &Game) -> Option<Vec<String>> {
 /// enters), so choosing it does not wait for the load.
 pub fn world_map_ahead(game: &Game, c: &CampRes, area: Option<&AreaRes>) {
     if !crate::host::active()
-        || (game.autoplay.is_some() && !crate::save_files::chain_test())
+        || (game.unattended.autoplay.is_some() && !crate::save_files::chain_test())
         || std::env::var_os("KH2RW_WM_NO_AHEAD").is_some()
     {
         return;
@@ -739,7 +739,7 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
         eprintln!("Save dump rejected: {e}");
     }
     game.limit = Some(tick);
-    if game.autoplay.is_some() && !crate::save_files::chain_test() {
+    if game.unattended.autoplay.is_some() && !crate::save_files::chain_test() {
         return;
     }
     if let Err(e) = crate::save_files::write_handoff(&image) {
@@ -761,7 +761,7 @@ pub fn jump_to_field(
     area: Option<&AreaRes>,
     (world, number, entrance): (u8, u8, u8),
 ) {
-    game.door_out = None;
+    game.world_signals.door_out = None;
     let mut image = capture(game, c, area);
     image.set_u8(field::WORLD, world);
     image.set_u8(field::AREA, number);
@@ -783,7 +783,7 @@ pub fn jump_to_field(
                 .map_err(|e| eprintln!("The next world could not start: {e}"))
                 .ok()
         });
-    let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+    let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
             (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(vec![
@@ -908,7 +908,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
             };
         }
     }
-    if let Some(m) = &game.reserve
+    if let Some(m) = &game.party_state.reserve
         && let Some(r) = p.records.get_mut(m.character as usize - 1)
     {
         let level = r.level.max(1);
@@ -1300,7 +1300,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     let Game {
         party,
         ability_source,
-        party_reload,
+        party_state: crate::test_room::room_state::PartyState { party_reload, .. },
         party_limits,
         ..
     } = g;

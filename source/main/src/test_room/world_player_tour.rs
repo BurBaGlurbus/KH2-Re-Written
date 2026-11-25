@@ -69,7 +69,7 @@ fn merman_pad(t: u64) -> (rival::RivalPad, f32) {
 
 /// The scripted pad this tick, through the room's drive hook.
 pub fn script(game: &Game, tick: u64) -> Option<rival::RivalPad> {
-    game.autoplay.as_ref()?;
+    game.unattended.autoplay.as_ref()?;
     let (world, _) = place()?;
     // From the warp on the unattended run's own presses stay out.
     if tick < WARP {
@@ -96,7 +96,7 @@ pub fn script(game: &Game, tick: u64) -> Option<rival::RivalPad> {
 /// The merman script's vertical part this tick (the room's pad bits 29/30
 /// otherwise).
 pub fn vertical(game: &Game) -> Option<f32> {
-    game.autoplay.as_ref()?;
+    game.unattended.autoplay.as_ref()?;
     let (world, _) = place()?;
     let t = game.tick.checked_sub(START)?;
     (world == 11).then(|| merman_pad(t).1)

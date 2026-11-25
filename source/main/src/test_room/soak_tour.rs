@@ -229,6 +229,6 @@ pub fn survey(
             survey.loads += 1;
             start_warp(&mut area, room);
         }
-        None => game.autoplay_end = tick,
+        None => game.unattended.autoplay_end = tick,
     }
 }

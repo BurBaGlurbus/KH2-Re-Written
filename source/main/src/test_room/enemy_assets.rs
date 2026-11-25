@@ -53,7 +53,7 @@ pub fn service(
         .unwrap_or_default();
     for (object, model) in wanted {
         if fx.enemy_banks.contains_key(&object)
-            || game.enemy_voice_banks.contains_key(&object)
+            || game.sound_requests.enemy_voice_banks.contains_key(&object)
             || !pending.asked.insert(object)
         {
             continue;
@@ -104,7 +104,7 @@ pub fn service(
             fx.enemy_banks.insert(object, n);
         }
         if let Some(n) = voice {
-            game.enemy_voice_banks.insert(object, n);
+            game.sound_requests.enemy_voice_banks.insert(object, n);
         }
         let effects = pax.is_some();
         if let Some(p) = pax {

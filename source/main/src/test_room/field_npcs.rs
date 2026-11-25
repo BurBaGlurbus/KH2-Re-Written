@@ -692,7 +692,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     use visual::dialogue::{Op, TalkWindow};
     let Some(mut talk) = talk else { return };
     let tick = game.tick;
-    let autoplay = game.autoplay.is_some();
+    let autoplay = game.unattended.autoplay.is_some();
     // Talk taken from the reaction slot this tick (reaction_command.rs: the
     // NPC's sphere, cmd 31, through the command manager's search).
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
@@ -783,7 +783,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                 // helmsman).
                 Op::Signal(n) => {
                     if visual::world_menu::for_signal(n as i32).is_some() {
-                        game.world_menu_wanted = Some(n as i32);
+                        game.world_signals.world_menu_wanted = Some(n as i32);
                     }
                     i += 1;
                 }
@@ -803,7 +803,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     }
     talk.closing.retain(|w| !w.deleted());
     for s in sounds {
-        game.sound_queue.push((s, "talk"));
+        game.sound_requests.sound_queue.push((s, "talk"));
     }
 }
 

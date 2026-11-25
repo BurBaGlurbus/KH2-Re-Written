@@ -601,7 +601,7 @@ fn apply(game: &mut Game, object: u32, events: Vec<BoardEvent>, tick: u64) {
             BoardEvent::Signal { code, arg } => {
                 // FUN_1403aabe0: points (0x8c) and the combo's end (0x97) go
                 // to every script, as the exe's broadcast does.
-                game.mission_signals.push((code as i32, arg));
+                game.world_signals.mission_signals.push((code as i32, arg));
                 game.event(serde_json::json!({"event":"skateboard_signal","tick":tick,
                     "code":code,"arg":arg}));
             }

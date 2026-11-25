@@ -613,7 +613,7 @@ pub fn area_transition(params: AreaTransitionParams) {
         return;
     };
     // A door to another world starts a new program instead.
-    if game.door_out.is_some() {
+    if game.world_signals.door_out.is_some() {
         return;
     }
     // The screen stays black until the worker has decoded the area.
@@ -658,7 +658,7 @@ pub fn area_transition(params: AreaTransitionParams) {
         // (A part's parent may be going in the same pass.)
         commands.entity(part).try_despawn();
     }
-    let show = game.show_collision;
+    let show = game.unattended.show_collision;
     spawn_room(
         &mut commands,
         &mut meshes,
@@ -713,7 +713,7 @@ pub fn area_transition(params: AreaTransitionParams) {
         .as_ref()
         .filter(|(w, _)| *w == next.world)
         .and_then(|(_, i)| i.spot(next.area));
-    game.spots = spot_sounds::collect(&collision, spot);
+    game.sound_requests.spots = spot_sounds::collect(&collision, spot);
     game.sound_state.reverb_wet = audio::reverb::PRESET_WET
         * audio::reverb::level(
             game.sound_state

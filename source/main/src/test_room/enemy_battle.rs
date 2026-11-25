@@ -1574,14 +1574,19 @@ pub fn tick(
         battle.started = true;
         // A summon's call stops the enemies until it is out
         // (FUN_1403b4320 from FUN_1403de460, FUN_1403baad0).
-        battle.paused =
-            actor.paused || game.cheats.enemy_frozen || super::summon::stops_enemies(&game);
+        battle.paused = actor.paused
+            || game.unattended.cheats.enemy_frozen
+            || super::summon::stops_enemies(&game);
         battle
             .brain
             .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));
         if let Brain::Script(a) = &mut battle.brain {
             // The crowd's lists as its effects' last draws left them.
-            if let Some(looks) = game.laser_looks.take_if(|l| l.actor == actor.id) {
+            if let Some(looks) = game
+                .screen_state
+                .laser_looks
+                .take_if(|l| l.actor == actor.id)
+            {
                 a.apply_laser_looks(&looks);
             }
             // Its effects on the tracked path: their state after the room's
@@ -1607,7 +1612,7 @@ pub fn tick(
             a.facts.event_running = super::mickey::event_current(&game);
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
-            a.facts.player_zone = game.sora_zone;
+            a.facts.player_zone = game.world_signals.sora_zone;
             a.facts.player_holds = Some(game.sora.player.holds_attached(&game.clips));
             a.facts.player_ranges = Some((
                 game.sora.player.script_ranges(&game.clips),
@@ -1668,7 +1673,8 @@ pub fn tick(
                     .map(|s| engine_shape(s, [0.; 3]))
                 });
             a.set_zone_tag(
-                game.actor_zones
+                game.world_signals
+                    .actor_zones
                     .iter()
                     .find(|(id, _)| *id == actor.id)
                     .map_or(::area::NO_ZONE, |&(_, tag)| tag),
@@ -1678,7 +1684,7 @@ pub fn tick(
                 .as_ref()
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
-            a.facts.player_star = game.cheats.invincible
+            a.facts.player_star = game.unattended.cheats.invincible
                 || game.sora.player.range_invulnerable(&game.clips)
                 || game
                     .enemy
@@ -1851,7 +1857,7 @@ pub fn tick(
                 actor.yaw = battle.brain.yaw();
                 match actor.battle_pose(choice, key, forward_kinematics_only) {
                     Err(e) => actor.error = Some(e),
-                    Ok(Some(jump)) if game.autoplay.is_some() => {
+                    Ok(Some(jump)) if game.unattended.autoplay.is_some() => {
                         let blend = actor.battle.as_ref().and_then(|b| b.brain.blend_weight());
                         game.event(serde_json::json!({"event":"enemy_pose_switch","tick":tick,
                             "actor":actor.id,"motion":actor.battle.as_ref().map(|b| b.brain.motion()),
@@ -1947,7 +1953,9 @@ pub fn tick(
                     // object's origin, given in the engine's frame (y down).
                     for &(id, [x, y, z]) in &reports.sounds {
                         if let Ok(id) = u32::try_from(id) {
-                            game.sound_at.push((id, "enemy_script_se", [x, -y, -z]));
+                            game.sound_requests
+                                .sound_at
+                                .push((id, "enemy_script_se", [x, -y, -z]));
                         }
                     }
                     // `obj_voice` (FUN_1403dad90 -> FUN_1403ce580): line `id`
@@ -1955,12 +1963,14 @@ pub fn tick(
                     // its YS::VOICE_EE on its update (play_sounds). [I] The
                     // level 0x1800 is not applied.
                     let bank = game
+                        .sound_requests
                         .enemy_voice_banks
                         .get(&battle.assets.object_id)
                         .copied();
                     for (id, arg) in reports.voices {
                         let taken = match (bank, u32::try_from(id)) {
                             (Some(bank), Ok(line)) => game
+                                .sound_requests
                                 .enemy_voice_slots
                                 .entry(actor.id)
                                 .or_default()
@@ -1971,10 +1981,16 @@ pub fn tick(
                     }
                     match reports.crowd {
                         Some(crowd) => {
-                            game.laser_show = Some((actor.id, battle.assets.object_id, crowd))
+                            game.screen_state.laser_show =
+                                Some((actor.id, battle.assets.object_id, crowd))
                         }
-                        None if game.laser_show.as_ref().is_some_and(|s| s.0 == actor.id) => {
-                            game.laser_show = None
+                        None if game
+                            .screen_state
+                            .laser_show
+                            .as_ref()
+                            .is_some_and(|s| s.0 == actor.id) =>
+                        {
+                            game.screen_state.laser_show = None
                         }
                         None => {}
                     }

@@ -393,13 +393,13 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         magic,
         sora: Fighter { player, .. },
         clips,
-        sound_queue,
+        party_state: crate::test_room::room_state::PartyState { cure_target, .. },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_queue, .. },
         drive,
         tours: super::room_state::Tours {
             magic: magic_tour, ..
         },
         voices,
-        cure_target,
         ..
     } = game;
     let Some(m) = magic.as_mut() else {

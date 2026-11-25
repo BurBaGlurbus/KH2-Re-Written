@@ -280,11 +280,11 @@ pub fn tick(
     let waiting = t.window.as_ref().is_some_and(|(w, _)| w.state == 2);
     let advance = waiting
         && (std::mem::take(&mut game.input_queues.advance_queued)
-            || (game.autoplay.is_some() && tick.is_multiple_of(120)));
+            || (game.unattended.autoplay.is_some() && tick.is_multiple_of(120)));
     if let Some((w, _)) = t.window.as_mut() {
         w.set_pad(pad);
         for s in w.step(advance) {
-            game.sound_queue.push((s, "tutorial_window"));
+            game.sound_requests.sound_queue.push((s, "tutorial_window"));
         }
         if w.deleted() {
             t.window = None;

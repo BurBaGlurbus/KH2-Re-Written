@@ -24,7 +24,7 @@ pub fn read_pad(
     mut game: ResMut<Game>,
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         return;
     }
     let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
@@ -181,7 +181,7 @@ pub fn show_devices(
 /// Unattended runs start with simulation time paused until rendering has
 /// warmed up, so the first capture is not a blank frame.
 pub fn pause_for_autoplay(game: Res<Game>, mut time: ResMut<Time<Virtual>>) {
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         time.pause();
     }
 }

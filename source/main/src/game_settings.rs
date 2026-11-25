@@ -525,7 +525,7 @@ impl Host for crate::test_room::Game {
     }
 
     fn unattended(&self) -> bool {
-        self.autoplay.is_some()
+        self.unattended.autoplay.is_some()
     }
 
     fn root(&self) -> Option<std::path::PathBuf> {

@@ -496,7 +496,7 @@ pub fn tick(
             // Coliseum round's mission fails on it).
             if !game.mission_state.no_gameover_raised {
                 game.mission_state.no_gameover_raised = true;
-                game.mission_signals.push((0x5a, 0));
+                game.world_signals.mission_signals.push((0x5a, 0));
                 let tick = game.tick;
                 game.event(serde_json::json!({"event":"no_gameover_fall","tick":tick}));
             }
@@ -512,7 +512,9 @@ pub fn tick(
             res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
-            game.sound_queue.push((GAME_OVER_SOUND, "game_over"));
+            game.sound_requests
+                .sound_queue
+                .push((GAME_OVER_SOUND, "game_over"));
         }
         return;
     }
@@ -583,7 +585,9 @@ pub fn tick(
                 *last = Some(menu.cursor());
             }
             for sound in out.sounds {
-                game.sound_queue.push((sound, "game_over_menu"));
+                game.sound_requests
+                    .sound_queue
+                    .push((sound, "game_over_menu"));
             }
             // Result 2 is Continue (FUN_1403fcbe0); result 1 is Load Game,
             // which needs the save screens (issue #32).
@@ -813,7 +817,7 @@ const MODEL_OFFSET: [f32; 2] = [0., 0.];
 /// The unattended tour's captures by ticks since the fall.
 pub fn snap(mut commands: Commands, res: Option<ResMut<GameOverRes>>, game: Res<Game>) {
     let Some(mut res) = res else { return };
-    let (Some(i), Some(dir)) = (res.snap.take(), game.autoplay.clone()) else {
+    let (Some(i), Some(dir)) = (res.snap.take(), game.unattended.autoplay.clone()) else {
         return;
     };
     let path = dir.join(format!("game-over-{i:02}.png"));

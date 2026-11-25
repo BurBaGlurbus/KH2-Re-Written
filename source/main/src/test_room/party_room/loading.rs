@@ -1424,12 +1424,13 @@ pub fn make_reserve(
 /// as its reserve (a door's preset, a load, a swap with no field object). A
 /// reserve leaving this place writes its record to the save first.
 pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     let row = game_save::world_party(&game.save.party_table, world);
     let want = game_save::party_type(row[3]);
     let held = game
+        .party_state
         .reserve
         .as_ref()
         .map(|r| game_save::character_type(r.character));
@@ -1437,15 +1438,15 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
     if held == want {
         return;
     }
-    if let Some(old) = game.reserve.take() {
+    if let Some(old) = game.party_state.reserve.take() {
         game_save::store_reserve(&old, &mut game.save.base);
     }
     let object = want.and_then(|t| objects.get(t as usize).copied());
-    game.reserve = object
+    game.party_state.reserve = object
         .filter(|&o| o != 0)
         .and_then(|o| make_reserve(&src, &game.save.base, o));
     let tick = game.tick;
-    let character = game.reserve.as_ref().map(|r| r.character);
+    let character = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(
         serde_json::json!({"event":"party_reserve","tick":tick,"row":row,"character":character}),
     );
@@ -1455,7 +1456,10 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
 /// (FUN_1403e90e0). The newcomer takes the leaver's list index, so its follow
 /// angle and gauge; `swap_weapons` finishes it.
 pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
-    let (Some(src), limits) = (game.party_reload.clone(), game.party_limits.clone()) else {
+    let (Some(src), limits) = (
+        game.party_state.party_reload.clone(),
+        game.party_limits.clone(),
+    ) else {
         return;
     };
     let Some(entry) = src
@@ -1525,6 +1529,7 @@ pub fn notice_texts(
     let character = |t: u8| -> Option<u8> {
         let o = *objects.get(t as usize)?;
         let e = game
+            .party_state
             .party_reload
             .as_ref()?
             .objects
@@ -1589,7 +1594,7 @@ pub fn notice_texts(
 /// the party by hand.
 pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
     if std::env::var_os("KH2RW_PARTY").is_some()
-        || game.party_reload.is_none()
+        || game.party_state.party_reload.is_none()
         || game.party.iter().any(|m| m.reload.is_some() || m.stored)
         || game
             .save
@@ -1619,7 +1624,7 @@ pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
     else {
         return;
     };
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     let Some(new) = objects

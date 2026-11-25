@@ -184,7 +184,7 @@ pub fn tick(
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let mut at = sora;
-    game.chest_camera = None;
+    game.screen_state.chest_camera = None;
     for k in 0..area.current.chests.len() {
         let chest = &area.current.chests[k];
         if chest.state == ChestState::Unread {
@@ -203,7 +203,7 @@ pub fn tick(
         if let ChestState::Opening(t) = chest.state {
             for &(frame, id) in &chest.kind.sounds {
                 if frame == t {
-                    game.sound_queue.push((id, "chest"));
+                    game.sound_requests.sound_queue.push((id, "chest"));
                 }
             }
             for &(frame, id) in &chest.kind.effects {
@@ -228,7 +228,7 @@ pub fn tick(
             if chest.kind.big
                 && let Some(view) = event_view(chest, t)
             {
-                game.chest_camera = Some(view);
+                game.screen_state.chest_camera = Some(view);
             }
             if chest.kind.big
                 && t == EVENT_WINDOW_TICK

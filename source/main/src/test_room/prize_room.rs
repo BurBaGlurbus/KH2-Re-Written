@@ -175,14 +175,14 @@ pub fn tick(game: &mut Game, tick: u64) {
         magic,
         world,
         log,
-        autoplay,
+        party_state: crate::test_room::room_state::PartyState { prize_drain, .. },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_at, .. },
+        unattended: crate::test_room::room_state::Unattended { autoplay, .. },
         drive,
-        sound_at,
         items,
         save,
         treasure: super::room_state::Treasure { treasure_items, .. },
         party,
-        prize_drain,
         ..
     } = game;
     let drained = std::mem::take(prize_drain);

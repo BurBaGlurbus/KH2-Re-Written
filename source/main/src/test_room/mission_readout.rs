@@ -248,7 +248,9 @@ pub fn update(game: &mut Game, hud: &mut Hud) {
             r.step(slots);
             warned |= r.follow_warning(warn_looks);
             if let Some(sound) = r.last_seconds(clock.shown_frames, clock.down) {
-                game.sound_queue.push((sound, "timer_numeral"));
+                game.sound_requests
+                    .sound_queue
+                    .push((sound, "timer_numeral"));
             }
         }
     }

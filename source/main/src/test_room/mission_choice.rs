@@ -187,7 +187,7 @@ pub fn tick(
     let (Some(open), Some(src)) = (choice.open.as_mut(), choice.src.as_ref()) else {
         return;
     };
-    let pressed = match (game.autoplay.is_some(), autoplay_choice(tick)) {
+    let pressed = match (game.unattended.autoplay.is_some(), autoplay_choice(tick)) {
         (true, Some(p)) => p,
         _ => camp.as_ref().map_or(0, |c| c.pad.pressed),
     };
@@ -198,7 +198,7 @@ pub fn tick(
     // The field stands still under it.
     game.tick += 1;
     for n in out.sounds {
-        game.sound_queue.push((n, "mission_choice"));
+        game.sound_requests.sound_queue.push((n, "mission_choice"));
     }
     let Some(result) = out.picked else {
         return;
@@ -224,7 +224,7 @@ pub fn tick(
         _ => {}
     }
     if let Some(signal) = signal {
-        game.story_signals.push((signal, -1));
+        game.world_signals.story_signals.push((signal, -1));
     }
 }
 

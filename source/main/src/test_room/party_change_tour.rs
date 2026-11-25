@@ -30,7 +30,11 @@ fn lists(game: &mut Game, world: u8, tick: u64) {
     let room = second_deck::room(game, Some(world));
     let party = sd.party_list(&room);
     let limits = sd.limit_list(&room);
-    let reserve = game.reserve.as_ref().map(|r| (r.character, r.hp));
+    let reserve = game
+        .party_state
+        .reserve
+        .as_ref()
+        .map(|r| (r.character, r.hp));
     game.event(
         serde_json::json!({"event":"party_change_tour_lists","tick":tick,
         "party":party,"limits":limits,"held_bits":room.held_bits,
@@ -80,7 +84,7 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
             }
         }
         LIST => lists(game, world, tick),
-        PARTY => game.party_change_request = Some(GOOFY),
+        PARTY => game.party_state.party_change_request = Some(GOOFY),
         _ => {}
     }
 }

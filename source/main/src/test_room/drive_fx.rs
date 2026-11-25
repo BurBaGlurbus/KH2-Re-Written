@@ -954,7 +954,7 @@ pub fn tick(
                 (None, ::effect::math::IDENTITY)
             }
             Anchor::Actor(id) => {
-                let Some(&(position, yaw)) = game.actor_poses.get(&id) else {
+                let Some(&(position, yaw)) = game.actor_state.actor_poses.get(&id) else {
                     continue;
                 };
                 let position = position.to_array();
@@ -1088,7 +1088,9 @@ pub fn tick(
     // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
     // at the instance's place (FUN_1402be970).
     for (s, at) in sounds {
-        game.sound_at.push((s, "drive_effect_se", at));
+        game.sound_requests
+            .sound_at
+            .push((s, "drive_effect_se", at));
     }
     for v in log {
         game.event(v);
@@ -1116,7 +1118,7 @@ pub fn tick(
         super::rival::swap(&mut game, rv);
     }
     game.rivals = rivals;
-    let black_switch = map_black_switch(&mut fx.map_black, game.scene_tint);
+    let black_switch = map_black_switch(&mut fx.map_black, game.screen_state.scene_tint);
     if let Some(hidden) = black_switch {
         game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
     }
@@ -1158,7 +1160,7 @@ pub fn tick(
             _ => None,
         };
         if let Some((id, element)) = &r.actor_element
-            && let Some(&(position, yaw)) = game.actor_poses.get(id)
+            && let Some(&(position, yaw)) = game.actor_state.actor_poses.get(id)
         {
             r.instance.world = super::bound_world(position.to_array(), yaw, element);
         }
@@ -1204,6 +1206,7 @@ pub fn tick(
         // The crowd of lasers' lists, in the scene's frame (FUN_1402bebf0).
         let laser = r.owner.wrapping_sub(super::LASER_FX);
         let shown = game
+            .screen_state
             .laser_show
             .as_ref()
             .filter(|_| laser < 4)
@@ -1224,7 +1227,7 @@ pub fn tick(
         // the map's container (DAT_140abcc08) takes the scene tint as its
         // instance colour (+0x30; x DAT_1405a9c98 = 1/128), alpha untouched.
         if r.group.is_some() {
-            map_tint_colour(&mut r.instance.colour, game.scene_tint);
+            map_tint_colour(&mut r.instance.colour, game.screen_state.scene_tint);
             if let Some(hide) = black_switch {
                 r.hidden = hide;
             }
@@ -1241,7 +1244,7 @@ pub fn tick(
         }
         let mut q = r.instance.frame(&view, &mut fx.rng);
         if let Some(fresh) = shown {
-            let looks = game.laser_looks.get_or_insert(fresh);
+            let looks = game.screen_state.laser_looks.get_or_insert(fresh);
             let user = std::mem::take(&mut r.instance.user);
             match laser {
                 0 => looks.beams = user.segments.iter().map(|s| s.look).collect(),

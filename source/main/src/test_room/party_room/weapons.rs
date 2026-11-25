@@ -71,7 +71,10 @@ pub fn start_reweapon(
 /// page); `swap_weapons` puts it in place. Its records and level stay the
 /// member's.
 pub fn wear(game: &mut Game, character: u8, model: &str) {
-    let (Some(src), limits) = (game.party_reload.clone(), game.party_limits.clone()) else {
+    let (Some(src), limits) = (
+        game.party_state.party_reload.clone(),
+        game.party_limits.clone(),
+    ) else {
         return;
     };
     let Some(m) = game

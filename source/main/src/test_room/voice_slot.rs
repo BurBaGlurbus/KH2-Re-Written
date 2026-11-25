@@ -35,7 +35,7 @@ pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
     let mut stops = Vec::new();
     let mut slots = std::mem::take(&mut game.sound_state.party_voices);
     for (&owner, slot) in slots.iter_mut() {
-        let counter = &mut game.sound_keys;
+        let counter = &mut game.sound_requests.sound_keys;
         let (stop, play) = slot.update(&playing, || motion_sound::next_key(counter));
         stops.extend(stop);
         let Some((line, key)) = play else {
@@ -48,7 +48,7 @@ pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
             ),
             _ => (Some(game.sora.player.position), "voice"),
         };
-        game.sound_owned.push(motion_sound::Request {
+        game.sound_requests.sound_owned.push(motion_sound::Request {
             key,
             id: line,
             cause,

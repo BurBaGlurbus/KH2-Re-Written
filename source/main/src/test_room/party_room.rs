@@ -1029,9 +1029,22 @@ pub fn tick(game: &mut Game, tick: u64) {
                 ..
             },
         enemy,
-        party_items,
+        party_state:
+            crate::test_room::room_state::PartyState {
+                party_spells,
+                party_battle,
+                enemy_guards,
+                party_volumes,
+                gallery_targets,
+                party_fixed_target,
+                party_items,
+                party_struck,
+                party_push,
+                ..
+            },
+        unattended: crate::test_room::room_state::Unattended { magic_shift, .. },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_at, .. },
         log,
-        sound_at,
         tours:
             super::room_state::Tours {
                 magic: magic_tour,
@@ -1039,17 +1052,8 @@ pub fn tick(game: &mut Game, tick: u64) {
                 party_anim: party_anim_tour,
                 ..
             },
-        magic_shift,
-        party_spells,
-        party_battle,
         drive,
-        enemy_guards,
-        party_volumes,
-        gallery_targets,
-        party_fixed_target,
-        party_struck,
         items,
-        party_push,
         ..
     } = game;
     let struck_last = std::mem::take(party_struck);

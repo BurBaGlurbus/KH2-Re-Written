@@ -75,7 +75,7 @@ pub fn up_down(game: &Game, deck: &DeckPress, tick: u64) -> Option<(bool, bool)>
         || game.tours.magic
     {
         Some((false, false))
-    } else if game.autoplay.is_some() {
+    } else if game.unattended.autoplay.is_some() {
         Some((tick == AUTOPLAY_MENU_UP, tick == AUTOPLAY_MENU_DOWN))
     } else {
         None
@@ -104,9 +104,9 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         (outfit::tour_stick(tick), false, false)
     } else if game.tours.magic {
         (
-            Vec2::from_array(magic_tour::stick(tick, game.magic_shift)),
-            magic_tour::jump(tick, game.magic_shift),
-            magic_tour::attack(tick, game.magic_shift)
+            Vec2::from_array(magic_tour::stick(tick, game.unattended.magic_shift)),
+            magic_tour::jump(tick, game.unattended.magic_shift),
+            magic_tour::attack(tick, game.unattended.magic_shift)
                 || game.tours.limit_form
                     && limit_form_tour::attack(
                         tick,
@@ -119,8 +119,8 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             tick == tour.close + 60,
             tour.attacks.contains(&tick),
         )
-    } else if game.autoplay.is_some() {
-        if game.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
+    } else if game.unattended.autoplay.is_some() {
+        if game.unattended.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
             // The talk room's and the townspeople's unattended runs stand still.
             (Vec2::ZERO, false, false)
         } else {
@@ -195,7 +195,7 @@ pub fn casts(
 ) -> (Option<u8>, Option<usize>) {
     if game.tours.magic {
         // The Magic Lock-On probes switch the ability the tick before.
-        match magic_tour::lock_on(tick, game.magic_shift) {
+        match magic_tour::lock_on(tick, game.unattended.magic_shift) {
             Some(true) => game
                 .sora
                 .player
@@ -208,21 +208,21 @@ pub fn casts(
                 .clear(abilities::bit::MAGIC_LOCK_ON),
             None => {}
         }
-        cast = magic_tour::cast(tick, game.magic_shift);
-        if magic_tour::chain(tick, game.magic_shift) {
+        cast = magic_tour::cast(tick, game.unattended.magic_shift);
+        if magic_tour::chain(tick, game.unattended.magic_shift) {
             game.sora.player.abilities.set(abilities::bit::COMBO_MASTER);
         }
-        game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
+        game.party_state.cure_target = magic_tour::cure_target(tick, game.unattended.magic_shift);
     }
     if game.tours.enemy_battle {
         cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
     }
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && !game.tours.enemy_battle
         && !game.tours.sephiroth
         && !game.tours.magic
         && game.ability_tour.is_none()
-        && game.autoplay_end != AUTOPLAY_TALK_END
+        && game.unattended.autoplay_end != AUTOPLAY_TALK_END
         && !layer_on(game)
     {
         cast = match tick {
@@ -235,12 +235,12 @@ pub fn casts(
             _ => None,
         };
     }
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && !game.tours.enemy_battle
         && !game.tours.sephiroth
         && !game.tours.magic
         && game.ability_tour.is_none()
-        && game.autoplay_end != AUTOPLAY_TALK_END
+        && game.unattended.autoplay_end != AUTOPLAY_TALK_END
         && !layer_on(game)
     {
         // The unattended run uses the Potion and the Ether.

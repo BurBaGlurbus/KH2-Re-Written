@@ -77,8 +77,8 @@ pub fn sample(
     adapter: Option<Res<RenderAdapterInfo>>,
     store: Option<Res<DiagnosticsStore>>,
 ) {
-    if overlay.on != game.perf_overlay {
-        overlay.on = game.perf_overlay;
+    if overlay.on != game.unattended.perf_overlay {
+        overlay.on = game.unattended.perf_overlay;
     }
     if !overlay.on {
         if !overlay.samples.is_empty() {
@@ -122,7 +122,7 @@ pub fn sample(
     overlay.lines = lines;
     // [Test] An unattended run logs the numbers once a second.
     overlay.logged += 1;
-    if game.autoplay.is_some() && overlay.logged >= (1. / REFRESH) as u32 {
+    if game.unattended.autoplay.is_some() && overlay.logged >= (1. / REFRESH) as u32 {
         overlay.logged = 0;
         let tick = game.tick;
         game.event(

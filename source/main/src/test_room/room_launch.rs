@@ -1243,10 +1243,6 @@ pub(super) fn prepare_with(
         boss_fight,
         sephiroth,
         sephiroth_result,
-        soak,
-        room_survey,
-        magic_form,
-        magic_shift,
         params: loaded.params,
         clips: loaded.kit.clips,
         world: loaded.world,
@@ -1260,34 +1256,14 @@ pub(super) fn prepare_with(
         replica: false,
         poses,
         clip_poses: base_clip_poses,
-        part_indices: Vec::new(),
         tick: 0,
         log,
         limit,
-        autoplay,
-        captures_taken: 0,
-        capture_pending: false,
-        debug_blow: false,
-        cheats: debug_menu::Cheats {
-            invincible: magic_tour || outfit_tour.is_some(),
-            // The survey's rooms keep their enemies moving.
-            enemy_frozen: magic_tour && !room_survey || outfit_tour.is_some(),
-            ..Default::default()
-        },
         shortcuts: ROOM_SHORTCUTS,
         drive: None,
         voices: loaded.voices.take(),
-        steps: visual::footsteps::Steps::default(),
-        motion_sounds: HashMap::new(),
-        sound_owned: Vec::new(),
-        sound_keys: 0,
-        sound_fades: Vec::new(),
         actor_held: HashMap::new(),
         sora_attack: std::mem::take(&mut loaded.kit.attack),
-        reserve: None,
-        party_notice,
-        event_skipped,
-        story_resume,
         party: loaded
             .party
             .into_iter()
@@ -1372,71 +1348,20 @@ pub(super) fn prepare_with(
         ),
         enemy: None,
         display: Vec::new(),
-        sora_skinned: false,
-        weapon_skinned: false,
-        weapon2_skinned: false,
-        weapon_rigid: Vec::new(),
-        display_hand: Transform::IDENTITY,
-        weapon_indices: Vec::new(),
-        weapon2_indices: Vec::new(),
-        weapon_pax: None,
-        weapon_pax_changed: false,
-        weapon_display: Vec::new(),
-        party_spells: !party_hit_tour && !party_anim_tour,
-        party_battle: party_room::BattleMode::default(),
         second_deck: loaded.second_deck.take(),
         summons: loaded.summons.take(),
         summon: None,
-        change_in: None,
-        party_change_request: None,
         // The camp's new-game config (FUN_1402e4fc0).
         config_flags: 0x40b,
         summon_stick: [0.; 3],
         outfit_tour,
         party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
-        party_reload: loaded.party_reload.take().map(Arc::new),
         party_limit: None,
         limit_request: None,
         limit_decide: None,
         deck_saved: None,
-        party_hit_state: party_hit_tour::State::default(),
-        party_anim_state: party_anim_tour::State::default(),
-        enemy_guards: Vec::new(),
-        party_volumes: Vec::new(),
-        gallery_targets: Vec::new(),
-        party_fixed_target: None,
-        party_items: Vec::new(),
-        party_struck: Vec::new(),
-        cure_target: 0,
-        cure_pick: None,
-        exit_code: None,
-        show_collision,
-        perf_overlay,
-        rendered_frames: 0,
-        autoplay_failed: false,
-        sound_queue: Vec::new(),
-        info_texts: Vec::new(),
-        sound_at: Vec::new(),
-        laser_show: None,
-        laser_looks: None,
-        laser_fx: None,
-        spots: Vec::new(),
         move_runner: move_runner::Runner::new(source.clone()),
-        move_sounds: Vec::new(),
-        move_camera: (0., [0.; 2]),
-        actor_poses: HashMap::new(),
-        actor_bones: HashMap::new(),
-        actor_centres: HashMap::new(),
-        actor_scan: HashMap::new(),
-        weapon2_pax: None,
-        enemy_voice_slots: HashMap::new(),
-        party_push: Vec::new(),
         talking: false,
-        gate_wanted: None,
-        world_menu_wanted: None,
-        answer_signal: None,
-        answer_jump: None,
-        door_out: None,
         save: game_save::SaveState {
             items: std::mem::take(&mut loaded.item_rows),
             dump: save_dump,
@@ -1448,26 +1373,11 @@ pub(super) fn prepare_with(
         offers_seen: 0,
         battle_won: false,
         menu_object_skin: None,
-        overlay_camera: None,
-        chest_camera: None,
-        overlay_blur: None,
-        screen_fade: Fade::default(),
-        enemy_voice_banks: HashMap::new(),
         sora_weight: 100.,
-        scene_tint: [0x80; 3],
         mission: None,
         mickey: None,
-        mickey_camera: None,
         current_event: Default::default(),
         limit_event: None,
-        prize_drain: false,
-        limit_camera: None,
-        mission_signals: Vec::new(),
-        cycle_prompt: Default::default(),
-        cycle_prompt_plays: Vec::new(),
-        sora_zone: None,
-        actor_zones: Vec::new(),
-        story_signals: Vec::new(),
         colosseum_prize: false,
         struggle_prize: false,
         struggle_orbs: Vec::new(),
@@ -1475,8 +1385,6 @@ pub(super) fn prepare_with(
         speed_carry: 0.,
         field_step: true,
         battle_style: 0,
-        captures,
-        autoplay_end,
         treasure: super::room_state::Treasure {
             treasure_items: Vec::new(),
             treasure_boxes: Vec::new(),
@@ -1619,6 +1527,112 @@ pub(super) fn prepare_with(
             command_presses: Vec::new(),
             action_started: 0,
         },
+        party_state: super::room_state::PartyState {
+            party_spells: !party_hit_tour && !party_anim_tour,
+            party_battle: party_room::BattleMode::default(),
+            party_reload: loaded.party_reload.take().map(Arc::new),
+            prize_drain: false,
+            change_in: None,
+            party_change_request: None,
+            party_hit_state: party_hit_tour::State::default(),
+            party_anim_state: party_anim_tour::State::default(),
+            enemy_guards: Vec::new(),
+            party_volumes: Vec::new(),
+            gallery_targets: Vec::new(),
+            party_fixed_target: None,
+            party_items: Vec::new(),
+            party_struck: Vec::new(),
+            cure_target: 0,
+            cure_pick: None,
+            reserve: None,
+            party_notice,
+            party_push: Vec::new(),
+        },
+        body_display: super::room_state::BodyDisplay {
+            sora_skinned: false,
+            weapon_skinned: false,
+            weapon2_skinned: false,
+            weapon_rigid: Vec::new(),
+            display_hand: Transform::IDENTITY,
+            weapon_indices: Vec::new(),
+            weapon2_indices: Vec::new(),
+            weapon_pax: None,
+            weapon_pax_changed: false,
+            weapon_display: Vec::new(),
+            weapon2_pax: None,
+            part_indices: Vec::new(),
+        },
+        unattended: super::room_state::Unattended {
+            autoplay,
+            captures_taken: 0,
+            capture_pending: false,
+            exit_code: None,
+            show_collision,
+            perf_overlay,
+            rendered_frames: 0,
+            autoplay_failed: false,
+            info_texts: Vec::new(),
+            captures,
+            autoplay_end,
+            debug_blow: false,
+            cheats: debug_menu::Cheats {
+                invincible: magic_tour || outfit_tour.is_some(),
+                // The survey's rooms keep their enemies moving.
+                enemy_frozen: magic_tour && !room_survey || outfit_tour.is_some(),
+                ..Default::default()
+            },
+            soak,
+            room_survey,
+            magic_form,
+            magic_shift,
+        },
+        sound_requests: super::room_state::SoundRequests {
+            sound_queue: Vec::new(),
+            sound_at: Vec::new(),
+            move_sounds: Vec::new(),
+            motion_sounds: HashMap::new(),
+            sound_owned: Vec::new(),
+            sound_keys: 0,
+            sound_fades: Vec::new(),
+            steps: visual::footsteps::Steps::default(),
+            spots: Vec::new(),
+            enemy_voice_slots: HashMap::new(),
+            enemy_voice_banks: HashMap::new(),
+        },
+        screen_state: super::room_state::ScreenState {
+            move_camera: (0., [0.; 2]),
+            screen_fade: Fade::default(),
+            overlay_camera: None,
+            chest_camera: None,
+            overlay_blur: None,
+            scene_tint: [0x80; 3],
+            mickey_camera: None,
+            limit_camera: None,
+            laser_show: None,
+            laser_looks: None,
+            laser_fx: None,
+        },
+        world_signals: super::room_state::WorldSignals {
+            gate_wanted: None,
+            world_menu_wanted: None,
+            answer_signal: None,
+            answer_jump: None,
+            door_out: None,
+            mission_signals: Vec::new(),
+            cycle_prompt: Default::default(),
+            cycle_prompt_plays: Vec::new(),
+            story_signals: Vec::new(),
+            sora_zone: None,
+            actor_zones: Vec::new(),
+            event_skipped,
+            story_resume,
+        },
+        actor_state: super::room_state::ActorState {
+            actor_poses: HashMap::new(),
+            actor_bones: HashMap::new(),
+            actor_centres: HashMap::new(),
+            actor_scan: HashMap::new(),
+        },
     };
     game.event(loaded.summary);
     if let Some(room) = first_room {
@@ -1722,7 +1736,7 @@ pub(super) fn prepare_with(
     if let Some(m) = &game.magic {
         game.shortcuts = m.current_shortcuts(game.shortcuts);
     }
-    let unattended_input = game.autoplay.is_some();
+    let unattended_input = game.unattended.autoplay.is_some();
     if let Some(e) = extension.as_mut() {
         e.setup_game(&mut game, &args)?;
     }
@@ -2015,7 +2029,8 @@ fn first_room_sound(game: &mut Game, (world, area): (u8, u8)) {
     game.sound_state.reverb_wet =
         audio::reverb::PRESET_WET * audio::reverb::level(row.map_or(-1, |(_, i)| i.reverb(area)));
     if let RoomWorld::Map(map) = &game.world {
-        game.spots = spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
+        game.sound_requests.spots =
+            spot_sounds::collect(map.collision(), row.and_then(|(_, i)| i.spot(area)));
     }
 }
 
@@ -2042,7 +2057,7 @@ fn drive_setup(
     game.sora.player.drive.max = drive_room::ROOM_DRIVE_MAX;
     // Test-room choice: the gauge starts full (FUN_1403c2020), so every
     // owned form can be tried at once; unattended runs keep it empty.
-    if game.autoplay.is_none() {
+    if game.unattended.autoplay.is_none() {
         game.sora.player.drive.refill();
     }
     game.event(serde_json::json!({"event":"drive_forms","form_objects":d.src.form_objects,
@@ -2281,7 +2296,7 @@ fn effects_setup(
             } else {
                 e.atlas.texel_size
             };
-            game.enemy_voice_banks = e.enemy_voices.clone();
+            game.sound_requests.enemy_voice_banks = e.enemy_voices.clone();
             (
                 Effects {
                     weapon: Some(Arc::clone(&weapon)),

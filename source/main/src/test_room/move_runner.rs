@@ -994,8 +994,8 @@ pub fn push(game: &mut Game) {
 /// own hit volumes are placed for `combat_tick`.
 pub fn tick(game: &mut Game) {
     game.move_runner.volumes.clear();
-    let was = game.move_camera;
-    game.move_camera = (0., [0.; 2]);
+    let was = game.screen_state.move_camera;
+    game.screen_state.move_camera = (0., [0.; 2]);
     for now in runs(game) {
         play(game, now);
     }
@@ -1011,12 +1011,12 @@ pub fn tick(game: &mut Game) {
         };
         let f = tick.saturating_sub(from) as f32;
         let (_, by) = shake.at(f);
-        let cam = &mut game.move_camera;
+        let cam = &mut game.screen_state.move_camera;
         cam.1 = [cam.1[0] + by[0], cam.1[1] + by[1]];
         f <= f32::from(ticks)
     });
     game.move_runner.shakes = shakes;
-    let c = game.move_camera;
+    let c = game.screen_state.move_camera;
     if game.logging() && (c != was) && (c.0 > 0. || c.1 != [0.; 2] || was.0 > 0.) {
         let tick = game.tick;
         if tick.is_multiple_of(4) || was == (0., [0.; 2]) {
@@ -1084,11 +1084,14 @@ pub fn land(game: &mut Game) {
                     fade_out: 0.,
                     end: None,
                 };
-                game.move_sounds.push((played, from, shape, 1.));
+                game.sound_requests
+                    .move_sounds
+                    .push((played, from, shape, 1.));
             }
         }
-        if l.flash > 0 && game.screen_fade.state == visual::fade::State::Idle {
-            game.screen_fade
+        if l.flash > 0 && game.screen_state.screen_fade.state == visual::fade::State::Idle {
+            game.screen_state
+                .screen_fade
                 .fade_in(u32::from(l.flash).div_ceil(2), true);
         }
         if let Some((strength, ticks)) = l.shake {
@@ -1099,7 +1102,7 @@ pub fn land(game: &mut Game) {
             serde_json::json!({"event":"move_landing","tick":tick,"hit":l.hit,
             "at":at,"effect":l.effect.as_ref().map(|e| e.file.clone()),"elements":elements,
             "sound":l.sound.map(|s| [s.0, s.1]),"flash":l.flash,"shake":l.shake.map(|s| s.0),
-            "hit_stop":stop,"fade":format!("{:?}", game.screen_fade.state)}),
+            "hit_stop":stop,"fade":format!("{:?}", game.screen_state.screen_fade.state)}),
         );
     }
 }
@@ -1337,7 +1340,9 @@ fn play(game: &mut Game, now: Now) {
             Some(mut shape) => {
                 // (Its stop frame counted from its own start.)
                 shape.end = shape.end.map(|e| e - s.frame);
-                game.move_sounds.push((played, at, shape, speed));
+                game.sound_requests
+                    .move_sounds
+                    .push((played, at, shape, speed));
             }
             None => game.play_slot_sound_as(id, played, "move_se", motion_sound::Owner::Sora, at),
         }
@@ -1356,7 +1361,7 @@ fn play(game: &mut Game, now: Now) {
             ..*c
         };
         let (look, shake) = scaled.at(frame as f32);
-        let cam = &mut game.move_camera;
+        let cam = &mut game.screen_state.move_camera;
         cam.0 = cam.0.max(look);
         cam.1 = [cam.1[0] + shake[0], cam.1[1] + shake[1]];
     }

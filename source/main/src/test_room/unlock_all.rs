@@ -113,7 +113,7 @@ fn forms(game: &mut Game) -> usize {
 /// own copy of Sora's slots and the stock).
 pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
     let mut out = Granted::default();
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return out;
     };
     if game.ability_slots.len() < 80 {
@@ -138,7 +138,7 @@ pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
         let m = &mut game.party[i];
         m.abilities = party_room::member_abilities(&game.ability_source, &m.save);
     }
-    if let Some(r) = game.reserve.as_mut() {
+    if let Some(r) = game.party_state.reserve.as_mut() {
         out.members += member(&mut r.save, r.character, &src);
     }
     // The stock, raised to its counts (never lowered).

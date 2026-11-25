@@ -76,6 +76,7 @@ pub fn tour_input(game: &Game, tick: u64) -> (Vec2, bool, bool) {
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let near = game
+        .party_state
         .gallery_targets
         .first()
         .map(|t| (t.position - sora).with_y(0.).length());
@@ -178,7 +179,7 @@ pub fn tick(
                 .iter()
                 .position(|e| e.object_id == enemy_battle::SEPHIROTH)
             else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
                 game.event(serde_json::json!({"event":"sephiroth_missing","tick":tick}));
                 fight.stage = Stage::Won;
                 return;
@@ -250,7 +251,7 @@ pub fn tick(
                         exit.write(AppExit::Success);
                     }
                     Err(e) => {
-                        game.autoplay_failed = true;
+                        game.unattended.autoplay_failed = true;
                         game.event(serde_json::json!({"event":"sephiroth_result_failed","reason":e.to_string()}));
                     }
                 }

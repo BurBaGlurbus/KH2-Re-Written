@@ -588,16 +588,25 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         poses,
         params,
         world,
-        autoplay,
+        sound_requests:
+            crate::test_room::room_state::SoundRequests {
+                sound_at,
+                sound_owned,
+                sound_keys,
+                sound_fades,
+                motion_sounds,
+                ..
+            },
+        unattended:
+            crate::test_room::room_state::Unattended {
+                autoplay,
+                debug_blow,
+                cheats,
+                magic_shift,
+                ..
+            },
         log,
-        sound_at,
-        sound_owned,
-        sound_keys,
-        sound_fades,
-        motion_sounds,
-        debug_blow,
         drive,
-        cheats,
         sora_attack,
         tours:
             super::room_state::Tours {
@@ -606,7 +615,6 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                 magic: magic_tour,
                 ..
             },
-        magic_shift,
         wall,
         party,
         versus,
@@ -1482,7 +1490,7 @@ pub fn present_spells(
         .as_ref()
         .map(|m| m.volumes.clone())
         .unwrap_or_default();
-    let shown = game.show_collision;
+    let shown = game.unattended.show_collision;
     for (slot, mut transform, mut visibility, material) in &mut volumes {
         match live.get(slot.0).filter(|_| shown) {
             Some(v) => {

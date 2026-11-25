@@ -446,8 +446,8 @@ pub fn keep_weapon_pose(mut game: ResMut<Game>) {
     };
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
     if let Some(pose) = keyblade_pose(&game, clip, frame)
-        && pose != game.weapon_display
+        && pose != game.body_display.weapon_display
     {
-        game.weapon_display = pose;
+        game.body_display.weapon_display = pose;
     }
 }

@@ -1691,7 +1691,7 @@ pub fn start_change(game: &mut Game, form: u8) {
         d.stored.extend(leaving);
     }
     d.form = form;
-    game.sound_queue.push(if form != 0 {
+    game.sound_requests.sound_queue.push(if form != 0 {
         (SE_DRIVE, "drive_start")
     } else {
         (SE_REVERT, "revert")
@@ -1818,8 +1818,8 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         body,
         attack: std::mem::replace(&mut game.sora_attack, incoming.attack),
         blade,
-        weapon_pax: std::mem::replace(&mut game.weapon_pax, incoming.weapon_pax),
-        weapon2_pax: std::mem::replace(&mut game.weapon2_pax, incoming.weapon2_pax),
+        weapon_pax: std::mem::replace(&mut game.body_display.weapon_pax, incoming.weapon_pax),
+        weapon2_pax: std::mem::replace(&mut game.body_display.weapon2_pax, incoming.weapon2_pax),
         obj_shapes: std::mem::replace(&mut game.target_state.sora_obj_shapes, incoming.obj_shapes),
         item_point: std::mem::replace(&mut game.target_state.sora_item_point, incoming.item_point),
         weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
@@ -1834,7 +1834,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
     game.event(
         serde_json::json!({"event":"keyblade_sound_banks","tick":tick,"form":form,"banks":banks}),
     );
-    game.weapon_pax_changed = true;
+    game.body_display.weapon_pax_changed = true;
     // The change swaps the player object: its new weapons start hidden
     // (FUN_1403d7c70, FUN_1403ef750).
     game.sora.player.weapon = Default::default();
@@ -1898,7 +1898,7 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
     if f != 0 {
         d.active = true;
         if f == forms::ANTI {
-            game.sound_queue.push((SE_ANTI, "antiform"));
+            game.sound_requests.sound_queue.push((SE_ANTI, "antiform"));
         }
         let Some(d) = game.drive.as_mut() else {
             return Err("no drive state".into());
@@ -2138,7 +2138,9 @@ pub fn add_form_exp(game: &mut Game, amount: i32, sora: Option<&mut Vec<u16>>) {
             owner: 0xff,
         });
     }
-    game.sound_queue.push((SE_FORM_LEVEL, "form_level"));
+    game.sound_requests
+        .sound_queue
+        .push((SE_FORM_LEVEL, "form_level"));
     let tick = game.tick;
     game.event(
         serde_json::json!({"event":"form_level","tick":tick,"form":f,
@@ -2269,8 +2271,8 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // The magic tour casts in a form (`--magic-form`).
     // Antiform comes from the roll: Light & Darkness (chance 100) on a
     // Valor request in battle.
-    if game.tours.magic && game.magic_form != 0 {
-        let anti = game.magic_form == forms::ANTI;
+    if game.tours.magic && game.unattended.magic_form != 0 {
+        let anti = game.unattended.magic_form == forms::ANTI;
         // (Antiform waits for the enemy placed at tick 60: the battle.)
         let at = if anti { 70 } else { 10 };
         let tick = game.tick;
@@ -2281,7 +2283,11 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             game.sora.player.abilities.set(forms::LIGHT_AND_DARKNESS);
         }
         if tick == at {
-            d.request = Some(if anti { forms::VALOR } else { game.magic_form });
+            d.request = Some(if anti {
+                forms::VALOR
+            } else {
+                game.unattended.magic_form
+            });
         }
         // [Tour setup] The form's time stays full: the tour outlasts it.
         if d.active {
@@ -2290,7 +2296,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
         }
     }
     // [Test] `--soak`: a form in turn, each held then reverted.
-    if game.soak {
+    if game.unattended.soak {
         if let Some(form) = super::soak_tour::form_request(game.tick) {
             if form != 0 {
                 game.sora.player.drive.refill();
@@ -2302,7 +2308,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             g.time = g.max_time;
         }
     }
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && game.ability_tour.is_none()
         && !game.tours.magic
         && !game.tours.sephiroth
@@ -2338,7 +2344,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
         // close in front of it as it opens.
         let window = super::limit_form_tour::COUNTER;
         if tick == window.start || tick == window.end {
-            game.cheats.enemy_frozen = tick == window.end;
+            game.unattended.cheats.enemy_frozen = tick == window.end;
         }
         if tick == window.start
             && let Some(rt) = game.enemy.as_ref()
@@ -2546,7 +2552,7 @@ pub fn present(params: PresentParams) {
         let frame = game.sora.player.motion_frame(&game.clips) as usize;
         let cp = &game.clip_poses[clip];
         let hands = &cp.weapon2;
-        if game.weapon2_skinned {
+        if game.body_display.weapon2_skinned {
             if let Some(bones) = cp.weapon_bones(1, frame)
                 && let Ok(mut pose) = second_skins.single_mut()
                 && pose.matrices.len() == bones.len()
@@ -2558,7 +2564,7 @@ pub fn present(params: PresentParams) {
             && let Some(pose) = cp.weapon_frame(1, frame)
         {
             for (part, handle) in &second_parts {
-                let positions = game.weapon2_indices[part.0]
+                let positions = game.body_display.weapon2_indices[part.0]
                     .iter()
                     .map(|&i| pose[i as usize].to_array());
                 visual::room::set_positions(&mut meshes, &handle.0, positions);
@@ -2727,17 +2733,17 @@ pub fn present(params: PresentParams) {
             }
         }
     }
-    g.part_indices = part_indices;
-    g.sora_skinned = skinned;
-    g.weapon_indices = weapon_indices;
-    g.weapon2_indices = weapon2_indices;
-    g.weapon_skinned = weapon_skinned;
-    g.weapon2_skinned = weapon2_skinned;
-    g.weapon_rigid = weapon_rigid;
+    g.body_display.part_indices = part_indices;
+    g.body_display.sora_skinned = skinned;
+    g.body_display.weapon_indices = weapon_indices;
+    g.body_display.weapon2_indices = weapon2_indices;
+    g.body_display.weapon_skinned = weapon_skinned;
+    g.body_display.weapon2_skinned = weapon2_skinned;
+    g.body_display.weapon_rigid = weapon_rigid;
     g.display = pose;
     g.pose_display.display_bones.clear();
     g.pose_display.blend_from_bones.clear();
-    g.weapon_display = weapon_pose;
+    g.body_display.weapon_display = weapon_pose;
     g.pose_display.blend_from = None;
     g.pose_display.display_joints.clear();
     g.pose_display.blend_from_joints.clear();

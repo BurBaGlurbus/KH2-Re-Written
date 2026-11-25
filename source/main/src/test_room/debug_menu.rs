@@ -1008,7 +1008,7 @@ pub fn set_spell_tier(game: &mut Game, camp: Option<&mut CampRes>, magic_type: u
 /// an unattended run starts with these tiers, set as the Magic page sets
 /// them.
 pub fn tour_spell_tiers(game: &mut Game) {
-    if game.autoplay.is_none() {
+    if game.unattended.autoplay.is_none() {
         return;
     }
     let Ok(tiers) = std::env::var("KH2RW_SPELL_TIERS") else {
@@ -1270,7 +1270,7 @@ fn rows(
                     row("Knock Sora out", Action::KnockOut, battle.is_some()),
                     section("Cheats"),
                     Row {
-                        value: on_off(game.cheats.invincible),
+                        value: on_off(game.unattended.cheats.invincible),
                         ..row("Invincible", Action::ToggleInvincible, battle.is_some())
                     },
                     Row {
@@ -1285,7 +1285,7 @@ fn rows(
                     },
                     section("Display"),
                     Row {
-                        value: on_off(game.perf_overlay),
+                        value: on_off(game.unattended.perf_overlay),
                         ..row("Performance overlay", Action::TogglePerfOverlay, true)
                     },
                 ];
@@ -1323,7 +1323,7 @@ fn rows(
                         )
                     },
                     Row {
-                        value: text(match game.cheats.crown {
+                        value: text(match game.unattended.cheats.crown {
                             Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
                             None => "Proofs",
                         }),
@@ -1337,7 +1337,7 @@ fn rows(
                     row(
                         "Unlock everything",
                         Action::UnlockAll,
-                        game.party_reload.is_some(),
+                        game.party_state.party_reload.is_some(),
                     ),
                 ]);
                 rows
@@ -1358,7 +1358,7 @@ fn rows(
                     battle.is_some(),
                 ),
                 Row {
-                    value: on_off(game.cheats.enemy_frozen),
+                    value: on_off(game.unattended.cheats.enemy_frozen),
                     ..row(
                         "Freeze battle target",
                         Action::ToggleFreezeBattleTarget,
@@ -1606,7 +1606,7 @@ fn rows(
         Page::Crown => {
             let on_model = outfit::wears_crown(game);
             let picked = |choice: Option<u8>| {
-                if game.cheats.crown == choice {
+                if game.unattended.cheats.crown == choice {
                     text("Chosen")
                 } else {
                     Vec::new()
@@ -1770,7 +1770,7 @@ fn rows(
                         ..row("Hide model", Action::ToggleHideModel, true)
                     },
                     Row {
-                        value: on_off(game.show_collision),
+                        value: on_off(game.unattended.show_collision),
                         ..row("Collision overlay", Action::ToggleCollisionOverlay, true)
                     },
                     section("Motion"),
@@ -2047,11 +2047,11 @@ fn act(
             Some(format!("Bonus level {id}"))
         }
         Action::ToggleInvincible => {
-            game.cheats.invincible = !game.cheats.invincible;
+            game.unattended.cheats.invincible = !game.unattended.cheats.invincible;
             None
         }
         Action::ToggleFreezeBattleTarget => {
-            game.cheats.enemy_frozen = !game.cheats.enemy_frozen;
+            game.unattended.cheats.enemy_frozen = !game.unattended.cheats.enemy_frozen;
             None
         }
         Action::DefeatBattleTarget => {
@@ -2134,7 +2134,7 @@ fn act(
             Some("Loading the outfit".into())
         }
         Action::Crown(level) => {
-            game.cheats.crown = level;
+            game.unattended.cheats.crown = level;
             None
         }
         Action::Summon(entry) => {
@@ -2201,11 +2201,11 @@ fn act(
             None
         }
         Action::ToggleCollisionOverlay => {
-            game.show_collision = !game.show_collision;
+            game.unattended.show_collision = !game.unattended.show_collision;
             None
         }
         Action::TogglePerfOverlay => {
-            game.perf_overlay = !game.perf_overlay;
+            game.unattended.perf_overlay = !game.unattended.perf_overlay;
             None
         }
         Action::Extra { id, .. } => {
@@ -2372,10 +2372,10 @@ pub fn tick(params: TickParams) {
     {
         menu.show_outfit_page(page);
     }
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         world_player_tour::tick(&mut game, area.as_deref_mut());
         if game.tours.enemy {
-            enemy_tour::show_page(game.captures_taken, &mut menu, &mut gallery);
+            enemy_tour::show_page(game.unattended.captures_taken, &mut menu, &mut gallery);
         }
         if (game.tours.enemy || game.outfit_tour.is_some())
             && (menu.open || menu.view != View::default())

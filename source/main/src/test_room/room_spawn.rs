@@ -1057,7 +1057,7 @@ pub fn setup(params: SetupParams) {
         &mut images,
         &room,
         world,
-        game.show_collision,
+        game.unattended.show_collision,
         area.as_ref().map_or(!0, |a| a.current.state.setup.bg_mask),
     );
     if let Some(a) = &area {
@@ -1138,7 +1138,7 @@ pub fn setup(params: SetupParams) {
         &mut materials,
         &mut images,
     );
-    game.sora_skinned = skinned;
+    game.body_display.sora_skinned = skinned;
     // Tz::MenuObj's member 0: Sora's walk (motion 0x8b = slot 6) rendered
     // off-screen on layer 3 and pasted into the camp (camp-03 spec). Menu
     // space: (mx, my, mz + 100) seen from (0, 50, 800) toward (0, 0, -55),
@@ -1250,15 +1250,15 @@ pub fn setup(params: SetupParams) {
         &mut materials,
         &mut images,
     );
-    game.weapon_skinned = weapon_skinned.is_some();
-    game.weapon_rigid = weapon_skinned.unwrap_or_default();
+    game.body_display.weapon_skinned = weapon_skinned.is_some();
+    game.body_display.weapon_rigid = weapon_skinned.unwrap_or_default();
     for (ordinal, entity) in weapon_parts {
         weapon_indices.push(weapon.parts[ordinal].indices.clone());
         if let Some(entity) = entity {
             commands.entity(entity).insert(WeaponPart(ordinal));
         }
     }
-    game.weapon_indices = weapon_indices;
+    game.body_display.weapon_indices = weapon_indices;
     if let (Some(model), Some(rt)) = (&enemy_model, game.enemy.as_mut()) {
         let e = &rt.enemy;
         let pose = &rt.clips.0[&e.motion].frames[0];
@@ -1329,7 +1329,7 @@ pub fn setup(params: SetupParams) {
         .iter()
         .map(|m| serde_json::json!([m.kind.name, party_room::skinned(&m.kind)]))
         .collect();
-    let sora_skinned = game.sora_skinned;
+    let sora_skinned = game.body_display.sora_skinned;
     game.event(serde_json::json!({"event":"gpu_skin","sora":sora_skinned,"party":skinned}));
     if let (Some(model), Some(mut talk)) = (startup.npc_model.take(), talk) {
         let root = commands
@@ -1384,8 +1384,8 @@ pub fn setup(params: SetupParams) {
         ));
         compose.snapshot_sheet = Some(frame.add_image(snapshot, [1280, 720], true));
     }
-    game.weapon_display = weapon_pose;
-    game.part_indices = part_indices;
+    game.body_display.weapon_display = weapon_pose;
+    game.body_display.part_indices = part_indices;
     game.display = pose;
     // Base Sora's model and Keyblade, respawned on a revert; the camp's Sora
     // is this body until the field's changes (`menu_friend::sync`).

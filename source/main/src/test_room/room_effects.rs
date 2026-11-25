@@ -374,20 +374,24 @@ pub fn effects_tick(
     mut sparks: ResMut<SparkRing>,
 ) {
     let tick = game.tick;
-    if std::mem::take(&mut game.weapon_pax_changed)
-        && let Some(pax) = game.weapon_pax.clone()
+    if std::mem::take(&mut game.body_display.weapon_pax_changed)
+        && let Some(pax) = game.body_display.weapon_pax.clone()
     {
         fx.weapon = Some(pax);
     }
     weapon_trail::tick(&mut game, fx.weapon.as_ref(), 0, None);
-    let second = game.weapon2_pax.clone();
+    let second = game.body_display.weapon2_pax.clone();
     weapon_trail::tick(&mut game, second.as_ref(), 1, None);
     // Another Sora swings his own trails (his state swapped in).
     let mut rivals = std::mem::take(&mut game.rivals);
     for r in &mut rivals {
         rival::swap(&mut game, r);
-        let first = game.weapon_pax.clone().or_else(|| fx.room_weapon.clone());
-        let second = game.weapon2_pax.clone();
+        let first = game
+            .body_display
+            .weapon_pax
+            .clone()
+            .or_else(|| fx.room_weapon.clone());
+        let second = game.body_display.weapon2_pax.clone();
         weapon_trail::tick(&mut game, first.as_ref(), 0, Some(r.slot));
         weapon_trail::tick(&mut game, second.as_ref(), 1, Some(r.slot));
         rival::swap(&mut game, r);
@@ -395,9 +399,9 @@ pub fn effects_tick(
     game.rivals = rivals;
     // The crowd of lasers' elements (FUN_14053a3f0 starts them as the crowd
     // is built, FUN_1403b6630 on its owner); they end with the crowd [I].
-    let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
-    if crowd.map(|c| c.0) != game.laser_fx {
-        if game.laser_fx.take().is_some() {
+    let crowd = game.screen_state.laser_show.as_ref().map(|s| (s.0, s.1));
+    if crowd.map(|c| c.0) != game.screen_state.laser_fx {
+        if game.screen_state.laser_fx.take().is_some() {
             game.fx_state
                 .fx_release
                 .extend((0..4).map(|k| LASER_FX + k));
@@ -405,7 +409,7 @@ pub fn effects_tick(
         if let Some((actor, object)) = crowd
             && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
         {
-            game.laser_fx = Some(actor);
+            game.screen_state.laser_fx = Some(actor);
             for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
                 game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
@@ -460,9 +464,11 @@ pub fn effects_tick(
                             .drive
                             .as_ref()
                             .and_then(|d| d.paxes.get(&d.shown).cloned()),
-                        HitContainer::Second => {
-                            game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
-                        }
+                        HitContainer::Second => game
+                            .body_display
+                            .weapon2_pax
+                            .clone()
+                            .or_else(|| fx.weapon.clone()),
                         HitContainer::Weapon => fx.weapon.clone(),
                         HitContainer::Pax(p) => Some(p),
                     };
@@ -521,13 +527,14 @@ pub fn effects_tick(
                         victim_hit::sound(bank, reaction, &mut game.hit_state.victim_hits, key)
                 {
                     let at = game
+                        .actor_state
                         .actor_poses
                         .get(&key)
                         .map(|p| p.0.to_array())
                         .or(game.enemy.as_ref().map(|rt| rt.enemy.position));
                     match at {
-                        Some(at) => game.sound_at.push((id, "victim_hit", at)),
-                        None => game.sound_queue.push((id, "victim_hit")),
+                        Some(at) => game.sound_requests.sound_at.push((id, "victim_hit", at)),
+                        None => game.sound_requests.sound_queue.push((id, "victim_hit")),
                     }
                 }
                 continue;
@@ -544,7 +551,10 @@ pub fn effects_tick(
                 let pax = if container.is_some() {
                     container
                 } else if second {
-                    game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
+                    game.body_display
+                        .weapon2_pax
+                        .clone()
+                        .or_else(|| fx.weapon.clone())
                 } else {
                     fx.weapon.clone()
                 };
@@ -782,7 +792,7 @@ pub fn effects_tick(
         // positive id plays; 0 is "no sound". These sparks start with no
         // wait and stay where they start.
         if element.sound > 0 {
-            game.sound_at.push((
+            game.sound_requests.sound_at.push((
                 element.sound as u32,
                 "effect_se",
                 [world[3][0], world[3][1], world[3][2]],

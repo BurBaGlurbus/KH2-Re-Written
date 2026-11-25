@@ -207,10 +207,16 @@ impl Frames {
         // (`actor_bones`) and its own OBJ and kind-9 centres for the
         // body-centre codes (`actor_centres`).
         let actors = game
+            .actor_state
             .actor_poses
             .iter()
             .map(|(&id, &(pos, yaw))| {
-                let [body, heal] = game.actor_centres.get(&id).copied().unwrap_or_default();
+                let [body, heal] = game
+                    .actor_state
+                    .actor_centres
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default();
                 (
                     id,
                     MemberFrame {
@@ -237,7 +243,7 @@ impl Frames {
             members,
             summon,
             actors,
-            actor_bones: game.actor_bones.clone(),
+            actor_bones: game.actor_state.actor_bones.clone(),
             rivals: Vec::new(),
         }
     }
@@ -636,7 +642,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     }
     // FUN_1402c58f0 -> FUN_1401de150: placed at the instance (FUN_1402be970).
     for (s, at) in sounds {
-        game.sound_at.push((s, "spell_effect_se", at));
+        game.sound_requests
+            .sound_at
+            .push((s, "spell_effect_se", at));
     }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();

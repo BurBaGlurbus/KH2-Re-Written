@@ -406,16 +406,20 @@ pub fn tick(
         magic,
         sora_attack,
         drive,
-        cheats,
-        sound_at,
+        party_state:
+            crate::test_room::room_state::PartyState {
+                enemy_guards,
+                party_volumes,
+                party_struck,
+                gallery_targets,
+                ..
+            },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_at, .. },
+        unattended: crate::test_room::room_state::Unattended { cheats, .. },
         log,
         world,
         wall,
         party,
-        enemy_guards,
-        party_volumes,
-        party_struck,
-        gallery_targets,
         tours:
             super::room_state::Tours {
                 enemy_battle: enemy_battle_tour,

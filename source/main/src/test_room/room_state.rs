@@ -59,14 +59,8 @@ pub struct Game {
     /// `--sephiroth-result <file>`: written with `won` after the boss dies, then
     /// the room closes (the chained run goes on to the outro).
     pub sephiroth_result: Option<PathBuf>,
-    /// `--soak`: the magic tour's first part again and again, with Drive
-    /// forms (soak_tour.rs); `--room-survey`: Sora stands, the view turns.
-    pub soak: bool,
-    pub room_survey: bool,
-    /// The Drive form the tour casts in (`--magic-form`, 0 = none) and the
-    /// ticks its change takes before the first cast.
-    pub magic_form: u8,
-    pub magic_shift: u64,
+    /// The unattended run and the debug state: autoplay, captures, the exit code, the overlays and cheats.
+    pub unattended: Unattended,
     /// The hits of this tick and the last: Sora's, the enemies', the victims', defeats and presses.
     pub hit_state: HitState,
     /// The mission's damage, tries, outcome and the game-over and choice requests.
@@ -99,43 +93,25 @@ pub struct Game {
     pub menu_asks: MenuAsks,
     pub poses: HashMap<(Action, bool), usize>,
     pub clip_poses: Arc<Vec<ClipPoses>>,
-    pub part_indices: Vec<Vec<u32>>,
+    /// How Sora's body and Keyblades are drawn: skinning, parts and the weapon's meshes and effects.
+    pub body_display: BodyDisplay,
     pub tick: u64,
     pub log: Option<File>,
     pub limit: Option<u64>,
-    pub autoplay: Option<PathBuf>,
-    pub captures_taken: usize,
-    pub capture_pending: bool,
     pub shortcuts: [u16; 4],
-    /// Test-room aid (F4): a blow-reaction hit with no damage, to try the
-    /// blow, Aerial Recovery and Retaliating Slash without a blowing enemy.
-    pub debug_blow: bool,
-    /// What the debug menu (F3) left switched on.
-    pub cheats: debug_menu::Cheats,
     /// Sora's magic: owned spells, running casts and their volumes.
     pub magic: Option<magic_room::MagicRt>,
     /// The effect queues and what the effect players keep between ticks.
     pub fx_state: FxState,
-    /// The party's AI may cast (Donald's spells).
-    pub party_spells: bool,
-    /// The battle flag (`DAT_142a11404`) with its switching delay.
-    pub party_battle: party_room::BattleMode,
+    /// The party's battle, spells, volumes, items, reserve and change requests.
+    pub party_state: PartyState,
     /// The second command deck (Summon, Party, Limit) and its lists.
     pub second_deck: Option<second_deck::SecondDeck>,
     /// The party limits' files, the limit running and the one the menu
     /// asked for.
     pub party_limits: Arc<party_limit::LimitSource>,
-    /// What the members' kinds are rebuilt from (a weapon change).
-    pub party_reload: Option<Arc<party_room::ReloadSource>>,
     pub party_limit: Option<party_limit::Running>,
-    /// Aladdin's limit asked for every prize in the field this tick
-    /// (`limit_aladdin_prize_drain`, FUN_1403dc0d0).
-    pub prize_drain: bool,
     pub limit_request: Option<u16>,
-    /// The field's party change running (YS::CHANGEIN, DAT_142ae5758) and
-    /// the member (character) a Party-list entry asked to change.
-    pub change_in: Option<party_change::ChangeIn>,
-    pub party_change_request: Option<u8>,
     /// The summons' tables, the summon out, and what the menu asked for.
     pub summons: Option<summon::Source>,
     pub summon: Option<summon::Summoned>,
@@ -154,41 +130,10 @@ pub struct Game {
     pub limit_decide: Option<usize>,
     /// The unattended `--outfit-tour` (outfit.rs): its next step.
     pub outfit_tour: Option<usize>,
-    pub party_hit_state: party_hit_tour::State,
-    pub party_anim_state: party_anim_tour::State,
-    /// The Type 3 guard spheres of the enemies' attacks this tick (centre,
-    /// radius): what a party member's Type 1 shot clashes with.
-    pub enemy_guards: Vec<(Vec3, f32)>,
-    /// The party's attack volumes of the last tick and the gallery enemies
-    /// a member may aim at (party_room, enemy_battle_hits).
-    pub party_volumes: Vec<party_room::OutVolume>,
-    pub gallery_targets: Vec<party_room::GalleryTarget>,
-    /// A target the party tour hangs in the air (an enemy that stays put).
-    pub party_fixed_target: Option<party_room::GalleryTarget>,
-    /// Items the party used that have not healed yet.
-    pub party_items: Vec<party_room::PendingItem>,
-    /// Volumes of a member's Bash that landed on a gallery enemy this tick:
-    /// the member and the volume's key.
-    pub party_struck: Vec<(usize, u64)>,
-    /// The party slot the Magic menu's Cure target list picked (0 Sora)
-    /// and the Magic row Cure was chosen from, while that list is open.
-    pub cure_target: usize,
-    pub cure_pick: Option<usize>,
     /// Donald and Goofy, following Sora.
     pub party: Vec<party_room::MemberRt>,
-    /// The row's reserve (`row[3]`).
-    pub reserve: Option<party_room::Reserve>,
-    /// An event changed the party: the row before it, and sub-op 7's mode.
-    pub party_notice: Option<([u8; 4], i16)>,
-    /// The event before this room was skipped (`DAT_142a104a8`): arrivals
-    /// pass through skippable entries (story_events.rs) until the field
-    /// starts.
-    pub event_skipped: bool,
-    /// `--story-resume x,y,z,yaw`: an event with no jump ended and the field
-    /// comes back in place (FUN_1403ac750 state 9 with kind 0): Sora where
-    /// he stood, and FUN_1403ac000 raises 0x4c in place of the arrival's
-    /// signal 0 (story_events.rs).
-    pub story_resume: Option<([f32; 3], f32, bool)>,
+    /// The area's and the story's signals: gates, the world menu, answers, doors, zones and resumes.
+    pub world_signals: WorldSignals,
     pub items: Option<item_room::ItemRt>,
     /// Drive forms (None when the form tables could not be read).
     pub drive: Option<drive_room::DriveRt>,
@@ -196,15 +141,8 @@ pub struct Game {
     pub voices: Option<drive_room::Voices>,
     /// The field's sound bookkeeping: footsteps, ambience, stops, follows, banks and voices.
     pub sound_state: SoundState,
-    pub steps: visual::footsteps::Steps,
-    /// Each object's motion-sound slots (motion_sound), by owner.
-    pub motion_sounds: HashMap<motion_sound::Owner, motion_sound::MotionSoundSlots>,
-    /// Requests an object owns raised this tick (each with its own mixer
-    /// key), the key counter, and owned keys to fade out over
-    /// `motion_sound::SLOT_FADE` (FUN_1403c7300) or to stop at once.
-    pub sound_owned: Vec<motion_sound::Request>,
-    pub sound_keys: u32,
-    pub sound_fades: Vec<u32>,
+    /// The sounds asked for this tick and the ones playing: queues, owners, keys, fades, steps and spots.
+    pub sound_requests: SoundRequests,
     /// What an effect started with a gallery actor reads of it each tick
     /// (FUN_1402c5f70 / FUN_1402c58f0); gone once the actor is deleted.
     pub(super) actor_held: HashMap<u64, bound_object::Held>,
@@ -218,6 +156,198 @@ pub struct Game {
     pub display: Vec<Vec3>,
     /// Sora's shown pose: the frame, bones, joints and chains drawn and the pose a blend starts from.
     pub pose_display: PoseDisplay,
+    /// The camera's and the screen's requests: moves, fades, overlay and chest cameras, blur, tint, lasers.
+    pub screen_state: ScreenState,
+    /// What was picked up this tick for the HUD's notices, and the chest or pieces it came from.
+    pub treasure: Treasure,
+    /// A created attack's move builder parts while Sora plays it.
+    pub move_runner: move_runner::Runner,
+    /// The battle actors' poses, bones and centres as last shown.
+    pub actor_state: ActorState,
+    /// Field talk: control locked, and this tick's reaction / advance
+    /// presses (Triangle; decide, back or Triangle).
+    pub talking: bool,
+    /// The save the room started from and what a new one is built on.
+    pub save: game_save::SaveState,
+    /// The reaction-command search's records and the command manager's
+    /// reaction state: the slot, the held command, this tick's press
+    /// (reaction_command.rs).
+    pub reaction_commands: Option<reaction_command::Commands>,
+    pub reaction: reaction_command::State,
+    /// Offers the search made so far (the tours alternate on it).
+    pub offers_seen: u32,
+    /// DAT_142a11400 bit 1: a mission's boss was beaten (commands locked,
+    /// Sora cannot be hurt).
+    pub battle_won: bool,
+    /// The object whose own `comd` art the command menu wears
+    /// (`obj_hook_command_image`, FUN_1403daf00).
+    pub menu_object_skin: Option<u32>,
+    /// Sora's objentry weight (vacuums).
+    pub sora_weight: f32,
+    /// The area's mission (boss.rs), whether its load was tried, the event
+    /// signals posted for it, and whether its clear has finished.
+    pub mission: Option<boss::Mission>,
+    /// King Mickey's turn after Sora's fall (mickey.rs).
+    pub mickey: Option<mickey::MickeyTurn>,
+    /// Mickey's rescue: his random stream, stand-up, event, lying and the friends' fade.
+    pub mickey_state: MickeyState,
+    /// The current events held apart from their objects (current_event.rs).
+    pub current_event: current_event::Holds,
+    /// A limit's camera event (trap 2:50, FUN_1403d8cf0) and the view it
+    /// gives this frame.
+    pub limit_event: Option<boss::Overlay>,
+    /// The place has a `PRIZE_COLOSSEUM` (objentry 0x859, the Coliseum
+    /// rounds' set `b_z0`): its singleton (DAT_142aea420) scores each kill
+    /// (FUN_140414b50).
+    pub colosseum_prize: bool,
+    /// The place has a `PRIZE_TT` (a Struggle match) and its orbs out.
+    pub struggle_prize: bool,
+    pub struggle_orbs: Vec<struggle_orbs::StruggleOrb>,
+    /// The game speed (DAT_140717424) a running overlay set, the share of a
+    /// field step it has accumulated, and whether the field steps now.
+    pub game_speed: f32,
+    pub speed_carry: f32,
+    pub field_step: bool,
+    /// DAT_142a11404: the battle style (2: a mission's boss style, forced
+    /// for the whole mission by its record's flag bit 0, FUN_1403ab690).
+    pub battle_style: u8,
+}
+
+/// The battle actors' poses, bones and centres as last shown.
+pub struct ActorState {
+    /// Battle actors' scene position and yaw this tick, and the motion
+    /// serial and frame their triggers were last scanned at.
+    pub actor_poses: HashMap<u64, (Vec3, f32)>,
+    /// The battle actors' bones of this tick (effects bound to them).
+    pub actor_bones: HashMap<u64, enemy_combat::ActorBones>,
+    /// Each battle actor's body-centre and heal-point offsets (bone codes
+    /// 0x4001 / 0x4009, [`enemy_combat::centre_offsets`]).
+    pub actor_centres: HashMap<u64, [Vec3; 2]>,
+    pub actor_scan: HashMap<u64, (u64, f32)>,
+}
+
+/// The area's and the story's signals: gates, the world menu, answers, doors, zones and resumes.
+pub struct WorldSignals {
+    /// A gate's reaction was taken: `LoadedArea::gates` index.
+    pub gate_wanted: Option<usize>,
+    /// A world screen's open signal (FUN_1402e4570), and the answer it
+    /// raised on close (FUN_1402f5e50).
+    pub world_menu_wanted: Option<i32>,
+    pub answer_signal: Option<i32>,
+    /// A Coliseum cup's Yes (FUN_14030a3b0): battle program, entrance.
+    pub answer_jump: Option<(u16, u8)>,
+    /// The other world a door is fading out to.
+    pub door_out: Option<(u8, u8, u8)>,
+    pub mission_signals: Vec<(i32, i32)>,
+    /// The Light Cycle's turn prompt task and this frame's HUD plays
+    /// (light_cycle_race.rs).
+    pub cycle_prompt: player::light_cycle::Prompt,
+    pub cycle_prompt_plays: Vec<player::light_cycle::PromptPlay>,
+    /// The same signals, after the mission's, for the area's event entries
+    /// (story_events.rs; only with the switch on).
+    pub story_signals: Vec<(i32, i32)>,
+    /// The area's zone task (FUN_1403a4f90): Sora's zone tag (+0xcf4,
+    /// `touch_zone`; `None` without an area) and each battle actor's, by
+    /// actor id. Scripts read them the frame after.
+    pub sora_zone: Option<u32>,
+    pub actor_zones: Vec<(u64, u32)>,
+    /// The event before this room was skipped (`DAT_142a104a8`): arrivals
+    /// pass through skippable entries (story_events.rs) until the field
+    /// starts.
+    pub event_skipped: bool,
+    /// `--story-resume x,y,z,yaw`: an event with no jump ended and the field
+    /// comes back in place (FUN_1403ac750 state 9 with kind 0): Sora where
+    /// he stood, and FUN_1403ac000 raises 0x4c in place of the arrival's
+    /// signal 0 (story_events.rs).
+    pub story_resume: Option<([f32; 3], f32, bool)>,
+}
+
+/// The camera's and the screen's requests: moves, fades, overlay and chest cameras, blur, tint, lasers.
+pub struct ScreenState {
+    /// A created move's camera this tick (`move_runner`): how far it turns
+    /// to the locked target, and its shake (camera side, up).
+    pub move_camera: (f32, [f32; 2]),
+    pub screen_fade: Fade,
+    /// A running mission overlay's camera (scene transform, field of view)
+    /// and its `SeqBlur` weight with the event frame it belongs to.
+    pub overlay_camera: Option<boss::OverlayView>,
+    /// A big chest's event camera.
+    pub chest_camera: Option<boss::OverlayView>,
+    pub overlay_blur: Option<(f32, i32)>,
+    /// The scripts' lights' scene tint (0x80 = 1.0, FUN_1403f7040).
+    pub scene_tint: [u8; 3],
+    pub mickey_camera: Option<boss::OverlayView>,
+    pub limit_camera: Option<boss::OverlayView>,
+    /// The final Xemnas's crowd of lasers as its host left it this tick
+    /// (actor, object, crowd), for its effects to draw.
+    pub laser_show: Option<(u64, u32, enemy::traps::laser::Crowd)>,
+    /// The looks the crowd's effects wrote back, for its host's next tick.
+    pub laser_looks: Option<enemy_script::LaserLooks>,
+    /// The actor whose crowd's four effects are started.
+    pub laser_fx: Option<u64>,
+}
+
+/// The sounds asked for this tick and the ones playing: queues, owners, keys, fades, steps and spots.
+pub struct SoundRequests {
+    /// Sound requests raised this tick: (id, cause).
+    pub sound_queue: Vec<(u32, &'static str)>,
+    /// Sound requests with a place (FUN_1401de150): (id, cause, scene
+    /// position).
+    pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
+    /// A created move's shaped sounds (`move_runner`): id, place, shape and
+    /// the tick it started; and the ones playing, by key, with the tick
+    /// their fade out begins and its length in seconds.
+    pub move_sounds: Vec<(u32, [f32; 3], data::creations::SoundShape, f32)>,
+    /// Each object's motion-sound slots (motion_sound), by owner.
+    pub motion_sounds: HashMap<motion_sound::Owner, motion_sound::MotionSoundSlots>,
+    /// Requests an object owns raised this tick (each with its own mixer
+    /// key), the key counter, and owned keys to fade out over
+    /// `motion_sound::SLOT_FADE` (FUN_1403c7300) or to stop at once.
+    pub sound_owned: Vec<motion_sound::Request>,
+    pub sound_keys: u32,
+    pub sound_fades: Vec<u32>,
+    pub steps: visual::footsteps::Steps,
+    /// The room's spot sounds (`spot_sounds`).
+    pub spots: Vec<spot_sounds::Spot>,
+    /// Each battle actor's voice slot (enemy_battle::VoiceSlot).
+    pub enemy_voice_slots: HashMap<u64, enemy_battle::VoiceSlot>,
+    /// The voice bank of each battle enemy object (objentry id).
+    pub enemy_voice_banks: HashMap<u32, u16>,
+}
+
+/// The unattended run and the debug state: autoplay, captures, the exit code, the overlays and cheats.
+pub struct Unattended {
+    pub autoplay: Option<PathBuf>,
+    pub captures_taken: usize,
+    pub capture_pending: bool,
+    pub exit_code: Option<u8>,
+    pub show_collision: bool,
+    /// The debug menu's performance overlay (`perf_overlay`).
+    pub perf_overlay: bool,
+    pub rendered_frames: u64,
+    pub autoplay_failed: bool,
+    /// Texts for the information bar raised this tick (FUN_14017b710).
+    pub info_texts: Vec<Vec<u8>>,
+    /// Unattended capture ticks and end for this room.
+    pub captures: Vec<u64>,
+    pub autoplay_end: u64,
+    /// Test-room aid (F4): a blow-reaction hit with no damage, to try the
+    /// blow, Aerial Recovery and Retaliating Slash without a blowing enemy.
+    pub debug_blow: bool,
+    /// What the debug menu (F3) left switched on.
+    pub cheats: debug_menu::Cheats,
+    /// `--soak`: the magic tour's first part again and again, with Drive
+    /// forms (soak_tour.rs); `--room-survey`: Sora stands, the view turns.
+    pub soak: bool,
+    pub room_survey: bool,
+    /// The Drive form the tour casts in (`--magic-form`, 0 = none) and the
+    /// ticks its change takes before the first cast.
+    pub magic_form: u8,
+    pub magic_shift: u64,
+}
+
+/// How Sora's body and Keyblades are drawn: skinning, parts and the weapon's meshes and effects.
+pub struct BodyDisplay {
     /// Sora's body is skinned on the GPU (visual::skin): his root holds
     /// `display_bones` and `display` is kept only for unattended logs.
     pub sora_skinned: bool,
@@ -238,140 +368,52 @@ pub struct Game {
     pub weapon_pax: Option<Arc<object_effect::Pax>>,
     pub weapon_pax_changed: bool,
     pub weapon_display: Vec<Vec3>,
-    pub exit_code: Option<u8>,
-    pub show_collision: bool,
-    /// The debug menu's performance overlay (`perf_overlay`).
-    pub perf_overlay: bool,
-    pub rendered_frames: u64,
-    pub autoplay_failed: bool,
-    /// Sound requests raised this tick: (id, cause).
-    pub sound_queue: Vec<(u32, &'static str)>,
-    /// Texts for the information bar raised this tick (FUN_14017b710).
-    pub info_texts: Vec<Vec<u8>>,
-    /// Sound requests with a place (FUN_1401de150): (id, cause, scene
-    /// position).
-    pub sound_at: Vec<(u32, &'static str, [f32; 3])>,
-    /// A created move's shaped sounds (`move_runner`): id, place, shape and
-    /// the tick it started; and the ones playing, by key, with the tick
-    /// their fade out begins and its length in seconds.
-    pub move_sounds: Vec<(u32, [f32; 3], data::creations::SoundShape, f32)>,
-    /// A created move's camera this tick (`move_runner`): how far it turns
-    /// to the locked target, and its shake (camera side, up).
-    pub move_camera: (f32, [f32; 2]),
-    /// The final Xemnas's crowd of lasers as its host left it this tick
-    /// (actor, object, crowd), for its effects to draw.
-    pub laser_show: Option<(u64, u32, enemy::traps::laser::Crowd)>,
-    /// The looks the crowd's effects wrote back, for its host's next tick.
-    pub laser_looks: Option<enemy_script::LaserLooks>,
-    /// The actor whose crowd's four effects are started.
-    pub laser_fx: Option<u64>,
-    /// The room's spot sounds (`spot_sounds`).
-    pub spots: Vec<spot_sounds::Spot>,
-    /// What was picked up this tick for the HUD's notices, and the chest or pieces it came from.
-    pub treasure: Treasure,
-    /// A created attack's move builder parts while Sora plays it.
-    pub move_runner: move_runner::Runner,
-    /// Battle actors' scene position and yaw this tick, and the motion
-    /// serial and frame their triggers were last scanned at.
-    pub actor_poses: HashMap<u64, (Vec3, f32)>,
-    /// The battle actors' bones of this tick (effects bound to them).
-    pub actor_bones: HashMap<u64, enemy_combat::ActorBones>,
-    /// Each battle actor's body-centre and heal-point offsets (bone codes
-    /// 0x4001 / 0x4009, [`enemy_combat::centre_offsets`]).
-    pub actor_centres: HashMap<u64, [Vec3; 2]>,
-    pub actor_scan: HashMap<u64, (u64, f32)>,
     /// Slot 1's Keyblade effects (its own `obj/<model>.a.us`).
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
-    /// Each battle actor's voice slot (enemy_battle::VoiceSlot).
-    pub enemy_voice_slots: HashMap<u64, enemy_battle::VoiceSlot>,
+    pub part_indices: Vec<Vec<u32>>,
+}
+
+/// The party's battle, spells, volumes, items, reserve and change requests.
+pub struct PartyState {
+    /// The party's AI may cast (Donald's spells).
+    pub party_spells: bool,
+    /// The battle flag (`DAT_142a11404`) with its switching delay.
+    pub party_battle: party_room::BattleMode,
+    /// What the members' kinds are rebuilt from (a weapon change).
+    pub party_reload: Option<Arc<party_room::ReloadSource>>,
+    /// Aladdin's limit asked for every prize in the field this tick
+    /// (`limit_aladdin_prize_drain`, FUN_1403dc0d0).
+    pub prize_drain: bool,
+    /// The field's party change running (YS::CHANGEIN, DAT_142ae5758) and
+    /// the member (character) a Party-list entry asked to change.
+    pub change_in: Option<party_change::ChangeIn>,
+    pub party_change_request: Option<u8>,
+    pub party_hit_state: party_hit_tour::State,
+    pub party_anim_state: party_anim_tour::State,
+    /// The Type 3 guard spheres of the enemies' attacks this tick (centre,
+    /// radius): what a party member's Type 1 shot clashes with.
+    pub enemy_guards: Vec<(Vec3, f32)>,
+    /// The party's attack volumes of the last tick and the gallery enemies
+    /// a member may aim at (party_room, enemy_battle_hits).
+    pub party_volumes: Vec<party_room::OutVolume>,
+    pub gallery_targets: Vec<party_room::GalleryTarget>,
+    /// A target the party tour hangs in the air (an enemy that stays put).
+    pub party_fixed_target: Option<party_room::GalleryTarget>,
+    /// Items the party used that have not healed yet.
+    pub party_items: Vec<party_room::PendingItem>,
+    /// Volumes of a member's Bash that landed on a gallery enemy this tick:
+    /// the member and the volume's key.
+    pub party_struck: Vec<(usize, u64)>,
+    /// The party slot the Magic menu's Cure target list picked (0 Sora)
+    /// and the Magic row Cure was chosen from, while that list is open.
+    pub cure_target: usize,
+    pub cure_pick: Option<usize>,
+    /// The row's reserve (`row[3]`).
+    pub reserve: Option<party_room::Reserve>,
+    /// An event changed the party: the row before it, and sub-op 7's mode.
+    pub party_notice: Option<([u8; 4], i16)>,
     /// The vacuums' pull on each party member this tick (boss::requests).
     pub party_push: Vec<[f32; 3]>,
-    /// Field talk: control locked, and this tick's reaction / advance
-    /// presses (Triangle; decide, back or Triangle).
-    pub talking: bool,
-    /// A gate's reaction was taken: `LoadedArea::gates` index.
-    pub gate_wanted: Option<usize>,
-    /// A world screen's open signal (FUN_1402e4570), and the answer it
-    /// raised on close (FUN_1402f5e50).
-    pub world_menu_wanted: Option<i32>,
-    pub answer_signal: Option<i32>,
-    /// A Coliseum cup's Yes (FUN_14030a3b0): battle program, entrance.
-    pub answer_jump: Option<(u16, u8)>,
-    /// The other world a door is fading out to.
-    pub door_out: Option<(u8, u8, u8)>,
-    /// The save the room started from and what a new one is built on.
-    pub save: game_save::SaveState,
-    /// The reaction-command search's records and the command manager's
-    /// reaction state: the slot, the held command, this tick's press
-    /// (reaction_command.rs).
-    pub reaction_commands: Option<reaction_command::Commands>,
-    pub reaction: reaction_command::State,
-    /// Offers the search made so far (the tours alternate on it).
-    pub offers_seen: u32,
-    /// DAT_142a11400 bit 1: a mission's boss was beaten (commands locked,
-    /// Sora cannot be hurt).
-    pub battle_won: bool,
-    /// The object whose own `comd` art the command menu wears
-    /// (`obj_hook_command_image`, FUN_1403daf00).
-    pub menu_object_skin: Option<u32>,
-    pub screen_fade: Fade,
-    /// A running mission overlay's camera (scene transform, field of view)
-    /// and its `SeqBlur` weight with the event frame it belongs to.
-    pub overlay_camera: Option<boss::OverlayView>,
-    /// A big chest's event camera.
-    pub chest_camera: Option<boss::OverlayView>,
-    pub overlay_blur: Option<(f32, i32)>,
-    /// The voice bank of each battle enemy object (objentry id).
-    pub enemy_voice_banks: HashMap<u32, u16>,
-    /// Sora's objentry weight (vacuums).
-    pub sora_weight: f32,
-    /// The scripts' lights' scene tint (0x80 = 1.0, FUN_1403f7040).
-    pub scene_tint: [u8; 3],
-    /// The area's mission (boss.rs), whether its load was tried, the event
-    /// signals posted for it, and whether its clear has finished.
-    pub mission: Option<boss::Mission>,
-    /// King Mickey's turn after Sora's fall (mickey.rs).
-    pub mickey: Option<mickey::MickeyTurn>,
-    /// Mickey's rescue: his random stream, stand-up, event, lying and the friends' fade.
-    pub mickey_state: MickeyState,
-    pub mickey_camera: Option<boss::OverlayView>,
-    /// The current events held apart from their objects (current_event.rs).
-    pub current_event: current_event::Holds,
-    /// A limit's camera event (trap 2:50, FUN_1403d8cf0) and the view it
-    /// gives this frame.
-    pub limit_event: Option<boss::Overlay>,
-    pub limit_camera: Option<boss::OverlayView>,
-    pub mission_signals: Vec<(i32, i32)>,
-    /// The Light Cycle's turn prompt task and this frame's HUD plays
-    /// (light_cycle_race.rs).
-    pub cycle_prompt: player::light_cycle::Prompt,
-    pub cycle_prompt_plays: Vec<player::light_cycle::PromptPlay>,
-    /// The area's zone task (FUN_1403a4f90): Sora's zone tag (+0xcf4,
-    /// `touch_zone`; `None` without an area) and each battle actor's, by
-    /// actor id. Scripts read them the frame after.
-    pub sora_zone: Option<u32>,
-    pub actor_zones: Vec<(u64, u32)>,
-    /// The same signals, after the mission's, for the area's event entries
-    /// (story_events.rs; only with the switch on).
-    pub story_signals: Vec<(i32, i32)>,
-    /// The place has a `PRIZE_COLOSSEUM` (objentry 0x859, the Coliseum
-    /// rounds' set `b_z0`): its singleton (DAT_142aea420) scores each kill
-    /// (FUN_140414b50).
-    pub colosseum_prize: bool,
-    /// The place has a `PRIZE_TT` (a Struggle match) and its orbs out.
-    pub struggle_prize: bool,
-    pub struggle_orbs: Vec<struggle_orbs::StruggleOrb>,
-    /// The game speed (DAT_140717424) a running overlay set, the share of a
-    /// field step it has accumulated, and whether the field steps now.
-    pub game_speed: f32,
-    pub speed_carry: f32,
-    pub field_step: bool,
-    /// DAT_142a11404: the battle style (2: a mission's boss style, forced
-    /// for the whole mission by its record's flag bit 0, FUN_1403ab690).
-    pub battle_style: u8,
-    /// Unattended capture ticks and end for this room.
-    pub captures: Vec<u64>,
-    pub autoplay_end: u64,
 }
 
 /// The hits of this tick and the last: Sora's, the enemies', the victims', defeats and presses.
@@ -945,8 +987,8 @@ impl Game {
         link: motion_sound::Link,
         at: [f32; 3],
     ) -> u32 {
-        let key = motion_sound::next_key(&mut self.sound_keys);
-        self.sound_owned.push(motion_sound::Request {
+        let key = motion_sound::next_key(&mut self.sound_requests.sound_keys);
+        self.sound_requests.sound_owned.push(motion_sound::Request {
             key,
             id,
             cause,
@@ -968,10 +1010,10 @@ impl Game {
         at: [f32; 3],
     ) {
         slot_sound(
-            self.motion_sounds.entry(owner).or_default(),
-            &mut self.sound_keys,
-            &mut self.sound_owned,
-            &mut self.sound_at,
+            self.sound_requests.motion_sounds.entry(owner).or_default(),
+            &mut self.sound_requests.sound_keys,
+            &mut self.sound_requests.sound_owned,
+            &mut self.sound_requests.sound_at,
             (id, cause, owner, at),
         );
     }
@@ -987,10 +1029,10 @@ impl Game {
         at: [f32; 3],
     ) {
         slot_sound_as(
-            self.motion_sounds.entry(owner).or_default(),
-            &mut self.sound_keys,
-            &mut self.sound_owned,
-            &mut self.sound_at,
+            self.sound_requests.motion_sounds.entry(owner).or_default(),
+            &mut self.sound_requests.sound_keys,
+            &mut self.sound_requests.sound_owned,
+            &mut self.sound_requests.sound_at,
             (slot_id, id, cause, owner, at),
         );
     }
@@ -998,9 +1040,9 @@ impl Game {
     /// FUN_1403c7300 on `owner`'s slots (a motion start, the object's
     /// removal): their sounds fade out and the slots clear.
     pub fn clear_slot_sounds(&mut self, owner: motion_sound::Owner) {
-        if let Some(slots) = self.motion_sounds.get_mut(&owner) {
+        if let Some(slots) = self.sound_requests.motion_sounds.get_mut(&owner) {
             let keys = slots.clear();
-            self.sound_fades.extend(keys);
+            self.sound_requests.sound_fades.extend(keys);
         }
     }
 
@@ -1008,8 +1050,11 @@ impl Game {
     /// and its voice line stops (FUN_1403da540 -> FUN_1403cd8e0).
     pub fn forget_actor(&mut self, id: u64) {
         self.clear_slot_sounds(motion_sound::Owner::Actor(id));
-        self.motion_sounds.remove(&motion_sound::Owner::Actor(id));
+        self.sound_requests
+            .motion_sounds
+            .remove(&motion_sound::Owner::Actor(id));
         if let Some(key) = self
+            .sound_requests
             .enemy_voice_slots
             .remove(&id)
             .and_then(|s| s.playing_key())

@@ -983,7 +983,7 @@ fn limit_target(game: &Game) -> Option<Foe> {
             radius: room_enemy_radius(game).unwrap_or(0.),
             reach: rt.target_reach,
         });
-    let actors = game.gallery_targets.iter().map(|t| Foe {
+    let actors = game.party_state.gallery_targets.iter().map(|t| Foe {
         centre: t.centre.to_array(),
         radius: t.radius,
         reach: t.radius + own,
@@ -1371,6 +1371,7 @@ pub fn tick(
     }
     // The attack objects that landed on the battle enemies last tick.
     let landed: Vec<u64> = game
+        .party_state
         .party_struck
         .iter()
         .filter(|s| s.1 & super::party_room::SCENE_VOLUME == super::party_room::SCENE_VOLUME)
@@ -1379,6 +1380,7 @@ pub fn tick(
     // A participant's own swing that landed (`obj_is_hit_attack`, +0x640):
     // a friend's by its volumes, Sora's by the hits the room counted.
     for &(member, _) in game
+        .party_state
         .party_struck
         .iter()
         .filter(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME)
@@ -1396,7 +1398,8 @@ pub fn tick(
     {
         run.scene.player_mut().attack_hit = true;
     }
-    game.party_struck
+    game.party_state
+        .party_struck
         .retain(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME);
     for key in landed {
         if let Some(&slot) = run.volume_slots.get(&key) {
@@ -1655,7 +1658,7 @@ pub fn tick(
                 name: "prize_drain",
                 ..
             } => {
-                game.prize_drain = true;
+                game.party_state.prize_drain = true;
                 game.event(serde_json::json!({"event":"party_limit_prize_drain","tick":tick}));
             }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
@@ -1942,7 +1945,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             key,
             facing,
             tick,
-            (&mut game.sound_at, weapon),
+            (&mut game.sound_requests.sound_at, weapon),
             &mut game.log,
         );
         if let Some((at, direction, effect)) = landed {
@@ -1991,7 +1994,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
 pub fn hand_over(game: &mut Game) {
     if let Some(run) = game.party_limit.as_mut() {
         let volumes = std::mem::take(&mut run.volumes);
-        game.party_volumes.extend(volumes);
+        game.party_state.party_volumes.extend(volumes);
     }
 }
 

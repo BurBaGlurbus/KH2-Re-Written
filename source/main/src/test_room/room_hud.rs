@@ -31,12 +31,12 @@ pub fn hud_tick(
     camp: Option<Res<CampRes>>,
     area: Option<Res<AreaRes>>,
 ) {
-    if keys.just_pressed(KeyCode::F4) && game.autoplay.is_none() {
-        game.debug_blow = true;
+    if keys.just_pressed(KeyCode::F4) && game.unattended.autoplay.is_none() {
+        game.unattended.debug_blow = true;
     }
     // Test-room aids for Drive forms: F11 refills the gauge
     // (FUN_1403c2020), F12 lets the missing party count as present.
-    if game.autoplay.is_none() && game.drive.is_some() {
+    if game.unattended.autoplay.is_none() && game.drive.is_some() {
         if keys.just_pressed(KeyCode::F11) {
             game.sora.player.drive.refill();
         }
@@ -60,7 +60,7 @@ pub fn hud_tick(
         }
         s.hp = v.hp;
         s.max_hp = v.target.max_hp;
-    } else if game.autoplay.is_some() {
+    } else if game.unattended.autoplay.is_some() {
         match game.tick {
             420 => s.hp = s.max_hp * 7 / 10,
             640 => s.hp = s.max_hp / 5,
@@ -200,7 +200,7 @@ pub fn hud_tick(
     // pool its shape names.
     let logged = view
         .as_ref()
-        .filter(|v| game.autoplay.is_some() && scan.shown_id() != Some(v.id))
+        .filter(|v| game.unattended.autoplay.is_some() && scan.shown_id() != Some(v.id))
         .map(|v| {
             serde_json::json!({"event":"scan_gauge","tick":game.tick,"target":format!("{:?}", v.id),
                 "pool":v.pool,"hp":v.hp,"max_hp":v.max_hp})
@@ -362,18 +362,20 @@ pub fn hud_tick(
             c.source.picture_sequence.clone(),
         );
     }
-    let confirm =
-        game.input_queues.decide_now || (game.autoplay.is_some() && game.tick.is_multiple_of(300));
+    let confirm = game.input_queues.decide_now
+        || (game.unattended.autoplay.is_some() && game.tick.is_multiple_of(300));
     let Hud {
         sheets, treasure, ..
     } = &mut *hud;
     // FUN_140159ed0, FUN_140159970: se000 #10 as a window starts.
     if treasure.update(&sheets[0].sequence) {
-        game.sound_queue.push((SE_TREASURE, "treasure_window"));
+        game.sound_requests
+            .sound_queue
+            .push((SE_TREASURE, "treasure_window"));
     }
     // FUN_140158ee0 and FUN_140159ae0: #10, and #24 at the confirm.
     for id in treasure.update_event(&sheets[0].sequence, confirm) {
-        game.sound_queue.push((id, "treasure_event"));
+        game.sound_requests.sound_queue.push((id, "treasure_event"));
     }
     // A kill's EXP popup opens NEXT_EXP with it (FUN_14017ca70 →
     // FUN_14017b890); each munny pickup adds to GET_MUNNY (FUN_14017b650).
@@ -383,7 +385,7 @@ pub fn hud_tick(
             std::mem::take(&mut rt.munny_pickups),
         )
     });
-    let infos = std::mem::take(&mut game.info_texts);
+    let infos = std::mem::take(&mut game.unattended.info_texts);
     let Hud {
         sheets,
         field,
@@ -414,7 +416,7 @@ pub fn hud_tick(
         };
         for text in infos {
             if let Some(se) = info_bar.show(&sheets[0].sequence, slots, &font, text) {
-                game.sound_queue.push((se, "info_bar"));
+                game.sound_requests.sound_queue.push((se, "info_bar"));
             }
         }
     }
