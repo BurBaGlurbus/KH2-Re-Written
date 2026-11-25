@@ -1800,14 +1800,18 @@ pub fn simulate(
     // runs (FUN_140152940: DAT_1409ba928, the change task FUN_140152990 /
     // FUN_140152a90), while the system tutorial window is up (FUN_1403bbea0:
     // DAT_142a16328, YS::WINDOW_SYSTEM_TUTORIAL) or while the scripts' status
-    // bit 20 holds. [U] The mission record's flag bit 4 (FUN_1403a3a70), the
-    // per-type control-off bit and +0x124 bit 21 (FUN_1403bfa40) are not
-    // modelled; Sora's +0x9b8 bit 7 is taken as set.
+    // bit 20 holds, or while a mission has ended (FUN_1403a3a70: mission +4
+    // bit 4, which its end sequences set and `trap_mission_return` clears).
+    // [U] The per-type control-off bit and +0x124 bit 21 (FUN_1403bfa40) are
+    // not modelled; Sora's +0x9b8 bit 7 is taken as set.
     let follow_closed = area
         .as_deref()
         .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
         || tutorial.as_deref().is_some_and(|t| t.open())
-        || game.mission_state.pete_curtain;
+        || game.mission_state.pete_curtain
+        || enemy_script::fighters_teamwork()
+            .lock()
+            .is_ok_and(|t| t.life.exists && t.life.ending);
     camera_tick(
         &mut game,
         &mut rig,
