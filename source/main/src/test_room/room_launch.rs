@@ -2223,6 +2223,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<sephiroth::Fight>()
             .init_resource::<boss_fight::Fight>()
             .init_resource::<minigame_room::Minigames>()
+            .init_resource::<minigame_room::MinigameLink>()
             .init_resource::<skateboard_room::Boards>()
             .init_resource::<carpet_room::Carpet>()
             .init_resource::<light_cycle_race::CycleBody>()

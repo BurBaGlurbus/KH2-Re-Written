@@ -1050,6 +1050,7 @@ fn spawn(game: &mut Game8, names: &[[u8; 4]]) -> usize {
 pub fn tick(
     mut pooh: ResMut<Pooh>,
     mut link: ResMut<PoohLink>,
+    minigames: Res<minigame_room::MinigameLink>,
     mut game: ResMut<Game>,
     area: Option<ResMut<AreaRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
@@ -1057,7 +1058,7 @@ pub fn tick(
 ) {
     let tick = game.tick;
     pooh.clock = tick;
-    let start = minigame_room::current().filter(|(s, _)| {
+    let start = minigames.current().filter(|(s, _)| {
         matches!(
             s.game,
             minigame::Game::Jump | minigame::Game::Hachimitsu | minigame::Game::Oarashi

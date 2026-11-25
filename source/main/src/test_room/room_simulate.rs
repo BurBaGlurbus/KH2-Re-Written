@@ -66,7 +66,11 @@ fn command_menu(
     world_index: Option<u8>,
     decide: bool,
     input: DeckInput,
-    boards: &mut skateboard_room::Boards,
+    // The board's and the ride's command rows.
+    (boards, minigames): (
+        &mut skateboard_room::Boards,
+        &mut minigame_room::MinigameLink,
+    ),
 ) -> MenuTick {
     let tick = game.tick;
     let DeckInput {
@@ -174,7 +178,7 @@ fn command_menu(
         }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
-        if let Some(rows) = boards.menu().or_else(minigame_room::vehicle_menu) {
+        if let Some(rows) = boards.menu().or_else(|| minigames.vehicle_menu()) {
             let names = game.reaction_commands.as_ref().map(|r| &r.names);
             for (i, row) in m.menu.items.iter_mut().enumerate() {
                 match rows.get(i) {
@@ -520,10 +524,10 @@ fn command_menu(
             decision
         };
         // The final ride's deck row goes to the vehicle (minigame_room.rs).
-        let decision = match (decision, minigame_room::vehicle_menu()) {
+        let decision = match (decision, minigames.vehicle_menu()) {
             (Decision::Execute(row) | Decision::Open(row), Some(rows)) => {
                 if let Some(&cmd) = rows.get(row) {
-                    minigame_room::vehicle_choose(cmd);
+                    minigames.vehicle_choose(cmd);
                 }
                 Decision::None
             }
@@ -729,6 +733,7 @@ pub fn simulate(
     mut targeting: ResMut<enemy_target::Targeting>,
     mut boards: ResMut<skateboard_room::Boards>,
     pooh: Res<pooh_room::PoohLink>,
+    mut minigames: ResMut<minigame_room::MinigameLink>,
 ) {
     let tick = game.tick;
     // Every owned Drive form's kit is built ahead, one at a time off the
@@ -852,7 +857,7 @@ pub fn simulate(
         || area.as_deref().is_some_and(|a| a.transition.is_some())
         || boards.riding()
         || carpet_room::riding()
-        || minigame_room::holds_sora(&pooh)
+        || minigames.holds_sora(&pooh)
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {
         (Vec2::ZERO, false, false)
@@ -992,7 +997,7 @@ pub fn simulate(
             talking,
             scripted_menu,
         },
-        &mut boards,
+        (&mut boards, &mut minigames),
     );
     let (attack, sub_was_open, menu_cast, mut menu_item, denied, cursor_moved) = (
         menu.attack,

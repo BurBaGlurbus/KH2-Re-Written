@@ -311,9 +311,10 @@ pub fn present(
     gallery: Res<enemy_gallery::EnemyGallery>,
     root: Option<Res<SceneRoot>>,
     mut parts: Query<(&CarpetPart, &mut Transform, &mut Visibility)>,
+    minigames: Res<minigame_room::MinigameLink>,
 ) {
     let Some(root) = root else { return };
-    let wanted = if let Some((pos, rot)) = minigame_room::escape_carpet() {
+    let wanted = if let Some((pos, rot)) = minigames.escape_carpet() {
         // The exe's frame to the scene's: a half turn about x.
         let q = Quat::from_xyzw(rot[0], -rot[1], -rot[2], rot[3]);
         Some((ESCAPE_CARPET, from_world(pos), q))

@@ -87,12 +87,47 @@ pub fn course_points() -> Vec<(i32, i32)> {
     COURSE_POINTS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
-/// The escape's carpet node this tick: position and rotation (game space).
-static ESCAPE_CARPET: std::sync::Mutex<Option<([f32; 3], [f32; 4])>> = std::sync::Mutex::new(None);
+/// What the minigames share with the field's movement, the command menu,
+/// the camp check, the carpet and the 100 Acre Wood games. It goes with the
+/// room's resources, so it starts empty each time the room does.
+#[derive(Resource, Default)]
+pub struct MinigameLink {
+    /// The escape's carpet node this tick: position and rotation (game
+    /// space).
+    escape_carpet: Option<([f32; 3], [f32; 4])>,
+    vehicle_menu_on: bool,
+    vehicle_chosen: Option<u16>,
+    /// The running minigame's start and the tick it started (its identity).
+    current: Option<(minigame::Start, u64)>,
+    holds_sora: bool,
+}
 
-/// Where the escape puts its carpet object (carpet_room.rs draws it).
-pub fn escape_carpet() -> Option<([f32; 3], [f32; 4])> {
-    ESCAPE_CARPET.lock().ok().and_then(|c| *c)
+impl MinigameLink {
+    /// Where the escape puts its carpet object (carpet_room.rs draws it).
+    pub fn escape_carpet(&self) -> Option<([f32; 3], [f32; 4])> {
+        self.escape_carpet
+    }
+
+    /// The ride's command rows while it runs.
+    pub fn vehicle_menu(&self) -> Option<[u16; 3]> {
+        self.vehicle_menu_on.then_some(VEHICLE_MENU)
+    }
+
+    /// A ride command was chosen.
+    pub fn vehicle_choose(&mut self, command: u16) {
+        self.vehicle_chosen = Some(command);
+    }
+
+    /// The minigame the area started, if any, and the tick it started.
+    pub fn current(&self) -> Option<(minigame::Start, u64)> {
+        self.current
+    }
+
+    /// A running course game (the escape, the ride) or a 100 Acre Wood game
+    /// places Sora itself: the field's own movement leaves the pad alone.
+    pub fn holds_sora(&self, pooh: &super::pooh_room::PoohLink) -> bool {
+        self.holds_sora || pooh.active()
+    }
 }
 
 /// Keys of the vehicle's shots among the attack volumes.
@@ -106,8 +141,6 @@ const SHOT_RADIUS: f32 = 150.;
 /// The vehicle's shots this tick: key, attack, scene centre, radius.
 static VEHICLE_VOLUMES: std::sync::Mutex<Vec<(u64, u16, Vec3, f32)>> =
     std::sync::Mutex::new(Vec::new());
-static VEHICLE_MENU_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static VEHICLE_CHOSEN: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
 
 /// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
 pub fn vehicle_volumes() -> Vec<(u64, u16, Vec3, f32)> {
@@ -115,36 +148,6 @@ pub fn vehicle_volumes() -> Vec<(u64, u16, Vec3, f32)> {
         .lock()
         .map(|v| v.clone())
         .unwrap_or_default()
-}
-
-/// The ride's command rows while it runs.
-pub fn vehicle_menu() -> Option<[u16; 3]> {
-    VEHICLE_MENU_ON
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .then_some(VEHICLE_MENU)
-}
-
-/// A ride command was chosen.
-pub fn vehicle_choose(command: u16) {
-    if let Ok(mut c) = VEHICLE_CHOSEN.lock() {
-        *c = Some(command);
-    }
-}
-
-/// The running minigame's start and the tick it started (its identity).
-static CURRENT: std::sync::Mutex<Option<(minigame::Start, u64)>> = std::sync::Mutex::new(None);
-
-/// The minigame the area started, if any, and the tick it started.
-pub fn current() -> Option<(minigame::Start, u64)> {
-    CURRENT.lock().ok().and_then(|c| *c)
-}
-
-static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A running course game (the escape, the ride) places Sora itself: the
-/// field's own movement leaves the pad alone.
-pub fn holds_sora(pooh: &super::pooh_room::PoohLink) -> bool {
-    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed) || pooh.active()
 }
 
 #[derive(Resource, Default)]
@@ -241,6 +244,7 @@ pub(super) fn vertical(degrees: f32) -> f32 {
 /// where he is.
 pub fn tick(
     mut games: ResMut<Minigames>,
+    mut link: ResMut<MinigameLink>,
     mut game: ResMut<Game>,
     area: Option<Res<AreaRes>>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
@@ -249,19 +253,15 @@ pub fn tick(
     let Some(area) = area else { return };
     let tick = game.tick;
     // The ride sets these again while it runs.
-    VEHICLE_MENU_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+    link.vehicle_menu_on = false;
     if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
         v.clear();
     }
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
-        if let Ok(mut c) = CURRENT.lock() {
-            *c = None;
-        }
-        if let Ok(mut c) = ESCAPE_CARPET.lock() {
-            *c = None;
-        }
+        link.current = None;
+        link.escape_carpet = None;
         let missions = area.current.state.setup.missions.clone();
         let at = to_world(game.sora.player.position);
         for (id, name) in missions {
@@ -286,9 +286,7 @@ pub fn tick(
             if matches!(run.as_ref().map(|r| &r.play), Some(Play::Ride { .. })) {
                 vehicle_names(&mut game, &area, &gallery.source);
             }
-            if let Ok(mut c) = CURRENT.lock() {
-                *c = run.as_ref().map(|r| (s, r.started));
-            }
+            link.current = run.as_ref().map(|r| (s, r.started));
             games.run = run;
             break;
         }
@@ -297,7 +295,7 @@ pub fn tick(
         .run
         .as_ref()
         .is_some_and(|r| !matches!(r.play, Play::BaseOnly));
-    HOLDS_SORA.store(holds, std::sync::atomic::Ordering::Relaxed);
+    link.holds_sora = holds;
     if let Ok(mut c) = COURSE_CAMERA.lock() {
         *c = games.run.as_ref().and_then(|r| r.camera_world);
     }
@@ -338,9 +336,7 @@ pub fn tick(
             run.camera = Some(view(&camera, vertical(ESCAPE_FOV)));
             run.camera_world = Some(camera);
             game.sora.player.position = from_world(sora.pos).to_array();
-            if let Ok(mut c) = ESCAPE_CARPET.lock() {
-                *c = Some((carpet.pos, carpet.rot));
-            }
+            link.escape_carpet = Some((carpet.pos, carpet.rot));
         }
         Play::Ride {
             ride,
@@ -406,17 +402,17 @@ pub fn tick(
             game.sora.player.position = from_world(*position).to_array();
             // The vehicle (B_EX270_SIDECAR's script rules): the deck's
             // command, the Laser volley's shots homing on the dragon.
-            VEHICLE_MENU_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+            link.vehicle_menu_on = true;
             // `KH2RW_RIDE_TOUR=1` (unattended): Laser every 40 ticks from
             // tick 100. [Tour setup.]
             if std::env::var_os("KH2RW_RIDE_TOUR").is_some()
                 && tick >= 100
                 && tick.is_multiple_of(40)
             {
-                vehicle_choose(vehicle::CMD_LASER);
+                link.vehicle_choose(vehicle::CMD_LASER);
             }
             let mut fired = Vec::new();
-            if let Some(cmd) = VEHICLE_CHOSEN.lock().ok().and_then(|mut c| c.take()) {
+            if let Some(cmd) = link.vehicle_chosen.take() {
                 fired.extend(vehicle.command(cmd));
                 game.event(
                     serde_json::json!({"event":"vehicle_command","tick":tick,"command":cmd}),
