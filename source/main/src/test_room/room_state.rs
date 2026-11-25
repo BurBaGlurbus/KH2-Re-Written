@@ -537,6 +537,9 @@ pub struct MissionState {
     /// (FUN_140403300); and whether it was raised for this fall.
     pub no_gameover: bool,
     pub no_gameover_raised: bool,
+    /// DAT_142a11400 bit 20 (`status_close_pete_curtain`) as the mission's
+    /// script left it: one of the terms that shut camera mode 6's follow gate.
+    pub pete_curtain: bool,
     /// A mission's end asked for a mode-8 list (FUN_1403a3540): the
     /// definition and whether the mission was the Coliseum's (kind 0x1e).
     pub choice_wanted: Option<(u16, bool)>,

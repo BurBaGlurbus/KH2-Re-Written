@@ -1616,6 +1616,7 @@ pub(super) fn prepare_with(
             mission_cleared: false,
             no_gameover: false,
             no_gameover_raised: false,
+            pete_curtain: false,
             choice_wanted: None,
         },
         sound_state: super::room_state::SoundState {

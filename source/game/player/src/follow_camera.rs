@@ -358,6 +358,9 @@ pub fn sphere_hit(spheres: &[Sphere], start: Vec3, end: Vec3) -> Option<Vec3> {
     hit
 }
 
+/// [Log] How many camera clips a dynamic sphere has cut since start.
+pub static SPHERE_CUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// FUN_140164940 with the default push-off: the segment `from` -> `to` is
 /// first cut at the dynamic spheres (empty when no actor has any), then cast
 /// against the camera collision; on a hit the end moves to the hit point plus
@@ -382,6 +385,9 @@ pub fn clip_push(
     push: f32,
 ) -> Option<Vec3> {
     let cut = sphere_hit(spheres, from, to);
+    if cut.is_some() {
+        SPHERE_CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let to = cut.unwrap_or(to);
     let Some(hit) = cast(from, to) else {
         return cut;
@@ -759,10 +765,13 @@ impl FollowCamera {
     /// here). The eye target is placed from the anchor (FUN_1401772c0) and
     /// clipped with the 30 push-off; on a hit the frame's radius and yaw
     /// target go back and it is placed and clipped once more. Then the common
-    /// spring and mode 0's collision (FUN_140165700). [I] The update's
-    /// follow-object gate (class vt+0x78, FUN_1403a8e90 for Sora: mission,
-    /// event and object locks) is taken as open.
+    /// spring and mode 0's collision (FUN_140165700). The update first asks
+    /// the follow object's gate (class vt+0x78, FUN_1403a8e90 for Sora) and
+    /// does nothing while it is shut ([`CameraInput::follow_closed`]).
     fn tick_hang(&mut self, input: &CameraInput, gain: f32, cast: Cast, spheres: &[Sphere]) {
+        if input.follow_closed {
+            return;
+        }
         let Special::Hang { first, anchor } = self.special else {
             return;
         };

@@ -53,4 +53,22 @@ impl World for MemberWorld<'_> {
     ) -> player::Collided {
         self.0.collide(start, displacement, airborne, body)
     }
+    fn collide_riding(
+        &self,
+        start: player::Vec3,
+        displacement: player::Vec3,
+        carry: player::Vec3,
+        airborne: bool,
+        refuse_edges: bool,
+        body: &player::Body,
+    ) -> player::Collided {
+        self.0
+            .collide_riding(start, displacement, carry, airborne, refuse_edges, body)
+    }
+    fn last_edge_refused(&self) -> bool {
+        self.0.last_edge_refused()
+    }
+    fn last_floor_on_object(&self) -> bool {
+        self.0.last_floor_on_object()
+    }
 }
