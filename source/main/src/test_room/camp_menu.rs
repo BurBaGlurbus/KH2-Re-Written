@@ -441,6 +441,7 @@ pub struct CampTickParams<'w, 's> {
     tutorial: Option<Res<'w, field_tutorial::FieldTutorial>>,
     tutorial_pause: Option<Res<'w, tutorial_pause::TutorialPause>>,
     game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+    pooh: Res<'w, super::pooh_room::PoohLink>,
 }
 
 /// START (logical 0x2 in the field's pad mode) opens the camp
@@ -464,6 +465,7 @@ pub fn camp_tick(params: CampTickParams) {
         tutorial,
         tutorial_pause,
         game_settings,
+        pooh,
     } = params;
     let Some(mut c) = camp else { return };
     let c = &mut *c;
@@ -543,7 +545,7 @@ pub fn camp_tick(params: CampTickParams) {
             || game.sephiroth_tour
             || game.enemy_battle_tour
             || game.outfit_tour.is_some()
-            || minigame_room::holds_sora()
+            || minigame_room::holds_sora(&pooh)
             || mickey::tour()
         {
             // The magic, Sephiroth, enemy combat and outfit tours never open the

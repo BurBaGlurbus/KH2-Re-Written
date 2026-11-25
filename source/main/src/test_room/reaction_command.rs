@@ -403,6 +403,7 @@ pub fn tick(
     hud: Option<ResMut<Hud>>,
     area: Option<Res<AreaRes>>,
     mut boards: ResMut<super::skateboard_room::Boards>,
+    mut pooh: ResMut<super::pooh_room::PoohLink>,
 ) {
     let tick = game.tick;
     let mut gallery = gallery;
@@ -474,7 +475,15 @@ pub fn tick(
             );
         }
     }
-    let mut inputs = inputs(&game, actors, talk.as_deref(), &state, menu_kind, &boards);
+    let mut inputs = inputs(
+        &game,
+        actors,
+        talk.as_deref(),
+        &state,
+        menu_kind,
+        &boards,
+        &pooh,
+    );
     // The area's save points (REACTION entries of SAVE_POINT, command 0x37).
     for (k, &(at, e)) in save_points.iter().enumerate() {
         inputs.shapes.push(rc::Shape {
@@ -685,7 +694,7 @@ pub fn tick(
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, row, tick, &mut boards);
+            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh);
         }
         Some(rc::Press::Refused) => game.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
@@ -731,7 +740,7 @@ pub fn tick(
                 source: rc::Source::Offered,
                 ..Default::default()
             };
-            carry_out(&mut game, actors, c, row, tick, &mut boards);
+            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh);
         }
     }
     game.reaction = state;
@@ -746,6 +755,7 @@ fn inputs(
     state: &State,
     menu_kind: Option<u8>,
     boards: &super::skateboard_room::Boards,
+    pooh: &super::pooh_room::PoohLink,
 ) -> rc::Inputs {
     let mut shapes = Vec::new();
     for actor in actors {
@@ -942,7 +952,7 @@ fn inputs(
             })
         })
         // Balloon Bounce's Bounce (pooh_room.rs).
-        .or_else(super::pooh_room::offer)
+        .or_else(|| pooh.offer())
         // The board's Grind while a rail is in reach (skateboard_room.rs).
         .or_else(|| {
             boards.grind_offer().map(|(c, owner)| {
@@ -1135,6 +1145,7 @@ fn carry_out(
     row: Option<rc::Row>,
     tick: u64,
     boards: &mut super::skateboard_room::Boards,
+    pooh: &mut super::pooh_room::PoohLink,
 ) {
     // FUN_140415500: Mickey's own commands.
     if c.target.owner == super::mickey::OWNER {
@@ -1144,7 +1155,7 @@ fn carry_out(
     match c.source {
         // The 100 Acre Wood game's command (pooh_room.rs).
         rc::Source::Offered if c.target.owner == super::pooh_room::OWNER => {
-            super::pooh_room::taken();
+            pooh.taken();
         }
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered

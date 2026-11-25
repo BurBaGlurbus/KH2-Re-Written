@@ -143,8 +143,8 @@ static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// A running course game (the escape, the ride) places Sora itself: the
 /// field's own movement leaves the pad alone.
-pub fn holds_sora() -> bool {
-    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed) || super::pooh_room::active()
+pub fn holds_sora(pooh: &super::pooh_room::PoohLink) -> bool {
+    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed) || pooh.active()
 }
 
 #[derive(Resource, Default)]

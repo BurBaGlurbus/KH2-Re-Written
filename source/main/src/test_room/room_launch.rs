@@ -2227,6 +2227,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<carpet_room::Carpet>()
             .init_resource::<light_cycle_race::CycleBody>()
             .init_resource::<pooh_room::Pooh>()
+            .init_resource::<pooh_room::PoohLink>()
             .add_systems(
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),

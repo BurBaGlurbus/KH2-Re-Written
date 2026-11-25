@@ -728,6 +728,7 @@ pub fn simulate(
     gallery: Res<enemy_gallery::EnemyGallery>,
     mut targeting: ResMut<enemy_target::Targeting>,
     mut boards: ResMut<skateboard_room::Boards>,
+    pooh: Res<pooh_room::PoohLink>,
 ) {
     let tick = game.tick;
     // Every owned Drive form's kit is built ahead, one at a time off the
@@ -851,7 +852,7 @@ pub fn simulate(
         || area.as_deref().is_some_and(|a| a.transition.is_some())
         || boards.riding()
         || carpet_room::riding()
-        || minigame_room::holds_sora()
+        || minigame_room::holds_sora(&pooh)
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {
         (Vec2::ZERO, false, false)

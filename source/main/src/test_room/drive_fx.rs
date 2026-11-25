@@ -749,6 +749,7 @@ pub fn tick(
     mut sparks: ResMut<super::SparkRing>,
     mut area: Option<ResMut<AreaRes>>,
     projection: Query<&Projection, CameraOnly>,
+    pooh: Res<super::pooh_room::PoohLink>,
 ) {
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
@@ -1387,7 +1388,7 @@ pub fn tick(
     // game space (pooh_room.rs).
     if let Some((dpd, prize)) = &fx.prize_po {
         let mut list = Vec::new();
-        for (kind, at, age, alpha) in super::pooh_room::prizes() {
+        for &(kind, at, age, alpha) in pooh.prizes() {
             let Some(frame) = prize.frame(kind, age, 0.) else {
                 continue;
             };

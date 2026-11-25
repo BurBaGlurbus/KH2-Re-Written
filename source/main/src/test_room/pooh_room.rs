@@ -42,28 +42,59 @@ use minigame::pooh::{
 use player::reaction_command as rc;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use visual::area_fog::{AddFogged, FogMaterial};
 use visual::controller;
 
 /// Reaction owner key of the game's offers.
 pub const OWNER: u32 = 0xffff_0600;
 
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-static OFFER: Mutex<Option<u16>> = Mutex::new(None);
-static TAKEN: AtomicBool = AtomicBool::new(false);
-/// Balloon Bounce's flying prizes: (kind, game-space place, age, alpha with
-/// 0x80 full), for the
-/// prize sprites (drive_fx.rs, `obj/PRIZE_PO.mdlx`).
-static PRIZES: Mutex<Vec<PrizeDraw>> = Mutex::new(Vec::new());
+/// What the games share with the reaction search, the field's movement and
+/// the prize sprites. It goes with the room's resources, so it starts empty
+/// each time the room does.
+#[derive(Resource, Default)]
+pub struct PoohLink {
+    /// A game drives Sora.
+    active: bool,
+    /// The game's offer on the manager's record 1 this tick, and its taking.
+    offer: Option<u16>,
+    taken: bool,
+    /// Balloon Bounce's flying prizes: (kind, game-space place, age, alpha
+    /// with 0x80 full), for the prize sprites (drive_fx.rs,
+    /// `obj/PRIZE_PO.mdlx`).
+    prizes: Vec<PrizeDraw>,
+}
 
 /// A prize to draw: kind, game-space place, age, alpha (0x80 full).
 pub type PrizeDraw = (u8, [f32; 3], u32, u8);
 
-/// Balloon Bounce's flying prizes this tick.
-pub fn prizes() -> Vec<PrizeDraw> {
-    PRIZES.lock().map(|l| l.clone()).unwrap_or_default()
+impl PoohLink {
+    /// Balloon Bounce's flying prizes this tick.
+    pub fn prizes(&self) -> &[PrizeDraw] {
+        &self.prizes
+    }
+
+    /// The game drives Sora: the field's own movement leaves the pad alone.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    /// The game's offer on the manager's record 1 this tick.
+    pub fn offer(&self) -> Option<(u16, rc::Target)> {
+        self.offer.map(|c| {
+            (
+                c,
+                rc::Target {
+                    owner: OWNER,
+                    ..Default::default()
+                },
+            )
+        })
+    }
+
+    /// The offered command was taken.
+    pub fn taken(&mut self) {
+        self.taken = true;
+    }
 }
 
 /// The voice keys the games' objects use on `Game::enemy_voice_slots`
@@ -111,29 +142,6 @@ fn say(game: &mut Game, object: u32, index: u64, line: u16, priority: i32) {
         serde_json::json!({"event":"pooh_voice","tick":tick,"object":object,
         "line":line,"priority":priority,"bank":bank,"taken":taken}),
     );
-}
-
-/// The game drives Sora: the field's own movement leaves the pad alone.
-pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
-}
-
-/// The game's offer on the manager's record 1 this tick.
-pub fn offer() -> Option<(u16, rc::Target)> {
-    OFFER.lock().ok().and_then(|o| *o).map(|c| {
-        (
-            c,
-            rc::Target {
-                owner: OWNER,
-                ..Default::default()
-            },
-        )
-    })
-}
-
-/// The offered command was taken.
-pub fn taken() {
-    TAKEN.store(true, Ordering::Relaxed);
 }
 
 /// `KH2RW_POOH_TOUR=1` (unattended): every offered Bounce is taken, and the
@@ -1041,6 +1049,7 @@ fn spawn(game: &mut Game8, names: &[[u8; 4]]) -> usize {
 
 pub fn tick(
     mut pooh: ResMut<Pooh>,
+    mut link: ResMut<PoohLink>,
     mut game: ResMut<Game>,
     area: Option<ResMut<AreaRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
@@ -1058,17 +1067,13 @@ pub fn tick(
         if std::mem::take(&mut pooh.wearing) {
             drive_room::set_outfit(&mut game, None);
         }
-        if let Ok(mut l) = PRIZES.lock() {
-            l.clear();
-        }
+        link.prizes.clear();
         pooh.game = None;
         pooh.slide = None;
         pooh.rescue = None;
         pooh.built_for = None;
-        ACTIVE.store(false, Ordering::Relaxed);
-        if let Ok(mut o) = OFFER.lock() {
-            *o = None;
-        }
+        link.active = false;
+        link.offer = None;
         return;
     };
     let Some(mut area) = area else { return };
@@ -1115,13 +1120,25 @@ pub fn tick(
     }
     if start.game == minigame::Game::Oarashi {
         rescue_tick(
-            &mut pooh, &mut game, &area, &gallery, &mut rig, start, started,
+            &mut pooh,
+            &mut link,
+            &mut game,
+            &area,
+            &gallery,
+            &mut rig,
+            (start, started),
         );
         return;
     }
     if start.game == minigame::Game::Hachimitsu {
         slide_tick(
-            &mut pooh, &mut game, &mut area, &gallery, &mut rig, start, started,
+            &mut pooh,
+            &mut link,
+            &mut game,
+            &mut area,
+            &gallery,
+            &mut rig,
+            (start, started),
         );
         return;
     }
@@ -1170,13 +1187,11 @@ pub fn tick(
     }
     let Some(g) = pooh.game.as_mut() else { return };
     if g.over {
-        ACTIVE.store(false, Ordering::Relaxed);
-        if let Ok(mut o) = OFFER.lock() {
-            *o = None;
-        }
+        link.active = false;
+        link.offer = None;
         return;
     }
-    ACTIVE.store(true, Ordering::Relaxed);
+    link.active = true;
     let [x, y, magnitude] = controller::analog(game.pad_data.left);
     let stick = if tour() {
         [((tick as f32) * 0.02).sin(), 0.]
@@ -1184,7 +1199,7 @@ pub fn tick(
         let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
         [v.x, v.y]
     };
-    let bounce = TAKEN.swap(false, Ordering::Relaxed);
+    let bounce = std::mem::take(&mut link.taken);
     let input = PlayerInput { stick, bounce };
     let mut events = g.player.step(&input, &mut g.world);
     // Tigger and Roo (slot 7, FUN_140555490 / FUN_1405552d0) hop beside
@@ -1247,7 +1262,7 @@ pub fn tick(
             ObjEvent::Offer(c) => {
                 offer = Some(c as u16);
                 if tour() && c == Command::Bounce {
-                    TAKEN.store(true, Ordering::Relaxed);
+                    link.taken = true;
                 }
             }
             ObjEvent::Motion {
@@ -1347,11 +1362,11 @@ pub fn tick(
             serde_json::json!({"event":"balloon_bounce_prize_taken","tick":tick,"kind":kind}),
         );
     }
-    if let Ok(mut l) = PRIZES.lock() {
+    {
         // The prize's alpha byte (+0x16) is 0xff from its birth
         // (FUN_140412d40) and the fly-in's 255 * left / total; 0xff is the
         // drawer's 0x80 [I: the prize drawer's use of +0x16 is not read].
-        *l = g
+        link.prizes = g
             .prizes
             .iter()
             .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32, 0x80))
@@ -1389,9 +1404,7 @@ pub fn tick(
             g.world.balloons.remove(n);
         }
     }
-    if let Ok(mut o) = OFFER.lock() {
-        *o = offer;
-    }
+    link.offer = offer;
     game.sora.player.position = from_world(g.player.pos).to_array();
     // The game's camera (FUN_140546c80): ctor fov 0.27925 [I: a half
     // angle], 1900 back.
@@ -1412,12 +1425,13 @@ pub fn tick(
 /// (FUN_140543ca0 -> FUN_140544be0).
 fn slide_tick(
     pooh: &mut Pooh,
+    link: &mut PoohLink,
     game: &mut Game,
     area: &mut AreaRes,
     gallery: &enemy_gallery::EnemyGallery,
     rig: &mut CameraRig,
-    start: minigame::Start,
-    started: u64,
+    // The minigame start and the tick it began.
+    (start, started): (minigame::Start, u64),
 ) {
     let tick = game.tick;
     if pooh.built_for != Some(started) {
@@ -1442,10 +1456,10 @@ fn slide_tick(
     }
     let Some(s) = pooh.slide.as_mut() else { return };
     if s.over {
-        ACTIVE.store(false, Ordering::Relaxed);
+        link.active = false;
         return;
     }
-    ACTIVE.store(true, Ordering::Relaxed);
+    link.active = true;
     let [x, y, magnitude] = controller::analog(game.pad_data.left);
     let side = if tour() {
         // [Tour setup] Sway, but steer away from a hazard close ahead
@@ -1625,7 +1639,7 @@ fn slide_tick(
     } else {
         None
     };
-    let taken = TAKEN.swap(false, Ordering::Relaxed) || (tour() && offer.is_some());
+    let taken = std::mem::take(&mut link.taken) || (tour() && offer.is_some());
     if let (Some(c), true) = (offer, taken) {
         game.event(serde_json::json!({"event":"hunny_slider_command","tick":tick,"command":c}));
         if c == Command::GrabGopher as u16 {
@@ -1652,9 +1666,7 @@ fn slide_tick(
         }
     }
     s.offer = offer;
-    if let Ok(mut o) = OFFER.lock() {
-        *o = offer;
-    }
+    link.offer = offer;
     let mut events = s.game.step(&SliderInput {
         frames: 1,
         sora_hit,
@@ -1928,12 +1940,13 @@ fn dist2(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// (FUN_14054ae70) and the used commands (FUN_14054a1e0).
 fn rescue_tick(
     pooh: &mut Pooh,
+    link: &mut PoohLink,
     game: &mut Game,
     area: &AreaRes,
     gallery: &enemy_gallery::EnemyGallery,
     rig: &mut CameraRig,
-    start: minigame::Start,
-    started: u64,
+    // The minigame start and the tick it began.
+    (start, started): (minigame::Start, u64),
 ) {
     let tick = game.tick;
     if pooh.built_for != Some(started) {
@@ -1973,13 +1986,11 @@ fn rescue_tick(
         return;
     };
     if r.over {
-        ACTIVE.store(false, Ordering::Relaxed);
-        if let Ok(mut o) = OFFER.lock() {
-            *o = None;
-        }
+        link.active = false;
+        link.offer = None;
         return;
     }
-    ACTIVE.store(true, Ordering::Relaxed);
+    link.active = true;
     // FUN_14055e350: Pooh chatters from his start; FUN_14055e040 runs the
     // chatters (Piglet's once he is seen).
     if r.pooh_chatter.is_none() {
@@ -2361,9 +2372,9 @@ fn rescue_tick(
                 serde_json::json!({"event":"blustery_rescue_prize_taken","tick":tick,"kind":kind}),
             );
         }
-        if let Ok(mut l) = PRIZES.lock() {
+        {
             let scale = |a: u8| (u16::from(a) * 0x80 / 0xff) as u8;
-            *l = r
+            link.prizes = r
                 .ring_prizes
                 .iter()
                 .map(|(p, _, age, _)| (p.kind, p.pos, *age as u32, 0x80))
@@ -2409,7 +2420,7 @@ fn rescue_tick(
     // Rescue and Grab come first; the tornadoes after.
     let offer = offers.first().copied();
     let mut message = None;
-    let taken = TAKEN.swap(false, Ordering::Relaxed)
+    let taken = std::mem::take(&mut link.taken)
         || (tour() && matches!(offer, Some(Command::GrabPooh | Command::Rescue)))
         // [Tour setup] `KH2RW_POOH_TOUR_WEE=1` also takes the Wee Tornado.
         || (tour()
@@ -2458,9 +2469,7 @@ fn rescue_tick(
             _ => {}
         }
     }
-    if let Ok(mut o) = OFFER.lock() {
-        *o = offer.map(|c| c as u16);
-    }
+    link.offer = offer.map(|c| c as u16);
     let ahead_at = r.game.scroll.look_ahead();
     let mut events = r.game.step(&RescueInput {
         frames: 1,
