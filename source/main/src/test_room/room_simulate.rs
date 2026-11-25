@@ -12,20 +12,20 @@ use super::room_camera::{
 };
 use super::room_effects::{sora_dust, start_map_effects};
 use super::room_enemy::combat_tick;
-use super::room_input::{AUTOPLAY_GUARDS, AUTOPLAY_TALK_END, autoplay_input};
+use super::room_input::{AUTOPLAY_GUARDS, AUTOPLAY_TALK_END};
 use super::room_music::battle_target;
 use super::room_sound::{
     SE_CLOSE, SE_CURSOR, SE_DECK, SE_LOCK, SE_OPEN, SE_UNLOCK, sora_sounds, sora_vibration,
 };
 use super::room_state::{CameraRig, FadeRamp, Game, Hud};
+use super::tour_input;
 use super::{
-    Stage, boss, carpet_room, current_event, deck_tour, drive_room, drive_tour, enemy_battle,
+    Stage, boss, carpet_room, current_event, deck_tour, drive_room, enemy_battle,
     enemy_battle_tour, enemy_gallery, enemy_target, extension, game_save, item_room,
     light_cycle_race, limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck,
-    minigame_room, move_runner, outfit, party_anim_tour, party_hit_tour, party_items_tour,
-    party_limit, party_room, pooh_room, prize_room, reaction_command, rival, second_deck,
-    sephiroth, shortcut_menu, skateboard_room, sora_capture, spell_fx, story_events, summon,
-    summon_tour, wall_hit,
+    minigame_room, move_runner, party_anim_tour, party_hit_tour, party_items_tour, party_limit,
+    party_room, pooh_room, prize_room, reaction_command, rival, second_deck, shortcut_menu,
+    skateboard_room, sora_capture, spell_fx, story_events, summon, summon_tour, wall_hit,
 };
 use crate::area;
 use bevy::prelude::*;
@@ -784,100 +784,21 @@ pub fn simulate(
     if let Some(d) = game.drive.as_mut() {
         d.preload();
     }
-    // `KH2RW_TOUR_DRIVE`: the Drive tour works the deck while it opens a
-    // form, takes a limit or reverts.
-    let drive_buttons = drive_tour::press(
+    // The unattended runs press here in place of the pad (tour_input.rs).
+    let deck = tour_input::deck(
         &mut game,
         hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
+        tick,
     );
-    let deck_buttons = if let Some(b) = drive_buttons {
-        b
-    } else if game.tours.deck {
-        deck_tour::press(tick)
-    } else if game.tours.summon {
-        summon_tour::press(tick)
-    } else if game.tours.limit {
-        // While a limit offers a row and no reaction command, the tour walks
-        // the cursor onto it.
-        // While reaction commands keep coming the tour only presses Triangle;
-        // the rows' commands are taken once none has been offered for a while.
-        let running = game.party_limit.as_ref().is_some_and(|r| {
-            r.special_deck().is_some() || tick > r.last_reaction + limit_tour::REACTION_QUIET
-        });
-        if limit_tour::lock(tick) {
-            game.lock_queued = true;
-        }
-        let seek = game
-            .party_limit
-            .as_ref()
-            .is_some_and(|r| tick > r.last_reaction + limit_tour::REACTION_QUIET)
-            && hud.as_ref().and_then(|h| h.menu.as_ref()).is_some_and(|m| {
-                let o = m.menu.overridden;
-                o.iter().any(|&b| b) && !o.get(m.menu.cursor).copied().unwrap_or(false)
-            });
-        limit_tour::press(tick, running, seek)
-    } else {
-        field_command_menu::Buttons::default()
-    };
-    let scripted_menu =
-        game.tours.deck || game.tours.limit || game.tours.summon || drive_buttons.is_some();
-    let (up, down) = if scripted_menu {
-        (deck_buttons.up, deck_buttons.down)
-    } else if game.ability_tour.is_some()
-        || game.tours.enemy
-        || game.tours.enemy_battle
-        || game.tours.sephiroth
-        || game.tours.magic
-    {
-        (false, false)
-    } else if game.autoplay.is_some() {
-        // (7690: back to Attack for the Drive forms' combos.)
-        (tick == 7690, tick == 980)
-    } else {
+    let deck_buttons = deck.buttons;
+    let scripted_menu = deck.scripted;
+    let (up, down) = tour_input::up_down(&game, &deck, tick).unwrap_or_else(|| {
         let queued = (game.menu_up_queued, game.menu_down_queued);
         game.menu_up_queued = false;
         game.menu_down_queued = false;
         queued
-    };
-    let (stick, jump, decide) = if scripted_menu {
-        (Vec2::ZERO, false, deck_buttons.decide)
-    } else if game.tours.sephiroth {
-        sephiroth::tour_input(&game, tick)
-    } else if game.tours.enemy_battle {
-        (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
-    } else if game.tours.enemy {
-        (Vec2::ZERO, false, false)
-    } else if game.tours.party_anim {
-        (party_anim_tour::stick(tick), false, false)
-    } else if game.tours.place {
-        (Vec2::ZERO, false, false)
-    } else if game.outfit_tour.is_some() {
-        (outfit::tour_stick(tick), false, false)
-    } else if game.tours.magic {
-        (
-            Vec2::from_array(magic_tour::stick(tick, game.magic_shift)),
-            magic_tour::jump(tick, game.magic_shift),
-            magic_tour::attack(tick, game.magic_shift)
-                || game.tours.limit_form
-                    && limit_form_tour::attack(
-                        tick,
-                        game.sora.player.action == Action::GuardRecoil,
-                    ),
-        )
-    } else if let Some(tour) = &game.ability_tour {
-        (
-            Vec2::ZERO,
-            tick == tour.close + 60,
-            tour.attacks.contains(&tick),
-        )
-    } else if game.autoplay.is_some() {
-        if game.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
-            // The talk room's and the townspeople's unattended runs stand still.
-            (Vec2::ZERO, false, false)
-        } else {
-            autoplay_input(tick)
-        }
-    } else {
+    });
+    let (stick, jump, decide) = tour_input::field(&game, &deck, tick).unwrap_or_else(|| {
         // The left-stick vector past the game's 60-unit dead zone (up is
         // negative in PADDATA), magnitude capped at 1.
         let [x, y, magnitude] = controller::analog(game.pad_data.left);
@@ -886,7 +807,7 @@ pub fn simulate(
         game.jump_queued = false;
         game.attack_queued = false;
         (stick, queued.0, queued.1)
-    };
+    });
     game.decide_now = decide;
     // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
     // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).

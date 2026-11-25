@@ -36,6 +36,7 @@ pub mod pooh_room;
 pub mod sora_capture;
 pub mod spot_sounds;
 pub mod struggle_orbs;
+pub mod tour_input;
 pub mod tutorial_pause;
 pub mod user_look;
 pub use debug_menu::DebugMenu;
