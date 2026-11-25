@@ -200,7 +200,7 @@ pub fn own_from(game: &Game, kit: &RivalKit, slot: u8) -> Own {
         poses: kit.poses.clone(),
         clip_poses: Arc::clone(&kit.clip_poses),
         player_target_shape: kit.target_shape,
-        sora_attack: game.sora_attack.clone(),
+        sora_attack: game.sora_record.sora_attack.clone(),
         magic,
         items,
         drive: game.drive.as_ref().map(|d| {
@@ -208,9 +208,9 @@ pub fn own_from(game: &Game, kit: &RivalKit, slot: u8) -> Own {
             d.offset_bullet_keys(slot);
             d
         }),
-        ability_slots: game.ability_slots.clone(),
-        equipment: game.equipment.clone(),
-        gear: game.gear,
+        ability_slots: game.sora_record.ability_slots.clone(),
+        equipment: game.sora_record.equipment.clone(),
+        gear: game.sora_record.gear,
         selected_target: None,
         target_locked: false,
         cure_target: 0,
@@ -240,13 +240,13 @@ pub fn swap(game: &mut Game, rival: &mut Rival) {
         &mut game.target_state.player_target_shape,
         &mut o.player_target_shape,
     );
-    x(&mut game.sora_attack, &mut o.sora_attack);
+    x(&mut game.sora_record.sora_attack, &mut o.sora_attack);
     x(&mut game.magic, &mut o.magic);
     x(&mut game.items, &mut o.items);
     x(&mut game.drive, &mut o.drive);
-    x(&mut game.ability_slots, &mut o.ability_slots);
-    x(&mut game.equipment, &mut o.equipment);
-    x(&mut game.gear, &mut o.gear);
+    x(&mut game.sora_record.ability_slots, &mut o.ability_slots);
+    x(&mut game.sora_record.equipment, &mut o.equipment);
+    x(&mut game.sora_record.gear, &mut o.gear);
     x(
         &mut game.target_state.selected_target,
         &mut o.selected_target,

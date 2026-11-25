@@ -172,7 +172,7 @@ fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<
         .iter()
         .any(|&(f, _, colour)| f == ask && colour < 4);
     let form_row = d.menu_forms.iter().position(|&f| f == ask);
-    let limit_running = d.limit_running || game.party_limit.is_some();
+    let limit_running = d.limit_running || game.limits.party_limit.is_some();
     let revert_usable = d.revert_usable();
     // Antiform is rolled only in battle (FUN_140421d60 reads the battle
     // flag): its request waits for the battle state.

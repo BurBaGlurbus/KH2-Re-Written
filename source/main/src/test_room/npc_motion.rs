@@ -56,7 +56,7 @@ fn sora_body(game: &Game) -> Body {
     }
     super::actor_push::sora(
         &game.target_state.sora_obj_shapes,
-        game.sora_weight,
+        game.sora_record.sora_weight,
         &game.sora.player,
         &game.clips,
     )

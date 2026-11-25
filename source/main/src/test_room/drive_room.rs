@@ -1816,13 +1816,13 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         poses: std::mem::replace(&mut game.poses, incoming.poses),
         clip_poses: std::mem::replace(&mut game.clip_poses, incoming.clip_poses),
         body,
-        attack: std::mem::replace(&mut game.sora_attack, incoming.attack),
+        attack: std::mem::replace(&mut game.sora_record.sora_attack, incoming.attack),
         blade,
         weapon_pax: std::mem::replace(&mut game.body_display.weapon_pax, incoming.weapon_pax),
         weapon2_pax: std::mem::replace(&mut game.body_display.weapon2_pax, incoming.weapon2_pax),
         obj_shapes: std::mem::replace(&mut game.target_state.sora_obj_shapes, incoming.obj_shapes),
         item_point: std::mem::replace(&mut game.target_state.sora_item_point, incoming.item_point),
-        weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
+        weight: std::mem::replace(&mut game.sora_record.sora_weight, incoming.weight),
         keyblade_banks: std::mem::replace(
             &mut game.sound_state.keyblade_banks,
             incoming.keyblade_banks,
@@ -2058,8 +2058,8 @@ pub fn show_form(game: &mut Game, form: u8) -> bool {
 /// abilities, then the form's 24 slots.
 pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
     if let Some(s) = sora {
-        game.ability_slots = s.iter().copied().take(80).collect();
-        game.ability_slots.resize(80, 0);
+        game.sora_record.ability_slots = s.iter().copied().take(80).collect();
+        game.sora_record.ability_slots.resize(80, 0);
     }
     let form = game
         .drive
@@ -2096,9 +2096,11 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
                 record
             })
         });
-    game.sora.player.abilities =
-        game.ability_source
-            .build_with_form(&game.ability_slots, &game.equipment, form.as_ref());
+    game.sora.player.abilities = game.sora_record.ability_source.build_with_form(
+        &game.sora_record.ability_slots,
+        &game.sora_record.equipment,
+        form.as_ref(),
+    );
     // FUN_1403c1d90 rebuilds the stat totals and the abilities together.
     game.refresh_gear();
 }
@@ -2113,7 +2115,7 @@ pub fn add_form_exp(game: &mut Game, amount: i32, sora: Option<&mut Vec<u16>>) {
     let f = d.form;
     let slots: &mut Vec<u16> = match sora {
         Some(s) => s,
-        None => &mut game.ability_slots,
+        None => &mut game.sora_record.ability_slots,
     };
     let src = Arc::clone(&d.src);
     let ups = d.forms.add_exp(f, amount, &src.fmlv, slots, false);
@@ -2479,7 +2481,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // FUN_1403d83e0), so a limit that empties the time plays out first.
     if game.sora.player.drive.time <= 0.
         && !game.sora.player.dead()
-        && game.party_limit.is_none()
+        && game.limits.party_limit.is_none()
         && game.sora.player.can_command(&game.clips)
     {
         start_change(game, 0);
@@ -2861,7 +2863,7 @@ pub fn party_visibility(
                 .any(|&(i, frames)| i == root.0 && frames >= PARTY_FADE)
         }) || summon::hides_member(&game, root.0, game.tick)
             || game
-                .party_limit
+                .limits.party_limit
                 .as_ref()
                 .is_some_and(|r| r.hides(root.0, game.tick))
             // Not in the world's party row (party_room::follow_party_table).
@@ -2933,7 +2935,7 @@ pub fn limit_tick(game: &mut Game) {
         return;
     }
     let Some(cmd) = request else { return };
-    if game.party_limit.is_some() {
+    if game.limits.party_limit.is_some() {
         return;
     }
     let cost = d.src.commands.get(&cmd).map_or(0, |r| r.cost);
@@ -2978,6 +2980,7 @@ pub fn thrown_keyblade(
     mut last: Local<Option<(Vec3, Vec3)>>,
 ) {
     let Some((at, axes)) = game
+        .limits
         .party_limit
         .as_ref()
         .and_then(|r| r.thrown_weapon())

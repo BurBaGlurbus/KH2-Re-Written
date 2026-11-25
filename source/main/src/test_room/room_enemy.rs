@@ -582,7 +582,12 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             crate::test_room::room_state::TargetState {
                 sora_obj_shapes, ..
             },
-        sora_weight,
+        sora_record:
+            crate::test_room::room_state::SoraRecord {
+                sora_weight,
+                sora_attack,
+                ..
+            },
         clips,
         clip_poses,
         poses,
@@ -607,7 +612,6 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             },
         log,
         drive,
-        sora_attack,
         tours:
             super::room_state::Tours {
                 enemy_battle: enemy_battle_tour,

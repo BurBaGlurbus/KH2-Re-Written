@@ -18,6 +18,7 @@ pub const SCAN_BIT: u16 = 19;
 
 pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> Result<(), String> {
     if !game
+        .sora_record
         .ability_source
         .items
         .get(&SCAN_ITEM)
@@ -25,9 +26,10 @@ pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> R
     {
         return Err("Selected-source Scan item/ability binding differs".into());
     }
-    set_scan_slots(&mut game.ability_slots, enabled)?;
+    set_scan_slots(&mut game.sora_record.ability_slots, enabled)?;
     if let Some(camp) = camp {
-        camp.ability_slots.clone_from(&game.ability_slots);
+        camp.ability_slots
+            .clone_from(&game.sora_record.ability_slots);
     }
     drive_room::rebuild_abilities(game, None);
     Ok(())
@@ -625,6 +627,7 @@ pub fn scan_view(
         });
     }
     let equipped = game
+        .sora_record
         .ability_source
         .items
         .get(&SCAN_ITEM)

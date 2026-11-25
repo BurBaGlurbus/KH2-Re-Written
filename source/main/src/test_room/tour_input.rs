@@ -41,13 +41,14 @@ pub fn deck(game: &mut Game, menu: Option<&CommandMenu>, tick: u64) -> DeckPress
         // the cursor onto it.
         // While reaction commands keep coming the tour only presses Triangle;
         // the rows' commands are taken once none has been offered for a while.
-        let running = game.party_limit.as_ref().is_some_and(|r| {
+        let running = game.limits.party_limit.as_ref().is_some_and(|r| {
             r.special_deck().is_some() || tick > r.last_reaction + limit_tour::REACTION_QUIET
         });
         if limit_tour::lock(tick) {
             game.input_queues.lock_queued = true;
         }
         let seek = game
+            .limits
             .party_limit
             .as_ref()
             .is_some_and(|r| tick > r.last_reaction + limit_tour::REACTION_QUIET)
@@ -152,6 +153,7 @@ pub fn setup(game: &mut Game, tick: u64) {
         }
         if tick == 1
             && let Some(&bit) = game
+                .limits
                 .second_deck
                 .as_ref()
                 .and_then(|d| d.ability_bits.get(&limit_tour::TRINITY_ABILITY))
@@ -161,7 +163,7 @@ pub fn setup(game: &mut Game, tick: u64) {
         // [Tour setup] Donald and Goofy hold their limits' abilities: the
         // Limit list tests each row on its first participant's own block.
         if tick == 1
-            && let Some(d) = game.second_deck.as_ref()
+            && let Some(d) = game.limits.second_deck.as_ref()
         {
             let held = d.limit_bits();
             for m in &mut game.party {

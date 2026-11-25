@@ -285,6 +285,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .and_then(|s| s.rows.iter().find(|r| r.command == command).copied())
         .ok_or("no sumn row for the command")?;
     let cost = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&command))
@@ -416,11 +417,12 @@ pub fn decide(game: &mut Game, tick: u64, record: Option<usize>) {
         return;
     }
     let time = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&cmd))
         .map_or(180., |c| f32::from(c.time));
-    let known = game.second_deck.as_ref().is_some_and(|d| {
+    let known = game.limits.second_deck.as_ref().is_some_and(|d| {
         d.limits
             .iter()
             .any(|l| l.command == cmd && l.members[1].wrapping_add(0x38) < 5)
@@ -446,6 +448,7 @@ pub fn decide(game: &mut Game, tick: u64, record: Option<usize>) {
 pub fn hud_values(game: &Game) -> Option<(usize, u16, f32, i32)> {
     let l = game.summon.as_ref()?.actor.as_ref()?.brain.limit_state()?;
     let k = game
+        .limits
         .party_limits
         .limits
         .iter()
@@ -1183,7 +1186,8 @@ pub fn tick(
     // The camera event's frame: its base follows its object, and at its
     // EndFrame the field camera has the view again.
     if let Some(c) = s.camera.as_mut() {
-        let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+        let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32
+            * game.battle_rules.game_speed;
         let sora = (
             game.sora.player.yaw,
             Vec3::from_array(game.sora.player.position),
@@ -1715,7 +1719,7 @@ fn spawn(
         );
     }
     brain.set_capture_holds(holds.clone());
-    if let Some(d) = game.second_deck.as_ref() {
+    if let Some(d) = game.limits.second_deck.as_ref() {
         brain.set_commands(
             d.commands
                 .iter()

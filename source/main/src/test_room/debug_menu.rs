@@ -989,9 +989,9 @@ fn set_stock(game: &mut Game, mut camp: Option<&mut CampRes>, id: u16, count: u8
     {
         magic.levels[element] = count;
         // FUN_1403f2290: the shortcut slots follow the new tier.
-        game.shortcuts = magic.current_shortcuts(game.shortcuts);
+        game.sora_record.shortcuts = magic.current_shortcuts(game.sora_record.shortcuts);
         if let Some(camp) = camp {
-            camp.shortcuts = game.shortcuts;
+            camp.shortcuts = game.sora_record.shortcuts;
         }
     }
 }
@@ -1278,7 +1278,8 @@ fn rows(
                         ..row(
                             "Scan",
                             Action::ToggleScan,
-                            game.ability_slots
+                            game.sora_record
+                                .ability_slots
                                 .iter()
                                 .any(|s| s & 0x7fff == enemy_target::SCAN_ITEM),
                         )
@@ -1533,13 +1534,15 @@ fn rows(
         Page::Growth => {
             let mut list = vec![section("Growth abilities")];
             list.extend(
-                game.ability_source
+                game.sora_record
+                    .ability_source
                     .inventory
                     .growth
                     .iter()
                     .enumerate()
                     .filter_map(|(family, tiers)| {
                         let slot = game
+                            .sora_record
                             .ability_slots
                             .iter()
                             .find(|s| tiers.contains(&(**s & 0x7fff)))?;
@@ -2112,11 +2115,14 @@ fn act(
             None
         }
         Action::Growth(family) => {
-            game.ability_source
-                .inventory
-                .change_growth(&mut game.ability_slots, family, step)?;
+            game.sora_record.ability_source.inventory.change_growth(
+                &mut game.sora_record.ability_slots,
+                family,
+                step,
+            )?;
             if let Some(camp) = camp {
-                camp.ability_slots.clone_from(&game.ability_slots);
+                camp.ability_slots
+                    .clone_from(&game.sora_record.ability_slots);
             }
             drive_room::rebuild_abilities(game, None);
             Some("Growth level changed. Equip it in Abilities".into())

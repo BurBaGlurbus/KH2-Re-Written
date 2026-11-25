@@ -73,7 +73,7 @@ pub fn start_reweapon(
 pub fn wear(game: &mut Game, character: u8, model: &str) {
     let (Some(src), limits) = (
         game.party_state.party_reload.clone(),
-        game.party_limits.clone(),
+        game.limits.party_limits.clone(),
     ) else {
         return;
     };

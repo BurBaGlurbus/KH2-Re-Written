@@ -537,7 +537,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 a.vacuums(),
                 game.sora.player.position,
                 0,
-                game.sora_weight,
+                game.sora_record.sora_weight,
                 1.,
             );
             for k in 0..3 {
@@ -1549,7 +1549,7 @@ pub fn mission_tick(
             match Mission::load(&gallery.source, &name) {
                 Some(m) => {
                     if m.flags & 1 != 0 {
-                        game.battle_style = 2;
+                        game.battle_rules.battle_style = 2;
                     }
                     let widgets: Vec<_> = m
                         .widgets
@@ -1670,10 +1670,10 @@ pub fn mission_tick(
                 "before":before,"after":after}));
         }
         if game.mission.is_some() {
-            t.combo_tick(game.game_speed);
+            t.combo_tick(game.battle_rules.game_speed);
             // FUN_1401571b0 on the field's clock: a step of the field is a
             // frame of it.
-            if game.field_step && t.timer.tick() {
+            if game.battle_rules.field_step && t.timer.tick() {
                 t.gauge_signals.push((enemy::world::TIME_UP, 0));
             }
         }
@@ -1951,7 +1951,7 @@ pub fn mission_tick(
     // FUN_1403a35c0's states 3 and 4. Each overlay's frame advances at the
     // event rate (30 per second, half a frame per tick) times the game
     // speed (frame time).
-    let speed = game.game_speed;
+    let speed = game.battle_rules.game_speed;
     let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * speed;
     let sora = (
         game.sora.player.yaw,
@@ -2071,7 +2071,7 @@ pub fn mission_tick(
             .filter(|o| o.running())
             .filter_map(Overlay::speed)
             .next_back();
-        game.game_speed = speeds.unwrap_or(1.);
+        game.battle_rules.game_speed = speeds.unwrap_or(1.);
     }
     if let Some(view) = camera
         && tick.is_multiple_of(15)
@@ -2130,10 +2130,10 @@ pub fn mission_tick(
         game.event(serde_json::json!({"event":"mission_clear","tick":tick,"end":end}));
     }
     // A slowed field steps once its accumulated speed reaches a whole step.
-    game.speed_carry += game.game_speed;
-    game.field_step = game.speed_carry >= 1.;
-    if game.field_step {
-        game.speed_carry -= 1.;
+    game.battle_rules.speed_carry += game.battle_rules.game_speed;
+    game.battle_rules.field_step = game.battle_rules.speed_carry >= 1.;
+    if game.battle_rules.field_step {
+        game.battle_rules.speed_carry -= 1.;
     }
 }
 
@@ -2277,7 +2277,7 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
         m.clear_event = None;
         m.complete_event = None;
     }
-    game.battle_won = true;
+    game.battle_rules.battle_won = true;
     if sound != 0 {
         // FUN_1401de0c0: bank 0 sound `sound`.
         game.sound_requests

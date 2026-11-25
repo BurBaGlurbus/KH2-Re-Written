@@ -100,12 +100,12 @@ pub fn start_limit_camera(
     yaw: f32,
     place: Vec3,
 ) -> bool {
-    game.limit_event = cameras
+    game.limits.limit_event = cameras
         .iter()
         .find(|(n, _)| *n == name)
         .and_then(|(_, script)| boss::Overlay::at(script, yaw + std::f32::consts::PI, place));
     game.screen_state.limit_camera = None;
-    game.current_event.limit_camera = game.limit_event.is_some();
+    game.current_event.limit_camera = game.limits.limit_event.is_some();
     game.current_event.limit_camera
 }
 
@@ -116,9 +116,10 @@ pub fn start_limit_camera(
 /// with FUN_140177f20(1), which keeps the event's last view for the field
 /// camera to come back from): the field camera takes over at once.
 fn limit_camera_tick(game: &mut Game) {
-    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let step =
+        crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
     let tick = game.tick;
-    let Some(o) = game.limit_event.as_mut() else {
+    let Some(o) = game.limits.limit_event.as_mut() else {
         game.screen_state.limit_camera = None;
         game.current_event.limit_camera = false;
         return;
@@ -127,7 +128,7 @@ fn limit_camera_tick(game: &mut Game) {
     let running = o.is_running();
     game.screen_state.limit_camera = view;
     if !running {
-        game.limit_event = None;
+        game.limits.limit_event = None;
         game.current_event.limit_camera = false;
         game.event(serde_json::json!({"event":"limit_camera_end","tick":tick}));
     } else if tick.is_multiple_of(30)

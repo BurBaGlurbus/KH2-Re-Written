@@ -101,13 +101,14 @@ pub fn hud_tick(
     // It goes with the list-mode deck the menu input set this frame.
     let listed = hud.menu.as_ref().is_some_and(|m| m.menu.list.is_some());
     let skin = game
+        .limits
         .party_limit
         .as_ref()
         .map(|r| r.hud_values().0)
         .or_else(|| summon::hud_values(&game).map(|h| h.0))
         .filter(|_| listed)
-        .filter(|&l| game.party_limits.limits[l].menu_sheet.is_some())
-        .map(|l| (game.party_limits.clone(), l));
+        .filter(|&l| game.limits.party_limits.limits[l].menu_sheet.is_some())
+        .map(|l| (game.limits.party_limits.clone(), l));
     let Hud {
         sheets,
         gauge,
@@ -214,6 +215,7 @@ pub fn hud_tick(
     let camera = rig.as_ref().map(|rig| rig.camera);
     // A limit's program may hide it (`lockon_hide`, FUN_14017c1d0).
     let hidden = game
+        .limits
         .party_limit
         .as_ref()
         .is_some_and(party_limit::Running::hides_reticle);
@@ -448,7 +450,7 @@ pub fn hud_tick(
     // FUN_140179fe0 draws while the save's config bit 3 (Navigation Map)
     // is set and no forced battle runs (FUN_1402e53b0, FUN_1403abd00); the
     // cursor turns by atan2(f.x, f.z) of the player's heading.
-    let player = (game.config_flags & 8 != 0 && game.battle_style != 2).then(|| {
+    let player = (game.config_flags & 8 != 0 && game.battle_rules.battle_style != 2).then(|| {
         let p = &game.sora.player;
         (to_world(p.position), p.yaw.sin().atan2(-p.yaw.cos()))
     });
@@ -459,6 +461,7 @@ pub fn hud_tick(
     // A party limit's gauge and combo counter (FUN_1403d96d0 shows them,
     // FUN_1403d8f40 hides them).
     let values = game
+        .limits
         .party_limit
         .as_ref()
         .map(|r| r.hud_values())
@@ -469,7 +472,13 @@ pub fn hud_tick(
     match values {
         Some((limit, command, time, hits)) => {
             let h = limit_hud.get_or_insert_with(|| {
-                party_limit::LimitHud::start(game.party_limits.clone(), limit, command, time, slots)
+                party_limit::LimitHud::start(
+                    game.limits.party_limits.clone(),
+                    limit,
+                    command,
+                    time,
+                    slots,
+                )
             });
             h.update(time, hits, slots);
         }

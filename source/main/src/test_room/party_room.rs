@@ -958,7 +958,7 @@ pub fn push_party(game: &mut Game, tick: u64) {
         if !game.sora.player.dead() {
             let mut sora = super::actor_push::sora(
                 &game.target_state.sora_obj_shapes,
-                game.sora_weight,
+                game.sora_record.sora_weight,
                 &game.sora.player,
                 &game.clips,
             );

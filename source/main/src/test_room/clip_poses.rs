@@ -410,7 +410,11 @@ pub fn clip_for(
 /// The Keyblade's pose: its own motion while a limit has thrown it
 /// (Strike Raid's motion 235), else its holder's clip's at `frame`.
 pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>> {
-    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
+    if let Some((slot, tick)) = game
+        .limits
+        .party_limit
+        .as_ref()
+        .and_then(|r| r.thrown_motion())
         && slot == usize::from(character_kit::THROWN_MOTION)
         && let Some(t) = game
             .drive
@@ -424,7 +428,11 @@ pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>
 
 /// `keyblade_pose`'s bone matrices, for a Keyblade skinned on the GPU.
 pub fn keyblade_bones(game: &Game, clip: usize, frame: usize) -> Option<Vec<Mat4>> {
-    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
+    if let Some((slot, tick)) = game
+        .limits
+        .party_limit
+        .as_ref()
+        .and_then(|r| r.thrown_motion())
         && slot == usize::from(character_kit::THROWN_MOTION)
         && let Some(t) = game
             .drive

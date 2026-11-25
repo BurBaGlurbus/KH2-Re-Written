@@ -264,7 +264,10 @@ fn mickey_stats(game: &Game) -> Option<(i32, i32, i32, [i32; 7], u8)> {
         .mickey_levels
         .get(usize::from(r.level.max(1)) - 1)
         .copied()?;
-    let gear = game.ability_source.gear(&game_save::equipment_of(&r), None);
+    let gear = game
+        .sora_record
+        .ability_source
+        .gear(&game_save::equipment_of(&r), None);
     Some((
         i32::from(row.strength) + i32::from(r.strength) + i32::from(gear.strength),
         i32::from(row.magic) + i32::from(r.magic) + i32::from(gear.magic),
@@ -285,6 +288,7 @@ fn mickey_abilities(game: &Game) -> Option<(player::abilities::Abilities, Vec<u1
         .map(|&a| a & 0x7fff)
         .collect();
     let built = game
+        .sora_record
         .ability_source
         .build(&r.abilities, &game_save::equipment_of(&r));
     Some((built, equipped))
@@ -351,7 +355,8 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
 /// view (`camera_control`). It ends at its EndFrame (op 0x31's frame 0
 /// gives the field camera back).
 fn event_tick(game: &mut Game) {
-    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let step =
+        crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
     let at = Vec3::from_array(game.sora.player.position);
     let sora = (game.sora.player.yaw, at);
     let tick = game.tick;
@@ -828,6 +833,7 @@ pub fn press(game: &mut Game, command: u16) {
     // the MP the command is not taken.
     if command == mickey::command::PEARL {
         let cost = game
+            .limits
             .second_deck
             .as_ref()
             .and_then(|d| d.commands.get(&command))

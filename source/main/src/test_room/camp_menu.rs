@@ -412,7 +412,7 @@ pub fn field_running(
     game: Res<Game>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
-    game.field_step
+    game.battle_rules.field_step
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
                 && tutorial_pause.is_none_or(|p| !p.up())
@@ -531,7 +531,7 @@ pub fn camp_tick(params: CampTickParams) {
         controller::MODE_FIELD
     };
     // Level-ups change the Status numbers and teach abilities.
-    let gear = game.gear;
+    let gear = game.sora_record.gear;
     let g = &mut *game;
     if let Some(rt) = g.enemy.as_mut()
         && rt.numbers_dirty
@@ -672,7 +672,7 @@ pub fn camp_tick(params: CampTickParams) {
         if shown != c.logged_equipment {
             if let Some(e) = &shown {
                 let totals = menu.data.equip.totals.first().copied().unwrap_or_default();
-                let gg = game.gear;
+                let gg = game.sora_record.gear;
                 game.event(serde_json::json!({"event":"menu_equipment","weapon":e.weapon,
                     "forms":e.forms,"armor":e.armor,"accessories":e.accessories,
                     "ap":totals.ap,"strength":totals.strength,"magic":totals.magic,
@@ -729,8 +729,8 @@ pub fn camp_tick(params: CampTickParams) {
             }
             // The Equip menu's form weapons (FUN_1402fc7c0) and the member's
             // Keyblade: a change replaces the weapon objects.
-            let previous_weapon = game.equipment.weapon;
-            game.equipment = c.equipment.clone();
+            let previous_weapon = game.sora_record.equipment.weapon;
+            game.sora_record.equipment = c.equipment.clone();
             if let Some(d) = game.drive.as_mut() {
                 let mut changed = c.equipment.weapon != previous_weapon;
                 for (&f, &id) in c.equipment.form_ids.iter().zip(&c.equipment.forms) {
@@ -746,6 +746,7 @@ pub fn camp_tick(params: CampTickParams) {
                 }
             }
             c.source.weapon_ability = game
+                .sora_record
                 .ability_source
                 .equipment_abilities
                 .get(&c.equipment.weapon)
@@ -772,8 +773,8 @@ pub fn camp_tick(params: CampTickParams) {
             game.event(equipped);
             // Owned spell levels (the element items), the shortcut slots
             // and the MP-charge toggles follow the camp.
-            game.shortcuts = c.shortcuts;
-            let shortcuts = game.shortcuts;
+            game.sora_record.shortcuts = c.shortcuts;
+            let shortcuts = game.sora_record.shortcuts;
             if let Some(m) = game.magic.as_mut() {
                 for (t, item) in ELEMENT_ITEMS.iter().enumerate() {
                     m.levels[t] = c.stock.get(item).copied().unwrap_or(0);
@@ -781,16 +782,16 @@ pub fn camp_tick(params: CampTickParams) {
                 m.dont_charge = c.no_charge;
                 // FUN_1403f2290 after the levels' rebuild.
                 c.shortcuts = m.current_shortcuts(shortcuts);
-                game.shortcuts = c.shortcuts;
+                game.sora_record.shortcuts = c.shortcuts;
             }
             // The party members' records and HP / MP, by character (a Party
             // swap reorders the camp's pages; the room's party order is
             // not written back).
             let Game {
                 party,
-                ability_source,
+                limits: crate::test_room::room_state::Limits { party_limits, .. },
+                sora_record: crate::test_room::room_state::SoraRecord { ability_source, .. },
                 party_state: crate::test_room::room_state::PartyState { party_reload, .. },
-                party_limits,
                 ..
             } = &mut *game;
             for rt in party.iter_mut() {
@@ -1234,7 +1235,7 @@ fn camp_inputs(
     };
     let panels_again = panels.clone();
     // Status values are built when the camp opens (FUN_140354340).
-    let gear = game.gear;
+    let gear = game.sora_record.gear;
     let form_weapon = game.form_weapon();
     // Equip's form rows: the owned Valor, Master and Final Forms and the
     // Keyblade each holds (FUN_1402fc630).
@@ -1271,11 +1272,9 @@ fn camp_inputs(
             .as_ref()
             .map(magic_room::MagicRt::spell_commands)
             .unwrap_or_default(),
-        shortcuts: Some(
-            game.magic
-                .as_ref()
-                .map_or(game.shortcuts, |m| m.current_shortcuts(game.shortcuts)),
-        ),
+        shortcuts: Some(game.magic.as_ref().map_or(game.sora_record.shortcuts, |m| {
+            m.current_shortcuts(game.sora_record.shortcuts)
+        })),
         party_locked: {
             let world = area.map_or(0, |a| a.current.world);
             let row = game_save::world_party(&game.save.party_table, world);
@@ -1916,7 +1915,7 @@ pub fn save_menu_tick(
                     crate::load_timer::trace("handoff room Title");
                     println!("kh2fm-handoff Title");
                 }
-                game.limit = Some(tick);
+                game.limits.limit = Some(tick);
                 ui.close(layout);
             }
             other => {

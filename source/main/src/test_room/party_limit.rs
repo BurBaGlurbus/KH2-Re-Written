@@ -1084,7 +1084,7 @@ impl Running {
 
 /// FUN_1403d8b40 for a party limit's command.
 pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
-    let source = game.party_limits.clone();
+    let source = game.limits.party_limits.clone();
     let (k, l) = source
         .limits
         .iter()
@@ -1221,6 +1221,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         }
     }
     let row = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&command));
@@ -1232,6 +1233,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         super::boss::limit_cost(game.mission.as_ref().and_then(|m| m.limit_cost), cost)
     };
     let chains: HashMap<u16, (u16, u8, u32)> = game
+        .limits
         .second_deck
         .as_ref()
         .map(|d| {
@@ -1319,7 +1321,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         "file":l.row.file_name(),"time":time,"cost":cost,
         "members":members.iter().map(|m| m.0).collect::<Vec<_>>(),"faded":faded}),
     );
-    game.party_limit = Some(Running {
+    game.limits.party_limit = Some(Running {
         scene,
         limit: k,
         views,
@@ -1356,10 +1358,10 @@ pub fn tick(
     decide: Option<usize>,
     stick: V3,
 ) -> player::Step {
-    let Some(mut run) = game.party_limit.take() else {
+    let Some(mut run) = game.limits.party_limit.take() else {
         return player::Step::default();
     };
-    let source = game.party_limits.clone();
+    let source = game.limits.party_limits.clone();
     let l = &source.limits[run.limit];
     // Limit Form's: a hit outside the motions' invulnerable windows plays his
     // damage motion, which fails the limit's motion test (`limitform` trigger
@@ -1819,7 +1821,7 @@ pub fn tick(
     if status == Status::Over {
         end(game, run, tick, false);
     } else {
-        game.party_limit = Some(run);
+        game.limits.party_limit = Some(run);
     }
     player::Step::default()
 }
@@ -1846,7 +1848,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
     // bit 1) is the limit file's, unless its `limt` row needs no ability
     // (+0x2a = 0, FUN_1403e82b0), which leaves Sora's (+0x80).
     let container = {
-        let l = &game.party_limits.limits[run.limit];
+        let l = &game.limits.party_limits.limits[run.limit];
         if l.row.ability == 0 {
             None
         } else {
@@ -1992,7 +1994,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
 /// The attacks of this tick go to the battle enemies with the party's
 /// volumes (after `party_room::tick` empties those).
 pub fn hand_over(game: &mut Game) {
-    if let Some(run) = game.party_limit.as_mut() {
+    if let Some(run) = game.limits.party_limit.as_mut() {
         let volumes = std::mem::take(&mut run.volumes);
         game.party_state.party_volumes.extend(volumes);
     }

@@ -15,7 +15,7 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
     let Some(mg) = game.magic.as_ref() else {
         return (0, 5);
     };
-    let cmd = game.shortcuts[k];
+    let cmd = game.sora_record.shortcuts[k];
     let record = mg.src.commands.get(&cmd);
     let drive = game.drive.as_ref();
     let (shown, colour) = match record {
@@ -62,7 +62,7 @@ pub fn rows(game: &Game) -> Vec<Item> {
     let Some(mg) = game.magic.as_ref() else {
         return Vec::new();
     };
-    (0..game.shortcuts.len())
+    (0..game.sora_record.shortcuts.len())
         .map(|k| {
             let (cmd, colour) = slot(game, k);
             let names = game

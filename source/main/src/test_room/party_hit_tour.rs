@@ -229,7 +229,8 @@ fn equip_supports(game: &mut Game, member: usize, on: bool) {
             *s = 0;
         }
     }
-    let abilities = party_room::member_abilities(&game.ability_source, &game.party[member].save);
+    let abilities =
+        party_room::member_abilities(&game.sora_record.ability_source, &game.party[member].save);
     game.party[member].abilities = abilities;
 }
 

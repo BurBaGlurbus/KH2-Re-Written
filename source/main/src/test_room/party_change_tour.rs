@@ -24,7 +24,7 @@ pub fn on() -> bool {
 }
 
 fn lists(game: &mut Game, world: u8, tick: u64) {
-    let Some(sd) = game.second_deck.as_ref() else {
+    let Some(sd) = game.limits.second_deck.as_ref() else {
         return;
     };
     let room = second_deck::room(game, Some(world));
@@ -62,7 +62,8 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
                 if let Some(s) = m.save.abilities.iter_mut().find(|s| **s == 0) {
                     *s = 0x8000 | AUTO_CHANGE_ITEM;
                 }
-                let abilities = party_room::member_abilities(&game.ability_source, &m.save);
+                let abilities =
+                    party_room::member_abilities(&game.sora_record.ability_source, &m.save);
                 let bit = abilities.has(player::abilities::bit::AUTO_CHANGE);
                 game.party[i].abilities = abilities;
                 game.event(

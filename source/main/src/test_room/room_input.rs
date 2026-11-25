@@ -50,7 +50,9 @@ pub fn read_pad(
     // leaves the press to jump (bit 8) and guard (bit 9).
     if game.input_queues.pad.held & 0x80_0000 != 0 {
         match (0..4).find(|k| p & (1 << (24 + k)) != 0) {
-            Some(k) if game.shortcuts[k] != 0 => game.input_queues.shortcut_queued |= 1 << k,
+            Some(k) if game.sora_record.shortcuts[k] != 0 => {
+                game.input_queues.shortcut_queued |= 1 << k
+            }
             _ => {
                 game.input_queues.jump_queued |= p & 0x100 != 0;
                 game.input_queues.guard_queued |= p & 0x200 != 0;

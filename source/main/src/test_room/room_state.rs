@@ -38,15 +38,8 @@ use visual::{controller, pause_menu};
 #[derive(Resource)]
 pub struct Game {
     pub params: Params,
-    /// Builds the player's ability record from equipped slots.
-    pub ability_source: AbilitySource,
-    /// Current equipment feeding the battle ability rebuild, separate from decoded data.
-    pub equipment: pause_menu::items::Equipment,
-    /// What that equipment adds to Sora's Strength, Magic, Defense, AP and
-    /// resists (FUN_1403c1d90); the level and record numbers excluded.
-    pub gear: player::equipment_stats::Totals,
-    /// The member's 80 ability slots persist even when no camp UI is loaded.
-    pub ability_slots: Vec<u16>,
+    /// Sora's record: abilities, equipment, gear totals, slots, attack shapes, weight and shortcuts.
+    pub sora_record: SoraRecord,
     /// The unattended tours that are on (`--<name>-tour`).
     pub tours: Tours,
     pub ability_tour: Option<ability_inventory::Tour>,
@@ -97,21 +90,14 @@ pub struct Game {
     pub body_display: BodyDisplay,
     pub tick: u64,
     pub log: Option<File>,
-    pub limit: Option<u64>,
-    pub shortcuts: [u16; 4],
+    /// The limits: the second deck, the party limits and the one running, requests and their camera event.
+    pub limits: Limits,
     /// Sora's magic: owned spells, running casts and their volumes.
     pub magic: Option<magic_room::MagicRt>,
     /// The effect queues and what the effect players keep between ticks.
     pub fx_state: FxState,
     /// The party's battle, spells, volumes, items, reserve and change requests.
     pub party_state: PartyState,
-    /// The second command deck (Summon, Party, Limit) and its lists.
-    pub second_deck: Option<second_deck::SecondDeck>,
-    /// The party limits' files, the limit running and the one the menu
-    /// asked for.
-    pub party_limits: Arc<party_limit::LimitSource>,
-    pub party_limit: Option<party_limit::Running>,
-    pub limit_request: Option<u16>,
     /// The summons' tables, the summon out, and what the menu asked for.
     pub summons: Option<summon::Source>,
     pub summon: Option<summon::Summoned>,
@@ -123,11 +109,6 @@ pub struct Game {
     pub config_flags: u32,
     /// The stick's request the summon's script reads (`player_get_movement`).
     pub summon_stick: [f32; 3],
-    /// The top deck's rows while a limit has the menu.
-    pub deck_saved: Option<(Vec<Item>, Vec<Option<usize>>)>,
-    /// Decide on a row a limit's command took this tick: its override
-    /// record (0 the Attack row, 2 the Limit row).
-    pub limit_decide: Option<usize>,
     /// The unattended `--outfit-tour` (outfit.rs): its next step.
     pub outfit_tour: Option<usize>,
     /// Donald and Goofy, following Sora.
@@ -148,8 +129,6 @@ pub struct Game {
     pub(super) actor_held: HashMap<u64, bound_object::Held>,
     /// The pad's vibration: its library, this tick's rumble and the motors.
     pub vibrations: Vibrations,
-    /// The shown kit's attack shapes by collision group.
-    pub sora_attack: HashMap<u8, Vec<character_kit::AttackShape>>,
     /// The Keyblade swings' environment test (wall_hit.rs).
     pub wall: wall_hit::WallHit,
     pub enemy: Option<EnemyRuntime>,
@@ -176,14 +155,11 @@ pub struct Game {
     pub reaction: reaction_command::State,
     /// Offers the search made so far (the tours alternate on it).
     pub offers_seen: u32,
-    /// DAT_142a11400 bit 1: a mission's boss was beaten (commands locked,
-    /// Sora cannot be hurt).
-    pub battle_won: bool,
+    /// The battle's state and rules: the won flag, its style, the prizes, the game speed and the field's step.
+    pub battle_rules: BattleRules,
     /// The object whose own `comd` art the command menu wears
     /// (`obj_hook_command_image`, FUN_1403daf00).
     pub menu_object_skin: Option<u32>,
-    /// Sora's objentry weight (vacuums).
-    pub sora_weight: f32,
     /// The area's mission (boss.rs), whether its load was tried, the event
     /// signals posted for it, and whether its clear has finished.
     pub mission: Option<boss::Mission>,
@@ -193,9 +169,34 @@ pub struct Game {
     pub mickey_state: MickeyState,
     /// The current events held apart from their objects (current_event.rs).
     pub current_event: current_event::Holds,
-    /// A limit's camera event (trap 2:50, FUN_1403d8cf0) and the view it
-    /// gives this frame.
-    pub limit_event: Option<boss::Overlay>,
+}
+
+/// Sora's record: abilities, equipment, gear totals, slots, attack shapes, weight and shortcuts.
+pub struct SoraRecord {
+    /// Builds the player's ability record from equipped slots.
+    pub ability_source: AbilitySource,
+    /// Current equipment feeding the battle ability rebuild, separate from decoded data.
+    pub equipment: pause_menu::items::Equipment,
+    /// What that equipment adds to Sora's Strength, Magic, Defense, AP and
+    /// resists (FUN_1403c1d90); the level and record numbers excluded.
+    pub gear: player::equipment_stats::Totals,
+    /// The member's 80 ability slots persist even when no camp UI is loaded.
+    pub ability_slots: Vec<u16>,
+    /// The shown kit's attack shapes by collision group.
+    pub sora_attack: HashMap<u8, Vec<character_kit::AttackShape>>,
+    /// Sora's objentry weight (vacuums).
+    pub sora_weight: f32,
+    pub shortcuts: [u16; 4],
+}
+
+/// The battle's state and rules: the won flag, its style, the prizes, the game speed and the field's step.
+pub struct BattleRules {
+    /// DAT_142a11400 bit 1: a mission's boss was beaten (commands locked,
+    /// Sora cannot be hurt).
+    pub battle_won: bool,
+    /// DAT_142a11404: the battle style (2: a mission's boss style, forced
+    /// for the whole mission by its record's flag bit 0, FUN_1403ab690).
+    pub battle_style: u8,
     /// The place has a `PRIZE_COLOSSEUM` (objentry 0x859, the Coliseum
     /// rounds' set `b_z0`): its singleton (DAT_142aea420) scores each kill
     /// (FUN_140414b50).
@@ -208,9 +209,26 @@ pub struct Game {
     pub game_speed: f32,
     pub speed_carry: f32,
     pub field_step: bool,
-    /// DAT_142a11404: the battle style (2: a mission's boss style, forced
-    /// for the whole mission by its record's flag bit 0, FUN_1403ab690).
-    pub battle_style: u8,
+}
+
+/// The limits: the second deck, the party limits and the one running, requests and their camera event.
+pub struct Limits {
+    pub limit: Option<u64>,
+    /// The second command deck (Summon, Party, Limit) and its lists.
+    pub second_deck: Option<second_deck::SecondDeck>,
+    /// The party limits' files, the limit running and the one the menu
+    /// asked for.
+    pub party_limits: Arc<party_limit::LimitSource>,
+    pub party_limit: Option<party_limit::Running>,
+    pub limit_request: Option<u16>,
+    /// Decide on a row a limit's command took this tick: its override
+    /// record (0 the Attack row, 2 the Limit row).
+    pub limit_decide: Option<usize>,
+    /// A limit's camera event (trap 2:50, FUN_1403d8cf0) and the view it
+    /// gives this frame.
+    pub limit_event: Option<boss::Overlay>,
+    /// The top deck's rows while a limit has the menu.
+    pub deck_saved: Option<(Vec<Item>, Vec<Option<usize>>)>,
 }
 
 /// The battle actors' poses, bones and centres as last shown.

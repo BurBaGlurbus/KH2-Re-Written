@@ -43,7 +43,7 @@ pub fn rows(game: &Game) -> Option<Vec<(u16, u16)>> {
 
 /// The record base of the special deck's rows.
 pub fn record_base(game: &Game) -> usize {
-    if on(game) && game.party_limit.is_none() && summon::special_deck(game).is_none() {
+    if on(game) && game.limits.party_limit.is_none() && summon::special_deck(game).is_none() {
         RECORD
     } else {
         party_limit::SPECIAL

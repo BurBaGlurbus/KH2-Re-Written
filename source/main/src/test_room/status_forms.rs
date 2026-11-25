@@ -188,7 +188,10 @@ pub fn numbers(game: &Game, c: &CampRes, world: u8) -> Numbers {
             let weapon = matches!(form, forms::VALOR | forms::MASTER | forms::FINAL)
                 .then_some(r.keyblade)
                 .filter(|&k| k != 0);
-            let gear = game.ability_source.gear(&game.equipment, weapon);
+            let gear = game
+                .sora_record
+                .ability_source
+                .gear(&game.sora_record.equipment, weapon);
             out.forms.push(FormNumbers {
                 form,
                 level: r.level,
@@ -246,7 +249,12 @@ pub fn ability_forms(game: &Game, c: &CampRes, world: u8) -> Vec<FormAbilities> 
             if let (true, Some(r)) = (d.forms.owned[form as usize], d.forms.record(form)) {
                 // FUN_1402fc860: these three hold a Keyblade of their own.
                 let weapon = matches!(form, forms::VALOR | forms::MASTER | forms::FINAL)
-                    .then(|| game.ability_source.equipment_abilities.get(&r.keyblade))
+                    .then(|| {
+                        game.sora_record
+                            .ability_source
+                            .equipment_abilities
+                            .get(&r.keyblade)
+                    })
                     .flatten();
                 rows.push((form, r.abilities.to_vec(), weapon.copied().unwrap_or(0)));
             }

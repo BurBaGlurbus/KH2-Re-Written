@@ -1391,10 +1391,10 @@ pub fn tick(
     // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
     // at its pickup centre.
     if let Some((dpd, prize)) = &fx.prize_tt
-        && !game.struggle_orbs.is_empty()
+        && !game.battle_rules.struggle_orbs.is_empty()
     {
         let mut list = Vec::new();
-        for s in &game.struggle_orbs {
+        for s in &game.battle_rules.struggle_orbs {
             let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
                 continue;
             };
@@ -1461,7 +1461,7 @@ pub fn tick(
     // PRIZE): FUN_140411b90 hands the records' points to the same program
     // 203 draw (FUN_1404d7ed0), which skips a point of alpha 0 and steps its
     // flip-book frame.
-    if let (Some((dpd, prize)), Some(run)) = (&fx.prize, game.party_limit.as_mut()) {
+    if let (Some((dpd, prize)), Some(run)) = (&fx.prize, game.limits.party_limit.as_mut()) {
         let mut list = Vec::new();
         for p in run.shot_points() {
             if p.alpha == 0 {

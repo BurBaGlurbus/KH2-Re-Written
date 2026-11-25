@@ -492,7 +492,7 @@ pub(super) fn leave_mode(
         } else {
             0
         };
-        game.limit = Some(tick + wait);
+        game.limits.limit = Some(tick + wait);
     }
     game.event(serde_json::json!({"event":"story_leave_mode","tick":tick,
         "jump":format!("{jump:?}"),"event_name":event,"started":started}));
@@ -570,7 +570,7 @@ fn start_event(
                 _ => false,
             };
         if started {
-            game.limit = Some(game.tick);
+            game.limits.limit = Some(game.tick);
         }
         let tick = game.tick;
         game.event(
@@ -647,7 +647,7 @@ fn start_event(
             _ => false,
         };
     if started {
-        game.limit = Some(tick);
+        game.limits.limit = Some(tick);
     }
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,

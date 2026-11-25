@@ -890,8 +890,8 @@ fn inputs(
         class: game.drive.as_ref().map_or(1, |d| d.shown_class()),
         // +0x6cb bit 0 with +0xe14: a limit runs (Limit Form's limits run
         // as limit scenes too, T210).
-        limit: game.party_limit.is_some(),
-        won: game.battle_won,
+        limit: game.limits.party_limit.is_some(),
+        won: game.battle_rules.battle_won,
         leader: true,
         hold: state.hold,
         // Range 25 of Sora's motion (+0x18c bit 20, +0x638) with the
@@ -901,7 +901,7 @@ fn inputs(
             .player
             .partner_command(&game.clips)
             .zip(state.captor),
-        no_shapes: game.party_limit.is_some(),
+        no_shapes: game.limits.party_limit.is_some(),
         ..Default::default()
     };
     let sora_target = rc::Target {
@@ -924,6 +924,7 @@ fn inputs(
     // (`command_override` on record 1, FUN_1403b2850; the record names the
     // actor) offered last tick.
     let offered = game
+        .limits
         .party_limit
         .as_ref()
         .and_then(|l| l.offers[1])
@@ -1008,6 +1009,7 @@ fn auto(game: &Game, menu_kind: Option<u8>) -> rc::Auto {
     // ability record: their Auto Limit counts as equipped [test-room choice,
     // as the Limit list's].
     let limits = game
+        .limits
         .second_deck
         .as_ref()
         .map(|sd| {
@@ -1041,7 +1043,7 @@ fn auto(game: &Game, menu_kind: Option<u8>) -> rc::Auto {
         member_down: members.iter().any(|m| m.hp <= 0),
         hp_low: hp.is_some_and(|(cur, max)| cur <= max / 4),
         // FUN_1403e75d0: Sora up, no party limit, in battle, no MP charge.
-        limit_ready: game.party_limit.is_none()
+        limit_ready: game.limits.party_limit.is_none()
             && second_deck::battle(game)
             && !game.sora.player.mp_charging
             && hp.is_some_and(|(cur, _)| cur > 0),
@@ -1062,7 +1064,7 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
             }
         }
     }
-    if let Some(sd) = game.second_deck.as_ref() {
+    if let Some(sd) = game.limits.second_deck.as_ref() {
         let room = second_deck::room(game, None);
         for (cmd, colour) in sd
             .summon_list(&room)
@@ -1090,12 +1092,13 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         return tick.is_multiple_of(2);
     }
     match c.source {
-        rc::Source::Offered if game.party_limit.is_some() => {
+        rc::Source::Offered if game.limits.party_limit.is_some() => {
             // The autoplay taps a Limit Form limit's follow-up every 10
             // ticks (T210).
             let form = game.unattended.autoplay.is_some()
                 && tick.is_multiple_of(10)
                 && game
+                    .limits
                     .party_limit
                     .as_ref()
                     .is_some_and(|r| player::limit_form::LIMITS.contains(&r.command));
@@ -1275,7 +1278,7 @@ fn carry_out(
                     }
                 }
                 // Auto Limit: the limit's command.
-                _ => game.limit_request = Some(c.command),
+                _ => game.limits.limit_request = Some(c.command),
             }
             game.event(serde_json::json!({"event":"reaction_auto","tick":tick,
                 "item":item,"command":c.command}));

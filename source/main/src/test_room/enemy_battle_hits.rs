@@ -404,7 +404,15 @@ pub fn tick(
             },
         enemy,
         magic,
-        sora_attack,
+        battle_rules:
+            crate::test_room::room_state::BattleRules {
+                battle_won,
+                colosseum_prize,
+                struggle_prize,
+                struggle_orbs,
+                ..
+            },
+        sora_record: crate::test_room::room_state::SoraRecord { sora_attack, .. },
         drive,
         party_state:
             crate::test_room::room_state::PartyState {
@@ -425,10 +433,6 @@ pub fn tick(
                 enemy_battle: enemy_battle_tour,
                 ..
             },
-        battle_won,
-        colosseum_prize,
-        struggle_prize,
-        struggle_orbs,
         items,
         move_runner,
         ..

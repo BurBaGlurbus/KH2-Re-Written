@@ -83,7 +83,7 @@ pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool
     // state holds whatever the enemies do. [U] The other term,
     // FUN_1403c5bd0 (a live party-class object in DAT_142a23a70's list,
     // which FUN_1403c5440 empties as an event starts), is not modelled.
-    if game.party_limit.is_some() {
+    if game.limits.party_limit.is_some() {
         return true;
     }
     let p = game.sora.player.position;
@@ -153,7 +153,7 @@ pub fn music_tick(
     // One track for field and battle: nothing switches. A forced battle
     // style (a mission's record flag bit 0, DAT_142a11404 = 2) also keeps
     // FUN_1403ab6f0 from changing the state.
-    if m.one_track || game.battle_style == 2 {
+    if m.one_track || game.battle_rules.battle_style == 2 {
         return;
     }
     // FUN_1403ab6f0: the target state and its hysteresis.

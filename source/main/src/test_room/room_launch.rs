@@ -1235,10 +1235,6 @@ pub(super) fn prepare_with(
             crowd: crowd_tour,
             piece: piece_tour,
         },
-        ability_source: loaded.abilities,
-        equipment,
-        gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
-        ability_slots,
         ability_tour: tour,
         boss_fight,
         sephiroth,
@@ -1258,12 +1254,9 @@ pub(super) fn prepare_with(
         clip_poses: base_clip_poses,
         tick: 0,
         log,
-        limit,
-        shortcuts: ROOM_SHORTCUTS,
         drive: None,
         voices: loaded.voices.take(),
         actor_held: HashMap::new(),
-        sora_attack: std::mem::take(&mut loaded.kit.attack),
         party: loaded
             .party
             .into_iter()
@@ -1348,18 +1341,12 @@ pub(super) fn prepare_with(
         ),
         enemy: None,
         display: Vec::new(),
-        second_deck: loaded.second_deck.take(),
         summons: loaded.summons.take(),
         summon: None,
         // The camp's new-game config (FUN_1402e4fc0).
         config_flags: 0x40b,
         summon_stick: [0.; 3],
         outfit_tour,
-        party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
-        party_limit: None,
-        limit_request: None,
-        limit_decide: None,
-        deck_saved: None,
         move_runner: move_runner::Runner::new(source.clone()),
         talking: false,
         save: game_save::SaveState {
@@ -1371,20 +1358,10 @@ pub(super) fn prepare_with(
         reaction_commands: None,
         reaction: Default::default(),
         offers_seen: 0,
-        battle_won: false,
         menu_object_skin: None,
-        sora_weight: 100.,
         mission: None,
         mickey: None,
         current_event: Default::default(),
-        limit_event: None,
-        colosseum_prize: false,
-        struggle_prize: false,
-        struggle_orbs: Vec::new(),
-        game_speed: 1.,
-        speed_carry: 0.,
-        field_step: true,
-        battle_style: 0,
         treasure: super::room_state::Treasure {
             treasure_items: Vec::new(),
             treasure_boxes: Vec::new(),
@@ -1633,6 +1610,35 @@ pub(super) fn prepare_with(
             actor_centres: HashMap::new(),
             actor_scan: HashMap::new(),
         },
+        limits: super::room_state::Limits {
+            limit,
+            second_deck: loaded.second_deck.take(),
+            party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
+            party_limit: None,
+            limit_request: None,
+            limit_decide: None,
+            limit_event: None,
+            deck_saved: None,
+        },
+        battle_rules: super::room_state::BattleRules {
+            battle_won: false,
+            battle_style: 0,
+            colosseum_prize: false,
+            struggle_prize: false,
+            struggle_orbs: Vec::new(),
+            game_speed: 1.,
+            speed_carry: 0.,
+            field_step: true,
+        },
+        sora_record: super::room_state::SoraRecord {
+            ability_source: loaded.abilities,
+            equipment,
+            gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
+            ability_slots,
+            sora_attack: std::mem::take(&mut loaded.kit.attack),
+            sora_weight: 100.,
+            shortcuts: ROOM_SHORTCUTS,
+        },
     };
     game.event(loaded.summary);
     if let Some(room) = first_room {
@@ -1642,19 +1648,19 @@ pub(super) fn prepare_with(
     {
         let Game {
             party,
-            ability_source,
+            sora_record: crate::test_room::room_state::SoraRecord { ability_source, .. },
             ..
         } = &mut game;
         for m in party.iter_mut() {
             m.abilities = party_room::member_abilities(ability_source, &m.save);
         }
     }
-    game.event(serde_json::json!({"event":"ability_inventory","slots":game.ability_slots,
-        "ap_budget":game.ability_source.inventory.ap,"growth_tiers":game.ability_source.inventory.growth}));
+    game.event(serde_json::json!({"event":"ability_inventory","slots":game.sora_record.ability_slots,
+        "ap_budget":game.sora_record.ability_source.inventory.ap,"growth_tiers":game.sora_record.ability_source.inventory.growth}));
     let drop_view = item_drop_view::load(&source);
     let mut drive_fx = drive_fx::DriveFx::default();
     game.reaction_commands = loaded.reaction_commands.take();
-    game.sora_weight = loaded.sora_weight;
+    game.sora_record.sora_weight = loaded.sora_weight;
     if let Some(src) = loaded.forms.take() {
         drive_fx = drive_setup(
             &mut game,
@@ -1721,10 +1727,10 @@ pub(super) fn prepare_with(
         )
     });
     game.save.world = area_res.as_ref().map(|a| a.current.world);
-    game.colosseum_prize = area_res
+    game.battle_rules.colosseum_prize = area_res
         .as_ref()
         .is_some_and(|a| boss::has_colosseum_prize(&a.current.state));
-    game.struggle_prize = area_res
+    game.battle_rules.struggle_prize = area_res
         .as_ref()
         .is_some_and(|a| struggle_orbs::has_prize(&a.current.state));
     if let Some(image) = &load_image {
@@ -1734,7 +1740,7 @@ pub(super) fn prepare_with(
     // FUN_1403f2290 after the magic slots are built: the shortcut slots hold
     // their spells' current tiers.
     if let Some(m) = &game.magic {
-        game.shortcuts = m.current_shortcuts(game.shortcuts);
+        game.sora_record.shortcuts = m.current_shortcuts(game.sora_record.shortcuts);
     }
     let unattended_input = game.unattended.autoplay.is_some();
     if let Some(e) = extension.as_mut() {
@@ -1827,7 +1833,10 @@ pub(super) fn prepare_with(
         if let Some(mut c) = loaded.camp {
             // Development grant: keep native AP costs/toggles, with enough AP
             // to try every catalog entry. This is not campaign progression.
-            c.numbers.ap = c.numbers.ap.max(game.ability_source.inventory.ap);
+            c.numbers.ap = c
+                .numbers
+                .ap
+                .max(game.sora_record.ability_source.inventory.ap);
             game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
             "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
             "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
@@ -1854,16 +1863,22 @@ pub(super) fn prepare_with(
                 icon_sheet: 0,
                 glyph: 0,
                 keyboard_last: true,
-                stock: gear::with_owned_equipment(room_stock(), &game.ability_source.owned),
-                starting: gear::with_owned_equipment(room_stock(), &game.ability_source.owned)
-                    .into_keys()
-                    .collect(),
+                stock: gear::with_owned_equipment(
+                    room_stock(),
+                    &game.sora_record.ability_source.owned,
+                ),
+                starting: gear::with_owned_equipment(
+                    room_stock(),
+                    &game.sora_record.ability_source.owned,
+                )
+                .into_keys()
+                .collect(),
                 seen: Vec::new(),
                 shortcuts: ROOM_SHORTCUTS,
                 no_charge: 0,
                 equipment: room_equipment(),
                 logged_equipment: None,
-                ability_slots: game.ability_slots.clone(),
+                ability_slots: game.sora_record.ability_slots.clone(),
                 journal_source: loaded.journal,
                 journal: None,
                 curtain: None,
@@ -2181,7 +2196,7 @@ fn enemy_setup(
         sound_tick: None,
     });
     // The combat numbers start without the equipment's share: add it.
-    game.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
+    game.sora_record.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
     game.refresh_gear();
     model
 }

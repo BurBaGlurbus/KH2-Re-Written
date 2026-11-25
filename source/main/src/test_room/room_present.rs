@@ -561,8 +561,9 @@ pub fn finish(params: FinishParams) {
         && let Some(tour) = &game.ability_tour
     {
         let expected = game
+            .sora_record
             .ability_source
-            .build(&tour.expected_slots, &game.equipment);
+            .build(&tour.expected_slots, &game.sora_record.equipment);
         let pass = game.sora.player.abilities == expected;
         game.unattended.autoplay_failed |= !pass;
         let verdict = serde_json::json!({"event":"ability_tour_verdict","pass":pass,
@@ -586,7 +587,7 @@ pub fn finish(params: FinishParams) {
         Some(g) => g.quit,
         None => keys.just_pressed(KeyCode::Escape),
     };
-    if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
+    if quit || window_closed || autoplay_done || game.limits.limit.is_some_and(|n| game.tick >= n) {
         // A chain test's hand-over (`KH2RW_CHAIN`, e.g. the last fight into
         // the ending) ends the tour as a success so the next part starts.
         let handed_over = crate::save_files::chain_test() && crate::host::next_pending();

@@ -738,7 +738,7 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
     {
         eprintln!("Save dump rejected: {e}");
     }
-    game.limit = Some(tick);
+    game.limits.limit = Some(tick);
     if game.unattended.autoplay.is_some() && !crate::save_files::chain_test() {
         return;
     }
@@ -773,7 +773,7 @@ pub fn jump_to_field(
     {
         eprintln!("Save dump rejected: {e}");
     }
-    game.limit = Some(tick);
+    game.limits.limit = Some(tick);
     let args = game.save.args.clone();
     let config = ::area::progress::WORLDS
         .get(world as usize)
@@ -872,7 +872,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
         record.max_hp = v.target.max_hp.clamp(0, 255) as u8;
     }
     if let Some(r) = row {
-        let gear = game.gear;
+        let gear = game.sora_record.gear;
         record.strength = over(v.attacker.strength - i32::from(gear.strength), r.strength);
         record.magic = over(v.attacker.magic - i32::from(gear.magic), r.magic);
         record.defense = over(v.target.defense - i32::from(gear.defense), r.defense);
@@ -1214,10 +1214,10 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         return;
     }
     game.config_flags = p.config;
-    game.shortcuts = p.shortcuts;
+    game.sora_record.shortcuts = p.shortcuts;
     let r = p.records[0];
     let equipment = equipment_of(&r);
-    game.ability_slots = r.abilities.to_vec();
+    game.sora_record.ability_slots = r.abilities.to_vec();
     game.sora.vitals.level = r.level.max(1);
     let row = level_row(game, r.level);
     let g = &mut *game;
@@ -1257,8 +1257,8 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     player.drive.max = max;
     sandbox_drive(&mut player.drive, story_max);
     // The numbers above stand without the equipment: `refresh_gear` adds it.
-    g.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
-    g.equipment = equipment.clone();
+    g.sora_record.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
+    g.sora_record.equipment = equipment.clone();
     if let Some(d) = g.drive.as_mut() {
         for f in 1..=6u8 {
             let saved = p.forms[f as usize - 1];
@@ -1295,13 +1295,13 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         }
         m.dont_charge = p.no_charge as u8;
         // FUN_1403f2290 after the levels' rebuild.
-        g.shortcuts = m.current_shortcuts(g.shortcuts);
+        g.sora_record.shortcuts = m.current_shortcuts(g.sora_record.shortcuts);
     }
     let Game {
         party,
-        ability_source,
+        limits: crate::test_room::room_state::Limits { party_limits, .. },
+        sora_record: crate::test_room::room_state::SoraRecord { ability_source, .. },
         party_state: crate::test_room::room_state::PartyState { party_reload, .. },
-        party_limits,
         ..
     } = g;
     for m in party.iter_mut() {
@@ -1319,7 +1319,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
             party_room::start_reweapon(src, party_limits, m);
         }
     }
-    let slots = game.ability_slots.clone();
+    let slots = game.sora_record.ability_slots.clone();
     drive_room::rebuild_abilities(game, Some(&slots));
     party_room::follow_party_table(game, p.world);
     let event = serde_json::json!({"event":"save_applied","world":p.world,"area":p.area,
@@ -1360,8 +1360,8 @@ impl<'a> CampContext<'a> {
         Self {
             items: &game.save.items,
             levels: game.enemy.as_ref().map_or(&[], |rt| &rt.sora_levels),
-            weapon_abilities: &game.ability_source.equipment_abilities,
-            limits: game.second_deck.as_ref().map_or(&[], |d| &d.limits),
+            weapon_abilities: &game.sora_record.ability_source.equipment_abilities,
+            limits: game.limits.second_deck.as_ref().map_or(&[], |d| &d.limits),
             exp: game
                 .enemy
                 .as_ref()

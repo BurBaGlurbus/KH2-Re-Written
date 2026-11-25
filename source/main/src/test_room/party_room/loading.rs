@@ -1458,7 +1458,7 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
 pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
     let (Some(src), limits) = (
         game.party_state.party_reload.clone(),
-        game.party_limits.clone(),
+        game.limits.party_limits.clone(),
     ) else {
         return;
     };
@@ -1666,9 +1666,9 @@ pub(super) fn finish_replace(game: &mut Game, i: usize) {
     };
     let gear = {
         let m = &game.party[i];
-        game_save::member_gear(&game.ability_source, &m.save)
+        game_save::member_gear(&game.sora_record.ability_source, &m.save)
     };
-    let abilities = member_abilities(&game.ability_source, &game.party[i].save);
+    let abilities = member_abilities(&game.sora_record.ability_source, &game.party[i].save);
     let tick = game.tick;
     let m = &mut game.party[i];
     m.follower.position = place;

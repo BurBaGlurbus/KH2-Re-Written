@@ -232,7 +232,7 @@ fn command_menu(
         // style 1 while the battle flag is on (DAT_142a11404).
         let deck_room = second_deck::room(game, world_index);
         second_deck::refresh(game, &mut m.menu, &deck_room);
-        if game.second_deck.is_none() {
+        if game.limits.second_deck.is_none() {
             m.menu.hold_first_deck();
         } else {
             m.menu.locked = false;
@@ -242,7 +242,7 @@ fn command_menu(
         // 0 takes the row of the Attack kind (icon 1), record 2 the Limit
         // row (command 0x51), with the override art; record 1 is the
         // reaction command. The cursor keeps its row (FUN_1403b11e0).
-        let limit_running = game.party_limit.is_some();
+        let limit_running = game.limits.party_limit.is_some();
         // An enemy's script holding the decks (`command_override_top`,
         // records 3..6; reaction_command::enemy_deck), unless a limit's or a
         // summon's commands hold the menu.
@@ -252,10 +252,10 @@ fn command_menu(
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
         if limit_running || enemy_deck.is_some() || mickey_deck::on(game) {
-            if game.deck_saved.is_none() {
-                game.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
+            if game.limits.deck_saved.is_none() {
+                game.limits.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
             }
-        } else if let Some((items, opens)) = game.deck_saved.take() {
+        } else if let Some((items, opens)) = game.limits.deck_saved.take() {
             m.menu.items = items;
             m.menu.opens = opens;
         }
@@ -272,6 +272,7 @@ fn command_menu(
         // A party limit's offers, or else the summon's script's
         // (`command_override` on records 0, 1, 2).
         let offers = game
+            .limits
             .party_limit
             .as_ref()
             .map(|run| run.offers)
@@ -288,7 +289,7 @@ fn command_menu(
             None
         };
         if let Some(offers) = offers.or(enemy_rows) {
-            let deck = game.second_deck.as_ref();
+            let deck = game.limits.second_deck.as_ref();
             let name = |cmd: u16| {
                 deck.and_then(|d| d.names.get(&cmd).cloned())
                     .or_else(|| {
@@ -343,7 +344,7 @@ fn command_menu(
         // (FUN_1403b0f20 for each), and FUN_1403b2910 closed any list.
         if let Some((_, rows)) = enemy_deck {
             let names = game.reaction_commands.as_ref().map(|c| &c.names);
-            let deck = game.second_deck.as_ref();
+            let deck = game.limits.second_deck.as_ref();
             let items: Vec<Item> = rows
                 .iter()
                 .map(|cmd| Item {
@@ -379,13 +380,14 @@ fn command_menu(
         // DAT_142ae9ab0), or Chicken Little's (mode 5), takes the shown
         // deck's rows.
         let special = game
+            .limits
             .party_limit
             .as_ref()
             .and_then(|r| r.special_deck())
             .or_else(|| summon::special_deck(game))
             .or_else(|| mickey_deck::rows(game));
         if let Some(rows) = special {
-            let deck = game.second_deck.as_ref();
+            let deck = game.limits.second_deck.as_ref();
             let items: Vec<Item> = rows
                 .iter()
                 .map(|&(cmd, _)| Item {
@@ -446,13 +448,14 @@ fn command_menu(
             // Deck mode 0xE (FUN_1403b1780) with the limit file's `comd`
             // art: the list path, rows taken by their selector's button.
             let limit = game
+                .limits
                 .party_limit
                 .as_ref()
                 .map(|r| r.hud_values().0)
                 .or_else(|| summon::hud_values(game).map(|h| h.0));
-            if limit.is_some_and(|l| game.party_limits.limits[l].menu_sheet.is_some()) {
+            if limit.is_some_and(|l| game.limits.party_limits.limits[l].menu_sheet.is_some()) {
                 m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
-                m.menu.list_mode = if game.party_limit.is_some() {
+                m.menu.list_mode = if game.limits.party_limit.is_some() {
                     3
                 } else {
                     summon::special_mode(game).unwrap_or(5)
@@ -517,7 +520,7 @@ fn command_menu(
                 None if mickey_deck::is_record(record) => {
                     attack |= mickey_deck::take(game, record);
                 }
-                None => game.limit_decide = Some(record),
+                None => game.limits.limit_decide = Some(record),
             }
             took_offer = true;
         }
@@ -1065,7 +1068,7 @@ fn field_after_step(
             .as_mut()
             .map_or(0, |d| std::mem::take(&mut d.pending_exp));
         drive_room::add_form_exp(&mut *game, exp, slots.as_deref_mut());
-        let battle = game.battle_style == 2 || battle_target(game, gallery);
+        let battle = game.battle_rules.battle_style == 2 || battle_target(game, gallery);
         drive_room::tick(&mut *game, slots.as_deref().map(|s| s.as_slice()), battle);
         drive_room::limit_tick(&mut *game);
         drive_room::motion_effects(&mut *game);
@@ -1262,7 +1265,7 @@ fn field_presses(
     };
     // A won mission locks the commands (DAT_142a11400 bit 1 dims every row
     // without flag bit 5, FUN_1403b6cf0).
-    let decide = decide && !game.battle_won;
+    let decide = decide && !game.battle_rules.battle_won;
     let (up, down) = if talking { (false, false) } else { (up, down) };
     // First person: the "is moving" predicates the idle and run states test
     // (FUN_1403a7830, FUN_1403a8f00) are false, so the left stick starts no
@@ -1397,7 +1400,7 @@ fn shortcut_command(
     }
     if slot != 0 && !talking && shortcut_colour.is_some_and(|c| c < 4) {
         let k = slot.trailing_zeros() as usize;
-        let cmd = game.shortcuts[k];
+        let cmd = game.sora_record.shortcuts[k];
         // FUN_1403f22e0: a shortcut's Cure heals Sora, with no party list.
         game.party_state.cure_target = 0;
         // FUN_1403f29e0: in Limit Form every non-item slot is a limit.
@@ -1577,13 +1580,13 @@ fn sora_step(
     room_hooks: &extension::RoomHooks,
     tick: u64,
 ) -> player::Step {
-    if game.party_limit.is_some() {
+    if game.limits.party_limit.is_some() {
         // The manager's record 1 taken with Triangle (reaction_command.rs).
         let rc = game
             .reaction
             .pressed(player::reaction_command::Source::Offered)
             .is_some();
-        let decide = std::mem::take(&mut game.limit_decide);
+        let decide = std::mem::take(&mut game.limits.limit_decide);
         let stick = [direction.x, 0., direction.y];
         party_limit::tick(&mut *game, tick, rc, decide, stick)
     } else {
@@ -1599,7 +1602,7 @@ fn sora_step(
         } else {
             summon::special_deck(game).and_then(|r| r.iter().position(|x| x.1 == 4))
         };
-        let decide = std::mem::take(&mut game.limit_decide).or_else(|| {
+        let decide = std::mem::take(&mut game.limits.limit_decide).or_else(|| {
             game.tours
                 .summon
                 .then(|| summon_tour::follow_up(tick, offered, special))
@@ -1871,8 +1874,8 @@ pub fn simulate(
         issue_commands(&mut game, (cast, menu_item), talking, room_hooks.cast, tick);
     // A party limit asked for from the second deck starts here
     // (FUN_1403d8b40); while it runs its scene moves Sora.
-    if let Some(cmd) = game.limit_request.take()
-        && game.party_limit.is_none()
+    if let Some(cmd) = game.limits.limit_request.take()
+        && game.limits.party_limit.is_none()
         && let Err(e) = party_limit::start(&mut game, cmd, tick)
     {
         game.event(
@@ -2226,7 +2229,8 @@ pub fn bound_world(
 /// put-away here: after a battle he keeps it in hand, lowered.
 pub(super) fn keyblade_tick(game: &mut Game, tick: u64) {
     let p = &game.sora.player;
-    if game.party_limit.is_some() || game.replica || summon::sora_camera_pose(game).is_some() {
+    if game.limits.party_limit.is_some() || game.replica || summon::sora_camera_pose(game).is_some()
+    {
         game.sora.player.weapon = player::party_motion::WeaponDraw {
             shown: game.sora.player.armed,
             alpha: 1.,

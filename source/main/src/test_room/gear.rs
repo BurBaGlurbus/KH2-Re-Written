@@ -88,9 +88,10 @@ impl Game {
     /// status totals and moves the combat numbers by what changed.
     pub fn refresh_gear(&mut self) {
         let new = self
+            .sora_record
             .ability_source
-            .gear(&self.equipment, self.form_weapon());
-        let old = self.gear;
+            .gear(&self.sora_record.equipment, self.form_weapon());
+        let old = self.sora_record.gear;
         if new == old {
             return;
         }
@@ -101,7 +102,7 @@ impl Game {
             v.target.defense += i32::from(new.defense) - i32::from(old.defense);
             v.target.weakness = new.resist.map(i32::from);
         }
-        self.gear = new;
+        self.sora_record.gear = new;
         self.event(
             serde_json::json!({"event":"equipment_stats","strength":new.strength,
             "magic":new.magic,"defense":new.defense,"ap":new.ap,"resist":new.resist}),

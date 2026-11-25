@@ -51,7 +51,8 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
                 .map(|m| m.kind.character)
                 .find(|&c| c > 3);
             let command = guest.and_then(|c| {
-                game.party_limits
+                game.limits
+                    .party_limits
                     .limits
                     .iter()
                     .find(|l| l.row.members[0] == c)
@@ -60,7 +61,7 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
             let p = &mut game.sora.player;
             p.mp.cur = p.mp.max;
             p.mp_charging = false;
-            game.limit_request = command;
+            game.limits.limit_request = command;
             let party: Vec<_> = game
                 .party
                 .iter()
@@ -77,10 +78,11 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
     if tick > LIMIT
         && tick.is_multiple_of(8)
         && game
+            .limits
             .party_limit
             .as_ref()
             .is_some_and(|r| tick > r.last_reaction + QUIET)
     {
-        game.limit_decide = Some(0);
+        game.limits.limit_decide = Some(0);
     }
 }

@@ -67,7 +67,7 @@ impl ChangeIn {
 
 /// A limit runs (FUN_1403d8ad0: the limit object, DAT_142a24cc0).
 pub fn limit_running(game: &Game) -> bool {
-    game.party_limit.is_some() || game.drive.as_ref().is_some_and(|d| d.limit_running)
+    game.limits.party_limit.is_some() || game.drive.as_ref().is_some_and(|d| d.limit_running)
 }
 
 /// FUN_1403e8f30: no limit running, a reserve in the world's row, and no
