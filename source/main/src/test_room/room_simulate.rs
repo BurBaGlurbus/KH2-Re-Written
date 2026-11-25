@@ -845,6 +845,28 @@ pub fn simulate(
     {
         game.sora.player.tour_drop(t.at, t.yaw);
     }
+    // [Tour aid] `KH2RW_TOUR_RIDE=<tick>,<actor>[,<stick from>]`: on `tick`
+    // Sora is dropped 60 above the middle of the actor's largest floor
+    // polygon, to ride its meshes; from `stick from` the stick pushes
+    // forward, toward an edge.
+    let tour_ride = tour_ride();
+    if let Some((at, actor, _)) = tour_ride
+        && tick == at
+        && let RoomWorld::Map(map) = &game.world
+    {
+        let point = map.collider_floor_point(actor);
+        if let Some([x, y, z]) = point {
+            let yaw = game.sora.player.yaw;
+            game.sora.player.tour_drop([x, y + 60., z], yaw);
+        }
+        let record =
+            serde_json::json!({"event":"tour_ride_drop","tick":tick,"actor":actor,"at":point});
+        game.event(record);
+    }
+    let stick = match tour_ride {
+        Some((_, _, Some(from))) if tick >= from => Vec2::Y,
+        _ => stick,
+    };
     let stick = match tour_hang {
         Some(t) if (t.climb..t.climb + 10).contains(&tick) => Vec2::Y,
         _ => stick,
@@ -1387,20 +1409,33 @@ pub fn simulate(
                 ..
             } = &mut *game;
             // FUN_1403b89a0 -> FUN_14040a0a0: standing on an object's mesh,
-            // its last move carries Sora along and turns him with it.
+            // its last move carries Sora along and turns him with it. The
+            // carry is FUN_1403b9090's own argument, not part of the push.
+            sora.player.ride_carry = [0.; 3];
+            if let RoomWorld::Map(map) = world
+                && let Ok(mut s) = map.ride_log.solve.lock()
+            {
+                *s = None;
+            }
             if let RoomWorld::Map(map) = world
                 && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
             {
-                sora.player.push[0] += carry.x;
-                sora.player.push[1] += carry.y;
-                sora.player.push[2] += carry.z;
+                sora.player.ride_carry = carry.to_array();
                 sora.player.yaw += turn;
                 rode = Some((carry, turn));
             }
             let step = sora.player.tick(&input, params, clips, world);
             if let Some((carry, turn)) = rode {
+                let (on, solve) = match &game.world {
+                    RoomWorld::Map(map) => {
+                        let solve = map.ride_log.solve.lock().ok().and_then(|s| *s);
+                        (map.riding(), solve)
+                    }
+                    RoomWorld::Triangles(_) => (None, None),
+                };
                 let record = serde_json::json!({"event":"sora_rides","tick":tick,
-                    "carry":carry.to_array(),"turn":turn});
+                    "carry":carry.to_array(),"turn":turn,"on":on,"solve":solve,
+                    "position":game.sora.player.position,"air":game.sora.player.in_air()});
                 game.event(record);
             }
             step

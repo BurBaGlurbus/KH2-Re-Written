@@ -566,6 +566,32 @@ pub trait World {
             on_floor: false,
         }
     }
+
+    /// [`World::collide`] for a body standing on an object's mesh:
+    /// FUN_1403b9090 takes the ride's displacement (FUN_14040a0a0, `carry`)
+    /// apart from the move and the push, and adds it only after a grounded
+    /// move is turned into the floor plane. A world without object meshes
+    /// adds it to the move.
+    fn collide_riding(
+        &self,
+        start: Vec3,
+        displacement: Vec3,
+        carry: Vec3,
+        airborne: bool,
+        body: &Body,
+    ) -> Collided {
+        let d = [0, 1, 2].map(|i| displacement[i] + carry[i]);
+        self.collide(start, d, airborne, body)
+    }
+
+    /// The last solve's floor came from an object's mesh (CB+0x78), the
+    /// landing's included. FUN_1403b9090 runs every tick, so a body standing
+    /// still there is still solved: that solve names the mesh ridden
+    /// (FUN_140409e70) and carries the body on the next one. A world without
+    /// object meshes never has one.
+    fn last_floor_on_object(&self) -> bool {
+        false
+    }
 }
 
 /// The ledge hang in progress (`YS::ACTION_HANG`).
@@ -702,6 +728,15 @@ pub struct Player {
     /// climbing root does, and gravity holds as under a no-gravity range.
     /// The game's own moves never set it. [rewrite design]
     pub move_hover: bool,
+    /// The ridden mesh's carry for the next tick (FUN_14040a0a0, the fourth
+    /// argument of FUN_1403b9090): kept apart from the move and the push so
+    /// that it joins the move after the floor projection and stays out of
+    /// a walk-off's velocity; taken once.
+    pub ride_carry: [f32; 3],
+    /// The last solve stood the body on an object's mesh
+    /// ([`World::last_floor_on_object`]): a still body there is solved
+    /// every tick.
+    pub(crate) on_object: bool,
     /// Lion Sora's dash numbers: set while the body is kind 7 (P_LK100),
     /// None otherwise.
     pub lion_tuning: Option<lion::Tuning>,
@@ -890,6 +925,8 @@ impl Player {
             hang: None,
             push: [0.; 3],
             move_hover: false,
+            ride_carry: [0.; 3],
+            on_object: false,
             lion_tuning: None,
             lion: None,
             merman_tuning: None,

@@ -676,25 +676,39 @@ impl Player {
                 None => self.knock = None,
             }
         }
+        // FUN_1403b9090's own move (param_2): before the push and the ride.
+        let own = disp;
         let push = std::mem::take(&mut self.push);
         disp[0] += push[0];
         disp[1] += push[1];
         disp[2] += push[2];
+        let carry = std::mem::take(&mut self.ride_carry);
         let airborne = self.in_air();
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
-        // A ride's vertical carry (FUN_14040a0a0) moves a body that stands.
-        if airborne || disp[0] != 0. || disp[2] != 0. || push[1] != 0. {
+        // A ride's carry (FUN_14040a0a0) moves a body that stands still,
+        // vertically as well; a still body on an object's mesh is solved
+        // all the same (FUN_1403b9090 runs every tick), which starts the
+        // ride the tick after a landing.
+        if airborne
+            || disp[0] != 0.
+            || disp[2] != 0.
+            || push[1] != 0.
+            || carry != [0.; 3]
+            || self.on_object
+        {
             let body = Body {
                 radius: p.radius,
                 height: p.height,
                 step: p.step_height,
             };
-            let moved = world.collide(self.position, disp, airborne, &body);
+            let moved = world.collide_riding(self.position, disp, carry, airborne, &body);
+            self.on_object = world.last_floor_on_object();
             // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
-            // SSTM +0x00 of its rise bumped the head.
-            self.head_bump = disp[1] > 0.
-                && (moved.position[1] - self.position[1]) / disp[1] < self.ceiling_stop;
+            // SSTM +0x00 of its rise bumped the head; the ride counts in both.
+            let rise = disp[1] + carry[1];
+            self.head_bump =
+                rise > 0. && (moved.position[1] - self.position[1]) / rise < self.ceiling_stop;
             self.position = moved.position;
             // An attack that hops from the ground (FUN_1403d78d0 → the
             // mode's jump slot) enters mode 1 at the arc's start; the mode's
@@ -743,15 +757,17 @@ impl Player {
                 }
             } else if !airborne && !moved.on_floor {
                 // Walked off a ledge: fall keeping this tick's horizontal
-                // displacement, capped at 8 per tick, as the velocity.
-                let h = disp[0].hypot(disp[2]);
+                // own move, capped at 8 per tick, as the velocity
+                // (FUN_1403b9090's leave branch reads param_2, without the
+                // push or the ride).
+                let h = own[0].hypot(own[2]);
                 let k = if h > WALK_OFF_SPEED {
                     WALK_OFF_SPEED / h
                 } else {
                     1.
                 };
                 let dashing = self.lion.is_some();
-                self.drop_off([disp[0] * k, disp[2] * k], &mut step);
+                self.drop_off([own[0] * k, own[2] * k], &mut step);
                 // FUN_1404240e0: off a ledge in the dash, ACTION_LKDASH_JUMP
                 // with the fall motion.
                 if dashing && let Some(l) = self.lion.as_mut() {

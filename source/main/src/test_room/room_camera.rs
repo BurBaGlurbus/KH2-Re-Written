@@ -102,6 +102,25 @@ fn tour_views() -> &'static [[f32; 4]] {
     })
 }
 
+/// `KH2RW_TOUR_RIDE=<tick>,<actor>[,<stick from>]` [tour aid]: when the
+/// ride tour drops Sora onto an actor's meshes, which actor, and from when
+/// the stick pushes forward.
+pub(super) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
+    static RIDE: std::sync::OnceLock<Option<(u64, u64, Option<u64>)>> = std::sync::OnceLock::new();
+    *RIDE.get_or_init(|| {
+        let v = std::env::var("KH2RW_TOUR_RIDE").ok()?;
+        let n: Vec<u64> = v
+            .split(',')
+            .map(|s| s.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        match n[..] {
+            [tick, actor] => Some((tick, actor, None)),
+            [tick, actor, from] => Some((tick, actor, Some(from))),
+            _ => None,
+        }
+    })
+}
+
 /// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
 /// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
 /// each change.

@@ -89,6 +89,25 @@ impl World for RoomWorld {
             RoomWorld::Map(w) => w.collide(start, displacement, airborne, body),
         }
     }
+    fn collide_riding(
+        &self,
+        start: player::Vec3,
+        displacement: player::Vec3,
+        carry: player::Vec3,
+        airborne: bool,
+        body: &player::Body,
+    ) -> player::Collided {
+        match self {
+            RoomWorld::Triangles(w) => w.collide_riding(start, displacement, carry, airborne, body),
+            RoomWorld::Map(w) => w.collide_riding(start, displacement, carry, airborne, body),
+        }
+    }
+    fn last_floor_on_object(&self) -> bool {
+        match self {
+            RoomWorld::Triangles(_) => false,
+            RoomWorld::Map(w) => w.last_floor_on_object(),
+        }
+    }
 }
 
 /// Window art, font, text colour and the Talk label for field talks.
