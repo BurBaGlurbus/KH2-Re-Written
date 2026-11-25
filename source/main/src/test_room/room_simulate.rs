@@ -1059,6 +1059,62 @@ fn field_after_step(
     }
 }
 
+/// Sora's own step (no hook moves him): an object's mesh under him carries
+/// and turns him first (FUN_1403b89a0 -> FUN_14040a0a0), then his update.
+fn sora_own_step(game: &mut Game, input: &Input, tick: u64) -> player::Step {
+    let mut rode = None;
+    let Game {
+        sora,
+        params,
+        clips,
+        world,
+        ..
+    } = &mut *game;
+    // FUN_1403b89a0 -> FUN_14040a0a0: standing on an object's mesh,
+    // its last move carries Sora along and turns him with it. The
+    // carry is FUN_1403b9090's own argument, not part of the push.
+    sora.player.ride_carry = [0.; 3];
+    if let RoomWorld::Map(map) = world
+        && let Ok(mut s) = map.ride_log.solve.lock()
+    {
+        *s = None;
+        map.ride_log
+            .edge_refused
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let RoomWorld::Map(map) = world
+        && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
+    {
+        sora.player.ride_carry = carry.to_array();
+        sora.player.yaw += turn;
+        rode = Some((carry, turn));
+    }
+    let step = sora.player.tick(input, params, clips, world);
+    // [Log] FUN_1403bab20 held Sora at an edge this tick off a ride
+    // (a range 0x1d, a knock-slide); a ride's own refusals are in
+    // `sora_rides`.
+    if rode.is_none() && player::World::last_edge_refused(&game.world) {
+        let p = &game.sora.player;
+        let record = serde_json::json!({"event":"sora_edge_held","tick":tick,
+            "position":p.position,"knock":p.knock.is_some()});
+        game.event(record);
+    }
+    if let Some((carry, turn)) = rode {
+        let (on, solve) = match &game.world {
+            RoomWorld::Map(map) => {
+                let solve = map.ride_log.solve.lock().ok().and_then(|s| *s);
+                (map.riding(), solve)
+            }
+            RoomWorld::Triangles(_) => (None, None),
+        };
+        let record = serde_json::json!({"event":"sora_rides","tick":tick,
+            "carry":carry.to_array(),"turn":turn,"on":on,"solve":solve,
+            "position":game.sora.player.position,"air":game.sora.player.in_air()});
+        game.event(record);
+    }
+    step
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1596,57 +1652,7 @@ pub fn simulate(
         } else if let Some(step) = (room_hooks.sora_step)(&mut game, &input, buttons, tick) {
             step
         } else {
-            let mut rode = None;
-            let Game {
-                sora,
-                params,
-                clips,
-                world,
-                ..
-            } = &mut *game;
-            // FUN_1403b89a0 -> FUN_14040a0a0: standing on an object's mesh,
-            // its last move carries Sora along and turns him with it. The
-            // carry is FUN_1403b9090's own argument, not part of the push.
-            sora.player.ride_carry = [0.; 3];
-            if let RoomWorld::Map(map) = world
-                && let Ok(mut s) = map.ride_log.solve.lock()
-            {
-                *s = None;
-                map.ride_log
-                    .edge_refused
-                    .store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            if let RoomWorld::Map(map) = world
-                && let Some((carry, turn)) = map.ride(Vec3::from_array(sora.player.position))
-            {
-                sora.player.ride_carry = carry.to_array();
-                sora.player.yaw += turn;
-                rode = Some((carry, turn));
-            }
-            let step = sora.player.tick(&input, params, clips, world);
-            // [Log] FUN_1403bab20 held Sora at an edge this tick off a ride
-            // (a range 0x1d, a knock-slide); a ride's own refusals are in
-            // `sora_rides`.
-            if rode.is_none() && player::World::last_edge_refused(&game.world) {
-                let p = &game.sora.player;
-                let record = serde_json::json!({"event":"sora_edge_held","tick":tick,
-                    "position":p.position,"knock":p.knock.is_some()});
-                game.event(record);
-            }
-            if let Some((carry, turn)) = rode {
-                let (on, solve) = match &game.world {
-                    RoomWorld::Map(map) => {
-                        let solve = map.ride_log.solve.lock().ok().and_then(|s| *s);
-                        (map.riding(), solve)
-                    }
-                    RoomWorld::Triangles(_) => (None, None),
-                };
-                let record = serde_json::json!({"event":"sora_rides","tick":tick,
-                    "carry":carry.to_array(),"turn":turn,"on":on,"solve":solve,
-                    "position":game.sora.player.position,"air":game.sora.player.in_air()});
-                game.event(record);
-            }
-            step
+            sora_own_step(&mut game, &input, tick)
         }
     };
     // A captor's land motion on touching down (sora_capture.rs).
