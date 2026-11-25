@@ -17,6 +17,18 @@ pub mod motion {
     pub const LEAN_LEFT: u16 = 0x97;
     pub const LEAN_RIGHT: u16 = 0x98;
     pub const CRASH: u16 = 0x1e;
+    /// The rider's commands' motions (TRPLAYER slot 39, FUN_140403550):
+    /// 0x191 swings 0xb8, or 0xb5 when the command manager's +0xb50 is
+    /// below zero; 0x192 swings 0xbc, or 0xbb below zero; 0x193 plays 0xbd
+    /// and 0x19a plays 0xbe.
+    pub const SWING: u16 = 0xb8;
+    pub const SWING_LEFT: u16 = 0xb5;
+    pub const SWEEP: u16 = 0xbc;
+    pub const SWEEP_LEFT: u16 = 0xbb;
+    pub const THIRD: u16 = 0xbd;
+    pub const FOURTH: u16 = 0xbe;
+    /// The command motions, in the kit beside the leans.
+    pub const COMMANDS: [u16; 6] = [SWING, SWING_LEFT, SWEEP, SWEEP_LEFT, THIRD, FOURTH];
     /// Motions in which FUN_1404216e0 holds the cycle still.
     pub const STOPPED: [u16; 2] = [0x10, 0x2c];
     /// Motions in which a glancing wall is fatal (0x1f, 0x20 and the hit
@@ -39,6 +51,27 @@ pub fn place_player(memt: u16, missions: impl IntoIterator<Item = u32>) -> u16 {
         crate::player_class::object::LIGHT_CYCLE as u16
     } else {
         memt
+    }
+}
+
+/// The rider's button rows (FUN_1403db140(obj, 9) -> FUN_1404060e0 case 9,
+/// table 0x1405cc4c8 of (command, selector)): 0x193 on selector 1, 0x192
+/// on 3 (Square), 0x191 on 4 (Cross). [I] Selector 1 is read as the Jump
+/// button, the one face button left.
+pub const BUTTON_ROWS: [(u16, u8); 3] = [(0x193, 1), (0x192, 3), (0x191, 4)];
+
+/// The motion command `command` plays (TRPLAYER slot 39, FUN_140403550);
+/// `side` is the command manager's +0xb50. [I] +0xb50 is read as the
+/// stick's sideways sign on the cycle.
+pub fn command_motion(command: u16, side: f32) -> Option<u16> {
+    match command {
+        0x191 if side < 0. => Some(motion::SWING_LEFT),
+        0x191 => Some(motion::SWING),
+        0x192 if side < 0. => Some(motion::SWEEP_LEFT),
+        0x192 => Some(motion::SWEEP),
+        0x193 => Some(motion::THIRD),
+        0x19a => Some(motion::FOURTH),
+        _ => None,
     }
 }
 

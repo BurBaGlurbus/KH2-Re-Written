@@ -63,8 +63,27 @@ impl Player {
         let x = input.direction[0] * c - input.direction[1] * s;
         let side = crate::player_class::light_cycle_request(x, 1.);
         let ended = self.frame >= self.clip(clips).end;
-        if current == motion::START && ended {
+        if (current == motion::START || motion::COMMANDS.contains(&current)) && ended {
             self.start(Action::Idle, &mut step);
+        }
+        // The button rows (mode 9): Cross 0x191, Square 0x192, Jump 0x193,
+        // each a motion of the rider's (FUN_1403c86a0, no blend) while no
+        // other command motion runs.
+        if current != motion::START && !motion::COMMANDS.contains(&self.motion_id(clips)) {
+            let pressed = light_cycle::BUTTON_ROWS
+                .iter()
+                .find(|&&(_, button)| match button {
+                    4 => input.attack,
+                    3 => input.guard,
+                    _ => input.jump,
+                });
+            if let Some(m) = pressed
+                .and_then(|&(command, _)| light_cycle::command_motion(command, x))
+                .filter(|&m| clips.scripted_clip(m).is_some())
+            {
+                self.start(Action::Scripted(m), &mut step);
+                self.blend = 0.;
+            }
         }
         let v = self.cycle.speed;
         let mut lean = None;
@@ -81,6 +100,7 @@ impl Player {
         }
         if let Some(m) = lean
             && current != motion::START
+            && !motion::COMMANDS.contains(&self.motion_id(clips))
             && self.command_window(clips)
         {
             let action = match m {

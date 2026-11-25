@@ -749,6 +749,12 @@ fn command_menu(
             _ => {}
         }
     }
+    // The Light Cycle's rider has button rows (mode 9, FUN_1404060e0):
+    // Cross is command 0x191 itself, not the deck's top row
+    // (`player::light_cycle::BUTTON_ROWS`).
+    if game.sora.player.cycle_tuning.is_some() {
+        attack = decide;
+    }
     MenuTick {
         attack,
         sub_was_open,

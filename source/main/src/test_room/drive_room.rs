@@ -789,16 +789,19 @@ impl FormSources {
                 } else if player::player_class::Class::of_object(object.object_id)
                     == player::player_class::Class::LightCycle
                 {
-                    // The rider's start, leans, crash and fragile motions.
+                    // The rider's start, leans, crash and fragile motions,
+                    // and his commands' motions.
                     use player::light_cycle::motion;
-                    vec![
+                    let mut extra = vec![
                         motion::START,
                         motion::LEAN_LEFT,
                         motion::LEAN_RIGHT,
                         motion::CRASH,
                         0x1f,
                         0x20,
-                    ]
+                    ];
+                    extra.extend(motion::COMMANDS);
+                    extra
                 } else if player::player_class::Class::of_object(object.object_id)
                     == player::player_class::Class::Merman
                 {

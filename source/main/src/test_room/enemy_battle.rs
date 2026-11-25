@@ -1572,6 +1572,17 @@ pub fn tick(
             continue;
         }
         battle.started = true;
+        // On the Light Cycle the riders' places every second, beside
+        // Sora's (the race's runs read them).
+        if game.sora.player.cycle_tuning.is_some() && tick % 60 == 0 {
+            let (at, hp, sora) = (
+                battle.brain.position(),
+                battle.brain.hp(),
+                game.sora.player.position,
+            );
+            game.event(serde_json::json!({"event":"cycle_rider","tick":tick,
+                "actor":actor.id,"position":at,"hp":hp,"sora":sora}));
+        }
         // A summon's call stops the enemies until it is out
         // (FUN_1403b4320 from FUN_1403de460, FUN_1403baad0).
         battle.paused = actor.paused

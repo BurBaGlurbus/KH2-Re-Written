@@ -124,6 +124,18 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         if game.unattended.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
             // The talk room's and the townspeople's unattended runs stand still.
             (Vec2::ZERO, false, false)
+        } else if let Some(every) = game
+            .sora
+            .player
+            .cycle_tuning
+            .and_then(|_| visual::env::var("KH2RW_CYCLE_ATTACK"))
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+        {
+            // `KH2RW_CYCLE_ATTACK=<n>` [Test]: on the Light Cycle, Cross
+            // every n ticks and the autoplay's stick.
+            let (stick, jump, _) = autoplay_input(tick);
+            (stick, jump, tick % every == 0)
         } else {
             autoplay_input(tick)
         }
