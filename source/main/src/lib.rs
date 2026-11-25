@@ -14,6 +14,7 @@ pub mod cutscene;
 pub mod early_renderer;
 pub mod ending;
 pub mod event_log;
+pub mod fx_host;
 pub mod game_settings;
 pub mod gummi_flight;
 pub mod host;

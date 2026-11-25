@@ -11,6 +11,7 @@
 //! (cutscene::frame).
 use super::ActorRuntime;
 use super::load::{EffectFiles, EventCrowd, FrameTrigger};
+use crate::fx_host::layer_rank;
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::{
@@ -58,16 +59,6 @@ struct Running {
 struct Pose {
     root: Mat4,
     bones: Vec<Mat4>,
-}
-
-/// The exe's draw order key (FUN_1402c2720/c27a0, direction inferred):
-/// odd layers behind everything, even layers in front, 0 by depth.
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
 }
 
 /// An actor's scene-space pose at `frame`, as the presenter poses it.

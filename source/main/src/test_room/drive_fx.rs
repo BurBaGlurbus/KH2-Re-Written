@@ -18,6 +18,7 @@ use super::clip_poses::ClipPoses;
 use super::room_area::{AreaRes, SceneRoot, from_world, to_world};
 use super::room_simulate::game_view;
 use super::room_state::{CameraOnly, CameraRig, Game};
+use crate::fx_host::{layer_rank, scene_to_effect as to_game, unit_axes};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::object_effect;
@@ -378,22 +379,6 @@ impl MotionEnd {
     }
 }
 
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0, as the event presenter ranks them).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
-}
-
-/// Scene matrix into the test room's game space (scene = (x, −y, −z)).
-fn to_game(m: Mat4) -> Mat {
-    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
-    (flip * m * flip).to_cols_array_2d()
-}
-
 #[derive(Resource, Default)]
 pub struct DriveFx {
     common: Option<Arc<Dpd>>,
@@ -667,16 +652,6 @@ pub fn slot_matrix(bone: Mat4, reach: f32, code: i16) -> Mat4 {
     let mut m = bone;
     m.w_axis = bone.transform_point3(Vec3::X * along).extend(1.);
     m
-}
-
-/// Axes without their scale.
-fn unit_axes(m: &Mat) -> Mat {
-    let mut out = *m;
-    for axis in out.iter_mut().take(3) {
-        let v = Vec3::new(axis[0], axis[1], axis[2]).normalize_or_zero();
-        *axis = [v.x, v.y, v.z, axis[3]];
-    }
-    out
 }
 
 impl SoraPose {

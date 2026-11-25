@@ -20,6 +20,7 @@
 use super::room_area::{SceneRoot, from_world};
 use super::room_simulate::game_view;
 use super::room_state::{CameraRig, Game};
+use crate::fx_host::{layer_rank, scene_to_effect as to_effect};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::object_effect;
@@ -51,22 +52,6 @@ struct BatchKey {
     blend: Blend,
     repeat: bool,
     layer: i8,
-}
-
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
-}
-
-/// Scene matrix into the effect space (x, −y, −z).
-fn to_effect(m: Mat4) -> Mat {
-    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
-    (flip * m * flip).to_cols_array_2d()
 }
 
 /// A simulation position in the effect space.

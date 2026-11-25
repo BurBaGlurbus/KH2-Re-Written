@@ -19,6 +19,7 @@
 //! room's object effects (`test_room/drive_fx.rs`): the PC's texture for
 //! each TEX0 ([`visual::effect_draw`]; the element's own textures shadow
 //! `effect/texcommon.dpd`), OMD model draws, and blend and layer batches.
+use crate::fx_host::{layer_rank, unit_axes};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::object_effect::{self, Dpd, OmdHeader, OmdMesh, Pax};
@@ -79,16 +80,6 @@ struct Bind {
 /// `DAT_1406239f8`).
 const BOUND_WAIT: f32 = 0.1;
 
-/// Axes without their scale.
-fn unit_axes(m: &Mat) -> Mat {
-    let mut out = *m;
-    for axis in out.iter_mut().take(3) {
-        let v = Vec3::new(axis[0], axis[1], axis[2]).normalize_or_zero();
-        *axis = [v.x, v.y, v.z, axis[3]];
-    }
-    out
-}
-
 /// FUN_1402c49d0: a bound element's matrix on its bone's (engine space).
 /// The element's translation goes through the bone; the rotation follows
 /// the bone's unless only its position binds (flag 4); the element's own
@@ -147,16 +138,6 @@ struct Running {
     sound_started: bool,
     /// +0xc bit 23 (FUN_1402bebb0): stepped, not drawn, its sound muted.
     hidden: bool,
-}
-
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
 }
 
 /// The camera's view matrix in engine world space (Y down), in the effect
