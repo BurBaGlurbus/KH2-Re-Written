@@ -121,6 +121,13 @@ fn in_frame(m: &gummi::rail::Matrix, p: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|k| p[0] * m[0][k] + p[1] * m[1][k] + p[2] * m[2][k] + m[3][k])
 }
 
+/// A stage point in the rail frame's own space ([I] the frame's basis
+/// rows taken as orthonormal).
+fn from_frame(m: &gummi::rail::Matrix, p: [f32; 3]) -> [f32; 3] {
+    let q = [p[0] - m[3][0], p[1] - m[3][1], p[2] - m[3][2]];
+    std::array::from_fn(|k| q[0] * m[k][0] + q[1] * m[k][1] + q[2] * m[k][2])
+}
+
 /// The devices' buttons and left stick (the unattended script's instead,
 /// in `tick`).
 fn read_input(
@@ -321,10 +328,20 @@ fn tick(mut flight: ResMut<Flight>) {
     }
     for damage in struck {
         let tick = f.tick;
+        let hp = f.ship.hp.map(|h| (h.hp, h.max, h.kind, h.low()));
         f.log.push(
             serde_json::json!({"event":"gummi_ship_hit","tick":tick,"damage":damage,
-            "hits":f.ship.hits_taken,"damage_total":f.ship.damage_taken}),
+            "hits":f.ship.hits_taken,"damage_total":f.ship.damage_taken,"hp":hp}),
         );
+    }
+    // The ship destroyed (flag 0x10, FUN_14020fdc0(6)): the flight ends.
+    // [Not built] The failure's screens.
+    if f.ship.state == gummi::ship::State::Dead {
+        let tick = f.tick;
+        f.log
+            .push(serde_json::json!({"event":"gummi_ship_destroyed","tick":tick}));
+        f.finished = true;
+        return;
     }
     if f.tick.is_multiple_of(30) {
         let tick = f.tick;
@@ -460,7 +477,9 @@ fn finish(
     }
     // [Not built] The flight's score and medals; the destroyed count is the
     // script's.
-    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {
+    // A destroyed ship hands back no result.
+    let destroyed = flight.ship.state == gummi::ship::State::Dead;
+    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() && !destroyed {
         let mut args = vec![
             "wm".to_owned(),
             flight.root.to_string_lossy().into_owned(),
@@ -490,6 +509,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let (mut route, mut level, mut ex) = (1u8, 1u8, false);
     let mut back = Vec::new();
     let mut autoplay = None;
+    // [I] The chosen ship (DAT_140aef488.., a saved blueprint) is not read:
+    // `--ship <n>` takes `gumimenu/planset.bin` entry n, 0 when not given.
+    let mut ship_plan = 0usize;
     let mut captures = vec![60, 600, 1800, 3600, 6000];
     let mut options = args[2..].iter();
     while let Some(option) = options.next() {
@@ -504,6 +526,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some("--route") => route = value()?.parse()?,
             Some("--level") => level = value()?.parse()?,
             Some("--ex") => ex = true,
+            Some("--ship") => ship_plan = value()?.parse()?,
             Some("--wm") => back.push(value()?),
             Some("--autoplay") => autoplay = Some(PathBuf::from(value()?)),
             Some("--captures") => {
@@ -638,6 +661,17 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         enemy_param.len()
     );
     let programs = enemy_programs(&mut library, &stage);
+    // FUN_1401fb8b0 -> FUN_14052e5d0: the ship's HP from its blueprint.
+    let ship_hp = (|| -> Option<i32> {
+        let plans = library.read("gumimenu/planset.bin").ok()?;
+        let table = data::bar::read_bar(&plans).ok()?;
+        let e = table.entries.get(ship_plan)?;
+        let plan = plans.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
+        let deco = library.read("gumibattle/decogumiparam.bin").ok()?;
+        data::gummi_table::blueprint_hp(plan, &blocks, &deco)
+    })();
+    eprintln!("Gummi ship: planset entry {ship_plan}, HP {ship_hp:?}");
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
@@ -672,7 +706,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 progress: 0.,
                 view: None,
                 frame: None,
-                ship: Ship::default(),
+                ship: Ship {
+                    hp: ship_hp.map(gummi::ship::Hp::new),
+                    ..Ship::default()
+                },
                 param,
                 missile,
                 enemy_missiles,
@@ -843,6 +880,7 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
 fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rail::Frame) {
     let ship = ship_place(f, frame);
     let on_rail = |p| in_frame(&frame.matrix, p);
+    let to_rail = |p| from_frame(&frame.matrix, p);
     let s = &mut f.script;
     let mut view = gummi::script::Frame {
         enemy: &mut s.enemies[enemy],
@@ -850,6 +888,7 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
         frame_time: 1.,
         paths: &s.paths,
         on_rail: &on_rail,
+        to_rail: &to_rail,
         rng: &mut f.rng,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
@@ -876,6 +915,7 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
     });
     for (enemy, s) in &mut scripted {
         let on_rail = |p| in_frame(&frame.matrix, p);
+        let to_rail = |p| from_frame(&frame.matrix, p);
         let script = &mut f.script;
         let mut view = gummi::script::Frame {
             enemy: &mut script.enemies[*enemy],
@@ -883,6 +923,7 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
             frame_time: 1.,
             paths: &script.paths,
             on_rail: &on_rail,
+            to_rail: &to_rail,
             rng: &mut f.rng,
         };
         let events = s.tick(&mut view);

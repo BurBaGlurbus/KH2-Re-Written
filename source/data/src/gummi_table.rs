@@ -227,3 +227,46 @@ pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
         })
         .collect()
 }
+
+/// FUN_14052e5d0: a ship blueprint's HP. The blueprint (a `gumimenu/
+/// planset.bin` entry, or a saved ship) counts its blocks at +8 and +0xa
+/// and keeps them 4 bytes each from +0xd8's offset; each block's first byte
+/// is a record of `gumimenu/gumiblockdata.bin` (0x80 bytes after a u32
+/// count; FUN_1405293d0), whose +2 is the block's kind. The kind's
+/// `gumibattle/decogumiparam.bin` record (0x40 bytes, FUN_140528c90) has
+/// the HP at +4. A block of kind 0x269 makes the HP 1. `None` when a block
+/// is outside the tables.
+pub fn blueprint_hp(blueprint: &[u8], blockdata: &[u8], deco: &[u8]) -> Option<i32> {
+    let short = |b: &[u8], at: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    };
+    let count = usize::try_from(short(blueprint, 8)?).ok()?
+        + usize::try_from(short(blueprint, 0xa)?).ok()?;
+    let at = u32::from_le_bytes(blueprint.get(0xd8..0xdc)?.try_into().ok()?) as usize;
+    let blocks = u32::from_le_bytes(blockdata.get(..4)?.try_into().ok()?) as usize;
+    let kinds: Vec<(i32, i16)> = records(deco, 0x40)?
+        .map(|r| {
+            Some((
+                i32::from_le_bytes(r.get(..4)?.try_into().ok()?),
+                short(r, 4)?,
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let mut hp = 0i32;
+    for k in 0..count {
+        let index = usize::from(*blueprint.get(at + 4 * k)?);
+        if index >= blocks {
+            return None;
+        }
+        let record = blockdata.get(4 + 0x80 * index..4 + 0x80 * (index + 1))?;
+        let kind = i32::from(u16::from_le_bytes(record.get(2..4)?.try_into().ok()?));
+        if kind == 0x269 {
+            return Some(1);
+        }
+        hp += kinds
+            .iter()
+            .find(|r| r.0 == kind)
+            .map_or(0, |r| i32::from(r.1));
+    }
+    Some(hp)
+}

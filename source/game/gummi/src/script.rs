@@ -20,12 +20,15 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 27] = [
+pub const BUILT: [(u16, u16, u32); 30] = [
     (0, 3, 0x4000_0000),
     (0, 16, 0x4000_0001),
     (0, 17, 0x4000_0001),
     (0, 18, 0x4000_0002),
+    (3, 18, 0x4000_0002),
     (3, 66, 0x4000_0001),
+    (3, 69, 0x4000_0001),
+    (3, 80, 0x4000_0001),
     (3, 96, 0x1),
     (3, 129, 0x4),
     (3, 4, 0x4000_0002),
@@ -177,6 +180,8 @@ pub struct State {
     pub fired: u32,
     /// 3:96: obj+0x48 zeroed.
     pub stopped: bool,
+    /// obj+0x48: 3:18's direction and value.
+    pub velocity: [f32; 4],
 }
 
 /// What one run did, for the flight's log.
@@ -205,8 +210,9 @@ pub struct Frame<'a> {
     pub frame_time: f32,
     /// Script table 2.
     pub paths: &'a [crate::path::Path],
-    /// The rail's frame to the stage's (a path with flags bit 0).
+    /// The rail's frame to the stage's (a path with flags bit 0), and back.
     pub on_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
+    pub to_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
     /// The scripts' shared random generator (DAT_1407535c0).
     pub rng: &'a mut enemy::world::Lcg,
 }
@@ -535,7 +541,30 @@ impl Calls<'_, '_> {
                 args[0] = Slot::address(CELL);
             }
             // FUN_1401e7240: obj+0x48 scaled by 0.
-            96 => self.state.stopped = true,
+            96 => {
+                self.state.stopped = true;
+                self.state.velocity = [0.; 4];
+            }
+            // FUN_1401e7110: obj+0x48 = the facing (obj+0x28), its +0x54
+            // (the fourth lane) the given value, which it answers.
+            // [U] What the object's update does with obj+0x48 is not traced:
+            // the object does not move by it.
+            18 => {
+                let v = float(args[1]);
+                let f = self.state.facing;
+                self.state.velocity = [f[0], f[1], f[2], v];
+                self.state.stopped = false;
+                args[0] = Slot::float(v);
+            }
+            // FUN_140227180 -> FUN_1401e6c20: the place in the rail's frame
+            // (FUN_1401e8300(·, 0) for an object not on it).
+            69 => {
+                let p = (self.frame.to_rail)(self.frame.enemy.position);
+                self.cell = [p[0], p[1], p[2], 1.];
+                args[0] = Slot::address(CELL);
+            }
+            // FUN_140227430: the spawn block's +0x14.
+            80 => args[0] = self.param_float(0x14),
             // FUN_140227790 -> FUN_140216ab0 (id, then the third and second
             // arguments).
             129 => {

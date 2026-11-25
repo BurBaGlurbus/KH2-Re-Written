@@ -192,6 +192,56 @@ pub struct Ship {
     /// read).
     pub hits_taken: u32,
     pub damage_taken: i32,
+    /// obj+0x570: the HP, when the ship's blueprint was read.
+    pub hp: Option<Hp>,
+}
+
+/// The ship's HP (obj+0x570 + 8 / +0xc).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hp {
+    pub hp: f32,
+    pub max: i32,
+    /// +0x50: the last hit's kind (FUN_140225e60: 2 light, 3, 4 heavy).
+    pub kind: u8,
+}
+
+/// DAT_1406239f8, DAT_1405b1d8c and DAT_140623a28: the hit kinds' and the
+/// low-HP warning's shares of the maximum.
+pub const HIT_LIGHT: f32 = 0.1;
+pub const HIT_HEAVY: f32 = 0.4;
+pub const LOW_HP: f32 = 0.3;
+
+impl Hp {
+    /// FUN_140225d00 from zero: at least 1.
+    pub fn new(sum: i32) -> Self {
+        let max = sum.max(1);
+        Hp {
+            hp: max as f32,
+            max,
+            kind: 0,
+        }
+    }
+
+    /// FUN_140225e60: false once the HP is gone.
+    pub fn damage(&mut self, damage: i32) -> bool {
+        let light = (self.max as f32 * HIT_LIGHT) as i32;
+        self.kind = if damage < light {
+            2
+        } else {
+            3 + u8::from((self.max as f32 * HIT_HEAVY) as i32 <= damage)
+        };
+        self.hp -= damage as f32;
+        if self.hp <= 0. {
+            self.hp = 0.;
+            return false;
+        }
+        true
+    }
+
+    /// FUN_140226260.
+    pub fn low(&self) -> bool {
+        self.hp <= self.max as f32 * LOW_HP
+    }
 }
 
 /// FUN_140225f10 / FUN_140226120: a stat's factor, `stat / 100 + 1`
@@ -319,6 +369,12 @@ impl Ship {
         self.invincible = p.hit_invincible;
         self.hits_taken += 1;
         self.damage_taken += damage;
+        // Flag 0x10 and FUN_14020fdc0(6): the ship is destroyed.
+        if let Some(hp) = self.hp.as_mut()
+            && !hp.damage(damage)
+        {
+            self.state = State::Dead;
+        }
         true
     }
 
