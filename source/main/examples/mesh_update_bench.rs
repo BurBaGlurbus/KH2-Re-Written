@@ -1,6 +1,6 @@
 //! CPU-only, generated-data comparison of animated vertex-buffer updates.
 //! Run with the same feature/profile as the build being investigated:
-//! cargo run -p main --example mesh_update_bench --release --features skate3 --locked
+//! cargo run -p main --example mesh_update_bench --release --locked
 use bevy::{mesh::VertexAttributeValues, prelude::*};
 use std::{hint::black_box, time::Instant};
 use visual::room::{mesh, update_positions};

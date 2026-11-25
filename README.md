@@ -42,7 +42,6 @@ How to install one, and how to make and export one from the template, is in [doc
 
 Made by TheGlurbus ([@BurBaGlurbus](https://github.com/BurBaGlurbus)).
 The game's file formats are read following [OpenKH](https://git.openkh.dev/).
-The optional skateboard mode uses [SK8-ENGINE/skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine).
 Everyone else whose work helped is in [CREDITS.md](CREDITS.md).
 
 This is an AI-written project: the code is written with Claude Code under the owner's direction, and playtested by the owner.
@@ -62,4 +61,3 @@ If you are a rights holder and have a concern about this project, please open an
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). Third-party notices are in [NOTICE](NOTICE).
-The skateboard crates in `source/extras/skateboard/engine/` are GPL-3.0, so a build with the `skate3` feature (the default `build.bat` build) is GPL-3.0 as a whole.

@@ -28,7 +28,6 @@ inside the visual folder because it draws what the game produces.
 | `source/audio/` | Mixing and sound output (waveOut on Windows, cpal elsewhere) | `audio` |
 | `source/data/` | Bounded readers for game packages, models, motion, images, text and sound | `data` |
 | `validation/` | Selected-install validation, hashing and manifest tools | `validation` |
-| `source/extras/` | Existing optional skateboard extension and its license boundary | See its README |
 | `tools/` | Build helpers and research/verification scripts | None |
 | `docs/` | Guides, evidence, scope, roadmap and acceptance records | None |
 
@@ -58,11 +57,6 @@ again with a program name, so there is no separate game or viewer executable.
 `source/visual/src/pause_menu.rs` and `pause_menu/`. The title state and title banner are
 `source/visual/src/title.rs` and `title_banner.rs`; `source/main/src/title.rs` assembles the title
 application. `source/visual/src/overlay.rs` and `overlay.wgsl` compose the 2D display.
-
-The optional Skate 3 code retains its upstream package names and GPL notices in
-`source/extras/skateboard/engine/`. It is existing extension code, not a roadmap for
-rewriting another collection game. The `skate3` feature remains opt-in for Cargo;
-`build.bat` enables it.
 
 ## Current limitations
 

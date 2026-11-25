@@ -1,5 +1,4 @@
-//! KH2's own skateboard in the field (issue #173; not the Skate 3 extra on
-//! J). The boards are the area's spawns of the F_TT010 objects (objentry
+//! KH2's own skateboard in the field (issue #173). The boards are the area's spawns of the F_TT010 objects (objentry
 //! 1451, 2074, 2240..2245); each offers Hop On (command 327) through its
 //! REACTION shape. Taking it runs what the board's script does on trigger
 //! 11 (capture motion 252, `skateboard_ride` 6:32, skateboard mode 1) and

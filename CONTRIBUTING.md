@@ -12,10 +12,9 @@ This repository rewrites Kingdom Hearts II Final Mix for Windows, reading the ow
 
 On Linux, `./build.sh` does what `build.bat` does; see [docs/LINUX.md](docs/LINUX.md). The Android test app has its own script, `tools/Build-Android.ps1`; see [docs/ANDROID.md](docs/ANDROID.md). The rest of this section describes Windows.
 
-Use `build.bat` for the optimized launcher with the optional `skate3` feature;
-it runs `powershell -NoProfile -File tools/Build-Launcher.ps1 -Skate3`. Without
-`-Skate3` the helper builds the plain KH2FM launcher, and `-Debug` uses the
-faster development profile. This builds one binary instead
+Use `build.bat` for the optimized launcher;
+it runs `powershell -NoProfile -File tools/Build-Launcher.ps1`, and `-Debug`
+uses the faster development profile. This builds one binary instead
 of every research probe. The helper prints the launcher path;
 add `-Timings` to write a Cargo report under `target/cargo-timings/`.
 Cargo cannot give a binary a name with a space, so the helper renames Cargo's
@@ -49,7 +48,7 @@ one of these adapters, remove its `test = false` entry in the crate manifest.
 The libraries, launcher and model inspector retain their actual tests.
 
 The generated-data CPU benchmark for animated mesh uploads is
-`cargo run -p main --example mesh_update_bench --release --features skate3 --locked`.
+`cargo run -p main --example mesh_update_bench --release --locked`.
 Use the same feature set as your regular build to reuse dependency artifacts.
 It compares vertex-buffer replacement with allocation reuse and checks exact
 packed vertex bytes. It does not measure whole-game FPS.
@@ -81,18 +80,8 @@ cargo run -p main --locked -- --frames 180
 ```
 
 The last command is the smoke run. These commands build the workspace's default
-members, which leave out the optional Skate 3 crates
-(`source/extras/skateboard/engine`). Those crates turn on extra features in
-crates Bevy shares, so building them beside the launcher would compile Bevy a
-second time. When a change touches the `skate3` feature or the skateboard
-crates, also run:
-
-```powershell
-cargo clippy --workspace --features main/skate3 --all-targets --locked -- -D warnings
-cargo test --workspace --features main/skate3 --locked
-```
-
-They use the same dependency builds as `tools/Build-Launcher.ps1 -Debug -Skate3`. Report a check you did not run as NOT RUN, not as passing.
+members, which leave out the Android app (`source/android`, built only by
+`tools/Build-Android.ps1`). Report a check you did not run as NOT RUN, not as passing.
 
 ## Finding and naming files
 

@@ -32,14 +32,6 @@ impl RoomWorld {
             RoomWorld::Map(w) => w.line_hit(from, to),
         }
     }
-
-    /// The collision triangles in scene coordinates (for the skateboard).
-    pub fn skate_triangles(&self) -> Vec<[Vec3; 3]> {
-        match self {
-            RoomWorld::Triangles(w) => w.triangles().map(|t| t.map(Vec3::from_array)).collect(),
-            RoomWorld::Map(w) => w.triangles(),
-        }
-    }
 }
 
 impl World for RoomWorld {

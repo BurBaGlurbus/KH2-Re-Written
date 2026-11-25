@@ -52,8 +52,7 @@ const KEY_CURSOR: u32 = 3000;
 
 /// Whether this screen is the quick start's, on the first-run menu.
 pub(super) fn quick(l: &Launcher) -> bool {
-    matches!(l.screen, Screen::Ask(_) | Screen::AskSkate(_))
-        || (l.quick && matches!(l.screen, Screen::Pick))
+    matches!(l.screen, Screen::Ask(_)) || (l.quick && matches!(l.screen, Screen::Pick))
 }
 
 /// The row slots of the current screen: their anchors (logical) and the
@@ -225,7 +224,6 @@ fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let q = quick_layout(l);
     let step = match l.screen {
         Screen::Ask(_) => "Preload all assets for less lag?",
-        Screen::AskSkate(_) => "Locate Skate 3 for Skate 3 physics?",
         _ => "Locate the game folder",
     };
     let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];
@@ -371,7 +369,6 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Pick => "Game folder".into(),
         Screen::Browse(None) => browse_heading().into(),
         Screen::Browse(Some(_)) => "Browse".into(),
-        Screen::BrowseIso(..) => "Skate 3 disc".into(),
         Screen::Preloading(..) => "Preloading".into(),
         Screen::Check(_) => "Checking the game".into(),
         Screen::Tests(_) => "Tests".into(),
@@ -380,7 +377,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Problem { title, .. } => title.clone(),
         Screen::Storage { up: true, .. } => String::new(),
         Screen::Storage { .. } => "Game files".into(),
-        Screen::Ask(_) | Screen::AskSkate(_) | Screen::Boot => String::new(),
+        Screen::Ask(_) | Screen::Boot => String::new(),
     };
     // The screen's own text fades with its panel.
     let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
@@ -515,9 +512,7 @@ fn body(l: &Launcher, p: &Paint, f: &mut Ui2dFrame, fade: f32) {
                 say(f, &mut y, t, white);
             }
         }
-        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), ..) => {
-            say(f, &mut y, &plain(path), grey)
-        }
+        Screen::Browse(Some(path)) => say(f, &mut y, &plain(path), grey),
         Screen::Pick => say(
             f,
             &mut y,

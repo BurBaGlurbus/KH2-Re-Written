@@ -17,17 +17,11 @@ members = [
     "source/data",
     "source/creator",
     "validation",
-    "source/extras/skateboard/source",
-    "source/extras/skateboard/engine/skate-disc",
-    "source/extras/skateboard/engine/skate-sim",
     "source/android",
 ]
-# Plain `cargo build`, `cargo test` and `cargo clippy` leave out the optional
-# Skate 3 crates. Their dependencies turn on extra features in crates Bevy
-# shares (profiling, downcast-rs, approx, ...), so building them beside the
-# launcher compiles a second Bevy stack. `--features main/skate3` (or
-# `--workspace`) brings them back. The Android app (`source/android`) is
-# built only by `tools/Build-Android.ps1`; on desktop targets it is empty.
+# The Android app (`source/android`) is built only by
+# `tools/Build-Android.ps1`; on desktop targets it is empty, so plain
+# `cargo build`, `cargo test` and `cargo clippy` leave it out.
 default-members = [
     "source/main",
     "source/visual",
@@ -46,7 +40,6 @@ default-members = [
     "source/data",
     "source/creator",
     "validation",
-    "source/extras/skateboard/source",
 ]
 resolver = "3"
 # Vendored and patched for Android only (source/android/android-activity/PATCHED.md).
@@ -75,7 +68,7 @@ unsafe_code = "forbid"
 # PC, thin LTO made a full release build 28 min and a one-file rebuild
 # 10 min (2-3 min without), and the frame-rate gain could not be told apart
 # from run-to-run noise, so day-to-day builds keep the plain release profile:
-#   cargo build -p main --bin KH2RW --features skate3 --profile release-lto
+#   cargo build -p main --bin KH2RW --profile release-lto
 # Panics keep unwinding: Bevy's executor reports a panicking system that
 # way, and a research example catches panics.
 [profile.release-lto]
@@ -120,17 +113,4 @@ opt-level = 3
 # Music is decoded whole at startup; an unoptimized Vorbis decode of the
 # title stream took about 16 s.
 [profile.dev.package.lewton]
-opt-level = 3
-
-# The Skate 3 skater runs every tick of a ride; unoptimized it misses 60 Hz.
-[profile.dev.package.skate-sim]
-opt-level = 3
-
-[profile.dev.package.skate-core]
-opt-level = 3
-
-[profile.dev.package.skate-data]
-opt-level = 3
-
-[profile.dev.package.skate-disc]
 opt-level = 3

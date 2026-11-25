@@ -5,7 +5,7 @@
 # restarts itself with a program name). Other executables that earlier Cargo
 # builds left in the output folder are removed; `cargo build`/`cargo run`
 # writes them again from its cache when asked for them.
-param([switch]$Debug, [switch]$Skate3, [switch]$Timings)
+param([switch]$Debug, [switch]$Timings)
 
 $ErrorActionPreference = 'Stop'
 $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator + $env:PATH
@@ -13,9 +13,6 @@ $launcherProfile = if ($Debug) { 'dev' } else { 'release' }
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     $launcherTargets = @('--bin', 'KH2RW')
-    if ($Skate3) {
-        $launcherTargets += @('--features', 'skate3')
-    }
     if ($Timings) {
         $launcherTargets += '--timings'
     }

@@ -452,7 +452,6 @@ fn app(boot: &Boot) -> App {
             order: 0,
             overlay: false,
         })
-        .add_plugins(crate::test_room::SkatePlugins)
         .add_plugins(crate::loading_screen::LoadingScreenPlugin);
     #[cfg(target_os = "android")]
     app.add_plugins(crate::android::AndroidPlugin);

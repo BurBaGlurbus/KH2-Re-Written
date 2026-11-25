@@ -506,7 +506,7 @@ impl FormSources {
         // wmst row names a second motion set) takes the form's own
         // Keyblade (FUN_1402fc630), the main one while its record is empty
         // [the original's handling of a Limit Form record was not traced].
-        let keyblades = crate::keyblade_board::Keyblades::read(
+        let keyblades = crate::keyblade_model::Keyblades::read(
             &self.went,
             &self.items,
             &self.objects,
@@ -514,7 +514,7 @@ impl FormSources {
         )?;
         // A worn body's WENT set may not name the equipped Keyblade.
         let base_keyblades = if worn {
-            crate::keyblade_board::Keyblades::read(
+            crate::keyblade_model::Keyblades::read(
                 &self.went,
                 &self.items,
                 &self.objects,

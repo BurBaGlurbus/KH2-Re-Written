@@ -16,7 +16,6 @@
 | Guard | Right Shift, right click | X |
 | Talk | F | Y |
 | Shortcuts | Hold Left Shift | LB |
-| Skateboard (needs the Skate 3 ISO) | J | |
 | Collision overlay | F1 | |
 | Debug options, summons and Scan | F3 | |
 | Leave the test | Esc | |

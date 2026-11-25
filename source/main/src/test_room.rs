@@ -273,8 +273,8 @@ pub use room_sound::{
 };
 mod room_spawn;
 pub use room_spawn::{
-    MODEL_TEXTURES, MergedChunk, ModelTextureCache, Startup, model_texture, setup, spawn_model,
-    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
+    MODEL_TEXTURES, MergedChunk, ModelTextureCache, SoraRig, Startup, model_texture, setup,
+    spawn_model, spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
     spawn_skinned_unshadowed, spawn_sora_body, spawn_weapon, weapon_bind_bones, world_matrices,
 };
 use room_spawn::{Parts, spawn_parts};
@@ -287,11 +287,6 @@ pub use room_state::{
 mod screen_compose;
 pub use screen_compose::{
     ActiveVolume, Afterimage, Compose, afterimage, compose_2d, resize_hud, resize_scene,
-};
-mod skate_view;
-pub use skate_view::{
-    BOARD_BONE, BoardModel, BoardModels, BoardOnly, BoardPart, SkateBoard, SkatePlugins, SoraRig,
-    read_board_model, skate_camera, skate_present, skate_tick,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

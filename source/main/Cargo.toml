@@ -24,10 +24,6 @@ world_map = { path = "../game/world_map" }
 gummi = { path = "../game/gummi" }
 minigame = { path = "../game/minigame" }
 validation = { path = "../../validation" }
-skate_source = { path = "../extras/skateboard/source" }
-# The optional Skate 3 skateboard (GPL-3.0-only, extras/skateboard/engine); see T103.
-skate-disc = { path = "../extras/skateboard/engine/skate-disc", optional = true }
-skate-sim = { path = "../extras/skateboard/engine/skate-sim", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -95,7 +91,6 @@ test = false
 bench = false
 
 [features]
-skate3 = ["dep:skate-disc", "dep:skate-sim"]
 # Opt-in performance diagnostics (see `src/perf.rs`): Bevy's frame time,
 # entity and memory diagnostics, and `--perf <dir>` per-frame records.
 perf-diag = ["dep:stats_alloc", "bevy/sysinfo_plugin"]

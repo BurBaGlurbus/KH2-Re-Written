@@ -1,9 +1,9 @@
 @echo off
-rem Builds the optimized launcher with the skate3 feature.
+rem Builds the optimized launcher.
 setlocal
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 pushd "%~dp0" || exit /b 1
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Launcher.ps1 -Skate3 %*
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Launcher.ps1 %*
 set "BUILD_EXIT_CODE=%ERRORLEVEL%"
 popd
 echo.

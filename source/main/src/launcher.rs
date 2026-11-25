@@ -76,19 +76,6 @@ enum Action {
     /// Browse into a folder (None: the drive list).
     Browse(Option<PathBuf>),
     Pick,
-    /// Browse for the Skate 3 disc (None: the drive list).
-    BrowseIso(Option<PathBuf>),
-    /// Remember this Skate 3 ISO or `default.xex`.
-    UseIso(PathBuf),
-    /// File Explorer's file picker for the Skate 3 disc (the in-window
-    /// browser where there is none).
-    PickIso,
-    /// The quick start's "Skip" of the Skate 3 step.
-    SkipSkate,
-    /// Settings: stop using the remembered Skate 3 disc.
-    ForgetIso,
-    /// Back from the Skate 3 step to the preload question.
-    PreloadStep,
     Run(usize),
     /// The boss list, and one of its fights.
     Bosses,
@@ -182,14 +169,6 @@ pub struct Running {
     pub hidden: bool,
 }
 
-/// Where the Skate 3 disc was asked for (and where choosing one goes back).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IsoFrom {
-    Tests,
-    QuickStart,
-    Settings,
-}
-
 enum Screen {
     Boot,
     /// The controls guide, and where it goes back to.
@@ -199,15 +178,10 @@ enum Screen {
     Pick,
     /// The quick start's second step: preload or not.
     Ask(Bound),
-    /// The quick start's third step: locate Skate 3 (its physics for the
-    /// skateboard) or skip.
-    AskSkate(Bound),
     Settings(Bound),
     /// Reading the game files before the game starts.
     Preloading(crate::preload::Preload, Bound),
     Browse(Option<PathBuf>),
-    /// Browsing for the Skate 3 disc, and the screen it was opened from.
-    BrowseIso(Option<PathBuf>, Bound, IsoFrom),
     Check(Job),
     Tests(Bound),
     Bosses(Bound),
@@ -301,8 +275,6 @@ struct Launcher {
     to_settings: bool,
     /// File Explorer's folder picker, while it is open.
     picker: Option<folder_dialog::Picker>,
-    /// The open picker is for the Skate 3 disc (not the game folder).
-    picking_iso: bool,
     /// The 1.5+2.5 menus' art and sounds.
     menu: collection_menu::CollectionMenu,
 }
@@ -377,16 +349,6 @@ impl Launcher {
                 Item::new("No", Action::SetPreload(false))
                     .detail("Files are read when they are first needed"),
             ],
-            Screen::AskSkate(_) => vec![
-                Item::new("Locate Skate 3", locate_iso()).detail(
-                    self.settings.skate3_iso.as_deref().map_or(
-                        "Choose your Skate 3 Xbox 360 ISO or its default.xex".into(),
-                        |p| format!("Now: {}", plain(p)),
-                    ),
-                ),
-                Item::new("Skip", Action::SkipSkate)
-                    .detail("The skateboard waits for the disc; set it later in Settings"),
-            ],
             Screen::Settings(b) => vec![
                 Item::new("Start the game", Action::StartGame),
                 Item::new("Game folder", Action::Pick).detail(plain(&b.folder)),
@@ -401,22 +363,8 @@ impl Launcher {
                     } else {
                         "OFF"
                     }),
-                Item::new("Skate 3 physics", locate_iso())
-                    .detail(self.settings.skate3_iso.as_deref().map_or(
-                        "Not set: locate your Skate 3 disc for the skateboard".into(),
-                        plain,
-                    ))
-                    .tag(if self.settings.skate3_iso.is_some() {
-                        "ON"
-                    } else {
-                        "OFF"
-                    }),
             ]
             .into_iter()
-            .chain(self.settings.skate3_iso.is_some().then(|| {
-                Item::new("Stop using Skate 3", Action::ForgetIso)
-                    .detail("Forgets the disc; the skateboard waits for one again")
-            }))
             .chain([Item::new("Controls", Action::Guide)])
             .chain(touch_items(&self.settings))
             .chain([
@@ -426,7 +374,6 @@ impl Launcher {
             .collect(),
             Screen::Preloading(..) => vec![Item::new("Skip", Action::SkipPreload)],
             Screen::Browse(path) => browse_items(path.as_deref()),
-            Screen::BrowseIso(path, _, _) => browse_iso_items(path.as_deref()),
             Screen::Tests(_) => {
                 let mut items: Vec<Item> = TESTS
                     .iter()
@@ -444,11 +391,6 @@ impl Launcher {
                     Item::new(v.label.clone(), Action::View(i))
                         .detail("Developer tool, slow to start")
                 }));
-                let iso = self.settings.skate3_iso.as_deref();
-                items.push(
-                    Item::new("Skate 3 ISO", Action::BrowseIso(None))
-                        .detail(iso.map_or("Not set: needed for the J skateboard".into(), plain)),
-                );
                 items.push(Item::new("Settings", Action::Settings));
                 items.push(Item::new("Change game folder", Action::Pick));
                 items.push(Item::new("Controls", Action::Guide));
@@ -522,60 +464,6 @@ fn browse_heading() -> &'static str {
     } else {
         "Choose where to look"
     }
-}
-
-/// How the Skate 3 disc is chosen: File Explorer, or the in-window browser.
-fn locate_iso() -> Action {
-    if folder_dialog::AVAILABLE {
-        Action::PickIso
-    } else {
-        Action::BrowseIso(None)
-    }
-}
-
-/// Drives, folders, `.iso` files and `default.xex` for the Skate 3 disc.
-fn browse_iso_items(path: Option<&Path>) -> Vec<Item> {
-    let Some(path) = path else {
-        let mut items: Vec<Item> = browse_roots()
-            .into_iter()
-            .map(|p| Item::new(plain(&p), Action::BrowseIso(Some(p))))
-            .collect();
-        items.push(Item::new("Back", Action::SkipSkate));
-        return items;
-    };
-    let mut items = vec![Item::new(
-        "Up one level",
-        Action::BrowseIso(path.parent().map(Path::to_path_buf)),
-    )];
-    let mut entries: Vec<(bool, PathBuf)> = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let dir = e.file_type().ok()?.is_dir();
-            let p = e.path();
-            let name = p.file_name()?.to_string_lossy().to_lowercase();
-            (dir || name.ends_with(".iso") || name == "default.xex").then_some((dir, p))
-        })
-        .collect();
-    entries.sort_by_key(|(dir, p)| {
-        (
-            !*dir,
-            p.file_name().map(|n| n.to_string_lossy().to_lowercase()),
-        )
-    });
-    for (dir, p) in entries {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        items.push(if dir {
-            Item::new(name, Action::BrowseIso(Some(p)))
-        } else {
-            Item::new(name, Action::UseIso(p)).tag("DISC")
-        });
-    }
-    items
 }
 
 fn browse_items(path: Option<&Path>) -> Vec<Item> {
@@ -1047,38 +935,11 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             let b = b.clone();
             l.settings.preload = Some(on);
             l.settings.guide_seen = true;
+            // The last step: the quick start ends and the game starts.
+            l.settings.quick_start = install::QUICK_START;
+            l.quick = false;
             save(l);
-            l.go(Screen::AskSkate(b));
-        }
-        Action::PickIso => {
-            if l.picker.is_none() {
-                let start = l
-                    .settings
-                    .skate3_iso
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf);
-                l.picking_iso = true;
-                l.picker = Some(folder_dialog::open_file(
-                    "Select your Skate 3 ISO or default.xex",
-                    start.as_deref(),
-                    &["iso", "xex"],
-                ));
-            }
-        }
-        Action::SkipSkate => skate_done(l, exit),
-        Action::PreloadStep => {
-            if let Screen::AskSkate(b) = &l.screen {
-                let b = b.clone();
-                l.go(Screen::Ask(b));
-            }
-        }
-        Action::ForgetIso => {
-            l.settings.skate3_iso = None;
-            save(l);
-            let cursor = l.cursor;
-            l.items = l.build_items();
-            l.cursor = cursor.min(l.items.len().saturating_sub(1));
+            begin(l, b);
         }
         Action::TogglePreload => {
             l.settings.preload = Some(l.settings.preload != Some(true));
@@ -1132,33 +993,6 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             {
                 l.cursor = i;
                 keep_visible(l);
-            }
-        }
-        Action::BrowseIso(path) => {
-            let Some((b, from)) = iso_origin(&l.screen) else {
-                return;
-            };
-            l.go(Screen::BrowseIso(path, b, from));
-        }
-        Action::UseIso(path) => {
-            let Some((b, from)) = iso_origin(&l.screen) else {
-                return;
-            };
-            match skate_source::admit(Some(&path)) {
-                Ok(_) => {
-                    l.settings.skate3_iso = Some(path);
-                    save(l);
-                    match from {
-                        IsoFrom::Tests => l.go(Screen::Tests(b)),
-                        IsoFrom::Settings => l.go(Screen::Settings(b)),
-                        IsoFrom::QuickStart => skate_done(l, exit),
-                    }
-                }
-                Err(e) => l.go(Screen::Problem {
-                    title: "That is not a Skate 3 disc".into(),
-                    lines: vec![e.to_string()],
-                    retry: Some(b),
-                }),
             }
         }
         Action::UseFolder(folder) => {
@@ -1221,11 +1055,6 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
     let to = match &l.screen {
         Screen::Browse(Some(p)) => Some(Action::Browse(p.parent().map(Path::to_path_buf))),
         Screen::Browse(None) => Some(Action::Pick),
-        Screen::BrowseIso(Some(p), _, _) => {
-            Some(Action::BrowseIso(p.parent().map(Path::to_path_buf)))
-        }
-        Screen::BrowseIso(None, ..) => Some(Action::SkipSkate),
-        Screen::AskSkate(_) => Some(Action::PreloadStep),
         Screen::Pick => l.settings.game_folder.clone().map(Action::UseFolder),
         Screen::Problem { retry: Some(b), .. } => Some(Action::UseFolder(b.folder.clone())),
         Screen::Tests(_) => Some(Action::Quit),
@@ -1385,41 +1214,6 @@ fn step_touch(l: &mut Launcher, row: usize, forward: bool) {
 fn save(l: &Launcher) {
     if let Err(e) = install::save_settings(&l.dir, &l.settings) {
         eprintln!("Launcher settings not saved: {e}");
-    }
-}
-
-/// The tests or settings screen (or the quick start's step) the Skate 3
-/// disc is chosen from, kept while browsing for it.
-fn iso_origin(screen: &Screen) -> Option<(Bound, IsoFrom)> {
-    match screen {
-        Screen::Tests(b) => Some((b.clone(), IsoFrom::Tests)),
-        Screen::Settings(b) => Some((b.clone(), IsoFrom::Settings)),
-        Screen::AskSkate(b) => Some((b.clone(), IsoFrom::QuickStart)),
-        Screen::BrowseIso(_, b, from) => Some((b.clone(), *from)),
-        _ => None,
-    }
-}
-
-/// The Skate 3 step is over (a disc chosen, or skipped): the quick start
-/// ends and the game starts; the browser opened elsewhere goes back there.
-fn skate_done(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
-    match &l.screen {
-        Screen::AskSkate(b) | Screen::BrowseIso(_, b, IsoFrom::QuickStart) => {
-            let b = b.clone();
-            l.settings.quick_start = install::QUICK_START;
-            l.quick = false;
-            save(l);
-            begin(l, b);
-        }
-        Screen::BrowseIso(_, b, IsoFrom::Settings) => {
-            let b = b.clone();
-            l.go(Screen::Settings(b));
-        }
-        Screen::BrowseIso(_, b, IsoFrom::Tests) => {
-            let folder = b.folder.clone();
-            act(l, Action::UseFolder(folder), exit);
-        }
-        _ => {}
     }
 }
 
@@ -1671,9 +1465,7 @@ fn update(
     if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
         l.picker = None;
         window.focused = true;
-        let iso = std::mem::take(&mut l.picking_iso);
         match answer {
-            Some(path) if iso => act(l, Action::UseIso(path), &mut exit),
             Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
             None => l.menu.play(collection_menu::Cue::Back),
         }
@@ -1714,16 +1506,6 @@ fn update(
             FileDragAndDrop::HoveredFileCanceled { .. } => l.hover_drop = false,
             FileDragAndDrop::DroppedFile { path_buf, .. } => {
                 l.hover_drop = false;
-                // A Skate 3 ISO dropped on the tests screen sets the disc.
-                let iso = path_buf
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("iso"));
-                if iso && let Screen::Tests(b) = &l.screen {
-                    let b = b.clone();
-                    l.screen = Screen::BrowseIso(None, b, IsoFrom::Tests);
-                    act(l, Action::UseIso(path_buf.clone()), &mut exit);
-                    continue;
-                }
                 let folder = if path_buf.is_dir() {
                     path_buf.clone()
                 } else {
@@ -1958,10 +1740,8 @@ fn update(
         match l.items.get(l.cursor).and_then(|i| i.action.clone()) {
             Some(a) => {
                 let cue = match a {
-                    Action::CloseGuide | Action::SetPreload(false) | Action::SkipSkate => {
-                        collection_menu::Cue::Back
-                    }
-                    Action::PickFolder | Action::PickIso => collection_menu::Cue::Open,
+                    Action::CloseGuide | Action::SetPreload(false) => collection_menu::Cue::Back,
+                    Action::PickFolder => collection_menu::Cue::Open,
                     _ => collection_menu::Cue::Decide,
                 };
                 l.menu.play(cue);
@@ -2041,10 +1821,9 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Pick if l.quick => "QUICK START".into(),
         Screen::Browse(None) => browse_heading().to_uppercase(),
         Screen::Pick | Screen::Browse(_) => "GAME FOLDER".into(),
-        Screen::Ask(_) | Screen::AskSkate(_) => "QUICK START".into(),
+        Screen::Ask(_) => "QUICK START".into(),
         Screen::Settings(_) => "SETTINGS".into(),
         Screen::Preloading(..) => "PRELOADING".into(),
-        Screen::BrowseIso(..) => "SKATE 3 DISC".into(),
         Screen::Check(_) => "CHECKING THE GAME".into(),
         Screen::Tests(_) => "TESTS".into(),
         Screen::Bosses(_) => "BOSSES".into(),
@@ -2091,22 +1870,12 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Pick if l.quick => say(
             p,
             f,
-            "Step 1 of 3. Select the folder KINGDOM HEARTS -HD 1.5+2.5 ReMIX- is installed in.",
+            "Step 1 of 2. Select the folder KINGDOM HEARTS -HD 1.5+2.5 ReMIX- is installed in.",
             INK,
         ),
-        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), ..) => {
-            say(p, f, &plain(path), MUTED)
-        }
+        Screen::Browse(Some(path)) => say(p, f, &plain(path), MUTED),
         Screen::Ask(_) => {
-            say(p, f, "Step 2 of 3. Preload all assets for less lag?", INK);
-        }
-        Screen::AskSkate(_) => {
-            say(
-                p,
-                f,
-                "Step 3 of 3. Locate your Skate 3 for Skate 3 physics, or skip it.",
-                INK,
-            );
+            say(p, f, "Step 2 of 2. Preload all assets for less lag?", INK);
         }
         Screen::Problem { lines, .. }
         | Screen::Storage {
@@ -2159,11 +1928,7 @@ fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             22.,
             [paint::W / 2., 340.],
             0.5,
-            if l.picking_iso {
-                "Choose your Skate 3 disc in the window that opened"
-            } else {
-                "Choose the game folder in the window that opened"
-            },
+            "Choose the game folder in the window that opened",
             ink(TEXT),
             0.,
         );
@@ -2200,10 +1965,7 @@ fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
 fn said_lines(l: &Launcher) -> usize {
     match &l.screen {
         Screen::Pick if l.quick => 2,
-        Screen::Browse(Some(_))
-        | Screen::BrowseIso(Some(_), ..)
-        | Screen::Ask(_)
-        | Screen::AskSkate(_) => 1,
+        Screen::Browse(Some(_)) | Screen::Ask(_) => 1,
         Screen::Problem { lines, .. } => {
             lines.len() + lines.iter().filter(|s| s.len() > 90).count()
         }
@@ -2387,7 +2149,7 @@ fn footer(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
 }
 
 /// Action, keyboard, controller (the room's bindings, `input::read_devices`).
-const GUIDE_CONTROLS: [[&str; 3]; 11] = [
+const GUIDE_CONTROLS: [[&str; 3]; 10] = [
     ["Move", "WASD", "Left stick"],
     ["Walk", "Hold Left Alt", "Tilt slightly"],
     ["Camera", "Mouse", "Right stick"],
@@ -2396,7 +2158,6 @@ const GUIDE_CONTROLS: [[&str; 3]; 11] = [
     ["Guard", "Right Shift, right click", "X"],
     ["Talk", "F", "Y"],
     ["Shortcuts", "Hold Left Shift", "LB"],
-    ["Skateboard", "J", ""],
     ["Pause", "Esc", "Start"],
     ["Settings", "Hold Shift as the game starts", ""],
 ];
@@ -2515,8 +2276,6 @@ fn preload_screen(job: &crate::preload::Preload, p: &mut Paint, f: &mut Ui2dFram
 }
 
 /// Opens the launcher window. Returns when it closes.
-/// The Skate 3 disc the launcher remembers (an ISO, or an extracted
-/// folder's `default.xex`), for the test room's J key.
 pub fn landing_room_config_named(
     arena: &std::path::Path,
     world: &str,
@@ -2526,16 +2285,6 @@ pub fn landing_room_config_named(
     name: &str,
 ) -> Result<std::path::PathBuf, String> {
     install::landing_room_config_named(arena, world, start, programs, story, name)
-}
-
-pub fn skate3_iso() -> Option<std::path::PathBuf> {
-    install::load_settings(&install::data_dir()).skate3_iso
-}
-
-/// Where the riding data prepared from the Skate 3 disc is kept.
-#[cfg(feature = "skate3")]
-pub fn skate3_cache() -> std::path::PathBuf {
-    install::data_dir().join("skate3")
 }
 
 /// Started without arguments: the game (`KH2RW_TESTS`: the test list).
@@ -2650,7 +2399,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         quick: false,
         to_settings: false,
         picker: None,
-        picking_iso: false,
         menu: collection_menu::CollectionMenu::default(),
     };
     Ok(crate::host::Part::new(

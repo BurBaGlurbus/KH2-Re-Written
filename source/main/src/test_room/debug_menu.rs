@@ -1112,7 +1112,7 @@ fn preview_info(
 }
 
 /// The Help tab: what each key does and what each page is for. The field
-/// hotkeys are the test room's (`hud_tick`, `finish`, `skate::toggle`), the
+/// hotkeys are the field's (`hud_tick`, `finish`), the
 /// game controls its keyboard map (`visual::input`).
 const HELP: &[(&str, &[(&str, &str)])] = &[
     (
@@ -1153,7 +1153,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Drive +10, outside battle", "F9"),
             ("Refill the Drive gauge", "F11"),
             ("Stand-in party for Drive forms", "F12"),
-            ("Skateboard on or off", "J"),
             ("Leave the test room", "Esc"),
         ],
     ),

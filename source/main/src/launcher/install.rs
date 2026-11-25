@@ -67,9 +67,6 @@ pub fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 pub struct Settings {
     pub game_folder: Option<PathBuf>,
     pub manifest: Option<PathBuf>,
-    /// The user's Skate 3 Xbox 360 ISO (or extracted `default.xex`).
-    #[serde(default)]
-    pub skate3_iso: Option<PathBuf>,
     /// The quick start guide has been shown once.
     #[serde(default)]
     pub guide_seen: bool,
@@ -89,8 +86,8 @@ pub struct Settings {
     pub touch: visual::touch_settings::TouchSettings,
 }
 
-/// The quick start as it is now: the game folder, preloading, then the
-/// Skate 3 disc (2: the Skate 3 step added, so it is asked once again).
+/// The quick start as it is now: the game folder, then preloading. Raised
+/// when a step is added, so an older run is asked once again.
 pub const QUICK_START: u32 = 2;
 
 pub fn load_settings(dir: &Path) -> Settings {

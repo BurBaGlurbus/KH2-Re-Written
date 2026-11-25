@@ -3,7 +3,6 @@
 //! `Ts::ACTION_SKATEBOARDJUMP` (0x31), `Ts::ACTION_SKATEBOARDEDGE` (0x33,
 //! the grind) and `Ts::ACTION_SKATEBOARDRIDEEDGE` (0x3d, the hop onto a
 //! rail), and the object-script natives the board's script calls.
-//! It is not the optional Skate 3 board in `source/extras/skateboard`.
 //!
 //! std only. Every vector is in the executable's space (Y-DOWN: a negative
 //! y is up), so the arithmetic matches the routines line for line; convert

@@ -17,10 +17,6 @@ The project's own code and documents are Apache-2.0 (see [LICENSE](LICENSE)). Th
 | MapStudio, EgsTools, msetDoc (kenjiuno) | Public documentation and rules | Used as references for file layouts and naming rules. No code copied. |
 | [zcroker/kh2](https://github.com/zcroker/kh2), built on [GovanifY/kh2](https://github.com/GovanifY/kh2) | MIT | The PS2 KH2 Final Mix decompilation, used as a research reference for class and method names and program flow. No code copied. |
 
-## Skate 3 (optional feature, GPL-3.0)
-
-The `extras/skateboard/engine` folder holds two crates from [SK8-ENGINE/skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine) at commit `2e16697`. They are licensed **GPL-3.0-only**, unlike the rest of this repository. A `KH2RW Launcher.exe` built with `--features skate3` is therefore a GPL-3.0 combined work. Without that feature the program does not include them. See [extras/skateboard/engine/README.md](source/extras/skateboard/engine/README.md).
-
 ## Rust libraries
 
 The program is built on many Rust crates, including Bevy, wgpu, image, png, flate2, lewton, fontdue, serde and sha2. Each one keeps its own licence, mostly MIT or Apache-2.0. The complete list, with versions and licence labels, is in [docs/release/dependency-inventory.csv](docs/release/dependency-inventory.csv). The labels there are metadata, not full licence texts. Release packaging still needs the full licence texts for every dependency.

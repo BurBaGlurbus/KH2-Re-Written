@@ -623,6 +623,8 @@ pub fn spawn_room(
                 0
             } else if chunk.header_words[3] & 0x40 != 0 {
                 1
+            } else if chunk.header_words[3] & 0x80 != 0 {
+                3
             } else {
                 2
             };
@@ -637,10 +639,13 @@ pub fn spawn_room(
                 cull_mode: None,
                 // GS TEST: opaque pass keeps alpha > 31.5/255
                 // (AREF 0x10); the alpha pass blends, additive when
-                // the descriptor's fc bit 6 is set (draw-01 §3-4).
+                // the descriptor's fc bit 6 is set, subtractive when
+                // only bit 7 is (FUN_1401cf5e0, draw-01 §3-4; Multiply
+                // stands for it: `area_fog`).
                 alpha_mode: match blend {
                     0 => AlphaMode::Mask(31.5 / 255.),
                     1 => AlphaMode::Add,
+                    3 => AlphaMode::Multiply,
                     _ => AlphaMode::Blend,
                 },
                 ..default()
@@ -1148,24 +1153,8 @@ pub fn setup(
         last_time: None,
         steps: 0,
     };
-    // Sora's skeleton for the skateboard's rider retarget.
     let skinning = std::mem::take(&mut actor.skinning);
-    let rig = skinning
-        .bind_pose(data::model_pose::PoseProfile::Legacy)
-        .ok()
-        .and_then(|bind| {
-            let bind = bind
-                .matrix_bits
-                .iter()
-                .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                .collect();
-            let parents = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
-            crate::skate_rig::Rig::new(bind, parents)
-        });
-    if rig.is_none() {
-        eprintln!("Sora's skeleton is not the one the skateboard pose expects");
-    }
-    commands.insert_resource(SoraRig { skinning, rig });
+    commands.insert_resource(SoraRig { skinning });
     let hand = commands
         .spawn((
             WeaponRoot,
@@ -1432,4 +1421,10 @@ pub fn setup(
         step: None,
     });
     commands.insert_resource(compose);
+}
+
+/// Sora's skinning (the game-over and menu poses are evaluated on it).
+#[derive(Resource)]
+pub struct SoraRig {
+    pub skinning: data::model_pose::Skinning,
 }

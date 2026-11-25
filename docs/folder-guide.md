@@ -96,8 +96,6 @@ Use these current names after `cargo ... -p`:
 | `crates/source_identity` | `validation` (`validation`), scanner executable `validation.exe` |
 | `main/`, `visual/`, `game/` (before T130) | `source/main/`, `source/visual/`, `source/game/` |
 | `source/` validator folder (before T130) | `validation/` (package and executable `validation`) |
-| `crates/skate_source` | `source/extras/skateboard/source` (package name unchanged) |
-| `crates/skate3` | `source/extras/skateboard/engine` (upstream package names unchanged) |
 
 File renames (T130, same pattern as the display renames): `data/src/effect.rs` to
 `object_effect.rs`, `named.rs` to `path_lookup.rs`, `original.rs` to

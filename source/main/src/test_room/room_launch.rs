@@ -977,7 +977,6 @@ pub(super) fn prepare_with(
         eprintln!("Enemy corpus inspection complete; see retained per-entry verdicts.");
         return Ok((crate::host::Part::finished(), args));
     }
-    let board_source = source.clone();
     // Validate the log path now; the file is created only after admission.
     let log_path = match log_path {
         Some(path) => {
@@ -2132,14 +2131,6 @@ pub(super) fn prepare_with(
                 slow: 0,
                 times: Vec::with_capacity(600),
             })
-            .insert_resource(BoardModels {
-                keyblades: loaded.keyblades,
-                hand: loaded.weapon_model,
-                source: board_source,
-                motion: loaded.board_motion,
-                models: HashMap::new(),
-                shown: None,
-            })
             .insert_resource(audio)
             .insert_resource(settings)
             .insert_resource(effects)
@@ -2159,8 +2150,7 @@ pub(super) fn prepare_with(
 /// places an extension can order its systems around.
 pub fn room_systems(app: &mut crate::host::PartApp) {
     {
-        app.init_resource::<crate::skate::Skate>()
-            .init_resource::<debug_menu::DebugMenu>()
+        app.init_resource::<debug_menu::DebugMenu>()
             .init_resource::<perf_overlay::PerfOverlay>()
             .init_resource::<enemy_battle_tour::Checks>()
             .init_resource::<area_enemies::AreaEnemies>()
@@ -2175,7 +2165,6 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 Startup,
                 (setup, pause_for_autoplay, camp_setup, game_over::setup),
             )
-            .add_systems(Update, crate::skate::toggle)
             .add_systems(Update, settings_room::apply_settings)
             .init_resource::<crate::game_settings::GameSettings>()
             .add_systems(
@@ -2227,7 +2216,6 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (summon::tick, summon_picture::tick)
                             .chain()
                             .in_set(RoomSet::SummonTick),
-                        skate_tick,
                         area_tick,
                         enemy_battle::tick,
                         enemy_gallery::tick,
@@ -2303,14 +2291,12 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         (camera_control, room_planes::apply).chain(),
                         first_person_fade,
                         game_over::camera,
-                        skate_camera,
                     )
                         .chain(),
                     (
                         drive_room::present,
                         present.in_set(RoomSet::Present),
                         drive_room::thrown_keyblade.in_set(RoomSet::ThrownKeyblade),
-                        skate_present,
                         present_enemy,
                         (enemy_gallery::present, present_spells, summon::present).chain(),
                         (

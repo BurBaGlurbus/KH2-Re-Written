@@ -206,10 +206,6 @@ pub struct Loaded {
     pub room: LoadedRoom,
     /// 03system `item`: what a save's stock is stored by.
     pub item_rows: Vec<data::item_table::Item>,
-    /// Keyblade items' models (the skateboard), and the room's own weapon.
-    pub keyblades: crate::keyblade_board::Keyblades,
-    pub weapon_model: String,
-    pub board_motion: Option<motion::SelectedMotion>,
     pub arena_mesh: Option<visual::room::ArenaMesh>,
     pub params: Params,
     /// SSTM battle parameters (blow, hit-back, fall max).
@@ -1583,7 +1579,7 @@ pub fn load(
     timer.mark("area talk");
     let keyblades = bar_entry(&system, b"went")
         .and_then(|went| {
-            crate::keyblade_board::Keyblades::read(
+            crate::keyblade_model::Keyblades::read(
                 went,
                 bar_entry(&system, b"item")?,
                 &objects,
@@ -1602,20 +1598,7 @@ pub fn load(
             .model(KINGDOM_KEY)
             .and_then(|m| keyblades.animation(m)),
     );
-    let board_motion = config.weapon_motion_set.as_ref().and_then(|set| {
-        let selection = motion::MotionSetSelection {
-            index: set.index.clone(),
-            ordinal: set.ordinal,
-            name_hash: set.name_hash,
-            battle: true,
-            has_weapon: true,
-        };
-        motion::read_motion_ids(source, &selection, &[0])
-            .inspect_err(|e| eprintln!("Keyblade idle motion: {e}"))
-            .ok()?
-            .pop()
-    });
-    timer.mark("Keyblades and board");
+    timer.mark("Keyblades");
     // The game-over sequence (obj/GAMEOVER.mset, pause.2ld, the death event).
     let game_over = {
         let joint = objects
@@ -1661,9 +1644,6 @@ pub fn load(
         atkp: bar_entry(&battle, b"atkp")?.to_vec(),
         wall_blade,
         vibration: vibration_library(&battle),
-        board_motion,
-        keyblades,
-        weapon_model: config.object_model_name.clone(),
         room,
         arena_mesh,
         area_talk,

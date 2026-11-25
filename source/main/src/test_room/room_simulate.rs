@@ -723,7 +723,6 @@ pub fn simulate(
     mut game: ResMut<Game>,
     hud: Option<ResMut<Hud>>,
     mut area: Option<ResMut<AreaRes>>,
-    skate: Res<crate::skate::Skate>,
     mut camp: Option<ResMut<CampRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     mut targeting: ResMut<enemy_target::Targeting>,
@@ -844,12 +843,10 @@ pub fn simulate(
     game.decide_now = decide;
     // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
     // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).
-    // Riding the skateboard hands the pad to the Skate 3 skater.
     // FUN_1403de460 holds Sora (player +0x120 |= 0x104) until the summon is
     // out (FUN_1403de610 clears it).
     let talking = game.talking
         || area.as_deref().is_some_and(|a| a.transition.is_some())
-        || skate.riding()
         || skateboard_room::riding()
         || carpet_room::riding()
         || minigame_room::holds_sora()
