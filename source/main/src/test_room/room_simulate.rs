@@ -858,7 +858,15 @@ fn field_after_step(
         game.world_signals.mission_signals.extend(posted);
         let blocked = a.source.blocked_destinations();
         let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
-        for request in area::requests(&mut a.current.state, &probe, is_blocked) {
+        // [U] FUN_1403abc80's status bits and DAT_142a10500 are not read;
+        // the current event is. The place's mission loads with the place in
+        // the original (FUN_1403a3fd0) and its start event is current from
+        // there; here it waits for the spawns (T638), and the points wait
+        // with it.
+        let mission_pending =
+            !game.mission_state.mission_tried && !a.current.state.setup.missions.is_empty();
+        let event_running = current_event::is_current(&game) || mission_pending;
+        for request in area::requests(&mut a.current.state, &probe, event_running, is_blocked) {
             if let ::area::Request::Blocked { world, area: dest } = &request {
                 a.guide = a.source.blocked_text(*world, *dest);
                 a.guide_hold = 360;

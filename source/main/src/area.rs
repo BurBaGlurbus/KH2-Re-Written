@@ -1328,13 +1328,17 @@ pub fn probe(position: Vec3, yaw: f32, moving: Option<[f32; 2]>, running: bool) 
     }
 }
 
-/// What the area asks the field to do this tick.
+/// What the area asks the field to do this tick. While an event is current
+/// the points other than the zone tags stand still (FUN_1403ff000 asks
+/// FUN_1403abc80, whose terms are the script status bits 8 and 1, the
+/// current event FUN_1403ac220 and DAT_142a10500).
 pub fn requests(
     area: &mut Area,
     probe: &PlayerProbe,
+    event_running: bool,
     blocked: impl Fn(u8, u8) -> bool,
 ) -> Vec<Request> {
-    area.tick(probe, false, blocked)
+    area.tick(probe, event_running, blocked)
 }
 
 /// Scene direction (x, z) from `from` toward the nearest unfired exit
