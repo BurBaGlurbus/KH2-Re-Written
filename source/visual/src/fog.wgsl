@@ -24,6 +24,23 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(vertex_output, is_front);
+#ifdef VERTEX_COLORS
+    // Pixel shaders 039 / 026: `c = tex * vc` on the stored (gamma) texel,
+    // vc = raw / 128. Bevy multiplies the decoded (linear) texel, which turns
+    // a vertex colour of 0.5 into about 0.73 of the stored value and 1.5
+    // into about 1.2: baked shadows came out faint and lit faces flat. Take
+    // the colour back out and multiply it in on the stored value.
+    let vc = vertex_output.color.rgb;
+    let decoded = select(
+        pbr_input.material.base_color.rgb / max(vc, vec3<f32>(1e-5)),
+        vec3<f32>(0.0),
+        vc <= vec3<f32>(1e-5),
+    );
+    pbr_input.material.base_color = vec4<f32>(
+        to_linear(to_gamma(decoded) * vc),
+        pbr_input.material.base_color.a,
+    );
+#endif
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
 #ifdef FOG_UNLIT
@@ -43,7 +60,17 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         let c = to_gamma(out.color.rgb) * f + fog.colour.rgb * (1.0 - f);
         out.color = vec4<f32>(to_linear(c), out.color.a);
     }
+#ifdef PREMULTIPLY_ALPHA
+    // Additive and subtractive draws: the exe's target is 8-bit UNORM, so its
+    // blend takes Cs and As clamped to [0, 1] before it multiplies them, and a
+    // vertex alpha over 0x80 (c / 128 > 1) counts as 1. Bevy premultiplies
+    // the unclamped values.
+    let coverage = clamp(out.color.a, 0.0, 1.0);
+    out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(out.color.rgb, 1.0));
+    out.color = vec4<f32>(clamp(out.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * coverage, out.color.a * coverage);
+#else
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+#endif
 #ifdef GLOW_STENCIL
     // An opaque triangle's glow class, the exe's stencil (glow.rs).
 #ifdef VERTEX_UVS_B

@@ -12,7 +12,8 @@ use bevy::{
     },
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState,
+        RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -121,8 +122,30 @@ impl MaterialExtension for FogExt {
         {
             fragment.shader_defs.push("FOG_UNLIT".into());
         }
+        let blend = key.mesh_key & MeshPipelineKey::BLEND_RESERVED_BITS;
+        if blend == MeshPipelineKey::BLEND_MULTIPLY
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            // `AlphaMode::Multiply` stands for the GS's subtractive ALPHA_1
+            // 0x8000000042, Cd - Cs·As (D3D REV_SUBTRACT): a map chunk with
+            // descriptor fc bit 7 and not bit 6 (FUN_1401cf5e0). The shader
+            // hands Cs·As.
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::ReverseSubtract,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                });
+            }
+        }
         if crate::glow::keeps_alpha(key.mesh_key) {
-            let blend = key.mesh_key & MeshPipelineKey::BLEND_RESERVED_BITS;
             if blend == MeshPipelineKey::BLEND_OPAQUE {
                 if let Some(fragment) = descriptor.fragment.as_mut() {
                     fragment.shader_defs.push("GLOW_STENCIL".into());

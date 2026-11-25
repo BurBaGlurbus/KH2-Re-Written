@@ -155,15 +155,15 @@ fn rects(w: u32, h: u32) -> Vec<Rect> {
         dest_size: small,
         source_size: full,
     });
-    // C: v = (a, c, d) · 16 · 0.5 in 12.4 units, the destination's shift
-    // floored to whole pixels by vertex shader 000.
+    // C: v = (a, c, d) · 16 · 0.5 in 12.4 units; the destination's shift
+    // is snapped to whole pixels by `vertices`.
     for [a, c, d] in SHIFTS {
         let (v0, v2, v3) = (
             (a * 8) as f32 / 16.,
             (c * 8) as f32 / 16.,
             (d * 8) as f32 / 16.,
         );
-        let shift = v0.floor();
+        let shift = v0;
         for pass in 0..2 {
             let m = if pass == 0 { 0. } else { 1. };
             out.push(Rect {
@@ -201,10 +201,30 @@ fn rects(w: u32, h: u32) -> Vec<Rect> {
     out
 }
 
+/// A destination corner in the target's pixels: FUN_140168c90 adds 8 (half a
+/// pixel) to each 12.4 position, as it adds 8 to the UVs, so a plain copy
+/// (`uv` from 0.5) puts each texel centre on a pixel centre: a 1:1 copy, and
+/// only the shifted half-blends blur. [I: matched to the PC's picture. Read
+/// as vertex shader 000's `ceil(p - 0.5)` with no other offset, the corners
+/// fall on x, every copy is a half-texel blend and the twelve passes carry
+/// the glow 30-40 px up and left of its source at 2560x1440 (the lamps'
+/// blobs); with corners on the GS pixel centre (ceil(x + 0.5)) it lands
+/// about 20 px down and right, apart from the lamp. The original's lamp
+/// tiles show no halo past 2 px and their cores are brighter than the
+/// unglowed tile: the glow sits on its source. VS 000's position offsets
+/// (cbConstantVS from dev +0x138, the GS XYOFFSET set by FUN_1404726b0) are
+/// not traced.]
+fn corner(x: f32) -> f32 {
+    x + 0.5
+}
+
 fn vertices(rects: &[Rect]) -> Vec<[f32; 4]> {
     let mut out = Vec::with_capacity(rects.len() * QUAD_VERTICES as usize);
     for r in rects {
-        let px = |x: f32, y: f32| [2. * x / r.dest_size[0] - 1., 1. - 2. * y / r.dest_size[1]];
+        let px = |x: f32, y: f32| {
+            let (x, y) = (corner(x), corner(y));
+            [2. * x / r.dest_size[0] - 1., 1. - 2. * y / r.dest_size[1]]
+        };
         let st = |u: f32, v: f32| [u / r.source_size[0], v / r.source_size[1]];
         let [x0, y0, x1, y1] = r.dest;
         let [u0, v0, u1, v1] = r.uv;
@@ -434,6 +454,11 @@ fn copies_opaque(camera: &ExtractedCamera) -> bool {
     )
 }
 
+/// `KH2RW_GLOW_OFF` [compare aid]: the pass skipped, for a before/after of
+/// what it adds.
+static GLOW_OFF: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var_os("KH2RW_GLOW_OFF").is_some());
+
 /// The vertices of the last size seen.
 #[derive(Resource, Default)]
 struct GlowGeometry(Option<([u32; 2], Buffer)>);
@@ -460,7 +485,7 @@ fn prepare(
             commands.entity(entity).insert(GlowReset(reset));
         }
         let size = camera.physical_target_size.unwrap_or_default();
-        if !glow.on || size.x < 4 || size.y < 4 {
+        if !glow.on || *GLOW_OFF || size.x < 4 || size.y < 4 {
             commands.entity(entity).remove::<GlowView>();
             continue;
         }

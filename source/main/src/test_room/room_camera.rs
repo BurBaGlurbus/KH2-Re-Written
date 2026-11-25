@@ -77,10 +77,60 @@ pub(super) fn tour_hang() -> Option<TourHang> {
     })
 }
 
+/// `KH2RW_TOUR_VIEWS` [tour aid]: places to drop Sora, `[x, y, z, yaw]`.
+fn tour_views() -> &'static [[f32; 4]] {
+    static VIEWS: std::sync::OnceLock<Vec<[f32; 4]>> = std::sync::OnceLock::new();
+    VIEWS.get_or_init(|| {
+        std::env::var("KH2RW_TOUR_VIEWS")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|v| {
+                let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                n.try_into().ok()
+            })
+            .collect()
+    })
+}
+
 /// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
 /// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
 /// each change.
 pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
+    // [Tour aid] after the hang tour's drop the camera swings behind Sora,
+    // so a run can frame one spot the same way each time.
+    // `KH2RW_TOUR_VIEWS=x,y,z,yaw;...` drops him at each place in turn,
+    // every 120 ticks from tick 100 (capture 100 ticks after each drop).
+    let views = tour_views();
+    // With them, `KH2RW_TOUR_BODY=<model>` (P_EX110: Roxas) puts Sora in that
+    // body at tick 5.
+    if game.tick == 5
+        && !views.is_empty()
+        && let Ok(model) = std::env::var("KH2RW_TOUR_BODY")
+        && let Some(id) = game.drive.as_ref().and_then(|d| {
+            d.src
+                .outfits
+                .iter()
+                .find(|o| o.model == model)
+                .map(|o| o.object_id)
+        })
+    {
+        drive_room::set_outfit(game, Some(id));
+    }
+    let at = game.tick.checked_sub(100).filter(|t| t % 120 == 0);
+    if let Some(v) = at.and_then(|t| views.get((t / 120) as usize)) {
+        game.sora.player.tour_drop(v[..3].try_into().unwrap(), v[3]);
+    }
+    let dropped = tour_hang().map(|t| t.drop).or_else(|| {
+        (!views.is_empty() && game.tick >= 100).then(|| game.tick - (game.tick - 100) % 120)
+    });
+    if let Some(drop) = dropped
+        && (drop + 1..drop + 30).contains(&game.tick)
+    {
+        let yaw = game.sora.player.yaw;
+        let behind = follow_camera::behind(to_world([yaw.sin(), 0., yaw.cos()]));
+        camera.yaw = behind;
+        camera.yaw_target = behind;
+    }
     let hanging = game.sora.player.hang_camera();
     let was = matches!(camera.special, follow_camera::Special::Hang { .. });
     if hanging == was {
