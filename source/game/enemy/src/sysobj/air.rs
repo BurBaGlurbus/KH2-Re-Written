@@ -167,6 +167,10 @@ impl Sysobj {
     /// x sideways, z forward) gets the run speed added forward; FUN_1404215d0:
     /// the forward speed keeps PRTY 54's +0x28 of last tick's, and the
     /// vector turns by the facing. On the two-frame step, as the player's.
+    /// The request is local, but `obj_set_movement` stored it as a world
+    /// direction (y and z turned to +Y-up); in the object's own axes the
+    /// script's (x, z) are the rewrite's (-x, z) (`native_local`), so both
+    /// lanes are turned back here.
     /// [U] The lean motions (0x97/0x98) and the bit-7 wall hits (attacks
     /// 0x3e0/0x3e1) are not carried out.
     pub(super) fn update_cycle(&mut self, speed: f32, env: &dyn Env) {
@@ -175,8 +179,8 @@ impl Sysobj {
             let keep = env.lightcycle_keep();
             let (x, z) = if self.move_speed > 0. {
                 (
-                    self.move_direction[0] * self.move_speed,
-                    self.move_direction[2] * self.move_speed,
+                    -self.move_direction[0] * self.move_speed,
+                    -self.move_direction[2] * self.move_speed,
                 )
             } else {
                 (0., 0.)
