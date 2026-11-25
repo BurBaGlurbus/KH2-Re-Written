@@ -61,3 +61,100 @@ next update.
 | Check | Result |
 | --- | --- |
 | `cargo build -p main --bin KH2RW --locked` (dev) | PASS (`main v1.0.0`) |
+
+## Stage 3: cheap fixes
+
+- **Explicit imports (report item 4), `5ef9401d`:** 89 `test_room` files and `party_room`'s four parts drop
+  `use super::*` for imports from each item's own module (a script removed the glob, read the compiler's unresolved
+  names and imported each from where `test_room.rs` had it; Bevy's prelude stays a glob where a file uses it). Not
+  done in `move_runner.rs`, `room_enemy.rs`, `room_simulate.rs`, `room_camera.rs`: they held other people's
+  uncommitted edits. Until they are converted, `test_room.rs` keeps its prelude re-exports.
+- **One byte reader, one MD5, one log writer (item 8), `c6ead265`:** `data::bytes` (little-endian reads at an offset;
+  `None`, or an `InvalidData` error through `or_invalid`, past the end; nothing panics). The `u16_at`/`u32_at`/...
+  helpers of 17 `data` modules and `visual::radar` now call it; the four that panicked on short input
+  (`zip_archive`, `world_map`, `journal_table`, `sprite_sequence`) read 0 instead, where every caller had already
+  checked the length. One MD5: `data::name_hash` and `data::path_lookup` use the save crate's (the save crate has no
+  dependencies, so `data` gained it as one). `main::event_log`: one JSON-lines writer for the room's, title's,
+  viewers', `room_scene`'s, party room's and prize room's logs: one write per record, a failed write counted, never a
+  panic. `enemy_battle_hits`' own helper is left (other people's edits).
+- **Docs (item 10):** `test_room.rs` and `ARCHITECTURE.md` say the field is the game. `test_room` is **not renamed**:
+  the separate Mythril Studio repository imports `kh2rw::test_room` 13 times, and the program and folder names
+  (`room`, `.local/test-room`) and the history use it, so it is not one clean rename.
+- **By area:** the 13 systems with 10 or more parameters take a `#[derive(SystemParam)]` struct, destructured on the
+  first line so the bodies are unchanged (`camp_tick`, `debug_menu::tick`, `drive_room::present`, `setup`,
+  `area_transition`, `room_present::{finish, present}`, `compose_2d`, `enemy_gallery::service`, `mickey::present`,
+  `pooh_room::present`, `shop_points`, the launcher's `update`); seven 10+ parameter functions that are not systems
+  were left. Every unnamed chain of `room_systems` carries a `RoomSet` name (`Field`, `SoraMove`, `FieldObjects`,
+  `AreaUpdate`, `EnemyService`, `ObjectPresent`, `Draw`, `PartyPresent`, `MenuModels`, `MenuPresent`,
+  `GameSettings`); only `.in_set` was added, so the order is the chains'. `audio/src/memory.rs`' four extern blocks
+  have SAFETY notes. `model_inspector.rs` logs and skips a bad mesh, binding, camera, window or capture instead of
+  `unwrap`/`expect`/`panic!`.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check` | PASS |
+| `cargo clippy -p data -p save -p audio -p visual -p main --all-targets` | PASS, no warnings |
+| `cargo test -p data --lib` | PASS, 10 tests |
+
+## Stage 4: medium fixes
+
+- **Process-wide state into room resources (item 3):** `59f01220` the skateboard's eight statics are fields of its
+  `Boards` resource; `593a3b0b` the 100 Acre Wood games' four are `pooh_room::PoohLink`; `22a06fe9` five of the
+  minigames' eight are `minigame_room::MinigameLink`. Resources go with the room's part, so a quit to the title
+  leaves none behind. Left: `COURSE_CAMERA`, `COURSE_POINTS`, `VEHICLE_VOLUMES` (read in `enemy_battle.rs` and
+  `enemy_battle_hits.rs`, which held other people's edits); `host.rs`' statics (the channel between parts, which has
+  to outlive each part); `touch_controls` `SAFE`/`DEVICE` (written from Android's input callbacks, outside Bevy);
+  `touch_settings` (shared by the launcher and the game); the visual crate's `mesh_upload`, `actor_shadow`,
+  `refraction` and `effect::lens` statics (channels between the render world and the main world; moving them needs
+  extract and read-back plumbing whose effect on drawing has to be measured first); `area_fog` (other people's edits).
+- **Effect players (item 6), `162c5d9b`:** the helpers the four had copied (`layer_rank` four times, the scene-to-
+  effect flip twice, `unit_axes` twice) are `main::fx_host`. The models, batches, image cache and present were not
+  merged into one host: the four differ in their state and binding, and that merge needs its own capture comparison
+  per player.
+- **Collision locks (item 9), `646b4c42`:** `MapWorld` keeps its `Mutex`es (the player crate's `World` trait reaches
+  them through `&self`, and room resources must be `Sync`; the player crate held other people's edits), but its 19
+  `lock().expect(..)` calls go through one helper that recovers a poisoned lock instead of panicking every frame.
+  `NEXT_COLLIDER` stays process-wide so collider ids stay unique across areas.
+- **Tours (item 2): not done.** The tour flags are not mutually exclusive (`--party-anim-tour` and `--party-hit-tour`
+  set `magic_tour` too, `--place-tour` sets the outfit tour), so one enum is a redesign rather than a replacement,
+  and `simulate`, `enemy_battle_hits`, `room_enemy` and `room_camera`, where most branches are, held other people's
+  edits.
+- **Data readers' direct slicing: partly.** The shared reader is in place; the 305 direct `[a..b]` slices and
+  `try_into().unwrap()` sites were not each converted. A sample (`bar`, `objentry`, `ptya`) reads constant offsets
+  inside fixed-size chunks after a length check, which cannot panic; the rest are not audited.
+
+### How stages 3 and 4 were checked
+
+Release builds of each commit were made from `git archive` exports in a private folder outside the checkout (no
+worktree, no branch; so other people's uncommitted edits were not in them), into one separate target folder. The
+unattended runs: the arena autoplay (`test-room-arena-07.json`, 148 captures, 9,400 ticks), the board tour
+(`KH2RW_BOARD_TOUR`, tt03), both 100 Acre Wood games (`KH2RW_POOH_TOUR`, po08 and po07), the escape (al14) and the
+final ride (`KH2RW_RIDE_TOUR`, eh22). Records were matched as a multiset; captures byte for byte.
+
+| Comparison | Result |
+| --- | --- |
+| Base `5d784be6` against itself, three arena runs | 131 to 144 of 148 captures identical; unmatched records only `pose_jump`, `pose_switch`, `frame_stats`, `hitch`, `census` (seconds), `music_decoded` (decode time), `enemy` (`blade_groups` HashMap order), `slot_sound_fade`, `sound_moved`; capture ticks themselves move by a tick between runs |
+| Base against `5ef9401d`, `c6ead265`, `162c5d9b` (all of stages 3 and 4 but the lock helper), arena | PASS: unmatched records of the same kinds only; every hit, action, item and menu record matches. 123 to 130 captures identical; each differing one was taken a tick or two later or earlier (the capture record's tick), and a second `162c5d9b` run took four of them on the base's ticks |
+| Base against `59f01220` and `646b4c42`, board, po08, po07, al14 | PASS: every `skateboard_*`, `balloon_bounce_*`, `hunny_slider_*` and escape record matches; the rest differ only in the tick an asynchronous load finished (`keyblade_kit`, `outfit_on`, `bgm_start`) and what follows from it, as two base runs of po07 also do |
+| eh22 ride | The base build crashed once ("memory allocation of 8858370064 bytes failed") after the room was ready; the head build's run did not. Not caused by this task (it is the base); not investigated |
+| `646b4c42` (lock helper) | Compiled and clippy only: it changes only what happens after a panic inside a lock |
+
+Runs under load are not used: one head run at 34 fps (a build ran beside it) differed in 37 captures for that reason.
+
+## Stage 5: big refactors — not done
+
+Not started, for these reasons; each stays open:
+
+- **Split `Game` (item 1):** 141 of its 290 fields are read in files that held other people's uncommitted edits
+  (`room_simulate`, `enemy_battle`, `enemy_battle_hits`, `room_enemy`, `move_runner`, `room_camera`,
+  `world_map/effects`, `mods`). Even the self-contained groups go through them: the treasure notices, for example,
+  are written by `boss::requests` (called from `enemy_battle`) and `prize_room::tick` (called from `simulate`).
+- **The 1,000-line functions (item 5):** `enemy_battle_hits::tick`, `room_simulate::simulate` and
+  `room_enemy::combat_tick` are in those files. The others (`prepare_with`, `party_room::tick`, `room_load::load`,
+  `load_kit`, `drive_fx::tick`, `world_map/launch::prepare`, `magic::tick`) each need their own phase split and run
+  comparison; none was split here.
+- **Typed scene requests (item 7), the launcher's `update`/`act`, the title's `tick`, the thread spawns:** not
+  started. Moving 27 `thread::spawn` calls onto Bevy's task pool changes how many run at once, which is a timing
+  change to measure, not a restructuring.
+- **Research probes out of the default members:** not done: the reorganization plan records the owner's decision
+  D-5 to leave the probes where they are (`docs/repo-reorganization-plan.md`).
