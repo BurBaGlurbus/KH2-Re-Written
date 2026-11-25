@@ -15,11 +15,31 @@ pub(super) fn parse_story(spec: &str) -> Result<(u32, u32)> {
     Ok((num(a)?, num(b)?))
 }
 
-/// Decodes the world map for the host (`crate::host`).
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
-    if args.len() < 2 {
-        return Err("usage: kh2fm wm <Steam-root> <manifest> [--from <world code>] [--story <first>:<last>]... [--touch <world point>,...] [--seen <world-event bit>,...] [--slot <n>:<state>]... [--at <x>,<z>] [--event <id>]... [--field <test-room config>] [--play-time <h>:<m>] [--world-time <world>:<h>:<m>]... [--all-worlds] [--load-only] [--autoplay <new-capture-dir> [--decide]]".into());
-    }
+/// The world map's command-line options.
+struct MapOptions {
+    from: String,
+    story: Vec<(u32, u32)>,
+    load_only: bool,
+    all_worlds: bool,
+    autoplay: Option<PathBuf>,
+    decide: bool,
+    touched: Vec<u32>,
+    slots: Vec<(usize, u8)>,
+    extra_events: Vec<u32>,
+    at: Option<[f32; 2]>,
+    field: Option<PathBuf>,
+    seen: Vec<u32>,
+    play_time: u32,
+    world_times: [u32; 19],
+    load_image: Option<save::data::SaveData>,
+    load_image_path: Option<PathBuf>,
+    save_dump: Option<PathBuf>,
+    gummi_return: Option<[u32; 7]>,
+    launch: Vec<String>,
+}
+
+/// Reads the world map's options (`args` past the Steam root and manifest).
+fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut from = "tt".to_owned();
     let mut story = Vec::new();
     let mut load_only = false;
@@ -148,6 +168,55 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
             _ => return Err("unknown world map option".into()),
         }
     }
+    Ok(MapOptions {
+        from,
+        story,
+        load_only,
+        all_worlds,
+        autoplay,
+        decide,
+        touched,
+        slots,
+        extra_events,
+        at,
+        field,
+        seen,
+        play_time,
+        world_times,
+        load_image,
+        load_image_path,
+        save_dump,
+        gummi_return,
+        launch,
+    })
+}
+
+/// Decodes the world map for the host (`crate::host`).
+pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
+    if args.len() < 2 {
+        return Err("usage: kh2fm wm <Steam-root> <manifest> [--from <world code>] [--story <first>:<last>]... [--touch <world point>,...] [--seen <world-event bit>,...] [--slot <n>:<state>]... [--at <x>,<z>] [--event <id>]... [--field <test-room config>] [--play-time <h>:<m>] [--world-time <world>:<h>:<m>]... [--all-worlds] [--load-only] [--autoplay <new-capture-dir> [--decide]]".into());
+    }
+    let MapOptions {
+        mut from,
+        mut story,
+        load_only,
+        all_worlds,
+        autoplay,
+        decide,
+        touched,
+        slots,
+        extra_events,
+        at,
+        field,
+        seen,
+        mut play_time,
+        mut world_times,
+        load_image,
+        load_image_path,
+        save_dump,
+        gummi_return,
+        launch,
+    } = parse_map_options(&args)?;
     let sandbox = crate::sandbox::on();
     if sandbox {
         story.clear();
