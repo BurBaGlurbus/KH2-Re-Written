@@ -220,7 +220,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // LIMIT_PROBE_SUMMONS=1: 00battle `sumn` rows, the `limt` rows whose
     // second member is a summon (200..204), and the summon commands.
-    if std::env::var_os("LIMIT_PROBE_SUMMONS").is_some() {
+    if visual::env::is_set("LIMIT_PROBE_SUMMONS") {
         let entry = |file: &[u8], name: &[u8; 4]| -> Option<Vec<u8>> {
             let bar = data::bar::read_bar(file).ok()?;
             let e = bar.entries.iter().find(|e| &e.name_bytes == name)?;

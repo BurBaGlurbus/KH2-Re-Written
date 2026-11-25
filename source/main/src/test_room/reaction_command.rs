@@ -83,12 +83,22 @@ pub fn save_tour_logical(tick: u64) -> u64 {
 }
 fn gate_tour_tick() -> Option<u64> {
     static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| std::env::var("KH2RW_TOUR_GATE").ok()?.parse().ok())
+    *AT.get_or_init(|| {
+        visual::env::var("KH2RW_TOUR_GATE")
+            .map(str::to_owned)?
+            .parse()
+            .ok()
+    })
 }
 
 fn shop_tour_tick() -> Option<u64> {
     static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| std::env::var("KH2RW_TOUR_SHOP_POINT").ok()?.parse().ok())
+    *AT.get_or_init(|| {
+        visual::env::var("KH2RW_TOUR_SHOP_POINT")
+            .map(str::to_owned)?
+            .parse()
+            .ok()
+    })
 }
 
 /// The townspeople's and the test NPC's reaction (cmd 31 "Talk").

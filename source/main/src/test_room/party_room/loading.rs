@@ -1593,7 +1593,7 @@ pub fn notice_texts(
 /// replacement (the row starting empty changes nothing). `KH2RW_PARTY` picks
 /// the party by hand.
 pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
-    if std::env::var_os("KH2RW_PARTY").is_some()
+    if visual::env::is_set("KH2RW_PARTY")
         || game.party_state.party_reload.is_none()
         || game.party.iter().any(|m| m.reload.is_some() || m.stored)
         || game

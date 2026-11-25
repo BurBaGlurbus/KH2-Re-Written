@@ -59,7 +59,7 @@ pub fn room_stock() -> std::collections::BTreeMap<u16, u8> {
     // A test of a mod's creations (`kh2create preview`, Mythril Studio's
     // Play) starts with a few of each new item it makes.
     // [rewrite design for testing]
-    if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
+    if visual::env::is_set("KH2RW_EQUIP_CREATED") {
         for id in crate::mods::created_items() {
             s.entry(id).or_insert(9);
         }

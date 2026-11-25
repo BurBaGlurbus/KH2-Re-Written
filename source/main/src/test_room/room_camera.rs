@@ -50,7 +50,7 @@ pub(super) fn tour_zoom(tick: u64) -> bool {
     static RANGE: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
     RANGE
         .get_or_init(|| {
-            let v = std::env::var("KH2RW_TOUR_ZOOM").ok()?;
+            let v = visual::env::var("KH2RW_TOUR_ZOOM").map(str::to_owned)?;
             let (a, b) = v.split_once('-')?;
             Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
         })
@@ -70,7 +70,7 @@ pub(super) struct TourHang {
 pub(super) fn tour_hang() -> Option<TourHang> {
     static HANG: std::sync::OnceLock<Option<TourHang>> = std::sync::OnceLock::new();
     *HANG.get_or_init(|| {
-        let v = std::env::var("KH2RW_TOUR_HANG").ok()?;
+        let v = visual::env::var("KH2RW_TOUR_HANG").map(str::to_owned)?;
         let n: Vec<f32> = v
             .split(',')
             .map(|s| s.trim().parse().ok())
@@ -108,7 +108,7 @@ fn tour_views() -> &'static [[f32; 4]] {
 pub(super) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
     static RIDE: std::sync::OnceLock<Option<(u64, u64, Option<u64>)>> = std::sync::OnceLock::new();
     *RIDE.get_or_init(|| {
-        let v = std::env::var("KH2RW_TOUR_RIDE").ok()?;
+        let v = visual::env::var("KH2RW_TOUR_RIDE").map(str::to_owned)?;
         let n: Vec<u64> = v
             .split(',')
             .map(|s| s.trim().parse().ok())

@@ -94,7 +94,7 @@ impl TutorialPause {
 /// `KH2RW_TUTORIAL_PAUSE=<open>,<close>`: an unattended run presses Start at
 /// these ticks (the field's tick keeps counting while the screen is up).
 fn autoplay_presses() -> Option<(u64, u64)> {
-    let v = std::env::var("KH2RW_TUTORIAL_PAUSE").ok()?;
+    let v = visual::env::var("KH2RW_TUTORIAL_PAUSE").map(str::to_owned)?;
     let (a, b) = v.split_once(',')?;
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }

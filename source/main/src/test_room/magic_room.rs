@@ -250,7 +250,7 @@ impl MagicRt {
             barrier_count: 0,
             pax_of: HashMap::new(),
             created_of: HashMap::new(),
-            tour_created: std::env::var_os("KH2RW_TOUR_CREATED").is_some(),
+            tour_created: visual::env::is_set("KH2RW_TOUR_CREATED"),
             sparks: 0,
         }
     }

@@ -414,10 +414,7 @@ pub fn tick(
             link.vehicle_menu_on = true;
             // `KH2RW_RIDE_TOUR=1` (unattended): Laser every 40 ticks from
             // tick 100. [Tour setup.]
-            if std::env::var_os("KH2RW_RIDE_TOUR").is_some()
-                && tick >= 100
-                && tick.is_multiple_of(40)
-            {
+            if visual::env::is_set("KH2RW_RIDE_TOUR") && tick >= 100 && tick.is_multiple_of(40) {
                 link.vehicle_choose(vehicle::CMD_LASER);
             }
             let mut fired = Vec::new();

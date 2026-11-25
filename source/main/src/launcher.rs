@@ -1355,7 +1355,7 @@ fn probe(folder: PathBuf, dir: PathBuf, hint: Option<PathBuf>) -> Probe {
 fn settings_key_held() -> bool {
     // A phone has no Shift to hold: its launcher always opens on the
     // settings, whose first row starts the game.
-    if cfg!(target_os = "android") || std::env::var_os("KH2RW_SETTINGS").is_some() {
+    if cfg!(target_os = "android") || visual::env::is_set("KH2RW_SETTINGS") {
         return true;
     }
     audio::memory::shift_held()
@@ -2306,10 +2306,7 @@ pub fn landing_room_config_named(
 /// Started without arguments: the game (`KH2RW_TESTS`: the test list).
 pub fn main() -> std::process::ExitCode {
     // The launcher's own chain test (`KH2RW_LAUNCHER_RUN`) runs from the list.
-    main_with(
-        std::env::var_os("KH2RW_TESTS").is_some()
-            || std::env::var_os("KH2RW_LAUNCHER_RUN").is_some(),
-    )
+    main_with(visual::env::is_set("KH2RW_TESTS") || visual::env::is_set("KH2RW_LAUNCHER_RUN"))
 }
 
 /// The launcher; `debug` keeps the test list (`kh2fm --tests`). It is the
@@ -2406,7 +2403,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         pressed_at: 0.,
         mouse: None,
         paint: None,
-        auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),
+        auto_run: visual::env::var("KH2RW_LAUNCHER_RUN").map(str::to_owned),
         auto_started: false,
         // A remembered folder past the guide starts the game with nothing
         // of the launcher drawn.

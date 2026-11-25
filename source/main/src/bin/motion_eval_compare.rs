@@ -60,13 +60,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     // HELPERS=1 also compares the IK helper joints (the reference holds all
     // `total` joints in its first block).
-    let compared = if std::env::var_os("HELPERS").is_some() {
+    let compared = if visual::env::is_set("HELPERS") {
         m.total_bone_count
     } else {
         cnt1
     };
     let mut worst = vec![(0f32, 0f32); compared];
-    let strict = std::env::var_os("STRICT").is_some();
+    let strict = visual::env::is_set("STRICT");
     let mut outside = 0usize;
     for (sample, &tick) in ticks.iter().enumerate() {
         // EXPR_CLOCK=<v> sets the expression time node's clock (the local
@@ -77,7 +77,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         // The adapter calls the evaluator alone, with each constraint's
         // record flag; ACTIVATIONS=1 runs the game's timed activation pass.
-        let timed = std::env::var_os("ACTIVATIONS").is_some();
+        let timed = visual::env::is_set("ACTIVATIONS");
         let e = motion_eval::evaluate_with_clock(&skinning.bones, &m, tick * scale, clock, timed)?;
         if let Ok(list) = std::env::var("SHOW_JOINTS") {
             for j in list.split(',').filter_map(|v| v.parse::<usize>().ok()) {

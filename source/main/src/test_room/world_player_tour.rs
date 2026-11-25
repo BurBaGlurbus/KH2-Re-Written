@@ -16,7 +16,7 @@ const LOG_EVERY: u64 = 4;
 fn place() -> Option<(u8, u8)> {
     static PLACE: OnceLock<Option<(u8, u8)>> = OnceLock::new();
     *PLACE.get_or_init(|| {
-        let v = std::env::var("KH2RW_WORLD_PLAYER_TOUR").ok()?;
+        let v = visual::env::var("KH2RW_WORLD_PLAYER_TOUR").map(str::to_owned)?;
         let mut it = v.split(',').map(|s| s.trim().parse::<u8>());
         Some((it.next()?.ok()?, it.next()?.ok()?))
     })

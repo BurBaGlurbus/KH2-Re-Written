@@ -444,7 +444,7 @@ pub fn apply_settings(
     }
     // A measuring run with a settings file (`KH2RW_SETTINGS_FILE`) keeps
     // its cap behind other windows, as an unattended run does.
-    let unattended = settings.path.is_none() || std::env::var_os("KH2RW_SETTINGS_FILE").is_some();
+    let unattended = settings.path.is_none() || visual::env::is_set("KH2RW_SETTINGS_FILE");
     limit.fps = frame_limit(&s, focused, unattended);
     smoothing.on = s.motion_smoothing;
     // The scene camera (order -2); the menu model and snapshot stay plain.

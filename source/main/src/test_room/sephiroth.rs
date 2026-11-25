@@ -115,12 +115,14 @@ pub fn tick(
         // [Tour setup] `KH2RW_SEPH_TOUR_LOW=<tick>[:<hp>]`: the boss drops to
         // `hp` (30 by default) at that tick, so the run reaches his last
         // phase or his death (a finisher must still land the last blow).
-        let low = std::env::var("KH2RW_SEPH_TOUR_LOW").ok().and_then(|v| {
-            let mut it = v.split(':');
-            let at = it.next()?.parse::<u64>().ok()?;
-            let hp = it.next().map_or(Some(30), |h| h.parse::<i32>().ok())?;
-            Some((at, hp))
-        });
+        let low = visual::env::var("KH2RW_SEPH_TOUR_LOW")
+            .map(str::to_owned)
+            .and_then(|v| {
+                let mut it = v.split(':');
+                let at = it.next()?.parse::<u64>().ok()?;
+                let hp = it.next().map_or(Some(30), |h| h.parse::<i32>().ok())?;
+                Some((at, hp))
+            });
         if let Some((_, hp)) = low.filter(|l| l.0 == tick)
             && let Some(b) = fight
                 .actor

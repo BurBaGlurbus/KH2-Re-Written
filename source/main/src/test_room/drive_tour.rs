@@ -93,7 +93,7 @@ pub fn forms() -> Vec<u8> {
 /// `KH2RW_TOUR_DRIVE_FILL=1`: the first form also starts from a refill
 /// [tour setup], for runs that check the forms rather than the fill.
 fn fill_first() -> bool {
-    std::env::var_os("KH2RW_TOUR_DRIVE_FILL").is_some()
+    visual::env::is_set("KH2RW_TOUR_DRIVE_FILL")
 }
 
 pub fn enabled() -> bool {

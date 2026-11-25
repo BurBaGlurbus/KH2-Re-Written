@@ -19,7 +19,7 @@ const DONALD: u8 = 2;
 const QUIET: u64 = 240;
 
 pub fn on() -> bool {
-    std::env::var_os("KH2RW_GUEST_LIMIT_TOUR").is_some()
+    visual::env::is_set("KH2RW_GUEST_LIMIT_TOUR")
 }
 
 /// The reaction button while a limit runs.

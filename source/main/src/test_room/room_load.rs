@@ -784,7 +784,7 @@ fn ability_source(
             let mut inventory = ability_inventory::load(&table, battle)?;
             // A preview of a mod's creations (`kh2create preview`)
             // starts with their abilities turned on.
-            if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
+            if visual::env::is_set("KH2RW_EQUIP_CREATED") {
                 let created = crate::mods::created_abilities();
                 for slot in &mut inventory.slots {
                     if created.contains(&(*slot & 0x7fff)) {

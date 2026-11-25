@@ -707,7 +707,7 @@ fn world_map_request(game: &Game) -> Option<Vec<String>> {
 pub fn world_map_ahead(game: &Game, c: &CampRes, area: Option<&AreaRes>) {
     if !crate::host::active()
         || (game.unattended.autoplay.is_some() && !crate::save_files::chain_test())
-        || std::env::var_os("KH2RW_WM_NO_AHEAD").is_some()
+        || visual::env::is_set("KH2RW_WM_NO_AHEAD")
     {
         return;
     }
@@ -809,7 +809,7 @@ pub fn jump_to_field(
 /// (`jump_to_field`): the save image, stock and all, goes to `--save-dump`
 /// and the run stops, so a later run can start there with `--load-image`.
 pub fn tour_field_jump(tick: u64) -> Option<(u8, u8, u8)> {
-    let v = std::env::var("KH2RW_TOUR_FIELD_JUMP").ok()?;
+    let v = visual::env::var("KH2RW_TOUR_FIELD_JUMP").map(str::to_owned)?;
     let mut parts = v.split(':').map(|p| p.trim().parse::<u64>().ok());
     if parts.next()?? != tick {
         return None;

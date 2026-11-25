@@ -133,7 +133,7 @@ impl GalleryActor {
         let weight = battle
             .brain
             .blend_weight()
-            .filter(|_| std::env::var_os("KH2RW_ENEMY_NO_BLEND").is_none());
+            .filter(|_| !visual::env::is_set("KH2RW_ENEMY_NO_BLEND"));
         let serial = battle.brain.serial();
         let sampled = if forward_kinematics_only {
             self.shown_joints.clear();

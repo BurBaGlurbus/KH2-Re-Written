@@ -54,7 +54,7 @@ pub fn prompt_tick(game: &mut Game) {
         game.world_signals.cycle_prompt = Default::default();
         return;
     }
-    let tour = std::env::var("KH2RW_CYCLE_TURN").ok();
+    let tour = visual::env::var("KH2RW_CYCLE_TURN").map(str::to_owned);
     let offered = game.world_signals.cycle_prompt.request & 2 != 0;
     let mask = game.world_signals.cycle_prompt.mask;
     let (mut left, mut right) = (

@@ -863,7 +863,7 @@ static NEW_ENEMIES: std::sync::OnceLock<Vec<(u16, u16)>> = std::sync::OnceLock::
 /// else `row`. [rewrite design for testing: the game's own scripts bind
 /// their own rows, and a new row is reached only this way]
 pub fn enemy_stand_in(row: u16) -> u16 {
-    if std::env::var_os("KH2RW_EQUIP_CREATED").is_none() {
+    if !visual::env::is_set("KH2RW_EQUIP_CREATED") {
         return row;
     }
     NEW_ENEMIES

@@ -62,7 +62,7 @@ pub enum Cue {
 /// `KH2RW_MENU_SOUND_LOG`: each menu sound played and the output's peak.
 fn sound_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_SOUND_LOG").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_MENU_SOUND_LOG"))
 }
 
 /// Which layout file.

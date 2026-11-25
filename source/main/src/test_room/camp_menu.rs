@@ -1955,7 +1955,7 @@ pub fn save_menu_tick(
 /// timing screen changes. Off by default: logs stay free of wall time.
 pub fn menu_timing() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_TIMING").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_MENU_TIMING"))
 }
 
 /// Milliseconds since the first call.

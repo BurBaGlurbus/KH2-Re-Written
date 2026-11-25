@@ -208,9 +208,8 @@ impl Screen {
         let menu = visual::menu_screen::load_with_originals(source, layout.0, layout.1, layout.2)?;
         // Unlocked by a cleared file; KH2RW_THEATER=1 opens it for tests
         // [rewrite test aid].
-        let unlocked = flag_in(&flags, CLEAR_FLAG)
-            || resume.is_some()
-            || std::env::var_os("KH2RW_THEATER").is_some();
+        let unlocked =
+            flag_in(&flags, CLEAR_FLAG) || resume.is_some() || visual::env::is_set("KH2RW_THEATER");
         Ok(Self {
             chapters,
             views,

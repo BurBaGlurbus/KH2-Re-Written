@@ -35,7 +35,7 @@ pub fn end() -> u64 {
 /// (`sora_capture`).
 pub fn sweep_aid() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_TOUR_CROWD_SWEEP").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_TOUR_CROWD_SWEEP"))
 }
 /// M_EX770's Snag, the command that starts its capture (trigger 11 case 27).
 pub const SNAG: u16 = 27;

@@ -362,7 +362,7 @@ fn gather(
 ) {
     // `KH2RW_NO_SHADOWS` leaves them out (a comparison aid).
     static OFF: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("KH2RW_NO_SHADOWS").is_some());
+        std::sync::LazyLock::new(|| crate::env::is_set("KH2RW_NO_SHADOWS"));
     let started = std::time::Instant::now();
     let frame = if *OFF {
         Frame::new()
@@ -395,7 +395,7 @@ enum Cost {
 }
 
 static COST: CostLog = CostLog {
-    on: std::sync::LazyLock::new(|| std::env::var_os("KH2RW_GPU_PASSES").is_some()),
+    on: std::sync::LazyLock::new(|| crate::env::is_set("KH2RW_GPU_PASSES")),
     sums: Mutex::new([(0., 0, 0, 0); 2]),
 };
 

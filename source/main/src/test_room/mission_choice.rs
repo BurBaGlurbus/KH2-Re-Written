@@ -100,7 +100,7 @@ pub fn result_signal(result: u16) -> Option<i32> {
 /// `KH2RW_MISSION_CHOICE=<tick>:<down presses>`: an unattended run moves
 /// down that many rows and decides at the tick.
 fn autoplay_choice(tick: u64) -> Option<u64> {
-    let v = std::env::var("KH2RW_MISSION_CHOICE").ok()?;
+    let v = visual::env::var("KH2RW_MISSION_CHOICE").map(str::to_owned)?;
     let (at, downs) = v.split_once(':')?;
     let at: u64 = at.trim().parse().ok()?;
     let downs: u64 = downs.trim().parse().ok()?;

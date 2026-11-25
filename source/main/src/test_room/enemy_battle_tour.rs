@@ -17,7 +17,7 @@ const DEFAULT_MODELS: &[&str] = &["M_EX020", "M_EX990", "M_EX010"];
 /// summoned 250 in front of Sora (healed below a third), its AI on, Sora still until
 /// [`ROSTER_ATTACK`], then attacking every 20 ticks, a summary at the end.
 pub fn roster() -> bool {
-    std::env::var_os("KH2RW_TOUR_ROSTER").is_some()
+    visual::env::is_set("KH2RW_TOUR_ROSTER")
 }
 /// The roster and the area run take every reaction command an enemy offers
 /// (Triangle every 10 ticks while one shows) [tour setup].
@@ -32,7 +32,7 @@ pub fn reaction_press(tick: u64) -> bool {
     mashes() || tick.is_multiple_of(10)
 }
 pub fn mashes() -> bool {
-    roster() || std::env::var_os("KH2RW_TOUR_RC_MASH").is_some()
+    roster() || visual::env::is_set("KH2RW_TOUR_RC_MASH")
 }
 const ROSTER_SLOT: u64 = 720;
 /// `KH2RW_TOUR_SLOT=<ticks>`: a longer roster slot (the act sweep needs
@@ -425,7 +425,7 @@ fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
         v.hp = v.target.max_hp;
     }
     let mp = &mut game.sora.player.mp;
-    if std::env::var_os("KH2RW_TOUR_CAST").is_some() && mp.cur * 2 < mp.max {
+    if visual::env::is_set("KH2RW_TOUR_CAST") && mp.cur * 2 < mp.max {
         mp.cur = mp.max;
     }
     // `KH2RW_TOUR_LOW_PERCENT=<p>`: bosses drop to that share of their pool

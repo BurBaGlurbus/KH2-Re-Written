@@ -20,7 +20,7 @@ const DONALD: u8 = 2;
 const GOOFY: u8 = 3;
 
 pub fn on() -> bool {
-    std::env::var_os("KH2RW_PARTY_CHANGE_TOUR").is_some()
+    visual::env::is_set("KH2RW_PARTY_CHANGE_TOUR")
 }
 
 fn lists(game: &mut Game, world: u8, tick: u64) {

@@ -342,7 +342,7 @@ fn push_other_volumes(
     // The party's attacks (party_room::tick, one tick old).
     // The combat tour is Sora's exercise of three actors: the party stays out.
     // `KH2RW_PARTY_COMBAT` lets the party fight in it for a one-off check.
-    let party_out = enemy_battle_tour && std::env::var_os("KH2RW_PARTY_COMBAT").is_none();
+    let party_out = enemy_battle_tour && !visual::env::is_set("KH2RW_PARTY_COMBAT");
     for pv in party_volumes.iter().filter(|_| !party_out) {
         if !ensure_attack_rows(rt, pv.atkp, pv.sub) {
             continue;
@@ -516,7 +516,7 @@ pub fn tick(
             continue;
         }
         // Where the party's AI may aim: the actor's TARGET point.
-        if !(*enemy_battle_tour && std::env::var_os("KH2RW_PARTY_COMBAT").is_none())
+        if !(*enemy_battle_tour && !visual::env::is_set("KH2RW_PARTY_COMBAT"))
             && battle.brain.targetable()
             && let Some(shape) = battle.pose.targets.first()
         {

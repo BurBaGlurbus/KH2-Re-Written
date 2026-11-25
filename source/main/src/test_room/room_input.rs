@@ -84,7 +84,7 @@ pub fn read_pad(
 /// objentry models, e.g. `P_HE000,P_EX020`), Donald and Goofy by default.
 pub fn party_names() -> Vec<&'static str> {
     // A field room's party is the place's (`AreaSource::members`).
-    if std::env::var_os("KH2RW_PARTY").is_none()
+    if !visual::env::is_set("KH2RW_PARTY")
         && let Some(names) = FIELD_PARTY.get()
     {
         return names.clone();

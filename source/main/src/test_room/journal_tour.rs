@@ -87,7 +87,7 @@ pub fn minigame_records() -> Vec<(u8, u32)> {
 
 /// `KH2RW_JOURNAL_KEYS=<tick>:<bits>,...`: this route in place of the tour's.
 fn route() -> Option<Vec<(u64, u64)>> {
-    let keys = std::env::var("KH2RW_JOURNAL_KEYS").ok()?;
+    let keys = visual::env::var("KH2RW_JOURNAL_KEYS").map(str::to_owned)?;
     Some(
         keys.split(',')
             .filter_map(|k| {

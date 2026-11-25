@@ -1273,7 +1273,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     scene.player_events = l.own;
     scene.set_spawner(Box::new(Props));
     // KH2_LIMIT_TRACE: the end event lists every trap the scene called.
-    if std::env::var_os("KH2_LIMIT_TRACE").is_some() {
+    if visual::env::is_set("KH2_LIMIT_TRACE") {
         scene.trace();
     }
     // FUN_1403d8b40: a Limit Form limit (FUN_1403e8300) costs the form's

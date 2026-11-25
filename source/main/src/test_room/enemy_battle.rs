@@ -914,7 +914,7 @@ pub fn boss_fight() -> bool {
 
 /// The objects a boss's fight searches for take part.
 pub fn fight_objects() -> bool {
-    boss_fight() || std::env::var_os("KH2RW_ENEMY_BOSSES").is_some()
+    boss_fight() || visual::env::is_set("KH2RW_ENEMY_BOSSES")
 }
 /// The hand-written Soldier, Shadow and Dusk brains, kept for comparison
 /// runs only (`KH2RW_ENEMY_AI=port`).

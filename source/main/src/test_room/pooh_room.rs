@@ -148,7 +148,7 @@ fn say(game: &mut Game, object: u32, index: u64, line: u16, priority: i32) {
 /// `KH2RW_POOH_TOUR=1` (unattended): every offered Bounce is taken, and the
 /// stick sways left and right. [Tour setup.]
 fn tour() -> bool {
-    std::env::var_os("KH2RW_POOH_TOUR").is_some()
+    visual::env::is_set("KH2RW_POOH_TOUR")
 }
 
 struct Game8 {
@@ -2037,7 +2037,7 @@ fn rescue_tick(
     // view, then Piglet.
     // [Tour setup] With `KH2RW_POOH_TOUR_WEE=1`, once holding Pooh the
     // tour first goes for a Wee spot that is made, until a tornado runs.
-    let wee_goal = (std::env::var_os("KH2RW_POOH_TOUR_WEE").is_some() && r.holding && !r.wee_done)
+    let wee_goal = (visual::env::is_set("KH2RW_POOH_TOUR_WEE") && r.holding && !r.wee_done)
         .then(|| {
             r.spots
                 .iter()
@@ -2054,7 +2054,7 @@ fn rescue_tick(
     }
     // [Tour setup] With `KH2RW_POOH_TOUR_HIT=1`, holding Pooh the tour goes
     // for the nearest made honey pot not hit yet.
-    let pot_goal = (std::env::var_os("KH2RW_POOH_TOUR_HIT").is_some() && r.holding)
+    let pot_goal = (visual::env::is_set("KH2RW_POOH_TOUR_HIT") && r.holding)
         .then(|| {
             r.props
                 .iter()
@@ -2428,7 +2428,7 @@ fn rescue_tick(
         || (tour() && matches!(offer, Some(Command::GrabPooh | Command::Rescue)))
         // [Tour setup] `KH2RW_POOH_TOUR_WEE=1` also takes the Wee Tornado.
         || (tour()
-            && std::env::var_os("KH2RW_POOH_TOUR_WEE").is_some()
+            && visual::env::is_set("KH2RW_POOH_TOUR_WEE")
             && offer == Some(Command::WeeTornado));
     if let (Some(cmd), true) = (offer, taken) {
         game.event(

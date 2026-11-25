@@ -457,7 +457,7 @@ fn copies_opaque(camera: &ExtractedCamera) -> bool {
 /// `KH2RW_GLOW_OFF` [compare aid]: the pass skipped, for a before/after of
 /// what it adds.
 static GLOW_OFF: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var_os("KH2RW_GLOW_OFF").is_some());
+    std::sync::LazyLock::new(|| crate::env::is_set("KH2RW_GLOW_OFF"));
 
 /// The vertices of the last size seen.
 #[derive(Resource, Default)]

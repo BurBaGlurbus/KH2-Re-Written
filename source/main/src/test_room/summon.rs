@@ -1730,7 +1730,7 @@ fn spawn(
     if command == GENIE {
         brain.set_genie_form(genie_form_command(game.summon_asks.summon_form));
     }
-    if std::env::var_os("KH2_SUMMON_TRACE").is_some() {
+    if visual::env::is_set("KH2_SUMMON_TRACE") {
         brain.trace();
     }
     brain.player_yaw = game.sora.player.yaw;
@@ -1777,7 +1777,7 @@ fn spawn(
         sound_scan: None,
         entry: object.object_id,
         in_limit: false,
-        traced: std::env::var_os("KH2_SUMMON_TRACE").is_some(),
+        traced: visual::env::is_set("KH2_SUMMON_TRACE"),
         made: Default::default(),
         made_absent: Default::default(),
         flight_spec: flight.map(|w| {
