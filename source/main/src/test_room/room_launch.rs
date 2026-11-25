@@ -1739,6 +1739,7 @@ pub(super) fn prepare_with(
         output,
         banks: loaded.banks,
         alarm: false,
+        menu_pause: 0,
         ambient: None,
         placed: HashMap::new(),
         owned: HashMap::new(),

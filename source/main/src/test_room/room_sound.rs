@@ -117,6 +117,8 @@ pub struct Audio {
     pub output: Option<audio::Output>,
     pub banks: Banks,
     pub alarm: bool,
+    /// The menus' sound pause in force (FUN_140138e80's mode, 0 none).
+    pub menu_pause: u8,
     /// The ambient bed that is playing (its request id).
     pub ambient: Option<u32>,
     /// Placed requests that are playing: their raw volume, music flag and

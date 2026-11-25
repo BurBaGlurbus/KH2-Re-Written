@@ -38,6 +38,32 @@ pub struct Clip {
 /// Bus 3, whose volume the Game Settings' Voices row sets (CSoundMenu ->
 /// FUN_140138440).
 pub const VOICE_BUS: u8 = 3;
+/// Bus 1, the BGM row's (FUN_140137d50): a sound authored on it takes the
+/// music volume like the field and battle tracks.
+pub const MUSIC_BUS: u8 = 1;
+/// The buses a menu's pause stops (FUN_140138e80: 2, 3, 5, 6, 7, 8 with a
+/// fade of 0x14); bus 4 and the music go on.
+pub const PAUSED_BUSES: [u8; 6] = [2, 3, 5, 6, 7, 8];
+/// That fade, taken as 20 frames at 60 a second [I: the Sd unit].
+const PAUSE_FADE_SECONDS: f32 = 20. / 60.;
+/// FUN_140138e80 mode 2's factor on the music (DAT_140623a4c).
+const MENU_MUSIC_DUCK: f32 = 0.5;
+
+/// A menu's sound pause (FUN_1402eb810 -> FUN_1401dcbf0 -> FUN_140138e80):
+/// mode 0 none, 1 everything paused (an event is current: the music too),
+/// 2 the music at half; the paused buses fade out and then stand still.
+#[derive(Clone, Copy, Debug)]
+struct MenuPause {
+    mode: u8,
+    /// The paused buses' level, 1 to 0 as the pause fades in.
+    level: f32,
+}
+
+impl Default for MenuPause {
+    fn default() -> Self {
+        Self { mode: 0, level: 1. }
+    }
+}
 
 impl Clip {
     fn frames(&self) -> usize {
@@ -126,6 +152,7 @@ pub struct Mixer {
     /// The room reverb and its mono send buffer.
     reverb: Option<reverb::Reverb>,
     send: Vec<f32>,
+    menu: MenuPause,
 }
 
 /// Output volumes: `music` for the voices of `music_keys`, `effects` for
@@ -370,8 +397,24 @@ impl Mixer {
         };
     }
 
+    /// FUN_140138e80 through the menus' pause stack: 0 resumes, 1 pauses
+    /// the paused buses and the music, 2 pauses the buses and halves the
+    /// music.
+    pub fn set_menu_pause(&mut self, mode: u8) {
+        self.menu.mode = mode;
+    }
+
     /// Mixes into interleaved stereo `out` at `RATE`.
     pub fn mix(&mut self, out: &mut [i16]) {
+        // The paused buses' level steps once a buffer toward its target.
+        let step = (out.len() / 2) as f32 / (PAUSE_FADE_SECONDS * RATE as f32);
+        let menu = &mut self.menu;
+        menu.level = if menu.mode != 0 {
+            (menu.level - step).max(0.)
+        } else {
+            (menu.level + step).min(1.)
+        };
+        let menu = self.menu;
         let mut sum = std::mem::take(&mut self.sum);
         sum.clear();
         sum.resize(out.len(), 0.);
@@ -392,12 +435,21 @@ impl Mixer {
             if v.paused {
                 return true;
             }
+            let music = gains.music_keys.contains(&v.key) || v.clip.bus == MUSIC_BUS;
+            let on_paused_bus = !music && PAUSED_BUSES.contains(&v.clip.bus);
+            // A menu's pause: the buses stand still once faded out; mode 1
+            // stops the music as well.
+            if (on_paused_bus && menu.mode != 0 && menu.level <= 0.) || (music && menu.mode == 1) {
+                return true;
+            }
             let bus = if v.muted {
                 0.
-            } else if gains.music_keys.contains(&v.key) {
-                gains.music
+            } else if music {
+                gains.music * if menu.mode == 2 { MENU_MUSIC_DUCK } else { 1. }
             } else if v.clip.bus == VOICE_BUS {
-                gains.voices
+                gains.voices * menu.level
+            } else if on_paused_bus {
+                gains.effects * menu.level
             } else {
                 gains.effects
             };

@@ -471,6 +471,29 @@ pub fn camp_tick(params: CampTickParams) {
     } = params;
     let Some(mut c) = camp else { return };
     let c = &mut *c;
+    // A menu up pauses the field's sounds (FUN_1402eb810(-1) as the camp,
+    // a world screen, the shop or the journal opens: mode 1 while an event
+    // is current, else 2; FUN_1402eb790 pops it as the menu closes). The
+    // menu's own sounds (bus 4) and, in mode 2, the music at half go on.
+    let pause = if c.menu_up() {
+        if super::current_event::is_current(&game) {
+            1
+        } else {
+            2
+        }
+    } else {
+        0
+    };
+    if pause != audio.menu_pause {
+        audio.menu_pause = pause;
+        if let Some(output) = audio.output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            mixer.set_menu_pause(pause);
+        }
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"menu_sound_pause","tick":tick,"mode":pause}));
+    }
     // FUN_1401572b0: while a system tutorial has pushed its pause definition,
     // Start opens that (`tutorial_pause`) instead of the camp.
     let tutorial_held =
