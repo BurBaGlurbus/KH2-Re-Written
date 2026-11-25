@@ -785,6 +785,9 @@ fn sys_jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
     let up = args[1].as_float();
     let sys = &mut ctx.object(id)?.sys;
     sys.start_fall(up);
+    if id == crate::world::PLAYER_OBJECT {
+        ctx.world.player_sysjump = Some(up);
+    }
     Ok(())
 }
 

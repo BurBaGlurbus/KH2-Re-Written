@@ -836,6 +836,8 @@ pub struct ScriptBrain {
     /// puts him at the arena's centre before its capture).
     pub sora_placed: Option<Vec3>,
     pub sora_faced: Option<f32>,
+    /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
+    pub sora_sysjumps: Vec<f32>,
     proxy_falling: bool,
     /// HP changes (`obj_add_hp`: delta) and MP charges
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
@@ -1243,6 +1245,7 @@ impl ScriptBrain {
             sora_jumps: Vec::new(),
             sora_placed: None,
             sora_faced: None,
+            sora_sysjumps: Vec::new(),
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
@@ -2466,6 +2469,9 @@ impl ScriptBrain {
         }
         if let Some(y) = self.world.player_faced.take() {
             self.sora_faced = Some(y);
+        }
+        if let Some(up) = self.world.player_sysjump.take() {
+            self.sora_sysjumps.push(up);
         }
         if let Some(p) = self.world.player_proxy.as_mut() {
             self.sora_pushed.append(&mut p.sys.motion_queue);

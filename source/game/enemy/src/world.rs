@@ -1344,6 +1344,9 @@ pub struct World {
     /// his stand-in keeps them instead of taking the host's again.
     pub player_placed: Option<crate::sysobj::Vec3>,
     pub player_faced: Option<f32>,
+    /// `obj_sysjump` on Sora (1:128): the upward speed his fall starts at,
+    /// for the host to carry out.
+    pub player_sysjump: Option<f32>,
     /// The limit hover's spec (DAT_142b59470, `obj_limit_hover_set_spec`):
     /// walk, run, turn, steering inertia, fast and slow inertia, the speed
     /// between them, hover height and climb speed.
@@ -1443,6 +1446,7 @@ impl Default for World {
             player_scripted: false,
             player_placed: None,
             player_faced: None,
+            player_sysjump: None,
             hover_spec: [0.; 9],
             patn: Vec::new(),
             sheets: None,

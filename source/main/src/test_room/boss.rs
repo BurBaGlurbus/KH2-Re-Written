@@ -433,6 +433,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let jumps = std::mem::take(&mut a.sora_jumps);
         let placed = a.sora_placed.take();
         let faced = a.sora_faced.take();
+        let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         // FUN_1403aabe0's signals go to the mission's trigger 10.
         game.mission_signals.append(&mut a.signals);
         if !captures.is_empty() {
@@ -462,6 +463,13 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             let tick = game.tick;
             game.event(serde_json::json!({"event":"boss_sora_jump","tick":tick,
                 "direction":direction,"height":height,"speed":speed}));
+        }
+        // `obj_sysjump` on Sora (1:128 -> his action's jump slot): a fall
+        // from where he is that starts going up (M_EX770's Snag: 10).
+        for up in sysjumps {
+            game.sora.player.script_fall(up);
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"boss_sora_sysjump","tick":tick,"up":up}));
         }
         for delta in hp {
             sora_hp_change(game, delta);
