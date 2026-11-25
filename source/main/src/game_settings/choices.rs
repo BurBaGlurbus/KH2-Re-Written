@@ -4,6 +4,11 @@
 //! Choice panels (layout 250 beside the list, as CKeyboardType's):
 //! - Screen Mode (CScreenMode, update FUN_140516a70): Fullscreen,
 //!   Borderless Fullscreen, Windowed (0x330201..3), help 0x330e01.
+//! - Display Resolution (CResolution, update FUN_140518290): the monitor's
+//!   sizes as "%d x %d" (FUN_1405177c0, `visual::settings::resolution_list`)
+//!   on eight rows at nodes 261..268 (DAT_140783288) that scroll with the
+//!   cursor, help 0x330e02; a new size applies at once and asks the
+//!   countdown question, as Screen Mode does (states 3..5).
 //! - Frame Rate (CFrameRate, FUN_140519130): 30, 60, 120, Unlocked
 //!   (0x330401 / 2 / 4 / 5; FUN_1405064f0 sets 30, 60, 120 or no limit),
 //!   help 0x330e03.
@@ -54,6 +59,8 @@ use visual::settings::Settings;
 const KEY_PANEL: u32 = 7500;
 /// The panel's row anchors (DAT_1407832a8: nodes 0x105..).
 const ANCHORS: [u16; 4] = [261, 262, 263, 264];
+/// CResolution's eight row anchors (DAT_140783288: nodes 0x105..0x10c).
+const RESOLUTION_ANCHORS: [u16; 8] = [261, 262, 263, 264, 265, 266, 267, 268];
 /// The panel's light beside a row (DAT_1405ff070, DAT_140623c80).
 const LIGHT: [f32; 2] = [265., -5.];
 
@@ -78,6 +85,7 @@ const CONFIRM_GLYPHS: [[u16; 2]; 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     ScreenMode,
+    Resolution,
     FrameRate,
     Refresh,
     Confirm,
@@ -88,6 +96,8 @@ pub(super) enum Choice {
 pub(super) struct Panel {
     pub choice: Choice,
     pub row: usize,
+    /// The first list row shown (Display Resolution's eight rows scroll).
+    pub top: usize,
     /// Screen Mode's countdown question while it is up, and the mode it
     /// puts back (the rewrite's `display`).
     pub count: Option<Countdown>,
@@ -111,6 +121,8 @@ pub(super) struct Countdown {
     pub yes: bool,
     /// The mode before (put back on No).
     pub before: u8,
+    /// Display Resolution's size before, when the question is its.
+    pub before_resolution: Option<Option<[u32; 2]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +144,7 @@ impl Countdown {
             left: COUNT_FRAMES,
             yes: false,
             before,
+            before_resolution: None,
         }
     }
 
@@ -178,9 +191,10 @@ pub(super) struct Edit {
 }
 
 impl Choice {
-    pub fn rows(self) -> usize {
+    pub fn rows(self, s: &Settings) -> usize {
         match self {
             Choice::ScreenMode => 3,
+            Choice::Resolution => resolutions(s).len().max(1),
             Choice::FrameRate => 4,
             Choice::Refresh | Choice::Confirm => 2,
         }
@@ -192,6 +206,10 @@ impl Choice {
         match self {
             // The exe's order: Fullscreen, Borderless, Windowed.
             Choice::ScreenMode => Some(2 - usize::from(s.display.min(2))),
+            Choice::Resolution => {
+                let list = resolutions(s);
+                Some(visual::settings::nearest_resolution(&list, resolution(s)))
+            }
             Choice::FrameRate if s.custom_frame_cap => None,
             Choice::FrameRate => FRAME_RATES.iter().position(|&c| c == s.frame_cap),
             Choice::Refresh => Some(usize::from(!s.vsync)),
@@ -203,6 +221,11 @@ impl Choice {
     fn store(self, row: usize, s: &mut Settings, controls: &mut Controls) {
         match self {
             Choice::ScreenMode => s.display = 2 - row.min(2) as u8,
+            Choice::Resolution => {
+                if let Some(&r) = resolutions(s).get(row) {
+                    s.resolution = Some(r);
+                }
+            }
             Choice::FrameRate => {
                 s.frame_cap = FRAME_RATES[row.min(3)];
                 s.custom_frame_cap = false;
@@ -219,6 +242,7 @@ impl Choice {
     pub fn help(self, row: usize, icons: u8) -> (u32, &'static str) {
         match self {
             Choice::ScreenMode => (0x330e01, "Set screen display mode."),
+            Choice::Resolution => (0x330e02, "Set display resolution."),
             Choice::FrameRate => (0x330e03, "Set frame rate limit."),
             Choice::Refresh => (0x330e04, "Set frame rate and refresh rate sync on/off."),
             Choice::Confirm => {
@@ -243,8 +267,53 @@ impl Choice {
             ][row.min(2)],
             Choice::FrameRate => frame_rate_label(row),
             Choice::Refresh => [(0x330b01, "On"), (0x330b02, "Off")][row.min(1)],
-            Choice::Confirm => return None,
+            Choice::Confirm | Choice::Resolution => return None,
         })
+    }
+
+    /// A row's own words (Display Resolution's "%d x %d").
+    fn text(self, row: usize, s: &Settings) -> Option<String> {
+        match self {
+            Choice::Resolution => resolutions(s).get(row).map(|r| resolution_text(*r)),
+            _ => None,
+        }
+    }
+
+    /// The rows the panel shows at once.
+    fn shown(self) -> usize {
+        match self {
+            Choice::Resolution => RESOLUTION_ANCHORS.len(),
+            _ => ANCHORS.len(),
+        }
+    }
+}
+
+/// Display Resolution's list for the screen mode (Window: 16:9 only).
+pub(super) fn resolutions(s: &Settings) -> Vec<[u32; 2]> {
+    visual::settings::resolution_list(s.display == 0)
+}
+
+/// The size Display Resolution stands on: the chosen one, else the camp's
+/// Window Size.
+pub(super) fn resolution(s: &Settings) -> [u32; 2] {
+    let sizes = visual::settings::WINDOW_SIZES;
+    s.resolution
+        .unwrap_or(sizes[usize::from(s.window_size).min(sizes.len() - 1)])
+}
+
+/// FUN_1405177c0's "%d x %d".
+pub(super) fn resolution_text(r: [u32; 2]) -> String {
+    format!("{} x {}", r[0], r[1])
+}
+
+/// The scroll that keeps row `row` among `shown` rows from `top`.
+fn scroll_to(top: usize, row: usize, shown: usize) -> usize {
+    if row < top {
+        row
+    } else if row >= top + shown {
+        row + 1 - shown
+    } else {
+        top
     }
 }
 
@@ -290,10 +359,11 @@ impl Panel {
         let row = choice
             .stored(s, controls)
             .unwrap_or(1)
-            .min(choice.rows() - 1);
+            .min(choice.rows(s) - 1);
         Self {
             choice,
             row,
+            top: scroll_to(0, row, choice.shown()),
             count: None,
         }
     }
@@ -397,6 +467,13 @@ pub(super) fn tick(
                     // State 7: the new mode is saved.
                     settings.save_if_changed();
                     committed(gs, settings);
+                } else if let Some(before) = count.before_resolution {
+                    // CResolution state 5: the old size back.
+                    settings.current.resolution = before;
+                    panel.row = Choice::Resolution
+                        .stored(&settings.current, controls)
+                        .unwrap_or(panel.row);
+                    panel.top = scroll_to(panel.top, panel.row, panel.choice.shown());
                 } else {
                     // State 5 -> 6: the old mode back, applied; the check
                     // and the cursor follow it.
@@ -408,14 +485,17 @@ pub(super) fn tick(
                 gs.menu.cursor_at_rest();
                 let tick = game.tick();
                 game.event(serde_json::json!({"event":"screen_mode_answer","tick":tick,
-                    "yes":yes,"display":settings.current.display}));
+                    "yes":yes,"display":settings.current.display,
+                    "resolution":settings.current.resolution}));
             }
             gs.panel = Some(panel);
             return;
         }
         if p.up || p.down {
-            if let Some(row) = list_step(panel.row, panel.choice.rows(), p.down, p.repeat) {
+            let rows = panel.choice.rows(&settings.current);
+            if let Some(row) = list_step(panel.row, rows, p.down, p.repeat) {
                 panel.row = row;
+                panel.top = scroll_to(panel.top, row, panel.choice.shown());
                 gs.menu.play(Cue::Cursor);
             }
             gs.panel = Some(panel);
@@ -425,6 +505,7 @@ pub(super) fn tick(
         } else if p.decide && panel.choice.stored(&settings.current, controls) != Some(panel.row) {
             gs.menu.play(Cue::Decide);
             let before = settings.current.display;
+            let before_resolution = settings.current.resolution;
             panel
                 .choice
                 .store(panel.row, &mut settings.current, controls);
@@ -436,6 +517,16 @@ pub(super) fn tick(
                     gs.menu.play(Cue::Open);
                     gs.menu.cursor_at_rest();
                     panel.count = Some(Countdown::new(before));
+                }
+                // CResolution state 3: the new size applies at once and the
+                // countdown question asks whether to keep it.
+                Choice::Resolution if gs.menu.art.as_ref().is_some_and(|a| a.count.is_some()) => {
+                    gs.menu.play(Cue::Open);
+                    gs.menu.cursor_at_rest();
+                    panel.count = Some(Countdown {
+                        before_resolution: Some(before_resolution),
+                        ..Countdown::new(before)
+                    });
                 }
                 _ => settings.save_if_changed(),
             }
@@ -569,7 +660,7 @@ fn committed(gs: &mut GameSettings, settings: &SettingsRes) {
 fn value_event(game: &mut dyn Host, what: &str, s: &Settings, controls: &Controls) {
     let tick = game.tick();
     game.event(serde_json::json!({"event":what,"tick":tick,
-        "display":s.display,"frame_cap":s.frame_cap,"vsync":s.vsync,
+        "display":s.display,"resolution":s.resolution,"frame_cap":s.frame_cap,"vsync":s.vsync,
         "master":s.master_volume,"music":s.music_volume,"effects":s.effects_volume,"voices":s.voice_volume,
         "swap_confirm":controls.bindings.swap_confirm,
         "sensitivity":controls.bindings.sensitivity}));
@@ -612,7 +703,17 @@ pub(super) fn draw(
     };
     let mut light = None;
     let mut words = Vec::new();
-    for (row, &anchor) in ANCHORS.iter().enumerate().take(panel.choice.rows()) {
+    let anchors: &[u16] = if panel.choice == Choice::Resolution {
+        &RESOLUTION_ANCHORS
+    } else {
+        &ANCHORS
+    };
+    let rows = panel.choice.rows(s);
+    for (slot, &anchor) in anchors.iter().enumerate() {
+        let row = panel.top + slot;
+        if row >= rows {
+            break;
+        }
         let (_, at) = menu.node(
             f,
             KEY_PANEL + u32::from(anchor),
@@ -621,7 +722,7 @@ pub(super) fn draw(
             1,
             frame,
         );
-        let key = KEY_PANEL + 300 + row as u32 * 8;
+        let key = KEY_PANEL + 300 + slot as u32 * 8;
         let on = row == panel.row;
         let (texts, button) = menu.node(f, key, sheet, (layout, text), if on { 4 } else { 0 }, at);
         if stored == Some(row) {
@@ -641,6 +742,10 @@ pub(super) fn draw(
     if let Some(art) = &menu.art {
         for (row, texts) in &words {
             let Some(t) = texts.first() else { continue };
+            if let Some(text) = panel.choice.text(*row, s) {
+                slot_text(art, f, t, &text);
+                continue;
+            }
             match panel.choice.label(*row) {
                 Some((key, fallback)) => slot_text(art, f, t, art.message(key, fallback)),
                 None => slot_icon(art, f, t, confirm_glyph(s.button_icons, *row == 1)),

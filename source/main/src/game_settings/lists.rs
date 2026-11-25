@@ -21,9 +21,8 @@
 //!   opens the browser).
 //!
 //! The words are the menus' own (`<lang>/ctd/ct00100.ctd`). The rewrite's
-//! rows are fewer than the exe's: Display has no Display Resolution (the
-//! rewrite keeps no resolution: its window takes any size and fullscreen
-//! keeps the desktop's mode); its rows take the first anchors [rewrite]. Gamepad's
+//! rows are the exe's, Display Resolution among them (the window's size in
+//! Window mode, the video mode in Fullscreen). Gamepad's
 //! Confirm is a layout-800 row with the decide button's glyph. The rows
 //! open their panels and slider edits (`choices`).
 use super::{GameSettings, Page};
@@ -181,6 +180,11 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool, live: Li
                     (0x330001, "Screen Mode"),
                     (0x330101, "Set screen display mode."),
                     m(mode),
+                ),
+                row(
+                    (0x330002, "Display Resolution"),
+                    (0x330102, "Set display resolution."),
+                    super::choices::resolution_text(super::choices::resolution(s)),
                 ),
                 row(
                     (0x330003, "Frame Rate"),

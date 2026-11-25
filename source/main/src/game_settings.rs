@@ -415,10 +415,14 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
     let v = |label: &str, value: String| (label.to_owned(), Some(value));
     match page {
         Page::Main => MAIN.iter().map(|m| (m.to_string(), None)).collect(),
-        // Screen Mode, Frame Rate and Refresh Rate open their panels
-        // (`choices`); the exe's Display Resolution is not offered.
+        // Screen Mode, Display Resolution, Frame Rate and Refresh Rate
+        // open their panels (`choices`).
         Page::Display => vec![
             v("Screen Mode", DISPLAY_MODES[s.display as usize].into()),
+            v(
+                "Display Resolution",
+                choices::resolution_text(choices::resolution(s)),
+            ),
             v("Frame Rate", s.frame_cap.to_string()),
             v(
                 "Refresh Rate",
@@ -917,8 +921,9 @@ fn panel_of(page: Page, row: usize) -> Option<choices::Choice> {
     use choices::Choice;
     match (page, row) {
         (Page::Display, 0) => Some(Choice::ScreenMode),
-        (Page::Display, 1) => Some(Choice::FrameRate),
-        (Page::Display, 2) => Some(Choice::Refresh),
+        (Page::Display, 1) => Some(Choice::Resolution),
+        (Page::Display, 2) => Some(Choice::FrameRate),
+        (Page::Display, 3) => Some(Choice::Refresh),
         (Page::Gamepad, 0) => Some(Choice::Confirm),
         _ => None,
     }
@@ -973,9 +978,9 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes, control
         // Display Brightness and Colorblind open their pages (CDisplayMenu
         // cases 0x11 / 0x14), Keyboard Layout its panel (CKeyboardMenu
         // case 5).
-        Page::Display if matches!(gs.cursor, 3 | 4) => {
+        Page::Display if matches!(gs.cursor, 4 | 5) => {
             gs.menu.play(Cue::Decide);
-            let kind = if gs.cursor == 3 {
+            let kind = if gs.cursor == 4 {
                 pages::Kind::Brightness
             } else {
                 pages::Kind::Filter

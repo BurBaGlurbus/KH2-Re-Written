@@ -410,7 +410,19 @@ pub fn apply_settings(
     mut smoothing: ResMut<Smoothing>,
     mut cameras: Query<(&Camera, &mut Msaa), With<Camera3d>>,
     audio: Res<Audio>,
+    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
+    // The monitor's video modes, for the Game Settings' Display Resolution
+    // (CResolution's EnumDisplaySettingsA list).
+    let monitor = monitors.single().ok();
+    if let Some(m) = monitor {
+        visual::settings::set_monitor_modes(
+            m.video_modes
+                .iter()
+                .map(|v| [v.physical_size.x, v.physical_size.y])
+                .collect(),
+        );
+    }
     let focused = windows.single().map(|w| w.focused).unwrap_or(true);
     // (Compared before cloning: this runs every frame.)
     if settings
@@ -424,7 +436,19 @@ pub fn apply_settings(
     let key = (s.clone(), focused);
     visual::overlay::set_wide_fill(s.wide_fill);
     if let Ok(mut w) = windows.single_mut() {
-        let (mode, present) = window_look(&s);
+        let (mut mode, present) = window_look(&s);
+        // Fullscreen at the Display Resolution: the monitor's mode of that
+        // size with the highest refresh.
+        if let (WindowMode::Fullscreen(m, _), Some(size), Some(monitor)) =
+            (mode, s.resolution, monitor)
+            && let Some(v) = monitor
+                .video_modes
+                .iter()
+                .filter(|v| [v.physical_size.x, v.physical_size.y] == size)
+                .max_by_key(|v| v.refresh_rate_millihertz)
+        {
+            mode = WindowMode::Fullscreen(m, VideoModeSelection::Specific(*v));
+        }
         if w.mode != mode {
             w.mode = mode;
         }
@@ -433,9 +457,13 @@ pub fn apply_settings(
         let was = settings
             .applied
             .as_ref()
-            .map(|(a, _)| (a.window_size, a.display));
-        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display)) {
-            let [width, height] = visual::settings::WINDOW_SIZES[s.window_size as usize];
+            .map(|(a, _)| (a.window_size, a.display, a.resolution));
+        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display, s.resolution)) {
+            // The Game Settings' Display Resolution, else the camp's
+            // Window Size.
+            let [width, height] = s
+                .resolution
+                .unwrap_or(visual::settings::WINDOW_SIZES[s.window_size as usize]);
             w.resolution.set_physical_resolution(width, height);
         }
         if w.present_mode != present {
