@@ -1372,8 +1372,8 @@ fn screenshot(
     mut taken: Local<u8>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let at: Option<f32> = std::env::var("KH2RW_LAUNCHER_SHOT_AT")
-        .ok()
+    let at: Option<f32> = visual::env::var("KH2RW_LAUNCHER_SHOT_AT")
+        .map(str::to_owned)
         .and_then(|s| s.parse().ok());
     if let Some(at) = at
         && l.shown

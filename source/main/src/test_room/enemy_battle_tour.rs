@@ -38,8 +38,8 @@ const ROSTER_SLOT: u64 = 720;
 /// `KH2RW_TOUR_SLOT=<ticks>`: a longer roster slot (the act sweep needs
 /// one).
 fn roster_slot() -> u64 {
-    std::env::var("KH2RW_TOUR_SLOT")
-        .ok()
+    visual::env::var("KH2RW_TOUR_SLOT")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok())
         .unwrap_or(ROSTER_SLOT)
 }
@@ -52,14 +52,14 @@ pub fn end() -> u64 {
         u64::MAX / 2
     } else if super::drive_tour::enabled() {
         // The Drive tour ends itself once its forms are done.
-        std::env::var("KH2RW_TOUR_END")
-            .ok()
+        visual::env::var("KH2RW_TOUR_END")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(40_000)
     } else if area_enemies::enabled() {
         // `KH2RW_TOUR_END`: a longer area run.
-        std::env::var("KH2RW_TOUR_END")
-            .ok()
+        visual::env::var("KH2RW_TOUR_END")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(END)
     } else {
@@ -81,8 +81,8 @@ pub fn attack_pressed(tick: u64) -> bool {
     // `KH2RW_TOUR_TAP_ATTACK=<n>`: Attack every n ticks whatever shows, so a
     // command a script put in the Attack row is taken (a large n keeps Sora
     // from closing in) [tour setup].
-    if let Some(n) = std::env::var("KH2RW_TOUR_TAP_ATTACK")
-        .ok()
+    if let Some(n) = visual::env::var("KH2RW_TOUR_TAP_ATTACK")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
         && (roster() || area_enemies::enabled())
@@ -107,8 +107,8 @@ pub fn attack_pressed(tick: u64) -> bool {
 /// attack his Guard repels plays its reflect motion (the Samurai's Duel
 /// Stance comes in one) [tour setup].
 pub fn guard_pressed(tick: u64) -> bool {
-    std::env::var("KH2RW_TOUR_GUARD")
-        .ok()
+    visual::env::var("KH2RW_TOUR_GUARD")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
         .is_some_and(|n| tick >= 300 && tick.is_multiple_of(n))
@@ -305,8 +305,8 @@ fn area_track(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, checks: &m
 /// (B_CA050's medals).
 pub fn cast(tick: u64) -> Option<u8> {
     use player::magic;
-    let every = std::env::var("KH2RW_TOUR_CAST")
-        .ok()?
+    let every = visual::env::var("KH2RW_TOUR_CAST")
+        .map(str::to_owned)?
         .parse::<u64>()
         .ok()
         .filter(|&n| n != 0)?;
@@ -322,8 +322,8 @@ pub fn cast(tick: u64) -> Option<u8> {
 /// event acts), so a run reaches the states its reaction commands come in;
 /// each start is logged [tour setup].
 fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: u64) {
-    let Some(every) = std::env::var("KH2RW_TOUR_ACT_SWEEP")
-        .ok()
+    let Some(every) = visual::env::var("KH2RW_TOUR_ACT_SWEEP")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
     else {
@@ -345,8 +345,8 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
     let tick = game.tick;
     // `KH2RW_TOUR_ACT_ACTOR=<id>`: only that actor (a fight's second copy of
     // a boss left to its own script).
-    let actor: Option<u32> = std::env::var("KH2RW_TOUR_ACT_ACTOR")
-        .ok()
+    let actor: Option<u32> = visual::env::var("KH2RW_TOUR_ACT_ACTOR")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok());
     for a in gallery.actors.iter_mut() {
         if actor.is_some_and(|id| id != a.id as u32) {
@@ -388,8 +388,8 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
 /// nearest script actor whenever he is farther (a player walking in) [tour
 /// setup].
 fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
-    let Some(keep) = std::env::var("KH2RW_TOUR_KEEP")
-        .ok()
+    let Some(keep) = visual::env::var("KH2RW_TOUR_KEEP")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<f32>().ok())
     else {
         return;
@@ -414,8 +414,8 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
 }
 
 fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
-    let Some(at) = std::env::var("KH2RW_TOUR_LOW")
-        .ok()
+    let Some(at) = visual::env::var("KH2RW_TOUR_LOW")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
     else {
         return;
@@ -430,8 +430,8 @@ fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     }
     // `KH2RW_TOUR_LOW_PERCENT=<p>`: bosses drop to that share of their pool
     // 0 instead of 1 HP, for the late phases of a fight [tour setup].
-    let percent = std::env::var("KH2RW_TOUR_LOW_PERCENT")
-        .ok()
+    let percent = visual::env::var("KH2RW_TOUR_LOW_PERCENT")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<i32>().ok());
     if game.tick >= at && game.tick.is_multiple_of(60) {
         for b in gallery.actors.iter_mut().filter_map(|a| a.battle.as_mut()) {

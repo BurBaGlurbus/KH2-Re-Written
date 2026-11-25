@@ -29,8 +29,8 @@ const OUTRO_DELAY: u64 = 240;
 /// (`KH2RW_SEPH_TOUR_END` overrides) and its captures (`KH2RW_SEPH_TOUR_CAPS`
 /// adds ticks).
 pub fn tour_end() -> u64 {
-    std::env::var("KH2RW_SEPH_TOUR_END")
-        .ok()
+    visual::env::var("KH2RW_SEPH_TOUR_END")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok())
         .unwrap_or(7200)
 }
@@ -152,8 +152,8 @@ pub fn tick(
         if tick >= 200 && tick.is_multiple_of(60) && !game.target_state.target_locked {
             game.input_queues.lock_queued = true;
         }
-        let every = std::env::var("KH2RW_SEPH_TOUR_LOG")
-            .ok()
+        let every = visual::env::var("KH2RW_SEPH_TOUR_LOG")
+            .map(str::to_owned)
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(120)
             .max(1);

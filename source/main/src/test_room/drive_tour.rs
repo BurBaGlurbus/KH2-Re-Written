@@ -79,8 +79,8 @@ static TOUR: Mutex<Option<Tour>> = Mutex::new(None);
 
 /// The forms the run asks for, in order.
 pub fn forms() -> Vec<u8> {
-    std::env::var("KH2RW_TOUR_DRIVE")
-        .ok()
+    visual::env::var("KH2RW_TOUR_DRIVE")
+        .map(str::to_owned)
         .map(|v| {
             v.split(',')
                 .filter_map(|f| f.trim().parse::<u8>().ok())
@@ -115,8 +115,8 @@ pub fn press(game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
         last_press: 0,
         // `KH2RW_TOUR_LIMIT_FROM=<n>`: the first limit taken (0 Sonic Rave ..
         // 3 Infinity).
-        limit: std::env::var("KH2RW_TOUR_LIMIT_FROM")
-            .ok()
+        limit: visual::env::var("KH2RW_TOUR_LIMIT_FROM")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         limit_started: None,

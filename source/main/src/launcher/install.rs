@@ -652,8 +652,8 @@ pub fn field_room_config(
     // KH2FM_TT_STORY=<last flag, e.g. 0x860> sets tt flags 0x800..=last
     // (default: the whole first-visit range); KH2FM_TT_AREA=<area>[:<entrance>]
     // picks Twilight Town's starting area over the saved one.
-    let story = std::env::var("KH2FM_TT_STORY")
-        .ok()
+    let story = visual::env::var("KH2FM_TT_STORY")
+        .map(str::to_owned)
         .and_then(|v| {
             let v = v.trim();
             let v = v.strip_prefix("0x").map_or_else(
@@ -663,8 +663,8 @@ pub fn field_room_config(
             (0x800..0x900).contains(&v).then_some([0x800, v])
         })
         .unwrap_or(TT_STORY);
-    let start = std::env::var("KH2FM_TT_AREA")
-        .ok()
+    let start = visual::env::var("KH2FM_TT_AREA")
+        .map(str::to_owned)
         .filter(|_| world == "tt")
         .and_then(|v| {
             let mut p = v.split(':');

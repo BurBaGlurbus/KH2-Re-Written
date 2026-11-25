@@ -39,8 +39,8 @@ pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> R
 /// pressed on that tick (T638: a boss's shapes and their HP pools on the
 /// Scan gauge).
 pub fn tour_scan(game: &mut Game) {
-    let Some(at) = std::env::var("KH2RW_TOUR_SCAN")
-        .ok()
+    let Some(at) = visual::env::var("KH2RW_TOUR_SCAN")
+        .map(str::to_owned)
         .and_then(|v| v.trim().parse::<u64>().ok())
     else {
         return;

@@ -1304,8 +1304,8 @@ fn field_presses(
     }
     let stick = match tour_ride {
         // `KH2RW_TOUR_RIDE_STICK=<x>,<y>`: another stick than straight up.
-        Some((_, _, Some(from))) if tick >= from => std::env::var("KH2RW_TOUR_RIDE_STICK")
-            .ok()
+        Some((_, _, Some(from))) if tick >= from => visual::env::var("KH2RW_TOUR_RIDE_STICK")
+            .map(str::to_owned)
             .and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))

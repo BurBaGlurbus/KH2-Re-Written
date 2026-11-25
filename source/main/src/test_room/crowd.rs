@@ -22,8 +22,8 @@ const END: u64 = 300;
 /// The tour's last tick: 300, or `KH2RW_TOUR_CROWD_END` [tour aid] for a
 /// longer stand in the group (so a made M_EX770 has time to strike).
 pub fn end() -> u64 {
-    std::env::var("KH2RW_TOUR_CROWD_END")
-        .ok()
+    visual::env::var("KH2RW_TOUR_CROWD_END")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok())
         .unwrap_or(END)
 }
@@ -279,8 +279,8 @@ pub fn tick(
     // the count of the fallen shows in the run.
     // `KH2RW_TOUR_CROWD_DEFEAT_EVERY=<n>` [tour aid]: one more each n ticks
     // after that, so a charge can run to its last member.
-    let every = std::env::var("KH2RW_TOUR_CROWD_DEFEAT_EVERY")
-        .ok()
+    let every = visual::env::var("KH2RW_TOUR_CROWD_DEFEAT_EVERY")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0);
     let defeat_now = tick == TOUR_DEFEAT
