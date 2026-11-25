@@ -1356,6 +1356,63 @@ fn field_presses(
     }
 }
 
+/// L1 + face button: the shortcut's command (a spell's level-1 command id
+/// stands for the spell of its magic type, FUN_1403b68b0); a row that cannot
+/// be used only plays the error sound (FUN_1403b21d0). Returns the spell cast
+/// and the item slot used, over the menu's `menu_item`.
+fn shortcut_command(
+    game: &mut Game,
+    talking: bool,
+    mut menu_item: Option<usize>,
+) -> (Option<u8>, Option<usize>) {
+    let slot = std::mem::take(&mut game.shortcut_queued);
+    let mut cast = None;
+    // FUN_1403b21d0: a row that cannot be used only plays the error sound.
+    let shortcut_colour = (slot != 0).then(|| {
+        shortcut_menu::rows(game)
+            .get(slot.trailing_zeros() as usize)
+            .map_or(0, |r| r.colour)
+    });
+    if shortcut_colour.is_some_and(|c| matches!(c, 5 | 6)) {
+        game.sound_queue.push((5, "menu_denied"));
+    }
+    if slot != 0 && !talking && shortcut_colour.is_some_and(|c| c < 4) {
+        let k = slot.trailing_zeros() as usize;
+        let cmd = game.shortcuts[k];
+        // FUN_1403f22e0: a shortcut's Cure heals Sora, with no party list.
+        game.cure_target = 0;
+        // FUN_1403f29e0: in Limit Form every non-item slot is a limit.
+        let item = game
+            .magic
+            .as_ref()
+            .and_then(|m| m.src.commands.get(&cmd))
+            .is_some_and(|c| c.execute == 3);
+        if !item
+            && let Some(d) = game.drive.as_mut()
+            && d.limit_form()
+        {
+            d.limit_request = player::limit_form::LIMITS.get(k).copied();
+        }
+        let cmd = if game.drive.as_ref().is_some_and(|d| d.limit_form()) && !item {
+            0
+        } else {
+            cmd
+        };
+        cast = game
+            .magic
+            .as_ref()
+            .and_then(|m| m.src.commands.get(&cmd))
+            .filter(|c| c.execute == 2)
+            .map(|c| c.argument as u8);
+        // An item shortcut uses the slot holding that item's command.
+        if cast.is_none() {
+            menu_item =
+                menu_item.or_else(|| game.items.as_ref().and_then(|it| it.slot_for_command(cmd)));
+        }
+    }
+    (cast, menu_item)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1455,7 +1512,7 @@ pub fn simulate(
         },
         (&mut boards, &mut minigames),
     );
-    let (attack, sub_was_open, menu_cast, mut menu_item, denied, cursor_moved) = (
+    let (attack, sub_was_open, menu_cast, menu_item, denied, cursor_moved) = (
         menu.attack,
         menu.sub_was_open,
         menu.cast,
@@ -1546,51 +1603,7 @@ pub fn simulate(
     // L1 + face button: the shortcut's command (a spell's level-1 command id
     // stands for the spell of its magic type, FUN_1403b68b0). Unattended
     // runs cast Fire, Thunder, Blizzard and Cure on fixed ticks.
-    let slot = std::mem::take(&mut game.shortcut_queued);
-    let mut cast = None;
-    // FUN_1403b21d0: a row that cannot be used only plays the error sound.
-    let shortcut_colour = (slot != 0).then(|| {
-        shortcut_menu::rows(&game)
-            .get(slot.trailing_zeros() as usize)
-            .map_or(0, |r| r.colour)
-    });
-    if shortcut_colour.is_some_and(|c| matches!(c, 5 | 6)) {
-        game.sound_queue.push((5, "menu_denied"));
-    }
-    if slot != 0 && !talking && shortcut_colour.is_some_and(|c| c < 4) {
-        let k = slot.trailing_zeros() as usize;
-        let cmd = game.shortcuts[k];
-        // FUN_1403f22e0: a shortcut's Cure heals Sora, with no party list.
-        game.cure_target = 0;
-        // FUN_1403f29e0: in Limit Form every non-item slot is a limit.
-        let item = game
-            .magic
-            .as_ref()
-            .and_then(|m| m.src.commands.get(&cmd))
-            .is_some_and(|c| c.execute == 3);
-        if !item
-            && let Some(d) = game.drive.as_mut()
-            && d.limit_form()
-        {
-            d.limit_request = player::limit_form::LIMITS.get(k).copied();
-        }
-        let cmd = if game.drive.as_ref().is_some_and(|d| d.limit_form()) && !item {
-            0
-        } else {
-            cmd
-        };
-        cast = game
-            .magic
-            .as_ref()
-            .and_then(|m| m.src.commands.get(&cmd))
-            .filter(|c| c.execute == 2)
-            .map(|c| c.argument as u8);
-        // An item shortcut uses the slot holding that item's command.
-        if cast.is_none() {
-            menu_item =
-                menu_item.or_else(|| game.items.as_ref().and_then(|it| it.slot_for_command(cmd)));
-        }
-    }
+    let (mut cast, mut menu_item) = shortcut_command(&mut game, talking, menu_item);
     // The tours' and the autoplay's spells and items (tour_input.rs).
     (cast, menu_item) = tour_input::casts(&mut game, tick, (cast, menu_item), room_hooks.layer_on);
     // The bench's spells, item and Drive, and no others (the unattended
