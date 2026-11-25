@@ -762,7 +762,7 @@ fn command_menu(
 fn field_after_step(
     game: &mut Game,
     mut area: Option<&mut AreaRes>,
-    mut camp: Option<&mut CampRes>,
+    camp: Option<&mut CampRes>,
     gallery: &enemy_gallery::EnemyGallery,
     boards: &mut skateboard_room::Boards,
     after_magic: fn(&mut Game),
@@ -953,7 +953,7 @@ fn field_after_step(
             let gate = area.as_deref()?.current.gates.get(k).copied()?;
             Some((gate.signal, gate.command, false))
         });
-    if let (Some(a), Some((signal, command, answer))) = (area.as_deref_mut(), raised)
+    if let (Some(a), Some((signal, command, answer))) = (area, raised)
         && a.transition.is_none()
         && !game.versus
     {
@@ -1046,13 +1046,13 @@ fn field_after_step(
     // Drive: requests, the form change, the form gauge (after the player
     // tick, like FUN_1403a92c0 / FUN_140404a40).
     {
-        let mut slots = camp.as_deref_mut().map(|c| &mut c.ability_slots);
+        let mut slots = camp.map(|c| &mut c.ability_slots);
         let exp = game
             .drive
             .as_mut()
             .map_or(0, |d| std::mem::take(&mut d.pending_exp));
         drive_room::add_form_exp(&mut *game, exp, slots.as_deref_mut());
-        let battle = game.battle_style == 2 || battle_target(&game, &gallery);
+        let battle = game.battle_style == 2 || battle_target(game, gallery);
         drive_room::tick(&mut *game, slots.as_deref().map(|s| s.as_slice()), battle);
         drive_room::limit_tick(&mut *game);
         drive_room::motion_effects(&mut *game);
