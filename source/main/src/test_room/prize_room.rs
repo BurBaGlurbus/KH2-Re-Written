@@ -163,21 +163,25 @@ pub fn tour(game: &mut Game) {
 pub fn tick(game: &mut Game, tick: u64) {
     let Game {
         sora: Fighter { player, vitals, .. },
+        hit_state: crate::test_room::room_state::HitState { defeated_keys, .. },
+        fx_state:
+            crate::test_room::room_state::FxState {
+                fx_queue,
+                fx_release,
+                fx_calls,
+                ..
+            },
         enemy,
+        magic,
         world,
         log,
         autoplay,
         drive,
         sound_at,
-        fx_queue,
-        fx_release,
         items,
         save,
-        magic,
         treasure: super::room_state::Treasure { treasure_items, .. },
         party,
-        fx_calls,
-        defeated_keys,
         prize_drain,
         ..
     } = game;

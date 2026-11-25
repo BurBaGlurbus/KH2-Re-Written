@@ -45,7 +45,7 @@ pub fn tour_scan(game: &mut Game) {
     };
     if game.tick == at {
         let result = set_scan(game, None, true);
-        game.lock_queued = true;
+        game.input_queues.lock_queued = true;
         let tick = game.tick;
         game.event(serde_json::json!({"event":"tour_scan","tick":tick,
             "result":format!("{result:?}")}));
@@ -108,7 +108,7 @@ pub struct Selection {
 }
 
 pub fn player_targetcentre(game: &Game) -> Option<[f32; 3]> {
-    let Some(shape) = game.player_target_shape.as_ref() else {
+    let Some(shape) = game.target_state.player_target_shape.as_ref() else {
         return Some(game.sora.player.position);
     };
     let bone = usize::try_from(shape.bone).ok()?;
@@ -288,7 +288,7 @@ pub fn select(
         state
             .queued_cycle
             .take()
-            .or_else(|| cycle_direction(game.pad.pressed | game.pad.held))
+            .or_else(|| cycle_direction(game.input_queues.pad.pressed | game.input_queues.pad.held))
     } else {
         None
     };

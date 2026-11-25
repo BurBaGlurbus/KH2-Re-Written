@@ -1193,7 +1193,7 @@ pub fn tick(
         return;
     }
     link.active = true;
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {
         [((tick as f32) * 0.02).sin(), 0.]
     } else {
@@ -1461,7 +1461,7 @@ fn slide_tick(
         return;
     }
     link.active = true;
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let side = if tour() {
         // [Tour setup] Sway, but steer away from a hazard close ahead
         // (across last frame's course x axis).
@@ -2085,7 +2085,7 @@ fn rescue_tick(
             ([d[0] / l, d[1] / l], 1.)
         })
     } else {
-        let [x, y, magnitude] = controller::analog(game.pad_data.left);
+        let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
         let v = Vec2::new(x, -y).normalize_or_zero();
         ([v.x, -v.y], magnitude.min(1.))
     };

@@ -90,10 +90,10 @@ pub fn update(game: &mut Game, menu: &mut CommandMenu, was_up: bool, free: bool)
     let held = if tour {
         deck_tour::shortcut_held(game.tick)
     } else {
-        game.pad.held & 0x80_0000 != 0
+        game.input_queues.pad.held & 0x80_0000 != 0
     };
     if tour && deck_tour::shortcut_press(game.tick) {
-        game.shortcut_queued |= 1;
+        game.input_queues.shortcut_queued |= 1;
     }
     if held && free {
         if !was_up {

@@ -42,7 +42,7 @@ const SORA_PUSH: player::body_push::Shape = player::body_push::Shape {
 const SORA_WEIGHT: f32 = 100.;
 
 fn sora_body(game: &Game) -> Body {
-    if game.sora_obj_shapes.is_empty() {
+    if game.target_state.sora_obj_shapes.is_empty() {
         let p = game.sora.player.position;
         let c = SORA_PUSH.centre;
         return Body {
@@ -55,7 +55,7 @@ fn sora_body(game: &Game) -> Body {
         };
     }
     super::actor_push::sora(
-        &game.sora_obj_shapes,
+        &game.target_state.sora_obj_shapes,
         game.sora_weight,
         &game.sora.player,
         &game.clips,

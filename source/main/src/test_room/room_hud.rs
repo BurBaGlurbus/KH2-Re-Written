@@ -362,7 +362,8 @@ pub fn hud_tick(
             c.source.picture_sequence.clone(),
         );
     }
-    let confirm = game.decide_now || (game.autoplay.is_some() && game.tick.is_multiple_of(300));
+    let confirm =
+        game.input_queues.decide_now || (game.autoplay.is_some() && game.tick.is_multiple_of(300));
     let Hud {
         sheets, treasure, ..
     } = &mut *hud;

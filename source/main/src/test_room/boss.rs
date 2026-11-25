@@ -485,7 +485,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 sora.player.play_motion(4, 0., clips)
             };
             if played {
-                game.action_started = tick;
+                game.hit_state.action_started = tick;
             }
             // A land motion from this captor's set (sora_capture.rs).
             super::sora_capture::set_land(object, land);
@@ -505,7 +505,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             let tick = game.tick;
             match name {
                 "camera_watch" => {
-                    game.camera_watch = match target {
+                    game.target_state.camera_watch = match target {
                         Some(enemy::world::PLAYER_OBJECT) => Some(Watch::Sora),
                         Some(_) => Some(Watch::Actor(actor.id)),
                         None => None,
@@ -659,7 +659,7 @@ pub fn map_tint(
 /// class's vt+0x78 is a bare `ret`, [I] taken as true). The lock button also
 /// changes mode here.
 pub fn watch_anchor(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Option<[f32; 3]> {
-    let watch = game.camera_watch?;
+    let watch = game.target_state.camera_watch?;
     if game.sora.player.in_command_range(&game.clips) {
         return None;
     }
@@ -717,7 +717,7 @@ pub fn sora_hp_change(game: &mut Game, delta: i32) {
     vitals.hp = (vitals.hp + delta).clamp(0, max);
     let hp = vitals.hp;
     if hp == 0 && game.sora.player.die(&game.clips).is_some() {
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"boss_sora_hp","tick":tick,"delta":delta,"hp":hp}));
 }
@@ -1723,7 +1723,7 @@ pub fn mission_tick(
     // The mission's script: the signals reach its trigger 10, then its main
     // thread and the threads it started run, with the fighters' objects in its
     // list. Its calls come after.
-    let sora_damages = std::mem::take(&mut game.sora_damages);
+    let sora_damages = std::mem::take(&mut game.hit_state.sora_damages);
     if let Some(mut script) = game.mission.as_mut().and_then(|m| m.script.take()) {
         // `event_is_exec` (1:34) sees King Mickey's events.
         script.facts.event_running = mickey::event_current(&game);
@@ -1965,7 +1965,7 @@ pub fn mission_tick(
             let follow = match &b.brain {
                 enemy_battle::Brain::Script(s) => s
                     .dead_boss_effect_key()
-                    .and_then(|k| game.fx_live.get(&k))
+                    .and_then(|k| game.fx_state.fx_live.get(&k))
                     .filter(|l| l.tracked && l.alive)
                     .map(|l| Vec3::from_array(l.pos)),
                 _ => None,

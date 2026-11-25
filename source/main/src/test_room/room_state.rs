@@ -67,29 +67,14 @@ pub struct Game {
     /// ticks its change takes before the first cast.
     pub magic_form: u8,
     pub magic_shift: u64,
-    pub hero_hit_tick: Option<u64>,
-    pub enemy_incoming_hits: u64,
-    /// Hits Sora took this tick (amount, attack type), for the mission's
-    /// OBJ_DAMAGE; and the hit counts of the fighters it has seen.
-    pub sora_damages: Vec<(i32, u8)>,
+    /// The hits of this tick and the last: Sora's, the enemies', the victims', defeats and presses.
+    pub hit_state: HitState,
     /// The mission's damage, tries, outcome and the game-over and choice requests.
     pub mission_state: MissionState,
-    pub enemy_outgoing_hits: u64,
-    pub lock_queued: bool,
-    pub cycle_queued: bool,
-    pub selected_target: Option<[f32; 3]>,
-    pub target_locked: bool,
-    pub player_target_shape: Option<object_collision::Entry>,
-    /// Sora's HEAD shape (kind 0x11), the shown kit's: camera mode 6's anchor.
-    pub player_head_shape: Option<object_collision::Entry>,
-    /// Sora's push shapes (object collision kind 4).
-    pub player_push_shapes: Vec<object_collision::Entry>,
-    /// Sora's body shapes (kind 1, the shown kit's): what battle objects
-    /// push each other with (FUN_14040ad70).
-    pub sora_obj_shapes: Vec<object_collision::Entry>,
-    /// Sora's item point (the shown kit's kind-8 entry,
-    /// `CharacterKit::item_point`).
-    pub sora_item_point: Option<object_collision::Entry>,
+    /// The pad and the presses queued for the field's next tick.
+    pub input_queues: InputQueues,
+    /// The lock-on: the selected target, the lock, Sora's own target and push shapes, the camera's watched actor.
+    pub target_state: TargetState,
     pub clips: Clips,
     pub world: RoomWorld,
     /// The room's own Sora.
@@ -121,21 +106,7 @@ pub struct Game {
     pub autoplay: Option<PathBuf>,
     pub captures_taken: usize,
     pub capture_pending: bool,
-    /// The room's pad record (logical bits, pad mode 1 in the field) and
-    /// this tick's PADDATA (stick bytes).
-    pub pad: Pad,
-    pub pad_data: controller::PadData,
-    pub jump_queued: bool,
-    pub attack_queued: bool,
-    pub guard_queued: bool,
-    /// Face buttons pressed (logical bits 24..27) for a list-mode deck.
-    pub face_queued: u8,
-    /// L1-held shortcut presses of this tick (bit k = slot k) and the
-    /// shortcut command ids (camp Customize).
-    pub shortcut_queued: u8,
     pub shortcuts: [u16; 4],
-    /// The back button (Circle, logical bit 3) pressed this tick.
-    pub back_queued: bool,
     /// Test-room aid (F4): a blow-reaction hit with no damage, to try the
     /// blow, Aerial Recovery and Retaliating Slash without a blowing enemy.
     pub debug_blow: bool,
@@ -143,9 +114,8 @@ pub struct Game {
     pub cheats: debug_menu::Cheats,
     /// Sora's magic: owned spells, running casts and their volumes.
     pub magic: Option<magic_room::MagicRt>,
-    /// The spell scripts' effect calls of this tick and the effects' state
-    /// after the last effect update (`spell_fx`).
-    pub fx_calls: Vec<spell_fx::Call>,
+    /// The effect queues and what the effect players keep between ticks.
+    pub fx_state: FxState,
     /// The party's AI may cast (Donald's spells).
     pub party_spells: bool,
     /// The battle flag (`DAT_142a11404`) with its switching delay.
@@ -184,10 +154,6 @@ pub struct Game {
     pub limit_decide: Option<usize>,
     /// The unattended `--outfit-tour` (outfit.rs): its next step.
     pub outfit_tour: Option<usize>,
-    /// The deck swap (left, logical 0x10000) and open (right, 0x10000000)
-    /// pressed since the last tick.
-    pub deck_queued: bool,
-    pub open_queued: bool,
     pub party_hit_state: party_hit_tour::State,
     pub party_anim_state: party_anim_tour::State,
     /// The Type 3 guard spheres of the enemies' attacks this tick (centre,
@@ -204,7 +170,6 @@ pub struct Game {
     /// Volumes of a member's Bash that landed on a gallery enemy this tick:
     /// the member and the volume's key.
     pub party_struck: Vec<(usize, u64)>,
-    pub fx_live: HashMap<u64, magic::FxLive>,
     /// The party slot the Magic menu's Cure target list picked (0 Sora)
     /// and the Magic row Cure was chosen from, while that list is open.
     pub cure_target: usize,
@@ -232,8 +197,6 @@ pub struct Game {
     /// The field's sound bookkeeping: footsteps, ambience, stops, follows, banks and voices.
     pub sound_state: SoundState,
     pub steps: visual::footsteps::Steps,
-    /// The map's own effects, whose category elements are the ground dust.
-    pub map_pax: Option<Arc<object_effect::Pax>>,
     /// Each object's motion-sound slots (motion_sound), by owner.
     pub motion_sounds: HashMap<motion_sound::Owner, motion_sound::MotionSoundSlots>,
     /// Requests an object owns raised this tick (each with its own mixer
@@ -251,10 +214,6 @@ pub struct Game {
     pub sora_attack: HashMap<u8, Vec<character_kit::AttackShape>>,
     /// The Keyblade swings' environment test (wall_hit.rs).
     pub wall: wall_hit::WallHit,
-    /// Hits each victim has taken, for the alternating hit sound.
-    pub victim_hits: HashMap<u64, u8>,
-    pub menu_up_queued: bool,
-    pub menu_down_queued: bool,
     pub enemy: Option<EnemyRuntime>,
     pub display: Vec<Vec3>,
     /// Sora's shown pose: the frame, bones, joints and chains drawn and the pose a blend starts from.
@@ -279,7 +238,6 @@ pub struct Game {
     pub weapon_pax: Option<Arc<object_effect::Pax>>,
     pub weapon_pax_changed: bool,
     pub weapon_display: Vec<Vec3>,
-    pub action_started: u64,
     pub exit_code: Option<u8>,
     pub show_collision: bool,
     /// The debug menu's performance overlay (`perf_overlay`).
@@ -311,19 +269,6 @@ pub struct Game {
     pub spots: Vec<spot_sounds::Spot>,
     /// What was picked up this tick for the HUD's notices, and the chest or pieces it came from.
     pub treasure: Treasure,
-    /// This tick's defeated objects' keys (FUN_1403db680) and the reaction
-    /// commands taken (FUN_1403a8b10), for the journal's counters.
-    pub defeated_keys: Vec<u16>,
-    pub command_presses: Vec<u16>,
-    /// The field's decide press this tick.
-    pub decide_now: bool,
-    pub effect_queue: Vec<EffectRequest>,
-    /// Cleanups asked for (cleanup.rs).
-    pub cleanups: Vec<cleanup::Scope>,
-    /// Elements to start next tick at a place other than Sora's own.
-    pub fx_queue: Vec<drive_fx::Placed>,
-    /// Elements an extension starts, each with its style.
-    pub fx_styled: Vec<(drive_fx::Placed, drive_fx::Style)>,
     /// A created attack's move builder parts while Sora plays it.
     pub move_runner: move_runner::Runner,
     /// Battle actors' scene position and yaw this tick, and the motion
@@ -335,21 +280,8 @@ pub struct Game {
     /// 0x4001 / 0x4009, [`enemy_combat::centre_offsets`]).
     pub actor_centres: HashMap<u64, [Vec3; 2]>,
     pub actor_scan: HashMap<u64, (u64, f32)>,
-    /// Weapon trail: whether its effect is alive (the exe's handle at
-    /// `obj+0xc00`, FUN_1403effa0), and the calibrated bone length.
-    /// Each weapon slot's trail: live, and the blade length it measured.
-    pub trail_live: [bool; 2],
-    pub trail_length: [Option<f32>; 2],
     /// Slot 1's Keyblade effects (its own `obj/<model>.a.us`).
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
-    /// Effect owners whose running instances are to be released.
-    pub fx_release: Vec<u8>,
-    /// Effect owners whose running instances fade out over the frames.
-    pub fx_fade: Vec<(u8, f32)>,
-    /// Map effect groups to end (None = all of them).
-    pub fx_clear_map: Vec<Option<u8>>,
-    /// The area's map effects still to be started (a new area).
-    pub map_fx_pending: bool,
     /// Each battle actor's voice slot (enemy_battle::VoiceSlot).
     pub enemy_voice_slots: HashMap<u64, enemy_battle::VoiceSlot>,
     /// The vacuums' pull on each party member this tick (boss::requests).
@@ -357,9 +289,6 @@ pub struct Game {
     /// Field talk: control locked, and this tick's reaction / advance
     /// presses (Triangle; decide, back or Triangle).
     pub talking: bool,
-    pub rc_queued: bool,
-    /// Triangle pressed since the last tick, for an extension's driver.
-    pub flow_queued: bool,
     /// A gate's reaction was taken: `LoadedArea::gates` index.
     pub gate_wanted: Option<usize>,
     /// A world screen's open signal (FUN_1402e4570), and the answer it
@@ -372,7 +301,6 @@ pub struct Game {
     pub door_out: Option<(u8, u8, u8)>,
     /// The save the room started from and what a new one is built on.
     pub save: game_save::SaveState,
-    pub advance_queued: bool,
     /// The reaction-command search's records and the command manager's
     /// reaction state: the slot, the held command, this tick's press
     /// (reaction_command.rs).
@@ -383,9 +311,6 @@ pub struct Game {
     /// DAT_142a11400 bit 1: a mission's boss was beaten (commands locked,
     /// Sora cannot be hurt).
     pub battle_won: bool,
-    /// Camera mode 3 (`camera_watch`) and the global screen fade dk::Fade
-    /// scripts drive (boss.rs).
-    pub camera_watch: Option<boss::Watch>,
     /// The object whose own `comd` art the command menu wears
     /// (`obj_hook_command_image`, FUN_1403daf00).
     pub menu_object_skin: Option<u32>,
@@ -447,6 +372,105 @@ pub struct Game {
     /// Unattended capture ticks and end for this room.
     pub captures: Vec<u64>,
     pub autoplay_end: u64,
+}
+
+/// The hits of this tick and the last: Sora's, the enemies', the victims', defeats and presses.
+pub struct HitState {
+    pub hero_hit_tick: Option<u64>,
+    pub enemy_incoming_hits: u64,
+    /// Hits Sora took this tick (amount, attack type), for the mission's
+    /// OBJ_DAMAGE; and the hit counts of the fighters it has seen.
+    pub sora_damages: Vec<(i32, u8)>,
+    pub enemy_outgoing_hits: u64,
+    /// Hits each victim has taken, for the alternating hit sound.
+    pub victim_hits: HashMap<u64, u8>,
+    /// This tick's defeated objects' keys (FUN_1403db680) and the reaction
+    /// commands taken (FUN_1403a8b10), for the journal's counters.
+    pub defeated_keys: Vec<u16>,
+    pub command_presses: Vec<u16>,
+    pub action_started: u64,
+}
+
+/// The effect queues and what the effect players keep between ticks.
+pub struct FxState {
+    /// The spell scripts' effect calls of this tick and the effects' state
+    /// after the last effect update (`spell_fx`).
+    pub fx_calls: Vec<spell_fx::Call>,
+    pub fx_live: HashMap<u64, magic::FxLive>,
+    pub effect_queue: Vec<EffectRequest>,
+    /// Elements to start next tick at a place other than Sora's own.
+    pub fx_queue: Vec<drive_fx::Placed>,
+    /// Elements an extension starts, each with its style.
+    pub fx_styled: Vec<(drive_fx::Placed, drive_fx::Style)>,
+    /// Effect owners whose running instances are to be released.
+    pub fx_release: Vec<u8>,
+    /// Effect owners whose running instances fade out over the frames.
+    pub fx_fade: Vec<(u8, f32)>,
+    /// Map effect groups to end (None = all of them).
+    pub fx_clear_map: Vec<Option<u8>>,
+    /// The area's map effects still to be started (a new area).
+    pub map_fx_pending: bool,
+    /// The map's own effects, whose category elements are the ground dust.
+    pub map_pax: Option<Arc<object_effect::Pax>>,
+    /// Weapon trail: whether its effect is alive (the exe's handle at
+    /// `obj+0xc00`, FUN_1403effa0), and the calibrated bone length.
+    /// Each weapon slot's trail: live, and the blade length it measured.
+    pub trail_live: [bool; 2],
+    pub trail_length: [Option<f32>; 2],
+    /// Cleanups asked for (cleanup.rs).
+    pub cleanups: Vec<cleanup::Scope>,
+}
+
+/// The lock-on: the selected target, the lock, Sora's own target and push shapes, the camera's watched actor.
+pub struct TargetState {
+    pub selected_target: Option<[f32; 3]>,
+    pub target_locked: bool,
+    pub player_target_shape: Option<object_collision::Entry>,
+    /// Sora's HEAD shape (kind 0x11), the shown kit's: camera mode 6's anchor.
+    pub player_head_shape: Option<object_collision::Entry>,
+    /// Sora's push shapes (object collision kind 4).
+    pub player_push_shapes: Vec<object_collision::Entry>,
+    /// Sora's body shapes (kind 1, the shown kit's): what battle objects
+    /// push each other with (FUN_14040ad70).
+    pub sora_obj_shapes: Vec<object_collision::Entry>,
+    /// Sora's item point (the shown kit's kind-8 entry,
+    /// `CharacterKit::item_point`).
+    pub sora_item_point: Option<object_collision::Entry>,
+    /// Camera mode 3 (`camera_watch`) and the global screen fade dk::Fade
+    /// scripts drive (boss.rs).
+    pub camera_watch: Option<boss::Watch>,
+}
+
+/// The pad and the presses queued for the field's next tick.
+pub struct InputQueues {
+    /// The room's pad record (logical bits, pad mode 1 in the field) and
+    /// this tick's PADDATA (stick bytes).
+    pub pad: Pad,
+    pub pad_data: controller::PadData,
+    pub lock_queued: bool,
+    pub cycle_queued: bool,
+    pub jump_queued: bool,
+    pub attack_queued: bool,
+    pub guard_queued: bool,
+    /// Face buttons pressed (logical bits 24..27) for a list-mode deck.
+    pub face_queued: u8,
+    /// L1-held shortcut presses of this tick (bit k = slot k) and the
+    /// shortcut command ids (camp Customize).
+    pub shortcut_queued: u8,
+    /// The back button (Circle, logical bit 3) pressed this tick.
+    pub back_queued: bool,
+    /// The deck swap (left, logical 0x10000) and open (right, 0x10000000)
+    /// pressed since the last tick.
+    pub deck_queued: bool,
+    pub open_queued: bool,
+    pub menu_up_queued: bool,
+    pub menu_down_queued: bool,
+    pub rc_queued: bool,
+    /// Triangle pressed since the last tick, for an extension's driver.
+    pub flow_queued: bool,
+    pub advance_queued: bool,
+    /// The field's decide press this tick.
+    pub decide_now: bool,
 }
 
 /// Requests to open the camp, the save menu and the shop, and the presses that ask.

@@ -76,11 +76,13 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                     game.play_slot_sound(id, "enemy_motion", owner, actor.position.to_array());
                 }
                 (1, &[id, ..]) if id >= 0 && !engine_effects => {
-                    game.effect_queue.push(EffectRequest::ActorElement {
-                        object,
-                        actor: actor.id,
-                        id: id as u16,
-                    });
+                    game.fx_state
+                        .effect_queue
+                        .push(EffectRequest::ActorElement {
+                            object,
+                            actor: actor.id,
+                            id: id as u16,
+                        });
                 }
                 _ => {}
             }

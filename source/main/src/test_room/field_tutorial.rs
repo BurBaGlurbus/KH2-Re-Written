@@ -279,7 +279,7 @@ pub fn tick(
     // FUN_1403bce30: decide or cancel pages on (and closes after the last).
     let waiting = t.window.as_ref().is_some_and(|(w, _)| w.state == 2);
     let advance = waiting
-        && (std::mem::take(&mut game.advance_queued)
+        && (std::mem::take(&mut game.input_queues.advance_queued)
             || (game.autoplay.is_some() && tick.is_multiple_of(120)));
     if let Some((w, _)) = t.window.as_mut() {
         w.set_pad(pad);

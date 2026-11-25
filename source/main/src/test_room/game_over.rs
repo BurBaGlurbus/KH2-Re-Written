@@ -536,7 +536,7 @@ pub fn tick(
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)
     } else {
-        (game.pad.pressed, game.pad.repeat)
+        (game.input_queues.pad.pressed, game.input_queues.pad.repeat)
     };
     match r.phase {
         Phase::Event => {
@@ -682,7 +682,7 @@ fn continue_reload(
         s => s,
     };
     rig.previous_position = game.sora.player.position;
-    game.action_started = game.tick;
+    game.hit_state.action_started = game.tick;
     let tick = game.tick;
     game.event(serde_json::json!({"event":"game_over_continue","tick":tick}));
 }

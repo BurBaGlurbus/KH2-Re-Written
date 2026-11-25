@@ -192,7 +192,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                 continue;
             };
             let current = at + turn * to_model.transform_point3(offset);
-            let instance = (game.action_started << 7) | (hand as u64) << 5 | w as u64;
+            let instance = (game.hit_state.action_started << 7) | (hand as u64) << 5 | w as u64;
             seen.push(instance);
             let previous = game.wall.previous.insert(instance, current);
             if found.is_some() {
@@ -215,7 +215,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         return;
     };
     if row.effect != 0 {
-        game.effect_queue.push(EffectRequest::Wall {
+        game.fx_state.effect_queue.push(EffectRequest::Wall {
             second: hand == 1,
             container: None,
             effect: row.effect,
@@ -234,7 +234,7 @@ pub fn tick(game: &mut Game, tick: u64) {
     game.sound_at.push((id, "wall_hit", at));
     let recoil = game.sora.player.wall_recoil(&game.wall.sstm, &game.clips);
     if recoil.is_some() {
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"wall_hit","tick":tick,
         "position":contact.point.to_array(),"material":contact.material,

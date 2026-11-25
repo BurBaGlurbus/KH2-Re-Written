@@ -479,7 +479,10 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
                 "serial":a.spawn_serial,"error":a.error,"battle":battle})
         })
         .collect();
-    let (incoming, outgoing) = (game.enemy_incoming_hits, game.enemy_outgoing_hits);
+    let (incoming, outgoing) = (
+        game.hit_state.enemy_incoming_hits,
+        game.hit_state.enemy_outgoing_hits,
+    );
     let sora = game.sora.player.position;
     game.event(serde_json::json!({"event":"area_enemies_checkpoint","tick":tick,
         "actors":actors,"sora":sora,"positive_damage_to_player":incoming,"positive_damage_to_enemies":outgoing}));
@@ -551,8 +554,8 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             start: tick,
             closest: f32::MAX,
             orbs: game.enemy.as_ref().map_or(0, |rt| rt.orbs.len()),
-            incoming: game.enemy_incoming_hits,
-            outgoing: game.enemy_outgoing_hits,
+            incoming: game.hit_state.enemy_incoming_hits,
+            outgoing: game.hit_state.enemy_outgoing_hits,
             ..Default::default()
         });
         return;
@@ -629,8 +632,8 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             // The summon or the AI's load failed; the gallery says why.
             slot.fault = Some(gallery.status.clone());
         }
-        let incoming = game.enemy_incoming_hits - slot.incoming;
-        let outgoing = game.enemy_outgoing_hits - slot.outgoing;
+        let incoming = game.hit_state.enemy_incoming_hits - slot.incoming;
+        let outgoing = game.hit_state.enemy_outgoing_hits - slot.outgoing;
         let orbs = game
             .enemy
             .as_ref()
@@ -738,20 +741,20 @@ pub fn tick(
         }
     }
     if [150, 180].contains(&tick) {
-        game.lock_queued = true;
+        game.input_queues.lock_queued = true;
     }
     // Switching the lock between the actors (cycle right).
     if tick == CYCLE {
         checks.before_cycle = targeting.holder.target;
         targeting.queue_cycle(CYCLE_RIGHT);
-        game.cycle_queued = true;
+        game.input_queues.cycle_queued = true;
     }
     if tick == CYCLE_AGAIN && !checks.cycled {
         targeting.queue_cycle(CYCLE_LEFT);
-        game.cycle_queued = true;
+        game.input_queues.cycle_queued = true;
     }
     if [CYCLE + 1, CYCLE_AGAIN + 1].contains(&tick) {
-        let locked = game.target_locked;
+        let locked = game.target_state.target_locked;
         game.event(
             serde_json::json!({"event":"enemy_combat_tour_cycle","tick":tick,
             "target":format!("{:?}",targeting.holder.target),"locked":locked,
@@ -759,7 +762,7 @@ pub fn tick(
         );
     }
     if (CYCLE + 1..180).contains(&tick)
-        && game.target_locked
+        && game.target_state.target_locked
         && targeting.holder.target.is_some()
         && checks.before_cycle.is_some()
         && targeting.holder.target != checks.before_cycle
@@ -796,11 +799,11 @@ pub fn tick(
                     "position":actor.position.to_array(),"error":actor.error,"battle":battle})
             })
             .collect::<Vec<_>>();
-        let incoming = game.enemy_incoming_hits;
-        let outgoing = game.enemy_outgoing_hits;
+        let incoming = game.hit_state.enemy_incoming_hits;
+        let outgoing = game.hit_state.enemy_outgoing_hits;
         let scan_enabled = game.sora.player.abilities.has(enemy_target::SCAN_BIT);
-        let locked = game.target_locked;
-        let target = game.selected_target;
+        let locked = game.target_state.target_locked;
+        let target = game.target_state.selected_target;
         match tick {
             100 => checks.scan_hidden = !scan_enabled,
             160 => checks.scan_locked = scan_enabled && locked && target.is_some(),
@@ -830,15 +833,15 @@ pub fn tick(
                             .is_some_and(|battle| battle.error.is_none())
                 })
             })
-            && game.enemy_incoming_hits > 0
-            && game.enemy_outgoing_hits > 0
+            && game.hit_state.enemy_incoming_hits > 0
+            && game.hit_state.enemy_outgoing_hits > 0
             && checks.scan_hidden
             && checks.scan_locked
             && checks.lock_released
             && checks.cycled;
         game.autoplay_failed |= !pass;
-        let incoming = game.enemy_incoming_hits;
-        let outgoing = game.enemy_outgoing_hits;
+        let incoming = game.hit_state.enemy_incoming_hits;
+        let outgoing = game.hit_state.enemy_outgoing_hits;
         game.event(serde_json::json!({"event":"enemy_combat_tour_verdict",
             "tick":tick,"pass":pass,"positive_damage_to_player":incoming,
             "positive_damage_to_enemies":outgoing,

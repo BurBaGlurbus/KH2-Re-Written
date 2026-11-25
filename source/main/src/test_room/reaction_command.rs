@@ -463,7 +463,7 @@ pub fn tick(
             }
         }
         if tick == 240 {
-            game.rc_queued = true;
+            game.input_queues.rc_queued = true;
         }
         if tick == SAVE_TOUR_END - 1 {
             let saved = game.menu_asks.files_saved;
@@ -560,7 +560,7 @@ pub fn tick(
             && tick < at + 120
         {
             game.sora.player.position = g.position.to_array();
-            game.rc_queued = tick >= at;
+            game.input_queues.rc_queued = tick >= at;
         }
         // `KH2RW_TOUR_SHOP_POINT=<tick>`: the same before the area's first
         // shop, facing it (its command dims otherwise).
@@ -572,7 +572,7 @@ pub fn tick(
             let (s, c) = game.sora.player.yaw.sin_cos();
             let p = g.position - Vec3::new(s, 0., c) * 100.;
             game.sora.player.position = p.to_array();
-            game.rc_queued = tick >= at;
+            game.input_queues.rc_queued = tick >= at;
         }
     }
     let world = World {
@@ -643,7 +643,8 @@ pub fn tick(
     enemy_battle_tour::set_offer_shown(shown.is_some_and(|c| {
         c.target.owner < SORA && !matches!(c.source, rc::Source::Hold | rc::Source::Auto(_))
     }));
-    let triangle = std::mem::take(&mut game.rc_queued) || tour_press(&game, shown, tick);
+    let triangle =
+        std::mem::take(&mut game.input_queues.rc_queued) || tour_press(&game, shown, tick);
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
     let sora = sora_actor(&game, state.captor);
     let battle = inputs.sora.battle;
@@ -690,7 +691,7 @@ pub fn tick(
             }
             // FUN_1403a8b10: the command's use count.
             if let Some(&counter) = commands.counters.get(&command) {
-                game.command_presses.push(counter);
+                game.hit_state.command_presses.push(counter);
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
@@ -729,7 +730,7 @@ pub fn tick(
             "row":k,"command":command,"owner":owner}));
         if row.is_some_and(|r| r.exec != 0) {
             if let Some(&counter) = commands.counters.get(&command) {
-                game.command_presses.push(counter);
+                game.hit_state.command_presses.push(counter);
             }
             let c = rc::Candidate {
                 command,
@@ -909,8 +910,9 @@ fn inputs(
     };
     // The lock-on target: the actor whose TARGET point is the one held.
     let locked = game
+        .target_state
         .selected_target
-        .filter(|_| game.target_locked)
+        .filter(|_| game.target_state.target_locked)
         .and_then(|at| {
             actors.iter().find_map(|a| {
                 let t = a.battle.as_ref()?.pose.targets.first()?;
@@ -1175,7 +1177,7 @@ fn carry_out(
             // Camera 3's object: the target of Sora's +0xdc8 record, the
             // one his Retaliating Slash turns to (FUN_1403d6d50), here the
             // actor whose TARGET point is the one selected.
-            let selected = game.selected_target.and_then(|at| {
+            let selected = game.target_state.selected_target.and_then(|at| {
                 actors.iter().find_map(|a| {
                     let t = a.battle.as_ref()?.pose.targets.first()?;
                     (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id)
@@ -1201,11 +1203,12 @@ fn carry_out(
                 // command FUN_1403d6fc0 runs; the room only for these.
                 match row.map(|r| r.camera) {
                     Some(1) => {
-                        game.camera_watch = Some(super::boss::Watch::Actor(c.target.owner as u64));
+                        game.target_state.camera_watch =
+                            Some(super::boss::Watch::Actor(c.target.owner as u64));
                     }
                     Some(3) => {
                         if let Some(id) = selected {
-                            game.camera_watch = Some(super::boss::Watch::Actor(id));
+                            game.target_state.camera_watch = Some(super::boss::Watch::Actor(id));
                         }
                     }
                     _ => {}
@@ -1352,14 +1355,14 @@ fn save_point_effects(
     let place = area.map(|a| (a.current.world, a.current.area));
     if place != state.glow_area {
         if state.glow_area.is_some() {
-            game.fx_release.extend([SAVE_GLOW, SAVE_PULSE]);
+            game.fx_state.fx_release.extend([SAVE_GLOW, SAVE_PULSE]);
         }
         state.glow_area = place;
         state.pulse = false;
         if let Some(a) = area {
             for (k, &(at, _)) in a.current.save_points.iter().enumerate() {
                 let Some(pax) = point_pax(a, k) else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: 1,
@@ -1386,7 +1389,7 @@ fn save_point_effects(
         && !state.pulse
         && let (Some(at), Some(pax)) = (point, area.zip(index).and_then(|(a, k)| point_pax(a, k)))
     {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: 2,
@@ -1401,7 +1404,7 @@ fn save_point_effects(
         let tick = game.tick;
         game.event(serde_json::json!({"event":"save_point_pulse","tick":tick,"on":true}));
     } else if !pulse && state.pulse {
-        game.fx_release.push(SAVE_PULSE);
+        game.fx_state.fx_release.push(SAVE_PULSE);
         let tick = game.tick;
         game.event(serde_json::json!({"event":"save_point_pulse","tick":tick,"on":false}));
     }

@@ -286,7 +286,7 @@ pub fn start_map_effects(
         }
         for (index, element) in pax.elements.iter().enumerate() {
             if element.group == bit {
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: element.id,
@@ -398,14 +398,16 @@ pub fn effects_tick(
     let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
     if crowd.map(|c| c.0) != game.laser_fx {
         if game.laser_fx.take().is_some() {
-            game.fx_release.extend((0..4).map(|k| LASER_FX + k));
+            game.fx_state
+                .fx_release
+                .extend((0..4).map(|k| LASER_FX + k));
         }
         if let Some((actor, object)) = crowd
             && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
         {
             game.laser_fx = Some(actor);
             for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id,
@@ -422,7 +424,7 @@ pub fn effects_tick(
         }
     }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
-    for request in std::mem::take(&mut game.effect_queue) {
+    for request in std::mem::take(&mut game.fx_state.effect_queue) {
         let (pax, element, world, label, bound) = match request {
             EffectRequest::Hit {
                 effect,
@@ -515,7 +517,8 @@ pub fn effects_tick(
                 // sound. It plays at the victim's origin.
                 if object != PLAYER_OBJECT
                     && let Some(&bank) = fx.enemy_banks.get(&object)
-                    && let Some(id) = victim_hit::sound(bank, reaction, &mut game.victim_hits, key)
+                    && let Some(id) =
+                        victim_hit::sound(bank, reaction, &mut game.hit_state.victim_hits, key)
                 {
                     let at = game
                         .actor_poses
@@ -588,8 +591,8 @@ pub fn effects_tick(
                 if effect != 0
                     && let Some(row) = pax.by_category((1u64 << (32 + effect as u64 - 1)) | class)
                 {
-                    game.fx_fade.push((owner, VICTIM_FADE));
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_fade.push((owner, VICTIM_FADE));
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax: pax.clone(),
                             id: row.id,
@@ -609,7 +612,7 @@ pub fn effects_tick(
                     continue;
                 };
                 let d = to_world(direction.to_array());
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: element.id,
@@ -630,7 +633,7 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id,
@@ -647,7 +650,7 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id,
@@ -667,7 +670,7 @@ pub fn effects_tick(
                 let Some(pax) = fx.enemy.clone() else {
                     continue;
                 };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id: 2,
@@ -702,7 +705,7 @@ pub fn effects_tick(
                 });
                 let sparked = row.is_some();
                 if let Some((pax, id)) = row {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id,
@@ -729,7 +732,7 @@ pub fn effects_tick(
                     Some((pax, row, owner, guard_own))
                 });
                 if let Some((pax, row, owner, guard_own)) = guard_row {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id: row,
@@ -928,14 +931,14 @@ pub fn dust_ground_bit(ground: u8) -> u8 {
 /// Frame trigger 19 (FUN_140424c60): the map's category element for this
 /// ground and foot starts at the foot, turned along Sora's heading.
 pub fn sora_dust(game: &mut Game) {
-    let key = (game.action_started, game.sora.player.action);
+    let key = (game.hit_state.action_started, game.sora.player.action);
     let looped = game.sora.player.motion_frame(&game.clips);
     let from = match game.sound_state.dust_scan {
         Some((s, a, f)) if (s, a) == key && f <= looped => Some(f),
         _ => None,
     };
     game.sound_state.dust_scan = Some((key.0, key.1, looped));
-    let (Some(pax), RoomWorld::Map(map)) = (game.map_pax.clone(), &game.world) else {
+    let (Some(pax), RoomWorld::Map(map)) = (game.fx_state.map_pax.clone(), &game.world) else {
         return;
     };
     let bit = dust_ground_bit(map.floor_ground());
@@ -952,7 +955,7 @@ pub fn sora_dust(game: &mut Game) {
             continue;
         };
         let heading = to_world([game.sora.player.yaw.sin(), 0., game.sora.player.yaw.cos()]);
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax: pax.clone(),
                 id: element.id,

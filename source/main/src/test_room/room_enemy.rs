@@ -564,15 +564,30 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     let summon_stop = summon::stops_enemies(game);
     let Game {
         sora: Fighter { player, vitals, .. },
-        sora_obj_shapes,
+        fx_state:
+            crate::test_room::room_state::FxState {
+                effect_queue,
+                fx_calls,
+                ..
+            },
+        hit_state:
+            crate::test_room::room_state::HitState {
+                action_started,
+                hero_hit_tick,
+                ..
+            },
+        enemy,
+        magic,
+        target_state:
+            crate::test_room::room_state::TargetState {
+                sora_obj_shapes, ..
+            },
         sora_weight,
         clips,
         clip_poses,
         poses,
-        enemy,
         params,
         world,
-        action_started,
         autoplay,
         log,
         sound_at,
@@ -580,14 +595,10 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         sound_keys,
         sound_fades,
         motion_sounds,
-        effect_queue,
-        fx_calls,
-        magic,
         debug_blow,
         drive,
         cheats,
         sora_attack,
-        hero_hit_tick,
         tours:
             super::room_state::Tours {
                 enemy_battle: enemy_battle_tour,

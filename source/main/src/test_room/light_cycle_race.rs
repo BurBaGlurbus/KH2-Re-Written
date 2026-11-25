@@ -58,8 +58,8 @@ pub fn prompt_tick(game: &mut Game) {
     let offered = game.cycle_prompt.request & 2 != 0;
     let mask = game.cycle_prompt.mask;
     let (mut left, mut right) = (
-        game.pad.pressed & TURN_LEFT != 0,
-        game.pad.pressed & TURN_RIGHT != 0,
+        game.input_queues.pad.pressed & TURN_LEFT != 0,
+        game.input_queues.pad.pressed & TURN_RIGHT != 0,
     );
     if offered && game.cycle_prompt.state == 2 {
         match tour.as_deref() {

@@ -1674,7 +1674,7 @@ pub fn start_change(game: &mut Game, form: u8) {
     if form != 0 {
         if game.clips.drive.is_some() {
             game.sora.player.start_drive();
-            game.action_started = game.tick;
+            game.hit_state.action_started = game.tick;
         }
         d.start_load(form);
         // FUN_1403f6f80 / FUN_1403f76e0: the grey overlay, 12 frames in.
@@ -1802,12 +1802,15 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         .unwrap_or_default();
     // A kit read without a collision list (no enemy to be hurt by) keeps
     // the HEAD entry the room read from Sora's model.
-    let head_shape = incoming.head_shape.or(game.player_head_shape);
+    let head_shape = incoming.head_shape.or(game.target_state.player_head_shape);
     let outgoing = Stash {
-        target_shape: std::mem::replace(&mut game.player_target_shape, incoming.target_shape),
+        target_shape: std::mem::replace(
+            &mut game.target_state.player_target_shape,
+            incoming.target_shape,
+        ),
         // A kit read without a collision list (no enemy to be hurt by) keeps
         // the HEAD entry the room read from Sora's model.
-        head_shape: std::mem::replace(&mut game.player_head_shape, head_shape),
+        head_shape: std::mem::replace(&mut game.target_state.player_head_shape, head_shape),
         params: std::mem::replace(&mut game.params, incoming.params),
         clips: std::mem::replace(&mut game.clips, incoming.clips),
         poses: std::mem::replace(&mut game.poses, incoming.poses),
@@ -1817,8 +1820,8 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         blade,
         weapon_pax: std::mem::replace(&mut game.weapon_pax, incoming.weapon_pax),
         weapon2_pax: std::mem::replace(&mut game.weapon2_pax, incoming.weapon2_pax),
-        obj_shapes: std::mem::replace(&mut game.sora_obj_shapes, incoming.obj_shapes),
-        item_point: std::mem::replace(&mut game.sora_item_point, incoming.item_point),
+        obj_shapes: std::mem::replace(&mut game.target_state.sora_obj_shapes, incoming.obj_shapes),
+        item_point: std::mem::replace(&mut game.target_state.sora_item_point, incoming.item_point),
         weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
         keyblade_banks: std::mem::replace(
             &mut game.sound_state.keyblade_banks,
@@ -1836,7 +1839,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
     // (FUN_1403d7c70, FUN_1403ef750).
     game.sora.player.weapon = Default::default();
     // The trail's length follows the new Keyblade's size.
-    game.trail_length = [None; 2];
+    game.fx_state.trail_length = [None; 2];
     // The new kit's attack rows (ATKP by id, sub-table 0) for the hits.
     if let Some(rt) = game.enemy.as_mut() {
         let ids: Vec<u16> = game
@@ -1875,7 +1878,7 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
     rebuild_met_by_change(game, f);
     let airborne = change.airborne && game.sora.player.in_air();
     let action = game.sora.player.arrive(f, airborne, &game.clips);
-    game.action_started = game.tick;
+    game.hit_state.action_started = game.tick;
     let _ = action;
     let d = game.drive.as_mut().ok_or("no drive state")?;
     // The old object's effects fade with it; a revert's new object starts
@@ -2017,7 +2020,7 @@ pub fn end_form(game: &mut Game) {
     if !p.dead() {
         let airborne = p.in_air();
         p.arrive(0, airborne, &game.clips);
-        game.action_started = game.tick;
+        game.hit_state.action_started = game.tick;
     }
     rebuild_abilities(game, None);
     let tick = game.tick;
@@ -2187,7 +2190,7 @@ pub fn rebuild_weapons(game: &mut Game) {
                             if !p.dead() && form == 0 {
                                 let airborne = p.in_air();
                                 p.arrive(0, airborne, &game.clips);
-                                game.action_started = game.tick;
+                                game.hit_state.action_started = game.tick;
                             }
                             let outfit = game.drive.as_ref().and_then(|d| d.outfit);
                             game.event(
@@ -2757,9 +2760,9 @@ pub fn shots(game: &mut Game) {
         drive,
         sora: Fighter { player, .. },
         clips,
+        fx_state: crate::test_room::room_state::FxState { fx_queue, .. },
         magic,
         enemy,
-        fx_queue,
         ..
     } = game;
     let (Some(d), Some(m)) = (drive.as_mut(), magic.as_mut()) else {
@@ -2875,7 +2878,7 @@ const PARTY_FADE: u32 = 16;
 /// trigger frame passed this tick starts that element of the shown kit's
 /// PAX, bound to him.
 pub fn motion_effects(game: &mut Game) {
-    let key = (game.action_started, game.sora.player.action);
+    let key = (game.hit_state.action_started, game.sora.player.action);
     let frame = game.sora.player.frame;
     let clip = game.sora.player.clip(&game.clips);
     let dash = game.sora.player.quick_run_effect.take();
@@ -2935,7 +2938,7 @@ pub fn limit_tick(game: &mut Game) {
     let tick = game.tick;
     match super::party_limit::start(game, cmd, tick) {
         Ok(()) => {
-            game.action_started = tick;
+            game.hit_state.action_started = tick;
             if let Some(d) = game.drive.as_mut() {
                 d.limit_running = true;
             }
@@ -3172,7 +3175,7 @@ fn world_players(game: &mut Game) {
         game.sora.player.swim = Default::default();
     }
     game.sora.player.swim.vertical = super::world_player_tour::vertical(game)
-        .unwrap_or_else(|| player::merman::vertical(game.pad.held));
+        .unwrap_or_else(|| player::merman::vertical(game.input_queues.pad.held));
     // The Light Cycle's rider (YS::TRPLAYER) rides on PRTY 54's speeds; the
     // init plays motion 0x2c.
     let cycle = game.drive.as_ref().and_then(|d| {

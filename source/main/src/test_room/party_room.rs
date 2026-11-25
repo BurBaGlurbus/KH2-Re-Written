@@ -957,7 +957,7 @@ pub fn push_party(game: &mut Game, tick: u64) {
         let mut pushes = Vec::new();
         if !game.sora.player.dead() {
             let mut sora = super::actor_push::sora(
-                &game.sora_obj_shapes,
+                &game.target_state.sora_obj_shapes,
                 game.sora_weight,
                 &game.sora.player,
                 &game.clips,
@@ -1015,12 +1015,23 @@ pub fn tick(game: &mut Game, tick: u64) {
         params,
         world,
         party,
+        target_state:
+            crate::test_room::room_state::TargetState {
+                selected_target,
+                target_locked,
+                ..
+            },
+        fx_state:
+            crate::test_room::room_state::FxState {
+                effect_queue,
+                fx_calls,
+                fx_live,
+                ..
+            },
         enemy,
+        party_items,
         log,
         sound_at,
-        effect_queue,
-        fx_calls,
-        fx_live,
         tours:
             super::room_state::Tours {
                 magic: magic_tour,
@@ -1036,12 +1047,9 @@ pub fn tick(game: &mut Game, tick: u64) {
         party_volumes,
         gallery_targets,
         party_fixed_target,
-        party_items,
         party_struck,
         items,
         party_push,
-        selected_target,
-        target_locked,
         ..
     } = game;
     let struck_last = std::mem::take(party_struck);

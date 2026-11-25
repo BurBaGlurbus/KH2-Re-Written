@@ -454,6 +454,7 @@ fn picked(game: &Game, w: &data::creations::MoveLastHit) -> Vec<u64> {
     match w.pick {
         LastHitPick::LastHit => last,
         LastHitPick::Locked => game
+            .target_state
             .selected_target
             .and_then(|t| nearest(Vec3::from_array(t), 250.))
             .map_or(last, |id| vec![id]),
@@ -693,7 +694,7 @@ fn shot_point(game: &Game, n: u16) -> Option<[f32; 3]> {
 /// What a homing hit turns toward: the locked target, else the room's
 /// enemy's middle.
 fn homing_target(game: &Game) -> Option<[f32; 3]> {
-    game.selected_target.or_else(|| {
+    game.target_state.selected_target.or_else(|| {
         let e = &game.enemy.as_ref()?.enemy;
         Some([e.position[0], e.position[1] + 60., e.position[2]])
     })
@@ -1049,7 +1050,7 @@ pub fn land(game: &mut Game) {
             };
             elements = ids.len();
             for id in ids {
-                game.fx_styled.push((
+                game.fx_state.fx_styled.push((
                     drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax: Arc::clone(pax),
@@ -1278,7 +1279,7 @@ fn play(game: &mut Game, now: Now) {
             None => pax.elements.iter().map(|el| el.id).collect(),
         };
         for id in &ids {
-            game.fx_styled.push((
+            game.fx_state.fx_styled.push((
                 drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: Arc::clone(pax),

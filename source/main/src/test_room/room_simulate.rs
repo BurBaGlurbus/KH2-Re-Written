@@ -918,7 +918,7 @@ fn field_after_step(
                                 start_map_effects(&mut *game, &pax, 1 << bit, Some(bit));
                             }
                         } else {
-                            game.fx_clear_map.push(Some(bit));
+                            game.fx_state.fx_clear_map.push(Some(bit));
                         }
                     }
                 }
@@ -1132,11 +1132,11 @@ fn lock_on(
     Vec<player::ptya::Target>,
     [Option<player::ptya::Target>; 4],
 ) {
-    let toggle = std::mem::take(&mut game.lock_queued);
+    let toggle = std::mem::take(&mut game.input_queues.lock_queued);
     if toggle {
-        game.camera_watch = None;
+        game.target_state.camera_watch = None;
     }
-    let cycle = std::mem::take(&mut game.cycle_queued);
+    let cycle = std::mem::take(&mut game.input_queues.cycle_queued);
     let before = targeting.holder.target;
     let mut selected = enemy_target::select(game, gallery, targeting, toggle, cycle, 1.);
     if attack {
@@ -1145,7 +1145,7 @@ fn lock_on(
     if before != selected.id || toggle || cycle {
         game.event(serde_json::json!({"event":"target_changed","tick":tick,"target":format!("{:?}",selected.id),"locked":selected.locked}));
     }
-    game.selected_target = selected.target.map(|t| t.centre);
+    game.target_state.selected_target = selected.target.map(|t| t.centre);
     // The lock plays se000 #7 as it engages (also when the lock moves to
     // another actor) and #8 when the toggle or an untargetable target releases it.
     let other_actor = match (before, selected.id) {
@@ -1156,16 +1156,16 @@ fn lock_on(
         (Some(old), Some(new)) => std::mem::discriminant(&old) != std::mem::discriminant(&new),
         _ => false,
     };
-    if selected.locked && (!game.target_locked || other_actor) {
+    if selected.locked && (!game.target_state.target_locked || other_actor) {
         game.sound_queue.push((SE_LOCK, "lock_on"));
     } else if !selected.locked
-        && game.target_locked
+        && game.target_state.target_locked
         && (toggle
             || before.is_some_and(|id| enemy_target::untargetable_but_present(game, gallery, id)))
     {
         game.sound_queue.push((SE_UNLOCK, "lock_off"));
     }
-    game.target_locked = selected.locked;
+    game.target_state.target_locked = selected.locked;
     // FUN_1403d7520: the hop's vector is the target's TARGET point minus
     // Sora's own (his TARGET shape's point, not his feet).
     let hop_vector = selected.target.map(|s| {
@@ -1323,13 +1323,16 @@ fn field_presses(
     };
     // The decide button executes the command under the cursor; Attack
     // (icon 1) is the only command this room implements.
-    let back = (std::mem::take(&mut game.back_queued) || deck_buttons.back) && !talking;
-    let left = (std::mem::take(&mut game.deck_queued) || deck_buttons.left) && !talking;
-    let right = (std::mem::take(&mut game.open_queued) || deck_buttons.right) && !talking;
+    let back =
+        (std::mem::take(&mut game.input_queues.back_queued) || deck_buttons.back) && !talking;
+    let left =
+        (std::mem::take(&mut game.input_queues.deck_queued) || deck_buttons.left) && !talking;
+    let right =
+        (std::mem::take(&mut game.input_queues.open_queued) || deck_buttons.right) && !talking;
     let face = if talking {
         0
     } else {
-        std::mem::take(&mut game.face_queued) | deck_buttons.face
+        std::mem::take(&mut game.input_queues.face_queued) | deck_buttons.face
     };
     // Mickey's deck (mode 1, DAT_1405cc458): Square takes Pearl.
     let face = if game.mickey.as_ref().is_some_and(|m| !m.fell)
@@ -1365,7 +1368,7 @@ fn shortcut_command(
     talking: bool,
     mut menu_item: Option<usize>,
 ) -> (Option<u8>, Option<usize>) {
-    let slot = std::mem::take(&mut game.shortcut_queued);
+    let slot = std::mem::take(&mut game.input_queues.shortcut_queued);
     let mut cast = None;
     // FUN_1403b21d0: a row that cannot be used only plays the error sound.
     let shortcut_colour = (slot != 0).then(|| {
@@ -1438,11 +1441,11 @@ fn magic_lock_on(
             .player
             .abilities
             .has(abilities::bit::MAGIC_LOCK_ON)
-        && game.selected_target.is_none()
+        && game.target_state.selected_target.is_none()
     {
         let chosen = enemy_target::acquire(game, gallery, targeting);
-        game.selected_target = chosen.target.map(|s| s.centre);
-        game.target_locked = chosen.locked;
+        game.target_state.selected_target = chosen.target.map(|s| s.centre);
+        game.target_state.target_locked = chosen.locked;
         let count = enemy_target::candidates(game, gallery, None).len();
         let enemy_state = game.enemy.as_ref().map(|r| {
             (
@@ -1533,11 +1536,11 @@ fn after_sora_step(
             "enemy":game.enemy.as_ref().map(|rt| rt.enemy.position)});
         game.event(record);
     }
-    if game.map_fx_pending
+    if game.fx_state.map_fx_pending
         && let Some(a) = area
     {
-        game.map_fx_pending = false;
-        game.map_pax = a.current.pax.clone();
+        game.fx_state.map_fx_pending = false;
+        game.fx_state.map_pax = a.current.pax.clone();
         if let Some(pax) = a.current.pax.clone() {
             start_map_effects(&mut *game, &pax, a.bg_mask, None);
         }
@@ -1650,22 +1653,28 @@ pub fn simulate(
     let deck_buttons = deck.buttons;
     let scripted_menu = deck.scripted;
     let (up, down) = tour_input::up_down(&game, &deck, tick).unwrap_or_else(|| {
-        let queued = (game.menu_up_queued, game.menu_down_queued);
-        game.menu_up_queued = false;
-        game.menu_down_queued = false;
+        let queued = (
+            game.input_queues.menu_up_queued,
+            game.input_queues.menu_down_queued,
+        );
+        game.input_queues.menu_up_queued = false;
+        game.input_queues.menu_down_queued = false;
         queued
     });
     let (stick, jump, decide) = tour_input::field(&game, &deck, tick).unwrap_or_else(|| {
         // The left-stick vector past the game's 60-unit dead zone (up is
         // negative in PADDATA), magnitude capped at 1.
-        let [x, y, magnitude] = controller::analog(game.pad_data.left);
+        let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
         let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
-        let queued = (game.jump_queued, game.attack_queued);
-        game.jump_queued = false;
-        game.attack_queued = false;
+        let queued = (
+            game.input_queues.jump_queued,
+            game.input_queues.attack_queued,
+        );
+        game.input_queues.jump_queued = false;
+        game.input_queues.attack_queued = false;
         (stick, queued.0, queued.1)
     });
-    game.decide_now = decide;
+    game.input_queues.decide_now = decide;
     let FieldPresses {
         talking,
         stick,
@@ -1743,11 +1752,11 @@ pub fn simulate(
                 && enemy_battle_tour::guard_pressed(tick)
                 && !ride_tour_holds(tick)
     } else {
-        std::mem::take(&mut game.guard_queued)
+        std::mem::take(&mut game.input_queues.guard_queued)
     } && !talking;
     // The Jump button up this tick (logical 0x100 not held): cuts a rising
     // jump. Unattended runs hold it.
-    let jump_up = game.autoplay.is_none() && game.pad.held & 0x100 == 0;
+    let jump_up = game.autoplay.is_none() && game.input_queues.pad.held & 0x100 == 0;
     let (target, hop_vector, shapes, nearby) =
         lock_on(&mut game, &gallery, &mut targeting, attack, tick);
     // An outside driver: a hold, a bench, a script, two more buttons.
@@ -1786,7 +1795,7 @@ pub fn simulate(
         guard: guard && !frozen,
         // Square held (logical 0x200).
         guard_held: !frozen
-            && (game.autoplay.is_none() && game.pad.held & 0x200 != 0
+            && (game.autoplay.is_none() && game.input_queues.pad.held & 0x200 != 0
                 || script.is_some_and(|p| p.guard_held)
                 || game.tours.magic && magic_tour::guard(tick, game.magic_shift).1),
         target: target.map(|t| [t[0], t[2]]),
@@ -1913,7 +1922,7 @@ pub fn simulate(
     if let Some(action) = step.started {
         let position = game.sora.player.position;
         let armed = game.sora.player.armed;
-        game.action_started = game.tick;
+        game.hit_state.action_started = game.tick;
         // A command Sora asked for (the manager's request): it ends a held
         // reaction command (FUN_1403a89a0).
         if !matches!(
@@ -2005,15 +2014,15 @@ fn camera_tick(
         // height down 19 / up 18 scaled by the right stick's magnitude;
         // R3 (bit 17) recentres. Height drives the follow camera's radius
         // here [test-room mapping of the original height adjust].
-        let held = game.pad.held;
-        let [_, _, magnitude] = controller::analog(game.pad_data.right);
+        let held = game.input_queues.pad.held;
+        let [_, _, magnitude] = controller::analog(game.input_queues.pad_data.right);
         right_stick = magnitude;
         let axis = |pos: u64, neg: u64| {
             ((held & pos != 0) as i32 - (held & neg != 0) as i32) as f32 * magnitude
         };
         turn = axis(0x20_0000, 0x10_0000);
         zoom = axis(0x8_0000, 0x4_0000);
-        if game.pad.pressed & 0x2_0000 != 0 {
+        if game.input_queues.pad.pressed & 0x2_0000 != 0 {
             rig.recenter_queued = true;
         }
         // Mouse-look takes the right stick for a frame it moves in
@@ -2040,12 +2049,12 @@ fn camera_tick(
         v.split(',')
             .any(|t| t.trim().parse::<u64>() == Ok(game.tick))
     });
-    camera.select = game.pad.pressed & 0x40_0000 != 0 || tour_select;
-    camera.reset_pitch = game.pad.pressed & 0x2_0000 != 0;
+    camera.select = game.input_queues.pad.pressed & 0x40_0000 != 0 || tour_select;
+    camera.reset_pitch = game.input_queues.pad.pressed & 0x2_0000 != 0;
     camera.head_lift = game.params.head_height;
     camera.first_person_ok = first_person_allowed(&game.sora.player, &game.clips);
-    if game.autoplay.is_none() && game.pad.held & 0xc_0000 != 0 {
-        let [_, y, magnitude] = controller::analog(game.pad_data.right);
+    if game.autoplay.is_none() && game.input_queues.pad.held & 0xc_0000 != 0 {
+        let [_, y, magnitude] = controller::analog(game.input_queues.pad_data.right);
         camera.look = y * magnitude;
     }
     if mouse_pitch != 0. {
@@ -2055,7 +2064,7 @@ fn camera_tick(
         && !game.sora.player.dead()
         && game.sora.player.can_command(&game.clips)
     {
-        let held = game.pad.held;
+        let held = game.input_queues.pad.held;
         let mut amount =
             (held & 0x20_0000 != 0) as i32 as f32 - (held & 0x10_0000 != 0) as i32 as f32;
         if amount == 0. {
@@ -2083,14 +2092,14 @@ fn camera_tick(
     // zoom allowed through it.
     let action = zoom_action(game);
     camera.zoom_locked = action.is_some_and(player::player_class::action::zoom_locked);
-    camera.zoom_override = game.pad.held & (1 << 32) != 0;
+    camera.zoom_override = game.input_queues.pad.held & (1 << 32) != 0;
     log_zoom_lock(game, action, camera.zoom_locked, rig.camera.radius);
     // Mode 3 ends with its object, or when the lock button changes mode.
-    if game.camera_watch.is_some() && boss::watch_anchor(game, gallery).is_none() {
-        game.camera_watch = None;
+    if game.target_state.camera_watch.is_some() && boss::watch_anchor(game, gallery).is_none() {
+        game.target_state.camera_watch = None;
     }
     camera.watch_target = boss::watch_anchor(game, gallery).map(to_world);
-    camera.lock_target = if game.target_locked {
+    camera.lock_target = if game.target_state.target_locked {
         targeting
             .holder
             .target
@@ -2223,7 +2232,7 @@ pub(super) fn keyblade_tick(game: &mut Game, tick: u64) {
         let root = Transform::from_translation(Vec3::from_array(game.sora.player.position))
             .with_rotation(Quat::from_rotation_y(game.sora.player.yaw));
         let at = root.transform_point(game.display_hand.translation);
-        game.fx_calls.push(spell_fx::Call {
+        game.fx_state.fx_calls.push(spell_fx::Call {
             pax: Some(pax),
             fx: player::magic::Fx::Start {
                 key: 1 << 62 | tick << 8 | 0xf0,

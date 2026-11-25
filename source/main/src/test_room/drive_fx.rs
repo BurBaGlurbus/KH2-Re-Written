@@ -166,7 +166,7 @@ fn model_bone(game: &Game, pose: &SoraPose, bone: usize) -> Option<Mat4> {
 /// takes his position. [I] A plain-bone entry also needs obj+0x9b8 bit 10,
 /// taken as set for a posed player.
 pub fn sora_item_point(game: &Game) -> Option<Vec3> {
-    sora_entry_point(game, &game.sora_item_point?)
+    sora_entry_point(game, &game.target_state.sora_item_point?)
 }
 
 /// FUN_1403c9c00's centre of any of Sora's collision entries in scene
@@ -624,7 +624,7 @@ pub fn sora_pose(game: &Game) -> SoraPose {
         bones,
         slots,
         hand,
-        motion: (game.action_started, game.sora.player.action),
+        motion: (game.hit_state.action_started, game.sora.player.action),
         body_lift,
         heal_lift,
     }
@@ -717,7 +717,7 @@ fn bound_world(pose: &SoraPose, bind: &Bind) -> Mat {
 fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing) {
     // Effects an owner ends (the weapon trail's window closing: FUN_1402be8e0
     // sets the instance's end flag, a looping effect then drains).
-    for owner in std::mem::take(&mut game.fx_release) {
+    for owner in std::mem::take(&mut game.fx_state.fx_release) {
         for r in fx.running.iter_mut().filter(|r| r.owner == owner) {
             r.instance.release();
             // The save point's loop (se000 #29) ends with its element.
@@ -728,7 +728,7 @@ fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing)
     }
     // Effects an owner fades out (a victim element replaced by the next,
     // FUN_1402be6a0); a new one asked for this tick starts after this.
-    for (owner, frames) in std::mem::take(&mut game.fx_fade) {
+    for (owner, frames) in std::mem::take(&mut game.fx_state.fx_fade) {
         for r in fx.running.iter_mut().filter(|r| r.owner == owner) {
             r.instance.fade_out(frames);
         }
@@ -789,7 +789,7 @@ fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing)
         }
     }
     // Map elements leave with their background group (FUN_1402c65a0).
-    for group in std::mem::take(&mut game.fx_clear_map) {
+    for group in std::mem::take(&mut game.fx_state.fx_clear_map) {
         for r in fx
             .running
             .iter()
@@ -820,11 +820,11 @@ pub fn tick(
     let mut held = 0usize;
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
     let camera_matrix = view_inverse.to_cols_array_2d();
-    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_queue)
+    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
         .into_iter()
         .map(|p| (p, Style::default()))
         .collect();
-    requests.append(&mut game.fx_styled);
+    requests.append(&mut game.fx_state.fx_styled);
     // Objects replaced this tick: the Sora (None the room's) and the kit.
     let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
     if let Some(d) = game.drive.as_mut() {
@@ -1325,7 +1325,7 @@ pub fn tick(
         &mut game.sound_state.loop_stops,
     );
     for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
-        game.trail_live[slot] = fx
+        game.fx_state.trail_live[slot] = fx
             .running
             .iter()
             .any(|r| r.owner == owner && !r.instance.is_released());

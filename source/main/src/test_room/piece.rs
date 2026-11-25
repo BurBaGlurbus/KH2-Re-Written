@@ -79,7 +79,7 @@ pub fn tick(
                 }
                 p.state = PieceState::Waiting;
                 if let Some(pax) = p.kind.pax.clone() {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id: EFFECT_IDLE,
@@ -114,9 +114,9 @@ fn take(game: &mut Game, p: &mut FieldPiece, k: usize, camp: Option<&mut CampRes
         }
     }
     // FUN_1402be6a0(handle, 8.0), then effect 1 and the object's removal.
-    game.fx_fade.push((owner(k), FADE_FRAMES));
+    game.fx_state.fx_fade.push((owner(k), FADE_FRAMES));
     if let Some(pax) = p.kind.pax.clone() {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: EFFECT_TAKEN,

@@ -781,7 +781,8 @@ impl Env for RoomEnv<'_> {
 /// The bone matrix (FUN_1403b50f0) is taken as Sora's origin unrotated;
 /// his only entry has no offset.
 fn push_shapes(game: &Game) -> Vec<FlareShape> {
-    game.player_push_shapes
+    game.target_state
+        .player_push_shapes
         .iter()
         .filter(|e| e.bone as u16 & 0x4000 != 0)
         .map(|e| FlareShape {
@@ -998,7 +999,7 @@ fn limit_target(game: &Game) -> Option<Foe> {
             d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
         }
     };
-    let Some(held) = game.selected_target else {
+    let Some(held) = game.target_state.selected_target else {
         let at = near(game.sora.player.position);
         all.sort_by(|a, b| at(a).total_cmp(&at(b)));
         return all.first().copied();
@@ -1252,12 +1253,12 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         player_yaw: game.sora.player.yaw,
         pose: super::drive_fx::sora_pose(game),
         target_lift: sora_lift(game),
-        selected: game.selected_target.is_some(),
+        selected: game.target_state.selected_target.is_some(),
         can_command: true,
         chains: &chains,
         pushers: &pushers,
         effects: &HashMap::new(),
-        fx_live: &game.fx_live,
+        fx_live: &game.fx_state.fx_live,
         records: &game.clips.records,
         specs: &source.movement,
         fall_max: game.params.fall_max,
@@ -1416,12 +1417,12 @@ pub fn tick(
             player_yaw: game.sora.player.yaw,
             pose: super::drive_fx::sora_pose(game),
             target_lift: sora_lift(game),
-            selected: game.selected_target.is_some(),
+            selected: game.target_state.selected_target.is_some(),
             can_command,
             chains: &run.chains,
             pushers: &run.pushers,
             effects: &run.effects,
-            fx_live: &game.fx_live,
+            fx_live: &game.fx_state.fx_live,
             records: &game.clips.records,
             specs: &source.movement,
             fall_max: game.params.fall_max,
@@ -1527,7 +1528,7 @@ pub fn tick(
                         position.or_else(|| run.scene.object(WEAPONS).map(|o| o.sys.position)),
                     )
                 };
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx: player::magic::Fx::Start {
                         key,
@@ -1547,7 +1548,7 @@ pub fn tick(
             } => {
                 let key = FX_KEY | u64::from(handle);
                 run.effects.insert(handle, (key, tick));
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx: player::magic::Fx::Start {
                         key,
@@ -1576,7 +1577,7 @@ pub fn tick(
                     (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                     _ => continue,
                 };
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx,
                 });
@@ -1669,7 +1670,7 @@ pub fn tick(
     // What 1:149 bound to the Keyblade follows it.
     if let Some(at) = run.scene.object(WEAPONS).map(|o| o.sys.position) {
         for &key in &run.weapon_effects {
-            game.fx_calls.push(super::spell_fx::Call {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: pax.clone(),
                 fx: player::magic::Fx::Pos(key, at),
             });
@@ -1746,7 +1747,7 @@ pub fn tick(
     // (their hit records are the motion's, FUN_1403c88c0).
     if proxy.motion.serial != run.motion_serial {
         run.motion_serial = proxy.motion.serial;
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     for &(i, id) in &run.members {
         let Some(o) = run.scene.object(id) else {
@@ -1952,13 +1953,15 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             rt.last_attacker = super::party_room::Attacker::Sora;
             let row = rt.steps.get(&(v.atkp, v.sub)).map(|r| r[0]);
             let Some(row) = row else { continue };
-            game.effect_queue.push(super::EffectRequest::VictimSound {
-                object: 0,
-                reaction: row.reaction,
-                key: 0,
-            });
+            game.fx_state
+                .effect_queue
+                .push(super::EffectRequest::VictimSound {
+                    object: 0,
+                    reaction: row.reaction,
+                    key: 0,
+                });
             if effect != 0 {
-                game.effect_queue.push(super::EffectRequest::Hit {
+                game.fx_state.effect_queue.push(super::EffectRequest::Hit {
                     effect,
                     random: row.hit_effect_random,
                     contact: at,
@@ -2035,7 +2038,7 @@ fn end(game: &mut Game, run: Running, tick: u64, interrupted: bool) {
     // A limit cut short leaves no thread to end the effects it started.
     if player::limit_form::LIMITS.contains(&run.command) {
         for &(key, _) in run.effects.values() {
-            game.fx_calls.push(super::spell_fx::Call {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: None,
                 fx: player::magic::Fx::LoopEnd(key),
             });

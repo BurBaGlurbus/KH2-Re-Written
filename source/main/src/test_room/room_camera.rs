@@ -136,10 +136,16 @@ pub(super) fn hang_point(game: &Game) -> Option<Vec3> {
         return None;
     }
     let centre = |e: &data::object_collision::Entry| super::drive_fx::sora_entry_point(game, e);
-    game.player_head_shape
+    game.target_state
+        .player_head_shape
         .as_ref()
         .and_then(centre)
-        .or_else(|| game.player_target_shape.as_ref().and_then(centre))
+        .or_else(|| {
+            game.target_state
+                .player_target_shape
+                .as_ref()
+                .and_then(centre)
+        })
         .filter(|p| p.is_finite())
 }
 
@@ -207,7 +213,7 @@ pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCam
     let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
         "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
         "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
-        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number(),"point":point,"head_bone":game.player_head_shape.map(|e| e.bone)});
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number(),"point":point,"head_bone":game.target_state.player_head_shape.map(|e| e.bone)});
     game.event(record);
 }
 
@@ -361,7 +367,7 @@ pub fn camera_control(
             let mut look = look_at;
             let mut eye = eye;
             if turn > 0.
-                && let Some(t) = game.selected_target.or_else(|| {
+                && let Some(t) = game.target_state.selected_target.or_else(|| {
                     let e = &game.enemy.as_ref()?.enemy;
                     Some([e.position[0], e.position[1] + 60., e.position[2]])
                 })

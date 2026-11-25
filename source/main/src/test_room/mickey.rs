@@ -507,7 +507,7 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
     // FUN_1404158c0: system element 0x11 plays on Sora where he lies (and
     // ends when he gets up).
     let system_pax = game.drive.as_ref().and_then(|d| d.src.system_pax.clone());
-    game.fx_calls.push(spell_fx::Call {
+    game.fx_state.fx_calls.push(spell_fx::Call {
         pax: system_pax,
         fx: player::magic::Fx::Start {
             key: ARRIVAL_FX,
@@ -577,7 +577,7 @@ fn start(game: &mut Game, m: &mut MickeyTurn) {
         .capture_motion(ARRIVAL_MOTION, 0., &game.clips);
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"mickey_init","tick":tick,
         "deck_mode":DECK_MODE,"motion":ARRIVAL_MOTION,"played":played}));
@@ -663,10 +663,10 @@ pub fn tick(mut game: ResMut<Game>) {
     // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Triangle every 20 ticks of his turn,
     // and Square (Pearl) at ticks 10 and 70 of each 300.
     if tour && tick.is_multiple_of(20) && !(0..120).contains(&(tick % 300)) {
-        game.rc_queued = true;
+        game.input_queues.rc_queued = true;
     }
     if tour && matches!(tick % 300, 10 | 70) {
-        game.face_queued |= mickey::PEARL_FACE_BIT;
+        game.input_queues.face_queued |= mickey::PEARL_FACE_BIT;
     }
     // [I] FUN_1403c7e70 (a motion of his runs) is taken to hold while the
     // light motion's time runs.
@@ -878,7 +878,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
         .and_then(|p| p.by_id(REVIVE_ELEMENT))
         .is_some();
     if let Some(pax) = mickey_pax.filter(|_| element) {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: REVIVE_ELEMENT,
@@ -904,7 +904,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
         member.mp = player::magic::Mp::new(member.mp.max);
     }
     friends_back(game, &m.left);
-    game.fx_calls.push(spell_fx::Call {
+    game.fx_state.fx_calls.push(spell_fx::Call {
         pax: None,
         fx: player::magic::Fx::Kill(ARRIVAL_FX),
     });
@@ -982,7 +982,7 @@ fn stand_up(game: &mut Game) {
     let played = clip.is_some_and(|c| game.sora.player.capture_motion(c, 0., &game.clips));
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"mickey_stand_up","tick":tick,
         "object":object,"clip":clip,"played":played}));
@@ -998,7 +998,7 @@ fn apply(game: &mut Game, r: &Requests) {
         if let Some(next) = r.then {
             sora.player.queue_motion(next as u16, BLEND);
         }
-        game.action_started = game.tick;
+        game.hit_state.action_started = game.tick;
     }
     let tick = game.tick;
     game.event(
@@ -1085,8 +1085,9 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         let muzzle =
             drive_fx::blade_tip(game, 0).map_or([p[0], p[1] + 100., p[2]], |t| t.to_array());
         let lock = game
+            .target_state
             .selected_target
-            .filter(|_| game.target_locked)
+            .filter(|_| game.target_state.target_locked)
             .and_then(|at| {
                 list.iter()
                     .min_by(|a, b| {
@@ -1108,7 +1109,7 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
             && let Some(pax) = d.paxes.get(&d.shown).cloned()
         {
             let owner = d.shown;
-            game.fx_queue.push(drive_fx::Placed {
+            game.fx_state.fx_queue.push(drive_fx::Placed {
                 req: drive_fx::FxRequest {
                     pax,
                     id: pearl::ORB_ELEMENT,
@@ -1169,7 +1170,7 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         .and_then(|d| d.paxes.get(&d.shown).cloned());
     for (key, effect, c) in on_map {
         if effect != 0 && mickey_pax.is_some() {
-            game.effect_queue.push(EffectRequest::Wall {
+            game.fx_state.effect_queue.push(EffectRequest::Wall {
                 second: false,
                 container: mickey_pax.clone(),
                 effect,

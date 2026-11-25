@@ -226,7 +226,10 @@ impl Frames {
             .collect();
         Frames {
             root,
-            own: super::bound_object::MotionKey::Sora(game.action_started, game.sora.player.action),
+            own: super::bound_object::MotionKey::Sora(
+                game.hit_state.action_started,
+                game.sora.player.action,
+            ),
             slots,
             bones,
             body_lift: game.magic.as_ref().map_or(85., |m| m.src.body_lift),
@@ -490,7 +493,7 @@ impl SpellFx {
 
 /// One tick: the scripts' calls, then every instance steps and batches.
 pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>) {
-    let calls = std::mem::take(&mut game.fx_calls);
+    let calls = std::mem::take(&mut game.fx_state.fx_calls);
     let tick = game.tick;
     // The bound objects' poses, read only by effects: none to start and none
     // running (the calls below are what start them) needs no snapshot.
@@ -747,7 +750,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         &mut game.sound_state.loop_stops,
     );
     // A finished effect stays known as dead for one tick so the loops see it.
-    game.fx_live = live;
+    game.fx_state.fx_live = live;
     visual::refraction::publish(
         visual::refraction::Host::Spells,
         visual::refraction::room_scene(&view),

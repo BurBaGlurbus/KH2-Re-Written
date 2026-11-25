@@ -697,7 +697,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     // NPC's sphere, cmd 31, through the command manager's search).
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
     // The townspeople's tour pages on through longer talks.
-    let advance = std::mem::take(&mut game.advance_queued)
+    let advance = std::mem::take(&mut game.input_queues.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
         || (game.tours.npc && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
     // The talk motion (0x32) is absent from Axel's set, so he keeps idling.

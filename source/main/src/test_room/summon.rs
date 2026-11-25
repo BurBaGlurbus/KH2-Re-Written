@@ -830,7 +830,7 @@ pub fn tick(
             // FUN_140405440: element 0x13 of the system container
             // (FUN_1403f6590, 00effect) starts on Sora with the call
             // (FUN_1402c6b30) and is kept at his +0xe08.
-            Ok(()) => game.fx_calls.push(super::spell_fx::Call {
+            Ok(()) => game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: fx.as_ref().and_then(|f| f.system.clone()),
                 fx: player::magic::Fx::Start {
                     key: CALL_FX_KEY,
@@ -869,7 +869,7 @@ pub fn tick(
                     // FUN_1403de610: the call's effect ends at once before
                     // the `appear` event (FUN_1402be8a0), else it is let
                     // run out (FUN_1402be8f0 -> FUN_1402c2830).
-                    game.fx_calls.push(super::spell_fx::Call {
+                    game.fx_state.fx_calls.push(super::spell_fx::Call {
                         pax: fx.as_ref().and_then(|f| f.system.clone()),
                         fx: if s.appear {
                             player::magic::Fx::Kill(CALL_FX_KEY)
@@ -970,6 +970,7 @@ pub fn tick(
         // The room's effect update as the script's effect tests see it.
         a.brain.fx.tick = tick;
         a.brain.fx.live = game
+            .fx_state
             .fx_live
             .iter()
             .filter(|(k, _)| **k >> 56 == 1)
@@ -1059,12 +1060,12 @@ pub fn tick(
                     .and_then(|rt| super::enemy_targets(rt).first().map(|t| t.centre))
                     .unwrap_or(feet)
             });
-            let lock = game.pad.pressed & 0x800 != 0
+            let lock = game.input_queues.pad.pressed & 0x800 != 0
                 || game.tours.summon && super::summon_tour::lock(tick);
             if lock {
                 a.aim_lock = enemy.is_some();
                 a.aim_recenter = a.aim_lock;
-            } else if game.pad.held & 0x3c_0000 != 0 {
+            } else if game.input_queues.pad.held & 0x3c_0000 != 0 {
                 a.aim_lock = false;
             }
             let aim = match enemy.filter(|_| a.aim_lock) {
@@ -1613,7 +1614,9 @@ fn play_effects(game: &mut Game, a: &mut Actor) {
                 super::drive_room::object_pax(&mut library, name).map(Arc::new)
             })
             .clone();
-        game.fx_calls.push(super::spell_fx::Call { pax, fx });
+        game.fx_state
+            .fx_calls
+            .push(super::spell_fx::Call { pax, fx });
     }
 }
 

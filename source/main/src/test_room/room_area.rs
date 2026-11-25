@@ -842,9 +842,9 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.mission_state.mission_cleared = false;
     game.mission_state.mission_failed = false;
     // The old area's effects end with it; the new area's start next tick.
-    game.fx_clear_map.push(None);
-    game.map_fx_pending = true;
-    game.cleanups.push(cleanup::Scope::RoomChange);
+    game.fx_state.fx_clear_map.push(None);
+    game.fx_state.map_fx_pending = true;
+    game.fx_state.cleanups.push(cleanup::Scope::RoomChange);
     party_room::room_loaded(&mut game);
     // FUN_140405630 with spawn reason 0: an object an area load builds while
     // Sora is in a form plays the arrival motion 0x35 and its elements.

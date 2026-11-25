@@ -362,7 +362,7 @@ pub fn tick(
             }
         }
         if tick == 60 {
-            game.rc_queued = true;
+            game.input_queues.rc_queued = true;
         }
     }
     // The Hop On shapes while Sora is on foot.
@@ -450,7 +450,10 @@ pub fn tick(
     boards.link.riding = true;
     let object = boards.list[k].object;
     // Triangle: Get Off (330): `obj_detach`, Sora's motion 0.
-    if game.pad.pressed & REACTION_BIT != 0 || chosen == Some(GET_OFF) || tour() && tick == 420 {
+    if game.input_queues.pad.pressed & REACTION_BIT != 0
+        || chosen == Some(GET_OFF)
+        || tour() && tick == 420
+    {
         game.event(serde_json::json!({"event":"skateboard_get_off","tick":tick}));
         boards.ride = None;
         boards.link.riding = false;
@@ -464,7 +467,7 @@ pub fn tick(
         return;
     };
     // The stick on the camera's ground plane, as the field's (game space).
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {
         Vec2::new(0., if tick >= 90 { 1. } else { 0. })
     } else {
@@ -475,12 +478,14 @@ pub fn tick(
     let forward = (look_at - eye).xz().normalize_or(Vec2::NEG_Y);
     let right = Vec2::new(-forward.y, forward.x);
     let d = forward * stick.y + right * stick.x;
-    let jump = game.pad.pressed & JUMP_BIT != 0 || chosen == Some(JUMP) || tour() && tick == 240;
+    let jump = game.input_queues.pad.pressed & JUMP_BIT != 0
+        || chosen == Some(JUMP)
+        || tour() && tick == 240;
     let input = board::Input {
         // Scene x/z to the exe's x/-z.
         stick: [d.x, -d.y],
         jump,
-        jump_held: game.pad.held & JUMP_BIT != 0,
+        jump_held: game.input_queues.pad.held & JUMP_BIT != 0,
     };
     let mut frame = riding_frame(ride.takeoff_next);
     frame.board_attached = true;

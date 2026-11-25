@@ -230,13 +230,16 @@ pub fn own_from(game: &Game, kit: &RivalKit, slot: u8) -> Own {
 pub fn swap(game: &mut Game, rival: &mut Rival) {
     use std::mem::swap as x;
     x(&mut game.sora, &mut rival.fighter);
-    x(&mut game.action_started, &mut rival.started);
+    x(&mut game.hit_state.action_started, &mut rival.started);
     let o = &mut *rival.own;
     x(&mut game.params, &mut o.params);
     x(&mut game.clips, &mut o.clips);
     x(&mut game.poses, &mut o.poses);
     x(&mut game.clip_poses, &mut o.clip_poses);
-    x(&mut game.player_target_shape, &mut o.player_target_shape);
+    x(
+        &mut game.target_state.player_target_shape,
+        &mut o.player_target_shape,
+    );
     x(&mut game.sora_attack, &mut o.sora_attack);
     x(&mut game.magic, &mut o.magic);
     x(&mut game.items, &mut o.items);
@@ -244,14 +247,17 @@ pub fn swap(game: &mut Game, rival: &mut Rival) {
     x(&mut game.ability_slots, &mut o.ability_slots);
     x(&mut game.equipment, &mut o.equipment);
     x(&mut game.gear, &mut o.gear);
-    x(&mut game.selected_target, &mut o.selected_target);
-    x(&mut game.target_locked, &mut o.target_locked);
+    x(
+        &mut game.target_state.selected_target,
+        &mut o.selected_target,
+    );
+    x(&mut game.target_state.target_locked, &mut o.target_locked);
     x(&mut game.cure_target, &mut o.cure_target);
     x(&mut game.weapon_pax, &mut o.weapon_pax);
     x(&mut game.weapon2_pax, &mut o.weapon2_pax);
-    x(&mut game.fx_live, &mut o.fx_live);
-    x(&mut game.trail_live, &mut o.trail_live);
-    x(&mut game.trail_length, &mut o.trail_length);
+    x(&mut game.fx_state.fx_live, &mut o.fx_live);
+    x(&mut game.fx_state.trail_live, &mut o.trail_live);
+    x(&mut game.fx_state.trail_length, &mut o.trail_length);
     x(&mut game.sound_state.sound_frame, &mut o.scans.sound_frame);
     x(&mut game.sound_state.move_se_scan, &mut o.scans.move_se);
     x(&mut game.sound_state.step_scan, &mut o.scans.step);

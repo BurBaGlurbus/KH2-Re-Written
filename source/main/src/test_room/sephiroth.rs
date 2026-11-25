@@ -146,8 +146,8 @@ pub fn tick(
             game.event(serde_json::json!({"event":"sephiroth_tour_refill","tick":tick}));
         }
         // Lock on once he is there, and again whenever the lock was lost.
-        if tick >= 200 && tick.is_multiple_of(60) && !game.target_locked {
-            game.lock_queued = true;
+        if tick >= 200 && tick.is_multiple_of(60) && !game.target_state.target_locked {
+            game.input_queues.lock_queued = true;
         }
         let every = std::env::var("KH2RW_SEPH_TOUR_LOG")
             .ok()
@@ -165,7 +165,7 @@ pub fn tick(
                         "state":b.brain.boss_state(),"error":b.error})
                 });
             let sora_hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
-            let (sora, locked) = (game.sora.player.position, game.target_locked);
+            let (sora, locked) = (game.sora.player.position, game.target_state.target_locked);
             game.event(serde_json::json!({"event":"sephiroth_tour","tick":tick,
                 "boss":boss,"sora_hp":sora_hp,"sora":sora,"locked":locked}));
         }

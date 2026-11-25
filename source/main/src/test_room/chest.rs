@@ -140,8 +140,8 @@ pub fn count_journal(
     area: Option<Res<AreaRes>>,
     camp: Option<ResMut<CampRes>>,
 ) {
-    let kills = std::mem::take(&mut game.defeated_keys);
-    let presses = std::mem::take(&mut game.command_presses);
+    let kills = std::mem::take(&mut game.hit_state.defeated_keys);
+    let presses = std::mem::take(&mut game.hit_state.command_presses);
     if kills.is_empty() && presses.is_empty() {
         return;
     }
@@ -210,7 +210,7 @@ pub fn tick(
                 if frame == t
                     && let Some(pax) = chest.kind.pax.clone()
                 {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id,
@@ -277,7 +277,7 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         .is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     // A chest without a row gives Land of Dragons' first and closes again
     // (FUN_1404025c0's fallback); no such row is modelled here.
@@ -350,7 +350,7 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
             game.sora.player.yaw = (-front.x).atan2(-front.z);
         }
         if (TOUR_PRESS..TOUR_PRESS + 3).contains(&tick) {
-            game.rc_queued = true;
+            game.input_queues.rc_queued = true;
         }
     }
 }

@@ -36,43 +36,45 @@ pub fn read_pad(
     } else {
         controller::MODE_FIELD
     };
-    game.pad_data = data;
-    game.pad.update_raw(controller::raw(&data), mode, 1.);
+    game.input_queues.pad_data = data;
+    game.input_queues
+        .pad
+        .update_raw(controller::raw(&data), mode, 1.);
     if menu || debug.open {
         return;
     }
-    let p = game.pad.pressed;
+    let p = game.input_queues.pad.pressed;
     // L1 held (logical bit 23) shows the shortcut menu: the face buttons
     // (logical bits 24-27) then pick its four slots instead of acting
     // (FUN_1403b11e0). The first slot asked for decides, and an empty one
     // leaves the press to jump (bit 8) and guard (bit 9).
-    if game.pad.held & 0x80_0000 != 0 {
+    if game.input_queues.pad.held & 0x80_0000 != 0 {
         match (0..4).find(|k| p & (1 << (24 + k)) != 0) {
-            Some(k) if game.shortcuts[k] != 0 => game.shortcut_queued |= 1 << k,
+            Some(k) if game.shortcuts[k] != 0 => game.input_queues.shortcut_queued |= 1 << k,
             _ => {
-                game.jump_queued |= p & 0x100 != 0;
-                game.guard_queued |= p & 0x200 != 0;
+                game.input_queues.jump_queued |= p & 0x100 != 0;
+                game.input_queues.guard_queued |= p & 0x200 != 0;
             }
         }
         return;
     }
-    game.back_queued |= p & 0x8 != 0;
-    game.jump_queued |= p & 0x100 != 0;
-    game.attack_queued |= p & 0x4 != 0;
-    game.guard_queued |= p & 0x200 != 0;
-    game.face_queued |= (p >> 24 & 0xf) as u8;
-    game.rc_queued |= p & 0x400 != 0;
-    game.flow_queued |= p & 0x400 != 0;
-    game.advance_queued |= p & 0x40c != 0;
-    game.menu_up_queued |= p & 0x4000 != 0;
-    game.menu_down_queued |= p & 0x8000 != 0;
+    game.input_queues.back_queued |= p & 0x8 != 0;
+    game.input_queues.jump_queued |= p & 0x100 != 0;
+    game.input_queues.attack_queued |= p & 0x4 != 0;
+    game.input_queues.guard_queued |= p & 0x200 != 0;
+    game.input_queues.face_queued |= (p >> 24 & 0xf) as u8;
+    game.input_queues.rc_queued |= p & 0x400 != 0;
+    game.input_queues.flow_queued |= p & 0x400 != 0;
+    game.input_queues.advance_queued |= p & 0x40c != 0;
+    game.input_queues.menu_up_queued |= p & 0x4000 != 0;
+    game.input_queues.menu_down_queued |= p & 0x8000 != 0;
     // Left swaps the command decks, right opens the row's submenu
     // (FUN_1403f2470, FUN_1403b11e0; MODE_FIELD: the D-pad, or the right
     // stick in its menu role).
-    game.deck_queued |= p & 0x1_0000 != 0;
-    game.open_queued |= p & 0x1000_0000 != 0;
-    game.lock_queued |= p & 0x800 != 0;
-    game.cycle_queued |= p & 0x30_0000_0000 != 0;
+    game.input_queues.deck_queued |= p & 0x1_0000 != 0;
+    game.input_queues.open_queued |= p & 0x1000_0000 != 0;
+    game.input_queues.lock_queued |= p & 0x800 != 0;
+    game.input_queues.cycle_queued |= p & 0x30_0000_0000 != 0;
     targeting.queue_cycle(p);
 }
 

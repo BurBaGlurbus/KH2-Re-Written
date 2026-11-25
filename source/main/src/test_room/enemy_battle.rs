@@ -1593,6 +1593,7 @@ pub fn tick(
                 a.fx.key_base = base;
                 a.fx.tick = tick;
                 a.fx.live = game
+                    .fx_state
                     .fx_live
                     .iter()
                     .filter(|(k, _)| **k >> 32 == base >> 32)
@@ -1639,7 +1640,8 @@ pub fn tick(
                     ],
                 };
             a.facts.player_obj = super::actor_push::shapes(
-                &game.sora_obj_shapes[..game.sora_obj_shapes.len().min(1)],
+                &game.target_state.sora_obj_shapes
+                    [..game.target_state.sora_obj_shapes.len().min(1)],
                 [0.; 3],
                 game.sora.player.yaw,
             )
@@ -1741,7 +1743,7 @@ pub fn tick(
                     && !game.move_runner.held.contains(&actor.id)
                 {
                     let mut sora = super::actor_push::sora(
-                        &game.sora_obj_shapes,
+                        &game.target_state.sora_obj_shapes,
                         game.sora_weight,
                         &game.sora.player,
                         &game.clips,
@@ -1993,12 +1995,14 @@ pub fn tick(
                                 continue;
                             };
                             let pax = sfx.pax(entry);
-                            game.fx_calls.push(super::spell_fx::Call { pax, fx });
+                            game.fx_state
+                                .fx_calls
+                                .push(super::spell_fx::Call { pax, fx });
                         }
                     }
                     let object = battle.assets.object_id;
                     for e in battle.brain.take_script_effects() {
-                        game.effect_queue.push(match e.at {
+                        game.fx_state.effect_queue.push(match e.at {
                             Some(at) => super::EffectRequest::ActorElementAt {
                                 object,
                                 id: e.id,

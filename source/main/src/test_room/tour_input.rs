@@ -45,7 +45,7 @@ pub fn deck(game: &mut Game, menu: Option<&CommandMenu>, tick: u64) -> DeckPress
             r.special_deck().is_some() || tick > r.last_reaction + limit_tour::REACTION_QUIET
         });
         if limit_tour::lock(tick) {
-            game.lock_queued = true;
+            game.input_queues.lock_queued = true;
         }
         let seek = game
             .party_limit

@@ -64,7 +64,7 @@ pub fn field_touch(
     if talking {
         touch.hold_menu();
         if touch.take_any_tap().is_some() {
-            game.advance_queued = true;
+            game.input_queues.advance_queued = true;
         }
         return;
     }
@@ -81,8 +81,8 @@ pub fn field_touch(
     if let Some(r) = rows.reaction.and_then(rect) {
         touch.zone(r);
         if touch.take_tap(r).is_some() {
-            game.rc_queued = true;
-            game.flow_queued = true;
+            game.input_queues.rc_queued = true;
+            game.input_queues.flow_queued = true;
         }
     }
     // A face-button list (the L1 shortcuts) has no cursor to tap.
@@ -108,13 +108,13 @@ pub fn field_touch(
     if let (Some(sub_rects), Some(s)) = (sub.as_ref(), menu.sub.as_mut()) {
         if let Some(i) = tapped(&mut touch, sub_rects) {
             if s.cursor == i {
-                game.attack_queued = true;
+                game.input_queues.attack_queued = true;
             } else {
                 s.cursor = i;
             }
         } else if tapped(&mut touch, &deck).is_some() {
             // A tap back on the deck closes the submenu.
-            game.back_queued = true;
+            game.input_queues.back_queued = true;
         }
         return;
     }
@@ -122,7 +122,7 @@ pub fn field_touch(
         && let Some(i) = tapped(&mut touch, &deck)
     {
         if menu.cursor == i {
-            game.attack_queued = true;
+            game.input_queues.attack_queued = true;
         } else {
             menu.cursor = i;
         }

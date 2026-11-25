@@ -315,7 +315,7 @@ pub fn tick(
         return;
     }
     run.base.camera_task();
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
     let mut signals = Vec::new();
     match &mut run.play {

@@ -148,7 +148,7 @@ pub fn tick(
         Rider::new(to_world(game.sora.player.position))
     });
     // The stick on the camera's ground plane (game space: x, -z).
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {
         Vec2::new(0., if tick >= 120 { 1. } else { 0. })
     } else {
@@ -170,7 +170,7 @@ pub fn tick(
     let dir = d.normalize_or_zero();
     rider.wish = [dir.x, 0., -dir.y, speed];
     let facing = [game.sora.player.yaw.sin(), 0., -game.sora.player.yaw.cos()];
-    let jump_pressed = game.pad.pressed & JUMP_BIT != 0 || tour() && tick == 300;
+    let jump_pressed = game.input_queues.pad.pressed & JUMP_BIT != 0 || tour() && tick == 300;
     let mut events = Vec::new();
     let world = &game.world;
     let floor_y = player::World::floor(

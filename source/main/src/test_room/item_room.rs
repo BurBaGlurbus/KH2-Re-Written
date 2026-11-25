@@ -157,7 +157,7 @@ pub fn request(game: &mut Game, slot: usize, tick: u64) {
         sora: Fighter { player, .. },
         clips,
         items,
-        action_started,
+        hit_state: crate::test_room::room_state::HitState { action_started, .. },
         ..
     } = game;
     let Some(rt) = items.as_mut() else { return };
@@ -186,11 +186,13 @@ pub fn tick(game: &mut Game, tick: u64) {
     let Game {
         sora: Fighter { player, vitals, .. },
         items,
+        fx_state:
+            crate::test_room::room_state::FxState {
+                fx_queue, fx_calls, ..
+            },
         enemy,
         log,
         drive,
-        fx_queue,
-        fx_calls,
         party,
         ..
     } = game;

@@ -131,12 +131,15 @@ pub fn present(params: PresentParams) {
         return;
     }
     let action = game.sora.player.action;
-    let started = game.action_started;
+    let started = game.hit_state.action_started;
     let previous = game.pose_display.shown_action;
     if game.pose_display.shown_action != Some((action, started)) {
         if game.pose_display.shown_action.is_some() {
-            game.pose_display.blend_from =
-                Some((game.display.clone(), game.display_hand, game.action_started));
+            game.pose_display.blend_from = Some((
+                game.display.clone(),
+                game.display_hand,
+                game.hit_state.action_started,
+            ));
             // (`display_bones` is written again below before anything reads it.)
             game.pose_display.blend_from_bones =
                 std::mem::take(&mut game.pose_display.display_bones);

@@ -351,7 +351,7 @@ pub fn vibration_library(battle: &[u8]) -> Option<player::vibration::Library> {
 /// Frame trigger 31 on Sora's motion starts a wave, and the callback
 /// (FUN_14019b1d0) turns the running one into this tick's motor bytes.
 pub fn sora_vibration(game: &mut Game) {
-    let key = (game.action_started, game.sora.player.action);
+    let key = (game.hit_state.action_started, game.sora.player.action);
     let frame = game.sora.player.motion_frame(&game.clips);
     let from = match game.vibrations.vibration_scan {
         Some((s, a, f)) if (s, a) == key && f <= frame => Some(f),
@@ -415,7 +415,7 @@ pub fn sora_sounds(game: &mut Game) {
     let origin = game.sora.player.position;
     let clip = game.poses[&game.sora.player.pose_key()];
     let frame = game.sora.player.motion_frame(&game.clips);
-    let started = game.action_started;
+    let started = game.hit_state.action_started;
     // A motion start (FUN_1403c8a40 -> FUN_1403c7300) fades the sounds of
     // Sora's slots and of his Keyblade's, before the new motion's triggers:
     // FUN_1403c8cd0 starts the same motion on the weapon's controller, which

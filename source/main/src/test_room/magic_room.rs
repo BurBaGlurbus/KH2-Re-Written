@@ -389,12 +389,12 @@ pub fn spark(
 /// cast started.
 pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
     let Game {
+        fx_state: crate::test_room::room_state::FxState { fx_calls, .. },
         magic,
         sora: Fighter { player, .. },
         clips,
         sound_queue,
         drive,
-        fx_calls,
         tours: super::room_state::Tours {
             magic: magic_tour, ..
         },
@@ -549,7 +549,7 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         "motion":start.motion,"row":start.row,"finisher":start.finisher,
         "airborne":start.airborne,"mp":mp.cur,"charging":mp.charging(),
         "timeline":own_timeline});
-    game.action_started = tick;
+    game.hit_state.action_started = tick;
     game.event(record);
     if own_timeline {
         super::move_runner::cast(game, magic_type);
@@ -566,13 +566,18 @@ pub fn tick(game: &mut Game, tick: u64) {
     let mut events: Vec<serde_json::Value> = Vec::new();
     {
         let Game {
+            fx_state:
+                crate::test_room::room_state::FxState {
+                    fx_calls, fx_live, ..
+                },
+            target_state:
+                crate::test_room::room_state::TargetState {
+                    selected_target, ..
+                },
             magic,
-            sora: Fighter { player, vitals, .. },
-            selected_target,
             enemy,
+            sora: Fighter { player, vitals, .. },
             world,
-            fx_calls,
-            fx_live,
             tours: super::room_state::Tours {
                 magic: magic_tour, ..
             },
