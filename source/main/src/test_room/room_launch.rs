@@ -962,6 +962,726 @@ impl ScheduledTour {
     }
 }
 
+/// `Game`'s `treasure` as the room starts.
+fn start_treasure() -> super::room_state::Treasure {
+    super::room_state::Treasure {
+        treasure_items: Vec::new(),
+        treasure_boxes: Vec::new(),
+        treasure_events: Vec::new(),
+        treasure_texts: Vec::new(),
+        chest_wanted: None,
+        jigsaw_got: Vec::new(),
+    }
+}
+
+/// `Game`'s `vibrations` as the room starts.
+fn start_vibrations(
+    vibration: &mut Option<player::vibration::Library>,
+) -> super::room_state::Vibrations {
+    super::room_state::Vibrations {
+        vibration: vibration.take(),
+        rumble: player::vibration::Playback::default(),
+        motors: [0; 2],
+        motors_fresh: false,
+        vibration_scan: None,
+    }
+}
+
+/// `Game`'s `pose_display` as the room starts.
+fn start_pose_display() -> super::room_state::PoseDisplay {
+    super::room_state::PoseDisplay {
+        display_frame: 0,
+        display_bones: Vec::new(),
+        blend_from_bones: Vec::new(),
+        blend_from: None,
+        display_joints: Vec::new(),
+        blend_from_joints: Vec::new(),
+        display_chains: Vec::new(),
+        blend_from_chains: Vec::new(),
+        shown_action: None,
+    }
+}
+
+/// `Game`'s `summon_asks` as the room starts.
+fn start_summon_asks() -> super::room_state::SummonAsks {
+    super::room_state::SummonAsks {
+        summon_request: None,
+        summon_dismiss: false,
+        summon_serial: 0,
+        summon_octant: 0,
+        summons_seen: 0,
+        summon_form: 0,
+        genie_command: None,
+    }
+}
+
+/// `Game`'s `mickey_state` as the room starts.
+fn start_mickey_state() -> super::room_state::MickeyState {
+    super::room_state::MickeyState {
+        mickey_rng: enemy::world::Lcg::default(),
+        mickey_stand_up: None,
+        mickey_event: None,
+        mickey_lying: None,
+        mickey_friends_fade: Vec::new(),
+    }
+}
+
+/// `Game`'s `mission_state` as the room starts.
+fn start_mission_state() -> super::room_state::MissionState {
+    super::room_state::MissionState {
+        mission_damage_seen: HashMap::new(),
+        mission_tried: false,
+        mission_failed: false,
+        mission_cleared: false,
+        no_gameover: false,
+        no_gameover_raised: false,
+        pete_curtain: false,
+        choice_wanted: None,
+    }
+}
+
+/// `Game`'s `sound_state` as the room starts.
+fn start_sound_state(
+    step_info: &mut Option<(u8, visual::footsteps::WorldInfo)>,
+    step_bank: Option<i16>,
+    ambient: Option<u32>,
+    warm_sounds: Vec<u32>,
+) -> super::room_state::SoundState {
+    super::room_state::SoundState {
+        step_info: step_info.take(),
+        step_bank,
+        ambient,
+        step_scan: None,
+        dust_scan: None,
+        move_se_scan: None,
+        sound_key_stops: Vec::new(),
+        actor_stopped: std::collections::HashSet::new(),
+        sound_mute: Vec::new(),
+        sound_follow: Vec::new(),
+        sound_range: audio::spatial::silence_range(-1),
+        reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
+        sound_frame: None,
+        sound_stops: Vec::new(),
+        loop_stops: Vec::new(),
+        move_sound_ends: Vec::new(),
+        move_sound_serial: 0,
+        party_voices: HashMap::new(),
+        keyblade_banks: [None; 2],
+        pending_banks: Vec::new(),
+        warm_sounds,
+    }
+}
+
+/// `Game`'s `menu_asks` as the room starts.
+fn start_menu_asks() -> super::room_state::MenuAsks {
+    super::room_state::MenuAsks {
+        camp_open_request: false,
+        camp_request: None,
+        start_pressed: false,
+        menu_held: false,
+        music_held: false,
+        camp_press: 0,
+        save_menu_wanted: false,
+        shop_wanted: None,
+        files_saved: 0,
+        save_place: None,
+    }
+}
+
+/// `Game`'s `input_queues` as the room starts.
+fn start_input_queues() -> super::room_state::InputQueues {
+    super::room_state::InputQueues {
+        pad: Pad::default(),
+        pad_data: controller::PadData::default(),
+        lock_queued: false,
+        cycle_queued: false,
+        jump_queued: false,
+        attack_queued: false,
+        guard_queued: false,
+        face_queued: 0,
+        shortcut_queued: 0,
+        back_queued: false,
+        deck_queued: false,
+        open_queued: false,
+        menu_up_queued: false,
+        menu_down_queued: false,
+        rc_queued: false,
+        flow_queued: false,
+        advance_queued: false,
+        decide_now: false,
+    }
+}
+
+/// `Game`'s `target_state` as the room starts.
+fn start_target_state(
+    target_shape: Option<data::object_collision::Entry>,
+    head_shape: Option<data::object_collision::Entry>,
+    push_shapes: &[data::object_collision::Entry],
+    obj_shapes: &[data::object_collision::Entry],
+    item_point: Option<data::object_collision::Entry>,
+) -> super::room_state::TargetState {
+    super::room_state::TargetState {
+        selected_target: None,
+        target_locked: false,
+        player_target_shape: target_shape,
+        player_head_shape: head_shape,
+        player_push_shapes: push_shapes.to_vec(),
+        sora_obj_shapes: obj_shapes.to_vec(),
+        sora_item_point: item_point,
+        camera_watch: None,
+    }
+}
+
+/// `Game`'s `fx_state` as the room starts.
+fn start_fx_state() -> super::room_state::FxState {
+    super::room_state::FxState {
+        fx_calls: Vec::new(),
+        fx_live: HashMap::new(),
+        effect_queue: Vec::new(),
+        fx_queue: Vec::new(),
+        fx_styled: Vec::new(),
+        fx_release: Vec::new(),
+        fx_fade: Vec::new(),
+        fx_clear_map: Vec::new(),
+        map_fx_pending: true,
+        map_pax: None,
+        trail_live: [false; 2],
+        trail_length: [None; 2],
+        cleanups: Vec::new(),
+    }
+}
+
+/// `Game`'s `hit_state` as the room starts.
+fn start_hit_state() -> super::room_state::HitState {
+    super::room_state::HitState {
+        hero_hit_tick: None,
+        enemy_incoming_hits: 0,
+        sora_damages: Vec::new(),
+        enemy_outgoing_hits: 0,
+        victim_hits: HashMap::new(),
+        defeated_keys: Vec::new(),
+        command_presses: Vec::new(),
+        action_started: 0,
+    }
+}
+
+/// `Game`'s `party_state` as the room starts.
+fn start_party_state(
+    party_hit_tour: bool,
+    party_anim_tour: bool,
+    party_reload: &mut Option<super::party_room::ReloadSource>,
+    party_notice: Option<([u8; 4], i16)>,
+) -> super::room_state::PartyState {
+    super::room_state::PartyState {
+        party_spells: !party_hit_tour && !party_anim_tour,
+        party_battle: party_room::BattleMode::default(),
+        party_reload: party_reload.take().map(Arc::new),
+        prize_drain: false,
+        change_in: None,
+        party_change_request: None,
+        party_hit_state: party_hit_tour::State::default(),
+        party_anim_state: party_anim_tour::State::default(),
+        enemy_guards: Vec::new(),
+        party_volumes: Vec::new(),
+        gallery_targets: Vec::new(),
+        party_fixed_target: None,
+        party_items: Vec::new(),
+        party_struck: Vec::new(),
+        cure_target: 0,
+        cure_pick: None,
+        reserve: None,
+        party_notice,
+        party_push: Vec::new(),
+    }
+}
+
+/// `Game`'s `body_display` as the room starts.
+fn start_body_display() -> super::room_state::BodyDisplay {
+    super::room_state::BodyDisplay {
+        sora_skinned: false,
+        weapon_skinned: false,
+        weapon2_skinned: false,
+        weapon_rigid: Vec::new(),
+        display_hand: Transform::IDENTITY,
+        weapon_indices: Vec::new(),
+        weapon2_indices: Vec::new(),
+        weapon_pax: None,
+        weapon_pax_changed: false,
+        weapon_display: Vec::new(),
+        weapon2_pax: None,
+        part_indices: Vec::new(),
+    }
+}
+
+/// `Game`'s `unattended` as the room starts.
+#[allow(clippy::too_many_arguments)]
+fn start_unattended(
+    autoplay: Option<PathBuf>,
+    show_collision: bool,
+    perf_overlay: bool,
+    captures: Vec<u64>,
+    autoplay_end: u64,
+    magic_tour: bool,
+    outfit_tour: Option<usize>,
+    room_survey: bool,
+    soak: bool,
+    magic_form: u8,
+    magic_shift: u64,
+) -> super::room_state::Unattended {
+    super::room_state::Unattended {
+        autoplay,
+        captures_taken: 0,
+        capture_pending: false,
+        exit_code: None,
+        show_collision,
+        perf_overlay,
+        rendered_frames: 0,
+        autoplay_failed: false,
+        info_texts: Vec::new(),
+        captures,
+        autoplay_end,
+        debug_blow: false,
+        cheats: debug_menu::Cheats {
+            invincible: magic_tour || outfit_tour.is_some(),
+            // The survey's rooms keep their enemies moving.
+            enemy_frozen: magic_tour && !room_survey || outfit_tour.is_some(),
+            ..Default::default()
+        },
+        soak,
+        room_survey,
+        magic_form,
+        magic_shift,
+    }
+}
+
+/// `Game`'s `sound_requests` as the room starts.
+fn start_sound_requests() -> super::room_state::SoundRequests {
+    super::room_state::SoundRequests {
+        sound_queue: Vec::new(),
+        sound_at: Vec::new(),
+        move_sounds: Vec::new(),
+        motion_sounds: HashMap::new(),
+        sound_owned: Vec::new(),
+        sound_keys: 0,
+        sound_fades: Vec::new(),
+        steps: visual::footsteps::Steps::default(),
+        spots: Vec::new(),
+        enemy_voice_slots: HashMap::new(),
+        enemy_voice_banks: HashMap::new(),
+    }
+}
+
+/// `Game`'s `screen_state` as the room starts.
+fn start_screen_state() -> super::room_state::ScreenState {
+    super::room_state::ScreenState {
+        move_camera: (0., [0.; 2]),
+        screen_fade: Fade::default(),
+        overlay_camera: None,
+        chest_camera: None,
+        overlay_blur: None,
+        scene_tint: [0x80; 3],
+        mickey_camera: None,
+        limit_camera: None,
+        laser_show: None,
+        laser_looks: None,
+        laser_fx: None,
+    }
+}
+
+/// `Game`'s `world_signals` as the room starts.
+fn start_world_signals(
+    event_skipped: bool,
+    story_resume: Option<([f32; 3], f32, bool)>,
+) -> super::room_state::WorldSignals {
+    super::room_state::WorldSignals {
+        gate_wanted: None,
+        world_menu_wanted: None,
+        answer_signal: None,
+        answer_jump: None,
+        door_out: None,
+        mission_signals: Vec::new(),
+        cycle_prompt: Default::default(),
+        cycle_prompt_plays: Vec::new(),
+        story_signals: Vec::new(),
+        sora_zone: None,
+        actor_zones: Vec::new(),
+        event_skipped,
+        story_resume,
+    }
+}
+
+/// `Game`'s `limits` as the room starts.
+fn start_limits(
+    limit: Option<u64>,
+    second_deck: &mut Option<super::second_deck::SecondDeck>,
+    party_limits: &mut super::party_limit::LimitSource,
+) -> super::room_state::Limits {
+    super::room_state::Limits {
+        limit,
+        second_deck: second_deck.take(),
+        party_limits: Arc::new(std::mem::take(party_limits)),
+        party_limit: None,
+        limit_request: None,
+        limit_decide: None,
+        limit_event: None,
+        deck_saved: None,
+    }
+}
+
+/// `Game`'s `battle_rules` as the room starts.
+fn start_battle_rules() -> super::room_state::BattleRules {
+    super::room_state::BattleRules {
+        battle_won: false,
+        battle_style: 0,
+        colosseum_prize: false,
+        struggle_prize: false,
+        struggle_orbs: Vec::new(),
+        game_speed: 1.,
+        speed_carry: 0.,
+        field_step: true,
+    }
+}
+
+/// `Game`'s `sora_record` as the room starts.
+fn start_sora_record(
+    abilities: super::room_load::AbilitySource,
+    equipment: visual::pause_menu::items::Equipment,
+    ability_slots: Vec<u16>,
+    attack: &mut HashMap<u8, Vec<super::character_kit::AttackShape>>,
+) -> super::room_state::SoraRecord {
+    super::room_state::SoraRecord {
+        ability_source: abilities,
+        equipment,
+        gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
+        ability_slots,
+        sora_attack: std::mem::take(attack),
+        sora_weight: 100.,
+        shortcuts: ROOM_SHORTCUTS,
+    }
+}
+
+/// The camp menu's state as the room starts: its source, the room's stock
+/// and equipment, Sora's ability slots, and the journal and pictures.
+fn start_camp(
+    c: super::camp_load::CampSource,
+    game: &Game,
+    journal: Option<super::camp_load::JournalSource>,
+    source: Arc<ProbeSource>,
+    settings: &settings_room::SettingsRes,
+    args: &[PathBuf],
+) -> CampRes {
+    CampRes {
+        source: c,
+        open: None,
+        shop: None,
+        world_menu: None,
+        shop_art: None,
+        shop_faces: Vec::new(),
+        shop_flags: Vec::new(),
+        memory: pause_menu::Memory::default(),
+        memory_key: None,
+        memory_row: None,
+        // A new game's config (FUN_1402e4fc0) and Standard mode
+        // (FUN_1401523a0) [test-room save].
+        config_flags: 0x40b,
+        game_mode: 1,
+        pad: Pad::default(),
+        art: [None; 4],
+        font_sheet: 0,
+        icon_sheet: 0,
+        glyph: 0,
+        keyboard_last: true,
+        stock: gear::with_owned_equipment(room_stock(), &game.sora_record.ability_source.owned),
+        starting: gear::with_owned_equipment(room_stock(), &game.sora_record.ability_source.owned)
+            .into_keys()
+            .collect(),
+        seen: Vec::new(),
+        shortcuts: ROOM_SHORTCUTS,
+        no_charge: 0,
+        equipment: room_equipment(),
+        logged_equipment: None,
+        ability_slots: game.sora_record.ability_slots.clone(),
+        journal_source: journal,
+        journal: None,
+        curtain: None,
+        journal_sheets: JournalSheets::default(),
+        picture_source: Some(source),
+        seen_chars: Vec::new(),
+        seen_albums: Vec::new(),
+        seen_limits: Vec::new(),
+        seen_quests: Vec::new(),
+        seen_minigames: Vec::new(),
+        seen_story: Vec::new(),
+        seen_synthesis: Vec::new(),
+        seen_reports: Vec::new(),
+        puzzles: journal::PuzzleSave::default(),
+        seen_chests: Vec::new(),
+        seen_maps: Vec::new(),
+        picture_sheets: HashMap::new(),
+        notice_sheets: HashMap::new(),
+        lang: settings.loaded_or("us"),
+        files: None,
+        steam_root: args[0].clone(),
+        ability_marks: HashMap::new(),
+        form_marks: HashMap::new(),
+        kills: HashMap::new(),
+        command_uses: HashMap::new(),
+        journal_save: Default::default(),
+        status_seen: status_forms::ALL_SEEN,
+    }
+}
+
+/// A party member as the room starts: slot `i` of the room's party at the
+/// spawn point, its battle style from `--party-styles` or its new game's.
+fn start_member(
+    i: usize,
+    kind: Arc<party_room::PartyKind>,
+    spawn: [f32; 3],
+    yaw: f32,
+    party_styles: &[u8],
+) -> party_room::MemberRt {
+    party_room::MemberRt {
+        replacing: None,
+        away: false,
+        hp: kind.hp,
+        max_hp: kind.hp,
+        mp: player::magic::Mp::new(kind.mp),
+        kind: kind.clone(),
+        follower: player::party_members::Follower::spawn(spawn, yaw, i as u8).with_personality(
+            player::party_members::Personality {
+                jump_max: kind.jump_max,
+                ..kind.member.personality
+            },
+        ),
+        started: 0,
+        stored: false,
+        weapon_draw: Default::default(),
+        cast: None,
+        casts: 0,
+        armed: false,
+        forced: None,
+        voices: kind.voices.clone(),
+        voice_at: (u16::MAX, 0),
+        sounds_out: Vec::new(),
+        voice_lines: Vec::new(),
+        motion_sounds: Default::default(),
+        item_fired: false,
+        save: player::party_members::Save {
+            style: party_styles.get(i).copied().unwrap_or(kind.new_game.style),
+            ..kind.new_game
+        },
+        event: 0,
+        blade: None,
+        shield: None,
+        bash_keys: Vec::new(),
+        limit: None,
+        fx_at: None,
+        record: combat::HitRecord::new(true),
+        gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
+        abilities: Default::default(),
+        weapon_item: 0,
+        reload: None,
+        rebody: false,
+        ko_fx: false,
+        auto_change: false,
+        heal_ticks: 0.,
+        cast_motion: 0,
+        reflected: false,
+        targeting: player::party_style::Targeting::default(),
+        attacker: None,
+        riding: None,
+    }
+}
+
+/// The parts of the room's decode the part goes in with (`RoomPart`).
+struct PartLoaded {
+    music: Option<[Vec<u8>; 2]>,
+    camp: Option<super::camp_load::CampSource>,
+    journal: Option<super::camp_load::JournalSource>,
+    game_over: Option<game_over::Source>,
+    spawn: Vec3,
+    yaw: f32,
+    room: visual::room::LoadedRoom,
+    arena_mesh: Option<visual::room::ArenaMesh>,
+    hud: Option<super::camp_load::HudSource>,
+    menu_friends: Vec<Option<super::menu_friend::MenuFriend>>,
+    kit: PartKit,
+}
+
+/// Sora's model and weapon from the decoded kit.
+struct PartKit {
+    actor: data::model_inspection::InspectionModel,
+    weapon: data::model_inspection::InspectionModel,
+}
+
+/// What `prepare_with` decoded for the room, handed to `install_room` when
+/// the host puts the part in.
+struct RoomPart {
+    area_res: Option<AreaRes>,
+    talk: Option<Talk>,
+    loaded: PartLoaded,
+    game: Game,
+    source: Arc<ProbeSource>,
+    settings: settings_room::SettingsRes,
+    args: Vec<PathBuf>,
+    load_image: Option<save::data::SaveData>,
+    game_over_tour: bool,
+    soak: bool,
+    soak_rooms: Vec<(u8, u8)>,
+    soak_rooms_every: u64,
+    room_survey: bool,
+    survey_rooms: Vec<(u8, u8)>,
+    survey_settle: u64,
+    survey_ms: u64,
+    controls: input::Controls,
+    clock_from: Option<PathBuf>,
+    enemy_model: Option<data::model_inspection::InspectionModel>,
+    effect_atlas: Option<visual::effects::Atlas>,
+    npc_model: Option<data::model_inspection::InspectionModel>,
+    rig: CameraRig,
+    started: Instant,
+    audio: Audio,
+    effects: Effects,
+    drive_fx: drive_fx::DriveFx,
+    spell_fx_resource: spell_fx::SpellFx,
+    drop_view: item_drop_view::DropView,
+    gallery: enemy_gallery::EnemyGallery,
+}
+
+/// The room's part going in: its resources (the game, area, camp, music,
+/// effects, tours) and systems.
+fn install_room(app: &mut crate::host::PartApp, room: RoomPart) {
+    let RoomPart {
+        area_res,
+        talk,
+        mut loaded,
+        mut game,
+        source,
+        settings,
+        args,
+        load_image,
+        game_over_tour,
+        soak,
+        soak_rooms,
+        soak_rooms_every,
+        room_survey,
+        survey_rooms,
+        survey_settle,
+        survey_ms,
+        controls,
+        clock_from,
+        enemy_model,
+        effect_atlas,
+        npc_model,
+        rig,
+        started,
+        audio,
+        effects,
+        drive_fx,
+        spell_fx_resource,
+        drop_view,
+        gallery,
+    } = room;
+    if let Some(area) = area_res {
+        app.insert_resource(area);
+    }
+    if let Some(talk) = talk {
+        app.insert_resource(talk);
+    }
+    if let Some(music) = loaded.music {
+        let pending = music.map(|bytes| Some(sound::decode_music_in_background(bytes)));
+        app.insert_resource(MusicRes {
+            pending,
+            clips: [None, None],
+            started: false,
+            battle: false,
+            counter: 0,
+            since_reset: 0,
+            one_track: false,
+        });
+    }
+    if let Some(mut c) = loaded.camp {
+        // Development grant: keep native AP costs/toggles, with enough AP
+        // to try every catalog entry. This is not campaign progression.
+        c.numbers.ap = c
+            .numbers
+            .ap
+            .max(game.sora_record.ability_source.inventory.ap);
+        game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
+        "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
+        "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
+        "entries":c.entries.len(),"stats":c.stats.len(),"config_rows":c.config.len(),
+        "picture_groups":c.picture_sequence.as_ref().map(|s| s.groups.len())}));
+        let mut camp = start_camp(c, &game, loaded.journal, source, &settings, &args);
+        if let Some(image) = &load_image {
+            game_save::apply_camp(&mut camp, &game_save::CampContext::of(&game, image), image);
+        }
+        app.insert_resource(camp);
+    }
+    if let Some(src) = loaded.game_over.take() {
+        app.insert_resource(game_over::GameOverRes::new(
+            src,
+            (loaded.spawn.to_array(), loaded.yaw),
+            game_over_tour,
+        ));
+    }
+    if soak {
+        app.insert_resource(soak_tour::SoakRooms::new(soak_rooms, soak_rooms_every));
+        app.add_systems(Update, soak_tour::soak_rooms);
+    }
+    if room_survey {
+        app.insert_resource(soak_tour::Survey::new(
+            survey_rooms,
+            survey_settle,
+            survey_ms,
+        ));
+        app.add_systems(Last, soak_tour::survey);
+    }
+    app.add_systems(Last, cleanup::census);
+    app.insert_resource(controls);
+    app.add_systems(Update, show_devices);
+    if let Some(path) = clock_from {
+        app.add_systems(Startup, move |mut game: ResMut<Game>| {
+            game_save::refresh_clock(&mut game, &path);
+        });
+    }
+    app.insert_resource(game)
+        .insert_resource(Startup {
+            room: Some(loaded.room),
+            arena_mesh: loaded.arena_mesh,
+            actor: Some(loaded.kit.actor),
+            weapon: Some(loaded.kit.weapon),
+            hud: loaded.hud,
+            enemy_model,
+            effect_atlas,
+            npc_model,
+            menu_friends: std::mem::take(&mut loaded.menu_friends),
+        })
+        .insert_resource(rig)
+        .init_resource::<summon_picture::Pictures>()
+        .insert_resource(SparkRing::default())
+        .insert_resource(FrameStats {
+            started,
+            first_frame: false,
+            frames: 0,
+            sum: 0.,
+            worst: 0.,
+            slow: 0,
+            times: Vec::with_capacity(600),
+        })
+        .insert_resource(audio)
+        .insert_resource(settings)
+        .insert_resource(effects)
+        .insert_resource(drive_fx)
+        .insert_resource(spell_fx_resource)
+        .insert_resource(drop_view)
+        .insert_resource(gallery)
+        .init_resource::<enemy_target::Targeting>()
+        .insert_resource(Time::<Fixed>::from_hz(60.))
+        .insert_resource(ClearColor(Color::srgb(0.06, 0.07, 0.09)));
+    room_systems(app);
+}
+
 /// The room's decode; the arguments it returns are those an extension's
 /// `build_app` sees (after its own options are taken).
 pub(super) fn prepare_with(
@@ -1283,59 +2003,8 @@ pub(super) fn prepare_with(
             .party
             .into_iter()
             .enumerate()
-            .map(|(i, kind)| party_room::MemberRt {
-                replacing: None,
-                away: false,
-                hp: kind.hp,
-                max_hp: kind.hp,
-                mp: player::magic::Mp::new(kind.mp),
-                kind: kind.clone(),
-                follower: player::party_members::Follower::spawn(
-                    loaded.spawn.to_array(),
-                    loaded.yaw,
-                    i as u8,
-                )
-                .with_personality(player::party_members::Personality {
-                    jump_max: kind.jump_max,
-                    ..kind.member.personality
-                }),
-                started: 0,
-                stored: false,
-                weapon_draw: Default::default(),
-                cast: None,
-                casts: 0,
-                armed: false,
-                forced: None,
-                voices: kind.voices.clone(),
-                voice_at: (u16::MAX, 0),
-                sounds_out: Vec::new(),
-                voice_lines: Vec::new(),
-                motion_sounds: Default::default(),
-                item_fired: false,
-                save: player::party_members::Save {
-                    style: party_styles.get(i).copied().unwrap_or(kind.new_game.style),
-                    ..kind.new_game
-                },
-                event: 0,
-                blade: None,
-                shield: None,
-                bash_keys: Vec::new(),
-                limit: None,
-                fx_at: None,
-                record: combat::HitRecord::new(true),
-                gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
-                abilities: Default::default(),
-                weapon_item: 0,
-                reload: None,
-                rebody: false,
-                ko_fx: false,
-                auto_change: false,
-                heal_ticks: 0.,
-                cast_motion: 0,
-                reflected: false,
-                targeting: player::party_style::Targeting::default(),
-                attacker: None,
-                riding: None,
+            .map(|(i, kind)| {
+                start_member(i, kind, loaded.spawn.to_array(), loaded.yaw, &party_styles)
             })
             .collect(),
         items: loaded.items.map(|src| {
@@ -1384,283 +2053,61 @@ pub(super) fn prepare_with(
         mission: None,
         mickey: None,
         current_event: Default::default(),
-        treasure: super::room_state::Treasure {
-            treasure_items: Vec::new(),
-            treasure_boxes: Vec::new(),
-            treasure_events: Vec::new(),
-            treasure_texts: Vec::new(),
-            chest_wanted: None,
-            jigsaw_got: Vec::new(),
-        },
-        vibrations: super::room_state::Vibrations {
-            vibration: loaded.vibration.take(),
-            rumble: player::vibration::Playback::default(),
-            motors: [0; 2],
-            motors_fresh: false,
-            vibration_scan: None,
-        },
-        pose_display: super::room_state::PoseDisplay {
-            display_frame: 0,
-            display_bones: Vec::new(),
-            blend_from_bones: Vec::new(),
-            blend_from: None,
-            display_joints: Vec::new(),
-            blend_from_joints: Vec::new(),
-            display_chains: Vec::new(),
-            blend_from_chains: Vec::new(),
-            shown_action: None,
-        },
-        summon_asks: super::room_state::SummonAsks {
-            summon_request: None,
-            summon_dismiss: false,
-            summon_serial: 0,
-            summon_octant: 0,
-            summons_seen: 0,
-            summon_form: 0,
-            genie_command: None,
-        },
-        mickey_state: super::room_state::MickeyState {
-            mickey_rng: enemy::world::Lcg::default(),
-            mickey_stand_up: None,
-            mickey_event: None,
-            mickey_lying: None,
-            mickey_friends_fade: Vec::new(),
-        },
-        mission_state: super::room_state::MissionState {
-            mission_damage_seen: HashMap::new(),
-            mission_tried: false,
-            mission_failed: false,
-            mission_cleared: false,
-            no_gameover: false,
-            no_gameover_raised: false,
-            pete_curtain: false,
-            choice_wanted: None,
-        },
-        sound_state: super::room_state::SoundState {
-            step_info: loaded.step_info.take(),
-            step_bank,
-            ambient,
-            step_scan: None,
-            dust_scan: None,
-            move_se_scan: None,
-            sound_key_stops: Vec::new(),
-            actor_stopped: std::collections::HashSet::new(),
-            sound_mute: Vec::new(),
-            sound_follow: Vec::new(),
-            sound_range: audio::spatial::silence_range(-1),
-            reverb_wet: audio::reverb::PRESET_WET * audio::reverb::level(-1),
-            sound_frame: None,
-            sound_stops: Vec::new(),
-            loop_stops: Vec::new(),
-            move_sound_ends: Vec::new(),
-            move_sound_serial: 0,
-            party_voices: HashMap::new(),
-            keyblade_banks: [None; 2],
-            pending_banks: Vec::new(),
-            warm_sounds,
-        },
-        menu_asks: super::room_state::MenuAsks {
-            camp_open_request: false,
-            camp_request: None,
-            start_pressed: false,
-            menu_held: false,
-            music_held: false,
-            camp_press: 0,
-            save_menu_wanted: false,
-            shop_wanted: None,
-            files_saved: 0,
-            save_place: None,
-        },
-        input_queues: super::room_state::InputQueues {
-            pad: Pad::default(),
-            pad_data: controller::PadData::default(),
-            lock_queued: false,
-            cycle_queued: false,
-            jump_queued: false,
-            attack_queued: false,
-            guard_queued: false,
-            face_queued: 0,
-            shortcut_queued: 0,
-            back_queued: false,
-            deck_queued: false,
-            open_queued: false,
-            menu_up_queued: false,
-            menu_down_queued: false,
-            rc_queued: false,
-            flow_queued: false,
-            advance_queued: false,
-            decide_now: false,
-        },
-        target_state: super::room_state::TargetState {
-            selected_target: None,
-            target_locked: false,
-            player_target_shape: loaded.kit.target_shape,
-            player_head_shape: loaded.kit.head_shape,
-            player_push_shapes: loaded.kit.push_shapes.clone(),
-            sora_obj_shapes: loaded.kit.obj_shapes.clone(),
-            sora_item_point: loaded.kit.item_point,
-            camera_watch: None,
-        },
-        fx_state: super::room_state::FxState {
-            fx_calls: Vec::new(),
-            fx_live: HashMap::new(),
-            effect_queue: Vec::new(),
-            fx_queue: Vec::new(),
-            fx_styled: Vec::new(),
-            fx_release: Vec::new(),
-            fx_fade: Vec::new(),
-            fx_clear_map: Vec::new(),
-            map_fx_pending: true,
-            map_pax: None,
-            trail_live: [false; 2],
-            trail_length: [None; 2],
-            cleanups: Vec::new(),
-        },
-        hit_state: super::room_state::HitState {
-            hero_hit_tick: None,
-            enemy_incoming_hits: 0,
-            sora_damages: Vec::new(),
-            enemy_outgoing_hits: 0,
-            victim_hits: HashMap::new(),
-            defeated_keys: Vec::new(),
-            command_presses: Vec::new(),
-            action_started: 0,
-        },
-        party_state: super::room_state::PartyState {
-            party_spells: !party_hit_tour && !party_anim_tour,
-            party_battle: party_room::BattleMode::default(),
-            party_reload: loaded.party_reload.take().map(Arc::new),
-            prize_drain: false,
-            change_in: None,
-            party_change_request: None,
-            party_hit_state: party_hit_tour::State::default(),
-            party_anim_state: party_anim_tour::State::default(),
-            enemy_guards: Vec::new(),
-            party_volumes: Vec::new(),
-            gallery_targets: Vec::new(),
-            party_fixed_target: None,
-            party_items: Vec::new(),
-            party_struck: Vec::new(),
-            cure_target: 0,
-            cure_pick: None,
-            reserve: None,
+        treasure: start_treasure(),
+        vibrations: start_vibrations(&mut loaded.vibration),
+        pose_display: start_pose_display(),
+        summon_asks: start_summon_asks(),
+        mickey_state: start_mickey_state(),
+        mission_state: start_mission_state(),
+        sound_state: start_sound_state(&mut loaded.step_info, step_bank, ambient, warm_sounds),
+        menu_asks: start_menu_asks(),
+        input_queues: start_input_queues(),
+        target_state: start_target_state(
+            loaded.kit.target_shape,
+            loaded.kit.head_shape,
+            &loaded.kit.push_shapes,
+            &loaded.kit.obj_shapes,
+            loaded.kit.item_point,
+        ),
+        fx_state: start_fx_state(),
+        hit_state: start_hit_state(),
+        party_state: start_party_state(
+            party_hit_tour,
+            party_anim_tour,
+            &mut loaded.party_reload,
             party_notice,
-            party_push: Vec::new(),
-        },
-        body_display: super::room_state::BodyDisplay {
-            sora_skinned: false,
-            weapon_skinned: false,
-            weapon2_skinned: false,
-            weapon_rigid: Vec::new(),
-            display_hand: Transform::IDENTITY,
-            weapon_indices: Vec::new(),
-            weapon2_indices: Vec::new(),
-            weapon_pax: None,
-            weapon_pax_changed: false,
-            weapon_display: Vec::new(),
-            weapon2_pax: None,
-            part_indices: Vec::new(),
-        },
-        unattended: super::room_state::Unattended {
+        ),
+        body_display: start_body_display(),
+        unattended: start_unattended(
             autoplay,
-            captures_taken: 0,
-            capture_pending: false,
-            exit_code: None,
             show_collision,
             perf_overlay,
-            rendered_frames: 0,
-            autoplay_failed: false,
-            info_texts: Vec::new(),
             captures,
             autoplay_end,
-            debug_blow: false,
-            cheats: debug_menu::Cheats {
-                invincible: magic_tour || outfit_tour.is_some(),
-                // The survey's rooms keep their enemies moving.
-                enemy_frozen: magic_tour && !room_survey || outfit_tour.is_some(),
-                ..Default::default()
-            },
-            soak,
+            magic_tour,
+            outfit_tour,
             room_survey,
+            soak,
             magic_form,
             magic_shift,
-        },
-        sound_requests: super::room_state::SoundRequests {
-            sound_queue: Vec::new(),
-            sound_at: Vec::new(),
-            move_sounds: Vec::new(),
-            motion_sounds: HashMap::new(),
-            sound_owned: Vec::new(),
-            sound_keys: 0,
-            sound_fades: Vec::new(),
-            steps: visual::footsteps::Steps::default(),
-            spots: Vec::new(),
-            enemy_voice_slots: HashMap::new(),
-            enemy_voice_banks: HashMap::new(),
-        },
-        screen_state: super::room_state::ScreenState {
-            move_camera: (0., [0.; 2]),
-            screen_fade: Fade::default(),
-            overlay_camera: None,
-            chest_camera: None,
-            overlay_blur: None,
-            scene_tint: [0x80; 3],
-            mickey_camera: None,
-            limit_camera: None,
-            laser_show: None,
-            laser_looks: None,
-            laser_fx: None,
-        },
-        world_signals: super::room_state::WorldSignals {
-            gate_wanted: None,
-            world_menu_wanted: None,
-            answer_signal: None,
-            answer_jump: None,
-            door_out: None,
-            mission_signals: Vec::new(),
-            cycle_prompt: Default::default(),
-            cycle_prompt_plays: Vec::new(),
-            story_signals: Vec::new(),
-            sora_zone: None,
-            actor_zones: Vec::new(),
-            event_skipped,
-            story_resume,
-        },
+        ),
+        sound_requests: start_sound_requests(),
+        screen_state: start_screen_state(),
+        world_signals: start_world_signals(event_skipped, story_resume),
         actor_state: super::room_state::ActorState {
             actor_poses: HashMap::new(),
             actor_bones: HashMap::new(),
             actor_centres: HashMap::new(),
             actor_scan: HashMap::new(),
         },
-        limits: super::room_state::Limits {
-            limit,
-            second_deck: loaded.second_deck.take(),
-            party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
-            party_limit: None,
-            limit_request: None,
-            limit_decide: None,
-            limit_event: None,
-            deck_saved: None,
-        },
-        battle_rules: super::room_state::BattleRules {
-            battle_won: false,
-            battle_style: 0,
-            colosseum_prize: false,
-            struggle_prize: false,
-            struggle_orbs: Vec::new(),
-            game_speed: 1.,
-            speed_carry: 0.,
-            field_step: true,
-        },
-        sora_record: super::room_state::SoraRecord {
-            ability_source: loaded.abilities,
+        limits: start_limits(limit, &mut loaded.second_deck, &mut loaded.party_limits),
+        battle_rules: start_battle_rules(),
+        sora_record: start_sora_record(
+            loaded.abilities,
             equipment,
-            gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
             ability_slots,
-            sora_attack: std::mem::take(&mut loaded.kit.attack),
-            sora_weight: 100.,
-            shortcuts: ROOM_SHORTCUTS,
-        },
+            &mut loaded.kit.attack,
+        ),
     };
     game.event(loaded.summary);
     if let Some(room) = first_room {
@@ -1833,169 +2280,54 @@ pub(super) fn prepare_with(
         keys.apply(&mut controls.bindings);
     }
     let part_args = args.clone();
+    let room = RoomPart {
+        area_res,
+        talk,
+        loaded: PartLoaded {
+            music: loaded.music,
+            camp: loaded.camp,
+            journal: loaded.journal,
+            game_over: loaded.game_over,
+            spawn: loaded.spawn,
+            yaw: loaded.yaw,
+            room: loaded.room,
+            arena_mesh: loaded.arena_mesh,
+            hud: loaded.hud,
+            menu_friends: loaded.menu_friends,
+            kit: PartKit {
+                actor: loaded.kit.actor,
+                weapon: loaded.kit.weapon,
+            },
+        },
+        game,
+        source,
+        settings,
+        args,
+        load_image,
+        game_over_tour,
+        soak,
+        soak_rooms,
+        soak_rooms_every,
+        room_survey,
+        survey_rooms,
+        survey_settle,
+        survey_ms,
+        controls,
+        clock_from,
+        enemy_model,
+        effect_atlas,
+        npc_model,
+        rig,
+        started,
+        audio,
+        effects,
+        drive_fx,
+        spell_fx_resource,
+        drop_view,
+        gallery,
+    };
     let part = crate::host::Part::new(window_title, move |app: &mut crate::host::PartApp| {
-        if let Some(area) = area_res {
-            app.insert_resource(area);
-        }
-        if let Some(talk) = talk {
-            app.insert_resource(talk);
-        }
-        if let Some(music) = loaded.music {
-            let pending = music.map(|bytes| Some(sound::decode_music_in_background(bytes)));
-            app.insert_resource(MusicRes {
-                pending,
-                clips: [None, None],
-                started: false,
-                battle: false,
-                counter: 0,
-                since_reset: 0,
-                one_track: false,
-            });
-        }
-        if let Some(mut c) = loaded.camp {
-            // Development grant: keep native AP costs/toggles, with enough AP
-            // to try every catalog entry. This is not campaign progression.
-            c.numbers.ap = c
-                .numbers
-                .ap
-                .max(game.sora_record.ability_source.inventory.ap);
-            game.event(serde_json::json!({"event":"camp_loaded","props":c.menu.layout.props.len(),
-            "scenes":c.menu.layout.scenes.len(),"sequences":c.menu.layout.sequences.len(),
-            "replacements":c.menu.replacements.iter().map(|r| r.as_ref().map(|t| t.size)).collect::<Vec<_>>(),
-            "entries":c.entries.len(),"stats":c.stats.len(),"config_rows":c.config.len(),
-            "picture_groups":c.picture_sequence.as_ref().map(|s| s.groups.len())}));
-            let mut camp = CampRes {
-                source: c,
-                open: None,
-                shop: None,
-                world_menu: None,
-                shop_art: None,
-                shop_faces: Vec::new(),
-                shop_flags: Vec::new(),
-                memory: pause_menu::Memory::default(),
-                memory_key: None,
-                memory_row: None,
-                // A new game's config (FUN_1402e4fc0) and Standard mode
-                // (FUN_1401523a0) [test-room save].
-                config_flags: 0x40b,
-                game_mode: 1,
-                pad: Pad::default(),
-                art: [None; 4],
-                font_sheet: 0,
-                icon_sheet: 0,
-                glyph: 0,
-                keyboard_last: true,
-                stock: gear::with_owned_equipment(
-                    room_stock(),
-                    &game.sora_record.ability_source.owned,
-                ),
-                starting: gear::with_owned_equipment(
-                    room_stock(),
-                    &game.sora_record.ability_source.owned,
-                )
-                .into_keys()
-                .collect(),
-                seen: Vec::new(),
-                shortcuts: ROOM_SHORTCUTS,
-                no_charge: 0,
-                equipment: room_equipment(),
-                logged_equipment: None,
-                ability_slots: game.sora_record.ability_slots.clone(),
-                journal_source: loaded.journal,
-                journal: None,
-                curtain: None,
-                journal_sheets: JournalSheets::default(),
-                picture_source: Some(source),
-                seen_chars: Vec::new(),
-                seen_albums: Vec::new(),
-                seen_limits: Vec::new(),
-                seen_quests: Vec::new(),
-                seen_minigames: Vec::new(),
-                seen_story: Vec::new(),
-                seen_synthesis: Vec::new(),
-                seen_reports: Vec::new(),
-                puzzles: journal::PuzzleSave::default(),
-                seen_chests: Vec::new(),
-                seen_maps: Vec::new(),
-                picture_sheets: HashMap::new(),
-                notice_sheets: HashMap::new(),
-                lang: settings.loaded_or("us"),
-                files: None,
-                steam_root: args[0].clone(),
-                ability_marks: HashMap::new(),
-                form_marks: HashMap::new(),
-                kills: HashMap::new(),
-                command_uses: HashMap::new(),
-                journal_save: Default::default(),
-                status_seen: status_forms::ALL_SEEN,
-            };
-            if let Some(image) = &load_image {
-                game_save::apply_camp(&mut camp, &game_save::CampContext::of(&game, image), image);
-            }
-            app.insert_resource(camp);
-        }
-        if let Some(src) = loaded.game_over.take() {
-            app.insert_resource(game_over::GameOverRes::new(
-                src,
-                (loaded.spawn.to_array(), loaded.yaw),
-                game_over_tour,
-            ));
-        }
-        if soak {
-            app.insert_resource(soak_tour::SoakRooms::new(soak_rooms, soak_rooms_every));
-            app.add_systems(Update, soak_tour::soak_rooms);
-        }
-        if room_survey {
-            app.insert_resource(soak_tour::Survey::new(
-                survey_rooms,
-                survey_settle,
-                survey_ms,
-            ));
-            app.add_systems(Last, soak_tour::survey);
-        }
-        app.add_systems(Last, cleanup::census);
-        app.insert_resource(controls);
-        app.add_systems(Update, show_devices);
-        if let Some(path) = clock_from {
-            app.add_systems(Startup, move |mut game: ResMut<Game>| {
-                game_save::refresh_clock(&mut game, &path);
-            });
-        }
-        app.insert_resource(game)
-            .insert_resource(Startup {
-                room: Some(loaded.room),
-                arena_mesh: loaded.arena_mesh,
-                actor: Some(loaded.kit.actor),
-                weapon: Some(loaded.kit.weapon),
-                hud: loaded.hud,
-                enemy_model,
-                effect_atlas,
-                npc_model,
-                menu_friends: std::mem::take(&mut loaded.menu_friends),
-            })
-            .insert_resource(rig)
-            .init_resource::<summon_picture::Pictures>()
-            .insert_resource(SparkRing::default())
-            .insert_resource(FrameStats {
-                started,
-                first_frame: false,
-                frames: 0,
-                sum: 0.,
-                worst: 0.,
-                slow: 0,
-                times: Vec::with_capacity(600),
-            })
-            .insert_resource(audio)
-            .insert_resource(settings)
-            .insert_resource(effects)
-            .insert_resource(drive_fx)
-            .insert_resource(spell_fx_resource)
-            .insert_resource(drop_view)
-            .insert_resource(gallery)
-            .init_resource::<enemy_target::Targeting>()
-            .insert_resource(Time::<Fixed>::from_hz(60.))
-            .insert_resource(ClearColor(Color::srgb(0.06, 0.07, 0.09)));
-        room_systems(app);
+        install_room(app, room);
     });
     Ok((part, part_args))
 }
