@@ -1763,108 +1763,18 @@ pub(super) fn prepare_with(
             "spawns":setup.spawns.iter().map(|r| format!("{:x}{}", r.name, if r.deferred {" (deferred)"} else {""})).collect::<Vec<_>>(),
             "save_points":a.current.save_points.iter().map(|(p, _)| p.to_array()).collect::<Vec<_>>()}));
     }
-    let mut enemy_model = None;
-    if let Some(e) = loaded.enemy {
-        let spawn = loaded.spawn + e.offset;
-        let to_sora = loaded.spawn - spawn;
-        let mut enemy = Shadow::new(
-            spawn.to_array(),
-            to_sora.x.atan2(to_sora.z),
-            e.stats,
+    let enemy_model = loaded.enemy.map(|e| {
+        enemy_setup(
+            &mut game,
+            e,
+            loaded.spawn,
             loaded.sstm,
-        );
-        // [Test] Mythril Studio's Play: the room's Shadow is never defeated.
-        enemy.endless = visual::env::is_set("KH2RW_ENDLESS_SHADOW");
-        game.event(serde_json::json!({"event":"enemy","hp":e.stats.max_hp,"defense":e.stats.defense,
-            "damage_cap":e.stats.cap,"damage_min":e.stats.min,"sora_strength":e.sora.strength,
-            "hit_spheres":e.body.len(),"blade_groups":e.blade.keys().collect::<Vec<_>>(),"position":spawn,
-            "claw_groups":e.claws.iter().map(|(g, v)| (g.to_string(), v.len())).collect::<HashMap<_, _>>(),
-            "claw_windows":e.clips.0.iter().filter(|(_, c)| !c.windows.is_empty()).map(|(s, c)| (s.to_string(), c.windows.clone())).collect::<HashMap<_, _>>(),
-            "sora_hit_spheres":e.sora_body.len(),"target_reach":e.target_reach,"sora_target":format!("{:?}", e.sora_target),"shadow_attacker":format!("{:?}", e.shadow_attacker),
-            "obj_shapes":format!("{:?}", e.obj_shapes),"weight":loaded.enemy_weight,
-            "sora_obj_shapes":format!("{:?}", loaded.kit.obj_shapes),"sora_weight":loaded.sora_weight}));
-        enemy_model = Some(e.model);
-        game.sora.vitals = fighter::Vitals {
-            attacker: e.sora,
-            target: e.sora_target,
-            hp: e.sora_target.max_hp,
-            ..fighter::Vitals::default()
-        };
-        game.enemy = Some(EnemyRuntime {
-            sora_target_radius: e.sora_target_radius,
-            // The test room's own Shadow stays out of the Light Cycle's
-            // missions (it is not in their spawn groups).
-            enabled: !game.tours.enemy_battle
-                && !game.sephiroth
-                && !game.boss_fight
-                && !area_res.as_ref().is_some_and(|a| {
-                    a.current
-                        .state
-                        .setup
-                        .missions
-                        .iter()
-                        .any(|(id, _)| player::light_cycle::MISSIONS.contains(id))
-                }),
-            // FUN_1403ee1d0 at the end of the area loader: the area's op
-            // 0x1e level when it gives one (hb01 btl 75: 80), else the story's
-            // `btlv` sum. With no area the config's level stands in.
-            battle_level: area_res.as_ref().map_or(e.battle_level, |a| {
-                a.source
-                    .progress()
-                    .battle_level(a.current.state.setup.battle_level, a.current.world)
-                    as u16
-            }),
-            clips: e.clips,
-            body: e.body,
-            targets: e.targets,
-            blade: [e.blade.clone(), e.blade],
-            steps: e.steps,
-            atkp: e.atkp,
-            difficulty: e.difficulty,
-            enemy,
-            rng: ScriptRandom::default(),
-            claws: e.claws,
-            shadow_attacker: e.shadow_attacker,
-            sora_body: e.sora_body,
-            target_reach: e.target_reach,
-            claws_now: Vec::new(),
-            last_attacker: party_room::Attacker::Sora,
-            hits_landed: 0,
-            obj_shapes: e.obj_shapes,
-            weight: loaded.enemy_weight,
-            ids: combat::AttackIds::default(),
-            instance_ids: HashMap::new(),
-            instance_seen: HashMap::new(),
-            next_group: 0x100,
-            claw_previous: HashMap::new(),
-            exp_rule: e.exp,
-            prize: e.prize,
-            sora_levels: e.sora_levels,
-            exp_total: 0,
-            munny: 0,
-            orbs: Vec::new(),
-            drops: Vec::new(),
-            next_drop: 0,
-            was_dead: false,
-            learned: Vec::new(),
-            numbers_dirty: false,
-            panels: Vec::new(),
-            level_effect: false,
-            heal_ticks: 0.,
-            bonus_taken: Vec::new(),
-            exp_popups: Vec::new(),
-            munny_pickups: Vec::new(),
-            previous: HashMap::new(),
-            indices: Vec::new(),
-            hit_sounds: e.hit_sounds,
-            hit_effects: e.hit_effects,
-            rows: e.rows,
-            sound_tick: None,
-        });
-        // The combat numbers start without the equipment's share: add it.
-        game.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
-        game.refresh_gear();
-    }
+            loaded.enemy_weight,
+            loaded.sora_weight,
+            &loaded.kit.obj_shapes,
+            area_res.as_ref(),
+        )
+    });
     game.save.world = area_res.as_ref().map(|a| a.current.world);
     game.colosseum_prize = area_res
         .as_ref()
@@ -2106,6 +2016,116 @@ pub(super) fn prepare_with(
         room_systems(app);
     });
     Ok((part, part_args))
+}
+
+/// The room's own enemy (the Shadow): its runtime on `game`, Sora's
+/// vitals against it and the gear refresh; returns its model.
+#[allow(clippy::too_many_arguments)]
+fn enemy_setup(
+    game: &mut Game,
+    e: super::room_enemy::EnemySource,
+    spawn_at: Vec3,
+    sstm: player::actor_physics::Sstm,
+    enemy_weight: f32,
+    sora_weight: f32,
+    sora_obj_shapes: &[data::object_collision::Entry],
+    area_res: Option<&AreaRes>,
+) -> data::model_inspection::InspectionModel {
+    let spawn = spawn_at + e.offset;
+    let to_sora = spawn_at - spawn;
+    let mut enemy = Shadow::new(spawn.to_array(), to_sora.x.atan2(to_sora.z), e.stats, sstm);
+    // [Test] Mythril Studio's Play: the room's Shadow is never defeated.
+    enemy.endless = visual::env::is_set("KH2RW_ENDLESS_SHADOW");
+    game.event(serde_json::json!({"event":"enemy","hp":e.stats.max_hp,"defense":e.stats.defense,
+        "damage_cap":e.stats.cap,"damage_min":e.stats.min,"sora_strength":e.sora.strength,
+        "hit_spheres":e.body.len(),"blade_groups":e.blade.keys().collect::<Vec<_>>(),"position":spawn,
+        "claw_groups":e.claws.iter().map(|(g, v)| (g.to_string(), v.len())).collect::<HashMap<_, _>>(),
+        "claw_windows":e.clips.0.iter().filter(|(_, c)| !c.windows.is_empty()).map(|(s, c)| (s.to_string(), c.windows.clone())).collect::<HashMap<_, _>>(),
+        "sora_hit_spheres":e.sora_body.len(),"target_reach":e.target_reach,"sora_target":format!("{:?}", e.sora_target),"shadow_attacker":format!("{:?}", e.shadow_attacker),
+        "obj_shapes":format!("{:?}", e.obj_shapes),"weight":enemy_weight,
+        "sora_obj_shapes":format!("{:?}", sora_obj_shapes),"sora_weight":sora_weight}));
+    let model = e.model;
+    game.sora.vitals = fighter::Vitals {
+        attacker: e.sora,
+        target: e.sora_target,
+        hp: e.sora_target.max_hp,
+        ..fighter::Vitals::default()
+    };
+    game.enemy = Some(EnemyRuntime {
+        sora_target_radius: e.sora_target_radius,
+        // The test room's own Shadow stays out of the Light Cycle's
+        // missions (it is not in their spawn groups).
+        enabled: !game.tours.enemy_battle
+            && !game.sephiroth
+            && !game.boss_fight
+            && !area_res.is_some_and(|a| {
+                a.current
+                    .state
+                    .setup
+                    .missions
+                    .iter()
+                    .any(|(id, _)| player::light_cycle::MISSIONS.contains(id))
+            }),
+        // FUN_1403ee1d0 at the end of the area loader: the area's op
+        // 0x1e level when it gives one (hb01 btl 75: 80), else the story's
+        // `btlv` sum. With no area the config's level stands in.
+        battle_level: area_res.map_or(e.battle_level, |a| {
+            a.source
+                .progress()
+                .battle_level(a.current.state.setup.battle_level, a.current.world)
+                as u16
+        }),
+        clips: e.clips,
+        body: e.body,
+        targets: e.targets,
+        blade: [e.blade.clone(), e.blade],
+        steps: e.steps,
+        atkp: e.atkp,
+        difficulty: e.difficulty,
+        enemy,
+        rng: ScriptRandom::default(),
+        claws: e.claws,
+        shadow_attacker: e.shadow_attacker,
+        sora_body: e.sora_body,
+        target_reach: e.target_reach,
+        claws_now: Vec::new(),
+        last_attacker: party_room::Attacker::Sora,
+        hits_landed: 0,
+        obj_shapes: e.obj_shapes,
+        weight: enemy_weight,
+        ids: combat::AttackIds::default(),
+        instance_ids: HashMap::new(),
+        instance_seen: HashMap::new(),
+        next_group: 0x100,
+        claw_previous: HashMap::new(),
+        exp_rule: e.exp,
+        prize: e.prize,
+        sora_levels: e.sora_levels,
+        exp_total: 0,
+        munny: 0,
+        orbs: Vec::new(),
+        drops: Vec::new(),
+        next_drop: 0,
+        was_dead: false,
+        learned: Vec::new(),
+        numbers_dirty: false,
+        panels: Vec::new(),
+        level_effect: false,
+        heal_ticks: 0.,
+        bonus_taken: Vec::new(),
+        exp_popups: Vec::new(),
+        munny_pickups: Vec::new(),
+        previous: HashMap::new(),
+        indices: Vec::new(),
+        hit_sounds: e.hit_sounds,
+        hit_effects: e.hit_effects,
+        rows: e.rows,
+        sound_tick: None,
+    });
+    // The combat numbers start without the equipment's share: add it.
+    game.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
+    game.refresh_gear();
+    model
 }
 
 /// The room's talk window: the talk room's townsperson (and his model), or
