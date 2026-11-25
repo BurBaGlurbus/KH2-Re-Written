@@ -20,6 +20,9 @@ use player::{actor_physics, combat};
 /// Where the damage record sits in its object's handle space.
 pub const DAMAGE_RECORD_OFFSET: u32 = 0x400;
 
+/// The motion a Light Cycle rider's death plays (FUN_140419d10).
+const CYCLE_CRASH: usize = 16;
+
 /// The damage record's handle (the argument OBJ_DAMAGE receives).
 pub fn damage_handle(id: u32) -> u32 {
     object_handle(id) + DAMAGE_RECORD_OFFSET
@@ -405,16 +408,24 @@ impl Object {
     /// (FUN_1403aabe0), which the mission script turns into the clear. An
     /// ordinary enemy (YS::ENEMY, objentry types 4 and 21) posts event signal
     /// 0x4b with its spawn record's serial first (FUN_140419d10, its
-    /// vt+0xb0, through FUN_1403b5bf0). [U] FUN_140419d10 also plays motion
-    /// 16 when the handle at +0xc names a type-0x17 record, which is not
-    /// identified. EXP, the bonus and the prize of the ENMP row are the
-    /// host's.
+    /// vt+0xb0, through FUN_1403b5bf0). FUN_140419d10 then plays motion 16
+    /// (FUN_1403c86a0, no blend, the queue emptied) when the object's
+    /// current action (the handle at +0xc, whose +8 is the action's index)
+    /// is 0x17, `YS::ACTION_LIGHTCYCLE`: a Light Cycle rider's crash. EXP,
+    /// the bonus and the prize of the ENMP row are the host's.
     pub fn die(&mut self, world: &mut World, env: Option<&dyn Env>) {
         if self.sys.class_flags & class_flag::ZAKO != 0 {
             world.events.push(Event::Signal {
                 code: 0x4b,
                 argument: i32::from(self.sys.spawn_serial),
             });
+            if self.sys.cycle.is_some()
+                && let Some(env) = env
+            {
+                self.sys.motion_queue.clear();
+                self.sys
+                    .motion_start(CYCLE_CRASH, 0., env.clips(self.sys.model));
+            }
         }
         if self.acts.find(b"dead").is_some() {
             let actions = self.acts.start(b"dead");
