@@ -292,6 +292,7 @@ impl Object {
         sys.damage_parts = hit.pool;
         sys.damage_exec = false;
         sys.damage_direction = hit.direction;
+        sys.damage_knockback = attack.knockback;
         sys.damage_high = hit.high;
         sys.last_attacker = Some(PLAYER_TARGET);
         // [U] Hits reach here from Sora's side only; a party member's hit
@@ -317,9 +318,18 @@ impl Object {
         // no act of the scripts checked registers one.
         self.fire(world, env, DAMAGE, &[Slot::address(damage_handle(self.id))]);
         if !self.sys.damage_exec {
-            self.react(env, hit);
+            self.react(env);
         }
         Some(damage)
+    }
+
+    /// `trap_enemy_exec_damage` (2:0, FUN_140431b10): the object's reaction
+    /// (vt+0xc8, FUN_1403d2fe0) to its damage record now, unless the record
+    /// already had its reaction (flags bit 0).
+    pub(crate) fn exec_damage(&mut self, env: &dyn Env) {
+        if !self.sys.damage_exec {
+            self.react(env);
+        }
     }
 
     /// FUN_1403d3ba0: a cure heals; otherwise the kill veto (vt+0xa8,
@@ -458,21 +468,20 @@ impl Object {
     /// reaction, by class: 1 a knock slide, 2 the flinch motion, 3 both, 4
     /// the blow. The knock strength reads the original reaction
     /// (FUN_1403ceab0), as do the blow's KB1/KB2.
-    fn react(&mut self, env: &dyn Env, hit: &Hit<'_>) {
+    fn react(&mut self, env: &dyn Env) {
         let sys = &mut self.sys;
         if sys.stop_requests.iter().any(|r| r & 2 != 0) {
             return;
         }
         let reaction = sys.damage_reaction as u8;
         let orig = sys.damage_orig_reaction as u8;
-        let direction = hit.direction;
+        let direction = sys.damage_direction;
+        let knockback = sys.damage_knockback;
         let class = combat::reaction_class(reaction);
         let clips = env.clips(sys.model);
-        let kb = sys.sstm.knock_strength(
-            hit.attack.knockback[0],
-            combat::reaction_class(orig),
-            reaction,
-        );
+        let kb = sys
+            .sstm
+            .knock_strength(knockback[0], combat::reaction_class(orig), reaction);
         match class {
             1 => sys.knock = actor_physics::Knock::new(horizontal(direction), kb, 0.),
             2 => sys.flinch(clips),
@@ -480,7 +489,7 @@ impl Object {
             4 => {
                 let [mut up, mut speed] = [0., 0.];
                 if combat::reaction_class(orig) == 4 {
-                    [up, speed] = hit.attack.knockback.map(f32::from);
+                    [up, speed] = knockback.map(f32::from);
                 }
                 if up == 0. && speed == 0. {
                     up = sys.sstm.blow_up;

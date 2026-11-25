@@ -282,6 +282,17 @@ fn crowd_laser_end(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     super::laser::end(ctx, m, args)
 }
 
+/// 2:0 FUN_140431b10: the first object's reaction (its vt+0xc8, FUN_1403d2fe0)
+/// to the damage record the second argument names, at once. The record is
+/// the object's own last one (the scripts call it from their damage trigger
+/// with the record they were handed).
+fn exec_damage(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let env = ctx.env;
+    ctx.object(id)?.exec_damage(env);
+    Ok(())
+}
+
 macro_rules! forward_traps {
     ($($name:ident = $label:literal, $object:expr, $other:expr, $vector:expr;)*) => {$(
         fn $name(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
@@ -300,7 +311,6 @@ forward_traps! {
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
     sheet_attack_level = "sheet_set_attack_level", None, None, None;
-    exec_damage = "enemy_exec_damage", Some(0), None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;

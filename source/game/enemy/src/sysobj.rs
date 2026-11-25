@@ -438,6 +438,9 @@ pub struct Sysobj {
     /// the struck shape is a high one (+0x24).
     pub damage_direction: Vec3,
     pub damage_high: bool,
+    /// The record's attack knockback values (ATKP +0xc / +0xe), which the
+    /// reaction reads (FUN_1403d2fe0).
+    pub damage_knockback: [i16; 2],
     /// What a flinch leaves behind when its motion ends (FUN_1403c8310 after
     /// the motion: 0, or 4 for an aerial flinch).
     pub flinch_next: usize,
@@ -900,6 +903,7 @@ impl Sysobj {
             damage_amount: 0,
             damage_count: 0,
             damage_direction: [0.; 3],
+            damage_knockback: [0; 2],
             damage_high: true,
             flinch_next: 0,
             fly_blow: None,
