@@ -153,71 +153,18 @@ fn event(log: &mut Option<std::fs::File>, value: serde_json::Value) {
     }
 }
 
-pub fn tick(
-    game: &mut Game,
-    actors: &mut [GalleryActor],
-    tick: u64,
-    vehicle: &[super::minigame_room::VehicleVolume],
-) {
-    // Where a 500xxx hit sound of each side's weapon plays (FUN_1403dadf0).
-    let weapons = Weapons {
-        blades: [
-            super::keyblade_sound_weapon(game, 0),
-            super::keyblade_sound_weapon(game, 1),
-        ],
-        members: game.party.iter().map(|m| m.sound_weapon()).collect(),
-    };
-    // Created moves' Last hit pulls, their goals on Sora as he now stands.
-    let pulls = super::move_runner::pull_goals(game);
-    let Game {
-        sora: Fighter { player, vitals, .. },
-        clips,
-        clip_poses,
-        poses,
-        enemy,
-        action_started,
-        sora_attack,
-        magic,
-        drive,
-        cheats,
-        sound_at,
-        effect_queue,
-        fx_calls,
-        log,
-        hero_hit_tick,
-        enemy_incoming_hits,
-        sora_damages,
-        enemy_outgoing_hits,
-        world,
-        wall,
-        party,
-        enemy_guards,
-        defeated_keys,
-        party_volumes,
-        party_struck,
-        gallery_targets,
-        tours:
-            super::room_state::Tours {
-                enemy_battle: enemy_battle_tour,
-                ..
-            },
-        battle_won,
-        colosseum_prize,
-        struggle_prize,
-        struggle_orbs,
-        items,
-        move_runner,
-        ..
-    } = game;
-    let Some(rt) = enemy.as_mut() else { return };
-    let sora_at = Vec3::from_array(player.position);
-    let sora_turn = Quat::from_rotation_y(player.yaw);
-    let sora_facing = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
-    let Some(&clip_index) = poses.get(&player.pose_key()) else {
-        return;
-    };
-    let cp = &clip_poses[clip_index];
-    let frame = player.motion_frame(clips) as usize;
+/// Sora's own attack volumes this frame: each Keyblade's windows on its
+/// blade spheres, and his body's attack windows on his attack shapes.
+#[allow(clippy::too_many_arguments)]
+fn sora_volumes(
+    rt: &mut super::room_enemy::EnemyRuntime,
+    cp: &super::clip_poses::ClipPoses,
+    frame: usize,
+    sora_at: Vec3,
+    sora_turn: Quat,
+    action_started: u64,
+    sora_attack: &HashMap<u8, Vec<super::character_kit::AttackShape>>,
+) -> Vec<Volume> {
     let mut volumes = Vec::new();
     for (hand, (blade, weapon, hits)) in [
         (&cp.blade, &cp.weapon, &cp.hits),
@@ -253,7 +200,7 @@ pub fn tick(
                 })
                 .collect();
             volumes.push(Volume {
-                key: (*action_started << 7) | (hand as u64) << 5 | window as u64,
+                key: (action_started << 7) | (hand as u64) << 5 | window as u64,
                 atkp,
                 sub: 0,
                 centres,
@@ -288,7 +235,7 @@ pub fn tick(
                 })
                 .collect();
             volumes.push(Volume {
-                key: (*action_started << 7) | 2 << 5 | window as u64,
+                key: (action_started << 7) | 2 << 5 | window as u64,
                 atkp,
                 sub: 0,
                 centres,
@@ -304,6 +251,21 @@ pub fn tick(
             });
         }
     }
+    volumes
+}
+
+/// The other attack volumes Sora's enemies are struck by: his spells', a
+/// created move's, the final ride's vehicle shots and the party's (one
+/// tick old; the combat tour keeps the party out).
+fn push_other_volumes(
+    volumes: &mut Vec<Volume>,
+    rt: &mut super::room_enemy::EnemyRuntime,
+    magic: &Option<magic_room::MagicRt>,
+    move_runner: &super::move_runner::Runner,
+    vehicle: &[super::minigame_room::VehicleVolume],
+    party_volumes: &[party_room::OutVolume],
+    enemy_battle_tour: bool,
+) {
     if let Some(m) = magic.as_ref() {
         for v in &m.volumes {
             if !ensure_attack_rows(rt, v.atkp, v.sub) {
@@ -380,7 +342,7 @@ pub fn tick(
     // The party's attacks (party_room::tick, one tick old).
     // The combat tour is Sora's exercise of three actors: the party stays out.
     // `KH2RW_PARTY_COMBAT` lets the party fight in it for a one-off check.
-    let party_out = *enemy_battle_tour && std::env::var_os("KH2RW_PARTY_COMBAT").is_none();
+    let party_out = enemy_battle_tour && std::env::var_os("KH2RW_PARTY_COMBAT").is_none();
     for pv in party_volumes.iter().filter(|_| !party_out) {
         if !ensure_attack_rows(rt, pv.atkp, pv.sub) {
             continue;
@@ -401,6 +363,91 @@ pub fn tick(
             container: pv.container.clone(),
         });
     }
+}
+
+pub fn tick(
+    game: &mut Game,
+    actors: &mut [GalleryActor],
+    tick: u64,
+    vehicle: &[super::minigame_room::VehicleVolume],
+) {
+    // Where a 500xxx hit sound of each side's weapon plays (FUN_1403dadf0).
+    let weapons = Weapons {
+        blades: [
+            super::keyblade_sound_weapon(game, 0),
+            super::keyblade_sound_weapon(game, 1),
+        ],
+        members: game.party.iter().map(|m| m.sound_weapon()).collect(),
+    };
+    // Created moves' Last hit pulls, their goals on Sora as he now stands.
+    let pulls = super::move_runner::pull_goals(game);
+    let Game {
+        sora: Fighter { player, vitals, .. },
+        clips,
+        clip_poses,
+        poses,
+        enemy,
+        action_started,
+        sora_attack,
+        magic,
+        drive,
+        cheats,
+        sound_at,
+        effect_queue,
+        fx_calls,
+        log,
+        hero_hit_tick,
+        enemy_incoming_hits,
+        sora_damages,
+        enemy_outgoing_hits,
+        world,
+        wall,
+        party,
+        enemy_guards,
+        defeated_keys,
+        party_volumes,
+        party_struck,
+        gallery_targets,
+        tours:
+            super::room_state::Tours {
+                enemy_battle: enemy_battle_tour,
+                ..
+            },
+        battle_won,
+        colosseum_prize,
+        struggle_prize,
+        struggle_orbs,
+        items,
+        move_runner,
+        ..
+    } = game;
+    let Some(rt) = enemy.as_mut() else { return };
+    let sora_at = Vec3::from_array(player.position);
+    let sora_turn = Quat::from_rotation_y(player.yaw);
+    let sora_facing = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
+    let Some(&clip_index) = poses.get(&player.pose_key()) else {
+        return;
+    };
+    let cp = &clip_poses[clip_index];
+    let frame = player.motion_frame(clips) as usize;
+    let mut volumes = sora_volumes(
+        rt,
+        cp,
+        frame,
+        sora_at,
+        sora_turn,
+        *action_started,
+        sora_attack,
+    );
+    push_other_volumes(
+        &mut volumes,
+        rt,
+        magic,
+        move_runner,
+        vehicle,
+        party_volumes,
+        *enemy_battle_tour,
+    );
     gallery_targets.clear();
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);
