@@ -57,6 +57,10 @@ struct Flight {
     /// G_BL500's SEARCH_GUN: missile record 5 (FUN_1401f0290), damage the
     /// block's attack.
     missile: Option<MissileParam>,
+    /// Missile records 0..4, the enemies' guns'.
+    enemy_missiles: Vec<Option<MissileParam>>,
+    /// Shots the enemies' guns fired.
+    enemy_shots: u32,
     gun: Gun,
     shots: Vec<Shot>,
     shots_fired: u32,
@@ -69,6 +73,8 @@ struct Flight {
     programs: std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>>,
     /// The enemies running one (enemy index, its script).
     scripted: Vec<(usize, gummi::script::Scripted)>,
+    /// The objects that take their group's path (FUN_1401e7000).
+    path_takers: std::collections::HashSet<i32>,
     pad: controller::Pad,
     /// This frame's raw buttons and left stick from the devices.
     raw: u64,
@@ -250,10 +256,12 @@ fn tick(mut flight: ResMut<Flight>) {
     // FUN_1401ee780: the stage script at the stage's distance (stage
     // +0x18).
     let param = &f.enemy_param;
+    let takers = &f.path_takers;
     let events = f.script.tick(
         frame.distance,
         DIFFICULTY,
         |object| param.get(&object).copied(),
+        |object| takers.contains(&object),
         // [I] FUN_1401eae80's rail placement is read as the current rail
         // frame.
         |p| in_frame(&frame.matrix, p),
@@ -283,6 +291,22 @@ fn tick(mut flight: ResMut<Flight>) {
         f.log.push(entry);
     }
     run_scripts(f, &frame);
+    if f.tick.is_multiple_of(30) {
+        let tick = f.tick;
+        let on_paths: Vec<_> = f
+            .scripted
+            .iter()
+            .filter_map(|(k, _)| {
+                let e = &f.script.enemies[*k];
+                e.follower.map(|_| serde_json::json!([k, e.position]))
+            })
+            .collect();
+        if !on_paths.is_empty() {
+            f.log
+                .push(serde_json::json!({"event":"gummi_path_enemies","tick":tick,
+                "enemies":on_paths}));
+        }
+    }
     // The shots against the enemies (stage space); a shot that strikes one
     // is spent [I].
     let mut hits = Vec::new();
@@ -516,7 +540,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .ok_or("playerparam.bin has no record 0")?;
     // The stage script's zones and spawn groups (FUN_1401efb50) and the
     // enemies' records (FUN_1401f27b0).
-    let script = gummi::enemy::Script::new(
+    let mut script = gummi::enemy::Script::new(
         stage
             .zones()
             .iter()
@@ -540,11 +564,25 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 held: g.held != 0,
                 formation: g.formation,
                 interval: g.interval,
+                path: g.path,
                 slots: g.slots,
                 params: g.params,
             })
             .collect(),
     );
+    // Script table 2 (FUN_1401efb50's gb::PATH list).
+    let paths = stage.paths();
+    script.path_ids = paths.iter().map(|p| p.id).collect();
+    script.paths = paths
+        .into_iter()
+        .map(|p| gummi::path::Path {
+            flags: p.flags,
+            offset: p.offset,
+            points: p.points,
+            ups: p.ups,
+        })
+        .collect();
+    let path_takers = path_takers(&mut library);
     let enemy_param: std::collections::HashMap<i32, (i32, f32)> = library
         .read("gumibattle/enemyparam.bin")
         .ok()
@@ -568,10 +606,18 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
-    let missile = library
-        .read("gumibattle/missileparam.bin")
-        .ok()
-        .and_then(|b| MissileParam::read(&b, BASIC_GUN_MISSILE));
+    let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
+    let missile = missile_bytes
+        .as_deref()
+        .and_then(|b| MissileParam::read(b, BASIC_GUN_MISSILE));
+    // The enemies' guns' records (FUN_1401f0340: kinds 0x21..0x25).
+    let enemy_missiles: Vec<Option<MissileParam>> = (0..5)
+        .map(|id| {
+            missile_bytes
+                .as_deref()
+                .and_then(|b| MissileParam::read(b, id))
+        })
+        .collect();
     eprintln!(
         "Gummi ship: playerparam max speed {}, missile 5 {:?}",
         param.max_speed,
@@ -594,6 +640,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 ship: Ship::default(),
                 param,
                 missile,
+                enemy_missiles,
+                enemy_shots: 0,
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
                 shots_fired: 0,
@@ -601,6 +649,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_param,
                 programs,
                 scripted: Vec::new(),
+                path_takers,
                 pad: controller::Pad::default(),
                 raw: 0,
                 stick: [0.; 3],
@@ -744,7 +793,9 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                     "weapons":weapons})
             }
             gummi::script::Event::Leave => {
-                serde_json::json!({"event":"gummi_enemy_leave","tick":tick,"enemy":enemy})
+                let e = &f.script.enemies[enemy];
+                serde_json::json!({"event":"gummi_enemy_leave","tick":tick,"enemy":enemy,
+                    "position":e.position})
             }
         };
         f.log.push(entry);
@@ -754,10 +805,14 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
 /// OBJ_INIT for a new enemy with a built script.
 fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rail::Frame) {
     let ship = ship_place(f, frame);
+    let on_rail = |p| in_frame(&frame.matrix, p);
+    let s = &mut f.script;
     let mut view = gummi::script::Frame {
-        enemy: &mut f.script.enemies[enemy],
+        enemy: &mut s.enemies[enemy],
         ship,
         frame_time: 1.,
+        paths: &s.paths,
+        on_rail: &on_rail,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
         return;
@@ -782,13 +837,36 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
         !e.destroyed() && !e.gone
     });
     for (enemy, s) in &mut scripted {
+        let on_rail = |p| in_frame(&frame.matrix, p);
+        let script = &mut f.script;
         let mut view = gummi::script::Frame {
-            enemy: &mut f.script.enemies[*enemy],
+            enemy: &mut script.enemies[*enemy],
             ship,
             frame_time: 1.,
+            paths: &script.paths,
+            on_rail: &on_rail,
         };
         let events = s.tick(&mut view);
         script_events(f, *enemy, events);
+        // The enemy's guns (gb::GUN): [U] the shots are counted, not flown.
+        let volleys = s.guns(1.);
+        if !volleys.is_empty() {
+            let tick = f.tick;
+            f.enemy_shots += volleys.len() as u32;
+            let shots: Vec<_> = volleys
+                .iter()
+                .map(|v| {
+                    let m = v
+                        .record
+                        .and_then(|r| f.enemy_missiles.get(r as usize).copied().flatten());
+                    serde_json::json!({"weapon":v.weapon,"record":v.record,"speed":v.speed,
+                        "turn":v.turn,"life":m.map(|m| m.life),"damage":m.map(|m| m.damage)})
+                })
+                .collect();
+            f.log
+                .push(serde_json::json!({"event":"gummi_enemy_shots","tick":tick,
+                "enemy":*enemy,"shots":shots,"total":f.enemy_shots}));
+        }
         if let Some(fault) = s.fault.take() {
             let tick = f.tick;
             f.log
@@ -798,4 +876,18 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
     }
     scripted.retain(|(_, s)| s.running());
     f.scripted = scripted;
+}
+
+/// FUN_1401e7000: the objects whose `50gumientry.bin` type (entry +4) is 3,
+/// 4, 8 or 13 take their spawn group's path.
+fn path_takers(library: &mut Library) -> std::collections::HashSet<i32> {
+    library
+        .read("50gumientry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| matches!(o.object_type, 3 | 4 | 8 | 13))
+        .map(|o| o.object_id as i32)
+        .collect()
 }

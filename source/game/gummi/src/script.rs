@@ -66,14 +66,95 @@ pub struct Weapon {
     pub group: u8,
     /// +0x9c: 1 fire asked, 4 bursts, 8 spreads.
     pub flags: u32,
-    /// 3:24 (+0x6c).
-    pub armed: bool,
+    /// 3:24: +0x6c, the missile record's +0x1c (its copy at +0x50): the
+    /// shots live in the rail's space.
+    pub rail_local: bool,
     /// 3:23: +0x80 and +0x93.
     pub burst: (f32, u8),
-    /// 3:32: +0x95 and +0x96.
+    /// 3:32: +0x95 and +0x96 (count, degrees apart).
     pub spread: (u8, u8),
     /// +0x94: reset by a fire while bursting.
     pub burst_count: u8,
+    /// +0x84: the burst timer.
+    pub burst_timer: f32,
+}
+
+/// One shot a weapon fired (FUN_1401f1110 -> FUN_1401f0c50): its weapon,
+/// the missile record it takes (FUN_1401f0340: kind 0x21..0x25 are records
+/// 0..4) with the weapon's speed, and its turn about the object's up axis
+/// (radians) for a spread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volley {
+    pub weapon: usize,
+    pub record: Option<i32>,
+    pub speed: f32,
+    pub turn: f32,
+}
+
+impl Weapon {
+    /// FUN_1401f1110: the shots of one fire, one per spread entry.
+    fn fire(&self, weapon: usize, out: &mut Vec<Volley>) {
+        let record = (0x21..=0x25)
+            .contains(&self.kind)
+            .then_some(self.kind - 0x21);
+        let shot = |turn: f32| Volley {
+            weapon,
+            record,
+            speed: self.speed,
+            turn: turn.to_radians(),
+        };
+        if self.flags & 8 == 0 {
+            out.push(shot(0.));
+            return;
+        }
+        let (count, apart) = (u32::from(self.spread.0), f32::from(self.spread.1));
+        for k in 0..count {
+            let turn = if count & 1 == 0 {
+                // An even spread: half a step off the middle, both ways
+                // (DAT_140623c48 = -1 on the even ones).
+                let t = (k / 2) as f32 * apart + apart * 0.5;
+                if k & 1 == 0 { -t } else { t }
+            } else if k == 0 {
+                0.
+            } else {
+                let n = k.div_ceil(2) as f32;
+                if k & 1 == 0 { -n * apart } else { n * apart }
+            };
+            out.push(shot(turn));
+        }
+    }
+
+    /// FUN_1401f0f00 for a frame (no reload: FUN_1401f2380 zeroes it):
+    /// a request fires once, or for a burst gun its burst, one each
+    /// `burst.0` frames.
+    fn tick(&mut self, weapon: usize, dt: f32, out: &mut Vec<Volley>) {
+        if self.flags & 1 == 0 {
+            return;
+        }
+        if self.flags & 4 == 0 {
+            self.flags &= !1;
+            self.fire(weapon, out);
+            return;
+        }
+        self.burst_timer -= dt;
+        if self.burst_timer > 0. {
+            return;
+        }
+        loop {
+            if self.burst.1 <= self.burst_count {
+                self.burst_count = 0;
+                self.burst_timer = 0.;
+                self.flags &= !1;
+                break;
+            }
+            self.fire(weapon, out);
+            self.burst_count += 1;
+            self.burst_timer = self.burst.0;
+            if self.burst.0 > 0. {
+                break;
+            }
+        }
+    }
 }
 
 /// What the script did to its object.
@@ -114,6 +195,10 @@ pub struct Frame<'a> {
     pub ship: [f32; 3],
     /// `DAT_140717480`.
     pub frame_time: f32,
+    /// Script table 2.
+    pub paths: &'a [crate::path::Path],
+    /// The rail's frame to the stage's (a path with flags bit 0).
+    pub on_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
 }
 
 struct Calls<'a, 'b> {
@@ -177,6 +262,16 @@ impl Scripted {
             }
         }
         calls.events
+    }
+
+    /// The object's weapons for a frame (their gb::GUN updates): the shots
+    /// they fire.
+    pub fn guns(&mut self, dt: f32) -> Vec<Volley> {
+        let mut out = Vec::new();
+        for (k, w) in self.state.weapons.iter_mut().enumerate() {
+            w.tick(k, dt, &mut out);
+        }
+        out
     }
 
     pub fn running(&self) -> bool {
@@ -275,13 +370,42 @@ impl Calls<'_, '_> {
         }
         match index {
             // FUN_140227cd0 -> FUN_140215180 / FUN_140227ef0 ->
-            // FUN_1402158e0: follow the path at obj+0x460; with none the
-            // first answers 0 ([U] the second's answer is then a stack
-            // byte, and scripts ask 3:5 first).
-            4 | 9 => args[0] = Slot::int(0),
+            // FUN_1402158e0: a frame along the path at obj+0x460 at the
+            // given speed; 0 at its end. 3:4 takes the mean of the old and
+            // new places (frame time under 2) and faces along the path; 3:9
+            // takes the new place and leaves the facing. With no path both
+            // answer 0 ([U] the second's answer is then a stack byte, and
+            // scripts ask 3:5 first).
+            4 | 9 => {
+                let speed = float(args[1]);
+                let paths = self.frame.paths;
+                let on_rail = self.frame.on_rail;
+                let e = &mut *self.frame.enemy;
+                let going = match e.follower.as_mut() {
+                    Some(f) => match paths.get(f.path) {
+                        Some(path) => match f.step(path, speed) {
+                            Some((at, dir, _up)) => {
+                                let at = if path.flags & 1 != 0 { on_rail(at) } else { at };
+                                if index == 4 {
+                                    e.position =
+                                        std::array::from_fn(|k| (e.position[k] + at[k]) * 0.5);
+                                    self.state.facing = dir;
+                                } else {
+                                    e.position = at;
+                                }
+                                true
+                            }
+                            None => false,
+                        },
+                        None => false,
+                    },
+                    None => false,
+                };
+                args[0] = Slot::int(going as i32);
+            }
             // FUN_140214d10: obj+0x460, the group's path (FUN_140215770 at
-            // the spawn). [U] Paths are not read: none.
-            5 => args[0] = Slot::int(0),
+            // the spawn).
+            5 => args[0] = Slot::int(self.frame.enemy.follower.is_some() as i32),
             // FUN_140215450: a weapon on the object's list (+0x478).
             7 => {
                 let offset = vector(m, args[1].value)?;
@@ -338,7 +462,7 @@ impl Calls<'_, '_> {
                 w.burst = (a, b);
             }
             // FUN_1401f2600.
-            24 => self.weapon(args[0].value)?.armed = true,
+            24 => self.weapon(args[0].value)?.rail_local = true,
             // FUN_1401f2530.
             32 => {
                 let (a, b) = (int(args[1]) as u8, int(args[2]) as u8);

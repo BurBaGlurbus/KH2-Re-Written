@@ -3,6 +3,7 @@
 //! treasure share, unlocks), from the exe's gumi battle code.
 pub mod enemy;
 pub mod menu;
+pub mod path;
 pub mod rail;
 pub mod record;
 pub mod rules;

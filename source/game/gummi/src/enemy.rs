@@ -27,6 +27,8 @@ pub struct Group {
     pub held: bool,
     pub formation: u8,
     pub interval: u8,
+    /// +6: the path its enemies follow, -1 for none.
+    pub path: i16,
     pub slots: [(i32, u8); 3],
     /// Each slot's obj+0x200 block (`data::gummi_stage::SpawnGroup::params`).
     pub params: [[u8; 32]; 3],
@@ -99,6 +101,8 @@ pub struct Enemy {
     pub params: [u8; 32],
     /// FUN_1401e7040 (obj+0x1fc bit 1): the enemy fades out and goes.
     pub gone: bool,
+    /// obj+0x460: the path it is on.
+    pub follower: Option<crate::path::Follower>,
 }
 
 impl Enemy {
@@ -163,6 +167,10 @@ pub struct Script {
     /// The next zone (in table order, sorted by distance) to test.
     next_zone: usize,
     generators: Vec<Generator>,
+    /// Script table 2.
+    pub paths: Vec<crate::path::Path>,
+    /// Each path's id.
+    pub path_ids: Vec<u16>,
     pub enemies: Vec<Enemy>,
     pub destroyed: u32,
 }
@@ -178,12 +186,16 @@ impl Script {
 
     /// One frame at stage distance `distance` and difficulty `difficulty`
     /// (FUN_140151ae0). `param` gives an object's HP and scale; `place`
-    /// turns a rail-relative group's place into the stage's (FUN_1401eae80).
+    /// turns a rail-relative group's place into the stage's (FUN_1401eae80);
+    /// `pathed` says whether an object takes its group's path (FUN_1401e7000:
+    /// its entry's type 3, 4, 8 or 13).
+    #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
         distance: f32,
         difficulty: u8,
         param: impl Fn(i32) -> Option<(i32, f32)>,
+        pathed: impl Fn(i32) -> bool,
         place: impl Fn([f32; 3]) -> [f32; 3],
         dt: f32,
     ) -> Vec<Event> {
@@ -247,6 +259,12 @@ impl Script {
                     let at = std::array::from_fn(|k| group.position[k] + o[k]);
                     let at = if group.rail_relative { place(at) } else { at };
                     let (hp, scale) = param(object).unwrap_or((0, 1.));
+                    // FUN_1401ec330: the first path of the group's id;
+                    // FUN_1402157e0 keeps the formation offset.
+                    let follower = (group.path != -1 && pathed(object))
+                        .then(|| self.path_ids.iter().position(|&id| id as i16 == group.path))
+                        .flatten()
+                        .map(|p| crate::path::Follower::new(p, o));
                     self.enemies.push(Enemy {
                         object,
                         position: at,
@@ -255,6 +273,7 @@ impl Script {
                         flash: 0.,
                         params: group.params[slot],
                         gone: false,
+                        follower,
                     });
                     out.push(Event::Spawn {
                         enemy: self.enemies.len() - 1,
