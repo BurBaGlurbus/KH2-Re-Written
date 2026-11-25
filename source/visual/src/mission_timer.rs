@@ -66,6 +66,12 @@ pub fn numeral(ticks: u32) -> Option<(usize, u32)> {
     }
 }
 
+/// A group made `age` frames ago has played to its end (FUN_140166e20 then
+/// reports its sprite gone).
+pub fn group_done(seq: &Sequence, group: usize, age: u32) -> bool {
+    group >= seq.groups.len() || age > MAX_AGE || player(seq, group, age).finished()
+}
+
 fn player(seq: &Sequence, group: usize, age: u32) -> Player {
     let mut p = Player::new(seq, group);
     for _ in 0..=age.min(MAX_AGE) {
