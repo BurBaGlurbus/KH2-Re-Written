@@ -1744,139 +1744,8 @@ pub(super) fn prepare_with(
         placed: HashMap::new(),
         owned: HashMap::new(),
     };
-    let (talk, npc_model) = match loaded.npc {
-        Some(n) => {
-            let position = loaded.spawn + n.offset;
-            game.event(serde_json::json!({"event":"npc","position":position.to_array(),"yaw":n.yaw,
-                "frames":n.frames.len(),"target_shape":format!("{:?}", n.target),
-                "lines":n.lines.iter().map(|(k, v)| (format!("{k:#x}"), v.len())).collect::<HashMap<_, _>>(),
-                "text_colour":format!("{:#010x}", n.colour),"window_texel_scale":n.sheet.texel_scale,
-                "font_texel_scale":n.font.texel_scale}));
-            (
-                Some(Talk {
-                    reaction_shape: None,
-                    spawn_command: 0,
-                    position,
-                    yaw: n.yaw,
-                    home_yaw: n.yaw,
-                    tick: 0,
-                    frames: n.frames,
-                    bones: n.bones,
-                    loop_start: n.loop_start,
-                    target: n.target,
-                    indices: Vec::new(),
-                    sheet: n.sheet,
-                    font: n.font,
-                    lines: n.lines,
-                    colour: n.colour,
-                    palette: n.palette,
-                    label: n.label,
-                    script: n.script,
-                    active: None,
-                    current: None,
-                    closing: Vec::new(),
-                    wait: 0.,
-                    camera: None,
-                    dissolve: 0,
-                    snapshot: false,
-                }),
-                Some(n.model),
-            )
-        }
-        None => (
-            loaded.area_talk.map(|t| Talk {
-                reaction_shape: None,
-                spawn_command: 0,
-                // Pointed at the nearest townsperson by field_npc_tick; far
-                // away until then so no reaction shows.
-                position: Vec3::splat(1.0e9),
-                yaw: 0.,
-                home_yaw: 0.,
-                tick: 0,
-                frames: vec![Vec::new()],
-                bones: vec![HashMap::new()],
-                loop_start: 0,
-                target: Shape {
-                    bone: 0,
-                    offset: Vec3::ZERO,
-                    pos_h: 0.,
-                    radius: 0.,
-                    height: 0.,
-                },
-                indices: Vec::new(),
-                sheet: t.sheet,
-                font: t.font,
-                lines: HashMap::new(),
-                colour: t.colour,
-                palette: t.palette,
-                label: t.label,
-                script: Vec::new(),
-                active: None,
-                current: None,
-                closing: Vec::new(),
-                wait: 0.,
-                camera: None,
-                dissolve: 0,
-                snapshot: false,
-            }),
-            None,
-        ),
-    };
-    let (effects, effect_atlas) = match loaded.effects {
-        Some(e) => {
-            game.event(serde_json::json!({"event":"effects","weapon_pax":e.weapon.name,
-                "weapon_elements":e.weapon.elements.len(),"enemy_pax":e.enemy.as_ref().map(|p| p.name.clone()),
-                "atlas_size":e.atlas.size,"atlas_texels":e.atlas.texel_size,"atlas_hd":e.atlas.hd,
-                "atlas_alignment":e.atlas.alignment}));
-            let weapon = Arc::new(e.weapon);
-            let size = if e.atlas.hd {
-                e.atlas.size
-            } else {
-                e.atlas.texel_size
-            };
-            game.enemy_voice_banks = e.enemy_voices.clone();
-            (
-                Effects {
-                    weapon: Some(Arc::clone(&weapon)),
-                    room_weapon: Some(weapon),
-                    enemy: e.enemy.map(Arc::new),
-                    enemy_paxes: e
-                        .enemy_paxes
-                        .into_iter()
-                        .map(|(id, p)| (id, Arc::new(p)))
-                        .collect(),
-                    enemy_banks: e.enemy_banks,
-                    system: e.system.map(Arc::new),
-                    running: Vec::new(),
-                    rng: ::effect::Rng::default(),
-                    quads: Vec::new(),
-                    view_inverse: Mat4::IDENTITY,
-                    uv_scale: [1. / size[0] as f32, 1. / size[1] as f32],
-                    reported: Vec::new(),
-                    hit_lcg: 1,
-                },
-                Some(e.atlas),
-            )
-        }
-        None => (
-            Effects {
-                weapon: None,
-                room_weapon: None,
-                enemy: None,
-                enemy_paxes: HashMap::new(),
-                enemy_banks: HashMap::new(),
-                system: None,
-                running: Vec::new(),
-                rng: ::effect::Rng::default(),
-                quads: Vec::new(),
-                view_inverse: Mat4::IDENTITY,
-                uv_scale: [1.; 2],
-                reported: Vec::new(),
-                hit_lcg: 1,
-            },
-            None,
-        ),
-    };
+    let (talk, npc_model) = talk_setup(&mut game, loaded.npc, loaded.area_talk, loaded.spawn);
+    let (effects, effect_atlas) = effects_setup(&mut game, loaded.effects);
     if let Some(a) = &area_res {
         let setup = &a.current.state.setup;
         game.event(serde_json::json!({"event":"area_start","world":a.current.world,
@@ -2237,6 +2106,161 @@ pub(super) fn prepare_with(
         room_systems(app);
     });
     Ok((part, part_args))
+}
+
+/// The room's talk window: the talk room's townsperson (and his model), or
+/// the area's talk text for the townspeople, which `field_npc_tick` points
+/// at the nearest one.
+fn talk_setup(
+    game: &mut Game,
+    npc: Option<super::field_npcs::NpcSource>,
+    area_talk: Option<super::room_area::AreaTalk>,
+    spawn: Vec3,
+) -> (
+    Option<Talk>,
+    Option<data::model_inspection::InspectionModel>,
+) {
+    match npc {
+        Some(n) => {
+            let position = spawn + n.offset;
+            game.event(serde_json::json!({"event":"npc","position":position.to_array(),"yaw":n.yaw,
+            "frames":n.frames.len(),"target_shape":format!("{:?}", n.target),
+            "lines":n.lines.iter().map(|(k, v)| (format!("{k:#x}"), v.len())).collect::<HashMap<_, _>>(),
+            "text_colour":format!("{:#010x}", n.colour),"window_texel_scale":n.sheet.texel_scale,
+            "font_texel_scale":n.font.texel_scale}));
+            (
+                Some(Talk {
+                    reaction_shape: None,
+                    spawn_command: 0,
+                    position,
+                    yaw: n.yaw,
+                    home_yaw: n.yaw,
+                    tick: 0,
+                    frames: n.frames,
+                    bones: n.bones,
+                    loop_start: n.loop_start,
+                    target: n.target,
+                    indices: Vec::new(),
+                    sheet: n.sheet,
+                    font: n.font,
+                    lines: n.lines,
+                    colour: n.colour,
+                    palette: n.palette,
+                    label: n.label,
+                    script: n.script,
+                    active: None,
+                    current: None,
+                    closing: Vec::new(),
+                    wait: 0.,
+                    camera: None,
+                    dissolve: 0,
+                    snapshot: false,
+                }),
+                Some(n.model),
+            )
+        }
+        None => (
+            area_talk.map(|t| Talk {
+                reaction_shape: None,
+                spawn_command: 0,
+                // Pointed at the nearest townsperson by field_npc_tick; far
+                // away until then so no reaction shows.
+                position: Vec3::splat(1.0e9),
+                yaw: 0.,
+                home_yaw: 0.,
+                tick: 0,
+                frames: vec![Vec::new()],
+                bones: vec![HashMap::new()],
+                loop_start: 0,
+                target: Shape {
+                    bone: 0,
+                    offset: Vec3::ZERO,
+                    pos_h: 0.,
+                    radius: 0.,
+                    height: 0.,
+                },
+                indices: Vec::new(),
+                sheet: t.sheet,
+                font: t.font,
+                lines: HashMap::new(),
+                colour: t.colour,
+                palette: t.palette,
+                label: t.label,
+                script: Vec::new(),
+                active: None,
+                current: None,
+                closing: Vec::new(),
+                wait: 0.,
+                camera: None,
+                dissolve: 0,
+                snapshot: false,
+            }),
+            None,
+        ),
+    }
+}
+
+/// The room's effects (the Keyblade's, the enemy's and the system's PAX)
+/// and their texture atlas, from what the load read.
+fn effects_setup(
+    game: &mut Game,
+    effects: Option<super::room_effects::EffectSources>,
+) -> (Effects, Option<visual::effects::Atlas>) {
+    match effects {
+        Some(e) => {
+            game.event(serde_json::json!({"event":"effects","weapon_pax":e.weapon.name,
+            "weapon_elements":e.weapon.elements.len(),"enemy_pax":e.enemy.as_ref().map(|p| p.name.clone()),
+            "atlas_size":e.atlas.size,"atlas_texels":e.atlas.texel_size,"atlas_hd":e.atlas.hd,
+            "atlas_alignment":e.atlas.alignment}));
+            let weapon = Arc::new(e.weapon);
+            let size = if e.atlas.hd {
+                e.atlas.size
+            } else {
+                e.atlas.texel_size
+            };
+            game.enemy_voice_banks = e.enemy_voices.clone();
+            (
+                Effects {
+                    weapon: Some(Arc::clone(&weapon)),
+                    room_weapon: Some(weapon),
+                    enemy: e.enemy.map(Arc::new),
+                    enemy_paxes: e
+                        .enemy_paxes
+                        .into_iter()
+                        .map(|(id, p)| (id, Arc::new(p)))
+                        .collect(),
+                    enemy_banks: e.enemy_banks,
+                    system: e.system.map(Arc::new),
+                    running: Vec::new(),
+                    rng: ::effect::Rng::default(),
+                    quads: Vec::new(),
+                    view_inverse: Mat4::IDENTITY,
+                    uv_scale: [1. / size[0] as f32, 1. / size[1] as f32],
+                    reported: Vec::new(),
+                    hit_lcg: 1,
+                },
+                Some(e.atlas),
+            )
+        }
+        None => (
+            Effects {
+                weapon: None,
+                room_weapon: None,
+                enemy: None,
+                enemy_paxes: HashMap::new(),
+                enemy_banks: HashMap::new(),
+                system: None,
+                running: Vec::new(),
+                rng: ::effect::Rng::default(),
+                quads: Vec::new(),
+                view_inverse: Mat4::IDENTITY,
+                uv_scale: [1.; 2],
+                reported: Vec::new(),
+                hit_lcg: 1,
+            },
+            None,
+        ),
+    }
 }
 
 /// The room's own resources and its systems, in order. `RoomSet` names the
