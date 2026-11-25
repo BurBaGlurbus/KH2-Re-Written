@@ -107,8 +107,11 @@ fn vector_homing(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
 }
 
 /// 0:68 FUN_14041d100 -> FUN_1403b75f0: the vector turned about the X axis.
-/// [I] The matrix builder is taken to be the usual rotation about X, with the
-/// angle wrapped into [-pi, pi) first (FUN_1403b6f20).
+/// The angle is wrapped into [-pi, pi) (FUN_1403b6f20, then FUN_1401a90c0's
+/// loop by 2 pi, which leaves it there); FUN_1401aac80 multiplies identity
+/// by FUN_1401411b0's rotation about X (rows 1, 0, 0, 0 / 0, c, s, 0 /
+/// 0, -s, c, 0 / 0, 0, 0, 1 in the executable's order, skipped at angle 0),
+/// which is [`axis_angle`] about (1, 0, 0); FUN_14013f900 applies it.
 fn vector_rotx(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let v = read_sanitized(ctx, m, args[0].value)?;
     let angle = wrap_pi(args[1].as_float());

@@ -541,3 +541,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T807](T807-mission-failure-overlay.md) | The mission's failure overlay: the kind-3 sub-record (mission +0xf8) that `trap_mission_failed` (FUN_1403a3800) starts as the current event (#187, #163) | PASS at build level. |
 | [T808](T808-script-object-camera-current-event.md) | A script's object camera (DAT_142a11478, one slot for the game) counts as the current event for every script and for King Mickey, gathered each tick (#187) | PASS at build level; no run with two scripts. |
 | [T809](T809-follow-gate-mission-ended.md) | Camera mode 6's follow gate also shuts while a mission has ended (FUN_1403a3a70: mission +4 bit 4) (#53) | PASS at build level. |
+| [T810](T810-vector-rot-matrix-builders.md) | `vector_rot` / `vector_rotx` checked against FUN_1403b6fb0 and FUN_1401411b0: the rewrite's matrices are the executable's (#61) | PASS (trace; no behaviour change). |
