@@ -80,10 +80,12 @@ pub const BATTLE_DISTANCE: f32 = 1200.;
 pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool {
     // FUN_1403d8ad0: a party limit is running (DAT_142a24cc0, the limit
     // manager's current limit, which FUN_1403d8a90 clears): the battle
-    // state holds whatever the enemies do. [U] The other term,
-    // FUN_1403c5bd0 (a live party-class object in DAT_142a23a70's list,
-    // which FUN_1403c5440 empties as an event starts), is not modelled.
-    if game.limits.party_limit.is_some() {
+    // state holds whatever the enemies do. So does FUN_1403c5bd0: the
+    // running act scripts' list (DAT_142a23a70, FUN_1403c5170 adds a
+    // special's act, FUN_1403c55f0 drops finished ones, FUN_1403c5440
+    // empties it) holds one whose owner (+0x60) is a live party member
+    // (+0x6c8 bit 14, not bit 22).
+    if game.limits.party_limit.is_some() || game.party.iter().any(|m| m.follower.act_running()) {
         return true;
     }
     let p = game.sora.player.position;

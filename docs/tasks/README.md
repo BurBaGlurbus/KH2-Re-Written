@@ -556,3 +556,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T822](T822-attack-ray-object-mesh-run.md) | Sora attacking on the Groundshaker: the attack line meets its meshes' 120/116 class-4 polygons, no crossing in the run; wall hits name the mesh, ride-attack tour aid (#156) | PASS (run). |
 | [T823](T823-scd-bus-census.md) | Bus census of the install's bgm/se banks (bus 1 holds 5486 sound effects); a menu's pause ducks only the music streams (#182) | PASS. |
 | [T824](T824-exec-damage-trap.md) | `trap_enemy_exec_damage` (2:0) runs the object's reaction to its damage record; the reaction reads the kept record (#61) | PASS at build level. |
+| [T825](T825-battle-state-act-term.md) | FUN_1403c5bd0: the battle state holds while a party member's act script runs (the running acts' list DAT_142a23a70) (#163) | PASS at build level. |

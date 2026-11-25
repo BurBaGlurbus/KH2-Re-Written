@@ -1400,6 +1400,17 @@ impl Follower {
         self.laid = false;
     }
 
+    /// An act script of this member's runs (a special with a script act):
+    /// what FUN_1403c5bd0 finds in the running acts' list (DAT_142a23a70,
+    /// filled by FUN_1403c5170 for a special) for a live party-class object.
+    /// [I] A KO'd member is taken as +0x6c8 bit 22 or not live.
+    pub fn act_running(&self) -> bool {
+        self.down.is_none()
+            && self
+                .attack
+                .is_some_and(|a| a.spell.is_some_and(|s| s.act().is_some()))
+    }
+
     /// One tick: finish or continue an attack, else choose one against the
     /// target, else approach the target or follow the leader; then the
     /// motion controller.
