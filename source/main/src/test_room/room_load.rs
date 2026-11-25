@@ -741,6 +741,62 @@ fn finish_party_load(
     }
 }
 
+/// The ability rules the field rebuilds Sora's record from: SSTM's rates,
+/// the ability items, the equipment's abilities, the gear rows and the
+/// inventory.
+fn ability_source(
+    sstm_bytes: &[u8],
+    sstm_offset: u32,
+    system: &[u8],
+    battle: &[u8],
+) -> Result<AbilitySource, Box<dyn std::error::Error>> {
+    let rates = sstm_bytes
+        .get(sstm_offset as usize..)
+        .and_then(abilities::Rates::read)
+        .ok_or("SSTM record truncated")?;
+    let item = bar_entry(system, b"item")?;
+    let table = data::item_table::read(item)?;
+    let stats = data::item_table::read_stats(item)?;
+    // Ability items (types 0x12..0x14): bit at +4, action/growth class at +6.
+    let items = table
+        .iter()
+        .filter(|r| (0x12..=0x14).contains(&r.kind))
+        .map(|r| (r.id, (r.amount, r.weapon_stats & 0xff != 0)))
+        .collect();
+    // FUN_1403e3ef0 selects weapons' +6 or armor/accessories' +4.
+    let equipment_abilities = table
+        .iter()
+        .filter_map(|r| {
+            let stat = r.equipment_stats_id()?;
+            stats
+                .iter()
+                .find(|s| s.id == stat)
+                .map(|s| (r.id, s.ability))
+        })
+        .collect();
+    Ok(AbilitySource {
+        rates,
+        items,
+        equipment_abilities,
+        rows: gear::rows(&table, &stats),
+        owned: gear::owned(&table),
+        inventory: {
+            let mut inventory = ability_inventory::load(&table, battle)?;
+            // A preview of a mod's creations (`kh2create preview`)
+            // starts with their abilities turned on.
+            if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
+                let created = crate::mods::created_abilities();
+                for slot in &mut inventory.slots {
+                    if created.contains(&(*slot & 0x7fff)) {
+                        *slot |= 0x8000;
+                    }
+                }
+            }
+            inventory
+        },
+    })
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1008,53 +1064,7 @@ pub fn load(
             Ok((camp, journal, music))
         })
     };
-    let ability_source = {
-        let rates = sstm_bytes
-            .get(sstm_offset as usize..)
-            .and_then(abilities::Rates::read)
-            .ok_or("SSTM record truncated")?;
-        let item = bar_entry(&system, b"item")?;
-        let table = data::item_table::read(item)?;
-        let stats = data::item_table::read_stats(item)?;
-        // Ability items (types 0x12..0x14): bit at +4, action/growth class at +6.
-        let items = table
-            .iter()
-            .filter(|r| (0x12..=0x14).contains(&r.kind))
-            .map(|r| (r.id, (r.amount, r.weapon_stats & 0xff != 0)))
-            .collect();
-        // FUN_1403e3ef0 selects weapons' +6 or armor/accessories' +4.
-        let equipment_abilities = table
-            .iter()
-            .filter_map(|r| {
-                let stat = r.equipment_stats_id()?;
-                stats
-                    .iter()
-                    .find(|s| s.id == stat)
-                    .map(|s| (r.id, s.ability))
-            })
-            .collect();
-        AbilitySource {
-            rates,
-            items,
-            equipment_abilities,
-            rows: gear::rows(&table, &stats),
-            owned: gear::owned(&table),
-            inventory: {
-                let mut inventory = ability_inventory::load(&table, &battle)?;
-                // A preview of a mod's creations (`kh2create preview`)
-                // starts with their abilities turned on.
-                if std::env::var_os("KH2RW_EQUIP_CREATED").is_some() {
-                    let created = crate::mods::created_abilities();
-                    for slot in &mut inventory.slots {
-                        if created.contains(&(*slot & 0x7fff)) {
-                            *slot |= 0x8000;
-                        }
-                    }
-                }
-                inventory
-            },
-        }
-    };
+    let ability_source = ability_source(sstm_bytes, sstm_offset, &system, &battle)?;
     let (params, prty_index, prty_offset) =
         player_params(&objects, &config.player_object_name, pref, &sstm)?;
     // The growth abilities' rows (pref `fmab`, FUN_1403e92d0).
