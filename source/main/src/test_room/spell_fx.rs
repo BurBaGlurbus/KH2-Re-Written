@@ -695,6 +695,8 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                 game.sound_state.sound_follow.push((id, w3(&world)));
             }
         }
+        // FUN_1402bd190: a stopped object holds its element's start wait.
+        r.instance.held = r.held.is_some_and(|b| b.stopped);
         let q = r.instance.frame(&view, &mut fx.rng);
         for &k in &r.instance.unsupported {
             if !fx.reported.contains(&k) {

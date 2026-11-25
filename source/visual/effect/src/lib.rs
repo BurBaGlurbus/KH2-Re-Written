@@ -315,6 +315,11 @@ pub struct Instance {
     /// [`Instance::frame`]: the bounding box ([`Instance::bounds`]) is off
     /// screen or behind an occluder ([`occlusion`]).
     pub occluded: bool,
+    /// +0xc1 (FUN_1402c3590), set by the host before [`Instance::frame`]:
+    /// the element's object is stopped (FUN_1402bd190: element +0xc bit
+    /// 22, among others). It holds only the start wait (FUN_1402c28e0); an
+    /// instance already running keeps stepping.
+    pub held: bool,
 }
 
 impl Instance {
@@ -361,6 +366,7 @@ impl Instance {
             heap_limit: None,
             fade: None,
             occluded: false,
+            held: false,
         })
     }
 
@@ -470,7 +476,9 @@ impl Instance {
             self.colour[3] = level;
         }
         if self.wait > 0. {
-            self.wait -= 1.;
+            if !self.held {
+                self.wait -= 1.;
+            }
             if self.wait > 0. {
                 return quads;
             }
