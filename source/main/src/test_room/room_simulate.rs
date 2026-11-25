@@ -1496,6 +1496,54 @@ fn issue_commands(
     replica_command
 }
 
+/// Right after Sora's step: a captor's land motion, the scripts' object
+/// cameras as the current event, the Keyblades, the Magic tour's probes and
+/// the map's effects once the area is in.
+fn after_sora_step(
+    game: &mut Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    area: Option<&AreaRes>,
+    landed: bool,
+    tick: u64,
+) {
+    // A captor's land motion on touching down (sora_capture.rs).
+    sora_capture::after_tick(&mut *game, landed);
+    // The scripts' object cameras: one current event for every script.
+    let script_brain = |b: &enemy_battle::Brain| match b {
+        enemy_battle::Brain::Script(s) => s.camera_event_running(),
+        _ => false,
+    };
+    game.current_event.script_camera = gallery
+        .actors
+        .iter()
+        .filter_map(|a| a.battle.as_ref())
+        .any(|b| script_brain(&b.brain))
+        || game
+            .mission
+            .as_ref()
+            .is_some_and(boss::Mission::script_camera);
+    current_event::tick(&mut *game);
+    keyblade_tick(&mut *game, tick);
+    if game.tours.magic && magic_tour::probing(tick, game.magic_shift) {
+        let p = &game.sora.player;
+        let record = serde_json::json!({"event":"move_probe","tick":tick,
+            "action":format!("{:?}", p.action),"motion":p.motion_id(&game.clips),
+            "frame":p.motion_frame(&game.clips),"position":p.position,"yaw":p.yaw,
+            "combo":[p.combo.step,p.combo.finish],"invulnerable":p.range_invulnerable(&game.clips),
+            "enemy":game.enemy.as_ref().map(|rt| rt.enemy.position)});
+        game.event(record);
+    }
+    if game.map_fx_pending
+        && let Some(a) = area
+    {
+        game.map_fx_pending = false;
+        game.map_pax = a.current.pax.clone();
+        if let Some(pax) = a.current.pax.clone() {
+            start_map_effects(&mut *game, &pax, a.bg_mask, None);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1790,42 +1838,7 @@ pub fn simulate(
             sora_own_step(&mut game, &input, tick)
         }
     };
-    // A captor's land motion on touching down (sora_capture.rs).
-    sora_capture::after_tick(&mut game, step.landed);
-    // The scripts' object cameras: one current event for every script.
-    let script_brain = |b: &enemy_battle::Brain| match b {
-        enemy_battle::Brain::Script(s) => s.camera_event_running(),
-        _ => false,
-    };
-    game.current_event.script_camera = gallery
-        .actors
-        .iter()
-        .filter_map(|a| a.battle.as_ref())
-        .any(|b| script_brain(&b.brain))
-        || game
-            .mission
-            .as_ref()
-            .is_some_and(boss::Mission::script_camera);
-    current_event::tick(&mut game);
-    keyblade_tick(&mut game, tick);
-    if game.tours.magic && magic_tour::probing(tick, game.magic_shift) {
-        let p = &game.sora.player;
-        let record = serde_json::json!({"event":"move_probe","tick":tick,
-            "action":format!("{:?}", p.action),"motion":p.motion_id(&game.clips),
-            "frame":p.motion_frame(&game.clips),"position":p.position,"yaw":p.yaw,
-            "combo":[p.combo.step,p.combo.finish],"invulnerable":p.range_invulnerable(&game.clips),
-            "enemy":game.enemy.as_ref().map(|rt| rt.enemy.position)});
-        game.event(record);
-    }
-    if game.map_fx_pending
-        && let Some(a) = area.as_deref()
-    {
-        game.map_fx_pending = false;
-        game.map_pax = a.current.pax.clone();
-        if let Some(pax) = a.current.pax.clone() {
-            start_map_effects(&mut game, &pax, a.bg_mask, None);
-        }
-    }
+    after_sora_step(&mut game, &gallery, area.as_deref(), step.landed, tick);
     // The joiner simulates nothing: the host's snapshots carry it all.
     if !game.replica {
         field_after_step(
