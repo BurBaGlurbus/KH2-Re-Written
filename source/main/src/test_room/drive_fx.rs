@@ -711,55 +711,10 @@ fn bound_world(pose: &SoraPose, bind: &Bind) -> Mat {
     world
 }
 
-/// One tick: start the queued elements, follow Sora, step every instance
-/// and batch what it drew.
-pub fn tick(
-    mut game: ResMut<Game>,
-    rig: Res<CameraRig>,
-    mut fx: ResMut<DriveFx>,
-    mut sparks: ResMut<super::SparkRing>,
-    mut area: Option<ResMut<AreaRes>>,
-    projection: Query<&Projection, CameraOnly>,
-    pooh: Res<super::pooh_room::PoohLink>,
-) {
-    let view = game_view(rig.camera.eye, rig.camera.look_at);
-    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
-    let mut held = 0usize;
-    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    let camera_matrix = view_inverse.to_cols_array_2d();
-    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_queue)
-        .into_iter()
-        .map(|p| (p, Style::default()))
-        .collect();
-    requests.append(&mut game.fx_styled);
-    // Objects replaced this tick: the Sora (None the room's) and the kit.
-    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
-    if let Some(d) = game.drive.as_mut() {
-        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
-            (
-                Placed {
-                    req,
-                    anchor: Anchor::Sora,
-                },
-                Style::default(),
-            )
-        }));
-        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
-    }
-    for r in &mut game.rivals {
-        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
-        swapped.extend(old.map(|old| (Some(r.slot), old)));
-    }
-    // A Sora who left takes his effects with him.
-    {
-        let rivals = &game.rivals;
-        fx.running
-            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
-    }
-    let enemy_at = game
-        .enemy
-        .as_ref()
-        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
+/// The effects this tick ends or fades: an owner's release or fade, the
+/// Wisdom bullets' and Pearl's orbs' ends, the hit-effect ring's
+/// displaced sparks and a background group's map elements.
+fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing) {
     // Effects an owner ends (the weapon trail's window closing: FUN_1402be8e0
     // sets the instance's end flag, a looping effect then drains).
     for owner in std::mem::take(&mut game.fx_release) {
@@ -847,6 +802,58 @@ pub fn tick(
         fx.running
             .retain(|r| !(r.group.is_some() && group.is_none_or(|g| r.group == Some(g))));
     }
+}
+
+/// One tick: start the queued elements, follow Sora, step every instance
+/// and batch what it drew.
+pub fn tick(
+    mut game: ResMut<Game>,
+    rig: Res<CameraRig>,
+    mut fx: ResMut<DriveFx>,
+    mut sparks: ResMut<super::SparkRing>,
+    mut area: Option<ResMut<AreaRes>>,
+    projection: Query<&Projection, CameraOnly>,
+    pooh: Res<super::pooh_room::PoohLink>,
+) {
+    let view = game_view(rig.camera.eye, rig.camera.look_at);
+    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
+    let mut held = 0usize;
+    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
+    let camera_matrix = view_inverse.to_cols_array_2d();
+    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_queue)
+        .into_iter()
+        .map(|p| (p, Style::default()))
+        .collect();
+    requests.append(&mut game.fx_styled);
+    // Objects replaced this tick: the Sora (None the room's) and the kit.
+    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
+    if let Some(d) = game.drive.as_mut() {
+        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
+            (
+                Placed {
+                    req,
+                    anchor: Anchor::Sora,
+                },
+                Style::default(),
+            )
+        }));
+        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
+    }
+    for r in &mut game.rivals {
+        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
+        swapped.extend(old.map(|old| (Some(r.slot), old)));
+    }
+    // A Sora who left takes his effects with him.
+    {
+        let rivals = &game.rivals;
+        fx.running
+            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
+    }
+    let enemy_at = game
+        .enemy
+        .as_ref()
+        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
+    end_effects(&mut game, &mut fx, &mut sparks);
     let pose = sora_pose(&game);
     let rival_poses = rival_poses(&mut game);
     let mut sounds = Vec::new();
