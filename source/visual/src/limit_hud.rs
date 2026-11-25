@@ -290,6 +290,14 @@ pub struct ComboCounter {
     shown_best: i32,
 }
 
+/// Which of dk::COUNTER's warning looks [`ComboCounter::warn_look`] sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterLook {
+    On,
+    Held,
+    Off,
+}
+
 /// FUN_1403b6f90: decimal digits of the counter's range.
 pub fn digits_of(max: i32) -> usize {
     let (mut n, mut p) = (0, 1i64);
@@ -316,6 +324,25 @@ impl ComboCounter {
         slots: &mut HudSlots,
     ) -> Option<Self> {
         Self::with_mode(seq, side, kind, digits, true, slots)
+    }
+
+    /// A mission count's or the combo counter's warning look on the frame
+    /// and the label (FUN_14016b270, each group played from its start):
+    /// coming on FUN_14018bd60 (groups 0 and 6, from the warning slot
+    /// FUN_1403fa4c0), already on when the count is shown FUN_14018bd90 (1
+    /// and 7, from FUN_1403f9da0), going off FUN_14018c4a0 (4 and 10, from
+    /// the count's off slot FUN_1403fa1d0; the combo counter's off slot
+    /// FUN_1403fa880 is empty).
+    pub fn warn_look(&mut self, seq: &Sequence, look: CounterLook) {
+        let (frame, label) = match look {
+            CounterLook::On => (0, 6),
+            CounterLook::Held => (1, 7),
+            CounterLook::Off => (4, 10),
+        };
+        if label < seq.groups.len() {
+            self.elements[0].set_group(seq, frame);
+            self.elements[1].set_group(seq, label);
+        }
     }
 
     /// FUN_14018be20 in either mode: mode 0 (a YS::MISSION_COUNT without

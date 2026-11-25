@@ -499,6 +499,9 @@ pub struct MissionCountHud {
     pub(super) index: u8,
     pub(super) sheet: Arc<visual::hud::Sheet>,
     pub(super) counter: visual::limit_hud::ComboCounter,
+    /// The widget's warning bit (+0x18 bit 3) as the look last followed
+    /// it; None until the first frame after the counter was made.
+    pub(super) warned: Option<bool>,
 }
 
 /// The mission's counts and combo counter: shown as the mission starts
@@ -575,6 +578,7 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
                     index: w.index,
                     sheet: w.sheet.clone(),
                     counter,
+                    warned: None,
                 })
             })
             .collect()
@@ -587,13 +591,33 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
         !gone
     });
     for c in shown.iter_mut() {
-        if c.combo {
+        let warned = if c.combo {
             c.counter.set_value(combo.value);
             c.counter.set_second(combo.best);
+            combo.warned
         } else if let Some(k) = counts.get(usize::from(c.index)) {
             c.counter.set_value(k.value);
             c.counter.set_second(k.max);
+            k.warned
+        } else {
+            c.warned.unwrap_or(false)
+        };
+        // The warning look follows the widget's bit 3 as its slots set it:
+        // a count made while warned takes the held look (FUN_1403f9da0 ->
+        // FUN_14018bd90), a warning coming on the "on" look, going off the
+        // "off" look (counts only). [I] FUN_1403fa730 (the combo counter's
+        // show) was not read for a held look; it takes the counts' rule.
+        use visual::limit_hud::CounterLook;
+        let look = match (c.warned, warned) {
+            (None, true) => Some(CounterLook::Held),
+            (Some(false), true) => Some(CounterLook::On),
+            (Some(true), false) if !c.combo => Some(CounterLook::Off),
+            _ => None,
+        };
+        if let Some(look) = look {
+            c.counter.warn_look(&c.sheet.sequence, look);
         }
+        c.warned = Some(warned);
         c.counter.update(&c.sheet.sequence, slots);
     }
 }
