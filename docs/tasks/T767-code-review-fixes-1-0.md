@@ -170,3 +170,55 @@ ran its 400 frames and exited with 0.
 Verdict: stages 1 to 3 PASS; stage 4 PARTIAL (what was done is PASS against the base runs); stage 5 NOT RUN.
 Next task: the items left open above, starting with the four `test_room` files still on `use super::*` and the
 three minigame statics, once the files holding other people's edits are committed.
+
+## Second run (2026-11-25): after the owner's "you can commit them and then keep working"
+
+The other uncommitted edits in the folder (the Creator Kit and move runner work) were committed as they were, at the
+owner's request: `918ed83d` (fmt and clippy clean, nothing untracked). Then, on local main (the issues pass landed in
+between as `bbb5f061`; this run continued on it):
+
+| Commit | What |
+| --- | --- |
+| `6e8eb77a` | The last four `test_room` files (`move_runner`, `room_enemy`, `room_simulate`, `room_camera`) name their imports; `test_room.rs` drops its Bevy/std/data/player/visual prelude re-exports and keeps `AddFogged`/`FogMaterial`, which Mythril Studio imports from it |
+| `f8908e7d` | The vehicle's shots are a `MinigameLink` field the enemy pass takes; `COURSE_CAMERA`/`COURSE_POINTS` stay statics (the enemy scripts' host reads them from 19 places) but a room's Startup clears them |
+| `716031ce` | The 22 `*_tour` flags are one `Tours` struct (`game.tours.magic`, ...). Flags, not one enum: tours nest (the party tours inside the magic tour, the place tour inside the outfit tour) |
+| `06d10d77`, `de52c6c4`, `575b171d` | `tour_input.rs`: the tours' presses, setup and spells/items leave `simulate`; `simulate` asks once and takes the pad's input where no tour drives it. The autoplay's menu ticks are named (`AUTOPLAY_MENU_UP` 7690, `AUTOPLAY_MENU_DOWN` 980) |
+| `c4e4787c` | One effect model draw (`fx_host::model`, with `BatchKey`, `Batch`, `ParsedModel`) for the four effect players; each keeps a thin `model()` with its own maps and label |
+| `c2d4f98a` | `MapWorld`'s floor normal and riding state are atomics (no lock per query); the collider list keeps its `Mutex` (a `Vec` changed in place) |
+| `2f235c25` | The TEXA default frame read goes through `data::bytes` |
+| `be221492` | `Game`: 70 more fields move into eight groups (`treasure`, `vibrations`, `pose_display`, `summon_asks`, `mickey_state`, `mission_state`, `sound_state`, `menu_asks`); with `tours`, 92 of 290 fields are grouped (the commit message says 94) |
+| `459d63a6`, `9192950c`, `e9a5257c`, `4b8bdccf` | `prepare_with` (1,295 lines) gives `talk_setup`, `effects_setup`, `enemy_setup`, `first_room_sound`, `drive_setup` and `area_setup` their own functions (about 990 lines left) |
+| `8085d562`, `0c50b62c` | `load_kit`'s threaded clip evaluation is `build_all`; `load`'s ability rules are `ability_source` |
+| `e43c61d9` | The world map's options are a typed `MapOptions` read by `parse_map_options`; `prepare` takes the struct |
+| `ed482469` | `drive_fx::tick`'s effect ends are `end_effects` |
+| `4e667a9d`, `42214fac` | `enemy_battle_hits::tick`: `sora_volumes`, `push_other_volumes` and `apply_pulls` |
+
+Checks: `cargo fmt --all --check` and `cargo clippy -p main --all-targets` clean after every commit; no tests run
+(none cover these refactors, per the project's short-run rule). Release builds of `git archive` exports, runs as
+before (arena autoplay, board, po08, po07, al14):
+
+| Comparison | Result |
+| --- | --- |
+| `918ed83d` (the committed Creator Kit work) against `c4e4787c` | PASS: 145 of 148 captures identical; every game record matches |
+| `c4e4787c` against `be221492` | PASS: 146 of 148 identical; every game record matches |
+| `bbb5f061` against `ed482469` | PASS: every game record matches; 126 of 148 captures identical, 20 of the 22 others taken a tick or so apart (capture ticks follow frame timing), the other two the frames two runs of one build also differ in |
+| `bbb5f061` against `42214fac` (the last commit) | PASS: every hit, action, item, menu and minigame record matches. One Sora voice line at tick 7751 was refused in the head run (`voice_request` taken false): the voice slot frees when the mixer says the last line finished, which follows the audio thread, not the tick; the sound keys after it shift by one. 132 of 148 captures identical: 12 taken a tick apart, the camp Party screen's three (Donald's and Goofy's idle runs on real time) and one the base runs also differ in |
+
+Minigame tours in every pair: the minigame records match; the 100 Acre Wood runs differ only in when an asynchronous
+load finished and what follows from it (stance switches, bounce motion records), as two runs of one build do.
+
+Still open: typed scene requests between parts (item 7: `host::Request` stays a program name and arguments; only the
+world map's options got a typed struct), the rest of `Game`'s 198 ungrouped fields, the remaining long functions
+(`simulate`, `party_room::tick`, `combat_tick`, `magic::tick` and the long loops of `enemy_battle_hits::tick` and
+`drive_fx::tick`, whose state is shared across their whole bodies), the launcher's `update`/`act` and the title's
+`tick`, the thread pool, the render-world statics, an audit of the data readers' remaining direct slices (those
+sampled are bounds-checked), environment variables read into one typed config, and the eh22 out-of-memory crash
+seen once on the base build.
+
+`build.bat` again at the end: `targetelease` holds only `KH2RW Launcher.exe` (1.0.0, built from `42214fac` plus this
+record). Started plainly it reached its first frame (decoded in 242 ms); started as `room ... area-tt05-01.json
+--frames 400` it loaded the Twilight Town room ("Test room ready") and exited with 0. The export folders and builds
+used for the comparisons (`%USERPROFILE%\kh2-t767-out`) were deleted afterwards.
+
+Verdict for this run: the refactors listed above PASS against the run comparisons; the items listed as still open
+are NOT RUN. Next task: typed scene requests and the rest of the `Game` groups, then the long loops.
