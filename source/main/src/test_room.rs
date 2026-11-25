@@ -9,56 +9,9 @@
 //! The rules (`player`, `enemy`) follow the executable where they have been
 //! traced; what is not traced yet is an explicit choice, recorded where it
 //! is made.
-pub use crate::area::{self, AreaSource, LoadedArea, MapWorld};
-pub use crate::load_timer::LoadTimer;
-pub use bevy::{
-    app::AppExit,
-    asset::RenderAssetUsages,
-    camera::visibility::RenderLayers,
-    core_pipeline::tonemapping::{DebandDither, Tonemapping},
-    image::ImageSampler,
-    input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
-    input::mouse::AccumulatedMouseMotion,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    render::view::{
-        NoIndirectDrawing,
-        screenshot::{Screenshot, ScreenshotCaptured},
-    },
-};
-pub use data::{
-    bar, model_inspection, motion, object_collision, object_effect, objentry, original_payload,
-    party_records, probe_source::ProbeSource, ptya, sklt, sprite_sequence,
-};
-pub use player::shadow::{self, ScriptRandom, Shadow};
-pub use player::{
-    Action, Clip, Clips, Input, Params, Player, TriangleWorld, World,
-    follow_camera::{self, CameraInput, FollowCamera},
-};
-pub use player::{abilities, actor_physics, combat, magic};
-pub use serde::Deserialize;
-pub use std::{
-    collections::HashMap,
-    fs::{File, OpenOptions},
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
-pub use visual::area_fog::{AddFogged, FogMaterial, FogPlugin};
-pub use visual::controller::{self, Pad};
-pub use visual::enemy_gauge::EnemyGauge;
-pub use visual::fade::{self, Fade};
-pub use visual::field_command_menu::{self, CommandMenu, Decision, Item};
-pub use visual::gauge::{Draw, FriendGauge, FriendStats, Gauge, GaugeStats, Texture};
-pub use visual::hud::{self, Sheet, SystemFont};
-pub use visual::input;
-pub use visual::menu_screen::{self, Menu2ld};
-pub use visual::overlay::{Ui2dFrame, Ui2dPlugin};
-pub use visual::pause_menu::journal::{self, Curtain, Journal};
-pub use visual::pause_menu::{self, Camp};
-pub use visual::room::{CollisionTriangle, LoadedRoom, load_rooms, mesh, rgba_image};
-pub use visual::sound::{self, Banks};
+// The fog material the field's models are drawn with, for the Mythril Studio
+// repository, which takes it from here.
+pub use visual::area_fog::{AddFogged, FogMaterial};
 
 pub mod ability_inventory;
 pub mod actor_push;
@@ -217,7 +170,6 @@ pub use room_area::{
 };
 mod room_camera;
 pub use room_camera::{camera_control, camera_input, first_person_allowed, first_person_fade};
-use room_camera::{follow_hang, log_zoom_lock, tour_hang, tour_zoom, zoom_action};
 mod room_config;
 pub use room_config::{
     AreaConfig, ArenaConfig, Config, EffectConfig, EnemyConfig, JournalConfig, Locator, NpcConfig,

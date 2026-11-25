@@ -1,7 +1,39 @@
 //! Sora's fixed-tick simulation (`simulate`) and the movement constants it
 //! shares with the party.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::extension::hooks;
+use super::room_area::{
+    AreaRes, RoomWorld, Transition, from_world, start_area_job, start_area_job_with, to_world,
+};
+use super::room_camera::{
+    camera_input, first_person_allowed, follow_hang, log_zoom_lock, tour_hang, tour_zoom,
+    zoom_action,
+};
+use super::room_effects::{sora_dust, start_map_effects};
+use super::room_enemy::combat_tick;
+use super::room_input::{AUTOPLAY_GUARDS, AUTOPLAY_TALK_END, autoplay_input};
+use super::room_music::battle_target;
+use super::room_sound::{
+    SE_CLOSE, SE_CURSOR, SE_DECK, SE_LOCK, SE_OPEN, SE_UNLOCK, sora_sounds, sora_vibration,
+};
+use super::room_state::{CameraRig, FadeRamp, Game, Hud};
+use super::{
+    Stage, boss, carpet_room, current_event, deck_tour, drive_room, drive_tour, enemy_battle,
+    enemy_battle_tour, enemy_gallery, enemy_target, extension, game_save, item_room,
+    light_cycle_race, limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck,
+    minigame_room, move_runner, outfit, party_anim_tour, party_hit_tour, party_items_tour,
+    party_limit, party_room, pooh_room, prize_room, reaction_command, rival, second_deck,
+    sephiroth, shortcut_menu, skateboard_room, sora_capture, spell_fx, story_events, summon,
+    summon_tour, wall_hit,
+};
+use crate::area;
+use bevy::prelude::*;
+use data::object_effect;
+use player::{Action, Input, abilities, actor_physics, follow_camera, magic, shadow};
+use visual::fade::Fade;
+use visual::field_command_menu::{Decision, Item};
+use visual::{controller, field_command_menu, input};
 
 /// Guard (PTYA 0x0b), its success recoil (guard-01) and the recoil of a
 /// swing that met the map (FUN_1403d4650).

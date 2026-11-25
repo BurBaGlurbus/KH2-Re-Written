@@ -14,9 +14,16 @@
 //! the cast motion is shared), its pushes and its cannot-be-hurt windows.
 //! [rewrite design: the original game has no move builder; its motions
 //! start only their object's own effect elements (frame trigger 1)]
-use super::*;
+use super::room_state::Game;
+use super::screen_compose::ActiveVolume;
+use super::{drive_fx, motion_sound, room_sound};
 use crate::mods::CreatedMove;
+use bevy::prelude::*;
 use data::creations::MoveAnchor;
+use data::probe_source::ProbeSource;
+use player::Action;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The effects' owner (their fades and release).
 pub const MOVE_OWNER: u8 = 0xd8;

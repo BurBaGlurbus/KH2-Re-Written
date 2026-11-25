@@ -1,7 +1,17 @@
 //! The field camera: first-person and zoom rules, the ledge-hang camera,
 //! camera input and control, and the first-person fade.
 
-use super::*;
+use super::extension::hooks;
+use super::field_npcs::{TALK_FOV, Talk};
+use super::room_area::{from_world, to_world};
+use super::room_state::{CameraOnly, CameraRig, Game, SoraOrWeapon, WeaponPart};
+use super::{carpet_room, drive_room, settings_room, summon};
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use player::follow_camera::CameraInput;
+use player::{Action, Clips, Player, follow_camera};
+use visual::area_fog::FogMaterial;
+use visual::input;
 
 /// FUN_1403ba300: first person is possible in a physics mode with flag bit 7
 /// (ground, air; not Quick Run's mode 0x10 or the glides' 0x11 / 0x12), with

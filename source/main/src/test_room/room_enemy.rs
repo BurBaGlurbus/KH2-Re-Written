@@ -1,7 +1,27 @@
 //! The room's own enemy (the Shadow and its kin): clips, runtime state,
 //! loading, and the combat tick between Sora and enemies.
 
-use super::*;
+use super::clip_poses::{ClipPoses, clip_for};
+use super::fighter::Fighter;
+use super::room_area::RoomFloor;
+use super::room_config::EnemyConfig;
+use super::room_effects::{EffectRequest, HitContainer, HitVictim};
+use super::room_input::AUTOPLAY_BLOWS;
+use super::room_load::{bar_entry, bar_entry_typed, ensure_attack_rows, params_of, read_archive};
+use super::room_sound::{SoundWeapon, object_sound, slot_sound, sound_triggers};
+use super::room_state::Game;
+use super::screen_compose::ActiveVolume;
+use super::{
+    actor_push, character_kit, level_growth, magic_room, magic_tour, motion_sound, party_room,
+    summon,
+};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, object_collision};
+use player::shadow::{ScriptRandom, Shadow};
+use player::{abilities, combat, shadow};
+use std::collections::HashMap;
+use std::path::Path;
 
 /// One enemy clip: skinned positions, HIT-bone matrices and root
 /// translation per tick, plus its loop start.

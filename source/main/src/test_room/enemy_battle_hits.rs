@@ -1,11 +1,12 @@
 //! Contact bridge for admitted gallery brains and the existing player battle
 //! context. The legacy battle step advances the shared player hit record first.
 use super::{
-    EffectRequest, Fighter, Game, HitContainer, abilities, enemy_combat::WorldShape,
+    EffectRequest, Fighter, Game, HitContainer, enemy_combat::WorldShape,
     enemy_gallery::GalleryActor, ensure_attack_rows, magic_room, params_of, party_room,
 };
 use bevy::prelude::*;
 use data::battle_tables;
+use player::abilities;
 use player::{World, combat};
 use std::collections::HashMap;
 

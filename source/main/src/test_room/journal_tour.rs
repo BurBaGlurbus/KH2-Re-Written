@@ -23,13 +23,14 @@ pub const LIMIT_COUNTS: [u16; 4] = [12, 3, 7, 21];
 /// Mail Delivery mission rows available.
 pub const STORY_FLAGS: [u16; 2] = [0x4837, 0x8b0];
 /// The Moogle seen at level 3 with some materials, lists and recipes.
-pub const SYNTHESIS: super::journal::Synthesis = super::journal::Synthesis {
-    moogle_seen: true,
-    level: 2,
-    materials: 17,
-    collections: 4,
-    recipes: 9,
-};
+pub const SYNTHESIS: visual::pause_menu::journal::Synthesis =
+    visual::pause_menu::journal::Synthesis {
+        moogle_seen: true,
+        level: 2,
+        materials: 17,
+        collections: 4,
+        recipes: 9,
+    };
 /// The first capture is the camp's top level (the Journal row's NEW!).
 /// From 3780: the puzzle menu and list, the tutorial, the board and its
 /// grab, the banner, the solved board, a rotating board, a 6 x 8 board and
@@ -58,11 +59,11 @@ pub fn end() -> u64 {
 
 /// The tour's pieces: Awakening whole with its first two tiles swapped, half
 /// of Heart (they rotate) and some of Sunset (6 x 8).
-pub fn puzzles() -> super::journal::PuzzleSave {
-    let mut save = super::journal::PuzzleSave::default();
+pub fn puzzles() -> visual::pause_menu::journal::PuzzleSave {
+    let mut save = visual::pause_menu::journal::PuzzleSave::default();
     for k in 0..12 {
         save.owned.insert((0, k));
-        save.slots[0][k as usize] = super::journal::PuzzleSlot {
+        save.slots[0][k as usize] = visual::pause_menu::journal::PuzzleSlot {
             piece: if k < 2 { 1 - k as i8 } else { k as i8 },
             rot: 0,
         };
