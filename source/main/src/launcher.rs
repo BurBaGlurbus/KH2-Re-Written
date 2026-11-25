@@ -1401,41 +1401,9 @@ fn screenshot(
     }
 }
 
-/// `update`'s system parameters.
-#[derive(SystemParam)]
-struct UpdateParams<'w, 's> {
-    l: ResMut<'w, Launcher>,
-    time: Res<'w, Time>,
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
-    pads: Query<'w, 's, &'static Gamepad>,
-    wheel: MessageReader<'w, 's, MouseWheel>,
-    drops: MessageReader<'w, 's, FileDragAndDrop>,
-    windows: Query<'w, 's, &'static mut Window, With<PrimaryWindow>>,
-    winit: ResMut<'w, WinitSettings>,
-    exit: MessageWriter<'w, AppExit>,
-}
-
-fn update(params: UpdateParams) {
-    let UpdateParams {
-        mut l,
-        time,
-        keys,
-        mouse,
-        pads,
-        mut wheel,
-        mut drops,
-        mut windows,
-        mut winit,
-        mut exit,
-    } = params;
-    let l = &mut *l;
-    let dt = time.delta_secs().min(0.1);
-    l.now += dt;
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    storage_dialog(l, &mut exit);
+/// The first frame: the installs found, then the quick start, the
+/// remembered folder or the folder picker.
+fn boot(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
     if matches!(l.screen, Screen::Boot) && l.probe.is_none() {
         l.supported = install::supported_identity(&l.dir);
         l.detected = install::detect_installs();
@@ -1463,59 +1431,22 @@ fn update(params: UpdateParams) {
                     None => l.go(Screen::Pick),
                 }
             }
-            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
+            Some(folder) => act(l, Action::UseFolder(folder), exit),
             None => {
                 l.quick = true;
                 l.go(Screen::Pick);
             }
         }
     }
-    if let Some(done) = l.probe.as_ref().and_then(|p| p.lock().ok()?.take()) {
-        l.probe = None;
-        if let Ok(b) = done {
-            l.menu.load(&b.folder, b.language.as_deref());
-        }
-        l.go(Screen::Pick);
-    }
-    // File Explorer's answer.
-    if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
-        l.picker = None;
-        window.focused = true;
-        match answer {
-            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
-            None => l.menu.play(collection_menu::Cue::Back),
-        }
-    }
-    if let Screen::Preloading(job, b) = &l.screen
-        && job.is_finished()
-    {
-        let b = b.clone();
-        start_game(l, b);
-    }
-    // The game opens with no launcher window: it shows only for a choice to
-    // make, a problem, or a folder scan long enough to need its progress.
-    // The window is the game's own and stays open (black: the loading
-    // screen), so it keeps drawing frames; the launcher draws nothing on it
-    // until then.
-    if !l.debug && !l.shown {
-        let quiet = match &l.screen {
-            Screen::Boot | Screen::Loading(..) => true,
-            Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
-            _ => false,
-        };
-        if !quiet {
-            l.shown = true;
-            window.visible = true;
-            window.focused = true;
-        }
-    }
-    let mut lines = 0.;
-    for w in wheel.read() {
-        lines += match w.unit {
-            MouseScrollUnit::Line => w.y,
-            MouseScrollUnit::Pixel => w.y / 40.,
-        };
-    }
+}
+
+/// A folder (or a file in one) dropped on the window is used as the game
+/// folder on the screens that pick one.
+fn dropped_files(
+    l: &mut Launcher,
+    drops: &mut MessageReader<FileDragAndDrop>,
+    exit: &mut MessageWriter<AppExit>,
+) {
     for d in drops.read() {
         match d {
             FileDragAndDrop::HoveredFile { .. } => l.hover_drop = true,
@@ -1536,12 +1467,22 @@ fn update(params: UpdateParams) {
                         | Screen::Bosses(_)
                         | Screen::Guide(_)
                 ) {
-                    act(l, Action::UseFolder(folder), &mut exit);
+                    act(l, Action::UseFolder(folder), exit);
                 }
             }
         }
     }
+}
 
+/// The folder check and the running part: a check's result, the part's
+/// window shown and hidden, and what comes after it ends. `true` when the
+/// launcher closes.
+fn background_work(
+    l: &mut Launcher,
+    window: &mut Mut<Window>,
+    winit: &mut ResMut<WinitSettings>,
+    exit: &mut MessageWriter<AppExit>,
+) -> bool {
     // Background work.
     let (mut finished, mut ended) = (None, None);
     match &mut l.screen {
@@ -1608,7 +1549,7 @@ fn update(params: UpdateParams) {
         } else if !l.debug && status.success() {
             // The game was closed.
             exit.write(AppExit::Success);
-            return;
+            return true;
         } else if let (Some("NewGame"), Some(room)) = (next, run_of("play")) {
             // New Game on the title continues straight into the test room.
             launch(l, &Action::Run(room), b);
@@ -1651,28 +1592,25 @@ fn update(params: UpdateParams) {
     if let Some((result, folder)) = finished {
         checked(l, result, &folder);
     }
-    // A test of the launcher's own chain (`KH2RW_LAUNCHER_RUN=<program>`): start
-    // that entry on reaching the tests screen, close on coming back to it.
-    if let Screen::Tests(b) = &l.screen
-        && let Some(program) = &l.auto_run
-    {
-        if l.auto_started {
-            exit.write(AppExit::Success);
-            return;
-        }
-        let run = TESTS.iter().position(|t| t.program == program);
-        if let Some(i) = run {
-            let b = b.clone();
-            l.auto_started = true;
-            launch(l, &Action::Run(i), b);
-        }
-    }
+    false
+}
 
+/// Keys, pads, the wheel and the mouse on the screen's rows: moving the
+/// cursor, changing a setting, deciding and going back.
+fn list_input(
+    l: &mut Launcher,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    pads: &Query<&Gamepad>,
+    lines: f32,
+    window: &mut Mut<Window>,
+    exit: &mut MessageWriter<AppExit>,
+) {
     // Input on lists (none while File Explorer's picker is open).
     if l.items.is_empty() || l.picker.is_some() {
         return;
     }
-    let mut p = read_input(l, &keys, &pads, lines);
+    let mut p = read_input(l, keys, pads, lines);
     scripted_press(l, &mut p);
     let was = l.cursor;
     if menu_screens::across(l) {
@@ -1693,7 +1631,7 @@ fn update(params: UpdateParams) {
             && l.items.get(l.cursor).and_then(|i| i.action.as_ref()) == Some(&Action::TogglePreload)
         {
             l.menu.play(collection_menu::Cue::Cursor);
-            act(l, Action::TogglePreload, &mut exit);
+            act(l, Action::TogglePreload, exit);
         }
         if p.side != 0
             && p.side_fresh
@@ -1749,7 +1687,7 @@ fn update(params: UpdateParams) {
     }
     if mouse.just_pressed(MouseButton::Right) {
         l.menu.play(collection_menu::Cue::Back);
-        back(l, &mut exit);
+        back(l, exit);
         return;
     }
     if p.accept || clicked {
@@ -1761,16 +1699,16 @@ fn update(params: UpdateParams) {
                     _ => collection_menu::Cue::Decide,
                 };
                 l.menu.play(cue);
-                act(l, a, &mut exit);
+                act(l, a, exit);
             }
             None => l.menu.play(collection_menu::Cue::Refused),
         }
     } else if p.back {
         l.menu.play(collection_menu::Cue::Back);
-        back(l, &mut exit);
+        back(l, exit);
     } else if p.change && matches!(l.screen, Screen::Tests(_)) {
         l.menu.play(collection_menu::Cue::Decide);
-        act(l, Action::Pick, &mut exit);
+        act(l, Action::Pick, exit);
     } else if p.guide
         && matches!(
             l.screen,
@@ -1778,8 +1716,115 @@ fn update(params: UpdateParams) {
         )
     {
         l.menu.play(collection_menu::Cue::Decide);
-        act(l, Action::Guide, &mut exit);
+        act(l, Action::Guide, exit);
     }
+}
+
+/// `update`'s system parameters.
+#[derive(SystemParam)]
+struct UpdateParams<'w, 's> {
+    l: ResMut<'w, Launcher>,
+    time: Res<'w, Time>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    drops: MessageReader<'w, 's, FileDragAndDrop>,
+    windows: Query<'w, 's, &'static mut Window, With<PrimaryWindow>>,
+    winit: ResMut<'w, WinitSettings>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+fn update(params: UpdateParams) {
+    let UpdateParams {
+        mut l,
+        time,
+        keys,
+        mouse,
+        pads,
+        mut wheel,
+        mut drops,
+        mut windows,
+        mut winit,
+        mut exit,
+    } = params;
+    let l = &mut *l;
+    let dt = time.delta_secs().min(0.1);
+    l.now += dt;
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    storage_dialog(l, &mut exit);
+    boot(l, &mut exit);
+    if let Some(done) = l.probe.as_ref().and_then(|p| p.lock().ok()?.take()) {
+        l.probe = None;
+        if let Ok(b) = done {
+            l.menu.load(&b.folder, b.language.as_deref());
+        }
+        l.go(Screen::Pick);
+    }
+    // File Explorer's answer.
+    if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
+        l.picker = None;
+        window.focused = true;
+        match answer {
+            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
+            None => l.menu.play(collection_menu::Cue::Back),
+        }
+    }
+    if let Screen::Preloading(job, b) = &l.screen
+        && job.is_finished()
+    {
+        let b = b.clone();
+        start_game(l, b);
+    }
+    // The game opens with no launcher window: it shows only for a choice to
+    // make, a problem, or a folder scan long enough to need its progress.
+    // The window is the game's own and stays open (black: the loading
+    // screen), so it keeps drawing frames; the launcher draws nothing on it
+    // until then.
+    if !l.debug && !l.shown {
+        let quiet = match &l.screen {
+            Screen::Boot | Screen::Loading(..) => true,
+            Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
+            _ => false,
+        };
+        if !quiet {
+            l.shown = true;
+            window.visible = true;
+            window.focused = true;
+        }
+    }
+    let mut lines = 0.;
+    for w in wheel.read() {
+        lines += match w.unit {
+            MouseScrollUnit::Line => w.y,
+            MouseScrollUnit::Pixel => w.y / 40.,
+        };
+    }
+    dropped_files(l, &mut drops, &mut exit);
+
+    if background_work(l, &mut window, &mut winit, &mut exit) {
+        return;
+    }
+    // A test of the launcher's own chain (`KH2RW_LAUNCHER_RUN=<program>`): start
+    // that entry on reaching the tests screen, close on coming back to it.
+    if let Screen::Tests(b) = &l.screen
+        && let Some(program) = &l.auto_run
+    {
+        if l.auto_started {
+            exit.write(AppExit::Success);
+            return;
+        }
+        let run = TESTS.iter().position(|t| t.program == program);
+        if let Some(i) = run {
+            let b = b.clone();
+            l.auto_started = true;
+            launch(l, &Action::Run(i), b);
+        }
+    }
+
+    list_input(l, &keys, &mouse, &pads, lines, &mut window, &mut exit);
 }
 
 fn draw(
