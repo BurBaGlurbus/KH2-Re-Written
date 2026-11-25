@@ -558,127 +558,62 @@ pub fn enemy_targets(rt: &EnemyRuntime) -> Vec<player::ptya::Target> {
         .collect()
 }
 
-pub fn combat_tick(game: &mut Game, tick: u64) {
-    // A summon's call stops the enemies until it is out (FUN_1403b4320 from
-    // FUN_1403de460, FUN_1403baad0).
-    let summon_stop = summon::stops_enemies(game);
-    let Game {
-        sora: Fighter { player, vitals, .. },
-        fx_state:
-            crate::test_room::room_state::FxState {
-                effect_queue,
-                fx_calls,
-                ..
-            },
-        hit_state:
-            crate::test_room::room_state::HitState {
-                action_started,
-                hero_hit_tick,
-                ..
-            },
-        enemy,
-        magic,
-        target_state:
-            crate::test_room::room_state::TargetState {
-                sora_obj_shapes, ..
-            },
-        sora_record:
-            crate::test_room::room_state::SoraRecord {
-                sora_weight,
-                sora_attack,
-                ..
-            },
-        clips,
-        clip_poses,
-        poses,
-        params,
-        world,
-        sound_requests:
-            crate::test_room::room_state::SoundRequests {
-                sound_at,
-                sound_owned,
-                sound_keys,
-                sound_fades,
-                motion_sounds,
-                ..
-            },
-        unattended:
-            crate::test_room::room_state::Unattended {
-                autoplay,
-                debug_blow,
-                cheats,
-                magic_shift,
-                ..
-            },
-        log,
-        drive,
-        tours:
-            super::room_state::Tours {
-                enemy_battle: enemy_battle_tour,
-                sephiroth: sephiroth_tour,
-                magic: magic_tour,
-                ..
-            },
-        wall,
-        party,
-        versus,
-        move_runner,
+/// What the steps of `combat_tick` read of this tick and leave unchanged.
+#[derive(Clone, Copy)]
+struct CombatView<'a> {
+    tick: u64,
+    sora_at: Vec3,
+    sora_turn: Quat,
+    enemy_at: Vec3,
+    enemy_turn: Quat,
+    /// Sora's motion frame and his clip's poses.
+    frame: usize,
+    cp: &'a ClipPoses,
+    /// The Shadow takes hits this tick.
+    targetable: bool,
+    /// The Shadow's HIT spheres: centre, radius, high.
+    body: &'a [(Vec3, f32, bool)],
+    /// Each Keyblade slot's place, where a weapon-bank hit sound plays.
+    blades: &'a [Option<SoundWeapon>; 2],
+}
+
+/// A live guard sphere: centre, radius, ATKP, its spell volume's key.
+type Guard = (Vec3, f32, u16, Option<u64>);
+/// The first volume to reach the Shadow this tick.
+type WeaponHit = (
+    u64,
+    u16,
+    u8,
+    bool,
+    (Vec3, Vec3, f32),
+    Option<Vec3>,
+    Option<u64>,
+);
+/// A Shadow claw that reached Sora.
+type SoraHit = (u64, u16, bool, (Vec3, Vec3, f32));
+/// A Shadow claw against one of Sora's guards.
+type Clash = (u64, u16, u16, Vec3, Vec3, f32, Option<u64>);
+
+/// The attack windows this frame (both Keyblade slots, Sora's own shapes,
+/// a created move's volumes) against the Shadow's HIT spheres. Gives the
+/// first hit and the live guard spheres.
+fn weapon_volumes(
+    view: &CombatView<'_>,
+    rt: &mut EnemyRuntime,
+    action_started: &mut u64,
+    sora_attack: &mut HashMap<u8, Vec<super::character_kit::AttackShape>>,
+    move_runner: &mut super::move_runner::Runner,
+) -> (Option<WeaponHit>, Vec<Guard>) {
+    let CombatView {
+        tick,
+        sora_at,
+        sora_turn,
+        frame,
+        cp,
+        targetable,
+        body,
         ..
-    } = game;
-    let Some(rt) = enemy.as_mut() else { return };
-    // The unattended run's test blows (not with another player: that
-    // Sora's hits are the test there).
-    let debug_blow = std::mem::take(debug_blow)
-        || (autoplay.is_some()
-            && !*enemy_battle_tour
-            && !*sephiroth_tour
-            && !*magic_tour
-            && !*versus
-            && AUTOPLAY_BLOWS.contains(&tick));
-    let act_at_start = rt.enemy.current_act();
-    let place = if *magic_tour {
-        magic_tour::place(tick, *magic_shift)
-    } else {
-        tick == 380
-    };
-    if autoplay.is_some() && !*enemy_battle_tour && place {
-        // Unattended runs place the target just ahead of Sora.
-        let f = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
-        let distance = if *magic_tour {
-            magic_tour::place_distance(tick, *magic_shift)
-        } else {
-            110.
-        };
-        let at = Vec3::from_array(player.position) + f * distance;
-        rt.enemy.position = at.to_array();
-        rt.enemy.spawn = at.to_array();
-    }
-    let sora_at = Vec3::from_array(player.position);
-    let sora_turn = Quat::from_rotation_y(player.yaw);
-    let clip = poses[&player.pose_key()];
-    let frame = player.motion_frame(clips) as usize;
-    let cp = &clip_poses[clip];
-    // Each Keyblade slot's place (`keyblade_origin`): a weapon-bank hit
-    // sound plays there.
-    let blades = [&cp.weapon, &cp.weapon2].map(|w| {
-        let m = w.get(frame.min(w.len().checked_sub(1)?))?;
-        let at = (sora_at + sora_turn * m.transform_point3(Vec3::ZERO)).to_array();
-        Some(SoundWeapon { at, bank: None })
-    });
-    let e = &rt.enemy;
-    let targetable = rt.enabled && e.targetable();
-    let enemy_turn = Quat::from_rotation_y(e.yaw);
-    let enemy_at = Vec3::from_array(e.position);
-    let ec = &rt.clips.0[&e.motion];
-    let bones = &ec.bones[(e.motion_tick as usize).min(ec.bones.len() - 1)];
-    let body: Vec<(Vec3, f32, bool)> = rt
-        .body
-        .iter()
-        .filter_map(|&(b, offset, r, high)| {
-            let m = bones.get(&b)?;
-            Some((enemy_at + enemy_turn * m.transform_point3(offset), r, high))
-        })
-        .collect();
+    } = *view;
     let mut hit = None;
     // Live guard (ATKP Type 2/3) spheres: centre, radius, ATKP.
     let mut guards: Vec<(Vec3, f32, u16, Option<u64>)> = Vec::new();
@@ -781,6 +716,25 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             }
         }
     }
+    (hit, guards)
+}
+
+/// Spell volumes (YS::ATTACK_MAGIC): guards join the clash list, damaging
+/// volumes are tested against the Shadow's HIT spheres after the weapon
+/// (one body hit per target per frame, FUN_1403cff40).
+fn spell_volumes(
+    view: &CombatView<'_>,
+    magic: &mut Option<super::magic_room::MagicRt>,
+    rt: &mut EnemyRuntime,
+    guards: &mut Vec<Guard>,
+    hit: &mut Option<WeaponHit>,
+) {
+    let CombatView {
+        tick,
+        targetable,
+        body,
+        ..
+    } = *view;
     // Spell volumes (YS::ATTACK_MAGIC): guards join the clash list, damaging
     // volumes are tested against the Shadow's HIT spheres after the weapon
     // (one body hit per target per frame, FUN_1403cff40).
@@ -831,21 +785,39 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
                         {
                             let at = (Vec3::from_array(c), target, target_radius);
                             let moving = v.moving.map(Vec3::from_array);
-                            hit = Some((key, v.atkp, v.sub, high, at, moving, Some(v.key)));
+                            *hit = Some((key, v.atkp, v.sub, high, at, moving, Some(v.key)));
                         }
                     }
                 }
             }
         }
     }
-    // The enemy's record advances once a tick (FUN_1403cf4b0), like Sora's.
-    let in_damage_motion = (10..=39).contains(&player.motion_id(clips));
-    vitals.record.tick(1., in_damage_motion);
-    rt.enemy.record.tick(1., false);
-    if let Some((instance, ..)) = &hit {
-        // The volume hit an actor: it no longer tests the map (wall_hit.rs).
-        wall.struck(*instance);
-    }
+}
+
+/// The volume that reached the Shadow lands: its counted hit, damage,
+/// reaction, sounds, effects and the move's own hit.
+#[allow(clippy::too_many_arguments)]
+fn enemy_takes_hit(
+    view: &CombatView<'_>,
+    hit: Option<WeaponHit>,
+    rt: &mut EnemyRuntime,
+    player: &mut player::Player,
+    vitals: &mut super::fighter::Vitals,
+    move_runner: &mut super::move_runner::Runner,
+    effect_queue: &mut Vec<EffectRequest>,
+    drive: &mut Option<super::drive_room::DriveRt>,
+    sound_at: &mut Vec<(u32, &'static str, [f32; 3])>,
+    magic: &mut Option<super::magic_room::MagicRt>,
+    fx_calls: &mut Vec<super::spell_fx::Call>,
+    log: &mut Option<std::fs::File>,
+) {
+    let CombatView {
+        tick,
+        sora_at,
+        enemy_at,
+        blades,
+        ..
+    } = *view;
     if let Some((instance, atkp, sub, high, (attack_centre, target, target_radius), moving, key)) =
         hit
         && let Some(rows) = rt.steps.get(&(atkp, sub))
@@ -1016,7 +988,28 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             }
         }
     }
-    let _ = params;
+}
+
+/// The Shadow's claws against Sora's HIT spheres and guards, and their
+/// spheres for the party members. Gives the claw that reached Sora, the
+/// claw a guard met, and the Shadow's direction to Sora.
+fn claws_on_sora(
+    view: &CombatView<'_>,
+    rt: &mut EnemyRuntime,
+    player: &mut player::Player,
+    vitals: &mut super::fighter::Vitals,
+    guards: &[Guard],
+) -> (Option<SoraHit>, Option<Clash>, Vec3) {
+    let CombatView {
+        tick,
+        sora_at,
+        sora_turn,
+        enemy_at,
+        enemy_turn,
+        frame,
+        cp,
+        ..
+    } = *view;
     // The Shadow's claws against Sora's HIT spheres.
     let e = &rt.enemy;
     let ec = &rt.clips.0[&e.motion];
@@ -1132,8 +1125,25 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         }
     }
     rt.claws_now = claw_samples;
-    // A guarded claw: FUN_1403d2140 both ways, Sora's FUN_1403d61d0 and the
-    // Shadow's FUN_140411060.
+    (sora_hit, clash, from_shadow)
+}
+
+/// A guarded claw: FUN_1403d2140 both ways, Sora's FUN_1403d61d0 and the
+/// Shadow's FUN_140411060.
+#[allow(clippy::too_many_arguments)]
+fn clash_lands(
+    tick: u64,
+    clash: Option<Clash>,
+    from_shadow: Vec3,
+    rt: &mut EnemyRuntime,
+    magic: &mut Option<super::magic_room::MagicRt>,
+    vitals: &mut super::fighter::Vitals,
+    player: &mut player::Player,
+    clips: &mut player::Clips,
+    effect_queue: &mut Vec<EffectRequest>,
+    action_started: &mut u64,
+    log: &mut Option<std::fs::File>,
+) {
     if let Some((instance, claw, guard, claw_at, g, gr, gkey)) = clash
         && let (Some(&gr_row), Some(&claw_row)) = (rt.rows.get(&guard), rt.rows.get(&claw))
     {
@@ -1210,33 +1220,31 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             let _ = std::io::Write::write_all(file, b"\n");
         }
     }
-    vitals.invulnerable = (vitals.invulnerable - 1.).max(0.);
-    if debug_blow && vitals.hp > 0 {
-        // Reaction 4 with KB1 and KB2 both 0 (the SSTM blow), away from
-        // the enemy; no damage.
-        let d = ((sora_at - enemy_at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
-        let hit = player::Hit {
-            reaction: 4,
-            original: 4,
-            direction: [d.x, d.z],
-            high: true,
-            knockback: [0, 0],
-        };
-        let started = player.react(&hit, &rt.enemy.sstm, clips);
-        if started.is_some() {
-            *action_started = tick;
-        }
-        let record = serde_json::json!({"event":"sora_blow_debug","tick":tick,
-            "reaction":format!("{started:?}")});
-        if let Some(file) = log.as_mut() {
-            let _ = serde_json::to_writer(&mut *file, &record);
-            let _ = std::io::Write::write_all(file, b"\n");
-        }
-    }
-    // Aerial Recovery's range 27 (obj+0x18c bit 22) takes no damage.
-    if player.range_invulnerable(clips) || cheats.invincible {
-        vitals.invulnerable = vitals.invulnerable.max(1.);
-    }
+}
+
+/// The claw that reached Sora: a hit he cannot take, or the counted hit
+/// with its damage, reaction, sounds and feedback.
+#[allow(clippy::too_many_arguments)]
+fn sora_takes_claw(
+    view: &CombatView<'_>,
+    sora_hit: Option<SoraHit>,
+    in_damage_motion: bool,
+    vitals: &mut super::fighter::Vitals,
+    rt: &mut EnemyRuntime,
+    player: &mut player::Player,
+    clips: &mut player::Clips,
+    sound_at: &mut Vec<(u32, &'static str, [f32; 3])>,
+    effect_queue: &mut Vec<EffectRequest>,
+    hero_hit_tick: &mut Option<u64>,
+    action_started: &mut u64,
+    log: &mut Option<std::fs::File>,
+) {
+    let CombatView {
+        tick,
+        sora_at,
+        enemy_at,
+        ..
+    } = *view;
     if let Some((instance, atkp, _, _)) = sora_hit
         && vitals.invulnerable > 0.
     {
@@ -1360,6 +1368,221 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             let _ = std::io::Write::write_all(file, b"\n");
         }
     }
+}
+
+pub fn combat_tick(game: &mut Game, tick: u64) {
+    // A summon's call stops the enemies until it is out (FUN_1403b4320 from
+    // FUN_1403de460, FUN_1403baad0).
+    let summon_stop = summon::stops_enemies(game);
+    let Game {
+        sora: Fighter { player, vitals, .. },
+        fx_state:
+            crate::test_room::room_state::FxState {
+                effect_queue,
+                fx_calls,
+                ..
+            },
+        hit_state:
+            crate::test_room::room_state::HitState {
+                action_started,
+                hero_hit_tick,
+                ..
+            },
+        enemy,
+        magic,
+        target_state:
+            crate::test_room::room_state::TargetState {
+                sora_obj_shapes, ..
+            },
+        sora_record:
+            crate::test_room::room_state::SoraRecord {
+                sora_weight,
+                sora_attack,
+                ..
+            },
+        clips,
+        clip_poses,
+        poses,
+        params,
+        world,
+        sound_requests:
+            crate::test_room::room_state::SoundRequests {
+                sound_at,
+                sound_owned,
+                sound_keys,
+                sound_fades,
+                motion_sounds,
+                ..
+            },
+        unattended:
+            crate::test_room::room_state::Unattended {
+                autoplay,
+                debug_blow,
+                cheats,
+                magic_shift,
+                ..
+            },
+        log,
+        drive,
+        tours:
+            super::room_state::Tours {
+                enemy_battle: enemy_battle_tour,
+                sephiroth: sephiroth_tour,
+                magic: magic_tour,
+                ..
+            },
+        wall,
+        party,
+        versus,
+        move_runner,
+        ..
+    } = game;
+    let Some(rt) = enemy.as_mut() else { return };
+    // The unattended run's test blows (not with another player: that
+    // Sora's hits are the test there).
+    let debug_blow = std::mem::take(debug_blow)
+        || (autoplay.is_some()
+            && !*enemy_battle_tour
+            && !*sephiroth_tour
+            && !*magic_tour
+            && !*versus
+            && AUTOPLAY_BLOWS.contains(&tick));
+    let act_at_start = rt.enemy.current_act();
+    let place = if *magic_tour {
+        magic_tour::place(tick, *magic_shift)
+    } else {
+        tick == 380
+    };
+    if autoplay.is_some() && !*enemy_battle_tour && place {
+        // Unattended runs place the target just ahead of Sora.
+        let f = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
+        let distance = if *magic_tour {
+            magic_tour::place_distance(tick, *magic_shift)
+        } else {
+            110.
+        };
+        let at = Vec3::from_array(player.position) + f * distance;
+        rt.enemy.position = at.to_array();
+        rt.enemy.spawn = at.to_array();
+    }
+    let sora_at = Vec3::from_array(player.position);
+    let sora_turn = Quat::from_rotation_y(player.yaw);
+    let clip = poses[&player.pose_key()];
+    let frame = player.motion_frame(clips) as usize;
+    let cp = &clip_poses[clip];
+    // Each Keyblade slot's place (`keyblade_origin`): a weapon-bank hit
+    // sound plays there.
+    let blades = [&cp.weapon, &cp.weapon2].map(|w| {
+        let m = w.get(frame.min(w.len().checked_sub(1)?))?;
+        let at = (sora_at + sora_turn * m.transform_point3(Vec3::ZERO)).to_array();
+        Some(SoundWeapon { at, bank: None })
+    });
+    let e = &rt.enemy;
+    let targetable = rt.enabled && e.targetable();
+    let enemy_turn = Quat::from_rotation_y(e.yaw);
+    let enemy_at = Vec3::from_array(e.position);
+    let ec = &rt.clips.0[&e.motion];
+    let bones = &ec.bones[(e.motion_tick as usize).min(ec.bones.len() - 1)];
+    let body: Vec<(Vec3, f32, bool)> = rt
+        .body
+        .iter()
+        .filter_map(|&(b, offset, r, high)| {
+            let m = bones.get(&b)?;
+            Some((enemy_at + enemy_turn * m.transform_point3(offset), r, high))
+        })
+        .collect();
+    let view = CombatView {
+        tick,
+        sora_at,
+        sora_turn,
+        enemy_at,
+        enemy_turn,
+        frame,
+        cp,
+        targetable,
+        body: &body,
+        blades: &blades,
+    };
+    let (mut hit, mut guards) = weapon_volumes(&view, rt, action_started, sora_attack, move_runner);
+    spell_volumes(&view, magic, rt, &mut guards, &mut hit);
+    // The enemy's record advances once a tick (FUN_1403cf4b0), like Sora's.
+    let in_damage_motion = (10..=39).contains(&player.motion_id(clips));
+    vitals.record.tick(1., in_damage_motion);
+    rt.enemy.record.tick(1., false);
+    if let Some((instance, ..)) = &hit {
+        // The volume hit an actor: it no longer tests the map (wall_hit.rs).
+        wall.struck(*instance);
+    }
+    enemy_takes_hit(
+        &view,
+        hit,
+        rt,
+        player,
+        vitals,
+        move_runner,
+        effect_queue,
+        drive,
+        sound_at,
+        magic,
+        fx_calls,
+        log,
+    );
+    let _ = params;
+    let (sora_hit, clash, from_shadow) = claws_on_sora(&view, rt, player, vitals, &guards);
+    clash_lands(
+        tick,
+        clash,
+        from_shadow,
+        rt,
+        magic,
+        vitals,
+        player,
+        clips,
+        effect_queue,
+        action_started,
+        log,
+    );
+    vitals.invulnerable = (vitals.invulnerable - 1.).max(0.);
+    if debug_blow && vitals.hp > 0 {
+        // Reaction 4 with KB1 and KB2 both 0 (the SSTM blow), away from
+        // the enemy; no damage.
+        let d = ((sora_at - enemy_at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
+        let hit = player::Hit {
+            reaction: 4,
+            original: 4,
+            direction: [d.x, d.z],
+            high: true,
+            knockback: [0, 0],
+        };
+        let started = player.react(&hit, &rt.enemy.sstm, clips);
+        if started.is_some() {
+            *action_started = tick;
+        }
+        let record = serde_json::json!({"event":"sora_blow_debug","tick":tick,
+            "reaction":format!("{started:?}")});
+        if let Some(file) = log.as_mut() {
+            let _ = serde_json::to_writer(&mut *file, &record);
+            let _ = std::io::Write::write_all(file, b"\n");
+        }
+    }
+    // Aerial Recovery's range 27 (obj+0x18c bit 22) takes no damage.
+    if player.range_invulnerable(clips) || cheats.invincible {
+        vitals.invulnerable = vitals.invulnerable.max(1.);
+    }
+    sora_takes_claw(
+        &view,
+        sora_hit,
+        in_damage_motion,
+        vitals,
+        rt,
+        player,
+        clips,
+        sound_at,
+        effect_queue,
+        hero_hit_tick,
+        action_started,
+        log,
+    );
     if vitals.hp == 0 {
         vitals.ko_ticks += 1;
         if vitals.ko_ticks >= 120 {
