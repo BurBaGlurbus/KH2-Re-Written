@@ -425,6 +425,10 @@ pub struct Timer {
     /// FUN_1403fa560). [O] The timer's warning sound (+0x34) is 0 from its
     /// record and no native sets it, so the warning is silent.
     pub warned: bool,
+    /// How many times the warning slot has asked the clock's readout for
+    /// its warning look (FUN_1403fa560 -> FUN_14017aef0, on every call,
+    /// whatever bit 3 holds). The readout takes the look when this moves.
+    pub warn_looks: u32,
 }
 
 /// The clock's time-up signal (FUN_1401571b0).
@@ -845,6 +849,7 @@ impl Teamwork {
     pub fn warn_timer(&mut self, index: i32) {
         let t = &mut self.timer;
         if index == 0 && t.defined {
+            t.warn_looks = t.warn_looks.wrapping_add(1);
             warning_on(&mut t.warned, t.shown, 0, &mut self.sounds);
         }
     }

@@ -31,6 +31,13 @@ pub struct Readout {
     fixed: Option<u32>,
     /// Shown this frame and not yet placed.
     fresh: bool,
+    /// The mission timer's warning calls as of the last frame
+    /// ([`enemy::world::Timer::warn_looks`]); calls made before this readout
+    /// was shown do not reach it (its show sets the usual look).
+    warn_seen: u32,
+    /// Frames since the clock's warning look was set (FUN_14018d0e0); the
+    /// stopwatch's readout never takes it.
+    warned: Option<u32>,
 }
 
 fn side_of(side: u8) -> Side {
@@ -64,6 +71,8 @@ impl Readout {
             whole,
             fixed,
             fresh: true,
+            warn_seen: 0,
+            warned: None,
         }
     }
 
@@ -77,6 +86,20 @@ impl Readout {
         let target = slots.stack(self.slot, self.side as usize);
         visual::hud_slots::ease(&mut self.y, &mut self.whole, target);
         self.age = self.age.saturating_add(1);
+        if let Some(a) = self.warned.as_mut() {
+            *a = a.saturating_add(1);
+        }
+    }
+
+    /// FUN_14017aef0: each call of the mission timer's warning slot puts the
+    /// clock's readout in its warning look, from the look's first frame.
+    fn follow_warning(&mut self, calls: u32) -> bool {
+        if self.fixed.is_some() || calls == self.warn_seen {
+            return false;
+        }
+        self.warn_seen = calls;
+        self.warned = Some(0);
+        true
     }
 
     /// The sprites, the clock's `frames` unless it is the stopwatch.
@@ -88,6 +111,7 @@ impl Readout {
             ticks,
             self.age,
             self.whole as f32,
+            self.warned,
         )
     }
 
@@ -161,7 +185,12 @@ pub fn update(game: &mut Game, hud: &mut Hud) {
         slots,
         ..
     } = hud;
+    let warn_looks = enemy_script::fighters_teamwork()
+        .lock()
+        .map(|t| t.timer.warn_looks)
+        .unwrap_or_default();
     let mut shown = Vec::new();
+    let mut warned = false;
     for (kind, r) in [("timer", mission_timer), ("watch", mission_watch)] {
         let Some(r) = r.as_mut() else {
             continue;
@@ -169,13 +198,19 @@ pub fn update(game: &mut Game, hud: &mut Hud) {
         if std::mem::take(&mut r.fresh) {
             r.whole = slots.stack(r.slot, r.side as usize);
             r.y = r.whole as f32;
+            r.warn_seen = warn_looks;
             shown.push(
                 serde_json::json!({"kind":kind,"slot":r.slot,"side":r.side as u8,
                 "y":r.whole,"frames":r.fixed}),
             );
         } else {
             r.step(slots);
+            warned |= r.follow_warning(warn_looks);
         }
+    }
+    if warned {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"mission_timer_warning_look","tick":tick}));
     }
     for s in shown {
         let tick = game.tick;
