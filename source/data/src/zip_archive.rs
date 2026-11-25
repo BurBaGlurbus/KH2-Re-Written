@@ -26,15 +26,18 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([b[at], b[at + 1]])
+    // Every caller checks the length first, so this is in range.
+    crate::bytes::u16_le(b, at).unwrap_or_default()
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // Every caller checks the length first, so this is in range.
+    crate::bytes::u32_le(b, at).unwrap_or_default()
 }
 
 fn u64_at(b: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
+    // Every caller checks the length first, so this is in range.
+    crate::bytes::u64_le(b, at).unwrap_or_default()
 }
 
 /// One file of an archive.

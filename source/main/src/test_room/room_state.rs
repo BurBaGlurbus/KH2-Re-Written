@@ -25,7 +25,6 @@ use player::follow_camera::FollowCamera;
 use player::{Action, Clips, Params, follow_camera, magic};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use visual::controller::Pad;
@@ -940,14 +939,7 @@ impl Game {
     }
 
     pub fn event(&mut self, value: serde_json::Value) {
-        if let Some(log) = &mut self.log {
-            // The line goes to the file in one write (the file is not
-            // buffered; written piecemeal, a line took dozens of calls).
-            let mut line = serde_json::to_vec(&value).expect("test room log write");
-            line.push(b'\n');
-            log.write_all(&line).expect("test room log write");
-            log.flush().expect("test room log flush");
-        }
+        crate::event_log::write_to(&mut self.log, &value);
     }
 }
 

@@ -17,7 +17,6 @@ use data::{
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::Write,
     path::PathBuf,
 };
 
@@ -44,9 +43,7 @@ struct Inspector {
 }
 impl Inspector {
     fn event(&mut self, value: serde_json::Value) {
-        serde_json::to_writer(&mut self.log, &value).expect("private inspector log write");
-        writeln!(self.log).expect("private inspector log newline");
-        self.log.flush().expect("private inspector log flush");
+        crate::event_log::write(&mut self.log, &value);
     }
 }
 fn run(args: Vec<PathBuf>) -> Result<AppExit, Box<dyn std::error::Error>> {

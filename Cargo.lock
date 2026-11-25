@@ -2040,6 +2040,7 @@ dependencies = [
  "flate2",
  "image",
  "lewton",
+ "save",
  "serde",
  "serde_json",
  "sha2",

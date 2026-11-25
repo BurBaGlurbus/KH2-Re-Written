@@ -18,17 +18,13 @@ impl std::error::Error for ArdError {}
 type Result<T> = std::result::Result<T, ArdError>;
 
 fn u16_at(d: &[u8], o: usize) -> Result<u16> {
-    d.get(o..o + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or(ArdError("ard read past end"))
+    crate::bytes::u16_le(d, o).ok_or(ArdError("ard read past end"))
 }
 fn i16_at(d: &[u8], o: usize) -> Result<i16> {
     u16_at(d, o).map(|v| v as i16)
 }
 fn u32_at(d: &[u8], o: usize) -> Result<u32> {
-    d.get(o..o + 4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-        .ok_or(ArdError("ard read past end"))
+    crate::bytes::u32_le(d, o).ok_or(ArdError("ard read past end"))
 }
 fn f32x3(d: &[u8], o: usize) -> Result<[f32; 3]> {
     Ok([

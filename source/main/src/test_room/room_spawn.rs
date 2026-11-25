@@ -19,6 +19,7 @@ use super::{
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::ecs::system::SystemParam;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -848,21 +849,38 @@ pub fn spawn_room(
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn setup(
-    mut commands: Commands,
-    mut startup: ResMut<Startup>,
-    mut game: ResMut<Game>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut plain_materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    talk: Option<ResMut<Talk>>,
-    mut frame: ResMut<Ui2dFrame>,
-    windows: Query<&Window>,
-    area: Option<Res<AreaRes>>,
-    mut layout_materials: ResMut<Assets<visual::overlay::LayoutMaterial>>,
-) {
+/// `setup`'s system parameters.
+#[derive(SystemParam)]
+pub struct SetupParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    startup: ResMut<'w, Startup>,
+    game: ResMut<'w, Game>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    plain_materials: ResMut<'w, Assets<StandardMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    talk: Option<ResMut<'w, Talk>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    windows: Query<'w, 's, &'static Window>,
+    area: Option<Res<'w, AreaRes>>,
+    layout_materials: ResMut<'w, Assets<visual::overlay::LayoutMaterial>>,
+}
+
+pub fn setup(params: SetupParams) {
+    let SetupParams {
+        mut commands,
+        mut startup,
+        mut game,
+        mut meshes,
+        mut materials,
+        mut plain_materials,
+        mut images,
+        talk,
+        mut frame,
+        windows,
+        area,
+        mut layout_materials,
+    } = params;
     let room = startup.room.take().expect("room retained for setup");
     let mut compose = Compose {
         scene: Handle::default(),

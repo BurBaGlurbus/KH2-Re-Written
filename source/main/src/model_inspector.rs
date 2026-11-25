@@ -26,7 +26,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
-    io::Write,
     path::PathBuf,
 };
 
@@ -67,9 +66,7 @@ struct Inspector {
 }
 impl Inspector {
     fn event(&mut self, value: serde_json::Value) {
-        serde_json::to_writer(&mut self.log, &value).expect("private model log write");
-        writeln!(self.log).expect("private model log newline");
-        self.log.flush().expect("private model log flush");
+        crate::event_log::write(&mut self.log, &value);
     }
     fn tour_state(&mut self) {
         let mut remaining = self.step;
@@ -82,16 +79,17 @@ impl Inspector {
                 self.pose = choice / (model.uv_profile_count() * model.texture_modes().len());
                 self.uv = (choice / model.texture_modes().len()) % model.uv_profile_count();
                 self.texture_mode = choice % model.texture_modes().len();
-                self.part = (remaining % 4 == 3).then(|| {
+                self.part = if remaining % 4 == 3 {
                     model
                         .parts
                         .iter()
                         .enumerate()
                         .filter(|(_, p)| !p.indices.is_empty())
                         .max_by_key(|(_, p)| p.cross_part_corners)
-                        .unwrap()
-                        .0
-                });
+                        .map(|(ordinal, _)| ordinal)
+                } else {
+                    None
+                };
                 (self.direction, self.up) = axes(remaining % 4);
                 self.zoom = 1.0;
                 self.dirty = true;
@@ -100,7 +98,9 @@ impl Inspector {
             }
             remaining -= count;
         }
-        panic!("bounded model tour state");
+        // A step past the last view: nothing left to show.
+        eprintln!("Model tour step {} is past the last view", self.step);
+        self.dirty = false;
     }
 }
 fn axes(view: usize) -> (Vec3, Vec3) {
@@ -283,7 +283,7 @@ fn controls(
         exit.write(if complete {
             AppExit::Success
         } else {
-            AppExit::Error(std::num::NonZeroU8::new(1).unwrap())
+            AppExit::Error(std::num::NonZeroU8::MIN)
         });
     }
     if state.tour || state.pending {
@@ -416,7 +416,8 @@ fn refresh(
         let Some(VertexAttributeValues::Float32x3(actual_positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
-            panic!("mesh position attribute");
+            eprintln!("Model part {ordinal}: the mesh has no position attribute");
+            continue;
         };
         let words: Vec<[u32; 3]> = actual_positions
             .iter()
@@ -428,9 +429,12 @@ fn refresh(
             serde_json::json!({"part":ordinal,"source":part,"rgb":rgb,"mesh_position_bits":words});
         if let Some(set) = &model.textures {
             let route = &model.texture_routes[state.uv].parts[ordinal];
-            let binding = set
+            let Ok(binding) = set
                 .bind(route.environment_ordinal, mode)
-                .expect("admitted texture binding");
+                .inspect_err(|e| eprintln!("Model part {ordinal}: no texture binding: {e}"))
+            else {
+                continue;
+            };
             if mode != TextureMode::PartColors {
                 mesh.insert_attribute(
                     Mesh::ATTRIBUTE_UV_0,
@@ -440,17 +444,16 @@ fn refresh(
                         .map(|uv| uv.map(f32::from_bits))
                         .collect::<Vec<_>>(),
                 );
-                let Some(VertexAttributeValues::Float32x2(uvs)) =
+                if let Some(VertexAttributeValues::Float32x2(uvs)) =
                     mesh.attribute(Mesh::ATTRIBUTE_UV_0)
-                else {
-                    panic!("mesh UV attribute")
-                };
-                observation["mesh_uv_bits"] = serde_json::to_value(
-                    uvs.iter()
-                        .map(|uv| uv.map(f32::to_bits))
-                        .collect::<Vec<_>>(),
-                )
-                .unwrap();
+                {
+                    observation["mesh_uv_bits"] = serde_json::to_value(
+                        uvs.iter()
+                            .map(|uv| uv.map(f32::to_bits))
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap_or_default();
+                }
                 if let Some(image_index) = binding.image_index {
                     let image = &set.images[image_index];
                     let level = &image.levels[0];
@@ -472,26 +475,23 @@ fn refresh(
                             images.add(image)
                         })
                         .clone();
-                    observation["image"] = serde_json::to_value(image).unwrap();
-                    observation["image_upload_input_sha256"] = format!(
-                        "{:x}",
-                        Sha256::digest(images.get(&handle).unwrap().data.as_ref().unwrap())
-                    )
-                    .into();
-                    observation["uploaded_mip_count"] = images
-                        .get(&handle)
-                        .unwrap()
-                        .texture_descriptor
-                        .mip_level_count
-                        .into();
+                    observation["image"] = serde_json::to_value(image).unwrap_or_default();
+                    if let Some(uploaded) = images.get(&handle) {
+                        if let Some(data) = uploaded.data.as_ref() {
+                            observation["image_upload_input_sha256"] =
+                                format!("{:x}", Sha256::digest(data)).into();
+                        }
+                        observation["uploaded_mip_count"] =
+                            uploaded.texture_descriptor.mip_level_count.into();
+                    }
                     texture_handle = Some(handle);
                     rgb = [255; 3];
                 } else {
                     rgb = [255, 0, 255];
                 }
             }
-            observation["texture_binding"] = serde_json::to_value(binding).unwrap();
-            observation["rgb"] = serde_json::to_value(rgb).unwrap();
+            observation["texture_binding"] = serde_json::to_value(binding).unwrap_or_default();
+            observation["rgb"] = serde_json::to_value(rgb).unwrap_or_default();
         }
         rendered.push(observation);
         let mesh = meshes.add(mesh);
@@ -517,12 +517,14 @@ fn refresh(
         "source_position_bits":pose.position_bits,"center":center,"radius":radius,"part":state.part,
         "direction":state.direction.to_array(),"up":state.up.to_array(),"zoom":state.zoom,"rendered":rendered});
     if model.textures.is_some() {
-        metadata["texture_mode"] = serde_json::to_value(mode).unwrap();
+        metadata["texture_mode"] = serde_json::to_value(mode).unwrap_or_default();
         metadata["uv_profile"] =
-            serde_json::to_value(model.texture_routes[state.uv].profile).unwrap();
+            serde_json::to_value(model.texture_routes[state.uv].profile).unwrap_or_default();
     }
-    let (mut transform, mut projection, no_indirect_drawing) =
-        cameras.single_mut().expect("research model camera");
+    let Ok((mut transform, mut projection, no_indirect_drawing)) = cameras.single_mut() else {
+        eprintln!("Model viewer: no camera");
+        return;
+    };
     assert_eq!(
         no_indirect_drawing, state.direct_draw,
         "inspection camera drawing mode"
@@ -532,7 +534,11 @@ fn refresh(
     if let Projection::Orthographic(p) = &mut *projection {
         p.scale = state.zoom;
     }
-    windows.single_mut().expect("research model window").title = if model.textures.is_some() {
+    let Ok(mut window) = windows.single_mut() else {
+        eprintln!("Model viewer: no window");
+        return;
+    };
+    window.title = if model.textures.is_some() {
         format!(
             "QUARANTINED model {}/{} | {:?} | T texture {:?}; U UV {:?} | part {:?} | P pose; Space part; 1/2/3 axes; I/J/K/L orbit; +/-; F fit; Esc",
             state.item + 1,
@@ -579,12 +585,24 @@ fn finish(
         let path = state.paths[state.step].clone();
         state.pending = true;
         commands.spawn(Screenshot::primary_window()).observe(move |event: On<ScreenshotCaptured>, mut state: ResMut<Inspector>| {
-            let dynamic = event.image.clone().try_into_dynamic().expect("model GPU screenshot conversion");
-            let rgba = dynamic.to_rgba8();
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&path).expect("new private model capture");
-            dynamic.write_to(&mut file, image::ImageFormat::Png).expect("private model capture encode");
-            file.sync_all().expect("private model capture flush");
             let frames = state.frames; let step = state.step;
+            let saved = (|| -> Result<_, Box<dyn std::error::Error>> {
+                let dynamic = event.image.clone().try_into_dynamic()?;
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+                dynamic.write_to(&mut file, image::ImageFormat::Png)?;
+                file.sync_all()?;
+                Ok(dynamic.to_rgba8())
+            })();
+            let rgba = match saved {
+                Ok(rgba) => rgba,
+                Err(e) => {
+                    // The tour goes on; the log records the missing picture.
+                    state.event(serde_json::json!({"event":"capture_failed","step":step,"frames":frames,"error":e.to_string()}));
+                    state.pending = false; state.captured += 1;
+                    if state.tour && state.captured < state.paths.len() { state.step += 1; state.tour_state(); }
+                    return;
+                }
+            };
             state.event(serde_json::json!({"event":"captured","step":step,"frames":frames,
                 "file":path.file_name().and_then(|name|name.to_str()),"width":rgba.width(),"height":rgba.height(),
                 "pixels_sha256":format!("{:x}",Sha256::digest(rgba.as_raw()))}));
@@ -602,7 +620,7 @@ fn finish(
         exit.write(if complete {
             AppExit::Success
         } else {
-            AppExit::Error(std::num::NonZeroU8::new(1).unwrap())
+            AppExit::Error(std::num::NonZeroU8::MIN)
         });
     }
 }

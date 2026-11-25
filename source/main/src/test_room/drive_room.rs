@@ -14,6 +14,7 @@ use super::room_enemy::enemy_targets;
 use super::room_load::{bar_entry, ensure_attack_rows, player_params};
 use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
 use super::{boss, character_kit, drive_fx, party_room, summon};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::probe_source::ProbeSource;
 use data::{command_table, path_lookup::Library, sklt};
@@ -2489,22 +2490,41 @@ pub struct SecondHand;
 #[derive(Component)]
 pub struct SecondPart(usize);
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    game: ResMut<'w, Game>,
+    roots: Query<'w, 's, Entity, With<SoraRoot>>,
+    hands: Query<'w, 's, Entity, (With<WeaponRoot>, Without<SoraRoot>)>,
+    parts: Query<'w, 's, Entity, ModelParts>,
+    seconds:
+        Query<'w, 's, (Entity, &'static mut Transform, &'static mut Visibility), With<SecondHand>>,
+    second_parts: Query<'w, 's, (&'static SecondPart, &'static Mesh3d)>,
+    second_skins:
+        Query<'w, 's, &'static mut visual::skin::SkinPose, (With<SecondHand>, Without<SoraRoot>)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    imported: Query<'w, 's, Entity, With<crate::imported_model::ImportedPart>>,
+}
+
 /// Rebuilds Sora's model after a kit swap, and poses the second Keyblade.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    mut commands: Commands,
-    mut game: ResMut<Game>,
-    roots: Query<Entity, With<SoraRoot>>,
-    hands: Query<Entity, (With<WeaponRoot>, Without<SoraRoot>)>,
-    parts: Query<Entity, ModelParts>,
-    mut seconds: Query<(Entity, &mut Transform, &mut Visibility), With<SecondHand>>,
-    second_parts: Query<(&SecondPart, &Mesh3d)>,
-    mut second_skins: Query<&mut visual::skin::SkinPose, (With<SecondHand>, Without<SoraRoot>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    imported: Query<Entity, With<crate::imported_model::ImportedPart>>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        mut commands,
+        mut game,
+        roots,
+        hands,
+        parts,
+        mut seconds,
+        second_parts,
+        mut second_skins,
+        mut meshes,
+        mut materials,
+        mut images,
+        imported,
+    } = params;
     let Some(form) = game.drive.as_mut().and_then(|d| d.respawn.take()) else {
         // The second Keyblade follows slot 1's joint.
         let clip = game.poses[&game.sora.player.pose_key()];

@@ -468,15 +468,11 @@ pub fn patch(old: &[u8], programs: &[(i16, Vec<u8>)]) -> io::Result<Vec<u8>> {
 }
 
 fn i32_at(b: &[u8], at: usize) -> Parsed<i32> {
-    b.get(at..at + 4)
-        .map(|w| i32::from_le_bytes(w.try_into().unwrap()))
-        .ok_or_else(|| "the script ends early".to_owned())
+    crate::bytes::i32_le(b, at).ok_or_else(|| "the script ends early".to_owned())
 }
 
 fn i16_at(b: &[u8], at: usize) -> Parsed<i16> {
-    b.get(at..at + 2)
-        .map(|w| i16::from_le_bytes([w[0], w[1]]))
-        .ok_or_else(|| "the script ends early".to_owned())
+    crate::bytes::i16_le(b, at).ok_or_else(|| "the script ends early".to_owned())
 }
 
 fn name_at(b: &[u8], at: usize, len: usize) -> Parsed<String> {

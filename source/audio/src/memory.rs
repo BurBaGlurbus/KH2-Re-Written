@@ -12,6 +12,8 @@
 mod system {
     use std::ffi::c_void;
 
+    // SAFETY: the signatures match the Win32 documentation of
+    // GetCurrentProcess and K32EmptyWorkingSet (psapi.h).
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
@@ -31,6 +33,8 @@ mod system {
         avail_extended: u64,
     }
 
+    // SAFETY: the signature and `MemoryStatusEx` (repr(C)) match the Win32
+    // documentation of GlobalMemoryStatusEx and MEMORYSTATUSEX.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
@@ -53,6 +57,8 @@ mod system {
         ok.then_some(s.total_phys)
     }
 
+    // SAFETY: the signature matches the Win32 documentation of
+    // GetAsyncKeyState (winuser.h).
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetAsyncKeyState(key: i32) -> i16;
@@ -64,6 +70,8 @@ mod system {
         unsafe { GetAsyncKeyState(VK_SHIFT) < 0 }
     }
 
+    // SAFETY: the signatures match the Win32 documentation of
+    // GetCurrentThread and SetThreadPriority (processthreadsapi.h).
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentThread() -> *mut c_void;

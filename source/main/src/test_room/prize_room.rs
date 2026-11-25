@@ -18,10 +18,7 @@ const BOX_RADIUS: f32 = 30.;
 
 /// One line of the unattended log.
 pub fn log_event(log: &mut Option<std::fs::File>, record: serde_json::Value) {
-    if let Some(file) = log.as_mut() {
-        let _ = serde_json::to_writer(&mut *file, &record);
-        let _ = std::io::Write::write_all(file, b"\n");
-    }
+    crate::event_log::write_to(log, &record);
 }
 
 /// The unattended `--prize-tour`: one prize of every kind lands in a ring

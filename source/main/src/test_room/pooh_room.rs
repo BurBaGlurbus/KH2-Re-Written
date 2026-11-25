@@ -18,6 +18,7 @@ use super::room_state::{CameraRig, Game};
 use super::{
     boss, carpet_room, drive_room, enemy_gallery, minigame_room, party_room, skateboard_room,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use minigame::course::{
     data::Node,
@@ -2504,20 +2505,37 @@ fn rescue_tick(
     }
 }
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    pooh: ResMut<'w, Pooh>,
+    gallery: Res<'w, enemy_gallery::EnemyGallery>,
+    root: Option<Res<'w, SceneRoot>>,
+    parts:
+        Query<'w, 's, (Entity, &'static BalloonPart, &'static mut Transform), Without<AnimHolder>>,
+    holders:
+        Query<'w, 's, (Entity, &'static AnimHolder, &'static mut Transform), Without<BalloonPart>>,
+    anim_parts: Query<'w, 's, (&'static AnimPart, &'static Mesh3d)>,
+}
+
 /// Draws the balloons where the game has them.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut pooh: ResMut<Pooh>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
-    root: Option<Res<SceneRoot>>,
-    mut parts: Query<(Entity, &BalloonPart, &mut Transform), Without<AnimHolder>>,
-    mut holders: Query<(Entity, &AnimHolder, &mut Transform), Without<BalloonPart>>,
-    anim_parts: Query<(&AnimPart, &Mesh3d)>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        mut commands,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut pooh,
+        gallery,
+        root,
+        mut parts,
+        mut holders,
+        anim_parts,
+    } = params;
     let Some(root) = root else { return };
     // (object entry, game-space position) of each drawn object.
     let mut balloons: Vec<(u32, [f32; 3])> = pooh

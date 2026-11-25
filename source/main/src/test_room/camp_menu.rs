@@ -15,6 +15,7 @@ use super::{
     journal_tour, magic_room, mickey, minigame_room, mission_choice, party_room, reaction_command,
     settings_room, shop_room, status_forms, tutorial_pause, world_menu_room,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::probe_source::ProbeSource;
 use std::collections::HashMap;
@@ -421,28 +422,49 @@ pub fn field_running(
                 && game_over.is_none_or(|g| g.field_runs()))
 }
 
+/// `camp_tick`'s system parameters.
+#[derive(SystemParam)]
+pub struct CampTickParams<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
+    camp: Option<ResMut<'w, CampRes>>,
+    game: ResMut<'w, Game>,
+    audio: ResMut<'w, Audio>,
+    hud: Option<ResMut<'w, Hud>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    images: ResMut<'w, Assets<Image>>,
+    settings: ResMut<'w, settings_room::SettingsRes>,
+    debug: Res<'w, debug_menu::DebugMenu>,
+    controls: Res<'w, input::Controls>,
+    area: Option<Res<'w, AreaRes>>,
+    tutorial: Option<Res<'w, field_tutorial::FieldTutorial>>,
+    tutorial_pause: Option<Res<'w, tutorial_pause::TutorialPause>>,
+    game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
 /// START (logical 0x2 in the field's pad mode) opens the camp
 /// (FUN_1401572b0 → FUN_1402e4950(0)); while it runs the field is not
 /// stepped, the menu reads pad mode 7 and the frame counter keeps going.
-#[allow(clippy::too_many_arguments)]
-pub fn camp_tick(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<(&Gamepad, Option<&Name>)>,
-    camp: Option<ResMut<CampRes>>,
-    mut game: ResMut<Game>,
-    mut audio: ResMut<Audio>,
-    mut hud: Option<ResMut<Hud>>,
-    mut frame: ResMut<Ui2dFrame>,
-    mut images: ResMut<Assets<Image>>,
-    mut settings: ResMut<settings_room::SettingsRes>,
-    debug: Res<debug_menu::DebugMenu>,
-    controls: Res<input::Controls>,
-    area: Option<Res<AreaRes>>,
-    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
-    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
-    game_settings: Option<Res<crate::game_settings::GameSettings>>,
-) {
+pub fn camp_tick(params: CampTickParams) {
+    let CampTickParams {
+        keys,
+        mouse,
+        pads,
+        camp,
+        mut game,
+        mut audio,
+        mut hud,
+        mut frame,
+        mut images,
+        mut settings,
+        debug,
+        controls,
+        area,
+        tutorial,
+        tutorial_pause,
+        game_settings,
+    } = params;
     let Some(mut c) = camp else { return };
     let c = &mut *c;
     // FUN_1401572b0: while a system tutorial has pushed its pause definition,

@@ -18,17 +18,13 @@ fn invalid(m: &str) -> io::Error {
 }
 
 pub fn u32_at(b: &[u8], at: usize) -> io::Result<u32> {
-    b.get(at..at + 4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-        .ok_or_else(|| invalid("effect data truncated"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(b, at), "effect data truncated")
 }
 pub fn i32_at(b: &[u8], at: usize) -> io::Result<i32> {
     u32_at(b, at).map(|v| v as i32)
 }
 pub fn i16_at(b: &[u8], at: usize) -> io::Result<i16> {
-    b.get(at..at + 2)
-        .map(|w| i16::from_le_bytes([w[0], w[1]]))
-        .ok_or_else(|| invalid("effect data truncated"))
+    crate::bytes::or_invalid(crate::bytes::i16_le(b, at), "effect data truncated")
 }
 pub fn f32_at(b: &[u8], at: usize) -> io::Result<f32> {
     u32_at(b, at).map(f32::from_bits)

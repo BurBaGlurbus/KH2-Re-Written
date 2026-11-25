@@ -7,6 +7,7 @@ use super::{
     enemy_catalog::{Catalog, Kind},
     spawn_model, spawn_skinned_model,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::{model_pose::ModelPose, motion, motion_eval, probe_source::ProbeSource};
 use std::sync::Arc;
@@ -595,21 +596,52 @@ impl EnemyGallery {
     }
 }
 
+/// `service`'s system parameters.
+#[derive(SystemParam)]
+pub struct ServiceParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    gallery: ResMut<'w, EnemyGallery>,
+    world: Option<Res<'w, SceneRoot>>,
+    area: Option<Res<'w, AreaRes>>,
+    parts: Query<
+        'w,
+        's,
+        (
+            &'static GalleryPart,
+            &'static Mesh3d,
+            &'static MeshMaterial3d<FogMaterial>,
+        ),
+    >,
+    skeletons: Query<
+        'w,
+        's,
+        (
+            &'static GallerySkeleton,
+            &'static Mesh3d,
+            &'static MeshMaterial3d<FogMaterial>,
+        ),
+    >,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    game: Option<ResMut<'w, super::Game>>,
+}
+
 /// Load requests run on the app thread through the validated source reader.
 /// Each spawn gets independent meshes; live actors of a kind share CPU data.
-#[allow(clippy::too_many_arguments)]
-pub fn service(
-    mut commands: Commands,
-    mut gallery: ResMut<EnemyGallery>,
-    world: Option<Res<SceneRoot>>,
-    area: Option<Res<AreaRes>>,
-    parts: Query<(&GalleryPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
-    skeletons: Query<(&GallerySkeleton, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut game: Option<ResMut<super::Game>>,
-) {
+pub fn service(params: ServiceParams) {
+    let ServiceParams {
+        mut commands,
+        mut gallery,
+        world,
+        area,
+        parts,
+        skeletons,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut game,
+    } = params;
     if let Some(world) = world.as_ref() {
         gallery.observe_location((
             world.0,

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::area;
 use crate::area::{AreaSource, LoadedArea, MapWorld};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::sprite_sequence;
 use player::follow_camera::FollowCamera;
@@ -545,23 +546,39 @@ pub fn transition_time(area: Option<Res<AreaRes>>, mut time: ResMut<Time<Virtual
     }
 }
 
+/// `area_transition`'s system parameters.
+#[derive(SystemParam)]
+pub struct AreaTransitionParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    game: ResMut<'w, Game>,
+    rig: ResMut<'w, CameraRig>,
+    area: Option<ResMut<'w, AreaRes>>,
+    root: Option<Res<'w, SceneRoot>>,
+    parts: Query<'w, 's, Entity, With<RoomPart>>,
+    hud: Option<Res<'w, Hud>>,
+    trim: ResMut<'w, visual::low_cost::WorkingSetTrim>,
+}
+
 /// Loads the area an exit asked for and swaps the room, the collision, the
 /// camera collision and Sora's placement (FUN_140152a90 → FUN_140152be0 →
 /// FUN_140152680; the iris presentation is not drawn yet).
-#[allow(clippy::too_many_arguments)]
-pub fn area_transition(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut game: ResMut<Game>,
-    mut rig: ResMut<CameraRig>,
-    area: Option<ResMut<AreaRes>>,
-    root: Option<Res<SceneRoot>>,
-    parts: Query<Entity, With<RoomPart>>,
-    hud: Option<Res<Hud>>,
-    mut trim: ResMut<visual::low_cost::WorkingSetTrim>,
-) {
+pub fn area_transition(params: AreaTransitionParams) {
+    let AreaTransitionParams {
+        mut commands,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut game,
+        mut rig,
+        area,
+        root,
+        parts,
+        hud,
+        mut trim,
+    } = params;
     let (Some(mut area), Some(root)) = (area, root) else {
         return;
     };

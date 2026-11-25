@@ -24,6 +24,7 @@ use super::{
     prize_room, unlock_all, world_player_tour,
 };
 use crate::area;
+use bevy::ecs::system::SystemParam;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -2303,25 +2304,44 @@ fn play_sounds(sounds: &[u32], audio: Option<&mut Audio>, game: &mut Game) {
     }
 }
 
+/// `tick`'s system parameters.
+#[derive(SystemParam)]
+pub struct TickParams<'w, 's> {
+    keys: ResMut<'w, ButtonInput<KeyCode>>,
+    key_events: MessageReader<'w, 's, KeyboardInput>,
+    time: Res<'w, Time>,
+    real: Res<'w, Time<Real>>,
+    clock: Res<'w, visual::smoothing::TickClock>,
+    pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
+    menu: ResMut<'w, DebugMenu>,
+    game: ResMut<'w, Game>,
+    area: Option<ResMut<'w, AreaRes>>,
+    camp: Option<ResMut<'w, CampRes>>,
+    hud: Option<ResMut<'w, Hud>>,
+    audio: Option<ResMut<'w, Audio>>,
+    gallery: ResMut<'w, enemy_gallery::EnemyGallery>,
+    gallery_notice: Local<'s, String>,
+}
+
 /// Opens, drives and closes the menu (Update, so presses are not missed
 /// between fixed ticks).
-#[allow(clippy::too_many_arguments)]
-pub fn tick(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut key_events: MessageReader<KeyboardInput>,
-    time: Res<Time>,
-    real: Res<Time<Real>>,
-    clock: Res<visual::smoothing::TickClock>,
-    pads: Query<(&Gamepad, Option<&Name>)>,
-    mut menu: ResMut<DebugMenu>,
-    mut game: ResMut<Game>,
-    mut area: Option<ResMut<AreaRes>>,
-    mut camp: Option<ResMut<CampRes>>,
-    mut hud: Option<ResMut<Hud>>,
-    mut audio: Option<ResMut<Audio>>,
-    mut gallery: ResMut<enemy_gallery::EnemyGallery>,
-    mut gallery_notice: Local<String>,
-) {
+pub fn tick(params: TickParams) {
+    let TickParams {
+        mut keys,
+        mut key_events,
+        time,
+        real,
+        clock,
+        pads,
+        mut menu,
+        mut game,
+        mut area,
+        mut camp,
+        mut hud,
+        mut audio,
+        mut gallery,
+        mut gallery_notice,
+    } = params;
     let typed: Vec<char> = key_events
         .read()
         .filter(|event| event.state == ButtonState::Pressed)

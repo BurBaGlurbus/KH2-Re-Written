@@ -51,9 +51,10 @@ fn invalid(message: &str) -> io::Error {
 }
 
 fn u16_at(body: &[u8], offset: usize) -> io::Result<u16> {
-    body.get(offset..offset + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or_else(|| invalid("TEXA field outside its chunk"))
+    crate::bytes::or_invalid(
+        crate::bytes::u16_le(body, offset),
+        "TEXA field outside its chunk",
+    )
 }
 
 fn offset_at(body: &[u8], at: usize) -> io::Result<usize> {

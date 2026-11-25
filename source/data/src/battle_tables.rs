@@ -9,17 +9,13 @@ fn invalid(m: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.to_owned())
 }
 fn u16_at(b: &[u8], at: usize) -> io::Result<u16> {
-    b.get(at..at + 2)
-        .map(|w| u16::from_le_bytes([w[0], w[1]]))
-        .ok_or_else(|| invalid("battle table truncated"))
+    crate::bytes::or_invalid(crate::bytes::u16_le(b, at), "battle table truncated")
 }
 fn i16_at(b: &[u8], at: usize) -> io::Result<i16> {
     u16_at(b, at).map(|v| v as i16)
 }
 fn u32_at(b: &[u8], at: usize) -> io::Result<u32> {
-    b.get(at..at + 4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-        .ok_or_else(|| invalid("battle table truncated"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(b, at), "battle table truncated")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

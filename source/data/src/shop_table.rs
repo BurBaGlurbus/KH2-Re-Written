@@ -62,8 +62,7 @@ fn truncated() -> io::Error {
 }
 
 fn u16_at(b: &[u8], at: usize) -> io::Result<u16> {
-    let s = b.get(at..at + 2).ok_or_else(truncated)?;
-    Ok(u16::from_le_bytes([s[0], s[1]]))
+    crate::bytes::u16_le(b, at).ok_or_else(truncated)
 }
 
 fn i16_at(b: &[u8], at: usize) -> io::Result<i16> {
@@ -71,8 +70,9 @@ fn i16_at(b: &[u8], at: usize) -> io::Result<i16> {
 }
 
 fn u32_at(b: &[u8], at: usize) -> io::Result<usize> {
-    let s = b.get(at..at + 4).ok_or_else(truncated)?;
-    Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
+    crate::bytes::u32_le(b, at)
+        .map(|v| v as usize)
+        .ok_or_else(truncated)
 }
 
 pub fn read(b: &[u8]) -> io::Result<Table> {

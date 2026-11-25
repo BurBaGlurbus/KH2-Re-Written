@@ -23,6 +23,7 @@ pub mod paint;
 mod test_configs;
 
 use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{FileDragAndDrop, PrimaryWindow};
@@ -1400,19 +1401,34 @@ fn screenshot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update(
-    mut l: ResMut<Launcher>,
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<&Gamepad>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut drops: MessageReader<FileDragAndDrop>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut winit: ResMut<WinitSettings>,
-    mut exit: MessageWriter<AppExit>,
-) {
+/// `update`'s system parameters.
+#[derive(SystemParam)]
+struct UpdateParams<'w, 's> {
+    l: ResMut<'w, Launcher>,
+    time: Res<'w, Time>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    drops: MessageReader<'w, 's, FileDragAndDrop>,
+    windows: Query<'w, 's, &'static mut Window, With<PrimaryWindow>>,
+    winit: ResMut<'w, WinitSettings>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+fn update(params: UpdateParams) {
+    let UpdateParams {
+        mut l,
+        time,
+        keys,
+        mouse,
+        pads,
+        mut wheel,
+        mut drops,
+        mut windows,
+        mut winit,
+        mut exit,
+    } = params;
     let l = &mut *l;
     let dt = time.delta_secs().min(0.1);
     l.now += dt;

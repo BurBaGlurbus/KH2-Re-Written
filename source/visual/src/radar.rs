@@ -53,15 +53,11 @@ pub struct Picture {
 }
 
 fn u16_at(b: &[u8], o: usize) -> io::Result<u16> {
-    b.get(o..o + 2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .ok_or_else(|| invalid("radar picture truncated"))
+    data::bytes::or_invalid(data::bytes::u16_le(b, o), "radar picture truncated")
 }
 
 fn u32_at(b: &[u8], o: usize) -> io::Result<u32> {
-    b.get(o..o + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or_else(|| invalid("radar picture truncated"))
+    data::bytes::or_invalid(data::bytes::u32_le(b, o), "radar picture truncated")
 }
 
 fn invalid(why: &str) -> io::Error {

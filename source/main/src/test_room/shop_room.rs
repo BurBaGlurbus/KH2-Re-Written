@@ -8,6 +8,7 @@ use super::room_sound::Audio;
 use super::room_spawn::spawn_model;
 use super::room_state::Game;
 use super::{game_save, journal_model};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -494,19 +495,34 @@ pub struct ShopPointPart {
     ordinal: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn shop_points(
-    mut commands: Commands,
-    mut points: ResMut<ShopPoints>,
-    game: Res<Game>,
-    camp: Option<Res<CampRes>>,
-    area: Option<Res<AreaRes>>,
-    world: Option<Res<SceneRoot>>,
-    parts: Query<(&ShopPointPart, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-) {
+/// `shop_points`'s system parameters.
+#[derive(SystemParam)]
+pub struct ShopPointsParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    points: ResMut<'w, ShopPoints>,
+    game: Res<'w, Game>,
+    camp: Option<Res<'w, CampRes>>,
+    area: Option<Res<'w, AreaRes>>,
+    world: Option<Res<'w, SceneRoot>>,
+    parts: Query<'w, 's, (&'static ShopPointPart, &'static Mesh3d)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
+pub fn shop_points(params: ShopPointsParams) {
+    let ShopPointsParams {
+        mut commands,
+        mut points,
+        game,
+        camp,
+        area,
+        world,
+        parts,
+        mut meshes,
+        mut materials,
+        mut images,
+    } = params;
     let (Some(area), Some(camp), Some(world)) = (area, camp, world) else {
         return;
     };

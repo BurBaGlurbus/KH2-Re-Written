@@ -13,6 +13,7 @@ use super::room_state::{
 use super::screen_compose::Compose;
 use super::{enemy_gallery, enemy_tour, party_camp_tour, summon};
 use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::fs::OpenOptions;
@@ -95,21 +96,37 @@ pub enum ShownShape {
     Bones(Vec<Mat4>),
 }
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    fixed: Res<'w, Time<Fixed>>,
+    virt: Res<'w, Time<Virtual>>,
+    game: ResMut<'w, Game>,
+    roots: Query<'w, 's, &'static mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
+    hands: Query<'w, 's, (&'static mut Transform, &'static mut Visibility), WeaponOnly>,
+    parts: Query<'w, 's, (&'static SoraPart, &'static Mesh3d)>,
+    weapon_parts: Query<'w, 's, (Entity, &'static WeaponPart, &'static Mesh3d)>,
+    skins: Query<'w, 's, &'static mut visual::skin::SkinPose, With<SoraRoot>>,
+    weapon_skins: Query<'w, 's, &'static mut visual::skin::SkinPose, WeaponOnly>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    shown_target: Local<'s, ShownTarget>,
+}
+
 // Bevy systems take each resource as a parameter.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    fixed: Res<Time<Fixed>>,
-    virt: Res<Time<Virtual>>,
-    mut game: ResMut<Game>,
-    mut roots: Query<&mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
-    mut hands: Query<(&mut Transform, &mut Visibility), WeaponOnly>,
-    parts: Query<(&SoraPart, &Mesh3d)>,
-    weapon_parts: Query<(Entity, &WeaponPart, &Mesh3d)>,
-    mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
-    mut weapon_skins: Query<&mut visual::skin::SkinPose, WeaponOnly>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut shown_target: Local<ShownTarget>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        fixed,
+        virt,
+        mut game,
+        mut roots,
+        mut hands,
+        parts,
+        weapon_parts,
+        mut skins,
+        mut weapon_skins,
+        mut meshes,
+        mut shown_target,
+    } = params;
     if (hooks().draws_soras)(&game) {
         return;
     }
@@ -394,21 +411,37 @@ pub fn present(
     }
 }
 
+/// `finish`'s system parameters.
+#[derive(SystemParam)]
+pub struct FinishParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    overlay: Query<'w, 's, &'static mut Visibility, With<CollisionOverlay>>,
+    game: ResMut<'w, Game>,
+    time: ResMut<'w, Time<Virtual>>,
+    closed: MessageReader<'w, 's, bevy::window::WindowCloseRequested>,
+    exit: MessageWriter<'w, AppExit>,
+    music: Option<Res<'w, MusicRes>>,
+    compose: Option<Res<'w, Compose>>,
+    gallery: Res<'w, enemy_gallery::EnemyGallery>,
+    game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
 // Bevy systems take each resource as a parameter.
-#[allow(clippy::too_many_arguments)]
-pub fn finish(
-    mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut overlay: Query<&mut Visibility, With<CollisionOverlay>>,
-    mut game: ResMut<Game>,
-    mut time: ResMut<Time<Virtual>>,
-    mut closed: MessageReader<bevy::window::WindowCloseRequested>,
-    mut exit: MessageWriter<AppExit>,
-    music: Option<Res<MusicRes>>,
-    compose: Option<Res<Compose>>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
-    game_settings: Option<Res<crate::game_settings::GameSettings>>,
-) {
+pub fn finish(params: FinishParams) {
+    let FinishParams {
+        mut commands,
+        keys,
+        mut overlay,
+        mut game,
+        mut time,
+        mut closed,
+        mut exit,
+        music,
+        compose,
+        gallery,
+        game_settings,
+    } = params;
     // Unattended runs warm up once the music decodes have finished (they
     // compete with the first pipeline compiles).
     let music_ready = music.is_none_or(|m| {

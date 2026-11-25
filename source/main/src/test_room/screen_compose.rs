@@ -6,6 +6,7 @@ use super::field_npcs::{DISSOLVE_FRAMES, Talk};
 use super::room_area::AreaRes;
 use super::room_state::{CameraRig, Game, Hud};
 use super::{drive_room, game_over, settings_room, summon_picture};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
 use data::sprite_sequence;
@@ -209,22 +210,40 @@ fn resize_image(image: &Handle<Image>, [width, height]: [u32; 2], images: &mut A
     }
 }
 
+/// `compose_2d`'s system parameters.
+#[derive(SystemParam)]
+pub struct Compose2dParams<'w, 's> {
+    compose: Option<Res<'w, Compose>>,
+    talk: Option<Res<'w, Talk>>,
+    camp: Option<Res<'w, CampRes>>,
+    area: Option<Res<'w, AreaRes>>,
+    hud: Option<Res<'w, Hud>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    settings: Res<'w, settings_room::SettingsRes>,
+    game: Res<'w, Game>,
+    after: Option<Res<'w, Afterimage>>,
+    game_over: Option<Res<'w, game_over::GameOverRes>>,
+    pictures: Option<Res<'w, summon_picture::Pictures>>,
+    _local: Local<'s, ()>,
+}
+
 /// The scene, then the dissolve snapshot fading out over it, then the HUD
 /// (hidden while the camp is open [inferred]); the camp draws after.
-#[allow(clippy::too_many_arguments)]
-pub fn compose_2d(
-    compose: Option<Res<Compose>>,
-    talk: Option<Res<Talk>>,
-    camp: Option<Res<CampRes>>,
-    area: Option<Res<AreaRes>>,
-    hud: Option<Res<Hud>>,
-    mut frame: ResMut<Ui2dFrame>,
-    settings: Res<settings_room::SettingsRes>,
-    game: Res<Game>,
-    after: Option<Res<Afterimage>>,
-    game_over: Option<Res<game_over::GameOverRes>>,
-    pictures: Option<Res<summon_picture::Pictures>>,
-) {
+pub fn compose_2d(params: Compose2dParams) {
+    let Compose2dParams {
+        compose,
+        talk,
+        camp,
+        area,
+        hud,
+        mut frame,
+        settings,
+        game,
+        after,
+        game_over,
+        pictures,
+        ..
+    } = params;
     let Some(c) = compose else { return };
     // Brightness tints the scene; the HUD setting hides the field HUD. (The
     // colour filters tint the map and the actors, not the effects:

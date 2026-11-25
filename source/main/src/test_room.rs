@@ -1,12 +1,14 @@
-//! Playable source-bound test room: Sora walks/runs, jumps/lands and attacks
-//! with motions read from the selected Steam installation.
+//! The field: the game as it is played. The launcher's play configurations
+//! and the cutscene hand-offs start it as the `room` program; the name
+//! `test_room` is historical (it began as the development room, and its
+//! unattended tours still run here).
 //!
 //! Every launch checks the selected source (executable and indexes rehashed,
-//! each package byte read verified against the full-scan record), then decodes the
-//! room, Sora's model/motion set and his PRTY/SSTM/PTYA records from it. The
-//! controller (`player`) is a test-room profile: data-backed where a
-//! public lead exists, explicit choices elsewhere. It is not a measured
-//! reproduction of the installed game's movement or combat rules.
+//! each package byte read verified against the full-scan record), then decodes
+//! the area, Sora's model and motions, his party and the rules tables from it.
+//! The rules (`player`, `enemy`) follow the executable where they have been
+//! traced; what is not traced yet is an explicit choice, recorded where it
+//! is made.
 pub use crate::area::{self, AreaSource, LoadedArea, MapWorld};
 pub use crate::load_timer::LoadTimer;
 pub use bevy::{

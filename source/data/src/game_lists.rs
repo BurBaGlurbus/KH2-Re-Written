@@ -1191,17 +1191,11 @@ const ATKP_END: &[u8] = &[
 // Place, Soundinfo and Libretto, and their arms of PatchList.
 
 fn u32_at(bytes: &[u8], at: usize) -> io::Result<u32> {
-    bytes
-        .get(at..at + 4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-        .ok_or_else(|| invalid("the table ends early"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(bytes, at), "the table ends early")
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> io::Result<u16> {
-    bytes
-        .get(at..at + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or_else(|| invalid("the table ends early"))
+    crate::bytes::or_invalid(crate::bytes::u16_le(bytes, at), "the table ends early")
 }
 
 /// The record of `fields` at byte `at`.

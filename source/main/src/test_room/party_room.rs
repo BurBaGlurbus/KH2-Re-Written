@@ -1004,10 +1004,7 @@ pub fn push_party(game: &mut Game, tick: u64) {
 }
 
 fn log_event(log: &mut Option<File>, record: serde_json::Value) {
-    if let Some(file) = log.as_mut() {
-        let _ = serde_json::to_writer(&mut *file, &record);
-        let _ = std::io::Write::write_all(file, b"\n");
-    }
+    crate::event_log::write_to(log, &record);
 }
 
 /// One tick of every member: behaviour, the spell acts, then the hits their

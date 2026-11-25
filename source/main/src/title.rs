@@ -341,11 +341,7 @@ impl Session {
     }
 
     fn event(&mut self, value: serde_json::Value) {
-        if let Some(log) = &mut self.log {
-            serde_json::to_writer(&mut *log, &value).expect("title log write");
-            writeln!(log).expect("title log newline");
-            log.flush().expect("title log flush");
-        }
+        crate::event_log::write_to(&mut self.log, &value);
     }
 
     fn play(&mut self, se: u32, cause: &str) {

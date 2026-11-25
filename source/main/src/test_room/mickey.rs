@@ -36,6 +36,7 @@ use super::{
     boss, drive_fx, drive_room, enemy_prepare, fighter, game_save, magic_room, mickey_deck,
     party_room, spell_fx, wall_hit,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::{bar, model_inspection};
 use player::Action;
@@ -1207,26 +1208,47 @@ pub struct LyingRoot;
 #[derive(Component)]
 pub struct LyingPart(usize);
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    game: Res<'w, Game>,
+    world: Option<Res<'w, SceneRoot>>,
+    roots: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static mut Transform,
+            Option<&'static mut visual::skin::SkinPose>,
+        ),
+        With<LyingRoot>,
+    >,
+    parts: Query<'w, 's, (&'static LyingPart, &'static Mesh3d)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    shown: Local<'s, Option<(u64, u64)>>,
+    indices: Local<'s, Vec<Vec<u32>>>,
+}
+
 /// Draws Sora's body lying in Mickey's slot 0xfc while Mickey plays: spawned
 /// from base Sora's model when the turn starts (skinned on the GPU as his
 /// own body is, when it can be), posed by the capture clip each tick, and
 /// freed when he gets up or Mickey falls.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    mut commands: Commands,
-    game: Res<Game>,
-    world: Option<Res<SceneRoot>>,
-    mut roots: Query<
-        (Entity, &mut Transform, Option<&mut visual::skin::SkinPose>),
-        With<LyingRoot>,
-    >,
-    parts: Query<(&LyingPart, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut shown: Local<Option<(u64, u64)>>,
-    mut indices: Local<Vec<Vec<u32>>>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        mut commands,
+        game,
+        world,
+        mut roots,
+        parts,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut shown,
+        mut indices,
+    } = params;
     let Some(l) = game.mickey_lying.as_ref() else {
         for (e, ..) in &roots {
             commands.entity(e).despawn();

@@ -44,8 +44,10 @@ rules. Every gameplay and installed-data inspection session still validates the
 selected files. Folder names do not qualify a supported build.
 
 `source/main/src/main.rs` starts the KH2RW launcher. `source/main/src/launcher/` checks the game
-folder and prepares the launch configurations. `source/main/src/test_room.rs` assembles
-the development room; `source/main/src/area.rs` and `cutscene/` connect state to scenes.
+folder and prepares the launch configurations. `source/main/src/test_room.rs` and `test_room/`
+assemble the field: the game itself, which the launcher's play configurations and the cutscene
+hand-offs start as the `room` program (the module keeps its historical name).
+`source/main/src/area.rs` and `cutscene/` connect state to scenes.
 `source/main/src/bin/` holds the smoke window and research probes; the model and image
 viewers (`model_inspector.rs`, `image_inspector.rs`) run inside the launcher. The default
 `cargo run -p main` program is the source-free smoke window; the player launcher
@@ -62,7 +64,7 @@ application. `source/visual/src/overlay.rs` and `overlay.wgsl` compose the 2D di
 
 This layout preserves behavior and existing unfinished boundaries. The visual
 package still contains menu/title state and input adapters. The main package
-still assembles gameplay and rendering in the development room, and current enemy
+still assembles gameplay and rendering in the field (`test_room`), and current enemy
 controllers still share the player package. Future behavior work should extract
 state where it needs independent verification. These are not newly completed
 simulation or gameplay gates. A source-bound transactional cache is still planned.

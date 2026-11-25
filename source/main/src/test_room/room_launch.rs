@@ -2241,6 +2241,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                     crate::game_settings::draw,
                 )
                     .chain()
+                    .in_set(RoomSet::GameSettings)
                     // Over everything the room draws.
                     .after(RoomSet::Finish),
             )
@@ -2278,7 +2279,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             carpet_room::tick,
                             pooh_room::tick,
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::SoraMove),
                         (summon::tick, summon_picture::tick)
                             .chain()
                             .in_set(RoomSet::SummonTick),
@@ -2305,7 +2307,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             area_reset::tick,
                             party_change::tick,
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::FieldObjects),
                         talk_tick,
                         effects_tick.in_set(RoomSet::EffectsTick),
                         drive_fx::tick.in_set(RoomSet::DriveFxTick),
@@ -2315,6 +2318,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         music_tick.in_set(RoomSet::MusicTick),
                     )
                         .chain()
+                        .in_set(RoomSet::Field)
                         .run_if(field_running),
                     keep_weapon_pose.in_set(RoomSet::KeepWeaponPose),
                 )
@@ -2331,7 +2335,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             enemy_gallery::service,
                             enemy_assets::service,
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::EnemyService),
                         area_transition,
                         cleanup::run,
                         area_glow,
@@ -2352,13 +2357,15 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             carpet_room::present,
                             pooh_room::present,
                             light_cycle_race::present,
-                        ),
+                        )
+                            .in_set(RoomSet::ObjectPresent),
                         dissolve_present,
                         (camera_control, room_planes::apply).chain(),
                         first_person_fade,
                         game_over::camera,
                     )
-                        .chain(),
+                        .chain()
+                        .in_set(RoomSet::AreaUpdate),
                     (
                         drive_room::present,
                         present.in_set(RoomSet::Present),
@@ -2371,7 +2378,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             party_room::present,
                             mickey::friends_fade,
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::PartyPresent),
                         drive_room::party_visibility,
                         present_npc,
                         present_effects,
@@ -2386,7 +2394,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             menu_model_present,
                             journal_model::present,
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::MenuModels),
                         (
                             camp_present,
                             game_over::present,
@@ -2396,11 +2405,13 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             perf_overlay::sample,
                             perf_overlay::present.in_set(RoomSet::PerfPresent),
                         )
-                            .chain(),
+                            .chain()
+                            .in_set(RoomSet::MenuPresent),
                         finish.in_set(RoomSet::Finish),
                         frame_stats,
                     )
-                        .chain(),
+                        .chain()
+                        .in_set(RoomSet::Draw),
                 )
                     .chain(),
             )

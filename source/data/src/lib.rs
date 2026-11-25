@@ -11,6 +11,7 @@ pub mod bar;
 pub mod battle_tables;
 pub mod bdscript;
 pub mod bdscript_write;
+pub mod bytes;
 pub mod clip_import;
 pub mod command_table;
 pub mod creations;
