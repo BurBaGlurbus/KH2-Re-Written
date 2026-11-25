@@ -1881,6 +1881,7 @@ pub(super) fn prepare_with(
         game.event(serde_json::json!({"event":"area_start","world":a.current.world,
             "area":a.current.area,"programs":a.current.programs,
             "shops":a.current.shops.iter().map(|s| s.signal).collect::<Vec<_>>(),
+            "gates":a.current.gates.iter().map(|g| (g.signal, g.command)).collect::<Vec<_>>(),
             "enemy_level":a.source.progress().battle_level(setup.battle_level, a.current.world),
             "bob_models":a.current.bobs.models.len(),
             "bobs_unread":a.current.bobs.models.iter().filter(|m| m.is_none()).count(),

@@ -71,14 +71,20 @@ fn load(
     let msgs = library
         .find(&bar_path)
         .ok_or(format!("{bar_path} is not in the installed packages"))?;
-    let texts = hud::load_messages(
+    // A screen may name lines its world's file does not have: the job
+    // board's third description lines (0xb51, 0xb54, 0xb57 in the US
+    // tt.bar). [I] Such a line is drawn empty.
+    let texts = hud::load_messages_optional(
         source,
         msgs.index,
         msgs.ordinal,
         msgs.name_hash,
         &ids.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .map(Option::unwrap_or_default)
+    .collect::<Vec<_>>();
     Ok((menu, sheets, ids.iter().copied().zip(texts).collect()))
 }
 
