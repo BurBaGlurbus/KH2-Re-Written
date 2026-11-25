@@ -1544,6 +1544,72 @@ fn after_sora_step(
     }
 }
 
+/// Sora's step this tick: a party limit's scene, else the summon's decks
+/// and offers and then a summon's limit, a replica's input, the room's own
+/// step hook or his own step.
+#[allow(clippy::too_many_arguments)]
+fn sora_step(
+    game: &mut Game,
+    input: &Input,
+    replica_command: rival::Command,
+    buttons: extension::ExtraButtons,
+    frozen: bool,
+    direction: Vec2,
+    room_hooks: &extension::RoomHooks,
+    tick: u64,
+) -> player::Step {
+    if game.party_limit.is_some() {
+        // The manager's record 1 taken with Triangle (reaction_command.rs).
+        let rc = game
+            .reaction
+            .pressed(player::reaction_command::Source::Offered)
+            .is_some();
+        let decide = std::mem::take(&mut game.limit_decide);
+        let stick = [direction.x, 0., direction.y];
+        party_limit::tick(&mut *game, tick, rc, decide, stick)
+    } else {
+        // The summon's offers: a decided row, or the reaction button on its
+        // record 1, starts or carries on its limit.
+        let offered = summon::offers(game).is_some_and(|o| o[0].is_some());
+        // [Tour setup] The special deck's Cross row (Chicken Little's shot);
+        // Stitch's two rows and the reaction command in turn.
+        let rotate = game.tours.summon && summon::special_mode(game) == Some(4);
+        let turn = summon_tour::rotation(tick);
+        let special = if rotate {
+            turn
+        } else {
+            summon::special_deck(game).and_then(|r| r.iter().position(|x| x.1 == 4))
+        };
+        let decide = std::mem::take(&mut game.limit_decide).or_else(|| {
+            game.tours
+                .summon
+                .then(|| summon_tour::follow_up(tick, offered, special))
+                .flatten()
+        });
+        game.summon_stick = [direction.x, 0., direction.y];
+        // The battle flag, and a Drive form, which holds the stance
+        // (FUN_1403ba460).
+        game.sora.player.battle_flag =
+            second_deck::battle(game) || game.drive.as_ref().is_some_and(|d| d.active);
+        let rc = game
+            .reaction
+            .pressed(player::reaction_command::Source::Offered)
+            .is_some_and(|c| summon::offers(game).is_some_and(|o| o[1] == Some(c)));
+        summon::decide(&mut *game, tick, if rc { Some(1) } else { decide });
+        if summon::sora_in_limit(&mut *game) {
+            player::Step::default()
+        } else if game.replica {
+            // Another instance moves this Sora; it gets the input.
+            (room_hooks.replica_input)(&mut *game, input, replica_command, buttons, frozen, tick);
+            player::Step::default()
+        } else if let Some(step) = (room_hooks.sora_step)(&mut *game, input, buttons, tick) {
+            step
+        } else {
+            sora_own_step(&mut *game, input, tick)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1788,56 +1854,16 @@ pub fn simulate(
         );
     }
     move_runner::push(&mut game);
-    let step = if game.party_limit.is_some() {
-        // The manager's record 1 taken with Triangle (reaction_command.rs).
-        let rc = game
-            .reaction
-            .pressed(player::reaction_command::Source::Offered)
-            .is_some();
-        let decide = std::mem::take(&mut game.limit_decide);
-        let stick = [direction.x, 0., direction.y];
-        party_limit::tick(&mut game, tick, rc, decide, stick)
-    } else {
-        // The summon's offers: a decided row, or the reaction button on its
-        // record 1, starts or carries on its limit.
-        let offered = summon::offers(&game).is_some_and(|o| o[0].is_some());
-        // [Tour setup] The special deck's Cross row (Chicken Little's shot);
-        // Stitch's two rows and the reaction command in turn.
-        let rotate = game.tours.summon && summon::special_mode(&game) == Some(4);
-        let turn = summon_tour::rotation(tick);
-        let special = if rotate {
-            turn
-        } else {
-            summon::special_deck(&game).and_then(|r| r.iter().position(|x| x.1 == 4))
-        };
-        let decide = std::mem::take(&mut game.limit_decide).or_else(|| {
-            game.tours
-                .summon
-                .then(|| summon_tour::follow_up(tick, offered, special))
-                .flatten()
-        });
-        game.summon_stick = [direction.x, 0., direction.y];
-        // The battle flag, and a Drive form, which holds the stance
-        // (FUN_1403ba460).
-        game.sora.player.battle_flag =
-            second_deck::battle(&game) || game.drive.as_ref().is_some_and(|d| d.active);
-        let rc = game
-            .reaction
-            .pressed(player::reaction_command::Source::Offered)
-            .is_some_and(|c| summon::offers(&game).is_some_and(|o| o[1] == Some(c)));
-        summon::decide(&mut game, tick, if rc { Some(1) } else { decide });
-        if summon::sora_in_limit(&mut game) {
-            player::Step::default()
-        } else if game.replica {
-            // Another instance moves this Sora; it gets the input.
-            (room_hooks.replica_input)(&mut game, &input, replica_command, buttons, frozen, tick);
-            player::Step::default()
-        } else if let Some(step) = (room_hooks.sora_step)(&mut game, &input, buttons, tick) {
-            step
-        } else {
-            sora_own_step(&mut game, &input, tick)
-        }
-    };
+    let step = sora_step(
+        &mut game,
+        &input,
+        replica_command,
+        buttons,
+        frozen,
+        direction,
+        room_hooks,
+        tick,
+    );
     after_sora_step(&mut game, &gallery, area.as_deref(), step.landed, tick);
     // The joiner simulates nothing: the host's snapshots carry it all.
     if !game.replica {
