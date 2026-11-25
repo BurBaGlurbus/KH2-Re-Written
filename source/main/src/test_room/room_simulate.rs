@@ -1194,71 +1194,51 @@ fn lock_on(
     (target, hop_vector, shapes, nearby)
 }
 
+/// The field's presses after the locks (`field_presses`).
+struct FieldPresses {
+    talking: bool,
+    stick: Vec2,
+    stick_up: bool,
+    direction: Vec2,
+    jump: bool,
+    decide: bool,
+    up: bool,
+    down: bool,
+    back: bool,
+    left: bool,
+    right: bool,
+    face: u8,
+}
+
+/// The field's presses this tick after the locks: talk, an area change, a
+/// ride or a summon's hold zero them; a won mission dims the commands; first
+/// person stops the stick; the tour aids drop Sora or point the stick; the
+/// camera turns the stick into a direction; unattended area runs head for
+/// an exit; the deck's queued presses, and Mickey's Pearl.
 #[allow(clippy::too_many_arguments)]
-pub fn simulate(
-    mut rig: ResMut<CameraRig>,
-    mut game: ResMut<Game>,
-    hud: Option<ResMut<Hud>>,
-    mut area: Option<ResMut<AreaRes>>,
-    mut camp: Option<ResMut<CampRes>>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
-    mut targeting: ResMut<enemy_target::Targeting>,
-    mut boards: ResMut<skateboard_room::Boards>,
-    pooh: Res<pooh_room::PoohLink>,
-    mut minigames: ResMut<minigame_room::MinigameLink>,
-    tutorial: Option<Res<super::field_tutorial::FieldTutorial>>,
-) {
-    // A created hit's hit stop: Sora, the camera and the room's tick hold
-    // still here for its ticks (the enemies in `enemy_battle::tick`;
-    // effects, summons and the HUD keep playing); presses stay queued for
-    // the tick after. Only a created move's hits have one. [rewrite design]
-    if game.move_runner.hold() {
-        return;
-    }
-    let tick = game.tick;
-    // Every owned Drive form's kit is built ahead, one at a time off the
-    // main thread, so pressing Drive never waits on its load: the swap
-    // comes when the change task allows it (FUN_14040d000's 30 frames, or
-    // the end of motion 0x34), not when a 0.5-1.8 s build ends. [Rewrite
-    // bookkeeping: the original loads the form's object at the command
-    // (FUN_1403e0630) from its own resident data.]
-    if let Some(d) = game.drive.as_mut() {
-        d.preload();
-    }
-    // The unattended runs press here in place of the pad (tour_input.rs).
-    let deck = tour_input::deck(
-        &mut game,
-        hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
-        tick,
-    );
-    let deck_buttons = deck.buttons;
-    let scripted_menu = deck.scripted;
-    let (up, down) = tour_input::up_down(&game, &deck, tick).unwrap_or_else(|| {
-        let queued = (game.menu_up_queued, game.menu_down_queued);
-        game.menu_up_queued = false;
-        game.menu_down_queued = false;
-        queued
-    });
-    let (stick, jump, decide) = tour_input::field(&game, &deck, tick).unwrap_or_else(|| {
-        // The left-stick vector past the game's 60-unit dead zone (up is
-        // negative in PADDATA), magnitude capped at 1.
-        let [x, y, magnitude] = controller::analog(game.pad_data.left);
-        let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
-        let queued = (game.jump_queued, game.attack_queued);
-        game.jump_queued = false;
-        game.attack_queued = false;
-        (stick, queued.0, queued.1)
-    });
-    game.decide_now = decide;
+fn field_presses(
+    game: &mut Game,
+    rig: &CameraRig,
+    area: Option<&AreaRes>,
+    held: (
+        &skateboard_room::Boards,
+        &minigame_room::MinigameLink,
+        &pooh_room::PoohLink,
+    ),
+    (stick, jump, decide, up, down): (Vec2, bool, bool, bool, bool),
+    deck_buttons: field_command_menu::Buttons,
+    tick: u64,
+) -> FieldPresses {
+    let (boards, minigames, pooh) = held;
     // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
     // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).
     // FUN_1403de460 holds Sora (player +0x120 |= 0x104) until the summon is
     // out (FUN_1403de610 clears it).
     let talking = game.talking
-        || area.as_deref().is_some_and(|a| a.transition.is_some())
+        || area.is_some_and(|a| a.transition.is_some())
         || boards.riding()
         || carpet_room::riding()
-        || minigames.holds_sora(&pooh)
+        || minigames.holds_sora(pooh)
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {
         (Vec2::ZERO, false, false)
@@ -1331,10 +1311,7 @@ pub fn simulate(
     let direction = forward * stick.y + right * stick.x;
     // Unattended area runs head for an exit that does not lead back to the
     // previous area, so each run walks a chain of areas.
-    let (direction, stick) = match area
-        .as_deref()
-        .filter(|a| a.explore && game.autoplay.is_some())
-    {
+    let (direction, stick) = match area.filter(|a| a.explore && game.autoplay.is_some()) {
         Some(a) if a.pending.is_none() && a.transition.is_none() => {
             let p = game.sora.player.position;
             match area::exit_target(&a.current.state, a.previous, [p[0], p[2]]) {
@@ -1358,11 +1335,105 @@ pub fn simulate(
     let face = if game.mickey.as_ref().is_some_and(|m| !m.fell)
         && face & player::mickey::PEARL_FACE_BIT != 0
     {
-        mickey::press(&mut game, player::mickey::command::PEARL);
+        mickey::press(&mut *game, player::mickey::command::PEARL);
         face & !player::mickey::PEARL_FACE_BIT
     } else {
         face
     };
+    FieldPresses {
+        talking,
+        stick,
+        stick_up,
+        direction,
+        jump,
+        decide,
+        up,
+        down,
+        back,
+        left,
+        right,
+        face,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn simulate(
+    mut rig: ResMut<CameraRig>,
+    mut game: ResMut<Game>,
+    hud: Option<ResMut<Hud>>,
+    mut area: Option<ResMut<AreaRes>>,
+    mut camp: Option<ResMut<CampRes>>,
+    gallery: Res<enemy_gallery::EnemyGallery>,
+    mut targeting: ResMut<enemy_target::Targeting>,
+    mut boards: ResMut<skateboard_room::Boards>,
+    pooh: Res<pooh_room::PoohLink>,
+    mut minigames: ResMut<minigame_room::MinigameLink>,
+    tutorial: Option<Res<super::field_tutorial::FieldTutorial>>,
+) {
+    // A created hit's hit stop: Sora, the camera and the room's tick hold
+    // still here for its ticks (the enemies in `enemy_battle::tick`;
+    // effects, summons and the HUD keep playing); presses stay queued for
+    // the tick after. Only a created move's hits have one. [rewrite design]
+    if game.move_runner.hold() {
+        return;
+    }
+    let tick = game.tick;
+    // Every owned Drive form's kit is built ahead, one at a time off the
+    // main thread, so pressing Drive never waits on its load: the swap
+    // comes when the change task allows it (FUN_14040d000's 30 frames, or
+    // the end of motion 0x34), not when a 0.5-1.8 s build ends. [Rewrite
+    // bookkeeping: the original loads the form's object at the command
+    // (FUN_1403e0630) from its own resident data.]
+    if let Some(d) = game.drive.as_mut() {
+        d.preload();
+    }
+    // The unattended runs press here in place of the pad (tour_input.rs).
+    let deck = tour_input::deck(
+        &mut game,
+        hud.as_ref().and_then(|h| h.menu.as_ref()).map(|m| &m.menu),
+        tick,
+    );
+    let deck_buttons = deck.buttons;
+    let scripted_menu = deck.scripted;
+    let (up, down) = tour_input::up_down(&game, &deck, tick).unwrap_or_else(|| {
+        let queued = (game.menu_up_queued, game.menu_down_queued);
+        game.menu_up_queued = false;
+        game.menu_down_queued = false;
+        queued
+    });
+    let (stick, jump, decide) = tour_input::field(&game, &deck, tick).unwrap_or_else(|| {
+        // The left-stick vector past the game's 60-unit dead zone (up is
+        // negative in PADDATA), magnitude capped at 1.
+        let [x, y, magnitude] = controller::analog(game.pad_data.left);
+        let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
+        let queued = (game.jump_queued, game.attack_queued);
+        game.jump_queued = false;
+        game.attack_queued = false;
+        (stick, queued.0, queued.1)
+    });
+    game.decide_now = decide;
+    let FieldPresses {
+        talking,
+        stick,
+        stick_up,
+        direction,
+        jump,
+        decide,
+        up,
+        down,
+        back,
+        left,
+        right,
+        face,
+    } = field_presses(
+        &mut game,
+        &rig,
+        area.as_deref(),
+        (&boards, &minigames, &pooh),
+        (stick, jump, decide, up, down),
+        deck_buttons,
+        tick,
+    );
     // The limit, deck and summon tours' setup (tour_input.rs).
     tour_input::setup(&mut game, tick);
     let world_index = area.as_deref().map(|a| a.current.world);
