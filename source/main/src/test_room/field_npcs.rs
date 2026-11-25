@@ -116,7 +116,7 @@ pub fn field_npc_tick(
     // The `--npc-tour`: at tick 30 Sora is put 30 units from the first
     // townsperson with a talk (else the first), so the push shows and the
     // autoplay's Talk finds someone.
-    if game.npc_tour
+    if game.tours.npc
         && game.tick == 30
         && let Some(n) = current
             .npcs
@@ -290,7 +290,7 @@ pub fn field_npc_tick(
         n.update_look(kind, sora);
         // The tour's motion log: the clock wrapping shows the loop, and the
         // furthest a vertex moved since the last tick shows any pop.
-        if game.npc_tour {
+        if game.tours.npc {
             // (A pose baked as bones is skinned here for the log.)
             let skinned;
             let pose = match n.pose(&kind.anims) {
@@ -699,7 +699,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     // The townspeople's tour pages on through longer talks.
     let advance = std::mem::take(&mut game.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
-        || (game.npc_tour && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
+        || (game.tours.npc && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
     // The talk motion (0x32) is absent from Axel's set, so he keeps idling.
     talk.tick += 1;
     // FUN_1403c6740: the clock wraps on reaching the motion's length.

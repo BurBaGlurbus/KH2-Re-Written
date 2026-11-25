@@ -86,7 +86,7 @@ pub fn rows(game: &Game) -> Vec<Item> {
 /// closes with no sound; its release puts the deck back with the cursor on the
 /// first row (FUN_1403b1b70). `free`: nothing else owns the deck.
 pub fn update(game: &mut Game, menu: &mut CommandMenu, was_up: bool, free: bool) {
-    let tour = game.deck_tour;
+    let tour = game.tours.deck;
     let held = if tour {
         deck_tour::shortcut_held(game.tick)
     } else {

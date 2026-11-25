@@ -459,7 +459,7 @@ pub fn tick(
         // [Tour setup] Points that start disabled wait for a mission or event
         // signal the room does not send (hb25's 1000 Heartless); the tour
         // opens the group points itself.
-        if game.enemy_battle_tour {
+        if game.tours.enemy_battle {
             for o in &mut area.current.state.objects {
                 if o.point.kind == 2 {
                     o.flags &= !1;
@@ -528,7 +528,7 @@ pub fn tick(
     }
     // [Tour setup] The unattended tour walks no route: Sora is put in the
     // group points' zones, one after another, as if he had walked in.
-    if game.enemy_battle_tour
+    if game.tours.enemy_battle
         && tick >= 40
         && state.tour_moved.is_none_or(|t| tick >= t + TOUR_ZONE_TICKS)
     {
@@ -554,7 +554,7 @@ pub fn tick(
     }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
-    if game.enemy_battle_tour && tick >= 60 && tick.is_multiple_of(TOUR_CLOSE_TICKS) {
+    if game.tours.enemy_battle && tick >= 60 && tick.is_multiple_of(TOUR_CLOSE_TICKS) {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {
             gallery.actors.iter().filter(|a| {

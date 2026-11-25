@@ -47,9 +47,9 @@ pub struct Game {
     pub gear: player::equipment_stats::Totals,
     /// The member's 80 ability slots persist even when no camp UI is loaded.
     pub ability_slots: Vec<u16>,
+    /// The unattended tours that are on (`--<name>-tour`).
+    pub tours: Tours,
     pub ability_tour: Option<ability_inventory::Tour>,
-    pub enemy_tour: bool,
-    pub enemy_battle_tour: bool,
     /// An area's boss fight (`--boss-fight`, boss_fight.rs): the room's own
     /// Shadow is off.
     pub boss_fight: bool,
@@ -59,10 +59,6 @@ pub struct Game {
     /// `--sephiroth-result <file>`: written with `won` after the boss dies, then
     /// the room closes (the chained run goes on to the outro).
     pub sephiroth_result: Option<PathBuf>,
-    /// `--sephiroth-tour <dir>`: the fight played unattended (sephiroth.rs).
-    pub sephiroth_tour: bool,
-    /// `--magic-tour`: the scripted spell and combo run (magic_tour.rs).
-    pub magic_tour: bool,
     /// `--soak`: the magic tour's first part again and again, with Drive
     /// forms (soak_tour.rs); `--room-survey`: Sora stands, the view turns.
     pub soak: bool,
@@ -71,19 +67,6 @@ pub struct Game {
     /// ticks its change takes before the first cast.
     pub magic_form: u8,
     pub magic_shift: u64,
-    /// The unattended `--growth-tour` (level-up and bonus panels).
-    pub growth_tour: bool,
-    /// The unattended `--prize-tour` (prize sprites and the heal effect).
-    pub prize_tour: bool,
-    /// The unattended `--npc-tour` (Sora walks into a townsperson).
-    pub npc_tour: bool,
-    /// The unattended `--save-point-tour` (Sora stands on the area's save
-    /// point with his MP spent).
-    pub save_point_tour: bool,
-    /// The unattended `--journal-tour` (the journal's Limits pages).
-    pub journal_tour: bool,
-    /// The unattended `--badge-tour` (an item pickup, then the camp's NEW! badges).
-    pub badge_tour: bool,
     pub hero_hit_tick: Option<u64>,
     pub enemy_incoming_hits: u64,
     /// Hits Sora took this tick (amount, attack type), for the mission's
@@ -215,31 +198,13 @@ pub struct Game {
     /// Decide on a row a limit's command took this tick: its override
     /// record (0 the Attack row, 2 the Limit row).
     pub limit_decide: Option<usize>,
-    /// The unattended `--command-deck-tour` (deck_tour.rs).
-    pub deck_tour: bool,
-    /// The unattended `--party-limit-tour` (limit_tour.rs).
-    pub limit_tour: bool,
-    /// The unattended `--limit-form-tour` (limit_form_tour.rs).
-    pub limit_form_tour: bool,
     /// The unattended `--outfit-tour` (outfit.rs): its next step.
     pub outfit_tour: Option<usize>,
-    /// That tour goes through the costume worlds (`--place-tour`).
-    pub place_tour: bool,
-    /// The unattended `--party-items-tour` (party_items_tour.rs).
-    pub party_items_tour: bool,
-    /// The unattended `--party-camp-tour` (party_camp_tour.rs).
-    pub party_camp_tour: bool,
-    /// The unattended `--summon-tour` (summon_tour.rs).
-    pub summon_tour: bool,
     /// The deck swap (left, logical 0x10000) and open (right, 0x10000000)
     /// pressed since the last tick.
     pub deck_queued: bool,
     pub open_queued: bool,
-    /// The party-hit tour (`--party-hit-tour`).
-    pub party_hit_tour: bool,
     pub party_hit_state: party_hit_tour::State,
-    /// The party-animation tour (`--party-anim-tour`).
-    pub party_anim_tour: bool,
     pub party_anim_state: party_anim_tour::State,
     /// The Type 3 guard spheres of the enemies' attacks this tick (centre,
     /// radius): what a party member's Type 1 shot clashes with.
@@ -420,12 +385,6 @@ pub struct Game {
     pub decide_now: bool,
     /// A chest's reaction was taken (reaction_command.rs).
     pub chest_wanted: Option<usize>,
-    /// The unattended `--chest-tour`.
-    pub chest_tour: bool,
-    /// The unattended `--crowd-tour`.
-    pub crowd_tour: bool,
-    /// The unattended `--piece-tour`.
-    pub piece_tour: bool,
     /// Pieces a script's `jigsaw_get` gave this tick: (puzzle, piece).
     pub jigsaw_got: Vec<(u8, u8)>,
     /// Texts due in the prize window as they are (FUN_1401595d0 with a
@@ -613,6 +572,58 @@ pub struct Game {
     /// Unattended capture ticks and end for this room.
     pub captures: Vec<u64>,
     pub autoplay_end: u64,
+}
+
+/// Which unattended tours this run plays. Some go together (the party
+/// tours run inside the magic tour's setup, the place tour inside the
+/// outfit tour), so they are flags, not one choice.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tours {
+    /// `--enemy-tour`.
+    pub enemy: bool,
+    /// `--enemy-battle-tour`.
+    pub enemy_battle: bool,
+    /// `--sephiroth-tour <dir>`: the fight played unattended (sephiroth.rs).
+    pub sephiroth: bool,
+    /// `--magic-tour`: the scripted spell and combo run (magic_tour.rs).
+    pub magic: bool,
+    /// The unattended `--growth-tour` (level-up and bonus panels).
+    pub growth: bool,
+    /// The unattended `--prize-tour` (prize sprites and the heal effect).
+    pub prize: bool,
+    /// The unattended `--npc-tour` (Sora walks into a townsperson).
+    pub npc: bool,
+    /// The unattended `--save-point-tour` (Sora stands on the area's save
+    /// point with his MP spent).
+    pub save_point: bool,
+    /// The unattended `--journal-tour` (the journal's Limits pages).
+    pub journal: bool,
+    /// The unattended `--badge-tour` (an item pickup, then the camp's NEW! badges).
+    pub badge: bool,
+    /// The unattended `--command-deck-tour` (deck_tour.rs).
+    pub deck: bool,
+    /// The unattended `--party-limit-tour` (limit_tour.rs).
+    pub limit: bool,
+    /// The unattended `--limit-form-tour` (limit_form_tour.rs).
+    pub limit_form: bool,
+    /// That tour goes through the costume worlds (`--place-tour`).
+    pub place: bool,
+    /// The unattended `--party-items-tour` (party_items_tour.rs).
+    pub party_items: bool,
+    /// The unattended `--party-camp-tour` (party_camp_tour.rs).
+    pub party_camp: bool,
+    /// The unattended `--summon-tour` (summon_tour.rs).
+    pub summon: bool,
+    /// The party-hit tour (`--party-hit-tour`).
+    pub party_hit: bool,
+    /// The party-animation tour (`--party-anim-tour`).
+    pub party_anim: bool,
+    /// The unattended `--chest-tour`.
+    pub chest: bool,
+    /// The unattended `--crowd-tour`.
+    pub crowd: bool,
+    /// The unattended `--piece-tour`.
+    pub piece: bool,
 }
 
 pub struct MenuState {

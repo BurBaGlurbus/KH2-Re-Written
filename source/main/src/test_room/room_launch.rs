@@ -34,7 +34,7 @@ use super::room_sound::{
     Audio, play_sounds, room_ambient, room_rate, rumble_output, step_room_bank,
 };
 use super::room_spawn::{Startup, setup};
-use super::room_state::{CameraCollision, CameraRig, FadeRamp, Game};
+use super::room_state::{CameraCollision, CameraRig, FadeRamp, Game, Tours};
 use super::screen_compose::{Afterimage, afterimage, compose_2d, resize_hud, resize_scene};
 use super::{
     Stage, ability_inventory, area_enemies, area_reset, boss, boss_fight, carpet_room, chest,
@@ -1254,28 +1254,42 @@ pub(super) fn prepare_with(
     // The room's stock with every Keyblade, armor and accessory it owns.
     let owned_stock = gear::with_owned_equipment(room_stock(), &loaded.abilities.owned);
     let mut game = Game {
+        tours: Tours {
+            enemy: enemy_tour,
+            enemy_battle: enemy_battle_tour,
+            sephiroth: sephiroth_tour,
+            magic: magic_tour,
+            growth: growth_tour,
+            prize: prize_tour,
+            npc: npc_tour,
+            save_point: save_point_tour,
+            journal: journal_tour,
+            badge: badge_tour,
+            deck: deck_tour,
+            limit: limit_tour,
+            limit_form: limit_form_tour,
+            place: place_tour,
+            party_items: party_items_tour,
+            party_camp: party_camp_tour,
+            summon: summon_tour,
+            party_hit: party_hit_tour,
+            party_anim: party_anim_tour,
+            chest: chest_tour,
+            crowd: crowd_tour,
+            piece: piece_tour,
+        },
         ability_source: loaded.abilities,
         equipment,
         gear: player::equipment_stats::Totals::start(0, 0, 0, 0),
         ability_slots,
         ability_tour: tour,
-        enemy_tour,
-        enemy_battle_tour,
         boss_fight,
         sephiroth,
         sephiroth_result,
-        sephiroth_tour,
-        magic_tour,
         soak,
         room_survey,
         magic_form,
         magic_shift,
-        growth_tour,
-        prize_tour,
-        npc_tour,
-        save_point_tour,
-        badge_tour,
-        journal_tour,
         hero_hit_tick: None,
         enemy_incoming_hits: 0,
         sora_damages: Vec::new(),
@@ -1482,25 +1496,16 @@ pub(super) fn prepare_with(
         summon_form: 0,
         genie_command: None,
         summon_stick: [0.; 3],
-        limit_tour,
-        limit_form_tour,
         outfit_tour,
-        place_tour,
-        party_items_tour,
-        party_camp_tour,
         party_limits: Arc::new(std::mem::take(&mut loaded.party_limits)),
         party_reload: loaded.party_reload.take().map(Arc::new),
         party_limit: None,
         limit_request: None,
         limit_decide: None,
         deck_saved: None,
-        deck_tour,
-        summon_tour,
         deck_queued: false,
         open_queued: false,
-        party_hit_tour,
         party_hit_state: party_hit_tour::State::default(),
-        party_anim_tour,
         party_anim_state: party_anim_tour::State::default(),
         enemy_guards: Vec::new(),
         party_volumes: Vec::new(),
@@ -1535,9 +1540,6 @@ pub(super) fn prepare_with(
         treasure_events: Vec::new(),
         decide_now: false,
         chest_wanted: None,
-        chest_tour,
-        crowd_tour,
-        piece_tour,
         jigsaw_got: Vec::new(),
         treasure_texts: Vec::new(),
         sound_frame: None,
@@ -1898,7 +1900,7 @@ pub(super) fn prepare_with(
             sora_target_radius: e.sora_target_radius,
             // The test room's own Shadow stays out of the Light Cycle's
             // missions (it is not in their spawn groups).
-            enabled: !game.enemy_battle_tour
+            enabled: !game.tours.enemy_battle
                 && !game.sephiroth
                 && !game.boss_fight
                 && !area_res.as_ref().is_some_and(|a| {

@@ -806,7 +806,7 @@ pub fn tick(
     let game = &mut *game;
     let tick = game.tick.saturating_sub(1);
     // [Tour setup] Each summon of the tour starts from a full gauge.
-    if game.summon_tour {
+    if game.tours.summon {
         if let Some(k) = super::summon_tour::request(tick)
             && let Some(row) = game.summons.as_ref().and_then(|s| s.rows.get(k)).copied()
         {
@@ -1058,8 +1058,8 @@ pub fn tick(
                     .and_then(|rt| super::enemy_targets(rt).first().map(|t| t.centre))
                     .unwrap_or(feet)
             });
-            let lock =
-                game.pad.pressed & 0x800 != 0 || game.summon_tour && super::summon_tour::lock(tick);
+            let lock = game.pad.pressed & 0x800 != 0
+                || game.tours.summon && super::summon_tour::lock(tick);
             if lock {
                 a.aim_lock = enemy.is_some();
                 a.aim_recenter = a.aim_lock;

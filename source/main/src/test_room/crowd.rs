@@ -240,7 +240,7 @@ pub fn tick(
 ) {
     let Some(mut area) = area else { return };
     let tick = game.tick;
-    if game.crowd_tour {
+    if game.tours.crowd {
         tour(&mut game, &mut rig, &area, tick);
     }
     if area.current.crowds.is_empty() {
@@ -285,7 +285,7 @@ pub fn tick(
         .filter(|&n| n > 0);
     let defeat_now = tick == TOUR_DEFEAT
         || every.is_some_and(|n| tick > TOUR_DEFEAT && (tick - TOUR_DEFEAT).is_multiple_of(n));
-    if game.crowd_tour
+    if game.tours.crowd
         && defeat_now
         && let Some(g) = gallery.as_deref_mut()
     {
@@ -391,7 +391,7 @@ pub fn tick(
     for id in std::mem::take(&mut field.culled) {
         alive.remove(&id);
     }
-    if tick.is_multiple_of(60) || game.crowd_tour {
+    if tick.is_multiple_of(60) || game.tours.crowd {
         let micros = started.elapsed().as_micros() as u64;
         let counts: Vec<_> = area
             .current

@@ -233,7 +233,7 @@ mod room_state;
 mod room_touch;
 pub use room_state::{
     CameraCollision, CameraOnly, CameraRig, CollisionOverlay, FadeRamp, Game, Hud, MenuState,
-    SoraOrWeapon, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,
+    SoraOrWeapon, SoraPart, SoraRoot, Tours, WeaponOnly, WeaponPart, WeaponRoot,
 };
 mod screen_compose;
 pub use screen_compose::{

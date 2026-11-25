@@ -1021,12 +1021,16 @@ pub fn tick(game: &mut Game, tick: u64) {
         effect_queue,
         fx_calls,
         fx_live,
-        magic_tour,
+        tours:
+            super::room_state::Tours {
+                magic: magic_tour,
+                party_hit: party_hit_tour,
+                party_anim: party_anim_tour,
+                ..
+            },
         magic_shift,
         party_spells,
         party_battle,
-        party_hit_tour,
-        party_anim_tour,
         drive,
         enemy_guards,
         party_volumes,

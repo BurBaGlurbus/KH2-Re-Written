@@ -38,7 +38,7 @@ pub fn tick(
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
     mut debug: ResMut<debug_menu::DebugMenu>,
 ) {
-    if !game.enemy_tour {
+    if !game.tours.enemy {
         return;
     }
     let tick = game.tick;

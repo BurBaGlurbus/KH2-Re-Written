@@ -196,7 +196,11 @@ pub fn tick(
         party_volumes,
         party_struck,
         gallery_targets,
-        enemy_battle_tour,
+        tours:
+            super::room_state::Tours {
+                enemy_battle: enemy_battle_tour,
+                ..
+            },
         battle_won,
         colosseum_prize,
         struggle_prize,

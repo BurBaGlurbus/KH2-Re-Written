@@ -261,7 +261,7 @@ fn command_menu(
         }
         // [Tour setup] Each limit of the tour starts from the deck's top row
         // with no list open.
-        if game.limit_tour && limit_tour::refill(tick) {
+        if game.tours.limit && limit_tour::refill(tick) {
             m.menu.cursor = 0;
             m.menu.close_sub();
         }
@@ -355,7 +355,7 @@ fn command_menu(
             m.menu.close_sub();
             // [Tour setup] An unattended enemy run puts the cursor on the
             // row that does something (dispatcher case not 0).
-            if game.enemy_battle_tour
+            if game.tours.enemy_battle
                 && enemy_battle_tour::mashes()
                 && let Some(k) = rows.iter().position(|cmd| {
                     game.reaction_commands
@@ -792,11 +792,11 @@ pub fn simulate(
     );
     let deck_buttons = if let Some(b) = drive_buttons {
         b
-    } else if game.deck_tour {
+    } else if game.tours.deck {
         deck_tour::press(tick)
-    } else if game.summon_tour {
+    } else if game.tours.summon {
         summon_tour::press(tick)
-    } else if game.limit_tour {
+    } else if game.tours.limit {
         // While a limit offers a row and no reaction command, the tour walks
         // the cursor onto it.
         // While reaction commands keep coming the tour only presses Triangle;
@@ -820,14 +820,14 @@ pub fn simulate(
         field_command_menu::Buttons::default()
     };
     let scripted_menu =
-        game.deck_tour || game.limit_tour || game.summon_tour || drive_buttons.is_some();
+        game.tours.deck || game.tours.limit || game.tours.summon || drive_buttons.is_some();
     let (up, down) = if scripted_menu {
         (deck_buttons.up, deck_buttons.down)
     } else if game.ability_tour.is_some()
-        || game.enemy_tour
-        || game.enemy_battle_tour
-        || game.sephiroth_tour
-        || game.magic_tour
+        || game.tours.enemy
+        || game.tours.enemy_battle
+        || game.tours.sephiroth
+        || game.tours.magic
     {
         (false, false)
     } else if game.autoplay.is_some() {
@@ -841,24 +841,24 @@ pub fn simulate(
     };
     let (stick, jump, decide) = if scripted_menu {
         (Vec2::ZERO, false, deck_buttons.decide)
-    } else if game.sephiroth_tour {
+    } else if game.tours.sephiroth {
         sephiroth::tour_input(&game, tick)
-    } else if game.enemy_battle_tour {
+    } else if game.tours.enemy_battle {
         (Vec2::ZERO, false, enemy_battle_tour::attack_pressed(tick))
-    } else if game.enemy_tour {
+    } else if game.tours.enemy {
         (Vec2::ZERO, false, false)
-    } else if game.party_anim_tour {
+    } else if game.tours.party_anim {
         (party_anim_tour::stick(tick), false, false)
-    } else if game.place_tour {
+    } else if game.tours.place {
         (Vec2::ZERO, false, false)
     } else if game.outfit_tour.is_some() {
         (outfit::tour_stick(tick), false, false)
-    } else if game.magic_tour {
+    } else if game.tours.magic {
         (
             Vec2::from_array(magic_tour::stick(tick, game.magic_shift)),
             magic_tour::jump(tick, game.magic_shift),
             magic_tour::attack(tick, game.magic_shift)
-                || game.limit_form_tour
+                || game.tours.limit_form
                     && limit_form_tour::attack(
                         tick,
                         game.sora.player.action == Action::GuardRecoil,
@@ -871,7 +871,7 @@ pub fn simulate(
             tour.attacks.contains(&tick),
         )
     } else if game.autoplay.is_some() {
-        if game.autoplay_end == AUTOPLAY_TALK_END || game.npc_tour {
+        if game.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
             // The talk room's and the townspeople's unattended runs stand still.
             (Vec2::ZERO, false, false)
         } else {
@@ -973,7 +973,7 @@ pub fn simulate(
         face
     };
     // The limit tour: full MP before each limit, and Trinity Limit.
-    if game.limit_tour {
+    if game.tours.limit {
         if limit_tour::refill(tick) {
             game.sora.player.mp.cur = game.sora.player.mp.max;
             game.sora.player.mp.remaining = 0.;
@@ -1011,7 +1011,7 @@ pub fn simulate(
         }
     }
     // The deck and summon tours own the summon charms.
-    if (game.deck_tour || game.summon_tour)
+    if (game.tours.deck || game.tours.summon)
         && tick == 1
         && let Some(it) = game.items.as_mut()
     {
@@ -1065,10 +1065,10 @@ pub fn simulate(
             )
         });
         let guarding = matches!(game.sora.player.action, Action::Guard | Action::GuardRecoil);
-        !game.magic_tour && !game.sephiroth_tour && AUTOPLAY_GUARDS.contains(&tick)
-            || game.limit_form_tour && limit_form_tour::guard(tick, claw, guarding)
-            || game.magic_tour && magic_tour::guard(tick, game.magic_shift).0
-            || game.enemy_battle_tour && enemy_battle_tour::guard_pressed(tick)
+        !game.tours.magic && !game.tours.sephiroth && AUTOPLAY_GUARDS.contains(&tick)
+            || game.tours.limit_form && limit_form_tour::guard(tick, claw, guarding)
+            || game.tours.magic && magic_tour::guard(tick, game.magic_shift).0
+            || game.tours.enemy_battle && enemy_battle_tour::guard_pressed(tick)
     } else {
         std::mem::take(&mut game.guard_queued)
     } && !talking;
@@ -1172,7 +1172,7 @@ pub fn simulate(
         guard_held: !frozen
             && (game.autoplay.is_none() && game.pad.held & 0x200 != 0
                 || script.is_some_and(|p| p.guard_held)
-                || game.magic_tour && magic_tour::guard(tick, game.magic_shift).1),
+                || game.tours.magic && magic_tour::guard(tick, game.magic_shift).1),
         target: target.map(|t| [t[0], t[2]]),
         hop_vector,
         target_reach: target.map_or(0., |t| t[3]),
@@ -1229,7 +1229,7 @@ pub fn simulate(
                 menu_item.or_else(|| game.items.as_ref().and_then(|it| it.slot_for_command(cmd)));
         }
     }
-    if game.magic_tour {
+    if game.tours.magic {
         // The Magic Lock-On probes switch the ability the tick before.
         match magic_tour::lock_on(tick, game.magic_shift) {
             Some(true) => game
@@ -1250,13 +1250,13 @@ pub fn simulate(
         }
         game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
     }
-    if game.enemy_battle_tour {
+    if game.tours.enemy_battle {
         cast = cast.or_else(|| enemy_battle_tour::cast(tick));
     }
     if game.autoplay.is_some()
-        && !game.enemy_battle_tour
-        && !game.sephiroth_tour
-        && !game.magic_tour
+        && !game.tours.enemy_battle
+        && !game.tours.sephiroth
+        && !game.tours.magic
         && game.ability_tour.is_none()
         && game.autoplay_end != AUTOPLAY_TALK_END
         && !(room_hooks.layer_on)(&game)
@@ -1272,9 +1272,9 @@ pub fn simulate(
         };
     }
     if game.autoplay.is_some()
-        && !game.enemy_battle_tour
-        && !game.sephiroth_tour
-        && !game.magic_tour
+        && !game.tours.enemy_battle
+        && !game.tours.sephiroth
+        && !game.tours.magic
         && game.ability_tour.is_none()
         && game.autoplay_end != AUTOPLAY_TALK_END
         && !(room_hooks.layer_on)(&game)
@@ -1286,7 +1286,7 @@ pub fn simulate(
             _ => menu_item,
         };
     }
-    if game.party_items_tour {
+    if game.tours.party_items {
         // [Tour setup] Sora's slots hold the three items before each use.
         if party_items_tour::use_slot(tick + 1).is_some()
             && let Some(rt) = game.items.as_mut()
@@ -1425,7 +1425,7 @@ pub fn simulate(
         let offered = summon::offers(&game).is_some_and(|o| o[0].is_some());
         // [Tour setup] The special deck's Cross row (Chicken Little's shot);
         // Stitch's two rows and the reaction command in turn.
-        let rotate = game.summon_tour && summon::special_mode(&game) == Some(4);
+        let rotate = game.tours.summon && summon::special_mode(&game) == Some(4);
         let turn = summon_tour::rotation(tick);
         let special = if rotate {
             turn
@@ -1433,7 +1433,8 @@ pub fn simulate(
             summon::special_deck(&game).and_then(|r| r.iter().position(|x| x.1 == 4))
         };
         let decide = std::mem::take(&mut game.limit_decide).or_else(|| {
-            game.summon_tour
+            game.tours
+                .summon
                 .then(|| summon_tour::follow_up(tick, offered, special))
                 .flatten()
         });
@@ -1488,7 +1489,7 @@ pub fn simulate(
     sora_capture::after_tick(&mut game, step.landed);
     current_event::tick(&mut game);
     keyblade_tick(&mut game, tick);
-    if game.magic_tour && magic_tour::probing(tick, game.magic_shift) {
+    if game.tours.magic && magic_tour::probing(tick, game.magic_shift) {
         let p = &game.sora.player;
         let record = serde_json::json!({"event":"move_probe","tick":tick,
             "action":format!("{:?}", p.action),"motion":p.motion_id(&game.clips),
@@ -1755,7 +1756,7 @@ pub fn simulate(
         wall_hit::tick(&mut game, tick);
         combat_tick(&mut game, tick);
         prize_room::tick(&mut game, tick);
-        if game.magic_tour
+        if game.tours.magic
             && let Some((member, spell, heal)) = magic_tour::party_cast(tick, game.magic_shift)
         {
             let ordered = party_room::order_cast(&mut game, member, spell, heal);
@@ -1764,10 +1765,10 @@ pub fn simulate(
             "spell":format!("{spell:?}"),"heal":heal,"ordered":ordered}),
             );
         }
-        if game.party_hit_tour {
+        if game.tours.party_hit {
             party_hit_tour::drive(&mut game, tick);
         }
-        if game.party_anim_tour {
+        if game.tours.party_anim {
             party_anim_tour::drive(&mut game, tick);
         }
         // The members move through the same map solver: what Sora rides
@@ -1883,7 +1884,7 @@ fn camera_tick(
     let mut mouse_pitch = 0f32;
     if game.autoplay.is_some() {
         // Unattended runs orbit 180 degrees to check Sora from the front.
-        if (660..720).contains(&tick) && !game.sephiroth_tour {
+        if (660..720).contains(&tick) && !game.tours.sephiroth {
             turn = 1.;
         }
         // The survey looks all around each room.

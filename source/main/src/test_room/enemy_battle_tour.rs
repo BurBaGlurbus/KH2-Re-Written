@@ -665,7 +665,7 @@ pub fn tick(
     mut checks: ResMut<Checks>,
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
-    if !game.enemy_battle_tour {
+    if !game.tours.enemy_battle {
         return;
     }
     // `KH2RW_TOUR_BODY=<model>`: Sora wears that body (Roxas, lion Sora)

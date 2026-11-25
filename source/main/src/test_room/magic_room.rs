@@ -395,7 +395,9 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         sound_queue,
         drive,
         fx_calls,
-        magic_tour,
+        tours: super::room_state::Tours {
+            magic: magic_tour, ..
+        },
         voices,
         cure_target,
         ..
@@ -571,7 +573,9 @@ pub fn tick(game: &mut Game, tick: u64) {
             world,
             fx_calls,
             fx_live,
-            magic_tour,
+            tours: super::room_state::Tours {
+                magic: magic_tour, ..
+            },
             clips,
             party: members,
             move_runner,

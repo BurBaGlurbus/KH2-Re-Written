@@ -103,7 +103,7 @@ pub fn enabled() -> bool {
 /// The tour drives the menu this tick: its presses (empty on a waiting
 /// tick); `None` while Sora fights (the area run's presses).
 pub fn press(game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
-    if !game.enemy_battle_tour || !enabled() {
+    if !game.tours.enemy_battle || !enabled() {
         return None;
     }
     let mut guard = TOUR.lock().ok()?;

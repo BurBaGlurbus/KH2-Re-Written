@@ -51,7 +51,7 @@ pub fn follow(
 ) {
     let Some(mut hud) = hud else { return };
     let Some(m) = hud.menu.as_mut() else { return };
-    if game.deck_tour {
+    if game.tours.deck {
         // The tour's own layouts, from the selected source.
         let Some(code) = deck_tour::layout_at(game.tick) else {
             return;

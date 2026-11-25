@@ -541,11 +541,11 @@ pub fn camp_tick(params: CampTickParams) {
     if game.autoplay.is_some() {
         let logical = if let Some(tour) = &game.ability_tour {
             tour.logical(game.tick)
-        } else if game.save_point_tour {
+        } else if game.tours.save_point {
             reaction_command::save_tour_logical(tick)
-        } else if game.magic_tour
-            || game.sephiroth_tour
-            || game.enemy_battle_tour
+        } else if game.tours.magic
+            || game.tours.sephiroth
+            || game.tours.enemy_battle
             || game.outfit_tour.is_some()
             || minigames.holds_sora(&pooh)
             || mickey::tour()
@@ -908,7 +908,7 @@ pub fn camp_tick(params: CampTickParams) {
             c.open = None;
             game.event(serde_json::json!({"event":"camp_close","tick":tick}));
             if let (Some(kind), Some(j)) = (kind, &c.journal_source) {
-                let data = journal_data(c, j, kind, 2, game.journal_tour);
+                let data = journal_data(c, j, kind, 2, game.tours.journal);
                 let (opened, s) = Journal::open(&j.book.layout, data);
                 game.event(serde_json::json!({"event":"journal_open","tick":tick,
                     "kind":kind,"state":opened.state}));
@@ -1237,7 +1237,7 @@ fn camp_inputs(
         mp,
         max_mp,
         party,
-        journal_tour: game.journal_tour,
+        journal_tour: game.tours.journal,
         status: status_forms::numbers(game, c, area.map_or(0, |a| a.current.world)),
         spells: game
             .magic

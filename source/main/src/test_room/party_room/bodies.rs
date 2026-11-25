@@ -404,7 +404,7 @@ pub fn present(
         }
     }
     // The animation tour logs a shown pose that jumps in one tick.
-    if game.party_anim_tour {
+    if game.tours.party_anim {
         let tick = game.tick;
         let mut jumps = Vec::new();
         for (i, (p, s)) in posed.iter().zip(shown.iter_mut()).enumerate() {

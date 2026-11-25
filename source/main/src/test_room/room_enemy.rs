@@ -588,9 +588,13 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         cheats,
         sora_attack,
         hero_hit_tick,
-        enemy_battle_tour,
-        sephiroth_tour,
-        magic_tour,
+        tours:
+            super::room_state::Tours {
+                enemy_battle: enemy_battle_tour,
+                sephiroth: sephiroth_tour,
+                magic: magic_tour,
+                ..
+            },
         magic_shift,
         wall,
         party,

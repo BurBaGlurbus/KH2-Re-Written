@@ -450,7 +450,7 @@ pub fn tick(
     if !save_points.is_empty() {
         game.save_place = area.as_deref().map(|a| (a.current.world, a.current.area));
     }
-    if game.save_point_tour
+    if game.tours.save_point
         && let Some(&(at, _)) = save_points.first()
     {
         if tick >= 20 {
@@ -585,7 +585,7 @@ pub fn tick(
     let offer = rc::search(&world, &inputs, &mut state.seed);
     // [Tour aid] The crowd sweep aid stands Sora by an M_EX770 whose Snag
     // (27) shows dimmed (out of its reach).
-    if game.crowd_tour
+    if game.tours.crowd
         && super::crowd::sweep_aid()
         && let Some(o) = offer
         && o.command() == super::crowd::SNAG
@@ -667,7 +667,7 @@ pub fn tick(
     );
     match press {
         Some(rc::Press::Taken { command, .. }) => {
-            if game.crowd_tour && super::crowd::sweep_aid() {
+            if game.tours.crowd && super::crowd::sweep_aid() {
                 super::crowd::free_sora();
             }
             let c = state.slot.shown;
@@ -1077,7 +1077,7 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
 fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
     let Some(c) = shown else { return false };
     // The crowd tour's sweep aid takes the crowd's enemies' commands.
-    if game.crowd_tour
+    if game.tours.crowd
         && super::crowd::sweep_aid()
         && c.target.owner < SORA
         && matches!(
@@ -1097,17 +1097,17 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
                     .party_limit
                     .as_ref()
                     .is_some_and(|r| player::limit_form::LIMITS.contains(&r.command));
-            form || game.deck_tour && deck_tour::reaction(tick)
-                || game.limit_tour && limit_tour::reaction(tick)
+            form || game.tours.deck && deck_tour::reaction(tick)
+                || game.tours.limit && limit_tour::reaction(tick)
                 || super::guest_limit_tour::reaction(tick)
         }
         rc::Source::Offered if c.target.owner == SUMMON => {
-            game.summon_tour && summon_tour::mash(tick)
+            game.tours.summon && summon_tour::mash(tick)
         }
         // The area tour takes a battle actor's offer as it does its shapes'.
         rc::Source::Offered
             if c.target.owner < SORA
-                && game.enemy_battle_tour
+                && game.tours.enemy_battle
                 && enemy_battle_tour::presses_reactions() =>
         {
             enemy_battle_tour::reaction_press(tick)
@@ -1117,14 +1117,16 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
             game.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
         }
         // The area tour takes every reaction command an enemy offers.
-        rc::Source::Shape if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+        rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {
             enemy_battle_tour::reaction_press(tick)
         }
-        rc::Source::Partner if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+        rc::Source::Partner
+            if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() =>
+        {
             enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Shape => {
-            game.sephiroth_tour
+            game.tours.sephiroth
                 && super::sephiroth::tour_reaction(
                     tick,
                     game.sora.player.action.airborne(),

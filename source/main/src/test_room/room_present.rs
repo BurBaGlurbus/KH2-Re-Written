@@ -526,7 +526,7 @@ pub fn finish(params: FinishParams) {
     let autoplay_done = game.autoplay.is_some()
         && game.tick >= game.autoplay_end
         && game.captures_taken == game.captures.len();
-    if autoplay_done && game.exit_code.is_none() && game.enemy_tour {
+    if autoplay_done && game.exit_code.is_none() && game.tours.enemy {
         let pass = gallery.actors.len() == enemy_tour::MODELS.len()
             && gallery
                 .actors
@@ -549,8 +549,8 @@ pub fn finish(params: FinishParams) {
     // ability) have no ability verdict.
     if autoplay_done
         && game.exit_code.is_none()
-        && !game.badge_tour
-        && !game.journal_tour
+        && !game.tours.badge
+        && !game.tours.journal
         && let Some(tour) = &game.ability_tour
     {
         let expected = game
@@ -563,7 +563,7 @@ pub fn finish(params: FinishParams) {
             "air_combo":game.sora.player.abilities.air_combo,"finishers":game.sora.player.abilities.finishers});
         game.event(verdict);
     }
-    if autoplay_done && game.exit_code.is_none() && game.party_camp_tour {
+    if autoplay_done && game.exit_code.is_none() && game.tours.party_camp {
         let pass = game
             .party
             .iter()

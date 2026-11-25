@@ -252,7 +252,7 @@ pub fn camera_control(
     rig.mouse_gain = controls.bindings.mouse_gain() * settings.current.camera_factor();
     // The party-animation tour frames Donald and Goofy from the follow
     // camera's side, close enough to see their motions.
-    let party_view = (game.party_anim_tour && game.party.len() >= 2).then(|| {
+    let party_view = (game.tours.party_anim && game.party.len() >= 2).then(|| {
         let a = Vec3::from_array(game.party[0].follower.position);
         let b = Vec3::from_array(game.party[1].follower.position);
         let centre = (a + b) * 0.5 + Vec3::Y * 60.;

@@ -105,7 +105,7 @@ pub fn tick(
         return;
     }
     let tick = game.tick;
-    if game.sephiroth_tour {
+    if game.tours.sephiroth {
         if tick == 60
             && let Err(e) = enemy_target::set_scan(&mut game, camp.as_deref_mut(), true)
         {

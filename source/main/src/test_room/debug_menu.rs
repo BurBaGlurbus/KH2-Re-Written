@@ -2374,10 +2374,10 @@ pub fn tick(params: TickParams) {
     }
     if game.autoplay.is_some() {
         world_player_tour::tick(&mut game, area.as_deref_mut());
-        if game.enemy_tour {
+        if game.tours.enemy {
             enemy_tour::show_page(game.captures_taken, &mut menu, &mut gallery);
         }
-        if (game.enemy_tour || game.outfit_tour.is_some())
+        if (game.tours.enemy || game.outfit_tour.is_some())
             && (menu.open || menu.view != View::default())
         {
             menu.settle_motion();

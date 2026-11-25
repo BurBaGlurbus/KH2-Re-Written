@@ -286,10 +286,10 @@ pub fn hud_tick(
             }
         }
     }
-    if game.growth_tour {
+    if game.tours.growth {
         level_growth::tour(&mut game);
     }
-    if game.prize_tour || game.badge_tour {
+    if game.tours.prize || game.tours.badge {
         prize_room::tour(&mut game);
     }
     // Level-ups and bonus levels queue theirs (FUN_1403eda60 / FUN_1403edb20)

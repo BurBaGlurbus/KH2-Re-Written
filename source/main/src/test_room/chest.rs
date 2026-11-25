@@ -179,7 +179,7 @@ pub fn tick(
     let Some(mut area) = area else { return };
     let tick = game.tick;
     let wanted = game.chest_wanted.take();
-    if game.chest_tour {
+    if game.tours.chest {
         tour(&mut game, &area, tick);
     }
     let sora = Vec3::from_array(game.sora.player.position);

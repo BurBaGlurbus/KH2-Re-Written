@@ -2254,7 +2254,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // The magic tour casts in a form (`--magic-form`).
     // Antiform comes from the roll: Light & Darkness (chance 100) on a
     // Valor request in battle.
-    if game.magic_tour && game.magic_form != 0 {
+    if game.tours.magic && game.magic_form != 0 {
         let anti = game.magic_form == forms::ANTI;
         // (Antiform waits for the enemy placed at tick 60: the battle.)
         let at = if anti { 70 } else { 10 };
@@ -2289,10 +2289,10 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     }
     if game.autoplay.is_some()
         && game.ability_tour.is_none()
-        && !game.magic_tour
-        && !game.sephiroth_tour
+        && !game.tours.magic
+        && !game.tours.sephiroth
         && game.outfit_tour.is_none()
-        && !(game.enemy_battle_tour && super::drive_tour::enabled())
+        && !(game.tours.enemy_battle && super::drive_tour::enabled())
     {
         use player::limit_form::{INFINITY, STRIKE_RAID};
         match game.tick {
@@ -2304,7 +2304,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             _ => {}
         }
     }
-    if game.limit_form_tour {
+    if game.tours.limit_form {
         let tick = game.tick;
         if super::limit_form_tour::place(tick) {
             game.sora.player.mp.cur = game.sora.player.mp.max;

@@ -63,7 +63,7 @@ pub fn tour(game: &mut Game) {
         orb.landed = true;
         rt.orbs.push(orb);
     }
-    if game.badge_tour {
+    if game.tours.badge {
         if tick == 20 {
             let id = rt.next_drop;
             rt.next_drop += 1;

@@ -1444,7 +1444,7 @@ pub fn tick(
                 quads.push((dpd, [0xff; 16], 0, list));
             }
         }
-        if drawn > 0 && (tick.is_multiple_of(60) || game.crowd_tour) {
+        if drawn > 0 && (tick.is_multiple_of(60) || game.tours.crowd) {
             let micros = started.elapsed().as_micros() as u64;
             game.event(serde_json::json!({"event":"crowd_draw","tick":tick,
                 "quads":drawn,"micros":micros}));

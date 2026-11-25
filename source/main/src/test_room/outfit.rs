@@ -638,7 +638,7 @@ fn place_tour(game: &mut Game, area: &mut AreaRes, step: usize) {
 pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
     let t = game.tick.checked_sub(TOUR_START)?;
     let step = game.outfit_tour?;
-    let length = if game.place_tour {
+    let length = if game.tours.place {
         PLACE_STEP
     } else {
         TOUR_STEP
@@ -648,7 +648,7 @@ pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
         return None;
     }
     game.outfit_tour = Some(step + 1);
-    if game.place_tour {
+    if game.tours.place {
         if let Some(area) = area {
             place_tour(game, area, step);
         }
