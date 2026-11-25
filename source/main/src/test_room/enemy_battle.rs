@@ -1574,7 +1574,7 @@ pub fn tick(
         battle.started = true;
         // On the Light Cycle the riders' places every second, beside
         // Sora's (the race's runs read them).
-        if game.sora.player.cycle_tuning.is_some() && tick % 60 == 0 {
+        if game.sora.player.cycle_tuning.is_some() && tick.is_multiple_of(60) {
             let (at, hp, sora) = (
                 battle.brain.position(),
                 battle.brain.hp(),

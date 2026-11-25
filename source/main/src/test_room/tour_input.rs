@@ -135,7 +135,7 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             // `KH2RW_CYCLE_ATTACK=<n>` [Test]: on the Light Cycle, Cross
             // every n ticks and the autoplay's stick.
             let (stick, jump, _) = autoplay_input(tick);
-            (stick, jump, tick % every == 0)
+            (stick, jump, tick.is_multiple_of(every))
         } else {
             autoplay_input(tick)
         }
