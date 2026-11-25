@@ -4,8 +4,12 @@
 //! level (`FUN_1403edca0` → `FUN_1403edf90`, rows of 00battle `bons`) adds
 //! Maximum HP, MP, Drive bars, slots and abilities and shows its own panel.
 //! The panels are `dk::LEVELUP_INFO` queue A (`visual::level_up`).
-use super::*;
+use super::fighter::Fighter;
+use super::room_enemy::EnemyRuntime;
+use super::room_state::Game;
+use super::{drive_room, prize_room};
 use data::battle_tables::{self, PlayerLevel};
+use player::combat;
 use visual::level_up::{Entry, Kind};
 
 /// sys.bar messages: "Strength Increased!", "Magic Increased!", "Defense

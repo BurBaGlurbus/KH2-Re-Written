@@ -2,7 +2,43 @@
 //! reads, attack rows and PTYA records, the ability source, Sora's
 //! parameters and the main `load`.
 
-use super::*;
+use super::camp_load::{
+    CampSource, HudSource, JournalSource, KINGDOM_KEY, MENU_MESSAGES, load_camp_source,
+    load_journal,
+};
+use super::field_npcs::{NpcSource, TALK_LABEL, load_npc};
+use super::room_area::{AreaTalk, RoomWorld, floor_levels};
+use super::room_config::{AreaConfig, Config, Locator};
+use super::room_effects::{EffectSources, PLAYER_OBJECT, read_effect_sources};
+use super::room_enemy::{EnemyRuntime, EnemySource, load_enemy};
+use super::room_input::{FIELD_PARTY, party_names};
+use super::room_simulate::{
+    BODY_HEIGHT, BODY_RADIUS, FLOOR_MIN_NORMAL_Y, PARTY_COLLIDE, PARTY_STAND, STEP_HEIGHT,
+    WALK_THRESHOLD,
+};
+use super::room_sound::{read_footsteps, vibration_library};
+use super::{
+    ability_inventory, boss, character_kit, drive_room, game_over, game_save, gear, item_room,
+    level_growth, magic_room, menu_friend, outfit, party_change, party_limit, party_room,
+    reaction_command, second_deck, settings_room, summon,
+};
+use crate::area::{AreaSource, LoadedArea, MapWorld};
+use crate::load_timer::LoadTimer;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use data::{
+    bar, model_inspection, motion, object_effect, objentry, original_payload, party_records, ptya,
+    sklt,
+};
+use player::{Action, Params, TriangleWorld, World, abilities, actor_physics, combat};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+use visual::room::{LoadedRoom, load_rooms};
+use visual::sound::Banks;
+use visual::{hud, pause_menu, sound};
 
 pub fn read_limited(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();

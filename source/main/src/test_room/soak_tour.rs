@@ -10,9 +10,14 @@
 //! `--survey-settle`): every installed room in turn (or the rooms named),
 //! standing at its first entrance with the camera turning, one `room_survey`
 //! line per room with its frame times and what it holds.
-use super::*;
+use super::room_area::{AreaRes, BobRoot, Transition, start_area_job};
+use super::room_state::Game;
+use super::{Stage, enemy_gallery};
+use crate::area;
 use bevy::ecs::entity::Entities;
+use bevy::prelude::*;
 use player::forms;
+use visual::fade::Fade;
 
 /// The forms the soak takes in turn.
 const FORMS: [u8; 5] = [

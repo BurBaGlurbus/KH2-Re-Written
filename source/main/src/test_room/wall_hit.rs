@@ -22,7 +22,14 @@
 //! meshes (`FUN_140163fc0`'s list) are tried before the map
 //! (`area::MapWorld::attack_line`); the surface and normal are then the
 //! mesh's polygon's (FUN_1403d1960).
-use super::*;
+use super::character_kit;
+use super::room_area::RoomWorld;
+use super::room_effects::EffectRequest;
+use super::room_sound::keyblade_origin;
+use super::room_state::Game;
+use bevy::prelude::*;
+use player::actor_physics;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 /// The weapon's clank on the map (`0x7a12a` = 500010, FUN_1403dadf0 swaps the

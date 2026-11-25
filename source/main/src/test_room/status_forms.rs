@@ -1,9 +1,12 @@
 //! The camp's Status rows for the Drive forms and the Summons (camp-04 §2.2,
 //! §2.4: FUN_140353020, FUN_140352350, FUN_140354340) and the numbers Sora's
 //! own row shows only once a form is obtained.
-use super::*;
-use pause_menu::abilities::{FormAbilities, MemberAbilities, new_marks};
+use super::camp_menu::CampRes;
+use super::room_state::Game;
 use player::forms::{self, FormLevel};
+use std::collections::HashMap;
+use visual::pause_menu;
+use visual::pause_menu::abilities::{FormAbilities, MemberAbilities, new_marks};
 
 /// Message tables at 0x1405bc0c0, 0x1405bc0a0 and 0x1405bbf88 and following.
 const FORM_NAMES: [u32; 5] = [0x845d, 0xb353, 0xce9f, 0x845f, 0x8461];

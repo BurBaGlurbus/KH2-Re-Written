@@ -3,7 +3,13 @@
 //! zones, and its `tr_cy.2ld` arrows (FUN_140563050). The race's start is the
 //! mission's kind-1 start event (boss.rs `Mission::start_event`), played
 //! while the rider holds motion 0x2c (150 frames, which ends with the event).
-use super::*;
+use super::room_area::{RoomPart, SceneRoot};
+use super::room_spawn::spawn_model;
+use super::room_state::{Game, Hud};
+use super::{carpet_room, enemy_gallery, skateboard_room};
+use bevy::prelude::*;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 
 /// Pad bits of the turn buttons in field mode: L1/L2 and R1/R2.
 const TURN_LEFT: u64 = 0x4_0000_0000;

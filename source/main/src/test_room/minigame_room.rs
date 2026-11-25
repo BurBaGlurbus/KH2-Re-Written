@@ -15,7 +15,10 @@
 //! that script asks, the ride holds its first section, as the exe's does.
 //! The 100 Acre Wood games start their base only (their rules are not in
 //! yet); the room logs that.
-use super::*;
+use super::room_area::{AreaRes, from_world, to_world};
+use super::room_state::{CameraRig, Game};
+use super::{boss, enemy_battle, enemy_gallery};
+use bevy::prelude::*;
 use minigame::agrabah::escape::{self, Escape};
 use minigame::course::{
     data::{read_mpop, read_tiaf},
@@ -24,6 +27,7 @@ use minigame::course::{
 use minigame::sidecar::ride::{Ride, RideEvent, RideInput};
 use minigame::sidecar::vehicle::{self, Shot, Sidecar, SidecarEvent};
 use minigame::{Base, Game as MiniGameKind};
+use visual::controller;
 
 /// The escape's camera: 60 degrees in the game's 4:3 horizontal sense
 /// (`escape` module), converted as the talk camera's.

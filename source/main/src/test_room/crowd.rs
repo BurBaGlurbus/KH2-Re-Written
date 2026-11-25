@@ -4,7 +4,10 @@
 //! (`area_enemies`, on with `KH2RW_AREA_ENEMIES=1`), and each of those that
 //! falls is the crowd's message 0x4b. The unattended `--crowd-tour` stands
 //! Sora in the first group and turns the view.
-use super::*;
+use super::room_area::{AreaRes, RoomWorld, to_world};
+use super::room_state::{CameraRig, Game};
+use super::{area_enemies, enemy_battle, enemy_gallery, enemy_script};
+use bevy::prelude::*;
 use enemy::crowd::{Floor, Host, Sora, View};
 
 /// The tour: Sora stands 1000 out from the first crowd's first group from

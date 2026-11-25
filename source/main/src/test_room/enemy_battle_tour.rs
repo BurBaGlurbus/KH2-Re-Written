@@ -1,6 +1,12 @@
 //! Bounded debug-room fight exercise. It checks actual damage dispatch and
 //! source-driven action progress; it does not establish installed equivalence.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{
+    area_enemies, debug_menu, drive_room, enemy_battle, enemy_combat, enemy_gallery, enemy_target,
+};
+use bevy::prelude::*;
+use std::collections::HashMap;
 
 pub const END: u64 = 1800;
 pub const CAPTURES: &[u64] = &[100, 160, 200, 250, 320, 600, 800, 1100, 1400, 1800];

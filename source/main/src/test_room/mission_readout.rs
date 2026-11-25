@@ -12,7 +12,9 @@
 //! of its own (FUN_1403fb100 -> FUN_14017b660 -> FUN_14018d490: +0x1ea0 =
 //! the watch's value as it is shown), so it shows that time and never the
 //! last seconds' numerals (FUN_14018d830 plays them only for -1).
-use super::*;
+use super::room_state::{Game, Hud};
+use super::{boss, enemy_script};
+use std::sync::Arc;
 use visual::hud_slots::HudSlots;
 use visual::mission_timer::{self, Side};
 

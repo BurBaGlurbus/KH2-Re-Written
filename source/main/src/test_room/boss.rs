@@ -3,7 +3,19 @@
 //! (`obj_motion_capture`, FUN_1403c6cc0: a slot of the captor's set holds the
 //! victim's body and Keyblade clips), the motions it queues behind them, and
 //! the bosses whose sets hold such slots.
-use super::*;
+use super::field_npcs::SORA_OBJ;
+use super::room_area::AreaRes;
+use super::room_state::{Game, SoraPart, WeaponPart};
+use super::{
+    enemy_battle, enemy_gallery, enemy_script, level_growth, mickey, mission_choice, story_events,
+    summon,
+};
+use bevy::prelude::*;
+use data::objentry;
+use player::World;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 
 /// The first slot of a motion set that can hold a captured motion.
 const CAPTURE_SLOT: usize = 240;

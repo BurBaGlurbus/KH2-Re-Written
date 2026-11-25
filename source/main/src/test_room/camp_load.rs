@@ -2,7 +2,21 @@
 //! equipment, ability and customize data, Sora's camp numbers and the
 //! room's starting stock.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_config::{JournalConfig, Locator};
+use super::room_input::PICTURE_INDEX;
+use super::room_load::{bar_entry, read_archive, read_named};
+use super::{shop_room, status_forms};
+use bevy::prelude::*;
+use data::objentry;
+use data::probe_source::ProbeSource;
+use serde::Deserialize;
+use std::collections::HashMap;
+use visual::hud::{Sheet, SystemFont};
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal;
+use visual::{hud, menu_screen, pause_menu};
 
 #[derive(Clone, Deserialize)]
 pub struct MenuSources {

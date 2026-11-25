@@ -5,7 +5,9 @@
 //! rescans from the start. A script brain whose effects are drawn has its
 //! engine start the type-1 effects instead (on the tracked path, where its
 //! script's handles and the bone codes reach them).
-use super::*;
+use super::room_effects::EffectRequest;
+use super::room_state::Game;
+use super::{enemy_battle, enemy_gallery, motion_sound};
 
 /// Fires the triggers of `actor`'s current motion reached since the last
 /// scan.

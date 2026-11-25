@@ -1,7 +1,73 @@
 //! Starting the room: command-line and launch-file arguments, preparing the
 //! app (`prepare_with`), the schedule of the room's systems and `main`.
 
-use super::*;
+use super::camp_load::{
+    ELEMENT_ITEMS, ROOM_ITEM_SLOTS, ROOM_SHORTCUTS, ROOM_STOCK, room_equipment, room_stock,
+};
+use super::camp_menu::{
+    CampRes, JournalSheets, camp_present, camp_setup, camp_tick, field_running,
+};
+use super::clip_poses::keep_weapon_pose;
+use super::extension::{RoomExtension, RoomSet};
+use super::field_npcs::{
+    NPC_TOUR_CAPTURES, NPC_TOUR_END, Shape, Talk, dissolve_present, field_npc_present,
+    field_npc_spawn_new, field_npc_tick, present_npc, talk_tick,
+};
+use super::menu_models::menu_model_present;
+use super::room_area::{
+    AreaRes, RoomWorld, Transition, area_glow, area_tick, area_transition, bg_visibility,
+    bob_levels, bob_present, place_banner, texa_tick, transition_time, uv_scroll_tick,
+};
+use super::room_camera::{camera_control, camera_input, first_person_fade};
+use super::room_effects::{Effects, SparkRing, effects_tick, present_effects};
+use super::room_enemy::{EnemyRuntime, present_enemy, present_spells};
+use super::room_hud::{hud_present, hud_tick};
+use super::room_input::{
+    AUTOPLAY_CAPTURES, AUTOPLAY_END, AUTOPLAY_TALK_CAPTURES, AUTOPLAY_TALK_END, pause_for_autoplay,
+    read_pad, show_devices,
+};
+use super::room_load::{load, read_limited};
+use super::room_music::{MusicRes, area_music, music_tick};
+use super::room_present::{FrameStats, finish, frame_stats, present};
+use super::room_simulate::simulate;
+use super::room_sound::{
+    Audio, play_sounds, room_ambient, room_rate, rumble_output, step_room_bank,
+};
+use super::room_spawn::{Startup, setup};
+use super::room_state::{CameraCollision, CameraRig, FadeRamp, Game};
+use super::screen_compose::{Afterimage, afterimage, compose_2d, resize_hud, resize_scene};
+use super::{
+    Stage, ability_inventory, area_enemies, area_reset, boss, boss_fight, carpet_room, chest,
+    cleanup, command_layout, crowd, debug_menu, deck_tour, drive_fx, drive_room, enemy_assets,
+    enemy_battle, enemy_battle_tour, enemy_catalog, enemy_gallery, enemy_target, enemy_tour,
+    extension, field_tutorial, fighter, game_over, game_save, gear, gear_tour, item_drop_view,
+    item_room, journal_model, journal_tour, level_growth, light_cycle_race, limit_form_tour,
+    limit_tour, magic_room, magic_tour, menu_friend, mickey, minigame_room, mission_choice,
+    move_runner, outfit, party_anim_tour, party_camp_tour, party_change, party_hit_tour,
+    party_items_tour, party_room, perf_overlay, piece, pooh_room, prize_room, reaction_command,
+    rival, room_planes, room_touch, sephiroth, settings_room, shop_room, skateboard_room,
+    soak_tour, spell_fx, spot_sounds, status_forms, story_events, struggle_orbs, summon,
+    summon_picture, summon_tour, tutorial_pause, unlock_all, voice_partner, wall_hit,
+    world_menu_room,
+};
+use crate::load_timer::LoadTimer;
+use bevy::app::AppExit;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use player::follow_camera::FollowCamera;
+use player::shadow::{ScriptRandom, Shadow};
+use player::{Player, combat, follow_camera, magic};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+use visual::controller::Pad;
+use visual::fade::Fade;
+use visual::pause_menu::journal;
+use visual::{controller, input, pause_menu, sound};
 
 /// Double-click launch: with no arguments, read the three required paths
 /// (and optional extra options) from a private launch file outside Git.

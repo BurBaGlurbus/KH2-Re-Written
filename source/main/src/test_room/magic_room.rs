@@ -5,9 +5,17 @@
 //! Spell attacks go through the same hit pipeline as the Keyblade (attack
 //! ids, hit records, ATKP level rows by sub-table) in `combat_tick`; this
 //! module only owns the casts and the volumes they emit.
+use super::camp_load::ELEMENT_ITEMS;
+use super::fighter::Fighter;
+use super::room_load::{bar_entry, ensure_attack_rows, params_of};
+use super::room_state::Game;
 use super::spell_fx::Call;
-use super::*;
+use data::object_effect;
+use data::probe_source::ProbeSource;
 use player::magic::{self, Feedback, Spell};
+use player::{Action, World, combat};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The room's world id for `magc` record selection (a record applies in
 /// world 0 or its own; Pride Lands' 0x0a variants are not used here).

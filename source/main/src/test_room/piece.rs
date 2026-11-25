@@ -2,8 +2,15 @@
 //! init's owned check (FUN_14041b1a0), the take within reach each tick
 //! (FUN_14041b070), and the native `jigsaw_get` (1:364, FUN_140431820),
 //! which sets a piece's owned bit for a script.
-use super::*;
+use super::camp_menu::CampRes;
+use super::drive_fx;
+use super::room_area::{AreaRes, RoomPart};
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use crate::area::LoadedArea;
 use crate::pieces::{EFFECT_IDLE, EFFECT_TAKEN, FADE_FRAMES, FieldPiece, PieceState, in_reach};
+use bevy::prelude::*;
+use visual::area_fog::FogMaterial;
 
 /// The effect owners of the area's pieces (one each, so a take fades only
 /// its own piece's effect 0).

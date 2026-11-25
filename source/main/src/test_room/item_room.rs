@@ -2,8 +2,12 @@
 //! submenu rows, the use command (motion 9, `Player::use_item`) and the
 //! heal that lands 30 ticks after the use trigger (FUN_1403f6790,
 //! FUN_1403f6960, FUN_1403f6d00, FUN_1403c4b80).
-use super::*;
+use super::drive_fx;
+use super::fighter::Fighter;
+use super::room_load::bar_entry;
+use super::room_state::Game;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 /// The wait between the use trigger and the heal (`DAT_140623bcc`).
 const HEAL_DELAY: f32 = 30.;

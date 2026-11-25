@@ -34,7 +34,9 @@
 //! (1:157 / 1:164 / 1:219) counts only in its own script world
 //! (`World::camera_event`), not for the other scripts; the mission's
 //! failure overlay is not read.
-use super::*;
+use super::room_state::Game;
+use super::{boss, summon};
+use bevy::prelude::*;
 
 /// The current events the room keeps apart from the objects that run them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

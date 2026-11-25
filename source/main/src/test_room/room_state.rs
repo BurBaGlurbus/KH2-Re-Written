@@ -2,7 +2,39 @@
 //! HUD state, the camera rig, fades, camera collision and the marker
 //! components of Sora's and the Keyblade's entities.
 
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::field_npcs::SnapshotCamera;
+use super::menu_models::MenuCamera;
+use super::room_area::{RoomWorld, to_world};
+use super::room_effects::EffectRequest;
+use super::room_enemy::EnemyRuntime;
+use super::room_hud::{MissionCountHud, MissionGaugeHud};
+use super::room_load::AbilitySource;
+use super::room_sound::{slot_sound, slot_sound_as};
+use super::{
+    ability_inventory, boss, bound_object, character_kit, cleanup, current_event, debug_menu,
+    drive_fx, drive_room, enemy_battle, enemy_combat, enemy_script, enemy_target, extension,
+    fighter, game_over, game_save, hud_compare, item_room, magic_room, mickey, mission_readout,
+    motion_sound, move_runner, nav_map, party_anim_tour, party_change, party_hit_tour, party_limit,
+    party_room, reaction_command, rival, second_deck, spell_fx, spot_sounds, struggle_orbs, summon,
+    wall_hit,
+};
+use bevy::prelude::*;
+use data::{object_collision, object_effect};
+use player::follow_camera::FollowCamera;
+use player::{Action, Clips, Params, follow_camera, magic};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use visual::controller::Pad;
+use visual::enemy_gauge::EnemyGauge;
+use visual::fade::Fade;
+use visual::field_command_menu::{CommandMenu, Item};
+use visual::gauge::{Draw, FriendGauge, Gauge, GaugeStats};
+use visual::hud::{Sheet, SystemFont};
+use visual::{controller, pause_menu};
 
 #[derive(Resource)]
 pub struct Game {

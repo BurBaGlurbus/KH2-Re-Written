@@ -2,7 +2,18 @@
 //! victim rings, the effect sources read at load, the per-tick effect runner
 //! (`effects_tick`) and its presentation, and Sora's footstep dust.
 
-use super::*;
+use super::room_area::{RoomWorld, from_world, to_world};
+use super::room_config::{EffectConfig, Locator};
+use super::room_simulate::{bound_world, game_view};
+use super::room_state::{CameraRig, Game};
+use super::{drive_fx, drive_room, enemy_battle, rival, victim_hit, wall_hit, weapon_trail};
+use bevy::prelude::*;
+use data::object_effect;
+use data::probe_source::ProbeSource;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::sound;
 
 pub struct EffectSources {
     pub weapon: object_effect::Pax,

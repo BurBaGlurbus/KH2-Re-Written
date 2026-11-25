@@ -6,10 +6,19 @@
 //! area's entry for 0x8b (result 3; a Coliseum mission's world work starts
 //! again, FUN_1403e68f0) or 0x8d (result 4, after reset kind 9). The list is
 //! exclusive: only a choice closes it.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{area_reset, enemy_gallery, enemy_script};
+use bevy::prelude::*;
+use data::bar;
 use data::pause_definition::{self, Definition};
+use data::probe_source::ProbeSource;
+use visual::hud::SystemFont;
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
 use visual::pause_definition::Menu as List;
 use visual::sprite_player::Sheet as SpriteSheet;
+use visual::{field_command_menu, hud, menu_screen};
 
 /// The definition a repeat clear opens.
 pub const REPEAT_CLEAR_MENU: u16 = 0x1a;

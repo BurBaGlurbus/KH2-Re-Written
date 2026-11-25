@@ -11,11 +11,19 @@
 //! as Get Off (330, a row of the exe's riding command menu, which the room
 //! does not draw). Rails (Grind, 523) are not offered: who sets the rider's
 //! rail path (+0xddc) is not traced. The board model is not drawn.
-use super::*;
+use super::room_area::{AreaRes, RoomPart, RoomWorld, SceneRoot, from_world, to_world};
+use super::room_spawn::spawn_model;
+use super::room_state::{CameraRig, Game};
+use super::{boss, enemy_gallery};
+use bevy::prelude::*;
 use player::reaction_command as rc;
 use player::skateboard::{self as board, Event as BoardEvent, Frame, Rider};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use visual::area_fog::FogMaterial;
+use visual::controller;
 
 /// `KH2RW_BOARD_TOUR=1` (unattended): Sora stands at the area's first board
 /// at tick 30 and presses Triangle at 60 (Hop On); the stick pushes forward

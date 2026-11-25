@@ -1,8 +1,14 @@
 //! What a kill gives in the test room: EXP and level-ups (FUN_140410af0,
 //! FUN_1403ecf30), the prizes scattered on the ground (FUN_1403dc170) and
 //! their pickup effects (FUN_1403dca50).
-use super::*;
+use super::fighter::{Fighter, Vitals};
+use super::room_area::RoomWorld;
+use super::room_enemy::EnemyRuntime;
+use super::room_state::Game;
+use super::{game_save, party_room, spell_fx};
+use bevy::prelude::*;
 use player::enemy_prizes::{self, Orb};
+use player::{Player, World, abilities, combat, shadow};
 
 /// The owner the prize heal effect (system element 6) runs under, so its
 /// release ends only it.

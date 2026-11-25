@@ -20,9 +20,14 @@
 //! An event over a running field (`evtp` flags bit 0 clear) plays the same
 //! way [I]: the field stops while the event program runs and comes back in
 //! place, without 0x4c. In the game the field keeps running beneath it.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::{AreaRes, Transition, start_area_job_with};
+use super::room_state::Game;
+use super::{Stage, game_save, party_room};
 use crate::area::{Fired, SignalJump};
+use bevy::prelude::*;
 use save::slots::field;
+use visual::fade::Fade;
 
 /// `evtp` rows whose flags bit 0 is clear play over the running field.
 const OVER_THE_FIELD: [i16; 6] = [11, 12, 13, 14, 15, 17];

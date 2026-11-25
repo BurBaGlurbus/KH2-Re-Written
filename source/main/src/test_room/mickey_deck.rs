@@ -16,8 +16,11 @@
 //! (FUN_140415500), Attack as Sora's. [I] Flag 2 is the jump request: the
 //! same button raises the room's jump (0x100) itself, so the row adds
 //! nothing here.
-use super::*;
+use super::room_state::Game;
+use super::{enemy_prepare, party_limit, summon};
 use player::mickey;
+use std::sync::Arc;
+use visual::hud::Sheet;
 
 /// FUN_1404060e0's mode for his deck and FUN_1403db140's for his art: the
 /// deck's sheet mode (PLAYER_COMMAND +0xab0).

@@ -7,9 +7,13 @@
 //! hook kept inside it could not. The table is set once, before the room is
 //! built.
 
-use super::*;
+use super::room_state::Game;
+use super::{boss, drive_fx, fighter, magic_room, rival};
+use bevy::prelude::*;
+use player::Input;
 use std::any::Any;
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use visual::pause_menu::{DuelPages, Entry};
 

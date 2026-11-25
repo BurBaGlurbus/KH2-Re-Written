@@ -13,7 +13,10 @@
 //! the byte is ca01's PRIZE_CA_SEA (set b_61, 123 medals), which program 54
 //! (CA01_MS204) places; the PLAYER and M_EX950 records with it are battle
 //! objects.
-use super::*;
+use super::enemy_script;
+use super::room_area::{RoomWorld, to_world};
+use super::room_state::Game;
+use crate::area::AreaSource;
 
 /// FUN_1404129d0's objects (the prize managers and their kin).
 const PRIZE_OBJECT_TYPE: u8 = 22;

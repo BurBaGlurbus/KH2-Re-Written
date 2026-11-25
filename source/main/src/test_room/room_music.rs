@@ -1,7 +1,13 @@
 //! Field and battle music: the area's tracks, the battle switch by enemy
 //! distance and the fades between them.
 
-use super::*;
+use super::enemy_gallery;
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use bevy::prelude::*;
+use player::shadow;
+use visual::sound;
 
 /// Applies an area's music change: slots whose track changed fade out over
 /// one second and the new track decodes in the background.

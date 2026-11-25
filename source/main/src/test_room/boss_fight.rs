@@ -2,8 +2,11 @@
 //! that place the boss. `area_enemies` puts the program's objects in the room,
 //! each boss runs its own object script, and the mission (boss.rs) takes the
 //! death signal and plays the clear. This module only ends the room.
-use super::*;
-use enemy_gallery::EnemyGallery;
+use super::enemy_battle;
+use super::enemy_gallery::EnemyGallery;
+use super::room_state::Game;
+use bevy::app::AppExit;
+use bevy::prelude::*;
 
 /// Ticks after the last boss falls, in an area with no mission to clear.
 const OUTRO_DELAY: u64 = 240;

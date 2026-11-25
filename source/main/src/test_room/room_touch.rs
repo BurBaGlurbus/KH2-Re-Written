@@ -4,8 +4,11 @@
 //! tap on the row under the cursor decides it, as a second press would.
 //! Added only where touch controls exist.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs;
+use super::room_state::{Game, Hud};
 use crate::touch_controls::TouchControls;
+use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use visual::pause_menu::Dir;
 

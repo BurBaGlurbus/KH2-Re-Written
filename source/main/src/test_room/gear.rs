@@ -1,8 +1,11 @@
 //! Sora's equipment in the test room: the stat rows each item adds to his
 //! status totals (FUN_1403c1d90 / FUN_1403c1190, rebuilt whenever the equipment
 //! or the active Drive form's weapon changes, FUN_1402fc760).
-use super::*;
+use super::camp_load::KINGDOM_KEY;
+use super::room_state::Game;
 use player::equipment_stats::{Row, Totals};
+use std::collections::HashMap;
+use visual::pause_menu;
 
 /// The stat row of every weapon, armor and accessory item, keyed by item id
 /// (FUN_1403e3ef0 selects the table key by category).

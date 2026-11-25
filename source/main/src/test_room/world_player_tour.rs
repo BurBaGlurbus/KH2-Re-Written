@@ -3,7 +3,9 @@
 //! [`START`] presses a fixed pad script for the body the place gives Sora
 //! (lion Sora's dash in the Pride Lands), logging the controller every few
 //! ticks as `world_player` events. Captures go by `--capture-at`.
-use super::*;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{debug_menu, drive_room, rival};
 use std::sync::OnceLock;
 
 pub const WARP: u64 = 60;

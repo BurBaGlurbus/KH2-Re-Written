@@ -5,11 +5,14 @@
 //! frame, so it is not shown. It is
 //! drawn by the 2D layer over everything, so the HUD canvas never changes
 //! for it, and it costs a flag test per frame while it is off.
-use super::*;
+use super::room_state::{Game, Hud};
 use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
 use bevy::ecs::entity::Entities;
+use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use std::collections::VecDeque;
+use visual::overlay::Ui2dFrame;
+use visual::{field_command_menu, pause_menu};
 
 /// Frame times kept for the statistics (about two seconds at 120 FPS).
 const SAMPLES: usize = 240;

@@ -1,9 +1,18 @@
 //! What a long session keeps: a census of everything that can grow (one
 //! `census` line in the run's log every few seconds), so a long run shows
 //! whether anything grows without bound.
-use super::*;
+use super::extension::hooks;
+use super::room_area::AreaRes;
+use super::room_effects::Effects;
+use super::room_music::MUSIC_KEYS;
+use super::room_sound::{AMBIENT_KEY, Audio, SE_LOW_HP};
+use super::room_state::Game;
+use super::{drive_fx, drive_room, enemy_gallery, rival, spell_fx};
 use bevy::ecs::entity::Entities;
 use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 use visual::effect_draw::EffectMaterial;
 
 /// Real seconds between census lines.

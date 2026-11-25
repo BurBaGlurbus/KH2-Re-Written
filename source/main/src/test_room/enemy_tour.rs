@@ -1,6 +1,8 @@
 //! Bounded renderer check. Source action candidates and motion ordinals are inspection samples;
 //! this does not execute the enemy scripts or assert their action semantics.
-use super::*;
+use super::room_state::Game;
+use super::{debug_menu, enemy_catalog, enemy_gallery};
+use bevy::prelude::*;
 
 /// The field stops when the debug menu opens at `END`, so the menu's pages
 /// are captured at that same tick, one per capture after `FIRST_PAGE_CAPTURE`.

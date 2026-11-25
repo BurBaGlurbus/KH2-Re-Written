@@ -1,7 +1,22 @@
 //! The field HUD: its per-tick state (`hud_tick`), mission gauges and
 //! counters, and drawing (`hud_present`).
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::Talk;
+use super::room_area::{AreaRes, PlaceBanner, to_world};
+use super::room_input::PICTURE_INDEX;
+use super::room_sound::SE_TREASURE;
+use super::room_state::{CameraRig, Game, Hud};
+use super::{
+    debug_menu, drive_fx, drive_room, enemy_gallery, enemy_script, enemy_target, field_tutorial,
+    level_growth, light_cycle_race, mickey_deck, mission_readout, nav_map, party_limit, prize_room,
+    reaction_command, summon,
+};
+use bevy::prelude::*;
+use std::sync::Arc;
+use visual::gauge::{Draw, FriendGauge, FriendStats, Texture};
+use visual::hud::Sheet;
+use visual::{field_command_menu, pause_menu};
 
 /// HUD frame: test-room debug keys (F4 blow hit, F5/F6 HP -/+2, F7/F8 MP -/+10, F9 drive +10)
 /// or the unattended script change stats, then the gauge logic runs.

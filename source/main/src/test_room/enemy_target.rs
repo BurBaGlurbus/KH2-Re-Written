@@ -2,8 +2,16 @@
 //! reticle's inputs. The Scan gauge is the native GAUGE_ENEMY object
 //! (visual::enemy_gauge) and the reticle the native dk::LockOn
 //! (visual::lock_on).
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::to_world;
+use super::room_enemy::enemy_targets;
+use super::room_state::Game;
+use super::{drive_room, enemy_combat, enemy_gallery, rival};
+use bevy::prelude::*;
+use data::sprite_sequence;
+use player::follow_camera;
 use player::targeting::{self, Candidate, ManualCandidate, ManualInput, StableHolder, State};
+use visual::enemy_gauge::EnemyGauge;
 
 pub const SCAN_ITEM: u16 = 138;
 pub const SCAN_BIT: u16 = 19;

@@ -17,11 +17,20 @@
 //! A gauge's face is the object's own (FUN_14017e980 → FUN_1403b57b0: the type
 //! 0x18 image named `face` in the object's archive), so a form or a costume
 //! changes the HUD's icon with the object (`hud_faces`).
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_state::{Game, Hud, SoraPart};
+use super::{debug_menu, drive_room, party_room};
+use bevy::prelude::*;
 use data::model_inspection_textures::{
     ImageIdentity, InspectionTextures, TextureMode, TexturePlay,
 };
 use data::objentry::ObjectEntry;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::hud;
 
 /// DAT_1405c4c98: Proof of Connection, Nonexistence and Peace.
 pub const PROOFS: [u16; 3] = [0x251, 0x252, 0x253];

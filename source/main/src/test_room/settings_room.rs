@@ -1,9 +1,22 @@
 //! The Config page's settings in the room (visual::settings): the
 //! window, the 3D scene, the mixer and the menu language follow them while
 //! the camp is open. They are kept beside the room's configuration.
-use super::*;
+use super::camp_load::{MENU_MESSAGES, MenuSources, load_camp_source, load_journal};
+use super::camp_menu::{CampRes, JournalSheets, upload_camp_sheets};
+use super::room_config::{JournalConfig, Locator};
+use super::room_load::read_archive;
+use super::room_music::MUSIC_KEYS;
+use super::room_sound::Audio;
+use super::room_state::Hud;
+use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, VideoModeSelection, WindowMode};
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 use visual::frame_limit::{FrameLimit, ORIGINAL_FPS};
+use visual::hud;
+use visual::overlay::Ui2dFrame;
 use visual::settings::{LANGUAGES, Settings};
 use visual::smoothing::Smoothing;
 

@@ -8,10 +8,20 @@
 //! 14mission.bar's `slct` has no items and `pause.2ld` backdrop group 0, and
 //! is not exclusive, so it is a bare pause screen that Start or Cancel
 //! closes. The field stands still while it is up.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use super::{enemy_gallery, field_tutorial};
+use bevy::prelude::*;
+use data::bar;
 use data::pause_definition::{self, Definition};
+use data::probe_source::ProbeSource;
+use visual::hud::SystemFont;
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
 use visual::pause_definition::Menu as List;
 use visual::sprite_player::Sheet as SpriteSheet;
+use visual::{field_command_menu, hud, menu_screen};
 
 /// The definition the system tutorial pushes.
 pub const DEFINITION: u16 = 0xc;

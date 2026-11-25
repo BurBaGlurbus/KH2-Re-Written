@@ -12,8 +12,10 @@
 //! [I] Every townsperson's script runs before the moves (the exe moves each
 //! one right after its own script), and Sora's share goes through its own
 //! solve after his move rather than inside it.
-use super::*;
+use super::room_area::RoomWorld;
+use super::room_state::Game;
 use crate::npcs::FieldNpc;
+use bevy::prelude::*;
 use player::body_push::{Body, resolve};
 
 fn npc_body(n: &FieldNpc, kind: &crate::npcs::NpcKind, immovable: bool) -> Body {

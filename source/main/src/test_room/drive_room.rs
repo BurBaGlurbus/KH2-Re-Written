@@ -7,10 +7,23 @@
 //! form's object entry (FUN_14040d000 → FUN_140405030). Here the same
 //! `Player` keeps its state and the kit (model, motions, PTYA set,
 //! movement record) is exchanged; the presentation respawns the model.
-use super::*;
+use super::camp_load::KINGDOM_KEY;
+use super::clip_poses::ClipPoses;
+use super::fighter::Fighter;
+use super::room_enemy::enemy_targets;
+use super::room_load::{bar_entry, ensure_attack_rows, player_params};
+use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
+use super::{boss, character_kit, drive_fx, party_room, summon};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
 use data::{command_table, path_lookup::Library, sklt};
+use data::{model_inspection, motion, object_collision, objentry, party_records};
 use player::forms::{self, Forms};
+use player::{Action, Clips, Params, actor_physics};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::Mutex;
+use visual::area_fog::FogMaterial;
 
 /// Test-room choices: Sora owns Valor, Wisdom, Limit, Master and Final
 /// Form, all at level 1, and has nine Drive bars, so every form can be

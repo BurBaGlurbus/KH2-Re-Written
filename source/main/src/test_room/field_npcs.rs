@@ -1,7 +1,23 @@
 //! Townspeople: field NPC spawning, their tick and presentation, NPC
 //! loading, talks with their camera and the dissolve.
 
-use super::*;
+use super::clip_poses::clip_for;
+use super::room_area::{AreaRes, RoomPart, SceneRoot};
+use super::room_config::{Config, Locator, NpcConfig};
+use super::room_input::AUTOPLAY_ADVANCE;
+use super::room_load::{bar_entry_typed, read_archive};
+use super::room_spawn::{spawn_model, spawn_skinned_unshadowed};
+use super::room_state::{CameraOnly, Game, SoraRoot, WeaponRoot};
+use super::{npc_motion, reaction_command};
+use crate::area::{AreaSource, LoadedArea};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, object_collision};
+use std::collections::HashMap;
+use std::path::Path;
+use visual::area_fog::FogMaterial;
+use visual::hud;
+use visual::hud::{Sheet, SystemFont};
 
 /// Component marking a townsperson's root and its mesh parts.
 #[derive(Component)]

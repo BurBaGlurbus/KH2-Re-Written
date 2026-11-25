@@ -6,15 +6,25 @@
 //!
 //! The room keeps the same numbers on its own objects (Sora's vitals, the
 //! camp, the party's records), so each is written out and read back here.
-use super::*;
+use super::camp_load::ELEMENT_ITEMS;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{drive_room, party_room, second_deck};
 use ::area::progress::Progress;
 use ::area::world_state::WorldRecord;
+use bevy::prelude::*;
 use data::item_table::Item;
+use player::combat;
 use save::{
     data::SaveData,
     slots::field,
     state::{self, FormRecord, Persistent, Record, read_bits, write_bits},
 };
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use visual::pause_menu;
+use visual::pause_menu::journal;
 
 /// What the room keeps for the save: the image it started from, the item
 /// table a stock is stored by, the play time up to this run and the world

@@ -1,7 +1,17 @@
 //! Composing the frame: the 2D layer over the scene, the window resize and
 //! the afterimage pass.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::{DISSOLVE_FRAMES, Talk};
+use super::room_area::AreaRes;
+use super::room_state::{CameraRig, Game, Hud};
+use super::{drive_room, game_over, settings_room, summon_picture};
+use bevy::prelude::*;
+use bevy::render::render_resource::Extent3d;
+use data::sprite_sequence;
+use player::follow_camera;
+use visual::fade;
+use visual::overlay::Ui2dFrame;
 
 /// The 2D composition's sheets: the rendered scene, the dissolve snapshot
 /// and the HUD canvas.

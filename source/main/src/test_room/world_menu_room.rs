@@ -3,9 +3,16 @@
 //! opens the screen over the paused field; when it is gone FUN_1402f5e50
 //! raises its answer, which the area's event entries turn into a jump as a
 //! gate's signal does.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
 use std::collections::BTreeMap;
+use visual::overlay::Ui2dFrame;
 use visual::world_menu::{self, Kind, Screen};
+use visual::{field_command_menu, hud, menu_screen};
 
 /// save+0x49d8: the screens' NEW bits.
 const SEEN: usize = 0x49d8;

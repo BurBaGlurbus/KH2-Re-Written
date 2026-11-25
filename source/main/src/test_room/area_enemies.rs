@@ -10,7 +10,12 @@
 //! within its radius (FUN_1403f3fa0, or FUN_1403f4080 for an objentry with
 //! +0x48 bit 3). [I] The ring search draws from this module's own engine
 //! generator; the room holds 32 actors at most.
-use super::*;
+use super::room_area::{AreaRes, RoomWorld};
+use super::room_state::Game;
+use super::{enemy_battle, enemy_gallery};
+use crate::area::AreaSource;
+use bevy::prelude::*;
+use player::World;
 
 /// How long the tour stays in one group point's zone.
 const TOUR_ZONE_TICKS: u64 = 450;

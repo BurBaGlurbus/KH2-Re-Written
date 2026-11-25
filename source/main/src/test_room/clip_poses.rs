@@ -1,7 +1,14 @@
 //! Skinned poses: skins, bone matrices, the clip poses evaluated when shown,
 //! the motion clip lookup and the Keyblade's held pose.
 
-use super::*;
+use super::character_kit;
+use super::room_sound::WEAPON_BANK;
+use super::room_spawn::world_matrices;
+use super::room_state::Game;
+use bevy::prelude::*;
+use data::motion;
+use player::Clip;
+use std::sync::Arc;
 
 /// What a joint-space blend of two shown poses needs: the actor's skinning
 /// and parents, and the joint carrying the Keyblade.

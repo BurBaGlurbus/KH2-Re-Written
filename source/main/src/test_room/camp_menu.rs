@@ -2,7 +2,28 @@
 //! autoplay steps, the per-tick menu (`camp_tick`), party member pages,
 //! journal and save menus and their presentation.
 
-use super::*;
+use super::camp_load::{
+    CampMember, CampSource, ELEMENT_ITEMS, JournalSource, PARTY_STATS, PartyCampSource,
+    load_wanted_journal, load_wanted_notice, load_wanted_picture,
+};
+use super::menu_models::{MenuModel, NOTICE_AFTER};
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::{Game, Hud};
+use super::{
+    debug_menu, drive_room, extension, field_tutorial, game_over, game_save, item_room,
+    journal_tour, magic_room, mickey, minigame_room, mission_choice, party_room, reaction_command,
+    settings_room, shop_room, status_forms, tutorial_pause, world_menu_room,
+};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use visual::controller::Pad;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal::{Curtain, Journal};
+use visual::pause_menu::{Camp, journal};
+use visual::{controller, field_command_menu, input, menu_screen, pause_menu};
 
 /// The camp (pause) menu: its sources, the open menu and the menu pad.
 #[derive(Resource)]

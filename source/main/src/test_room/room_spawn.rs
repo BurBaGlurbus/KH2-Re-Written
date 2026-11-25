@@ -1,7 +1,39 @@
 //! Spawning the scene: the startup resource, Sora's body, models and their
 //! texture cache, map chunks, and the room's `setup` system.
 
-use super::*;
+use super::camp_load::HudSource;
+use super::clip_poses::ClipPoses;
+use super::field_npcs::{NpcRoot, SnapshotCamera, Talk, spawn_field_npcs};
+use super::menu_models::{MenuFriendView, MenuModel, MenuPose, spawn_menu_slot};
+use super::room_area::{
+    AreaRes, ArenaFloor, RoomPart, TexaWorker, TexaWorkers, UvScroll, spawn_bobs,
+};
+use super::room_effects::EffectMesh;
+use super::room_enemy::EnemyRoot;
+use super::room_simulate::{FLOOR_MIN_NORMAL_Y, PARTY_COLLIDE, PARTY_STAND};
+use super::room_state::{CollisionOverlay, Game, Hud, MenuState, SoraRoot, WeaponRoot};
+use super::screen_compose::{Afterimage, Compose};
+use super::{
+    BgChunk, EnemyPart, NpcPart, SceneRoot, SoraPart, SpellVolume, WeaponPart, chest, hud_compare,
+    journal_model, menu_friend, party_room, piece, room_planes, shop_room,
+};
+use bevy::asset::RenderAssetUsages;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::view::NoIndirectDrawing;
+use data::model_inspection;
+use player::follow_camera::{CameraInput, FollowCamera};
+use player::{Action, follow_camera};
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::enemy_gauge::EnemyGauge;
+use visual::field_command_menu::{CommandMenu, Item};
+use visual::gauge::{Gauge, GaugeStats};
+use visual::overlay::Ui2dFrame;
+use visual::room::{LoadedRoom, mesh, rgba_image};
 
 #[derive(Resource)]
 pub struct Startup {

@@ -2,8 +2,13 @@
 //! of Hollow Bastion area 1 (`ard/us/hb01.ard`). The boss runs from his own
 //! object script (`enemy_script`); this module only puts him in the room the
 //! way the area script does and watches the fight end.
-use super::*;
-use enemy_gallery::EnemyGallery;
+use super::camp_menu::CampRes;
+use super::enemy_gallery::EnemyGallery;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{enemy_battle, enemy_target};
+use bevy::app::AppExit;
+use bevy::prelude::*;
 
 /// The summon waits for the room's first ticks to settle.
 const START_TICK: u64 = 20;

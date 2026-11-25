@@ -21,13 +21,29 @@
 //! goes on to the ordinary list above (GAMEOVER.mset, state 8).
 //!
 //! What this does not reproduce is listed in the task record.
-use super::*;
+use super::menu_models::MenuModel;
+use super::room_area::AreaRes;
+use super::room_camera::camera_input;
+use super::room_spawn::SoraRig;
+use super::room_state::{CameraOnly, CameraRig, Game};
+use super::{enemy_gallery, summon};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use data::path_lookup::Library;
 use data::pause_definition::{self, Definition};
+use data::probe_source::ProbeSource;
+use data::{bar, motion};
 use event::{Timeline, event_camera};
+use player::follow_camera::FollowCamera;
+use std::fs::OpenOptions;
+use visual::fade::Fade;
 use visual::fade::State as FadeState;
+use visual::hud::SystemFont;
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
 use visual::pause_definition::{self as list, Menu as List};
 use visual::sprite_player::Sheet as SpriteSheet;
+use visual::{field_command_menu, hud, menu_screen, pause_menu};
 
 /// se000 sound 0x13 (`FUN_1401dd170(0x13)`) at the task's creation.
 const GAME_OVER_SOUND: u32 = 0x13;

@@ -2,7 +2,30 @@
 //! texture animation (TEXA) and UV scrolling, background models (BOB), the
 //! glow and visibility of map parts.
 
-use super::*;
+use super::field_npcs::spawn_field_npcs;
+use super::room_camera::camera_input;
+use super::room_simulate::{FLOOR_MIN_NORMAL_Y, PARTY_STAND};
+use super::room_sound::{room_ambient, room_rate, step_room_bank};
+use super::room_spawn::{Parts, spawn_parts, spawn_room};
+use super::room_state::{CameraCollision, CameraOnly, CameraRig, Game, Hud};
+use super::{
+    Stage, boss, chest, cleanup, enemy_prepare, game_save, outfit, party_room, piece, spot_sounds,
+    struggle_orbs,
+};
+use crate::area;
+use crate::area::{AreaSource, LoadedArea, MapWorld};
+use bevy::prelude::*;
+use data::sprite_sequence;
+use player::follow_camera::FollowCamera;
+use player::{Player, TriangleWorld, World, follow_camera, shadow};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+use visual::area_fog::FogMaterial;
+use visual::fade::Fade;
+use visual::hud::{Sheet, SystemFont};
+use visual::room::{CollisionTriangle, LoadedRoom};
+use visual::{fade, hud};
 
 /// The room collision the controller and the enemy read: the generated
 /// arena's triangles, or a game map's COCT through the exe's routines.

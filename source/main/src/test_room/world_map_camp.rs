@@ -10,7 +10,27 @@
 //! The camp's sources come from the field configuration the launcher
 //! passes the world map (`--field`); the camp keeps the field's starting
 //! state [test-room values: no save is decoded].
-use super::*;
+use super::camp_load::{
+    ROOM_SHORTCUTS, load_camp_source, load_journal, load_wanted_journal, load_wanted_notice,
+    load_wanted_picture, room_equipment, room_stock,
+};
+use super::camp_menu::{
+    CampRes, CampSide, JournalSheets, camp_data, journal_data, take_journal_puzzles,
+    upload_camp_sheets,
+};
+use super::room_config::Config;
+use super::room_load::{bar_entry, read_archive, read_limited};
+use super::{ability_inventory, game_save, gear, second_deck, settings_room, status_forms};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use visual::controller::Pad;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal::{Curtain, Journal};
+use visual::pause_menu::{Camp, journal};
+use visual::{controller, field_command_menu, hud, pause_menu};
 
 /// The journal kind the world map opens (FUN_1402e4930(0)) and the world
 /// the map is (DAT_140717008 = 15).

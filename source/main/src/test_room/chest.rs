@@ -4,9 +4,17 @@
 //! opening motion, Sora the capture motion from the chest's slot 252, and on
 //! that tick FUN_1403a1b60 gives the item and sets the bit. The small chest's
 //! window shows 60 ticks later (dk::TREASURE_BOX_INFO).
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::SORA_OBJ;
+use super::room_area::{AreaRes, RoomPart};
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use super::{boss, drive_fx, game_save, party_room};
+use crate::area::LoadedArea;
 use crate::chests::{Chest, ChestState};
+use bevy::prelude::*;
 use save::state;
+use visual::area_fog::FogMaterial;
 
 /// Sora's captured motion in the chest's set (FUN_1404025c0).
 const CAPTURE_SLOT: i32 = 252;

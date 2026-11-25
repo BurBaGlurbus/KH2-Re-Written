@@ -6,7 +6,17 @@
 //! him in the room and runs him. The room's camera, HUD and menus stay on the
 //! room's own Sora.
 
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::extension::hooks;
+use super::fighter::{Fighter, Vitals};
+use super::room_state::Game;
+use super::{character_kit, drive_room, item_room, magic_room};
+use bevy::prelude::*;
+use data::{object_collision, object_effect};
+use player::{Action, Clips, Input, Params, Player, magic};
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::pause_menu;
 
 /// The room's starting kit, which a rival starts from.
 pub struct RivalKit {

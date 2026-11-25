@@ -26,8 +26,23 @@
 //! (`friends_fade`); the scripts' `event_is_exec` sees his events
 //! ([`event_current`]); his list deck and its `comd` art are
 //! `mickey_deck.rs`.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::room_area::{AreaRes, SceneRoot};
+use super::room_effects::EffectRequest;
+use super::room_enemy::enemy_targets;
+use super::room_spawn::{spawn_model, spawn_skinned_model};
+use super::room_state::Game;
+use super::{
+    boss, drive_fx, drive_room, enemy_prepare, fighter, game_save, magic_room, mickey_deck,
+    party_room, spell_fx, wall_hit,
+};
+use bevy::prelude::*;
+use data::{bar, model_inspection};
+use player::Action;
 use player::mickey::{self, Requests, Turn};
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
+use visual::hud::Sheet;
 
 /// The reaction search's owner for Mickey's offers.
 pub const OWNER: u32 = 0xffff_0003;

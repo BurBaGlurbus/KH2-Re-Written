@@ -23,7 +23,7 @@
 //! offer's group is 0 (capture 254's range is `[28, 0]`). Range 20 on Sora's
 //! own motions (Limit Form's sets hold some) is left to the paths that
 //! already take them; only captured motions are read here.
-use super::*;
+use super::room_state::Game;
 use player::reaction_command as rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

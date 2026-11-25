@@ -2,6 +2,13 @@
 //! clips, and replacing members (the reserve, notices, keeping actors).
 
 use super::*;
+use crate::test_room::camp_menu::{CampRes, party_source};
+use crate::test_room::room_load::{bar_entry, bar_entry_typed};
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, object_collision, objentry, party_records, sklt};
+use player::{actor_physics, combat};
+use std::collections::HashMap;
+use visual::pause_menu;
 
 /// One motion, sampled per tick (60 Hz).
 pub struct MotionData {
@@ -1269,7 +1276,7 @@ pub fn load(
     // The member's own object script runs its acts (Goofy's Bash, the
     // guests' specials) on the object-script engine.
     let script = if acts {
-        super::enemy_script::script_payload(source, name).ok()
+        crate::test_room::enemy_script::script_payload(source, name).ok()
     } else {
         None
     };

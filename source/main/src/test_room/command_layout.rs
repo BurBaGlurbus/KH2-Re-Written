@@ -3,8 +3,14 @@
 //! a new name loads that file's 'comw' sheet and reloads the menu without
 //! its intro (FUN_14015db50). The `--command-deck-tour` steps through every
 //! installed layout instead.
-use super::*;
+use super::room_area::AreaRes;
+use super::room_state::{Game, Hud, MenuState};
+use super::{deck_tour, settings_room};
+use bevy::prelude::*;
 use data::path_lookup::Library;
+use data::probe_source::ProbeSource;
+use visual::hud;
+use visual::hud::Sheet;
 
 /// Loads a layout's sheet.
 fn load(source: &ProbeSource, found: &data::path_lookup::Found) -> Result<Sheet, String> {

@@ -14,9 +14,17 @@
 //! ([`visual::effect_draw`]; the element's own textures shadow the
 //! resident `effect/texcommon.dpd`), OMD model draws, blend and layer
 //! batches.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::room_area::{AreaRes, SceneRoot, from_world, to_world};
+use super::room_simulate::game_view;
+use super::room_state::{CameraOnly, CameraRig, Game};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
+use bevy::prelude::*;
+use data::object_effect;
 use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
+use player::Action;
+use std::collections::HashMap;
+use std::sync::Arc;
 use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
 use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
 

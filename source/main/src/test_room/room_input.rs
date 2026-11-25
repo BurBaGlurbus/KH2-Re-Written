@@ -1,7 +1,11 @@
 //! Input: reading the pad, the party list, and the unattended autoplay
 //! script's inputs and capture ticks.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{debug_menu, enemy_target, game_over};
+use bevy::prelude::*;
+use visual::{controller, input};
 
 /// The exe's pad pipeline for the room (bgm-input-01 Part B): PADDATA,
 /// raw word, logical bits through pad mode 1 (field) or 7 (a menu). New

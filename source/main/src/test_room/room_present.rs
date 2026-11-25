@@ -1,7 +1,22 @@
 //! Presenting the simulated state each frame (`present`), the frame's end
 //! (`finish`: captures, autoplay exit) and frame statistics.
 
-use super::*;
+use super::clip_poses::{keyblade_bones, keyblade_pose};
+use super::extension::hooks;
+use super::room_area::AreaRes;
+use super::room_input::{AUTOPLAY_WARMUP_FRAMES, POSE_JUMP_LOG};
+use super::room_music::MusicRes;
+use super::room_spawn::world_matrices;
+use super::room_state::{
+    CollisionOverlay, Game, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,
+};
+use super::screen_compose::Compose;
+use super::{enemy_gallery, enemy_tour, party_camp_tour, summon};
+use bevy::app::AppExit;
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use std::fs::OpenOptions;
+use std::time::Instant;
 
 /// Frame pacing for the run log: one record per 600 frames (mean, worst
 /// and frames over 20 ms) and one per frame slower than 50 ms.

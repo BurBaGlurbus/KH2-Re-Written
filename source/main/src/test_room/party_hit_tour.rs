@@ -22,7 +22,9 @@
 //! all that is fixed. The run's log carries `party_hit_tour` (each case's
 //! steps), `party_cast`, `party_release`, `party_hit_taken`, `party_guard`,
 //! `party_ko`, `party_revive` and `party_heal` events.
-use super::*;
+use super::party_room;
+use super::room_state::Game;
+use bevy::prelude::*;
 use player::party_members::Spell;
 
 const DONALD: usize = 0;

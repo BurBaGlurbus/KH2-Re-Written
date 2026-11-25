@@ -8,8 +8,11 @@
 //! An entry executed from a list closes the menu (as the original queues the
 //! command) and is logged; a limit, a summon, a Genie form and a member's
 //! party change (`party_change`) then run.
-use super::*;
+use super::game_save;
+use super::room_load::bar_entry;
+use super::room_state::Game;
 use data::{command_table::Command, item_table};
+use std::collections::HashMap;
 use visual::field_command_menu::{Decision, Item, SECOND_DECK};
 
 pub const SUMMON: u16 = 0x48;

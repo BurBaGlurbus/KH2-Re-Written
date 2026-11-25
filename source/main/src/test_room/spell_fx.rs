@@ -17,10 +17,16 @@
 //! The drawing follows the Drive effects' presenter (`drive_fx.rs`): the
 //! PC's texture for each TEX0 ([`visual::effect_draw`]), OMD model draws,
 //! blend and layer batches.
-use super::*;
+use super::room_area::{SceneRoot, from_world};
+use super::room_simulate::game_view;
+use super::room_state::{CameraRig, Game};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
+use bevy::prelude::*;
+use data::object_effect;
 use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
 use player::magic::{Anchor, Fx, FxLive};
+use std::collections::HashMap;
+use std::sync::Arc;
 use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
 use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
 

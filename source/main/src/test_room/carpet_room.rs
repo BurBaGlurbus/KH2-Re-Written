@@ -13,10 +13,21 @@
 //! below 0.8 of the stick and the run speed above (FUN_1403a8fa0), the jump
 //! arc is the board's (rise sqrt(2h/g)), and being hit (CARPETBLOW) is not
 //! wired.
-use super::*;
+use super::room_area::{AreaRes, RoomPart, RoomWorld, SceneRoot, from_world, to_world};
+use super::room_load::bar_entry;
+use super::room_spawn::spawn_model;
+use super::room_state::{CameraRig, Game};
+use super::{drive_room, enemy_gallery, minigame_room, skateboard_room};
+use bevy::prelude::*;
+use data::objentry;
 use minigame::agrabah::carpet::{
     self, Arc as JumpArc, CarpetSstm, RideEvent, RideParams, Rider, State,
 };
+use player::actor_physics;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
+use visual::controller;
 
 /// The carpet body's objentry id.
 pub const CARPET_BODY: u32 = 0x4ff;

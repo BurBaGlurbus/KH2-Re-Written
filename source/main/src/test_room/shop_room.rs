@@ -1,9 +1,20 @@
 //! The shop's host side: FUN_1403aabe0's signal opens the mode (FUN_1401518e0,
 //! FUN_14029b600) over the paused field, as the camp does, and the screen's
 //! trades go back to the stock and the save when it closes.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::{AreaRes, RoomPart, SceneRoot};
+use super::room_input::PICTURE_INDEX;
+use super::room_sound::Audio;
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use super::{game_save, journal_model};
+use bevy::prelude::*;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use visual::area_fog::FogMaterial;
+use visual::overlay::Ui2dFrame;
 use visual::pause_menu::shop::{self, Shop};
+use visual::{field_command_menu, menu_screen, pause_menu};
 
 /// `save+0x49e0` goods seen, `save+0x49f0` the notices shown.
 const SEEN: usize = 0x49e0;

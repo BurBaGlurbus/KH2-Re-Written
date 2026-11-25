@@ -7,8 +7,13 @@
 //! The window rule is the exe's (FUN_1403effa0, see [`tick`]): one effect
 //! per open window, ended when the window closes. The bone length is
 //! FUN_1401a7af0's: the blade bone record's +0x1c.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::drive_fx;
+use super::room_area::to_world;
+use super::room_state::Game;
+use bevy::prelude::*;
 use data::object_effect::{BonePos, Pax};
+use std::sync::Arc;
 
 /// The weapon PAX element the trail uses.
 const TRAIL_ELEMENT: u16 = 10;

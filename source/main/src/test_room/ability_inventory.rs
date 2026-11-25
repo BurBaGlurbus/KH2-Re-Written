@@ -1,8 +1,10 @@
 //! Development inventory derived from installed Sora templates and rewards.
 //! Granting these now is a test-room choice, not the campaign unlock schedule.
-use super::*;
+use super::room_load::bar_entry;
 use data::{battle_tables, item_table::Item};
+use player::abilities;
 use std::collections::BTreeMap;
+use visual::pause_menu;
 
 pub struct Inventory {
     pub slots: Vec<u16>,

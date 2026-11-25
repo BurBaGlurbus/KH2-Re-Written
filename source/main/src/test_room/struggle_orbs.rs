@@ -5,7 +5,10 @@
 //! FUN_14040ff50), whose count gains one. Count 0 is Sora's, count 1 the
 //! opponent's (`~(+0x6c8 >> 7) & 1`: the leader bit). [Not built] The orbs
 //! are not drawn.
-use super::*;
+use super::room_area::RoomWorld;
+use super::room_state::Game;
+use super::{enemy_gallery, enemy_script};
+use player::World;
 use player::enemy_prizes::Orb;
 
 /// The objentry of `PRIZE_TT`.

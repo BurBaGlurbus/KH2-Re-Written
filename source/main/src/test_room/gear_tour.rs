@@ -3,8 +3,8 @@
 //! numbers, abilities and Keyblade model can be compared item by item with
 //! the installed tables. Captures and the event log stay outside Git.
 use super::ability_inventory::Tour;
-use super::*;
-use pause_menu::items::ItemInfo;
+use super::camp_load::KINGDOM_KEY;
+use visual::pause_menu::items::ItemInfo;
 
 /// Camp-mode logical bits (mode 7).
 const START: u64 = 0x2;

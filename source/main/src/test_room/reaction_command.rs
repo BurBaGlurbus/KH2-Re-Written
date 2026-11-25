@@ -14,9 +14,21 @@
 //!
 //! A taken command is held (+0xdd8, FUN_1403a89a0) and shows in mode 8 until
 //! another source outranks it or Sora's next command or hit clears it.
-use super::*;
-use enemy_gallery::{EnemyGallery, GalleryActor};
+use super::enemy_gallery::{EnemyGallery, GalleryActor};
+use super::field_npcs::{REACTION_SPHERE, SORA_OBJ, Talk};
+use super::room_area::AreaRes;
+use super::room_input::AUTOPLAY_TALK;
+use super::room_load::bar_entry;
+use super::room_state::{Game, Hud};
+use super::{
+    deck_tour, drive_fx, enemy_battle, enemy_battle_tour, limit_tour, second_deck, summon,
+    summon_tour,
+};
+use bevy::prelude::*;
 use player::reaction_command as rc;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::field_command_menu;
 
 /// Keys of the room's non-actor offerers in the search (actor ids are
 /// small).

@@ -16,7 +16,9 @@
 //! speed) and `party_pose_jump` (a shown vertex moving more than
 //! [`POSE_JUMP`] in the tick of a motion switch, the mark of a switch that
 //! does not blend, or more than three times that at any time).
-use super::*;
+use super::party_room;
+use super::room_state::Game;
+use bevy::prelude::*;
 
 /// The run's end.
 pub const END: u64 = 3100;

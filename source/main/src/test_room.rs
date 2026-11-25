@@ -201,7 +201,6 @@ pub use field_npcs::{
     present_npc, spawn_field_npcs, talk_camera, talk_tick,
 };
 mod menu_models;
-use menu_models::NOTICE_AFTER;
 pub use menu_models::{
     MENU_LAYER, MENU_TARGET, MenuCamera, MenuFrames, MenuFriendView, MenuModel, MenuModelPart,
     MenuModelRoot, MenuPose, MenuSlot, menu_model_present, spawn_menu_parts, spawn_menu_slot,
@@ -237,7 +236,6 @@ pub use room_enemy::{
 mod room_hud;
 pub use room_hud::{MissionCountHud, MissionGaugeHud, hud_present, hud_tick, menu_sheet};
 mod room_input;
-use room_input::FIELD_PARTY;
 pub use room_input::{
     AUTOPLAY_ADVANCE, AUTOPLAY_BLOWS, AUTOPLAY_CAPTURES, AUTOPLAY_END, AUTOPLAY_GUARDS,
     AUTOPLAY_TALK, AUTOPLAY_TALK_CAPTURES, AUTOPLAY_TALK_END, AUTOPLAY_WARMUP_FRAMES,
@@ -277,7 +275,6 @@ pub use room_spawn::{
     spawn_model, spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
     spawn_skinned_unshadowed, spawn_sora_body, spawn_weapon, weapon_bind_bones, world_matrices,
 };
-use room_spawn::{Parts, spawn_parts};
 mod room_state;
 mod room_touch;
 pub use room_state::{

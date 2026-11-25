@@ -21,7 +21,8 @@
 //! 5 Final and 6 Antiform (a Valor request with Light & Darkness, chance
 //! 100 in battle, FUN_140421d60). Events: `drive_tour_*` in the log;
 //! screenshots as each form comes, mid-fight and at the revert.
-use super::*;
+use super::area_enemies;
+use super::room_state::Game;
 use std::sync::Mutex;
 use visual::field_command_menu::{Buttons, CommandMenu};
 

@@ -13,14 +13,29 @@
 //! with Tab / Shift+Tab, LB / RB, or Left / Right on a row with no value to
 //! change; the enemy animation preview has its own tabs and keeps playing
 //! behind the menu.
-use super::*;
+use super::camp_load::ELEMENT_ITEMS;
+use super::camp_menu::CampRes;
+use super::extension::hooks;
+use super::room_area::{AreaRes, Transition, start_area_job_with};
+use super::room_sound::Audio;
+use super::room_state::{Game, Hud};
+use super::{
+    Stage, drive_room, enemy_catalog, enemy_gallery, enemy_target, enemy_tour, extension, outfit,
+    prize_room, unlock_all, world_player_tour,
+};
+use crate::area;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
 };
-use pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
+use bevy::prelude::*;
+use data::sprite_sequence;
 use player::forms;
 use std::sync::OnceLock;
+use visual::fade::Fade;
+use visual::gauge::Draw;
+use visual::pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
+use visual::{field_command_menu, pause_menu};
 
 /// Effects the menu leaves switched on.
 #[derive(Clone, Copy, Debug, Default)]

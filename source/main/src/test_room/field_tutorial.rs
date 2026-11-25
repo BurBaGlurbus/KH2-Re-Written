@@ -23,7 +23,12 @@
 //! The text's button icons (code 0x09) are drawn from the font image's
 //! `icon` plane, resolved for the device used last (FUN_1403af9e0 /
 //! FUN_1403af840).
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{enemy_gallery, enemy_script};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
 use std::sync::Arc;
 use visual::dialogue::TalkWindow;
 

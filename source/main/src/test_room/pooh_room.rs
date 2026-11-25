@@ -12,7 +12,13 @@
 //! area's ARD spawn sets. Not in yet: Tigger and Roo (they hop in their own
 //! lanes and never touch Sora or the trampoline), the trampoline's drawing
 //! ("tram" texture), and the prizes' flight (their points are counted).
-use super::*;
+use super::room_area::{AreaRes, RoomPart, RoomWorld, SceneRoot, from_world, to_world};
+use super::room_spawn::spawn_model;
+use super::room_state::{CameraRig, Game};
+use super::{
+    boss, carpet_room, drive_room, enemy_gallery, minigame_room, party_room, skateboard_room,
+};
+use bevy::prelude::*;
 use minigame::course::{
     data::Node,
     data::{Tiaf, read_tiaf},
@@ -33,8 +39,12 @@ use minigame::pooh::{
     mission::Mission,
 };
 use player::reaction_command as rc;
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::controller;
 
 /// Reaction owner key of the game's offers.
 pub const OWNER: u32 = 0xffff_0600;
