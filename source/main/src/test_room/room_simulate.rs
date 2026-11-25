@@ -1413,6 +1413,89 @@ fn shortcut_command(
     (cast, menu_item)
 }
 
+/// Magic Lock-On (FUN_1403aa560 from FUN_1403c5170): Fire, Blizzard,
+/// Thunder and Magnet without a target choose one as an attack does and
+/// lock it.
+fn magic_lock_on(
+    game: &mut Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    targeting: &mut enemy_target::Targeting,
+    cast: Option<u8>,
+    talking: bool,
+    tick: u64,
+) {
+    // Magic Lock-On (FUN_1403aa560 from FUN_1403c5170): Fire, Blizzard,
+    // Thunder and Magnet without a target choose one as an attack does and
+    // lock it.
+    if let Some(t) = cast
+        && !talking
+        && matches!(
+            game.magic.as_ref().map_or(t, |m| m.program(t)),
+            magic::FIRE | magic::BLIZZARD | magic::THUNDER | magic::MAGNET
+        )
+        && game
+            .sora
+            .player
+            .abilities
+            .has(abilities::bit::MAGIC_LOCK_ON)
+        && game.selected_target.is_none()
+    {
+        let chosen = enemy_target::acquire(game, gallery, targeting);
+        game.selected_target = chosen.target.map(|s| s.centre);
+        game.target_locked = chosen.locked;
+        let count = enemy_target::candidates(game, gallery, None).len();
+        let enemy_state = game.enemy.as_ref().map(|r| {
+            (
+                r.enabled,
+                r.enemy.targetable(),
+                r.enemy.hp,
+                r.enemy.motion,
+                r.targets.len(),
+                r.clips.0.contains_key(&r.enemy.motion),
+            )
+        });
+        game.event(serde_json::json!({"event":"magic_lock_on","tick":tick,
+            "target":format!("{:?}", chosen.id),"locked":chosen.locked,
+            "candidates":count,
+            "params":gallery.target_params.is_some(),
+            "enemy":enemy_state}));
+    }
+}
+
+/// The commands taken this tick: a replica's go with its input (returned);
+/// otherwise the spell is cast through the room's hook and the item used.
+fn issue_commands(
+    game: &mut Game,
+    (cast, menu_item): (Option<u8>, Option<usize>),
+    talking: bool,
+    cast_hook: fn(&mut Game, u8, u64),
+    tick: u64,
+) -> rival::Command {
+    // A replica's commands go with its input.
+    let mut replica_command = rival::Command::None;
+    if game.replica {
+        if let Some(t) = cast.filter(|_| !talking) {
+            replica_command = rival::Command::Cast(t);
+        } else if let Some(slot) = menu_item.filter(|_| !talking) {
+            replica_command = rival::Command::Item(slot as u8);
+        } else if let Some(form) = game.drive.as_mut().and_then(|d| d.request.take()) {
+            replica_command = rival::Command::Drive(form);
+        }
+    } else {
+        if let Some(t) = cast
+            && !talking
+        {
+            cast_hook(&mut *game, t, tick);
+        }
+        if let Some(slot) = menu_item
+            && !talking
+        {
+            item_room::request(&mut *game, slot, tick);
+        }
+    }
+    replica_command
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1633,42 +1716,7 @@ pub fn simulate(
         ),
         None => (cast, menu_item),
     };
-    // Magic Lock-On (FUN_1403aa560 from FUN_1403c5170): Fire, Blizzard,
-    // Thunder and Magnet without a target choose one as an attack does and
-    // lock it.
-    if let Some(t) = cast
-        && !talking
-        && matches!(
-            game.magic.as_ref().map_or(t, |m| m.program(t)),
-            magic::FIRE | magic::BLIZZARD | magic::THUNDER | magic::MAGNET
-        )
-        && game
-            .sora
-            .player
-            .abilities
-            .has(abilities::bit::MAGIC_LOCK_ON)
-        && game.selected_target.is_none()
-    {
-        let chosen = enemy_target::acquire(&game, &gallery, &mut targeting);
-        game.selected_target = chosen.target.map(|s| s.centre);
-        game.target_locked = chosen.locked;
-        let count = enemy_target::candidates(&game, &gallery, None).len();
-        let enemy_state = game.enemy.as_ref().map(|r| {
-            (
-                r.enabled,
-                r.enemy.targetable(),
-                r.enemy.hp,
-                r.enemy.motion,
-                r.targets.len(),
-                r.clips.0.contains_key(&r.enemy.motion),
-            )
-        });
-        game.event(serde_json::json!({"event":"magic_lock_on","tick":tick,
-            "target":format!("{:?}", chosen.id),"locked":chosen.locked,
-            "candidates":count,
-            "params":gallery.target_params.is_some(),
-            "enemy":enemy_state}));
-    }
+    magic_lock_on(&mut game, &gallery, &mut targeting, cast, talking, tick);
     // A driver's script's spells.
     let cast = cast.or(match script {
         Some(p) if !frozen => match p.command {
@@ -1678,27 +1726,8 @@ pub fn simulate(
         _ => None,
     });
     // A replica's commands go with its input.
-    let mut replica_command = rival::Command::None;
-    if game.replica {
-        if let Some(t) = cast.filter(|_| !talking) {
-            replica_command = rival::Command::Cast(t);
-        } else if let Some(slot) = menu_item.filter(|_| !talking) {
-            replica_command = rival::Command::Item(slot as u8);
-        } else if let Some(form) = game.drive.as_mut().and_then(|d| d.request.take()) {
-            replica_command = rival::Command::Drive(form);
-        }
-    } else {
-        if let Some(t) = cast
-            && !talking
-        {
-            (room_hooks.cast)(&mut game, t, tick);
-        }
-        if let Some(slot) = menu_item
-            && !talking
-        {
-            item_room::request(&mut game, slot, tick);
-        }
-    }
+    let replica_command =
+        issue_commands(&mut game, (cast, menu_item), talking, room_hooks.cast, tick);
     // A party limit asked for from the second deck starts here
     // (FUN_1403d8b40); while it runs its scene moves Sora.
     if let Some(cmd) = game.limit_request.take()
