@@ -57,7 +57,12 @@ fn event_name(name: u32) -> String {
 fn playable(jump: &Option<SignalJump>) -> bool {
     matches!(
         jump,
-        Some(SignalJump::Field { .. } | SignalJump::WorldMap(_)) | None
+        Some(
+            SignalJump::Field { .. }
+                | SignalJump::WorldMap(_)
+                | SignalJump::Ending
+                | SignalJump::EndMode
+        ) | None
     )
 }
 
@@ -307,6 +312,19 @@ fn run_entry(
         );
         return true;
     }
+    // Kinds 5 and 6 leave the field for good: the ending screen, or the
+    // end of the game mode.
+    if let Some(j @ (SignalJump::Ending | SignalJump::EndMode)) = jump {
+        let event = name.map(|name| {
+            let code = ::area::progress::WORLDS
+                .get(here.0 as usize)
+                .copied()
+                .unwrap_or("zz");
+            format!("{code}:{}:{name}", here.1)
+        });
+        leave_mode(game, camp, a, j, event);
+        return true;
+    }
     // Kind 4: the world map beside its world (FUN_140154e20), after the
     // event when there is one.
     if let Some(SignalJump::WorldMap(map)) = jump {
@@ -398,6 +416,86 @@ fn run_entry(
         }
     }
     true
+}
+
+/// FUN_1403a46e0's kinds 5 and 6, after the entry's event when it has one
+/// (FUN_1403ac750 state 9 reads the jump as the event ends):
+/// - kind 5, FUN_1402e4950(0xf, -1): menu mode 0x0F, the ending screen
+///   (the `ending` part, on the hand-off save);
+/// - kind 6, FUN_140154dd0(0) -> FUN_140154ee0: the screen fades out over
+///   15 frames (FUN_140156ce0(fade, 0xf)), the task waits for the fade
+///   (state 4) and ends the game mode (FUN_140150a90's vtable +8): here the
+///   launcher's title.
+pub(super) fn leave_mode(
+    game: &mut Game,
+    c: &CampRes,
+    a: &AreaRes,
+    jump: SignalJump,
+    event: Option<String>,
+) {
+    let tick = game.tick;
+    let mut image = game_save::capture(game, c, Some(a));
+    image.seal();
+    let args = game.save.args.clone();
+    let unattended = game.autoplay.is_some() && !crate::save_files::chain_test();
+    let (root, manifest) = match (args.first(), args.get(1)) {
+        (Some(r), Some(m)) => (
+            r.to_string_lossy().into_owned(),
+            m.to_string_lossy().into_owned(),
+        ),
+        _ => (String::new(), String::new()),
+    };
+    let started = match (&jump, &event) {
+        _ if unattended || root.is_empty() => false,
+        (SignalJump::Ending, Some(ev)) => {
+            crate::save_files::write_handoff(&image).is_ok()
+                && crate::save_files::start_next(vec![
+                    "event".into(),
+                    root,
+                    manifest,
+                    "--event".into(),
+                    ev.clone(),
+                    "--ending".into(),
+                ])
+        }
+        (SignalJump::Ending, None) => {
+            crate::save_files::write_handoff(&image).is_ok()
+                && crate::save_files::start_next(vec![
+                    "ending".into(),
+                    root,
+                    manifest,
+                    "--load-image".into(),
+                    crate::save_files::handoff_path()
+                        .to_string_lossy()
+                        .into_owned(),
+                ])
+        }
+        // [I] An event before kind 6 plays, then the title.
+        (_, Some(ev)) => crate::save_files::start_next(vec![
+            "event".into(),
+            root,
+            manifest,
+            "--event".into(),
+            ev.clone(),
+            "--then-title".into(),
+            String::new(),
+        ]),
+        (_, None) => {
+            game.screen_fade.fade_out(15, false);
+            crate::host::handoff("Title")
+        }
+    };
+    if started {
+        // Kind 6's fade runs its 15 frames before the room closes.
+        let wait = if matches!(jump, SignalJump::EndMode) && event.is_none() {
+            15
+        } else {
+            0
+        };
+        game.limit = Some(tick + wait);
+    }
+    game.event(serde_json::json!({"event":"story_leave_mode","tick":tick,
+        "jump":format!("{jump:?}"),"event_name":event,"started":started}));
 }
 
 /// How a jump leaves the field (FUN_140156520 by the mode).

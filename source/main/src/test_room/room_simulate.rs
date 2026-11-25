@@ -1727,6 +1727,12 @@ pub fn simulate(
                         game_save::jump_to_world_map(&mut game, c, Some(&*a));
                     }
                 }
+                // Kinds 5 and 6: the ending screen, or the end of the mode.
+                Some(j @ (crate::area::SignalJump::Ending | crate::area::SignalJump::EndMode)) => {
+                    if let Some(c) = camp.as_deref() {
+                        story_events::leave_mode(&mut game, c, &*a, j, None);
+                    }
+                }
                 None => {}
             }
         }

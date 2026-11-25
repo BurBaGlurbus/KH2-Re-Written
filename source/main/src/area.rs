@@ -144,6 +144,11 @@ pub enum SignalJump {
     },
     /// Kind 4 (FUN_140154e20): the map, beside this world.
     WorldMap(u8),
+    /// Kind 5: menu mode 0x0F (FUN_1402e4950(0xf, -1)), the ending screen.
+    Ending,
+    /// Kind 6: FUN_140154dd0(0), whose task (FUN_140154ee0) fades the screen
+    /// out over 15 frames, waits for the fade and ends the game mode.
+    EndMode,
 }
 
 /// Who the party is in an area: objects, Sora's first (FUN_140405190(0),
@@ -191,7 +196,8 @@ pub struct Fired {
     pub gifts: Vec<data::journal_table::Treasure>,
 }
 
-/// FUN_1403a4bd0's reading of an entry's jump: kinds 1, 2 and 4, and kind 3,
+/// FUN_1403a4bd0's reading of an entry's jump: kinds 1, 2 and 4, kinds 5
+/// and 6 (no place: FUN_1403a46e0 acts on the kind alone), and kind 3,
 /// the stored place `DAT_140717028` (a door's target, or the next door that
 /// `trap_area_set_next_entrance` wrote: a Coliseum cup's next round).
 fn entry_jump(entry: &EventEntry, program_areas: &[Vec<(u16, u16)>]) -> Option<SignalJump> {
@@ -219,6 +225,8 @@ fn entry_jump(entry: &EventEntry, program_areas: &[Vec<(u16, u16)>]) -> Option<S
             })
         }
         4 => Some(SignalJump::WorldMap(world as u8)),
+        5 => Some(SignalJump::Ending),
+        6 => Some(SignalJump::EndMode),
         _ => None,
     }
 }
