@@ -859,6 +859,48 @@ fn start_background(
     })
 }
 
+/// The room's sound banks: each configured bank (an object's that a mod
+/// left out goes without), then the limit files' own (bank 400 and up).
+fn room_banks(
+    source: &Arc<ProbeSource>,
+    config: &Config,
+    limit_source: &mut party_limit::LimitSource,
+) -> Result<Banks, Box<dyn std::error::Error>> {
+    let mut banks = Banks::default();
+    for b in &config.sounds {
+        let l = &b.locator;
+        let bank = sound::load_bank(
+            source,
+            &l.index,
+            l.ordinal,
+            l.name_hash,
+            b.replacement.as_deref(),
+        );
+        // A bank an object's archive carries can be gone with a mod on: the
+        // PC mod tools keep an archive's sound bank only when the mod's
+        // changed file names one. `load_bank` then reads the game's own
+        // archive for it; should that fail too, the object goes without
+        // its sounds, as it does in the original game with such a mod.
+        match (bank, &b.replacement) {
+            (Ok(bank), _) => {
+                banks.insert(bank)?;
+            }
+            (Err(error), Some(name)) => {
+                eprintln!("Sound bank {name} left out: {error}");
+            }
+            (Err(error), None) => return Err(error),
+        }
+    }
+    // The limit files' own banks (bank 400 and up, Mushu's voices).
+    for (file, bytes) in limit_source.take_banks() {
+        match banks.insert(bytes) {
+            Ok(number) => eprintln!("limit {file}: sound bank {number}"),
+            Err(error) => eprintln!("limit {file}: sound bank not registered: {error}"),
+        }
+    }
+    Ok(banks)
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1407,38 +1449,7 @@ pub fn load(
         "inferred_rules":["direction constraints aim local +X","two-joint IK bends the middle joint about local Z","expression list/condition semantics","Hermite tangents scaled by key span"],
         "gameplay_verified":false});
     timer.mark("room join and collision");
-    let mut banks = Banks::default();
-    for b in &config.sounds {
-        let l = &b.locator;
-        let bank = sound::load_bank(
-            source,
-            &l.index,
-            l.ordinal,
-            l.name_hash,
-            b.replacement.as_deref(),
-        );
-        // A bank an object's archive carries can be gone with a mod on: the
-        // PC mod tools keep an archive's sound bank only when the mod's
-        // changed file names one. `load_bank` then reads the game's own
-        // archive for it; should that fail too, the object goes without
-        // its sounds, as it does in the original game with such a mod.
-        match (bank, &b.replacement) {
-            (Ok(bank), _) => {
-                banks.insert(bank)?;
-            }
-            (Err(error), Some(name)) => {
-                eprintln!("Sound bank {name} left out: {error}");
-            }
-            (Err(error), None) => return Err(error),
-        }
-    }
-    // The limit files' own banks (bank 400 and up, Mushu's voices).
-    for (file, bytes) in limit_source.take_banks() {
-        match banks.insert(bytes) {
-            Ok(number) => eprintln!("limit {file}: sound bank {number}"),
-            Err(error) => eprintln!("limit {file}: sound bank not registered: {error}"),
-        }
-    }
+    let mut banks = room_banks(source, &config, &mut limit_source)?;
     // Sora's battle voices: `voice/us/battle/<world>0_sora.win32.scd` (the
     // arena counts as Twilight Town [I]) and 00battle `vtbl`.
     let voice_world = config
