@@ -887,6 +887,7 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
                         rate: pcm.rate,
                         samples: pcm.samples.into(),
                         loop_frames: None,
+                        bus: sound.bus,
                     },
                     sound.volume,
                 ))

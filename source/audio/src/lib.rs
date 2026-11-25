@@ -29,7 +29,15 @@ pub struct Clip {
     pub rate: u32,
     pub samples: Arc<[i16]>,
     pub loop_frames: Option<(u32, u32)>,
+    /// The sound's bus (its SCD header's +1 byte, which both the exe's SE
+    /// player FUN_1401398e0 and its voice player FUN_1401dfbb0 hand to the
+    /// engine); [`VOICE_BUS`] takes the Voices volume.
+    pub bus: u8,
 }
+
+/// Bus 3, whose volume the Game Settings' Voices row sets (CSoundMenu ->
+/// FUN_140138440).
+pub const VOICE_BUS: u8 = 3;
 
 impl Clip {
     fn frames(&self) -> usize {
@@ -125,6 +133,8 @@ pub struct Mixer {
 struct Gains {
     music: f32,
     effects: f32,
+    /// Clips on [`VOICE_BUS`].
+    voices: f32,
     music_keys: Vec<u32>,
 }
 
@@ -133,6 +143,7 @@ impl Default for Gains {
         Self {
             music: 1.,
             effects: 1.,
+            voices: 1.,
             music_keys: Vec::new(),
         }
     }
@@ -350,10 +361,11 @@ impl Mixer {
 
     /// Sets the output volumes (see `Gains`); they apply from the next
     /// buffer.
-    pub fn set_gains(&mut self, music: f32, effects: f32, music_keys: &[u32]) {
+    pub fn set_gains(&mut self, music: f32, effects: f32, voices: f32, music_keys: &[u32]) {
         self.gains = Gains {
             music,
             effects,
+            voices,
             music_keys: music_keys.to_vec(),
         };
     }
@@ -384,6 +396,8 @@ impl Mixer {
                 0.
             } else if gains.music_keys.contains(&v.key) {
                 gains.music
+            } else if v.clip.bus == VOICE_BUS {
+                gains.voices
             } else {
                 gains.effects
             };
@@ -488,6 +502,7 @@ mod tests {
             rate: RATE,
             samples: vec![1000i16; frames].into(),
             loop_frames: Some((0, frames as u32 - 1)),
+            bus: 0,
         }
     }
 

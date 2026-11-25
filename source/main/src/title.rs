@@ -284,7 +284,7 @@ struct Session {
     source: Option<std::sync::Arc<ProbeSource>>,
     /// The volumes last given to the mixer (the settings' music and effect
     /// gains).
-    gains: Option<(f32, f32)>,
+    gains: Option<(f32, f32, f32)>,
 }
 
 impl Session {
@@ -454,12 +454,16 @@ fn tick(
     let tick = s.tick;
     // The settings' volumes on the title's mixer.
     if let Some(set) = &settings {
-        let gains = (set.current.music_gain(), set.current.effects_gain());
+        let gains = (
+            set.current.music_gain(),
+            set.current.effects_gain(),
+            set.current.voices_gain(),
+        );
         if s.gains != Some(gains)
             && let Some(o) = &s.output
             && let Ok(mut m) = o.mixer.lock()
         {
-            m.set_gains(gains.0, gains.1, &[BGM_KEY]);
+            m.set_gains(gains.0, gains.1, gains.2, &[BGM_KEY]);
             s.gains = Some(gains);
         }
     }

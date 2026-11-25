@@ -160,8 +160,10 @@ pub(super) fn tick(
         State::Load => State::Load,
         State::Rows => {
             // The list handler (FUN_140507100): up / down, wrapping.
-            if p.up || p.down {
-                m.row = super::choices::wrap(m.row, ROWS.len(), p.down);
+            if (p.up || p.down)
+                && let Some(row) = super::choices::list_step(m.row, ROWS.len(), p.down, p.repeat)
+            {
+                m.row = row;
                 gs.menu.play(Cue::Cursor);
             }
             if p.decide {
@@ -189,8 +191,11 @@ pub(super) fn tick(
             // FUN_140507560(list, 2, 2, 1, horizontal): left / right move
             // and wrap, so either press goes to the other button; up / down
             // do nothing (FUN_140507100).
-            if p.left || p.right {
-                m.button = super::choices::wrap(m.button, BUTTONS.len(), p.right);
+            if (p.left || p.right)
+                && let Some(b) =
+                    super::choices::list_step(m.button, BUTTONS.len(), p.right, p.repeat)
+            {
+                m.button = b;
                 gs.menu.play(Cue::Cursor);
             }
             match (p.decide, m.button) {

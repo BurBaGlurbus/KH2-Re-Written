@@ -83,6 +83,8 @@ pub struct Settings {
     pub master_volume: u8,
     pub music_volume: u8,
     pub effects_volume: u8,
+    /// Voices (bus 3, the Game Settings' fourth Sound row).
+    pub voice_volume: u8,
     /// Keep sound playing while the window is not focused.
     pub background_audio: bool,
     /// A `LANGUAGES` code.
@@ -176,6 +178,7 @@ impl Default for Settings {
             master_volume: 10,
             music_volume: 10,
             effects_volume: 10,
+            voice_volume: 10,
             background_audio: true,
             language: "us".into(),
             show_hud: true,
@@ -254,6 +257,7 @@ impl Settings {
         self.master_volume = self.master_volume.min(10);
         self.music_volume = self.music_volume.min(10);
         self.effects_volume = self.effects_volume.min(10);
+        self.voice_volume = self.voice_volume.min(10);
         self.camera_speed = self.camera_speed.clamp(1, 10);
         self.screen_brightness = self.screen_brightness.clamp(-50, 50);
         self.vision_type = self.vision_type.min(3);
@@ -392,6 +396,11 @@ impl Settings {
                     "Effects Volume",
                     numbers(0..=10, self.effects_volume),
                     "The volume of sound effects.",
+                ),
+                row(
+                    "Voice Volume",
+                    numbers(0..=10, self.voice_volume),
+                    "The volume of spoken lines.",
                 ),
                 row(
                     "Background Sound",
@@ -536,7 +545,8 @@ impl Settings {
             (2, 0) => self.master_volume = bump(self.master_volume, 0, 10),
             (2, 1) => self.music_volume = bump(self.music_volume, 0, 10),
             (2, 2) => self.effects_volume = bump(self.effects_volume, 0, 10),
-            (2, 3) => self.background_audio = !self.background_audio,
+            (2, 3) => self.voice_volume = bump(self.voice_volume, 0, 10),
+            (2, 4) => self.background_audio = !self.background_audio,
             (3, 0) => {
                 let swap = !self.swap_confirm();
                 if let Some(k) = self.own_keys() {
@@ -646,14 +656,18 @@ impl Settings {
         0.5 + self.brightness as f32 * 0.1
     }
 
-    /// Mixer gains (master × bus); volumes are squared so each step is a
-    /// similar loudness change.
+    /// Mixer gains: master × bus, each level v/10 as CSoundMenu sets them
+    /// (the table DAT_1405ab960 = 0, 0.1, .., 1.0, a linear amplitude).
     pub fn music_gain(&self) -> f32 {
         gain(self.master_volume) * gain(self.music_volume)
     }
 
     pub fn effects_gain(&self) -> f32 {
         gain(self.master_volume) * gain(self.effects_volume)
+    }
+
+    pub fn voices_gain(&self) -> f32 {
+        gain(self.master_volume) * gain(self.voice_volume)
     }
 
     /// Mouse-look's multiplier: 1 at 5, the PC version's speed.
@@ -684,8 +698,7 @@ fn frame_rate_choices() -> Vec<String> {
 }
 
 fn gain(v: u8) -> f32 {
-    let x = v as f32 / 10.;
-    x * x
+    f32::from(v.min(10)) / 10.
 }
 
 /// The shown name of a language code (the code itself when unknown).

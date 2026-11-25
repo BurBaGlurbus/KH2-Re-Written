@@ -363,6 +363,7 @@ pub(crate) fn decode_voice(bytes: &[u8]) -> Result<audio::Clip, Box<dyn std::err
         rate: pcm.rate,
         loop_frames: None,
         samples: pcm.samples.into(),
+        bus: sound.bus,
     })
 }
 

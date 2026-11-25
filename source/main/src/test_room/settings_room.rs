@@ -462,12 +462,12 @@ pub fn apply_settings(
         && let Ok(mut mixer) = output.mixer.lock()
     {
         let quiet = !focused && !s.background_audio;
-        let (music, effects) = if quiet {
-            (0., 0.)
+        let (music, effects, voices) = if quiet {
+            (0., 0., 0.)
         } else {
-            (s.music_gain(), s.effects_gain())
+            (s.music_gain(), s.effects_gain(), s.voices_gain())
         };
-        mixer.set_gains(music, effects, &MUSIC_KEYS);
+        mixer.set_gains(music, effects, voices, &MUSIC_KEYS);
     }
     settings.applied = Some(key);
 }

@@ -263,6 +263,14 @@ pub(super) fn confirm_glyph(icons: u8, swap: bool) -> u16 {
     CONFIRM_GLYPHS[usize::from(icons.min(3))][usize::from(swap)]
 }
 
+/// [`wrap`] as the list handler takes a step: a step from the held repeat
+/// that would wrap stays at the end (FUN_140507100 sets list+0x18 at either
+/// end, after which only a new press moves); None when it does not move.
+pub(crate) fn list_step(row: usize, count: usize, down: bool, repeat: bool) -> Option<usize> {
+    let at_end = if down { row + 1 >= count } else { row == 0 };
+    (!(repeat && at_end)).then(|| wrap(row, count, down))
+}
+
 /// The list handler's step (FUN_140507100): one row up or down, wrapping
 /// from either end to the other.
 pub(super) fn wrap(row: usize, count: usize, down: bool) -> usize {
@@ -313,11 +321,14 @@ impl Edit {
     }
 }
 
+/// CSoundMenu's rows: record +0x14, +0x16, +0x18 and +0x1a (config file
+/// 0x28..0x2e).
 fn volume(s: &Settings, row: usize) -> u8 {
     match row {
         0 => s.master_volume,
         1 => s.music_volume,
-        _ => s.effects_volume,
+        2 => s.effects_volume,
+        _ => s.voice_volume,
     }
 }
 
@@ -325,7 +336,8 @@ fn set_volume(s: &mut Settings, row: usize, v: u8) {
     match row {
         0 => s.master_volume = v,
         1 => s.music_volume = v,
-        _ => s.effects_volume = v,
+        2 => s.effects_volume = v,
+        _ => s.voice_volume = v,
     }
 }
 
@@ -402,8 +414,10 @@ pub(super) fn tick(
             return;
         }
         if p.up || p.down {
-            panel.row = wrap(panel.row, panel.choice.rows(), p.down);
-            gs.menu.play(Cue::Cursor);
+            if let Some(row) = list_step(panel.row, panel.choice.rows(), p.down, p.repeat) {
+                panel.row = row;
+                gs.menu.play(Cue::Cursor);
+            }
             gs.panel = Some(panel);
         } else if p.back {
             gs.menu.play(Cue::Back);
@@ -525,15 +539,20 @@ pub(super) fn restore_sensitivity(
 /// Insert on the Sound list asks when any volume is off its default
 /// (FUN_14050b240 state 3, 0x35810a).
 pub(super) fn volumes_off_default(s: &Settings) -> bool {
-    [s.master_volume, s.music_volume, s.effects_volume]
-        .iter()
-        .any(|&v| v != VOLUME_MAX)
+    [
+        s.master_volume,
+        s.music_volume,
+        s.effects_volume,
+        s.voice_volume,
+    ]
+    .iter()
+    .any(|&v| v != VOLUME_MAX)
 }
 
 /// Yes on "Restore all settings to the defaults?" (state 10): every
 /// volume to 10, saved.
 pub(super) fn restore_volumes(gs: &mut GameSettings, settings: &mut SettingsRes) {
-    for row in 0..3 {
+    for row in 0..4 {
         set_volume(&mut settings.current, row, VOLUME_MAX);
     }
     settings.save_if_changed();
@@ -551,7 +570,7 @@ fn value_event(game: &mut dyn Host, what: &str, s: &Settings, controls: &Control
     let tick = game.tick();
     game.event(serde_json::json!({"event":what,"tick":tick,
         "display":s.display,"frame_cap":s.frame_cap,"vsync":s.vsync,
-        "master":s.master_volume,"music":s.music_volume,"effects":s.effects_volume,
+        "master":s.master_volume,"music":s.music_volume,"effects":s.effects_volume,"voices":s.voice_volume,
         "swap_confirm":controls.bindings.swap_confirm,
         "sensitivity":controls.bindings.sensitivity}));
 }

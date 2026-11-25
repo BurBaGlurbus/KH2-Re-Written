@@ -109,6 +109,7 @@ pub struct ModsMenu {
     note: Option<(String, bool)>,
     export: Option<Export>,
     script_next: usize,
+    repeat: game_settings::Repeat,
 }
 
 impl ModsMenu {
@@ -135,6 +136,7 @@ impl ModsMenu {
             note: None,
             export: None,
             script_next: 0,
+            repeat: Default::default(),
         }
     }
 
@@ -277,7 +279,7 @@ pub fn tick(
         scripted(tick, &mut m.script_next)
     } else {
         let pads: Vec<&Gamepad> = pads.iter().collect();
-        game_settings::presses(&keys, &mouse, &pads, &controls)
+        game_settings::presses(&keys, &mouse, &pads, &controls, &mut m.repeat)
     };
     m.esc_taken = keys.just_pressed(KeyCode::Escape);
     let (menu, _) = gs.look(&settings, &*host);
