@@ -135,7 +135,7 @@ pub(super) fn hang_point(game: &Game) -> Option<Vec3> {
     if !game.sora.player.hang_camera() {
         return None;
     }
-    let centre = |e: &object_collision::Entry| drive_fx::sora_entry_point(game, e);
+    let centre = |e: &data::object_collision::Entry| super::drive_fx::sora_entry_point(game, e);
     game.player_head_shape
         .as_ref()
         .and_then(centre)

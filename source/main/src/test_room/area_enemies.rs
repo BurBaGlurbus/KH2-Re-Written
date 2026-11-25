@@ -558,7 +558,7 @@ pub fn tick(
     if game.tours.enemy_battle
         && tick >= 60
         && tick.is_multiple_of(TOUR_CLOSE_TICKS)
-        && super::tour_ride().is_none()
+        && super::room_camera::tour_ride().is_none()
     {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {

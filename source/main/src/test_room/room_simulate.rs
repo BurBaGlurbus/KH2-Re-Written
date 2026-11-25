@@ -7,8 +7,8 @@ use super::room_area::{
     AreaRes, RoomWorld, Transition, from_world, start_area_job, start_area_job_with, to_world,
 };
 use super::room_camera::{
-    camera_input, first_person_allowed, follow_hang, log_zoom_lock, tour_hang, tour_zoom,
-    zoom_action,
+    camera_input, first_person_allowed, follow_hang, hang_point, log_zoom_lock, ride_tour_holds,
+    tour_hang, tour_ride, tour_zoom, zoom_action,
 };
 use super::room_effects::{sora_dust, start_map_effects};
 use super::room_enemy::combat_tick;
@@ -766,7 +766,7 @@ pub fn simulate(
     mut boards: ResMut<skateboard_room::Boards>,
     pooh: Res<pooh_room::PoohLink>,
     mut minigames: ResMut<minigame_room::MinigameLink>,
-    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
+    tutorial: Option<Res<super::field_tutorial::FieldTutorial>>,
 ) {
     // A created hit's hit stop: Sora, the camera and the room's tick hold
     // still here for its ticks (the enemies in `enemy_battle::tick`;
@@ -1016,10 +1016,10 @@ pub fn simulate(
             )
         });
         let guarding = matches!(game.sora.player.action, Action::Guard | Action::GuardRecoil);
-        !game.magic_tour && !game.sephiroth_tour && AUTOPLAY_GUARDS.contains(&tick)
-            || game.limit_form_tour && limit_form_tour::guard(tick, claw, guarding)
-            || game.magic_tour && magic_tour::guard(tick, game.magic_shift).0
-            || game.enemy_battle_tour
+        !game.tours.magic && !game.tours.sephiroth && AUTOPLAY_GUARDS.contains(&tick)
+            || game.tours.limit_form && limit_form_tour::guard(tick, claw, guarding)
+            || game.tours.magic && magic_tour::guard(tick, game.magic_shift).0
+            || game.tours.enemy_battle
                 && enemy_battle_tour::guard_pressed(tick)
                 && !ride_tour_holds(tick)
     } else {
@@ -1203,7 +1203,7 @@ pub fn simulate(
         }
         game.cure_target = magic_tour::cure_target(tick, game.magic_shift);
     }
-    if game.enemy_battle_tour {
+    if game.tours.enemy_battle {
         cast = cast.or_else(|| enemy_battle_tour::cast(tick).filter(|_| !ride_tour_holds(tick)));
     }
     if game.autoplay.is_some()
@@ -1808,8 +1808,8 @@ pub fn simulate(
         .as_deref()
         .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
         || tutorial.as_deref().is_some_and(|t| t.open())
-        || game.mission_state.pete_curtain
-        || enemy_script::fighters_teamwork()
+        || game.pete_curtain
+        || super::enemy_script::fighters_teamwork()
             .lock()
             .is_ok_and(|t| t.life.exists && t.life.ending);
     camera_tick(
