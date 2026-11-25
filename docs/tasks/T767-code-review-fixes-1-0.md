@@ -215,7 +215,7 @@ world map's options got a typed struct), the rest of `Game`'s 198 ungrouped fiel
 sampled are bounds-checked), environment variables read into one typed config, and the eh22 out-of-memory crash
 seen once on the base build.
 
-`build.bat` again at the end: `targetelease` holds only `KH2RW Launcher.exe` (1.0.0, built from `42214fac` plus this
+`build.bat` again at the end: `target\release` holds only `KH2RW Launcher.exe` (1.0.0, built from `42214fac` plus this
 record). Started plainly it reached its first frame (decoded in 242 ms); started as `room ... area-tt05-01.json
 --frames 400` it loaded the Twilight Town room ("Test room ready") and exited with 0. The export folders and builds
 used for the comparisons (`%USERPROFILE%\kh2-t767-out`) were deleted afterwards.
