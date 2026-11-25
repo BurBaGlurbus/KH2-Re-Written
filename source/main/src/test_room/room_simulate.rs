@@ -754,6 +754,311 @@ fn command_menu(
     }
 }
 
+/// The field after Sora's step, when this instance simulates (a joiner's
+/// snapshots carry it all): spells, shots, items, the area's zone task and
+/// what it asks for, the party, the battle state and the Drive form's
+/// updates.
+#[allow(clippy::too_many_arguments)]
+fn field_after_step(
+    game: &mut Game,
+    mut area: Option<&mut AreaRes>,
+    mut camp: Option<&mut CampRes>,
+    gallery: &enemy_gallery::EnemyGallery,
+    boards: &mut skateboard_room::Boards,
+    after_magic: fn(&mut Game),
+    (direction, stick): (Vec2, Vec2),
+    tick: u64,
+) {
+    magic_room::tick(&mut *game, tick);
+    after_magic(game);
+    // Wisdom's shots join the spell volumes before the hits are tested.
+    drive_room::shots(&mut *game);
+    // Mickey's Pearl orbs likewise.
+    mickey::pearl_tick(&mut *game);
+    item_room::tick(&mut *game, tick);
+    // The area's zone task (FUN_1403a4f90, priority 12000) runs after the
+    // objects: exits are tested against Sora's new position.
+    if let Some(a) = area.as_deref_mut()
+        && a.pending.is_none()
+        && a.transition.is_none()
+    {
+        let moving = (direction.length() > 0.).then(|| direction.normalize().to_array());
+        let running = stick.length() >= WALK_THRESHOLD;
+        let probe = area::probe(
+            Vec3::from_array(game.sora.player.position),
+            game.sora.player.yaw,
+            moving,
+            running,
+        );
+        // A disable reason stays for 6 s (FUN_140167ef0 param 6.0).
+        if a.guide_hold > 0 {
+            a.guide_hold -= 1;
+        } else {
+            a.guide = None;
+        }
+        // The zone-tag points (FUN_1403ff000 type 4) tag Sora and the
+        // battle actors; a tag newly taken posts the point's signal.
+        // [U] The party members and the objects scripts made are not
+        // tagged; Sora's spawn serial is taken as 0.
+        let zones = &a.current.state;
+        if game.sora_zone.is_none() {
+            let points: Vec<_> = zones
+                .objects
+                .iter()
+                .filter(|o| o.point.kind == 4)
+                .map(|o| {
+                    serde_json::json!({"id":o.point.id,"signal":o.point.header_word(),
+                        "flags":o.flags,"zones":o.zones.iter().map(|z| (z.center, z.half)).collect::<Vec<_>>()})
+                })
+                .collect();
+            game.event(serde_json::json!({"event":"zone_tag_points","tick":tick,"points":points}));
+        }
+        let (tag, signals) =
+            zones.zone_tag(probe.position, game.sora_zone.unwrap_or(::area::NO_ZONE));
+        if game.sora_zone != Some(tag) {
+            game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":"sora","tag":tag as i32}));
+        }
+        game.sora_zone = Some(tag);
+        let mut posted: Vec<(i32, i32)> = signals.iter().map(|&c| (c as i32, 0)).collect();
+        let mut tags = Vec::new();
+        for actor in &gallery.actors {
+            let Some(enemy_battle::Brain::Script(brain)) = actor.battle.as_ref().map(|b| &b.brain)
+            else {
+                continue;
+            };
+            let p = brain.position();
+            let previous = game
+                .actor_zones
+                .iter()
+                .find(|(id, _)| *id == actor.id)
+                .map_or(::area::NO_ZONE, |&(_, t)| t);
+            let (tag, signals) = zones.zone_tag([p[0], -p[1], -p[2]], previous);
+            if tag != previous {
+                game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":actor.id,"tag":tag as i32}));
+            }
+            let serial = i32::from(brain.spawn_serial());
+            posted.extend(signals.iter().map(|&c| (c as i32, serial)));
+            tags.push((actor.id, tag));
+        }
+        game.actor_zones = tags;
+        game.mission_signals.extend(posted);
+        let blocked = a.source.blocked_destinations();
+        let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
+        for request in area::requests(&mut a.current.state, &probe, is_blocked) {
+            if let ::area::Request::Blocked { world, area: dest } = &request {
+                a.guide = a.source.blocked_text(*world, *dest);
+                a.guide_hold = 360;
+            }
+            if let ::area::Request::Guide {
+                world, area: dest, ..
+            } = &request
+            {
+                let known = a.visited.contains(&(*world, *dest));
+                a.guide = if known {
+                    a.source.place_name(*world, *dest).cloned()
+                } else {
+                    Some(a.source.unknown_place.clone())
+                };
+            }
+            if let ::area::Request::Jump {
+                world,
+                area,
+                entrance,
+                point,
+                ..
+            } = request
+            {
+                game.event(serde_json::json!({"event":"exit","tick":tick,"world":world,
+                "area":area,"entrance":entrance,"point":point}));
+                // Another player's room stays where it is. The door's
+                // signal 1 may take the jump over (story_events.rs).
+                if a.transition.is_none()
+                    && !game.versus
+                    && !story_events::door(
+                        &mut *game,
+                        camp.as_deref(),
+                        a,
+                        point,
+                        (world, area, entrance),
+                    )
+                {
+                    a.transition = Some(Transition {
+                        stage: Stage::Closing,
+                        iris: None,
+                        fade: Fade::default(),
+                        target: (world, area, entrance),
+                        arrival: None,
+                        job: start_area_job(&a.source, (world, area, entrance)),
+                    });
+                }
+            } else if let ::area::Request::Rail { id } = request {
+                boards.rail_zone(id);
+            } else if let ::area::Request::Group { object } = request {
+                a.groups.push(object);
+            } else if let ::area::Request::CyclePrompt { mask, show } = request {
+                game.cycle_prompt.ask(mask, show);
+            } else if let ::area::Request::Signal { signal, id } = request {
+                // FUN_1403fe320 type 3: FUN_1403aabe0(hdr+0x1c, id), once.
+                game.mission_signals.push((signal as i32, i32::from(id)));
+            } else if let ::area::Request::BgGroups { on, off } = request {
+                for (bit, state) in [(on, true), (off, false)] {
+                    if let Some(bit) = bit {
+                        if state {
+                            a.bg_mask |= 1 << bit;
+                        } else {
+                            a.bg_mask &= !(1u64 << bit);
+                        }
+                        if let RoomWorld::Map(w) = &mut game.world {
+                            w.set_group(bit, state);
+                        }
+                        // FUN_140162a00 spawns the group's elements,
+                        // FUN_1401629b0 destroys them.
+                        if state {
+                            if let Some(pax) = a.current.pax.clone() {
+                                start_map_effects(&mut *game, &pax, 1 << bit, Some(bit));
+                            }
+                        } else {
+                            game.fx_clear_map.push(Some(bit));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The Light Cycle's prompt task (FUN_14040c640) after the zones asked.
+    light_cycle_race::prompt_tick(&mut *game);
+    // [Tour aid] `KH2RW_TOUR_FIELD_JUMP` (game_save.rs).
+    if game.autoplay.is_some()
+        && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
+        && let Some(place) = game_save::tour_field_jump(tick)
+    {
+        game_save::jump_to_field(&mut *game, c, Some(a), place);
+    }
+    // A door's fade to black is done: the next world opens (game_save.rs).
+    if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
+        && a.pending.is_some()
+        && let Some(place) = game.door_out
+    {
+        game_save::jump_to_field(&mut *game, c, Some(&*a), place);
+    }
+    // A gate's reaction was taken (reaction_command.rs), a world
+    // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
+    // cup's Yes jumps to its battle program (FUN_14030a3b0).
+    let program = game.answer_jump.take();
+    let raised = program
+        .map(|_| (-1, 0, true))
+        .or_else(|| game.answer_signal.take().map(|s| (s, 0, true)))
+        .or_else(|| {
+            let k = game.gate_wanted.take()?;
+            let gate = area.as_deref()?.current.gates.get(k).copied()?;
+            Some((gate.signal, gate.command, false))
+        });
+    if let (Some(a), Some((signal, command, answer))) = (area.as_deref_mut(), raised)
+        && a.transition.is_none()
+        && !game.versus
+    {
+        // FUN_1402e4570: the signal opens its world screen instead.
+        let menu = !answer && visual::world_menu::for_signal(signal).is_some();
+        let jump = if let Some((p, entrance)) = program {
+            a.source.program_jump(a.current.world, p, entrance)
+        } else if menu {
+            game.world_menu_wanted = Some(signal);
+            None
+        } else {
+            a.source.signal_jump(&a.current.state.setup.events, signal)
+        };
+        game.event(serde_json::json!({"event":"gate_taken","tick":tick,
+            "command":command,"signal":signal,"answer":answer,"menu":menu,
+            "jump":format!("{jump:?}")}));
+        match jump {
+            // FUN_1403a46e0 → FUN_140152990(target, 1): mode 1 fades to
+            // black over n = 15 (FUN_140156520 → FUN_140156ce0).
+            Some(crate::area::SignalJump::Field {
+                world,
+                area: place,
+                entrance,
+                programs,
+            }) => {
+                let mut fade = Fade::default();
+                fade.fade_out(15, false);
+                // A room's party is settled at its start, so another
+                // world starts as a landing does (T324).
+                let new_world = world != a.current.world && programs == [-1; 3] && camp.is_some();
+                if new_world {
+                    game.door_out = Some((world, place, entrance));
+                }
+                a.transition = Some(Transition {
+                    stage: Stage::Black,
+                    iris: None,
+                    fade,
+                    target: (world, place, entrance),
+                    arrival: None,
+                    job: (!new_world)
+                        .then(|| start_area_job_with(&a.source, (world, place, entrance), programs))
+                        .flatten(),
+                });
+            }
+            Some(crate::area::SignalJump::WorldMap(_)) => {
+                if let Some(c) = camp.as_deref() {
+                    game_save::jump_to_world_map(&mut *game, c, Some(&*a));
+                }
+            }
+            // Kinds 5 and 6: the ending screen, or the end of the mode.
+            Some(j @ (crate::area::SignalJump::Ending | crate::area::SignalJump::EndMode)) => {
+                if let Some(c) = camp.as_deref() {
+                    story_events::leave_mode(&mut *game, c, &*a, j, None);
+                }
+            }
+            None => {}
+        }
+    }
+    move_runner::tick(&mut *game);
+    wall_hit::tick(&mut *game, tick);
+    combat_tick(&mut *game, tick);
+    prize_room::tick(&mut *game, tick);
+    if game.tours.magic
+        && let Some((member, spell, heal)) = magic_tour::party_cast(tick, game.magic_shift)
+    {
+        let ordered = party_room::order_cast(&mut *game, member, spell, heal);
+        game.event(
+            serde_json::json!({"event":"party_cast_order","tick":tick,"member":member,
+        "spell":format!("{spell:?}"),"heal":heal,"ordered":ordered}),
+        );
+    }
+    if game.tours.party_hit {
+        party_hit_tour::drive(&mut *game, tick);
+    }
+    if game.tours.party_anim {
+        party_anim_tour::drive(&mut *game, tick);
+    }
+    // The members move through the same map solver: what Sora rides
+    // stays his.
+    let riding = match &game.world {
+        RoomWorld::Map(map) => map.riding(),
+        RoomWorld::Triangles(_) => None,
+    };
+    party_room::tick(&mut *game, tick);
+    party_room::push_party(&mut *game, tick);
+    if let RoomWorld::Map(map) = &game.world {
+        map.set_riding(riding);
+    }
+    party_limit::hand_over(&mut *game);
+    // Drive: requests, the form change, the form gauge (after the player
+    // tick, like FUN_1403a92c0 / FUN_140404a40).
+    {
+        let mut slots = camp.as_deref_mut().map(|c| &mut c.ability_slots);
+        let exp = game
+            .drive
+            .as_mut()
+            .map_or(0, |d| std::mem::take(&mut d.pending_exp));
+        drive_room::add_form_exp(&mut *game, exp, slots.as_deref_mut());
+        let battle = game.battle_style == 2 || battle_target(&game, &gallery);
+        drive_room::tick(&mut *game, slots.as_deref().map(|s| s.as_slice()), battle);
+        drive_room::limit_tick(&mut *game);
+        drive_room::motion_effects(&mut *game);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1382,300 +1687,16 @@ pub fn simulate(
     }
     // The joiner simulates nothing: the host's snapshots carry it all.
     if !game.replica {
-        magic_room::tick(&mut game, tick);
-        (room_hooks.after_magic)(&mut game);
-        // Wisdom's shots join the spell volumes before the hits are tested.
-        drive_room::shots(&mut game);
-        // Mickey's Pearl orbs likewise.
-        mickey::pearl_tick(&mut game);
-        item_room::tick(&mut game, tick);
-        // The area's zone task (FUN_1403a4f90, priority 12000) runs after the
-        // objects: exits are tested against Sora's new position.
-        if let Some(a) = area.as_deref_mut()
-            && a.pending.is_none()
-            && a.transition.is_none()
-        {
-            let moving = (direction.length() > 0.).then(|| direction.normalize().to_array());
-            let running = stick.length() >= WALK_THRESHOLD;
-            let probe = area::probe(
-                Vec3::from_array(game.sora.player.position),
-                game.sora.player.yaw,
-                moving,
-                running,
-            );
-            // A disable reason stays for 6 s (FUN_140167ef0 param 6.0).
-            if a.guide_hold > 0 {
-                a.guide_hold -= 1;
-            } else {
-                a.guide = None;
-            }
-            // The zone-tag points (FUN_1403ff000 type 4) tag Sora and the
-            // battle actors; a tag newly taken posts the point's signal.
-            // [U] The party members and the objects scripts made are not
-            // tagged; Sora's spawn serial is taken as 0.
-            let zones = &a.current.state;
-            if game.sora_zone.is_none() {
-                let points: Vec<_> = zones
-                    .objects
-                    .iter()
-                    .filter(|o| o.point.kind == 4)
-                    .map(|o| {
-                        serde_json::json!({"id":o.point.id,"signal":o.point.header_word(),
-                            "flags":o.flags,"zones":o.zones.iter().map(|z| (z.center, z.half)).collect::<Vec<_>>()})
-                    })
-                    .collect();
-                game.event(
-                    serde_json::json!({"event":"zone_tag_points","tick":tick,"points":points}),
-                );
-            }
-            let (tag, signals) =
-                zones.zone_tag(probe.position, game.sora_zone.unwrap_or(::area::NO_ZONE));
-            if game.sora_zone != Some(tag) {
-                game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":"sora","tag":tag as i32}));
-            }
-            game.sora_zone = Some(tag);
-            let mut posted: Vec<(i32, i32)> = signals.iter().map(|&c| (c as i32, 0)).collect();
-            let mut tags = Vec::new();
-            for actor in &gallery.actors {
-                let Some(enemy_battle::Brain::Script(brain)) =
-                    actor.battle.as_ref().map(|b| &b.brain)
-                else {
-                    continue;
-                };
-                let p = brain.position();
-                let previous = game
-                    .actor_zones
-                    .iter()
-                    .find(|(id, _)| *id == actor.id)
-                    .map_or(::area::NO_ZONE, |&(_, t)| t);
-                let (tag, signals) = zones.zone_tag([p[0], -p[1], -p[2]], previous);
-                if tag != previous {
-                    game.event(serde_json::json!({"event":"zone_tag","tick":tick,"object":actor.id,"tag":tag as i32}));
-                }
-                let serial = i32::from(brain.spawn_serial());
-                posted.extend(signals.iter().map(|&c| (c as i32, serial)));
-                tags.push((actor.id, tag));
-            }
-            game.actor_zones = tags;
-            game.mission_signals.extend(posted);
-            let blocked = a.source.blocked_destinations();
-            let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
-            for request in area::requests(&mut a.current.state, &probe, is_blocked) {
-                if let ::area::Request::Blocked { world, area: dest } = &request {
-                    a.guide = a.source.blocked_text(*world, *dest);
-                    a.guide_hold = 360;
-                }
-                if let ::area::Request::Guide {
-                    world, area: dest, ..
-                } = &request
-                {
-                    let known = a.visited.contains(&(*world, *dest));
-                    a.guide = if known {
-                        a.source.place_name(*world, *dest).cloned()
-                    } else {
-                        Some(a.source.unknown_place.clone())
-                    };
-                }
-                if let ::area::Request::Jump {
-                    world,
-                    area,
-                    entrance,
-                    point,
-                    ..
-                } = request
-                {
-                    game.event(serde_json::json!({"event":"exit","tick":tick,"world":world,
-                    "area":area,"entrance":entrance,"point":point}));
-                    // Another player's room stays where it is. The door's
-                    // signal 1 may take the jump over (story_events.rs).
-                    if a.transition.is_none()
-                        && !game.versus
-                        && !story_events::door(
-                            &mut game,
-                            camp.as_deref(),
-                            a,
-                            point,
-                            (world, area, entrance),
-                        )
-                    {
-                        a.transition = Some(Transition {
-                            stage: Stage::Closing,
-                            iris: None,
-                            fade: Fade::default(),
-                            target: (world, area, entrance),
-                            arrival: None,
-                            job: start_area_job(&a.source, (world, area, entrance)),
-                        });
-                    }
-                } else if let ::area::Request::Rail { id } = request {
-                    boards.rail_zone(id);
-                } else if let ::area::Request::Group { object } = request {
-                    a.groups.push(object);
-                } else if let ::area::Request::CyclePrompt { mask, show } = request {
-                    game.cycle_prompt.ask(mask, show);
-                } else if let ::area::Request::Signal { signal, id } = request {
-                    // FUN_1403fe320 type 3: FUN_1403aabe0(hdr+0x1c, id), once.
-                    game.mission_signals.push((signal as i32, i32::from(id)));
-                } else if let ::area::Request::BgGroups { on, off } = request {
-                    for (bit, state) in [(on, true), (off, false)] {
-                        if let Some(bit) = bit {
-                            if state {
-                                a.bg_mask |= 1 << bit;
-                            } else {
-                                a.bg_mask &= !(1u64 << bit);
-                            }
-                            if let RoomWorld::Map(w) = &mut game.world {
-                                w.set_group(bit, state);
-                            }
-                            // FUN_140162a00 spawns the group's elements,
-                            // FUN_1401629b0 destroys them.
-                            if state {
-                                if let Some(pax) = a.current.pax.clone() {
-                                    start_map_effects(&mut game, &pax, 1 << bit, Some(bit));
-                                }
-                            } else {
-                                game.fx_clear_map.push(Some(bit));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // The Light Cycle's prompt task (FUN_14040c640) after the zones asked.
-        light_cycle_race::prompt_tick(&mut game);
-        // [Tour aid] `KH2RW_TOUR_FIELD_JUMP` (game_save.rs).
-        if game.autoplay.is_some()
-            && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
-            && let Some(place) = game_save::tour_field_jump(tick)
-        {
-            game_save::jump_to_field(&mut game, c, Some(a), place);
-        }
-        // A door's fade to black is done: the next world opens (game_save.rs).
-        if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
-            && a.pending.is_some()
-            && let Some(place) = game.door_out
-        {
-            game_save::jump_to_field(&mut game, c, Some(&*a), place);
-        }
-        // A gate's reaction was taken (reaction_command.rs), a world
-        // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
-        // cup's Yes jumps to its battle program (FUN_14030a3b0).
-        let program = game.answer_jump.take();
-        let raised = program
-            .map(|_| (-1, 0, true))
-            .or_else(|| game.answer_signal.take().map(|s| (s, 0, true)))
-            .or_else(|| {
-                let k = game.gate_wanted.take()?;
-                let gate = area.as_deref()?.current.gates.get(k).copied()?;
-                Some((gate.signal, gate.command, false))
-            });
-        if let (Some(a), Some((signal, command, answer))) = (area.as_deref_mut(), raised)
-            && a.transition.is_none()
-            && !game.versus
-        {
-            // FUN_1402e4570: the signal opens its world screen instead.
-            let menu = !answer && visual::world_menu::for_signal(signal).is_some();
-            let jump = if let Some((p, entrance)) = program {
-                a.source.program_jump(a.current.world, p, entrance)
-            } else if menu {
-                game.world_menu_wanted = Some(signal);
-                None
-            } else {
-                a.source.signal_jump(&a.current.state.setup.events, signal)
-            };
-            game.event(serde_json::json!({"event":"gate_taken","tick":tick,
-                "command":command,"signal":signal,"answer":answer,"menu":menu,
-                "jump":format!("{jump:?}")}));
-            match jump {
-                // FUN_1403a46e0 → FUN_140152990(target, 1): mode 1 fades to
-                // black over n = 15 (FUN_140156520 → FUN_140156ce0).
-                Some(crate::area::SignalJump::Field {
-                    world,
-                    area: place,
-                    entrance,
-                    programs,
-                }) => {
-                    let mut fade = Fade::default();
-                    fade.fade_out(15, false);
-                    // A room's party is settled at its start, so another
-                    // world starts as a landing does (T324).
-                    let new_world =
-                        world != a.current.world && programs == [-1; 3] && camp.is_some();
-                    if new_world {
-                        game.door_out = Some((world, place, entrance));
-                    }
-                    a.transition = Some(Transition {
-                        stage: Stage::Black,
-                        iris: None,
-                        fade,
-                        target: (world, place, entrance),
-                        arrival: None,
-                        job: (!new_world)
-                            .then(|| {
-                                start_area_job_with(&a.source, (world, place, entrance), programs)
-                            })
-                            .flatten(),
-                    });
-                }
-                Some(crate::area::SignalJump::WorldMap(_)) => {
-                    if let Some(c) = camp.as_deref() {
-                        game_save::jump_to_world_map(&mut game, c, Some(&*a));
-                    }
-                }
-                // Kinds 5 and 6: the ending screen, or the end of the mode.
-                Some(j @ (crate::area::SignalJump::Ending | crate::area::SignalJump::EndMode)) => {
-                    if let Some(c) = camp.as_deref() {
-                        story_events::leave_mode(&mut game, c, &*a, j, None);
-                    }
-                }
-                None => {}
-            }
-        }
-        move_runner::tick(&mut game);
-        wall_hit::tick(&mut game, tick);
-        combat_tick(&mut game, tick);
-        prize_room::tick(&mut game, tick);
-        if game.tours.magic
-            && let Some((member, spell, heal)) = magic_tour::party_cast(tick, game.magic_shift)
-        {
-            let ordered = party_room::order_cast(&mut game, member, spell, heal);
-            game.event(
-                serde_json::json!({"event":"party_cast_order","tick":tick,"member":member,
-            "spell":format!("{spell:?}"),"heal":heal,"ordered":ordered}),
-            );
-        }
-        if game.tours.party_hit {
-            party_hit_tour::drive(&mut game, tick);
-        }
-        if game.tours.party_anim {
-            party_anim_tour::drive(&mut game, tick);
-        }
-        // The members move through the same map solver: what Sora rides
-        // stays his.
-        let riding = match &game.world {
-            RoomWorld::Map(map) => map.riding(),
-            RoomWorld::Triangles(_) => None,
-        };
-        party_room::tick(&mut game, tick);
-        party_room::push_party(&mut game, tick);
-        if let RoomWorld::Map(map) = &game.world {
-            map.set_riding(riding);
-        }
-        party_limit::hand_over(&mut game);
-        // Drive: requests, the form change, the form gauge (after the player
-        // tick, like FUN_1403a92c0 / FUN_140404a40).
-        {
-            let mut slots = camp.as_deref_mut().map(|c| &mut c.ability_slots);
-            let exp = game
-                .drive
-                .as_mut()
-                .map_or(0, |d| std::mem::take(&mut d.pending_exp));
-            drive_room::add_form_exp(&mut game, exp, slots.as_deref_mut());
-            let battle = game.battle_style == 2 || battle_target(&game, &gallery);
-            drive_room::tick(&mut game, slots.as_deref().map(|s| s.as_slice()), battle);
-            drive_room::limit_tick(&mut game);
-            drive_room::motion_effects(&mut game);
-        }
+        field_after_step(
+            &mut game,
+            area.as_deref_mut(),
+            camp.as_deref_mut(),
+            &gallery,
+            &mut boards,
+            room_hooks.after_magic,
+            (direction, stick),
+            tick,
+        );
     }
     // FUN_1403a8e90, Sora's follow gate for mode 6: shut while an area change
     // runs (FUN_140152940: DAT_1409ba928, the change task FUN_140152990 /
