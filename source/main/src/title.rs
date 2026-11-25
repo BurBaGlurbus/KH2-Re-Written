@@ -437,21 +437,8 @@ fn collect_wheel(mut wheel: MessageReader<MouseWheel>, mut session: ResMut<Sessi
     }
 }
 
-/// One 60 Hz title frame: input, the title task, layouts and fade.
-#[allow(clippy::too_many_arguments)]
-fn tick(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<(&Gamepad, Option<&Name>)>,
-    controls: Option<Res<input::Controls>>,
-    mut session: ResMut<Session>,
-    overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
-    settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
-    mods: Option<ResMut<crate::mods::screen::ModsMenu>>,
-) {
-    let s = &mut *session;
-    s.tick += 1;
-    let tick = s.tick;
+/// The settings' volumes on the title's mixer, when they changed.
+fn apply_gains(s: &mut Session, settings: Option<&crate::test_room::settings_room::SettingsRes>) {
     // The settings' volumes on the title's mixer.
     if let Some(set) = &settings {
         let gains = (
@@ -467,28 +454,22 @@ fn tick(
             s.gains = Some(gains);
         }
     }
-    // The Game Settings overlay runs in place of the title's frame.
-    let mut overlay = overlay;
-    if let Some(o) = overlay.as_mut() {
-        o.tick = tick;
-        if o.up {
-            o.allowed = false;
-            s.wheel = 0.;
-            return;
-        }
-    }
-    // So does the Mods screen, from the frame its row is decided.
-    let mut mods = mods;
-    if mods.as_ref().is_some_and(|m| m.up || m.request) {
-        if let Some(o) = overlay.as_mut() {
-            o.allowed = false;
-        }
-        s.wheel = 0.;
-        return;
-    }
+}
+
+/// The frame's presses (or the autoplay's) into the pad, the device's
+/// button pictures, and what the title rows take: `(file menu open,
+/// pressed)`.
+fn read_input(
+    s: &mut Session,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    pads: &Query<(&Gamepad, Option<&Name>)>,
+    controls: Option<&input::Controls>,
+) -> (bool, u64) {
+    let tick = s.tick;
     let default = input::Controls::default();
-    let controls = controls.as_deref().unwrap_or(&default);
-    let (data, keyboard, pad_glyph) = input::read_devices(&keys, &mouse, s.wheel, &pads, controls);
+    let controls = controls.unwrap_or(&default);
+    let (data, keyboard, pad_glyph) = input::read_devices(keys, mouse, s.wheel, pads, controls);
     let pad_glyph = pad_glyph.map(usize::from);
     s.wheel = 0.;
     let mut logical = controller::logical(controller::raw(&data), controller::MODE_TITLE);
@@ -523,7 +504,12 @@ fn tick(
         );
     }
     s.image_sheets[GLYPH_IMAGE] = s.glyph_sheets[s.glyph].expect("glyph sheet");
+    (file_open, trig)
+}
 
+/// The layouts advance and the frame's sprites are gathered: title rows,
+/// the Load menu, the New Game dialog and the Theater list.
+fn layouts_and_draw(s: &mut Session) {
     // Sprite and layout tasks (priority ~0x7532) run first, then the 2D
     // draw (103000), then the title task (300000), then the fade (330000).
     if let Some(t) = s.title.as_mut() {
@@ -611,6 +597,11 @@ fn tick(
             }
         }
     }
+}
+
+/// The title music: its background decode collected, its stream started.
+fn music(s: &mut Session) {
+    let tick = s.tick;
     // Music: collect the background decode, then start the stream the
     // frame after the title asked for it (only when nothing plays).
     if let Some(slot) = &s.music_rx
@@ -639,6 +630,11 @@ fn tick(
         s.bgm_started = true;
         s.event(serde_json::json!({"event":"bgm_start","tick":tick}));
     }
+}
+
+/// The title task once the opening fade-in and the music decode are done.
+fn start_title(s: &mut Session) {
+    let tick = s.tick;
     // FUN_1402b4590: the layouts start once the opening fade-in is done.
     // The decode runs during the opening black; the title waits for it so
     // the stream starts with the layouts [rebuild: the exe streams].
@@ -666,6 +662,281 @@ fn tick(
         // The stream starts one yield after the main layout (FUN_1402b4590).
         s.bgm_wanted = true;
     }
+}
+
+/// A frame of the New Game dialog while the title waits on it.
+fn new_game_dialog(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
+    let tick = s.tick;
+    // FUN_1402b7420 runs inside the title task: the menu frame
+    // pauses until the dialog returns.
+    match s.dialog.as_mut() {
+        None => {
+            // The modal starts the frame after the decide.
+            let mode = 1;
+            let mut d = NewGame::new(s.texts.clone(), DIALOG_IMAGE, mode, true);
+            let seq = &s.menu.layout.sequences[0];
+            for n in d.frame(seq, s.pad.pressed, s.pad.repeat) {
+                events.push(Event::Sound(n));
+            }
+            s.dialog = Some(d);
+        }
+        Some(d) => {
+            let seq = &s.menu.layout.sequences[0];
+            for n in d.frame(seq, s.pad.pressed, s.pad.repeat) {
+                events.push(Event::Sound(n));
+            }
+            if d.finished {
+                let (confirmed, values) = (d.confirmed, d.values);
+                s.dialog = None;
+                s.event(serde_json::json!({"event":"new_game_dialog","tick":tick,
+                    "confirmed":confirmed,"mode":values[0],"vibration_on":values[1] == 0}));
+                if confirmed && !crate::sandbox::on() {
+                    // Story mode: the fresh image the room starts
+                    // from, and story events on (crate::story).
+                    s.loaded_image = Some(Box::new(crate::story::new_game(crate::story::Choice {
+                        difficulty: values[0] as u8,
+                        vibration: values[1] == 0,
+                    })));
+                    crate::story::enable();
+                }
+                events.extend(t.new_game_result(confirmed));
+            }
+        }
+    }
+}
+
+/// A frame of the Theater list; a picked scene becomes the event hand-off.
+fn theater_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
+    let tick = s.tick;
+    let mut logged = Vec::new();
+    if let Some(th) = s.theater.as_mut() {
+        let resume = th.resume.take();
+        if th.task.is_none() {
+            let scene = usize::from(resume.is_some());
+            let mut task = data::menu_layout::LayoutTask::new(&th.menu.layout, scene);
+            task.next = Some(1);
+            th.task = Some(task);
+        }
+        if let Some(task) = th.task.as_mut() {
+            task.update(&th.menu.layout, 1.);
+        }
+        let (views, texts) = (th.views.clone(), th.texts.clone());
+        let ui = th
+            .ui
+            .get_or_insert_with(|| visual::theater::Theater::new(views, texts, resume));
+        let outs = if s.handoff.is_some() {
+            Vec::new()
+        } else {
+            ui.frame(s.pad.pressed, s.pad.repeat)
+        };
+        let cursors = ui.cursors();
+        for out in outs {
+            match out {
+                visual::theater::Out::Sound(n) => events.push(Event::Sound(n)),
+                visual::theater::Out::Leave => {
+                    th.ui = None;
+                    th.task = None;
+                    t.state = State::Menu;
+                    t.timer = 0.;
+                }
+                visual::theater::Out::Play { chapter, scene } => {
+                    let picked = s
+                        .source
+                        .as_ref()
+                        .ok_or_else(|| "no source".to_owned())
+                        .and_then(|src| th.queue(src, chapter, scene).map_err(|e| e.to_string()));
+                    match picked {
+                        Ok(queue) => {
+                            let mut args = vec![
+                                "event".to_owned(),
+                                s.root_manifest.0.clone(),
+                                s.root_manifest.1.clone(),
+                                "--event".to_owned(),
+                                queue[0].clone(),
+                                "--theater".to_owned(),
+                                crate::theater::cursors_arg(cursors),
+                                "--then-title".to_owned(),
+                                s.title_config.clone(),
+                            ];
+                            if queue.len() > 1 {
+                                args.push("--theater-queue".into());
+                                args.push(queue[1..].join("|"));
+                            }
+                            s.theater_request = Some(args);
+                            // FUN_1402b9a20 play: fade out 15
+                            // frames black, the BGM to silence.
+                            events.push(Event::FadeOut(15));
+                            events.push(Event::FadeBgm(0));
+                            t.action = Some(Action::Theater);
+                            s.handoff = Some(Action::Theater);
+                            logged.push(serde_json::json!({"event":"theater_play",
+                                "tick":tick,"chapter":chapter,"scene":scene,"queue":queue}));
+                        }
+                        Err(e) => {
+                            eprintln!("Theater scene unavailable: {e}");
+                            events.push(Event::Sound(visual::theater::SOUND_LOCKED));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        t.state = State::Menu;
+    }
+    for l in logged {
+        s.event(l);
+    }
+}
+
+/// A frame of the Load menu (or the save-point plan's); a loaded file
+/// leaves the title.
+fn file_menu_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>, widths: &[u8]) {
+    let tick = s.tick;
+    let mut loaded = None;
+    if s.savepoint_plan
+        && tick == 720
+        && let Some(f) = s.files.as_mut()
+        && f.ui.is_none()
+    {
+        let menu = save::menu::Menu::new(
+            save::menu::Kind::SavePoint { world_map: true },
+            &f.backend,
+            f.last_slot,
+        );
+        f.ui = Some(visual::file_menu::FileMenu::new(
+            menu,
+            f.texts.clone(),
+            &f.menu.layout,
+            widths.to_vec(),
+        ));
+    }
+    let mut file_sounds = Vec::new();
+    if let Some(f) = s.files.as_mut()
+        && let Some(ui) = f.ui.as_mut()
+    {
+        let pressed = save_files::inputs(s.pad.pressed, s.pad.repeat);
+        let layout = &f.menu.layout;
+        for e in ui.frame(layout, &mut f.backend, &pressed) {
+            match e {
+                save::menu::Event::Sound(n) => file_sounds.push(n as u32),
+                save::menu::Event::Loaded { slot, data } => {
+                    f.last_slot = Some(slot);
+                    loaded = Some((slot, data));
+                }
+                save::menu::Event::Closed => ui.close(layout),
+                _ => {}
+            }
+        }
+        if ui.is_finished() {
+            f.ui = None;
+        }
+    }
+    for n in file_sounds {
+        s.play(n, "file menu");
+    }
+    if let Some((slot, data)) = loaded {
+        s.event(serde_json::json!({"event":"file_loaded","tick":tick,"slot":slot}));
+        s.loaded_slot = Some(slot);
+        s.loaded_image = Some(data);
+        t.action = Some(Action::Load);
+        t.leave(events);
+    }
+}
+
+/// What the title task asked for this frame: menus, sounds, fades, leaving.
+fn title_events(
+    s: &mut Session,
+    events: Vec<Event>,
+    mut mods: Option<&mut crate::mods::screen::ModsMenu>,
+    widths: &[u8],
+) {
+    let tick = s.tick;
+    for e in events {
+        match e {
+            Event::OpenFileMenu => {
+                if let Some(f) = s.files.as_mut()
+                    && f.ui.is_none()
+                {
+                    let menu =
+                        save::menu::Menu::new(save::menu::Kind::Title, &f.backend, f.last_slot);
+                    f.ui = Some(visual::file_menu::FileMenu::new(
+                        menu,
+                        f.texts.clone(),
+                        &f.menu.layout,
+                        widths.to_vec(),
+                    ));
+                    s.play(11, "file menu open");
+                }
+            }
+            Event::OpenMods => {
+                if let Some(m) = mods.as_mut() {
+                    m.request = true;
+                }
+                s.event(serde_json::json!({"event":"mods_row","tick":tick}));
+            }
+            Event::Sound(n) => s.play(n, "title"),
+            Event::FadeOut(n) => s.fade.fade_out(n, false),
+            Event::FadeBgm(units) => {
+                // FUN_1405373e0(720) [inferred: milliseconds].
+                if let Some(o) = &s.output
+                    && let Ok(mut m) = o.mixer.lock()
+                {
+                    m.fade(BGM_KEY, 0., units as f32 / 1000., audio::FadeEnd::Stop);
+                }
+                s.bgm_wanted = false;
+                s.event(serde_json::json!({"event":"bgm_fade","tick":tick,"units":units}));
+            }
+            Event::Leave(a) => {
+                s.handoff = Some(a);
+                s.event(serde_json::json!({"event":"leave","tick":tick,"action":format!("{a:?}")}));
+            }
+            other => s.event(
+                serde_json::json!({"event":"title_event","tick":tick,"what":format!("{other:?}")}),
+            ),
+        }
+    }
+}
+
+/// One 60 Hz title frame: input, the title task, layouts and fade.
+#[allow(clippy::too_many_arguments)]
+fn tick(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
+    controls: Option<Res<input::Controls>>,
+    mut session: ResMut<Session>,
+    overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
+    settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
+    mods: Option<ResMut<crate::mods::screen::ModsMenu>>,
+) {
+    let s = &mut *session;
+    s.tick += 1;
+    let tick = s.tick;
+    apply_gains(s, settings.as_deref());
+    // The Game Settings overlay runs in place of the title's frame.
+    let mut overlay = overlay;
+    if let Some(o) = overlay.as_mut() {
+        o.tick = tick;
+        if o.up {
+            o.allowed = false;
+            s.wheel = 0.;
+            return;
+        }
+    }
+    // So does the Mods screen, from the frame its row is decided.
+    let mut mods = mods;
+    if mods.as_ref().is_some_and(|m| m.up || m.request) {
+        if let Some(o) = overlay.as_mut() {
+            o.allowed = false;
+        }
+        s.wheel = 0.;
+        return;
+    }
+    let (file_open, trig) = read_input(s, &keys, &mouse, &pads, controls.as_deref());
+
+    layouts_and_draw(s);
+    music(s);
+    start_title(s);
     if let Some(mut t) = s.title.take() {
         let before = (
             t.main.scene,
@@ -674,124 +945,9 @@ fn tick(
         );
         let mut events = Vec::new();
         if t.state == State::NewGameDialog {
-            // FUN_1402b7420 runs inside the title task: the menu frame
-            // pauses until the dialog returns.
-            match s.dialog.as_mut() {
-                None => {
-                    // The modal starts the frame after the decide.
-                    let mode = 1;
-                    let mut d = NewGame::new(s.texts.clone(), DIALOG_IMAGE, mode, true);
-                    let seq = &s.menu.layout.sequences[0];
-                    for n in d.frame(seq, s.pad.pressed, s.pad.repeat) {
-                        events.push(Event::Sound(n));
-                    }
-                    s.dialog = Some(d);
-                }
-                Some(d) => {
-                    let seq = &s.menu.layout.sequences[0];
-                    for n in d.frame(seq, s.pad.pressed, s.pad.repeat) {
-                        events.push(Event::Sound(n));
-                    }
-                    if d.finished {
-                        let (confirmed, values) = (d.confirmed, d.values);
-                        s.dialog = None;
-                        s.event(serde_json::json!({"event":"new_game_dialog","tick":tick,
-                            "confirmed":confirmed,"mode":values[0],"vibration_on":values[1] == 0}));
-                        if confirmed && !crate::sandbox::on() {
-                            // Story mode: the fresh image the room starts
-                            // from, and story events on (crate::story).
-                            s.loaded_image =
-                                Some(Box::new(crate::story::new_game(crate::story::Choice {
-                                    difficulty: values[0] as u8,
-                                    vibration: values[1] == 0,
-                                })));
-                            crate::story::enable();
-                        }
-                        events.extend(t.new_game_result(confirmed));
-                    }
-                }
-            }
+            new_game_dialog(s, &mut t, &mut events);
         } else if t.state == State::Theater {
-            let mut logged = Vec::new();
-            if let Some(th) = s.theater.as_mut() {
-                let resume = th.resume.take();
-                if th.task.is_none() {
-                    let scene = usize::from(resume.is_some());
-                    let mut task = data::menu_layout::LayoutTask::new(&th.menu.layout, scene);
-                    task.next = Some(1);
-                    th.task = Some(task);
-                }
-                if let Some(task) = th.task.as_mut() {
-                    task.update(&th.menu.layout, 1.);
-                }
-                let (views, texts) = (th.views.clone(), th.texts.clone());
-                let ui = th
-                    .ui
-                    .get_or_insert_with(|| visual::theater::Theater::new(views, texts, resume));
-                let outs = if s.handoff.is_some() {
-                    Vec::new()
-                } else {
-                    ui.frame(s.pad.pressed, s.pad.repeat)
-                };
-                let cursors = ui.cursors();
-                for out in outs {
-                    match out {
-                        visual::theater::Out::Sound(n) => events.push(Event::Sound(n)),
-                        visual::theater::Out::Leave => {
-                            th.ui = None;
-                            th.task = None;
-                            t.state = State::Menu;
-                            t.timer = 0.;
-                        }
-                        visual::theater::Out::Play { chapter, scene } => {
-                            let picked = s
-                                .source
-                                .as_ref()
-                                .ok_or_else(|| "no source".to_owned())
-                                .and_then(|src| {
-                                    th.queue(src, chapter, scene).map_err(|e| e.to_string())
-                                });
-                            match picked {
-                                Ok(queue) => {
-                                    let mut args = vec![
-                                        "event".to_owned(),
-                                        s.root_manifest.0.clone(),
-                                        s.root_manifest.1.clone(),
-                                        "--event".to_owned(),
-                                        queue[0].clone(),
-                                        "--theater".to_owned(),
-                                        crate::theater::cursors_arg(cursors),
-                                        "--then-title".to_owned(),
-                                        s.title_config.clone(),
-                                    ];
-                                    if queue.len() > 1 {
-                                        args.push("--theater-queue".into());
-                                        args.push(queue[1..].join("|"));
-                                    }
-                                    s.theater_request = Some(args);
-                                    // FUN_1402b9a20 play: fade out 15
-                                    // frames black, the BGM to silence.
-                                    events.push(Event::FadeOut(15));
-                                    events.push(Event::FadeBgm(0));
-                                    t.action = Some(Action::Theater);
-                                    s.handoff = Some(Action::Theater);
-                                    logged.push(serde_json::json!({"event":"theater_play",
-                                        "tick":tick,"chapter":chapter,"scene":scene,"queue":queue}));
-                                }
-                                Err(e) => {
-                                    eprintln!("Theater scene unavailable: {e}");
-                                    events.push(Event::Sound(visual::theater::SOUND_LOCKED));
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                t.state = State::Menu;
-            }
-            for l in logged {
-                s.event(l);
-            }
+            theater_frame(s, &mut t, &mut events);
         } else {
             events = t.frame(&s.menu.layout, trig, 1.);
         }
@@ -799,98 +955,9 @@ fn tick(
             // The Load menu holds the title: its idle timer does not run.
             t.timer = 0.;
         }
-        let mut loaded = None;
         let widths = s.font.widths.clone();
-        if s.savepoint_plan
-            && tick == 720
-            && let Some(f) = s.files.as_mut()
-            && f.ui.is_none()
-        {
-            let menu = save::menu::Menu::new(
-                save::menu::Kind::SavePoint { world_map: true },
-                &f.backend,
-                f.last_slot,
-            );
-            f.ui = Some(visual::file_menu::FileMenu::new(
-                menu,
-                f.texts.clone(),
-                &f.menu.layout,
-                widths.clone(),
-            ));
-        }
-        let mut file_sounds = Vec::new();
-        if let Some(f) = s.files.as_mut()
-            && let Some(ui) = f.ui.as_mut()
-        {
-            let pressed = save_files::inputs(s.pad.pressed, s.pad.repeat);
-            let layout = &f.menu.layout;
-            for e in ui.frame(layout, &mut f.backend, &pressed) {
-                match e {
-                    save::menu::Event::Sound(n) => file_sounds.push(n as u32),
-                    save::menu::Event::Loaded { slot, data } => {
-                        f.last_slot = Some(slot);
-                        loaded = Some((slot, data));
-                    }
-                    save::menu::Event::Closed => ui.close(layout),
-                    _ => {}
-                }
-            }
-            if ui.is_finished() {
-                f.ui = None;
-            }
-        }
-        for n in file_sounds {
-            s.play(n, "file menu");
-        }
-        if let Some((slot, data)) = loaded {
-            s.event(serde_json::json!({"event":"file_loaded","tick":tick,"slot":slot}));
-            s.loaded_slot = Some(slot);
-            s.loaded_image = Some(data);
-            t.action = Some(Action::Load);
-            t.leave(&mut events);
-        }
-        for e in events {
-            match e {
-                Event::OpenFileMenu => {
-                    if let Some(f) = s.files.as_mut()
-                        && f.ui.is_none()
-                    {
-                        let menu =
-                            save::menu::Menu::new(save::menu::Kind::Title, &f.backend, f.last_slot);
-                        f.ui = Some(visual::file_menu::FileMenu::new(
-                            menu,
-                            f.texts.clone(),
-                            &f.menu.layout,
-                            widths.clone(),
-                        ));
-                        s.play(11, "file menu open");
-                    }
-                }
-                Event::OpenMods => {
-                    if let Some(m) = mods.as_mut() {
-                        m.request = true;
-                    }
-                    s.event(serde_json::json!({"event":"mods_row","tick":tick}));
-                }
-                Event::Sound(n) => s.play(n, "title"),
-                Event::FadeOut(n) => s.fade.fade_out(n, false),
-                Event::FadeBgm(units) => {
-                    // FUN_1405373e0(720) [inferred: milliseconds].
-                    if let Some(o) = &s.output
-                        && let Ok(mut m) = o.mixer.lock()
-                    {
-                        m.fade(BGM_KEY, 0., units as f32 / 1000., audio::FadeEnd::Stop);
-                    }
-                    s.bgm_wanted = false;
-                    s.event(serde_json::json!({"event":"bgm_fade","tick":tick,"units":units}));
-                }
-                Event::Leave(a) => {
-                    s.handoff = Some(a);
-                    s.event(serde_json::json!({"event":"leave","tick":tick,"action":format!("{a:?}")}));
-                }
-                other => s.event(serde_json::json!({"event":"title_event","tick":tick,"what":format!("{other:?}")})),
-            }
-        }
+        file_menu_frame(s, &mut t, &mut events, &widths);
+        title_events(s, events, mods.as_deref_mut(), &widths);
         let after = (
             t.main.scene,
             t.cursor_layout.as_ref().map(|c| c.scene),
