@@ -26,7 +26,7 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all`, `cargo clippy -p audio -p main --locked` | PASS |
-| A camp opened over the field in a run | see the run note below |
+| The job board opened over tt06's field and cancelled (`--party-camp-tour`, `KH2RW_TOUR_WORLD_MENU=60:62`, keys `80:4,100:8,140:8`) | PASS: `menu_sound_pause` mode 2 as the board opens at 60, mode 0 the tick after it closes at 131 |
 | Listening check against the installed game | NOT RUN |
 
 ## Uncertainty
