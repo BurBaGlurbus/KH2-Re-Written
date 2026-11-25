@@ -985,6 +985,83 @@ fn second_deck_tables(
     Ok(second_deck)
 }
 
+/// The talk window for the area's townspeople: the window sheet and font,
+/// the world's text colour and palette (03system ftst) and the talk label.
+fn area_talk(
+    source: &Arc<ProbeSource>,
+    area_load: &Option<(AreaSource, LoadedArea)>,
+    config: &Config,
+) -> Result<Option<AreaTalk>, Box<dyn std::error::Error>> {
+    let area_talk = match (&area_load, &config.menu) {
+        (Some((src, area)), Some(menu)) => {
+            let loc = |name: &str| src.locate(name).ok_or(format!("{name} is not installed"));
+            let (fi, fm) = (loc("msg/us/fontinfo.bar")?, loc("msg/us/fontimage.bar")?);
+            let code = ::area::progress::WORLDS[area.world as usize];
+            let wm = loc(&format!("msg/us/{code}.bar"))?;
+            let sheet = hud::load_window_sheet(
+                source,
+                (fi.0.as_str(), fi.1, fi.2),
+                (wm.0.as_str(), wm.1, wm.2),
+            )?;
+            let font = hud::load_font(
+                source,
+                (fm.0.as_str(), fm.1, fm.2),
+                (fi.0.as_str(), fi.1, fi.2),
+                b"evt\0",
+            )?;
+            let system = read_archive(source, &config.system)?;
+            let colour = hud::ftst_colour(
+                &system,
+                visual::dialogue::WINDOW_COLOUR_ID,
+                area.world as usize,
+            )?;
+            let palette = hud::ftst_palette(&system, area.world as usize)?;
+            let label = hud::load_messages(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &[TALK_LABEL],
+            )?
+            .remove(0);
+            Some(AreaTalk {
+                sheet,
+                font,
+                colour,
+                palette,
+                label,
+            })
+        }
+        _ => None,
+    };
+    Ok(area_talk)
+}
+
+/// The game-over sequence (obj/GAMEOVER.mset, pause.2ld, the death event),
+/// on Sora's weapon joint.
+fn game_over_source(
+    source: &Arc<ProbeSource>,
+    objects: &[objentry::ObjectEntry],
+) -> Option<game_over::Source> {
+    {
+        let joint = objects
+            .iter()
+            .find(|o| o.model_name == b"P_EX100")
+            .map_or(1, |o| o.weapon_joint);
+        match data::path_lookup::Library::open(source)
+            .map_err(|e| e.to_string())
+            .and_then(|mut library| {
+                game_over::Source::load(source, &mut library, joint).map_err(|e| e.to_string())
+            }) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                eprintln!("Game over assets unavailable: {e}");
+                None
+            }
+        }
+    }
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1646,48 +1723,7 @@ pub fn load(
         None => None,
     };
     timer.mark("enemy");
-    let area_talk = match (&area_load, &config.menu) {
-        (Some((src, area)), Some(menu)) => {
-            let loc = |name: &str| src.locate(name).ok_or(format!("{name} is not installed"));
-            let (fi, fm) = (loc("msg/us/fontinfo.bar")?, loc("msg/us/fontimage.bar")?);
-            let code = ::area::progress::WORLDS[area.world as usize];
-            let wm = loc(&format!("msg/us/{code}.bar"))?;
-            let sheet = hud::load_window_sheet(
-                source,
-                (fi.0.as_str(), fi.1, fi.2),
-                (wm.0.as_str(), wm.1, wm.2),
-            )?;
-            let font = hud::load_font(
-                source,
-                (fm.0.as_str(), fm.1, fm.2),
-                (fi.0.as_str(), fi.1, fi.2),
-                b"evt\0",
-            )?;
-            let system = read_archive(source, &config.system)?;
-            let colour = hud::ftst_colour(
-                &system,
-                visual::dialogue::WINDOW_COLOUR_ID,
-                area.world as usize,
-            )?;
-            let palette = hud::ftst_palette(&system, area.world as usize)?;
-            let label = hud::load_messages(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &[TALK_LABEL],
-            )?
-            .remove(0);
-            Some(AreaTalk {
-                sheet,
-                font,
-                colour,
-                palette,
-                label,
-            })
-        }
-        _ => None,
-    };
+    let area_talk = area_talk(source, &area_load, &config)?;
     timer.mark("area talk");
     let keyblades = bar_entry(&system, b"went")
         .and_then(|went| {
@@ -1712,23 +1748,7 @@ pub fn load(
     );
     timer.mark("Keyblades");
     // The game-over sequence (obj/GAMEOVER.mset, pause.2ld, the death event).
-    let game_over = {
-        let joint = objects
-            .iter()
-            .find(|o| o.model_name == b"P_EX100")
-            .map_or(1, |o| o.weapon_joint);
-        match data::path_lookup::Library::open(source)
-            .map_err(|e| e.to_string())
-            .and_then(|mut library| {
-                game_over::Source::load(source, &mut library, joint).map_err(|e| e.to_string())
-            }) {
-            Ok(g) => Some(g),
-            Err(e) => {
-                eprintln!("Game over assets unavailable: {e}");
-                None
-            }
-        }
-    };
+    let game_over = game_over_source(source, &objects);
     // The room Keyblade's attack spheres (obj/<model>.mdlx), for the map test.
     timer.mark("game over");
     let wall_blade = keyblades
