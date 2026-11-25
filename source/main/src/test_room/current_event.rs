@@ -30,9 +30,10 @@
 //!   field.
 //!
 //! A summon's own object camera (1:157, object_camera.rs) is current for
-//! the room while it plays. [Not built] Another script's object camera
-//! (1:157 / 1:164 / 1:219) counts only in its own script world
-//! (`World::camera_event`), not for the other scripts.
+//! the room while it plays. Any other script's object camera (1:157 /
+//! 1:164 / 1:219, `World::camera_event`) counts for every script, gathered
+//! once a tick ([`Holds::script_camera`]); a script that starts one sees it
+//! at once, the others from the next tick.
 use super::room_state::Game;
 use super::{boss, summon};
 use bevy::prelude::*;
@@ -44,6 +45,10 @@ pub struct Holds {
     pub game_over: bool,
     /// A limit's camera plays (`Game::limit_event`).
     pub limit_camera: bool,
+    /// A script's object camera (1:157 / 1:164 / 1:219) is the current
+    /// event: DAT_142a11478 is one slot for the whole game, so the other
+    /// scripts see it too. Gathered from every script world each tick.
+    pub script_camera: bool,
     /// What [`is_current`] said at the last tick (for the log).
     was: bool,
 }
@@ -70,14 +75,14 @@ pub fn tick(game: &mut Game) {
         game.event(
             serde_json::json!({"event":"current_event","tick":tick,"on":now,
             "mickey":mickey,"chest":chest,"mission":mission,"game_over":h.game_over,
-            "limit_camera":h.limit_camera}),
+            "limit_camera":h.limit_camera,"script_camera":h.script_camera}),
         );
     }
 }
 
 impl Holds {
     fn any(&self) -> bool {
-        self.game_over || self.limit_camera
+        self.game_over || self.limit_camera || self.script_camera
     }
 }
 

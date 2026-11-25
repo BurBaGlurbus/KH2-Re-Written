@@ -2228,6 +2228,11 @@ impl ScriptBrain {
     pub fn position(&self) -> Vec3 {
         self.object.sys.position
     }
+    /// An object camera of this script's world is the current event
+    /// (`World::camera_event`, FUN_1403db2f0 -> FUN_1403ad2d0).
+    pub fn camera_event_running(&self) -> bool {
+        self.world.camera_event.is_some()
+    }
     /// The object has stop requests (+0x64c, FUN_1403baad0).
     pub fn stopped(&self) -> bool {
         !self.object.sys.stop_requests.is_empty()

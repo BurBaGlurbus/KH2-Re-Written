@@ -1465,6 +1465,20 @@ pub fn simulate(
     };
     // A captor's land motion on touching down (sora_capture.rs).
     sora_capture::after_tick(&mut game, step.landed);
+    // The scripts' object cameras: one current event for every script.
+    let script_brain = |b: &enemy_battle::Brain| match b {
+        enemy_battle::Brain::Script(s) => s.camera_event_running(),
+        _ => false,
+    };
+    game.current_event.script_camera = gallery
+        .actors
+        .iter()
+        .filter_map(|a| a.battle.as_ref())
+        .any(|b| script_brain(&b.brain))
+        || game
+            .mission
+            .as_ref()
+            .is_some_and(boss::Mission::script_camera);
     current_event::tick(&mut game);
     keyblade_tick(&mut game, tick);
     if game.tours.magic && magic_tour::probing(tick, game.magic_shift) {

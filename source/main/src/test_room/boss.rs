@@ -1422,6 +1422,13 @@ impl Mission {
         Some((b.sheet.clone(), quads))
     }
 
+    /// The mission script's own object camera is the current event.
+    pub fn script_camera(&self) -> bool {
+        self.script
+            .as_ref()
+            .is_some_and(|s| s.camera_event_running())
+    }
+
     /// One of its overlays plays (FUN_1403fb000 made it the current event,
     /// current_event.rs).
     pub fn overlay_running(&self) -> bool {
