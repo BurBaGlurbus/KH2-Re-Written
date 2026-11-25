@@ -166,7 +166,15 @@ fn model_bone(game: &Game, pose: &SoraPose, bone: usize) -> Option<Mat4> {
 /// takes his position. [I] A plain-bone entry also needs obj+0x9b8 bit 10,
 /// taken as set for a posed player.
 pub fn sora_item_point(game: &Game) -> Option<Vec3> {
-    let c = game.sora_item_point?;
+    sora_entry_point(game, &game.sora_item_point?)
+}
+
+/// FUN_1403c9c00's centre of any of Sora's collision entries in scene
+/// coordinates this frame, as [`sora_item_point`] places his item point:
+/// a skeleton bone's entry through that bone (obj+0x9b8 bit 10, which the
+/// motion calculation FUN_1403beec0 / FUN_1403bfab0 sets for every posed
+/// object), an origin code's through the object's own matrix.
+pub fn sora_entry_point(game: &Game, c: &object_collision::Entry) -> Option<Vec3> {
     let pose = sora_pose(game);
     let m = match usize::try_from(c.bone) {
         Ok(b) if b < 0x4000 => {

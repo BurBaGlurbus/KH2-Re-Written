@@ -121,6 +121,22 @@ pub(super) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
     })
 }
 
+/// FUN_1403b58c0 for Sora: the centre of the first live HEAD entry (kind
+/// 0x11) of his collision list, else that of his TARGET entry
+/// (FUN_1403bdde0), scene side, placed by FUN_1403c9c00
+/// ([`drive_fx::sora_entry_point`]). Only asked for while Sora hangs.
+pub(super) fn hang_point(game: &Game) -> Option<Vec3> {
+    if !game.sora.player.hang_camera() {
+        return None;
+    }
+    let centre = |e: &object_collision::Entry| drive_fx::sora_entry_point(game, e);
+    game.player_head_shape
+        .as_ref()
+        .and_then(centre)
+        .or_else(|| game.player_target_shape.as_ref().and_then(centre))
+        .filter(|p| p.is_finite())
+}
+
 /// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
 /// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
 /// each change.
@@ -164,9 +180,13 @@ pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCam
     let was = matches!(camera.special, follow_camera::Special::Hang { .. });
     if hanging == was {
         if was && game.tick.is_multiple_of(30) {
+            let anchor = match camera.special {
+                follow_camera::Special::Hang { anchor, .. } => Some(anchor),
+                _ => None,
+            };
             let record = serde_json::json!({"event":"camera_mode","tick":game.tick,
                 "mode":camera.mode_number(),"eye":camera.eye,"look_at":camera.look_at,
-                "radius":camera.radius,"yaw":camera.yaw});
+                "radius":camera.radius,"yaw":camera.yaw,"anchor":anchor});
             game.event(record);
         }
         return;
@@ -176,11 +196,12 @@ pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCam
     } else {
         camera.leave_hang();
     }
+    let point = hang_point(game).map(|v| v.to_array());
     let p = &game.sora.player;
     let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
         "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
         "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
-        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number()});
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number(),"point":point,"head_bone":game.player_head_shape.map(|e| e.bone)});
     game.event(record);
 }
 

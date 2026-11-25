@@ -767,8 +767,11 @@ pub fn origin_offset(offset: Vec3) -> Vec3 {
 }
 
 /// The kind-18 entries that are live without script help: FUN_1403c9c00
-/// zeroes a sphere unless its bone field carries bit 14 (or the actor's flag
-/// +0x9b8 bit 10 is set, which no supported actor sets), and only the plain
+/// zeroes a sphere unless its bone field carries bit 14 or the actor's flag
+/// +0x9b8 bit 10 is set (the motion calculation, FUN_1403beec0 /
+/// FUN_1403bfab0, sets it on every posed object, so skeleton-bone spheres
+/// are live too: not modelled here, the actors' bones are not posed for it),
+/// and only the plain
 /// actor-origin attachment (0x4000) is modelled; the other 0x4001..0x4009
 /// attachments need the executable's bone-pair anchors (FUN_1403b5450).
 fn camera_spheres(entries: &[object_collision::Entry]) -> Vec<HitShape> {

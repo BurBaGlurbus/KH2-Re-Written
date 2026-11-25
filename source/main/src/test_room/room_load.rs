@@ -1158,7 +1158,7 @@ pub fn load(
         ));
         m
     };
-    let kit = character_kit::load_kit(
+    let mut kit = character_kit::load_kit(
         source,
         character_kit::KitInputs {
             form: 0,
@@ -1198,6 +1198,17 @@ pub fn load(
             external: base_external.clone(),
         },
     )?;
+    // FUN_1403b58c0's HEAD entry in a room with no enemy, whose kit reads no
+    // collision list: from Sora's own model.
+    if kit.head_shape.is_none() && config.enemy.is_none() {
+        kit.head_shape = data::path_lookup::Library::open(source)
+            .ok()
+            .and_then(|mut l| {
+                l.read(&format!("obj/{}.mdlx", config.player_object_name))
+                    .ok()
+            })
+            .and_then(|bytes| character_kit::head_shape(&bytes));
+    }
     timer.mark("Sora's kit");
     let sora_body = kit.body.clone();
     let (sora_target_radius, sora_target_lift) = (kit.target_radius, kit.target_lift);

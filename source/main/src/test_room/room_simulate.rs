@@ -864,7 +864,14 @@ pub fn simulate(
         game.event(record);
     }
     let stick = match tour_ride {
-        Some((_, _, Some(from))) if tick >= from => Vec2::Y,
+        // `KH2RW_TOUR_RIDE_STICK=<x>,<y>`: another stick than straight up.
+        Some((_, _, Some(from))) if tick >= from => std::env::var("KH2RW_TOUR_RIDE_STICK")
+            .ok()
+            .and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+            })
+            .unwrap_or(Vec2::Y),
         _ => stick,
     };
     let stick = match tour_hang {
@@ -1952,6 +1959,9 @@ fn camera_tick(
         camera.aim = Some(to_world(aim));
         camera.aim_recenter = recenter;
     }
+    // FUN_1403b58c0: mode 6 casts its first frame's anchor ray to Sora's
+    // HEAD shape, else his TARGET point.
+    camera.hang_point = hang_point(game).map(|p| to_world(p.to_array()));
     follow_hang(game, &mut rig.camera);
     let CameraRig {
         camera: follow,

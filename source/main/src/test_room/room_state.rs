@@ -80,6 +80,8 @@ pub struct Game {
     pub selected_target: Option<[f32; 3]>,
     pub target_locked: bool,
     pub player_target_shape: Option<object_collision::Entry>,
+    /// Sora's HEAD shape (kind 0x11), the shown kit's: camera mode 6's anchor.
+    pub player_head_shape: Option<object_collision::Entry>,
     /// Sora's push shapes (object collision kind 4).
     pub player_push_shapes: Vec<object_collision::Entry>,
     /// Sora's body shapes (kind 1, the shown kit's): what battle objects

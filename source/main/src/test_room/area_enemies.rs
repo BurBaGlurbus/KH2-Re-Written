@@ -554,7 +554,12 @@ pub fn tick(
     }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
-    if game.tours.enemy_battle && tick >= 60 && tick.is_multiple_of(TOUR_CLOSE_TICKS) {
+    // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him.
+    if game.tours.enemy_battle
+        && tick >= 60
+        && tick.is_multiple_of(TOUR_CLOSE_TICKS)
+        && super::tour_ride().is_none()
+    {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {
             gallery.actors.iter().filter(|a| {
@@ -602,14 +607,22 @@ pub fn tick(
                 (near && offered).then_some([at.x, floor, at.z])
             })
         });
-        if let Some(at) = offered {
-            game.sora.player.position = at;
+        let to = if let Some(at) = offered {
+            Some(at)
         } else if let Some(at) = nearest
             && at.distance(sora) > 300.
         {
             let away = (sora - at) * Vec3::new(1., 0., 1.);
-            let to = at + away.normalize_or_zero() * 150.;
-            game.sora.player.position = to.to_array();
+            Some((at + away.normalize_or_zero() * 150.).to_array())
+        } else {
+            None
+        };
+        if let Some(to) = to {
+            game.sora.player.position = to;
+            game.event(
+                serde_json::json!({"event":"area_enemies_sora_moved","tick":tick,
+                "to":to,"authored_debug_placement":true,"close":true}),
+            );
         }
     }
     let groups = std::mem::take(&mut area.groups);
