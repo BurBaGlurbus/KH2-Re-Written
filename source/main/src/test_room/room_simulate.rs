@@ -865,7 +865,7 @@ fn field_after_step(
         // with it.
         let mission_pending =
             !game.mission_state.mission_tried && !a.current.state.setup.missions.is_empty();
-        let event_running = current_event::is_current(&game) || mission_pending;
+        let event_running = current_event::is_current(game) || mission_pending;
         for request in area::requests(&mut a.current.state, &probe, event_running, is_blocked) {
             if let ::area::Request::Blocked { world, area: dest } = &request {
                 a.guide = a.source.blocked_text(*world, *dest);
