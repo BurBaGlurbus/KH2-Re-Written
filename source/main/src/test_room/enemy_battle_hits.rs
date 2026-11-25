@@ -1352,6 +1352,20 @@ pub fn tick(
             }
         }
     }
+    apply_pulls(rt, actors, &pulls, move_runner, world, log, tick);
+}
+
+/// Created moves' Last hit pulls on the room's enemy and the battle actors,
+/// their releases, and where each live enemy now stands. [rewrite design]
+fn apply_pulls(
+    rt: &mut super::room_enemy::EnemyRuntime,
+    actors: &mut [GalleryActor],
+    pulls: &[super::move_runner::PullGoal],
+    move_runner: &mut super::move_runner::Runner,
+    world: &super::room_area::RoomWorld,
+    log: &mut Option<std::fs::File>,
+    tick: u64,
+) {
     // Created moves' Last hit pulls draw the enemies they act on toward
     // their goals, the rest of the way over the ticks left (then held
     // there), stopped by the map's walls and kept above its floor; a window
