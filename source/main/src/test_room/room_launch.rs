@@ -222,548 +222,570 @@ struct RoomOptions {
     frame_rate: Option<Option<u16>>,
 }
 
+impl RoomOptions {
+    /// Every option at its default (none given).
+    fn defaults() -> Self {
+        Self {
+            log_path: None,
+            limit: None,
+            autoplay: None,
+            show_collision: false,
+            perf_overlay: false,
+            basic_fk: false,
+            input_assign: input::Assign::Auto,
+            ability_tour: false,
+            gear_tour: false,
+            gear_tour_quick: false,
+            enemy_tour: false,
+            enemy_battle_tour: false,
+            boss_fight: false,
+            sephiroth: false,
+            sephiroth_result: None,
+            sephiroth_tour: false,
+            magic_tour: false,
+            soak: false,
+            soak_ticks: soak_tour::DEFAULT_TICKS,
+            soak_rooms: Vec::new(),
+            soak_rooms_every: soak_tour::DEFAULT_ROOMS_EVERY,
+            room_survey: false,
+            survey_rooms: Vec::new(),
+            survey_ms: soak_tour::DEFAULT_SURVEY_MS,
+            survey_settle: soak_tour::DEFAULT_SURVEY_SETTLE,
+            party_hit_tour: false,
+            party_anim_tour: false,
+            magic_form: 0u8,
+            growth_tour: false,
+            prize_tour: false,
+            chest_tour: false,
+            crowd_tour: false,
+            piece_tour: false,
+            npc_tour: false,
+            save_point_tour: false,
+            badge_tour: false,
+            journal_tour: false,
+            deck_tour: false,
+            summon_tour: false,
+            limit_tour: false,
+            limit_form_tour: false,
+            outfit_tour: None,
+            place_tour: false,
+            party_items_tour: false,
+            party_camp_tour: false,
+            game_over_tour: false,
+            enemy_audit: None,
+            load_image: None,
+            clock_from: None,
+            party_notice: None,
+            event_skipped: false,
+            story_resume: None,
+            save_dump: None,
+            capture_at: None,
+            party_styles: Vec::new(),
+            #[cfg(feature = "perf-diag")]
+            perf_dir: None,
+            frame_rate: None,
+        }
+    }
+}
+
 /// Reads `room`'s options after the three paths (an extension has taken its
 /// own already). Each option sets its field; an unknown or repeated one is
 /// an error.
 fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::error::Error>> {
-    let mut log_path = None;
-    let mut limit = None;
-    let mut autoplay = None;
-    let mut show_collision = false;
-    let mut perf_overlay = false;
-    let mut basic_fk = false;
-    let mut input_assign = input::Assign::Auto;
-    let mut ability_tour = false;
-    let mut gear_tour = false;
-    let mut gear_tour_quick = false;
-    let mut enemy_tour = false;
-    let mut enemy_battle_tour = false;
-    let mut boss_fight = false;
-    let mut sephiroth = false;
-    let mut sephiroth_result: Option<PathBuf> = None;
-    let mut sephiroth_tour = false;
-    let mut magic_tour = false;
-    let mut soak = false;
-    let mut soak_ticks = soak_tour::DEFAULT_TICKS;
-    let mut soak_rooms: Vec<(u8, u8)> = Vec::new();
-    let mut soak_rooms_every = soak_tour::DEFAULT_ROOMS_EVERY;
-    let mut room_survey = false;
-    let mut survey_rooms: Vec<(u8, u8)> = Vec::new();
-    let mut survey_ms = soak_tour::DEFAULT_SURVEY_MS;
-    let mut survey_settle = soak_tour::DEFAULT_SURVEY_SETTLE;
-    let mut party_hit_tour = false;
-    let mut party_anim_tour = false;
-    let mut magic_form = 0u8;
-    let mut growth_tour = false;
-    let mut prize_tour = false;
-    let mut chest_tour = false;
-    let mut crowd_tour = false;
-    let mut piece_tour = false;
-    let mut npc_tour = false;
-    let mut save_point_tour = false;
-    let mut badge_tour = false;
-    let mut journal_tour = false;
-    let mut deck_tour = false;
-    let mut summon_tour = false;
-    let mut limit_tour = false;
-    let mut limit_form_tour = false;
-    let mut outfit_tour = None;
-    let mut place_tour = false;
-    let mut party_items_tour = false;
-    let mut party_camp_tour = false;
-    let mut game_over_tour = false;
-    let mut enemy_audit = None;
-    // `--load-image <file>`: start from a save image (the title's Load, tests);
-    // `--save-dump <file>`: each written save also goes to a file (tests).
-    let mut load_image: Option<save::data::SaveData> = None;
-    let mut load_image_path: Option<PathBuf> = None;
-    let mut ahead = false;
-    let mut party_notice = None;
-    let mut event_skipped = false;
-    let mut story_resume = None;
-    let mut save_dump: Option<PathBuf> = None;
-    // Capture ticks replacing the unattended run's own list (research).
-    let mut capture_at: Option<Vec<u64>> = None;
-    // `--party-styles D:G` (or D,G): the members' battle styles [tour setup].
-    let mut party_styles: Vec<u8> = Vec::new();
-    // `--perf <new-dir>`: the per-frame record (perf-diag builds).
-    #[cfg(feature = "perf-diag")]
-    let mut perf_dir: Option<PathBuf> = None;
-    // `--uncapped` / `--frame-cap N`: no V-Sync and no limit, or a cap of N
-    // frames per second, whatever the settings say (frame-rate checks).
-    let mut frame_rate: Option<Option<u16>> = None;
+    let mut o = RoomOptions::defaults();
+    let mut image = ImageSource::default();
     let mut options = args[3..].iter();
     while let Some(option) = options.next() {
-        match option.to_str() {
-            #[cfg(feature = "perf-diag")]
-            Some("--perf") if perf_dir.is_none() => {
-                perf_dir = Some(options.next().cloned().ok_or("perf directory absent")?);
+        let known = match option.to_str() {
+            Some(flag) => {
+                run_option(&mut o, flag, &mut options)?
+                    || start_option(&mut o, &mut image, flag, &mut options)?
+                    || soak_option(&mut o, flag, &mut options)?
+                    || tour_option(&mut o, flag, &mut options)?
             }
-            Some("--uncapped") => frame_rate = Some(None),
-            Some("--frame-cap") => {
-                let cap = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("frame cap absent")?
-                    .parse::<u16>()?;
-                frame_rate = Some(Some(cap.max(1)));
-            }
-            // Pads are always read now; the flag is accepted for old launch files.
-            Some("--gamepad") => {}
-            Some("--show-collision") => show_collision = true,
-            Some("--perf-overlay") => perf_overlay = true,
-            Some("--basic-fk") => basic_fk = true,
-            Some("--input") => {
-                let v = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("input devices absent")?;
-                input_assign =
-                    input::Assign::parse(v).ok_or("--input takes auto, kbm, pad, pad:N or both")?;
-            }
-            Some("--load-image") => {
-                let path = options.next().ok_or("save image absent")?;
-                load_image = Some(game_save::read_image(path)?);
-                load_image_path = Some(PathBuf::from(path));
-            }
-            // A landing decoded ahead from the world map (`world_landing`):
-            // the key only tells it apart; the clock is read again on entry.
-            Some("--ahead-key") => {
-                options.next().ok_or("ahead key absent")?;
-                ahead = true;
-            }
-            Some("--party-notice") => {
-                let v = options.next().ok_or("party notice absent")?;
-                party_notice = party_room::parse_notice(&v.to_string_lossy());
-            }
-            Some("--event-skipped") => event_skipped = true,
-            Some("--story-resume") => {
-                let v = options.next().ok_or("story resume place absent")?;
-                story_resume = story_events::parse_resume(&v.to_string_lossy());
-            }
-            Some("--save-dump") => {
-                save_dump = Some(options.next().cloned().ok_or("save dump file absent")?);
-            }
-            Some("--enemy-audit") if enemy_audit.is_none() => {
-                enemy_audit = Some(options.next().cloned().ok_or("enemy audit output absent")?);
-            }
-            Some("--log") if log_path.is_none() => log_path = options.next().cloned(),
-            Some("--party-styles") => {
-                party_styles = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("party styles absent")?
-                    .split([',', ':'])
-                    .map(|s| s.trim().parse::<u8>().map(|v| v.min(5)))
-                    .collect::<Result<_, _>>()?;
-            }
-            Some("--frames") if limit.is_none() => {
-                limit = Some(
-                    options
-                        .next()
-                        .and_then(|v| v.to_str())
-                        .ok_or("frame limit absent")?
-                        .parse::<u64>()?,
-                )
-            }
-            Some("--autoplay") if autoplay.is_none() => autoplay = options.next().cloned(),
-            Some("--outfit-tour") => outfit_tour = Some(0),
-            Some("--place-tour") => {
-                outfit_tour = Some(0);
-                place_tour = true;
-            }
-            Some("--capture-at") if capture_at.is_none() => {
-                capture_at = Some(
-                    options
-                        .next()
-                        .and_then(|v| v.to_str())
-                        .ok_or("capture ticks absent")?
-                        .split(',')
-                        .map(str::parse)
-                        .collect::<Result<_, _>>()?,
-                )
-            }
-            Some("--enemy-tour") if autoplay.is_none() => {
-                enemy_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("enemy tour capture directory absent")?,
-                );
-            }
-            Some("--boss-fight") => {
-                boss_fight = true;
-                enemy_battle::set_boss_fight();
-            }
-            Some("--sephiroth") => sephiroth = true,
-            Some("--sephiroth-result") => {
-                sephiroth_result = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("sephiroth result file absent")?,
-                )
-            }
-            Some("--sephiroth-tour") if autoplay.is_none() => {
-                sephiroth = true;
-                sephiroth_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("Sephiroth tour capture directory absent")?,
-                );
-            }
-            Some("--enemy-combat-tour") if autoplay.is_none() => {
-                enemy_battle_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("enemy combat tour capture directory absent")?,
-                );
-            }
-            Some("--magic-form") => {
-                magic_form = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("magic form absent")?
-                    .parse::<u8>()?;
-            }
-            Some("--form-moves") => magic_tour::set_moves_only(),
-            Some("--form-moves-chain") => magic_tour::set_chain(),
-            Some("--magic-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("magic tour capture directory absent")?,
-                );
-            }
-            Some("--soak") if autoplay.is_none() => {
-                magic_tour = true;
-                soak = true;
-                magic_tour::set_looped();
-                autoplay = Some(options.next().cloned().ok_or("soak directory absent")?);
-            }
-            Some("--soak-ticks") => {
-                soak_ticks = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("soak ticks absent")?
-                    .parse()?;
-            }
-            Some("--soak-rooms") => {
-                soak_rooms = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(soak_tour::parse_rooms)
-                    .ok_or("soak rooms: world:area,...")?;
-            }
-            Some("--soak-rooms-every") => {
-                soak_rooms_every = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("soak room time absent")?
-                    .parse()?;
-            }
-            Some("--room-survey") if autoplay.is_none() => {
-                magic_tour = true;
-                room_survey = true;
-                magic_tour::set_idle();
-                autoplay = Some(options.next().cloned().ok_or("survey directory absent")?);
-            }
-            Some("--survey-rooms") => {
-                survey_rooms = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(soak_tour::parse_rooms)
-                    .ok_or("survey rooms: world:area,...")?;
-            }
-            Some("--survey-ms") => {
-                survey_ms = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("survey time absent")?
-                    .parse()?;
-            }
-            Some("--survey-settle") => {
-                survey_settle = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("survey settle absent")?
-                    .parse()?;
-            }
-            // The party-hit tour runs inside the magic tour's setup (an
-            // invincible Sora, a frozen Shadow, no menus) with its own
-            // schedule in place of the magic tour's.
-            // The party-animation tour: the same setup, Sora walking on a
-            // schedule (party_anim_tour.rs).
-            Some("--party-anim-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                party_anim_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("party animation tour capture directory absent")?,
-                );
-            }
-            Some("--party-hit-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                party_hit_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("party hit tour capture directory absent")?,
-                );
-            }
-            Some(flag @ ("--gear-tour" | "--gear-tour-quick")) if autoplay.is_none() => {
-                ability_tour = true;
-                gear_tour = true;
-                gear_tour_quick = flag == "--gear-tour-quick";
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("gear tour capture directory absent")?,
-                );
-            }
-            Some("--game-over-tour") if autoplay.is_none() => {
-                game_over_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("game over tour capture directory absent")?,
-                );
-            }
-            Some("--save-point-tour") if autoplay.is_none() => {
-                save_point_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("save point tour capture directory absent")?,
-                );
-            }
-            Some("--npc-tour") if autoplay.is_none() => {
-                npc_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("npc tour capture directory absent")?,
-                );
-            }
-            // The deck tour runs in the magic tour's setup (Sora still, the
-            // Shadow frozen nearby) with the magic schedule pushed away.
-            Some("--command-deck-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                deck_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("command deck tour capture directory absent")?,
-                );
-            }
-            // So does the summon tour.
-            Some("--summon-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                summon_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("summon tour capture directory absent")?,
-                );
-            }
-            // The limit tour too runs in the magic tour's setup.
-            Some("--party-limit-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                limit_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("party limit tour capture directory absent")?,
-                );
-            }
-            // So does the Limit Form tour, in the form.
-            Some("--limit-form-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                limit_form_tour = true;
-                magic_form = player::forms::LIMIT;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("limit form tour capture directory absent")?,
-                );
-            }
-            // And the party items tour.
-            Some("--party-items-tour") if autoplay.is_none() => {
-                magic_tour = true;
-                party_items_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("party items tour capture directory absent")?,
-                );
-            }
-            // The party's camp pages.
-            Some("--party-camp-tour") if autoplay.is_none() => {
-                ability_tour = true;
-                party_camp_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("party camp tour capture directory absent")?,
-                );
-            }
-            Some("--journal-tour") if autoplay.is_none() => {
-                ability_tour = true;
-                journal_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("journal tour capture directory absent")?,
-                );
-            }
-            Some("--badge-tour") if autoplay.is_none() => {
-                ability_tour = true;
-                badge_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("badge tour capture directory absent")?,
-                );
-            }
-            Some("--chest-tour") if autoplay.is_none() => {
-                chest_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("chest tour capture directory absent")?,
-                );
-            }
-            Some("--piece-tour") if autoplay.is_none() => {
-                piece_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("piece tour capture directory absent")?,
-                );
-            }
-            Some("--crowd-tour") if autoplay.is_none() => {
-                crowd_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("crowd tour capture directory absent")?,
-                );
-            }
-            Some("--prize-tour") if autoplay.is_none() => {
-                prize_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("prize tour capture directory absent")?,
-                );
-            }
-            Some("--growth-tour") if autoplay.is_none() => {
-                growth_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("growth tour capture directory absent")?,
-                );
-            }
-            Some("--ability-tour") if autoplay.is_none() => {
-                ability_tour = true;
-                autoplay = Some(
-                    options
-                        .next()
-                        .cloned()
-                        .ok_or("ability tour capture directory absent")?,
-                );
-            }
-            _ => return Err("unknown/duplicate test room option".into()),
+            None => false,
+        };
+        if !known {
+            return Err("unknown/duplicate test room option".into());
         }
     }
-    Ok(RoomOptions {
-        log_path,
-        limit,
-        autoplay,
-        show_collision,
-        perf_overlay,
-        basic_fk,
-        input_assign,
-        ability_tour,
-        gear_tour,
-        gear_tour_quick,
-        enemy_tour,
-        enemy_battle_tour,
-        boss_fight,
-        sephiroth,
-        sephiroth_result,
-        sephiroth_tour,
-        magic_tour,
-        soak,
-        soak_ticks,
-        soak_rooms,
-        soak_rooms_every,
-        room_survey,
-        survey_rooms,
-        survey_ms,
-        survey_settle,
-        party_hit_tour,
-        party_anim_tour,
-        magic_form,
-        growth_tour,
-        prize_tour,
-        chest_tour,
-        crowd_tour,
-        piece_tour,
-        npc_tour,
-        save_point_tour,
-        badge_tour,
-        journal_tour,
-        deck_tour,
-        summon_tour,
-        limit_tour,
-        limit_form_tour,
-        outfit_tour,
-        place_tour,
-        party_items_tour,
-        party_camp_tour,
-        game_over_tour,
-        enemy_audit,
-        load_image,
-        clock_from: if ahead { load_image_path } else { None },
-        party_notice,
-        event_skipped,
-        story_resume,
-        save_dump,
-        capture_at,
-        party_styles,
+    o.clock_from = if image.ahead { image.path } else { None };
+    Ok(o)
+}
+
+/// `--load-image`'s file, and whether `--ahead-key` said the landing was
+/// decoded ahead: together they give `clock_from`.
+#[derive(Default)]
+struct ImageSource {
+    path: Option<PathBuf>,
+    ahead: bool,
+}
+
+/// Sets the option if it is one about how the run goes: frame rate,
+/// overlays, input devices, the log, the frame limit, captures.
+/// `Ok(false)` when the flag is not one of these (or is repeated where
+/// repeats are refused).
+fn run_option(
+    o: &mut RoomOptions,
+    flag: &str,
+    options: &mut std::slice::Iter<'_, PathBuf>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match flag {
         #[cfg(feature = "perf-diag")]
-        perf_dir,
-        frame_rate,
-    })
+        "--perf" if o.perf_dir.is_none() => {
+            o.perf_dir = Some(options.next().cloned().ok_or("perf directory absent")?);
+        }
+        "--uncapped" => o.frame_rate = Some(None),
+        "--frame-cap" => {
+            let cap = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("frame cap absent")?
+                .parse::<u16>()?;
+            o.frame_rate = Some(Some(cap.max(1)));
+        }
+        // Pads are always read now; the flag is accepted for old launch files.
+        "--gamepad" => {}
+        "--show-collision" => o.show_collision = true,
+        "--perf-overlay" => o.perf_overlay = true,
+        "--basic-fk" => o.basic_fk = true,
+        "--input" => {
+            let v = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("input devices absent")?;
+            o.input_assign =
+                input::Assign::parse(v).ok_or("--input takes auto, kbm, pad, pad:N or both")?;
+        }
+        "--enemy-audit" if o.enemy_audit.is_none() => {
+            o.enemy_audit = Some(options.next().cloned().ok_or("enemy audit output absent")?);
+        }
+        "--log" if o.log_path.is_none() => o.log_path = options.next().cloned(),
+        "--frames" if o.limit.is_none() => {
+            o.limit = Some(
+                options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("frame limit absent")?
+                    .parse::<u64>()?,
+            )
+        }
+        "--autoplay" if o.autoplay.is_none() => o.autoplay = options.next().cloned(),
+        "--capture-at" if o.capture_at.is_none() => {
+            o.capture_at = Some(
+                options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("capture ticks absent")?
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Sets the option if it is one about where the room starts from: a save
+/// image, story resume, party setup, the form, the fight.
+/// `Ok(false)` when the flag is not one of these (or is repeated where
+/// repeats are refused).
+fn start_option(
+    o: &mut RoomOptions,
+    image: &mut ImageSource,
+    flag: &str,
+    options: &mut std::slice::Iter<'_, PathBuf>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match flag {
+        "--load-image" => {
+            let path = options.next().ok_or("save image absent")?;
+            o.load_image = Some(game_save::read_image(path)?);
+            image.path = Some(PathBuf::from(path));
+        }
+        // A landing decoded ahead from the world map (`world_landing`):
+        // the key only tells it apart; the clock is read again on entry.
+        "--ahead-key" => {
+            options.next().ok_or("ahead key absent")?;
+            image.ahead = true;
+        }
+        "--party-notice" => {
+            let v = options.next().ok_or("party notice absent")?;
+            o.party_notice = party_room::parse_notice(&v.to_string_lossy());
+        }
+        "--event-skipped" => o.event_skipped = true,
+        "--story-resume" => {
+            let v = options.next().ok_or("story resume place absent")?;
+            o.story_resume = story_events::parse_resume(&v.to_string_lossy());
+        }
+        "--save-dump" => {
+            o.save_dump = Some(options.next().cloned().ok_or("save dump file absent")?);
+        }
+        "--party-styles" => {
+            o.party_styles = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("party styles absent")?
+                .split([',', ':'])
+                .map(|s| s.trim().parse::<u8>().map(|v| v.min(5)))
+                .collect::<Result<_, _>>()?;
+        }
+        "--outfit-tour" => o.outfit_tour = Some(0),
+        "--place-tour" => {
+            o.outfit_tour = Some(0);
+            o.place_tour = true;
+        }
+        "--boss-fight" => {
+            o.boss_fight = true;
+            enemy_battle::set_boss_fight();
+        }
+        "--sephiroth" => o.sephiroth = true,
+        "--sephiroth-result" => {
+            o.sephiroth_result = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("sephiroth result file absent")?,
+            )
+        }
+        "--magic-form" => {
+            o.magic_form = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("magic form absent")?
+                .parse::<u8>()?;
+        }
+        "--form-moves" => magic_tour::set_moves_only(),
+        "--form-moves-chain" => magic_tour::set_chain(),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Sets the option if it is one of the long-run soak's or the room
+/// survey's.
+/// `Ok(false)` when the flag is not one of these (or is repeated where
+/// repeats are refused).
+fn soak_option(
+    o: &mut RoomOptions,
+    flag: &str,
+    options: &mut std::slice::Iter<'_, PathBuf>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match flag {
+        "--soak" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.soak = true;
+            magic_tour::set_looped();
+            o.autoplay = Some(options.next().cloned().ok_or("soak directory absent")?);
+        }
+        "--soak-ticks" => {
+            o.soak_ticks = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("soak ticks absent")?
+                .parse()?;
+        }
+        "--soak-rooms" => {
+            o.soak_rooms = options
+                .next()
+                .and_then(|v| v.to_str())
+                .and_then(soak_tour::parse_rooms)
+                .ok_or("soak rooms: world:area,...")?;
+        }
+        "--soak-rooms-every" => {
+            o.soak_rooms_every = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("soak room time absent")?
+                .parse()?;
+        }
+        "--room-survey" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.room_survey = true;
+            magic_tour::set_idle();
+            o.autoplay = Some(options.next().cloned().ok_or("survey directory absent")?);
+        }
+        "--survey-rooms" => {
+            o.survey_rooms = options
+                .next()
+                .and_then(|v| v.to_str())
+                .and_then(soak_tour::parse_rooms)
+                .ok_or("survey rooms: world:area,...")?;
+        }
+        "--survey-ms" => {
+            o.survey_ms = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("survey time absent")?
+                .parse()?;
+        }
+        "--survey-settle" => {
+            o.survey_settle = options
+                .next()
+                .and_then(|v| v.to_str())
+                .ok_or("survey settle absent")?
+                .parse()?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Sets the option if it starts one of the unattended tours (each with its
+/// capture directory).
+/// `Ok(false)` when the flag is not one of these (or is repeated where
+/// repeats are refused).
+fn tour_option(
+    o: &mut RoomOptions,
+    flag: &str,
+    options: &mut std::slice::Iter<'_, PathBuf>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match flag {
+        "--enemy-tour" if o.autoplay.is_none() => {
+            o.enemy_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("enemy tour capture directory absent")?,
+            );
+        }
+        "--sephiroth-tour" if o.autoplay.is_none() => {
+            o.sephiroth = true;
+            o.sephiroth_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("Sephiroth tour capture directory absent")?,
+            );
+        }
+        "--enemy-combat-tour" if o.autoplay.is_none() => {
+            o.enemy_battle_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("enemy combat tour capture directory absent")?,
+            );
+        }
+        "--magic-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("magic tour capture directory absent")?,
+            );
+        }
+        // The party-hit tour runs inside the magic tour's setup (an
+        // invincible Sora, a frozen Shadow, no menus) with its own
+        // schedule in place of the magic tour's.
+        // The party-animation tour: the same setup, Sora walking on a
+        // schedule (party_anim_tour.rs).
+        "--party-anim-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.party_anim_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("party animation tour capture directory absent")?,
+            );
+        }
+        "--party-hit-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.party_hit_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("party hit tour capture directory absent")?,
+            );
+        }
+        flag @ ("--gear-tour" | "--gear-tour-quick") if o.autoplay.is_none() => {
+            o.ability_tour = true;
+            o.gear_tour = true;
+            o.gear_tour_quick = flag == "--gear-tour-quick";
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("gear tour capture directory absent")?,
+            );
+        }
+        "--game-over-tour" if o.autoplay.is_none() => {
+            o.game_over_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("game over tour capture directory absent")?,
+            );
+        }
+        "--save-point-tour" if o.autoplay.is_none() => {
+            o.save_point_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("save point tour capture directory absent")?,
+            );
+        }
+        "--npc-tour" if o.autoplay.is_none() => {
+            o.npc_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("npc tour capture directory absent")?,
+            );
+        }
+        // The deck tour runs in the magic tour's setup (Sora still, the
+        // Shadow frozen nearby) with the magic schedule pushed away.
+        "--command-deck-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.deck_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("command deck tour capture directory absent")?,
+            );
+        }
+        // So does the summon tour.
+        "--summon-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.summon_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("summon tour capture directory absent")?,
+            );
+        }
+        // The limit tour too runs in the magic tour's setup.
+        "--party-limit-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.limit_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("party limit tour capture directory absent")?,
+            );
+        }
+        // So does the Limit Form tour, in the form.
+        "--limit-form-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.limit_form_tour = true;
+            o.magic_form = player::forms::LIMIT;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("limit form tour capture directory absent")?,
+            );
+        }
+        // And the party items tour.
+        "--party-items-tour" if o.autoplay.is_none() => {
+            o.magic_tour = true;
+            o.party_items_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("party items tour capture directory absent")?,
+            );
+        }
+        // The party's camp pages.
+        "--party-camp-tour" if o.autoplay.is_none() => {
+            o.ability_tour = true;
+            o.party_camp_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("party camp tour capture directory absent")?,
+            );
+        }
+        "--journal-tour" if o.autoplay.is_none() => {
+            o.ability_tour = true;
+            o.journal_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("journal tour capture directory absent")?,
+            );
+        }
+        "--badge-tour" if o.autoplay.is_none() => {
+            o.ability_tour = true;
+            o.badge_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("badge tour capture directory absent")?,
+            );
+        }
+        "--chest-tour" if o.autoplay.is_none() => {
+            o.chest_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("chest tour capture directory absent")?,
+            );
+        }
+        "--piece-tour" if o.autoplay.is_none() => {
+            o.piece_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("piece tour capture directory absent")?,
+            );
+        }
+        "--crowd-tour" if o.autoplay.is_none() => {
+            o.crowd_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("crowd tour capture directory absent")?,
+            );
+        }
+        "--prize-tour" if o.autoplay.is_none() => {
+            o.prize_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("prize tour capture directory absent")?,
+            );
+        }
+        "--growth-tour" if o.autoplay.is_none() => {
+            o.growth_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("growth tour capture directory absent")?,
+            );
+        }
+        "--ability-tour" if o.autoplay.is_none() => {
+            o.ability_tour = true;
+            o.autoplay = Some(
+                options
+                    .next()
+                    .cloned()
+                    .ok_or("ability tour capture directory absent")?,
+            );
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// The unattended tour a run plays. When several are asked for, the first
