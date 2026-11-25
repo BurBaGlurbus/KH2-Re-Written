@@ -1517,7 +1517,11 @@ fn pass_shouts(game: &mut Game, actors: &mut [super::enemy_gallery::GalleryActor
     }
 }
 
-pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
+pub fn tick(
+    mut game: ResMut<Game>,
+    mut gallery: ResMut<EnemyGallery>,
+    minigames: Res<super::minigame_room::MinigameLink>,
+) {
     // What created hits start where they landed, as they land (a hit stop
     // or not).
     super::move_runner::land(&mut game);
@@ -2014,7 +2018,12 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
     game.enemy.as_mut().expect("combat session retained").rng = rng;
     super::ride_tour::drop(&mut game, &mut gallery.actors, tick);
     pass_shouts(&mut game, &mut gallery.actors, tick);
-    super::enemy_battle_hits::tick(&mut game, &mut gallery.actors, tick);
+    super::enemy_battle_hits::tick(
+        &mut game,
+        &mut gallery.actors,
+        tick,
+        minigames.vehicle_volumes(),
+    );
     super::struggle_orbs::step(&mut game, &gallery.actors, tick);
     super::enemy_battle_hits::retire(&mut game, &mut gallery.actors, tick);
     super::boss::requests(&mut game, &mut gallery.actors);

@@ -87,6 +87,19 @@ pub fn course_points() -> Vec<(i32, i32)> {
     COURSE_POINTS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
+/// The room starts with no course: the course camera and the ride's
+/// sections, which the enemy scripts read through `course_camera` and
+/// `course_points` (statics, as the script host reads them), do not carry
+/// over from a room left earlier in the same run.
+pub fn reset_course() {
+    if let Ok(mut c) = COURSE_CAMERA.lock() {
+        *c = None;
+    }
+    if let Ok(mut p) = COURSE_POINTS.lock() {
+        p.clear();
+    }
+}
+
 /// What the minigames share with the field's movement, the command menu,
 /// the camp check, the carpet and the 100 Acre Wood games. It goes with the
 /// room's resources, so it starts empty each time the room does.
@@ -97,6 +110,8 @@ pub struct MinigameLink {
     escape_carpet: Option<([f32; 3], [f32; 4])>,
     vehicle_menu_on: bool,
     vehicle_chosen: Option<u16>,
+    /// The vehicle's shots this tick.
+    vehicle_volumes: Vec<VehicleVolume>,
     /// The running minigame's start and the tick it started (its identity).
     current: Option<(minigame::Start, u64)>,
     holds_sora: bool,
@@ -106,6 +121,11 @@ impl MinigameLink {
     /// Where the escape puts its carpet object (carpet_room.rs draws it).
     pub fn escape_carpet(&self) -> Option<([f32; 3], [f32; 4])> {
         self.escape_carpet
+    }
+
+    /// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
+    pub fn vehicle_volumes(&self) -> &[VehicleVolume] {
+        &self.vehicle_volumes
     }
 
     /// The ride's command rows while it runs.
@@ -138,17 +158,8 @@ const VEHICLE_MENU: [u16; 3] = [vehicle::CMD_LASER, vehicle::CMD_DRAIN, 1];
 const SHOT_ATTACK: u16 = 1342;
 const SHOT_RADIUS: f32 = 150.;
 
-/// The vehicle's shots this tick: key, attack, scene centre, radius.
-static VEHICLE_VOLUMES: std::sync::Mutex<Vec<(u64, u16, Vec3, f32)>> =
-    std::sync::Mutex::new(Vec::new());
-
-/// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
-pub fn vehicle_volumes() -> Vec<(u64, u16, Vec3, f32)> {
-    VEHICLE_VOLUMES
-        .lock()
-        .map(|v| v.clone())
-        .unwrap_or_default()
-}
+/// A vehicle shot as an attack volume: key, attack, scene centre, radius.
+pub type VehicleVolume = (u64, u16, Vec3, f32);
 
 #[derive(Resource, Default)]
 pub struct Minigames {
@@ -254,9 +265,7 @@ pub fn tick(
     let tick = game.tick;
     // The ride sets these again while it runs.
     link.vehicle_menu_on = false;
-    if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
-        v.clear();
-    }
+    link.vehicle_volumes.clear();
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
@@ -470,12 +479,10 @@ pub fn tick(
                 game.event(serde_json::json!({"event":"vehicle_shot_at","tick":tick,
                     "pos":s.pos,"age":s.age,"speed":s.speed,"to_dragon":d,"dragon":dragon,"sora":*position}));
             }
-            if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
-                *v = shots
-                    .iter()
-                    .map(|(k, s)| (*k, SHOT_ATTACK, from_world(s.pos), SHOT_RADIUS))
-                    .collect();
-            }
+            link.vehicle_volumes = shots
+                .iter()
+                .map(|(k, s)| (*k, SHOT_ATTACK, from_world(s.pos), SHOT_RADIUS))
+                .collect();
         }
         Play::BaseOnly => {}
     }

@@ -153,7 +153,12 @@ fn event(log: &mut Option<std::fs::File>, value: serde_json::Value) {
     }
 }
 
-pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
+pub fn tick(
+    game: &mut Game,
+    actors: &mut [GalleryActor],
+    tick: u64,
+    vehicle: &[super::minigame_room::VehicleVolume],
+) {
     // Where a 500xxx hit sound of each side's weapon plays (FUN_1403dadf0).
     let weapons = Weapons {
         blades: [
@@ -348,7 +353,7 @@ pub fn tick(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
     }
     // The final ride's vehicle shots (minigame_room.rs): Laser's homing
     // shots, each an attack sphere of its own.
-    for (key, atkp, centre, radius) in super::minigame_room::vehicle_volumes() {
+    for &(key, atkp, centre, radius) in vehicle {
         if !ensure_attack_rows(rt, atkp, 0) {
             continue;
         }

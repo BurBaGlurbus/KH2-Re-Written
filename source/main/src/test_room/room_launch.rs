@@ -2231,7 +2231,13 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<pooh_room::PoohLink>()
             .add_systems(
                 Startup,
-                (setup, pause_for_autoplay, camp_setup, game_over::setup),
+                (
+                    setup,
+                    pause_for_autoplay,
+                    camp_setup,
+                    game_over::setup,
+                    minigame_room::reset_course,
+                ),
             )
             .add_systems(Update, settings_room::apply_settings)
             .init_resource::<crate::game_settings::GameSettings>()
