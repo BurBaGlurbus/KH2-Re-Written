@@ -1062,6 +1062,40 @@ fn game_over_source(
     }
 }
 
+/// Sora's model and the room weapon's, each the first model of its archive
+/// (two mods adding a model each to one archive leave two, and the game
+/// takes the first of a kind), their parts merged by texture.
+fn actor_and_weapon(
+    source: &Arc<ProbeSource>,
+    base: &Path,
+    config: &Config,
+) -> Result<
+    (
+        model_inspection::InspectionModel,
+        model_inspection::InspectionModel,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let mut actors =
+        model_inspection::read_selected_models(source, &base.join(&config.actor_selection))?;
+    // (An archive with several models gives its first: two mods adding a
+    // model each to one archive leave two, and the game takes the first
+    // of a kind in an archive.)
+    if actors.is_empty() {
+        return Err("the character's archive holds no model".into());
+    }
+    let mut actor = actors.remove(0);
+    actor.merge_parts_by_texture();
+    let mut weapons =
+        model_inspection::read_selected_models(source, &base.join(&config.weapon_selection))?;
+    if weapons.is_empty() {
+        return Err("the weapon's archive holds no model".into());
+    }
+    let mut weapon = weapons.remove(0);
+    weapon.merge_parts_by_texture();
+    Ok((actor, weapon))
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -1123,23 +1157,7 @@ pub fn load(
     // byte read verified by chunk) admits this session.
     source.verify_session()?;
     timer.mark("source check");
-    let mut actors =
-        model_inspection::read_selected_models(source, &base.join(&config.actor_selection))?;
-    // (An archive with several models gives its first: two mods adding a
-    // model each to one archive leave two, and the game takes the first
-    // of a kind in an archive.)
-    if actors.is_empty() {
-        return Err("the character's archive holds no model".into());
-    }
-    let mut actor = actors.remove(0);
-    actor.merge_parts_by_texture();
-    let mut weapons =
-        model_inspection::read_selected_models(source, &base.join(&config.weapon_selection))?;
-    if weapons.is_empty() {
-        return Err("the weapon's archive holds no model".into());
-    }
-    let mut weapon = weapons.remove(0);
-    weapon.merge_parts_by_texture();
+    let (actor, weapon) = actor_and_weapon(source, base, &config)?;
     timer.mark("models");
     let objects = objentry::read(&read_archive(source, &config.objentry)?)?;
     visual::actor_shadow::register_objects(&objects);
