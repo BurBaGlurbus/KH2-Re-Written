@@ -697,6 +697,867 @@ fn script_index(magic_type: u8, idx: usize) -> usize {
     }
 }
 
+/// What a cast's state arms read of the tick and of the spell, unchanged
+/// while they run.
+#[derive(Clone, Copy)]
+struct CastStep<'a> {
+    ctx: &'a Context<'a>,
+    fb: &'a Feedback,
+    dt: f32,
+    key0: u64,
+    idx: usize,
+    row: Row,
+    sub: u8,
+    serial: u64,
+    cast_fx: u64,
+    volley: u32,
+    airborne_now: bool,
+    level: u8,
+    facing: [f32; 3],
+    first: bool,
+    wis: bool,
+    master: bool,
+    fin: bool,
+    odd: bool,
+    age: f32,
+    form: u8,
+}
+
+impl CastStep<'_> {
+    /// `rel(i)`: end the cast effect's loop, start element `i` bound.
+    fn release_effect(&self, out: &mut Output, key: u64, id: u16) {
+        out.fx.push(Fx::LoopEnd(self.cast_fx));
+        out.fx.push(Fx::Start {
+            key,
+            id,
+            bound: Some(Anchor::Caster),
+            at: None,
+        });
+    }
+}
+
+/// A Fire cast's tick: its release, rings and balls.
+fn fire_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    left: &mut f32,
+    rings: &mut u8,
+    ring: &mut u64,
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        fb,
+        dt,
+        key0,
+        idx,
+        row,
+        sub,
+        airborne_now,
+        level,
+        first,
+        wis,
+        master,
+        fin,
+        odd,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let release_effect = |out: &mut Output, key: u64, id: u16| step.release_effect(out, key, id);
+    if first {
+        // TR21: the release flash, the ring (standing / in the
+        // air), the extra ball and Final's own effects, then
+        // `halt`.
+        if !fin {
+            release_effect(out, fk(1), 1);
+        }
+        out.fx.push(Fx::Start {
+            key: *ring,
+            id: if airborne_now { 5 } else { 2 },
+            bound: Some(Anchor::Caster),
+            at: None,
+        });
+        if (wis && odd) || master || (fin && odd) {
+            out.fx.push(Fx::Start {
+                key: fk(3),
+                id: if airborne_now { 7 } else { 6 },
+                bound: Some(Anchor::Caster),
+                at: None,
+            });
+        }
+        if fin {
+            let more: &[u16] = if odd { &[11, 12] } else { &[8, 9] };
+            for (n, &id) in [10u16].iter().chain(more).enumerate() {
+                out.fx.push(Fx::Start {
+                    key: fk(4 + n as u8),
+                    id,
+                    bound: Some(Anchor::Caster),
+                    at: None,
+                });
+            }
+        }
+    } else {
+        let lift = fire_lift(level, airborne_now);
+        let own = [ctx.caster[0], ctx.caster[1] + lift, ctx.caster[2]];
+        let centre = fb.pos(*ring).unwrap_or(own);
+        let (r, h) = (row.f(0), row.f(1));
+        if *left > 0. {
+            out.volumes.push(Volume {
+                key: key0,
+                atkp: 502,
+                sub,
+                centre,
+                radius: if idx % 10 == 1 && idx / 10 == 3 {
+                    450.
+                } else {
+                    r
+                },
+                height: h,
+                previous: None,
+                moving: None,
+                role: Role::Damage,
+            });
+            if *rings > 1 {
+                out.volumes.push(Volume {
+                    key: key0 + 1,
+                    atkp: 502,
+                    sub,
+                    centre,
+                    radius: r - 30.,
+                    height: h - 30.,
+                    previous: None,
+                    moving: None,
+                    role: Role::Damage,
+                });
+            }
+            *left -= dt;
+        } else {
+            *finished = true;
+        }
+    }
+}
+
+/// A Blizzard cast's tick: its release and shards.
+fn blizzard_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    shards: &mut Vec<Shard>,
+    released: &mut bool,
+    from: &mut [Option<u64>; 2],
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        fb,
+        dt,
+        key0,
+        row,
+        sub,
+        volley,
+        facing,
+        first,
+        wis,
+        master,
+        fin,
+        odd,
+        age,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let release_effect = |out: &mut Output, key: u64, id: u16| step.release_effect(out, key, id);
+    if first {
+        // TR21: mode 0 releases element 1, mode 1 element 7 and
+        // mode 2 both; Final's finisher alternates by volley.
+        let mode = if fin {
+            if odd {
+                match volley {
+                    1 | 3 => 1,
+                    4 => 2,
+                    _ => 0,
+                }
+            } else {
+                2
+            }
+        } else {
+            0
+        };
+        match mode {
+            0 => {
+                release_effect(out, fk(1), 1);
+                from[0] = Some(fk(1));
+            }
+            1 => {
+                release_effect(out, fk(1), 7);
+                from[0] = Some(fk(1));
+            }
+            _ => {
+                release_effect(out, fk(1), 1);
+                release_effect(out, fk(2), 7);
+                *from = [Some(fk(1)), Some(fk(2))];
+            }
+        }
+    }
+    // TR21 releases the cast effect, `halt`s once, then recoils
+    // the caster and starts the shards (section 4.2).
+    if age >= 1. && !*released {
+        *released = true;
+        out.recoil = Some(row.f(7));
+        let d = norm(facing);
+        // (direction, pierces, homing factor, release effect)
+        let mut dirs: Vec<(Vec3, bool, f32, usize)> = Vec::new();
+        if wis && odd {
+            dirs.push((d, false, 0.5, 0));
+            for (a, k) in [(0.610865, 1.0), (1.22173, 2.0)] {
+                dirs.push((rot_y(d, a), false, k, 0));
+                dirs.push((rot_y(d, -a), false, k, 0));
+            }
+        } else if master {
+            dirs.push((d, false, 1.0, 0));
+            for y in [-0.96, 0.96] {
+                dirs.push(([d[0], y, d[2]], false, 1.0, 0));
+            }
+            for y in [0.4, -0.4] {
+                let v = [d[0], y, d[2]];
+                dirs.push((rot_y(v, std::f32::consts::FRAC_PI_4), false, 1.0, 0));
+                dirs.push((rot_y(v, -std::f32::consts::FRAC_PI_4), false, 1.0, 0));
+            }
+        } else {
+            dirs.push((d, true, 1.0, 0));
+            // Final: the second release effect starts its own
+            // shard.
+            if from[1].is_some() {
+                dirs.push((d, true, 1.0, 1));
+            }
+        }
+        // The shards start at the release effect's position
+        // (PAX element 1, bone 0x4003, the Keyblade's top).
+        for (i, (dir, pierce, k, source)) in dirs.into_iter().enumerate() {
+            let from_fx = from[source].and_then(|s| fb.pos(s));
+            let pos = from_fx.unwrap_or(ctx.caster_centre);
+            let sfx = fk(0x10 + i as u8);
+            out.fx.push(Fx::Start {
+                key: sfx,
+                id: 2,
+                bound: None,
+                at: Some(pos),
+            });
+            shards.push(Shard {
+                key: key0 + 1 + i as u64,
+                fx: sfx,
+                pos,
+                dir: norm(dir),
+                life: row.f(4) - 12.,
+                fade: 12.,
+                fading: false,
+                pierce,
+                rate: row.f(3) * k,
+                radius: row.f(6),
+                speed: row.f(5),
+                previous: None,
+                dead: false,
+            });
+        }
+    }
+    for s in shards.iter_mut() {
+        if s.dead {
+            continue;
+        }
+        // The loop runs while the effect lives; hit / reflect /
+        // background end the shard before it moves again.
+        let gone = fb.alive(s.fx) == Some(false) && !first;
+        if gone
+            || fb.was_hit(s.key) && !s.pierce
+            || fb.reflects(s.key) > 0
+            || (ctx.bg_hit)(s.pos, s.radius)
+        {
+            s.dead = true;
+            out.fx.push(Fx::Kill(s.fx));
+            continue;
+        }
+        out.fx.push(Fx::Dir(s.fx, s.dir));
+        out.fx.push(Fx::Pos(s.fx, s.pos));
+        out.volumes.push(Volume {
+            key: s.key,
+            atkp: 248,
+            sub,
+            centre: s.pos,
+            radius: s.radius,
+            height: s.radius,
+            previous: s.previous,
+            moving: if s.previous.is_some() {
+                Some(s.dir)
+            } else {
+                None
+            },
+            role: Role::Damage,
+        });
+        s.previous = Some(s.pos);
+        // vector_homing toward the target, then advance.
+        if let Some(t) = ctx.target
+            && s.rate > 0.
+        {
+            s.dir = vector_homing(
+                s.dir,
+                [t[0] - s.pos[0], t[1] - s.pos[1], t[2] - s.pos[2]],
+                s.rate * dt,
+            );
+        }
+        s.pos = add(s.pos, scale(s.dir, s.speed * dt));
+        if s.life > 0. {
+            s.life -= dt;
+            if s.life <= 0. {
+                out.fx.push(Fx::Fade(s.fx, 12.));
+                s.fading = true;
+            }
+        } else if fb.alive(s.fx).is_none() {
+            // No effect runs: the fade is a plain timer.
+            s.fade -= dt;
+            if s.fade <= 0. {
+                s.dead = true;
+            }
+        }
+    }
+    shards.retain(|s| !s.dead);
+    if shards.is_empty() && *released {
+        *finished = true;
+    }
+}
+
+/// A Thunder cast's tick: its bolts and their queue.
+fn thunder_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    bolts: &mut Vec<Bolt>,
+    queue: &mut Vec<(f32, Vec3, f32)>,
+    started: &mut u64,
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        dt,
+        row,
+        sub,
+        serial,
+        facing,
+        first,
+        wis,
+        master,
+        fin,
+        odd,
+        age,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let release_effect = |out: &mut Output, key: u64, id: u16| step.release_effect(out, key, id);
+    if first {
+        release_effect(out, fk(1), 1);
+        let origin = ctx.caster;
+        let dir = norm(facing);
+        let (p, raise) = match ctx.target {
+            Some(t) => (t, 100.),
+            None => {
+                let d = if master {
+                    scale(rot_y(dir, std::f32::consts::FRAC_PI_4), 800.)
+                } else {
+                    scale(dir, 300.)
+                };
+                let mut p = add(origin, d);
+                p[1] += 80.;
+                (p, 330.)
+            }
+        };
+        let mut at = 0.;
+        if master {
+            for t in [0., 0.47, 0.78] {
+                let q = [
+                    origin[0] + (p[0] - origin[0]) * t,
+                    origin[1] + (p[1] - origin[1]) * t,
+                    origin[2] + (p[2] - origin[2]) * t,
+                ];
+                queue.push((at, q, raise));
+                at += 16.;
+            }
+        }
+        queue.push((at, p, raise));
+        if fin {
+            let r = 2.5 * row.f(9);
+            let n = if odd { 8 } else { 3 };
+            // bg_get_random_pos_air(P, 0.4R, R, −0.1R, 0.1R) per
+            // bolt: the draws of FUN_1403f4080 on a generator
+            // of the script RNG's kind, seeded by the cast.
+            let mut rng = RandomAir::new(serial);
+            for k in 1..n {
+                let q = rng.next(p, 0.4 * r, r, -0.1 * r, 0.1 * r);
+                queue.push((at + 8. * k as f32, q, 330.));
+            }
+        }
+        if wis && odd {
+            let mut v = rot_y(scale(dir, row.f(9) * 1.5), 2. * std::f32::consts::FRAC_PI_3);
+            for k in 1..=3 {
+                queue.push((at + 8. * k as f32, add(p, v), 330.));
+                v = rot_y(v, 2. * std::f32::consts::FRAC_PI_3);
+            }
+        }
+    }
+    // Start bolts whose time has come.
+    let mut begun = Vec::new();
+    queue.retain(|&(t, pos, raise)| {
+        if t <= age {
+            begun.push((pos, raise));
+            false
+        } else {
+            true
+        }
+    });
+    for (pos, raise) in begun {
+        // The strike point: ground within f8 below, else air.
+        let from = [pos[0], pos[1] + raise, pos[2]];
+        let mut at = pos;
+        let mut atkp = 251;
+        if let Some(g) = (ctx.ground)(from, 10000.)
+            && pos[1] - g[1] < row.f(8)
+        {
+            at = g;
+            atkp = 250;
+        }
+        // pax_start(pax, ground ? 2 : 3) at the strike point.
+        out.fx.push(Fx::Start {
+            key: fk(0x10 + (*started as u8 & 0x3f)),
+            id: if atkp == 250 { 2 } else { 3 },
+            bound: None,
+            at: Some(at),
+        });
+        *started += 1;
+        let n = bolts.len() as u64;
+        bolts.push(Bolt {
+            key: serial << 8 | (1 + n * 2),
+            pos: at,
+            column: [at[0], at[1] + row.f(10), at[2]],
+            atkp,
+            wait: row.f(12),
+            live: row.f(13),
+        });
+    }
+    for b in bolts.iter_mut() {
+        if b.wait > 0. {
+            b.wait -= dt;
+            continue;
+        }
+        if b.live > 0. {
+            out.volumes.push(Volume {
+                key: b.key,
+                atkp: b.atkp,
+                sub,
+                centre: b.pos,
+                radius: row.f(9),
+                height: row.f(9),
+                previous: None,
+                moving: None,
+                role: Role::Damage,
+            });
+            out.volumes.push(Volume {
+                key: serial << 8 | ((b.key & 0xff) + 1),
+                atkp: 249,
+                sub,
+                centre: b.column,
+                radius: row.f(11),
+                height: row.f(10),
+                previous: None,
+                moving: None,
+                role: Role::Damage,
+            });
+            b.live -= dt;
+        }
+    }
+    bolts.retain(|b| b.wait > 0. || b.live > 0.);
+    if bolts.is_empty() && queue.is_empty() {
+        *finished = true;
+    }
+}
+
+/// A Cure cast's tick: its leaf and heal.
+fn cure_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    done: &mut bool,
+    leaf: &mut f32,
+    leaf_centre: &mut Vec3,
+    target: &mut usize,
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        dt,
+        key0,
+        row,
+        sub,
+        first,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let release_effect = |out: &mut Output, key: u64, id: u16| step.release_effect(out, key, id);
+    if !*done {
+        *done = true;
+        release_effect(out, fk(1), 1);
+        // The heal centre is the chosen target's body centre:
+        // `obj_apply_bone_matrix(S[44], 0x4001, origin)`.
+        let chosen = ctx.party.get(*target).copied().unwrap_or(ctx.caster);
+        let lift = ctx.body_centre[1] - ctx.caster[1];
+        let heal = [chosen[0], chosen[1] + lift, chosen[2]];
+        out.fx.push(Fx::Start {
+            key: fk(2),
+            id: 2,
+            bound: None,
+            at: Some(heal),
+        });
+        for (i, p) in ctx.party.iter().enumerate() {
+            let d = [p[0] - heal[0], p[2] - heal[2]];
+            if len2(d) >= row.f(14) {
+                continue;
+            }
+            // The chosen target (708) and the others (709).
+            let own = i == *target;
+            out.fx.push(Fx::Start {
+                key: fk(3 + i as u8),
+                id: if own { 3 } else { 4 },
+                bound: Some(Anchor::Party(i)),
+                at: None,
+            });
+            out.strikes.push(Strike {
+                atkp: if own { 708 } else { 709 },
+                sub,
+                party: i,
+            });
+        }
+    }
+    if *leaf > 0. {
+        if first {
+            out.invulnerable = Some(60.);
+        }
+        // ATKP 1247 super guard, r 100 at the caster's TARGET
+        // centre for 60 ticks.
+        *leaf_centre = ctx.caster_centre;
+        out.volumes.push(Volume {
+            key: key0,
+            atkp: 1247,
+            sub: 0,
+            centre: *leaf_centre,
+            radius: 100.,
+            height: 100.,
+            previous: None,
+            moving: None,
+            role: Role::Guard,
+        });
+        *leaf -= dt;
+    }
+    if *leaf <= 0. && *done {
+        *finished = true;
+    }
+}
+
+/// A Magnet cast's tick: its sphere, pull and end.
+#[allow(clippy::too_many_arguments)]
+fn magnet_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    centre: &mut Vec3,
+    life: &mut f32,
+    placed: &mut bool,
+    sphere: &mut Option<(u64, f32)>,
+    ended: &mut Option<f32>,
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        dt,
+        key0,
+        idx,
+        row,
+        sub,
+        age,
+        form,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let release_effect = |out: &mut Output, key: u64, id: u16| step.release_effect(out, key, id);
+    if !*placed {
+        *placed = true;
+        release_effect(out, fk(1), 1);
+        // P: the target, else the release effect's position;
+        // lowered to f15 above the ground below it.
+        let mut p = ctx.target.unwrap_or(ctx.caster);
+        let f15 = row.f(15);
+        let q = [p[0], p[1] + f15, p[2]];
+        if let Some(g) = (ctx.ground)(q, 2. * f15) {
+            p = [g[0], g[1] + f15, g[2]];
+        }
+        *centre = p;
+        // e2 = pax_start(pax, 2) at P.
+        out.fx.push(Fx::Start {
+            key: fk(2),
+            id: 2,
+            bound: None,
+            at: Some(p),
+        });
+    }
+    let f16 = row.f(16);
+    let shrink = row.f(18);
+    // After `wait 16`: the sphere (S[36]) at P, 1 above, grown
+    // by sin((t / f16 − 0.5) π) over f16 ticks.
+    if sphere.is_none() && age >= 16. {
+        let at = [centre[0], centre[1] + 1., centre[2]];
+        out.fx.push(Fx::Start {
+            key: fk(3),
+            id: 3,
+            bound: None,
+            at: Some(at),
+        });
+        *sphere = Some((fk(3), 0.));
+    }
+    if let Some((sk, t)) = sphere.as_mut()
+        && ended.is_none()
+    {
+        let s = if *t < f16 {
+            (((*t / f16 - 0.5) * std::f32::consts::PI).sin() + 1.) / 2.
+        } else {
+            1.
+        };
+        out.fx.push(Fx::Scale(*sk, s));
+        *t += dt;
+    }
+    if *life > 0. {
+        out.volumes.push(Volume {
+            key: key0,
+            atkp: 658,
+            sub,
+            centre: *centre,
+            radius: row.f(19),
+            height: row.f(19),
+            previous: None,
+            moving: None,
+            role: Role::Damage,
+        });
+        if form != 0 && (idx / 10 >= 1) {
+            out.volumes.push(Volume {
+                key: key0 + 1,
+                atkp: 976,
+                sub,
+                centre: *centre,
+                radius: row.f(15) * 0.5,
+                height: row.f(15) * 0.5,
+                previous: None,
+                moving: None,
+                role: Role::Damage,
+            });
+        }
+        *life -= dt;
+        if *life <= 0. {
+            // The hold ends: e4 at P and the sphere shrinks.
+            out.fx.push(Fx::Start {
+                key: fk(4),
+                id: 4,
+                bound: None,
+                at: Some(*centre),
+            });
+            *ended = Some(shrink);
+        }
+    } else if let Some(left) = ended.as_mut() {
+        if let Some((sk, _)) = sphere {
+            let s = (((*left / shrink.max(1.)) - 0.5) * std::f32::consts::PI).sin();
+            out.fx.push(Fx::Scale(*sk, (s + 1.) / 2.));
+            if *left <= 0. {
+                out.fx.push(Fx::Kill(*sk));
+            }
+        }
+        *left -= dt;
+        if *left < 0. {
+            *finished = true;
+        }
+    } else {
+        *finished = true;
+    }
+}
+
+/// A Reflect cast's tick: its barrier, counters and flashes.
+#[allow(clippy::too_many_arguments)]
+fn reflect_tick(
+    step: &CastStep<'_>,
+    out: &mut Output,
+    barrier: &mut f32,
+    centre_offset: &mut Vec3,
+    count: &mut u32,
+    seen: &mut u32,
+    counter: &mut Option<Counter>,
+    key: &mut u64,
+    flash: &mut Option<u64>,
+    flashes: &mut u64,
+    started: &mut bool,
+    finished: &mut bool,
+) {
+    let CastStep {
+        ctx,
+        fb,
+        dt,
+        key0,
+        row,
+        sub,
+        airborne_now,
+        first,
+        wis,
+        master,
+        fin,
+        ..
+    } = *step;
+    let fk = |slot: u8| fx_key(step.serial, slot);
+    let base: u16 = if airborne_now {
+        2
+    } else if wis || fin {
+        12
+    } else {
+        0
+    };
+    if first {
+        // TR21: a new barrier replaces the last one.
+        if let Some(old) = ctx.barrier {
+            out.fx.push(Fx::Kill(old));
+        }
+        out.fx.push(Fx::Start {
+            key: *key,
+            id: base,
+            bound: Some(Anchor::Caster),
+            at: None,
+        });
+        out.barrier = Some(Some(*key));
+        *started = true;
+    } else if let Some(c) = counter {
+        // Counter phases A then B (§4.6).
+        let (a, b) = match c.tier {
+            1 => (
+                (574u16, row.f(23), row.f(24)),
+                (667u16, row.f(23) + 20., row.f(24) + 20.),
+            ),
+            2 => (
+                (576, row.f(26), row.f(27)),
+                (668, row.f(26) + 20., row.f(27) + 20.),
+            ),
+            _ => (
+                (578, row.f(29), row.f(30)),
+                (669, row.f(29) + 20., row.f(30) + 20.),
+            ),
+        };
+        let (atkp, r, h) = if c.stage == 0 { a } else { b };
+        out.volumes.push(Volume {
+            key: key0 + 10 + c.stage as u64,
+            atkp,
+            sub,
+            centre: c.centre,
+            radius: r,
+            height: h,
+            previous: None,
+            moving: None,
+            role: Role::Damage,
+        });
+        c.left -= dt;
+        if c.left <= 0. {
+            if c.stage == 0 {
+                c.stage = 1;
+                c.left = row.f(22);
+            } else {
+                *finished = true;
+            }
+        }
+    } else {
+        let own = {
+            let o = *centre_offset;
+            let f = ctx.facing;
+            // The offset rotates with the caster's facing.
+            [
+                ctx.caster[0] + o[0] * f[1] + o[2] * f[0],
+                ctx.caster[1] + o[1],
+                ctx.caster[2] - o[0] * f[0] + o[2] * f[1],
+            ]
+        };
+        // The guard follows the barrier effect.
+        let centre = fb.pos(*key).unwrap_or(own);
+        let volume_key = key0;
+        let hits = fb.reflects(volume_key);
+        if hits > *seen {
+            // A new clash: the flash plays unless one still does.
+            let flash_alive = flash.is_some_and(|f| fb.alive(f).unwrap_or(false));
+            if !flash_alive {
+                let fl = fk(0x20 + (*flashes as u8 & 0x1f));
+                *flashes += 1;
+                out.fx.push(Fx::Start {
+                    key: fl,
+                    id: base + 1,
+                    bound: Some(Anchor::Caster),
+                    at: None,
+                });
+                *flash = Some(fl);
+            }
+            *seen = hits;
+        }
+        *count = *seen;
+        // The barrier lasts as long as its effect.
+        let alive = match fb.alive(*key) {
+            Some(a) => a,
+            None => *barrier > 0.,
+        };
+        if alive {
+            out.volumes.push(Volume {
+                key: volume_key,
+                atkp: 573,
+                sub,
+                centre,
+                radius: row.f(20),
+                height: row.f(20),
+                previous: None,
+                moving: None,
+                role: Role::Guard,
+            });
+            *barrier -= dt;
+        } else {
+            // T[8] += reflect_count; the last barrier of a
+            // chain turns the total into a counter attack.
+            let n = ctx.barrier_count + *count;
+            let last = ctx.barrier == Some(*key) || ctx.barrier.is_none();
+            out.barrier_count = Some(n);
+            if !last || n == 0 {
+                *finished = true;
+            } else {
+                out.barrier = Some(None);
+                out.barrier_count = Some(0);
+                let tier = if n as i32 >= row.i(28) {
+                    3
+                } else if n as i32 >= row.i(25) {
+                    2
+                } else {
+                    1
+                };
+                let f: u16 = if wis || master || fin { 10 } else { 0 };
+                let id = match tier {
+                    1 => 4,
+                    2 => 5,
+                    _ => 6,
+                } + f;
+                out.fx.push(Fx::Start {
+                    key: fk(0x40),
+                    id,
+                    bound: Some(Anchor::Caster),
+                    at: None,
+                });
+                *counter = Some(Counter {
+                    stage: 0,
+                    left: row.f(21),
+                    tier,
+                    centre,
+                });
+            }
+        }
+        let _ = started;
+    }
+}
+
 impl Spell {
     /// Releases a spell: trigger 21 of the program with the `magi` row.
     /// `ctx` is the state at the release tick.
@@ -861,554 +1722,73 @@ impl Spell {
         let level = self.level;
         let facing = [ctx.facing[0], 0., ctx.facing[1]];
         let first = self.age == 0.;
-        let fk = |slot: u8| fx_key(serial, slot);
         let (wis, master, fin, odd) = (idx / 10 == 1, idx / 10 == 2, idx / 10 == 3, idx & 1 == 1);
-        // `rel(i)`: end the cast effect's loop, start element `i` bound.
-        let release_effect = |out: &mut Output, key: u64, id: u16| {
-            out.fx.push(Fx::LoopEnd(cast_fx));
-            out.fx.push(Fx::Start {
-                key,
-                id,
-                bound: Some(Anchor::Caster),
-                at: None,
-            });
+        let step = CastStep {
+            ctx,
+            fb,
+            dt,
+            key0,
+            idx,
+            row,
+            sub,
+            serial,
+            cast_fx,
+            volley,
+            airborne_now,
+            level,
+            facing,
+            first,
+            wis,
+            master,
+            fin,
+            odd,
+            age: self.age,
+            form: self.form,
         };
         match &mut self.state {
             State::Fire { left, rings, ring } => {
-                if first {
-                    // TR21: the release flash, the ring (standing / in the
-                    // air), the extra ball and Final's own effects, then
-                    // `halt`.
-                    if !fin {
-                        release_effect(&mut out, fk(1), 1);
-                    }
-                    out.fx.push(Fx::Start {
-                        key: *ring,
-                        id: if airborne_now { 5 } else { 2 },
-                        bound: Some(Anchor::Caster),
-                        at: None,
-                    });
-                    if (wis && odd) || master || (fin && odd) {
-                        out.fx.push(Fx::Start {
-                            key: fk(3),
-                            id: if airborne_now { 7 } else { 6 },
-                            bound: Some(Anchor::Caster),
-                            at: None,
-                        });
-                    }
-                    if fin {
-                        let more: &[u16] = if odd { &[11, 12] } else { &[8, 9] };
-                        for (n, &id) in [10u16].iter().chain(more).enumerate() {
-                            out.fx.push(Fx::Start {
-                                key: fk(4 + n as u8),
-                                id,
-                                bound: Some(Anchor::Caster),
-                                at: None,
-                            });
-                        }
-                    }
-                } else {
-                    let lift = fire_lift(level, airborne_now);
-                    let own = [ctx.caster[0], ctx.caster[1] + lift, ctx.caster[2]];
-                    let centre = fb.pos(*ring).unwrap_or(own);
-                    let (r, h) = (row.f(0), row.f(1));
-                    if *left > 0. {
-                        out.volumes.push(Volume {
-                            key: key0,
-                            atkp: 502,
-                            sub,
-                            centre,
-                            radius: if idx % 10 == 1 && idx / 10 == 3 {
-                                450.
-                            } else {
-                                r
-                            },
-                            height: h,
-                            previous: None,
-                            moving: None,
-                            role: Role::Damage,
-                        });
-                        if *rings > 1 {
-                            out.volumes.push(Volume {
-                                key: key0 + 1,
-                                atkp: 502,
-                                sub,
-                                centre,
-                                radius: r - 30.,
-                                height: h - 30.,
-                                previous: None,
-                                moving: None,
-                                role: Role::Damage,
-                            });
-                        }
-                        *left -= dt;
-                    } else {
-                        self.finished = true;
-                    }
-                }
+                fire_tick(&step, &mut out, left, rings, ring, &mut self.finished)
             }
             State::Blizzard {
                 shards,
                 released,
                 from,
-            } => {
-                if first {
-                    // TR21: mode 0 releases element 1, mode 1 element 7 and
-                    // mode 2 both; Final's finisher alternates by volley.
-                    let mode = if fin {
-                        if odd {
-                            match volley {
-                                1 | 3 => 1,
-                                4 => 2,
-                                _ => 0,
-                            }
-                        } else {
-                            2
-                        }
-                    } else {
-                        0
-                    };
-                    match mode {
-                        0 => {
-                            release_effect(&mut out, fk(1), 1);
-                            from[0] = Some(fk(1));
-                        }
-                        1 => {
-                            release_effect(&mut out, fk(1), 7);
-                            from[0] = Some(fk(1));
-                        }
-                        _ => {
-                            release_effect(&mut out, fk(1), 1);
-                            release_effect(&mut out, fk(2), 7);
-                            *from = [Some(fk(1)), Some(fk(2))];
-                        }
-                    }
-                }
-                // TR21 releases the cast effect, `halt`s once, then recoils
-                // the caster and starts the shards (section 4.2).
-                if self.age >= 1. && !*released {
-                    *released = true;
-                    out.recoil = Some(row.f(7));
-                    let d = norm(facing);
-                    // (direction, pierces, homing factor, release effect)
-                    let mut dirs: Vec<(Vec3, bool, f32, usize)> = Vec::new();
-                    if wis && odd {
-                        dirs.push((d, false, 0.5, 0));
-                        for (a, k) in [(0.610865, 1.0), (1.22173, 2.0)] {
-                            dirs.push((rot_y(d, a), false, k, 0));
-                            dirs.push((rot_y(d, -a), false, k, 0));
-                        }
-                    } else if master {
-                        dirs.push((d, false, 1.0, 0));
-                        for y in [-0.96, 0.96] {
-                            dirs.push(([d[0], y, d[2]], false, 1.0, 0));
-                        }
-                        for y in [0.4, -0.4] {
-                            let v = [d[0], y, d[2]];
-                            dirs.push((rot_y(v, std::f32::consts::FRAC_PI_4), false, 1.0, 0));
-                            dirs.push((rot_y(v, -std::f32::consts::FRAC_PI_4), false, 1.0, 0));
-                        }
-                    } else {
-                        dirs.push((d, true, 1.0, 0));
-                        // Final: the second release effect starts its own
-                        // shard.
-                        if from[1].is_some() {
-                            dirs.push((d, true, 1.0, 1));
-                        }
-                    }
-                    // The shards start at the release effect's position
-                    // (PAX element 1, bone 0x4003, the Keyblade's top).
-                    for (i, (dir, pierce, k, source)) in dirs.into_iter().enumerate() {
-                        let from_fx = from[source].and_then(|s| fb.pos(s));
-                        let pos = from_fx.unwrap_or(ctx.caster_centre);
-                        let sfx = fk(0x10 + i as u8);
-                        out.fx.push(Fx::Start {
-                            key: sfx,
-                            id: 2,
-                            bound: None,
-                            at: Some(pos),
-                        });
-                        shards.push(Shard {
-                            key: key0 + 1 + i as u64,
-                            fx: sfx,
-                            pos,
-                            dir: norm(dir),
-                            life: row.f(4) - 12.,
-                            fade: 12.,
-                            fading: false,
-                            pierce,
-                            rate: row.f(3) * k,
-                            radius: row.f(6),
-                            speed: row.f(5),
-                            previous: None,
-                            dead: false,
-                        });
-                    }
-                }
-                for s in shards.iter_mut() {
-                    if s.dead {
-                        continue;
-                    }
-                    // The loop runs while the effect lives; hit / reflect /
-                    // background end the shard before it moves again.
-                    let gone = fb.alive(s.fx) == Some(false) && !first;
-                    if gone
-                        || fb.was_hit(s.key) && !s.pierce
-                        || fb.reflects(s.key) > 0
-                        || (ctx.bg_hit)(s.pos, s.radius)
-                    {
-                        s.dead = true;
-                        out.fx.push(Fx::Kill(s.fx));
-                        continue;
-                    }
-                    out.fx.push(Fx::Dir(s.fx, s.dir));
-                    out.fx.push(Fx::Pos(s.fx, s.pos));
-                    out.volumes.push(Volume {
-                        key: s.key,
-                        atkp: 248,
-                        sub,
-                        centre: s.pos,
-                        radius: s.radius,
-                        height: s.radius,
-                        previous: s.previous,
-                        moving: if s.previous.is_some() {
-                            Some(s.dir)
-                        } else {
-                            None
-                        },
-                        role: Role::Damage,
-                    });
-                    s.previous = Some(s.pos);
-                    // vector_homing toward the target, then advance.
-                    if let Some(t) = ctx.target
-                        && s.rate > 0.
-                    {
-                        s.dir = vector_homing(
-                            s.dir,
-                            [t[0] - s.pos[0], t[1] - s.pos[1], t[2] - s.pos[2]],
-                            s.rate * dt,
-                        );
-                    }
-                    s.pos = add(s.pos, scale(s.dir, s.speed * dt));
-                    if s.life > 0. {
-                        s.life -= dt;
-                        if s.life <= 0. {
-                            out.fx.push(Fx::Fade(s.fx, 12.));
-                            s.fading = true;
-                        }
-                    } else if fb.alive(s.fx).is_none() {
-                        // No effect runs: the fade is a plain timer.
-                        s.fade -= dt;
-                        if s.fade <= 0. {
-                            s.dead = true;
-                        }
-                    }
-                }
-                shards.retain(|s| !s.dead);
-                if shards.is_empty() && *released {
-                    self.finished = true;
-                }
-            }
+            } => blizzard_tick(&step, &mut out, shards, released, from, &mut self.finished),
             State::Thunder {
                 bolts,
                 queue,
                 started,
-            } => {
-                if first {
-                    release_effect(&mut out, fk(1), 1);
-                    let origin = ctx.caster;
-                    let dir = norm(facing);
-                    let (p, raise) = match ctx.target {
-                        Some(t) => (t, 100.),
-                        None => {
-                            let d = if master {
-                                scale(rot_y(dir, std::f32::consts::FRAC_PI_4), 800.)
-                            } else {
-                                scale(dir, 300.)
-                            };
-                            let mut p = add(origin, d);
-                            p[1] += 80.;
-                            (p, 330.)
-                        }
-                    };
-                    let mut at = 0.;
-                    if master {
-                        for t in [0., 0.47, 0.78] {
-                            let q = [
-                                origin[0] + (p[0] - origin[0]) * t,
-                                origin[1] + (p[1] - origin[1]) * t,
-                                origin[2] + (p[2] - origin[2]) * t,
-                            ];
-                            queue.push((at, q, raise));
-                            at += 16.;
-                        }
-                    }
-                    queue.push((at, p, raise));
-                    if fin {
-                        let r = 2.5 * row.f(9);
-                        let n = if odd { 8 } else { 3 };
-                        // bg_get_random_pos_air(P, 0.4R, R, −0.1R, 0.1R) per
-                        // bolt: the draws of FUN_1403f4080 on a generator
-                        // of the script RNG's kind, seeded by the cast.
-                        let mut rng = RandomAir::new(serial);
-                        for k in 1..n {
-                            let q = rng.next(p, 0.4 * r, r, -0.1 * r, 0.1 * r);
-                            queue.push((at + 8. * k as f32, q, 330.));
-                        }
-                    }
-                    if wis && odd {
-                        let mut v =
-                            rot_y(scale(dir, row.f(9) * 1.5), 2. * std::f32::consts::FRAC_PI_3);
-                        for k in 1..=3 {
-                            queue.push((at + 8. * k as f32, add(p, v), 330.));
-                            v = rot_y(v, 2. * std::f32::consts::FRAC_PI_3);
-                        }
-                    }
-                }
-                // Start bolts whose time has come.
-                let age = self.age;
-                let mut begun = Vec::new();
-                queue.retain(|&(t, pos, raise)| {
-                    if t <= age {
-                        begun.push((pos, raise));
-                        false
-                    } else {
-                        true
-                    }
-                });
-                for (pos, raise) in begun {
-                    // The strike point: ground within f8 below, else air.
-                    let from = [pos[0], pos[1] + raise, pos[2]];
-                    let mut at = pos;
-                    let mut atkp = 251;
-                    if let Some(g) = (ctx.ground)(from, 10000.)
-                        && pos[1] - g[1] < row.f(8)
-                    {
-                        at = g;
-                        atkp = 250;
-                    }
-                    // pax_start(pax, ground ? 2 : 3) at the strike point.
-                    out.fx.push(Fx::Start {
-                        key: fk(0x10 + (*started as u8 & 0x3f)),
-                        id: if atkp == 250 { 2 } else { 3 },
-                        bound: None,
-                        at: Some(at),
-                    });
-                    *started += 1;
-                    let n = bolts.len() as u64;
-                    bolts.push(Bolt {
-                        key: serial << 8 | (1 + n * 2),
-                        pos: at,
-                        column: [at[0], at[1] + row.f(10), at[2]],
-                        atkp,
-                        wait: row.f(12),
-                        live: row.f(13),
-                    });
-                }
-                for b in bolts.iter_mut() {
-                    if b.wait > 0. {
-                        b.wait -= dt;
-                        continue;
-                    }
-                    if b.live > 0. {
-                        out.volumes.push(Volume {
-                            key: b.key,
-                            atkp: b.atkp,
-                            sub,
-                            centre: b.pos,
-                            radius: row.f(9),
-                            height: row.f(9),
-                            previous: None,
-                            moving: None,
-                            role: Role::Damage,
-                        });
-                        out.volumes.push(Volume {
-                            key: serial << 8 | ((b.key & 0xff) + 1),
-                            atkp: 249,
-                            sub,
-                            centre: b.column,
-                            radius: row.f(11),
-                            height: row.f(10),
-                            previous: None,
-                            moving: None,
-                            role: Role::Damage,
-                        });
-                        b.live -= dt;
-                    }
-                }
-                bolts.retain(|b| b.wait > 0. || b.live > 0.);
-                if bolts.is_empty() && queue.is_empty() {
-                    self.finished = true;
-                }
-            }
+            } => thunder_tick(&step, &mut out, bolts, queue, started, &mut self.finished),
             State::Cure {
                 done,
                 leaf,
                 leaf_centre,
                 target,
-            } => {
-                if !*done {
-                    *done = true;
-                    release_effect(&mut out, fk(1), 1);
-                    // The heal centre is the chosen target's body centre:
-                    // `obj_apply_bone_matrix(S[44], 0x4001, origin)`.
-                    let chosen = ctx.party.get(*target).copied().unwrap_or(ctx.caster);
-                    let lift = ctx.body_centre[1] - ctx.caster[1];
-                    let heal = [chosen[0], chosen[1] + lift, chosen[2]];
-                    out.fx.push(Fx::Start {
-                        key: fk(2),
-                        id: 2,
-                        bound: None,
-                        at: Some(heal),
-                    });
-                    for (i, p) in ctx.party.iter().enumerate() {
-                        let d = [p[0] - heal[0], p[2] - heal[2]];
-                        if len2(d) >= row.f(14) {
-                            continue;
-                        }
-                        // The chosen target (708) and the others (709).
-                        let own = i == *target;
-                        out.fx.push(Fx::Start {
-                            key: fk(3 + i as u8),
-                            id: if own { 3 } else { 4 },
-                            bound: Some(Anchor::Party(i)),
-                            at: None,
-                        });
-                        out.strikes.push(Strike {
-                            atkp: if own { 708 } else { 709 },
-                            sub,
-                            party: i,
-                        });
-                    }
-                }
-                if *leaf > 0. {
-                    if first {
-                        out.invulnerable = Some(60.);
-                    }
-                    // ATKP 1247 super guard, r 100 at the caster's TARGET
-                    // centre for 60 ticks.
-                    *leaf_centre = ctx.caster_centre;
-                    out.volumes.push(Volume {
-                        key: key0,
-                        atkp: 1247,
-                        sub: 0,
-                        centre: *leaf_centre,
-                        radius: 100.,
-                        height: 100.,
-                        previous: None,
-                        moving: None,
-                        role: Role::Guard,
-                    });
-                    *leaf -= dt;
-                }
-                if *leaf <= 0. && *done {
-                    self.finished = true;
-                }
-            }
+            } => cure_tick(
+                &step,
+                &mut out,
+                done,
+                leaf,
+                leaf_centre,
+                target,
+                &mut self.finished,
+            ),
             State::Magnet {
                 centre,
                 life,
                 placed,
                 sphere,
                 ended,
-            } => {
-                if !*placed {
-                    *placed = true;
-                    release_effect(&mut out, fk(1), 1);
-                    // P: the target, else the release effect's position;
-                    // lowered to f15 above the ground below it.
-                    let mut p = ctx.target.unwrap_or(ctx.caster);
-                    let f15 = row.f(15);
-                    let q = [p[0], p[1] + f15, p[2]];
-                    if let Some(g) = (ctx.ground)(q, 2. * f15) {
-                        p = [g[0], g[1] + f15, g[2]];
-                    }
-                    *centre = p;
-                    // e2 = pax_start(pax, 2) at P.
-                    out.fx.push(Fx::Start {
-                        key: fk(2),
-                        id: 2,
-                        bound: None,
-                        at: Some(p),
-                    });
-                }
-                let f16 = row.f(16);
-                let shrink = row.f(18);
-                // After `wait 16`: the sphere (S[36]) at P, 1 above, grown
-                // by sin((t / f16 − 0.5) π) over f16 ticks.
-                if sphere.is_none() && self.age >= 16. {
-                    let at = [centre[0], centre[1] + 1., centre[2]];
-                    out.fx.push(Fx::Start {
-                        key: fk(3),
-                        id: 3,
-                        bound: None,
-                        at: Some(at),
-                    });
-                    *sphere = Some((fk(3), 0.));
-                }
-                if let Some((sk, t)) = sphere.as_mut()
-                    && ended.is_none()
-                {
-                    let s = if *t < f16 {
-                        (((*t / f16 - 0.5) * std::f32::consts::PI).sin() + 1.) / 2.
-                    } else {
-                        1.
-                    };
-                    out.fx.push(Fx::Scale(*sk, s));
-                    *t += dt;
-                }
-                if *life > 0. {
-                    out.volumes.push(Volume {
-                        key: key0,
-                        atkp: 658,
-                        sub,
-                        centre: *centre,
-                        radius: row.f(19),
-                        height: row.f(19),
-                        previous: None,
-                        moving: None,
-                        role: Role::Damage,
-                    });
-                    if self.form != 0 && (idx / 10 >= 1) {
-                        out.volumes.push(Volume {
-                            key: key0 + 1,
-                            atkp: 976,
-                            sub,
-                            centre: *centre,
-                            radius: row.f(15) * 0.5,
-                            height: row.f(15) * 0.5,
-                            previous: None,
-                            moving: None,
-                            role: Role::Damage,
-                        });
-                    }
-                    *life -= dt;
-                    if *life <= 0. {
-                        // The hold ends: e4 at P and the sphere shrinks.
-                        out.fx.push(Fx::Start {
-                            key: fk(4),
-                            id: 4,
-                            bound: None,
-                            at: Some(*centre),
-                        });
-                        *ended = Some(shrink);
-                    }
-                } else if let Some(left) = ended.as_mut() {
-                    if let Some((sk, _)) = sphere {
-                        let s = (((*left / shrink.max(1.)) - 0.5) * std::f32::consts::PI).sin();
-                        out.fx.push(Fx::Scale(*sk, (s + 1.) / 2.));
-                        if *left <= 0. {
-                            out.fx.push(Fx::Kill(*sk));
-                        }
-                    }
-                    *left -= dt;
-                    if *left < 0. {
-                        self.finished = true;
-                    }
-                } else {
-                    self.finished = true;
-                }
-            }
+            } => magnet_tick(
+                &step,
+                &mut out,
+                centre,
+                life,
+                placed,
+                sphere,
+                ended,
+                &mut self.finished,
+            ),
             State::Reflect {
                 barrier,
                 centre_offset,
@@ -1419,155 +1799,20 @@ impl Spell {
                 flash,
                 flashes,
                 started,
-            } => {
-                let base: u16 = if airborne_now {
-                    2
-                } else if wis || fin {
-                    12
-                } else {
-                    0
-                };
-                if first {
-                    // TR21: a new barrier replaces the last one.
-                    if let Some(old) = ctx.barrier {
-                        out.fx.push(Fx::Kill(old));
-                    }
-                    out.fx.push(Fx::Start {
-                        key: *key,
-                        id: base,
-                        bound: Some(Anchor::Caster),
-                        at: None,
-                    });
-                    out.barrier = Some(Some(*key));
-                    *started = true;
-                } else if let Some(c) = counter {
-                    // Counter phases A then B (§4.6).
-                    let (a, b) = match c.tier {
-                        1 => (
-                            (574u16, row.f(23), row.f(24)),
-                            (667u16, row.f(23) + 20., row.f(24) + 20.),
-                        ),
-                        2 => (
-                            (576, row.f(26), row.f(27)),
-                            (668, row.f(26) + 20., row.f(27) + 20.),
-                        ),
-                        _ => (
-                            (578, row.f(29), row.f(30)),
-                            (669, row.f(29) + 20., row.f(30) + 20.),
-                        ),
-                    };
-                    let (atkp, r, h) = if c.stage == 0 { a } else { b };
-                    out.volumes.push(Volume {
-                        key: key0 + 10 + c.stage as u64,
-                        atkp,
-                        sub,
-                        centre: c.centre,
-                        radius: r,
-                        height: h,
-                        previous: None,
-                        moving: None,
-                        role: Role::Damage,
-                    });
-                    c.left -= dt;
-                    if c.left <= 0. {
-                        if c.stage == 0 {
-                            c.stage = 1;
-                            c.left = row.f(22);
-                        } else {
-                            self.finished = true;
-                        }
-                    }
-                } else {
-                    let own = {
-                        let o = *centre_offset;
-                        let f = ctx.facing;
-                        // The offset rotates with the caster's facing.
-                        [
-                            ctx.caster[0] + o[0] * f[1] + o[2] * f[0],
-                            ctx.caster[1] + o[1],
-                            ctx.caster[2] - o[0] * f[0] + o[2] * f[1],
-                        ]
-                    };
-                    // The guard follows the barrier effect.
-                    let centre = fb.pos(*key).unwrap_or(own);
-                    let volume_key = key0;
-                    let hits = fb.reflects(volume_key);
-                    if hits > *seen {
-                        // A new clash: the flash plays unless one still does.
-                        let flash_alive = flash.is_some_and(|f| fb.alive(f).unwrap_or(false));
-                        if !flash_alive {
-                            let fl = fk(0x20 + (*flashes as u8 & 0x1f));
-                            *flashes += 1;
-                            out.fx.push(Fx::Start {
-                                key: fl,
-                                id: base + 1,
-                                bound: Some(Anchor::Caster),
-                                at: None,
-                            });
-                            *flash = Some(fl);
-                        }
-                        *seen = hits;
-                    }
-                    *count = *seen;
-                    // The barrier lasts as long as its effect.
-                    let alive = match fb.alive(*key) {
-                        Some(a) => a,
-                        None => *barrier > 0.,
-                    };
-                    if alive {
-                        out.volumes.push(Volume {
-                            key: volume_key,
-                            atkp: 573,
-                            sub,
-                            centre,
-                            radius: row.f(20),
-                            height: row.f(20),
-                            previous: None,
-                            moving: None,
-                            role: Role::Guard,
-                        });
-                        *barrier -= dt;
-                    } else {
-                        // T[8] += reflect_count; the last barrier of a
-                        // chain turns the total into a counter attack.
-                        let n = ctx.barrier_count + *count;
-                        let last = ctx.barrier == Some(*key) || ctx.barrier.is_none();
-                        out.barrier_count = Some(n);
-                        if !last || n == 0 {
-                            self.finished = true;
-                        } else {
-                            out.barrier = Some(None);
-                            out.barrier_count = Some(0);
-                            let tier = if n as i32 >= row.i(28) {
-                                3
-                            } else if n as i32 >= row.i(25) {
-                                2
-                            } else {
-                                1
-                            };
-                            let f: u16 = if wis || master || fin { 10 } else { 0 };
-                            let id = match tier {
-                                1 => 4,
-                                2 => 5,
-                                _ => 6,
-                            } + f;
-                            out.fx.push(Fx::Start {
-                                key: fk(0x40),
-                                id,
-                                bound: Some(Anchor::Caster),
-                                at: None,
-                            });
-                            *counter = Some(Counter {
-                                stage: 0,
-                                left: row.f(21),
-                                tier,
-                                centre,
-                            });
-                        }
-                    }
-                    let _ = started;
-                }
-            }
+            } => reflect_tick(
+                &step,
+                &mut out,
+                barrier,
+                centre_offset,
+                count,
+                seen,
+                counter,
+                key,
+                flash,
+                flashes,
+                started,
+                &mut self.finished,
+            ),
         }
         self.age += dt;
         out
