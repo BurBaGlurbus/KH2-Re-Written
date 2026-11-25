@@ -78,6 +78,14 @@ pub const BATTLE_DISTANCE: f32 = 1200.;
 /// boss or a team-2 enemy within [`BATTLE_DISTANCE`]. The music and the
 /// Drive gauge read the same state.
 pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool {
+    // FUN_1403d8ad0: a party limit is running (DAT_142a24cc0, the limit
+    // manager's current limit, which FUN_1403d8a90 clears): the battle
+    // state holds whatever the enemies do. [U] The other term,
+    // FUN_1403c5bd0 (a live party-class object in DAT_142a23a70's list,
+    // which FUN_1403c5440 empties as an event starts), is not modelled.
+    if game.party_limit.is_some() {
+        return true;
+    }
     let p = game.sora.player.position;
     let room_enemy = game.enemy.as_ref().is_some_and(|rt| {
         let e = rt.enemy.position;
