@@ -1165,6 +1165,13 @@ pub fn progress_request(flag: u32) {
     }
 }
 
+/// Word `index` of the handed-over progress flags (0 past their end).
+pub fn progress_word_value(index: usize) -> u32 {
+    PROGRESS
+        .lock()
+        .map_or(0, |p| p.0.get(index).copied().unwrap_or(0))
+}
+
 /// The flags scripts set since the last call.
 pub fn take_progress_requests() -> Vec<u32> {
     PROGRESS

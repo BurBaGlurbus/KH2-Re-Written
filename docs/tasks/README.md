@@ -548,3 +548,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T814](T814-job-board-opens.md) | Twilight Town's job board: tt06's gate with command 0x17f raises 0x62; the board was refused over absent text lines (0xb51) and now opens (#174) | PASS: a job picked from the board starts its mission and pays at its end (end signal forced). |
 | [T815](T815-sound-buses-menu-pause.md) | Sound buses: bus 1 takes the music volume; a menu pauses buses 2, 3, 5-8 and halves (or, with an event current, stops) the music (FUN_140138e80 via FUN_1402eb810) (#182) | PASS at build level. |
 | [T816](T816-battle-state-limit-term.md) | The battle state holds while a party limit runs (FUN_1403d8ad0 = the limit manager's DAT_142a24cc0) (#163) | PASS at build level; FUN_1403c5bd0's list open. |
+| [T817](T817-progress-is-second.md) | `progress_is_second` (0:70) reads progress word 0x21 bit 11, flag 0x102b, instead of answering 0 (#61) | PASS at build level. |
