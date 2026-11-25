@@ -1115,6 +1115,85 @@ fn sora_own_step(game: &mut Game, input: &Input, tick: u64) -> player::Step {
     step
 }
 
+/// The lock-on this tick (the lock toggle, the cycle, an attack's
+/// acquisition), its sounds, and what Sora's step aims at: the target
+/// (centre minus Sora, reach), the hop's vector (FUN_1403d7520), the
+/// target's shapes and the nearby ones.
+#[allow(clippy::type_complexity)]
+fn lock_on(
+    game: &mut Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    targeting: &mut enemy_target::Targeting,
+    attack: bool,
+    tick: u64,
+) -> (
+    Option<[f32; 4]>,
+    Option<[f32; 3]>,
+    Vec<player::ptya::Target>,
+    [Option<player::ptya::Target>; 4],
+) {
+    let toggle = std::mem::take(&mut game.lock_queued);
+    if toggle {
+        game.camera_watch = None;
+    }
+    let cycle = std::mem::take(&mut game.cycle_queued);
+    let before = targeting.holder.target;
+    let mut selected = enemy_target::select(game, gallery, targeting, toggle, cycle, 1.);
+    if attack {
+        selected = enemy_target::acquire(game, gallery, targeting);
+    }
+    if before != selected.id || toggle || cycle {
+        game.event(serde_json::json!({"event":"target_changed","tick":tick,"target":format!("{:?}",selected.id),"locked":selected.locked}));
+    }
+    game.selected_target = selected.target.map(|t| t.centre);
+    // The lock plays se000 #7 as it engages (also when the lock moves to
+    // another actor) and #8 when the toggle or an untargetable target releases it.
+    let other_actor = match (before, selected.id) {
+        (
+            Some(enemy_target::TargetId::Gallery(a, _)),
+            Some(enemy_target::TargetId::Gallery(b, _)),
+        ) => a != b,
+        (Some(old), Some(new)) => std::mem::discriminant(&old) != std::mem::discriminant(&new),
+        _ => false,
+    };
+    if selected.locked && (!game.target_locked || other_actor) {
+        game.sound_queue.push((SE_LOCK, "lock_on"));
+    } else if !selected.locked
+        && game.target_locked
+        && (toggle
+            || before.is_some_and(|id| enemy_target::untargetable_but_present(game, gallery, id)))
+    {
+        game.sound_queue.push((SE_UNLOCK, "lock_off"));
+    }
+    game.target_locked = selected.locked;
+    // FUN_1403d7520: the hop's vector is the target's TARGET point minus
+    // Sora's own (his TARGET shape's point, not his feet).
+    let hop_vector = selected.target.map(|s| {
+        let p = enemy_target::player_targetcentre(game).unwrap_or(game.sora.player.position);
+        [s.centre[0] - p[0], s.centre[1] - p[1], s.centre[2] - p[2]]
+    });
+    let target = selected.target.map(|s| {
+        let p = game.sora.player.position;
+        [
+            s.centre[0] - p[0],
+            s.centre[1] - p[1],
+            s.centre[2] - p[2],
+            game.enemy
+                .as_ref()
+                .map_or(s.radius, |rt| match selected.id {
+                    Some(enemy_target::TargetId::Legacy(_)) => rt.target_reach,
+                    _ => s.radius + rt.sora_target_radius,
+                }),
+        ]
+    });
+    let shapes = selected.shapes;
+    let mut nearby = [None; 4];
+    for (slot, t) in nearby.iter_mut().zip(&shapes) {
+        *slot = Some(*t);
+    }
+    (target, hop_vector, shapes, nearby)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
     mut rig: ResMut<CameraRig>,
@@ -1344,65 +1423,8 @@ pub fn simulate(
     // The Jump button up this tick (logical 0x100 not held): cuts a rising
     // jump. Unattended runs hold it.
     let jump_up = game.autoplay.is_none() && game.pad.held & 0x100 == 0;
-    let toggle = std::mem::take(&mut game.lock_queued);
-    if toggle {
-        game.camera_watch = None;
-    }
-    let cycle = std::mem::take(&mut game.cycle_queued);
-    let before = targeting.holder.target;
-    let mut selected = enemy_target::select(&game, &gallery, &mut targeting, toggle, cycle, 1.);
-    if attack {
-        selected = enemy_target::acquire(&game, &gallery, &mut targeting);
-    }
-    if before != selected.id || toggle || cycle {
-        game.event(serde_json::json!({"event":"target_changed","tick":tick,"target":format!("{:?}",selected.id),"locked":selected.locked}));
-    }
-    game.selected_target = selected.target.map(|t| t.centre);
-    // The lock plays se000 #7 as it engages (also when the lock moves to
-    // another actor) and #8 when the toggle or an untargetable target releases it.
-    let other_actor = match (before, selected.id) {
-        (
-            Some(enemy_target::TargetId::Gallery(a, _)),
-            Some(enemy_target::TargetId::Gallery(b, _)),
-        ) => a != b,
-        (Some(old), Some(new)) => std::mem::discriminant(&old) != std::mem::discriminant(&new),
-        _ => false,
-    };
-    if selected.locked && (!game.target_locked || other_actor) {
-        game.sound_queue.push((SE_LOCK, "lock_on"));
-    } else if !selected.locked
-        && game.target_locked
-        && (toggle
-            || before.is_some_and(|id| enemy_target::untargetable_but_present(&game, &gallery, id)))
-    {
-        game.sound_queue.push((SE_UNLOCK, "lock_off"));
-    }
-    game.target_locked = selected.locked;
-    // FUN_1403d7520: the hop's vector is the target's TARGET point minus
-    // Sora's own (his TARGET shape's point, not his feet).
-    let hop_vector = selected.target.map(|s| {
-        let p = enemy_target::player_targetcentre(&game).unwrap_or(game.sora.player.position);
-        [s.centre[0] - p[0], s.centre[1] - p[1], s.centre[2] - p[2]]
-    });
-    let target = selected.target.map(|s| {
-        let p = game.sora.player.position;
-        [
-            s.centre[0] - p[0],
-            s.centre[1] - p[1],
-            s.centre[2] - p[2],
-            game.enemy
-                .as_ref()
-                .map_or(s.radius, |rt| match selected.id {
-                    Some(enemy_target::TargetId::Legacy(_)) => rt.target_reach,
-                    _ => s.radius + rt.sora_target_radius,
-                }),
-        ]
-    });
-    let shapes = selected.shapes;
-    let mut nearby = [None; 4];
-    for (slot, t) in nearby.iter_mut().zip(&shapes) {
-        *slot = Some(*t);
-    }
+    let (target, hop_vector, shapes, nearby) =
+        lock_on(&mut game, &gallery, &mut targeting, attack, tick);
     // An outside driver: a hold, a bench, a script, two more buttons.
     let room_hooks = hooks();
     let frozen = (room_hooks.frozen)(&game);
