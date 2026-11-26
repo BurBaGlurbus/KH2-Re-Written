@@ -24,7 +24,7 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 66] = [
+pub const BUILT: [(u16, u16, u32); 73] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
@@ -65,8 +65,15 @@ pub const BUILT: [(u16, u16, u32); 66] = [
     (3, 113, 0x2),
     (3, 119, 0x4000_0001),
     (3, 123, 0x4000_0001),
+    (3, 126, 0x3),
+    (3, 127, 0x4000_0001),
+    (3, 128, 0x4),
+    (3, 130, 0x4000_0001),
+    (3, 131, 0x4000_0002),
+    (3, 132, 0x4000_0002),
     (3, 162, 0x1),
     (3, 163, 0x1),
+    (3, 172, 0x2),
     (3, 69, 0x4000_0001),
     (3, 80, 0x4000_0001),
     (3, 96, 0x1),
@@ -238,21 +245,37 @@ pub struct State {
     pub stopped: bool,
     /// obj+0x48: 3:18's direction and value.
     pub velocity: [f32; 4],
-    /// obj+0x1f8 bits 3:34 sets ([U] what they change is not traced).
+    /// obj+0x1f8 bits 3:34 sets ([U] what they change is not traced); bit
+    /// 1 is 3:45's: the object's place is kept in the rail's frame.
     pub flags_1f8: u32,
     /// obj+0x470 bits 3:30 sets ([U] the same).
     pub flags_470: u32,
     /// obj+0x3dc: 3:113's `-1 / v` (DAT_140623c48 = -1). [U] What reads it
     /// is not traced.
     pub rate_3dc: f32,
+    /// obj+0x18: the place at the start of the last update (FUN_1401e7880
+    /// copies obj+8 there), for 3:127.
+    pub last_place: Option<[f32; 3]>,
+    /// 3:126's gb::CAPTURE_BONE records (FUN_140206ba0): the bone and the
+    /// offset. [U] Their reader is not traced.
+    pub capture_bones: Vec<(i32, [f32; 4])>,
 }
 
 /// What one run did, for the flight's log.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Weapon { kind: i32 },
-    Fire { weapons: u32 },
+    Weapon {
+        kind: i32,
+    },
+    Fire {
+        weapons: u32,
+    },
     Leave,
+    /// 3:172: a sound (`bank * 1000 + id`) at the object's place.
+    Sound {
+        id: i32,
+        position: [f32; 3],
+    },
 }
 
 /// One enemy's running script.
@@ -281,6 +304,10 @@ pub struct Frame<'a> {
     pub on_rail_before: &'a dyn Fn([f32; 3]) -> [f32; 3],
     /// The scripts' shared random generator (DAT_1407535c0).
     pub rng: &'a mut enemy::world::Lcg,
+    /// The motion player (obj+0xb8): frames since the current motion
+    /// started, and its length when the object's model is loaded.
+    pub motion_frame: f32,
+    pub motion_length: Option<f32>,
 }
 
 /// What a call's object handle names.
@@ -305,6 +332,12 @@ const CELL: u32 = 0x6000_2000;
 const RANDOM_SCALE: f32 = 2.328_306_4e-10;
 
 impl Scripted {
+    /// obj+0x1f8 bit 1 (3:45): the object's place lives in the rail's
+    /// frame (FUN_1401e7580), so it travels with the rail.
+    pub fn on_rail(&self) -> bool {
+        self.state.flags_1f8 & 2 != 0
+    }
+
     /// OBJ_INIT with the object, then OBJ_MAIN made for the next frames.
     /// `None` when the payload is no program.
     pub fn start(payload: &[u8], frame: &mut Frame<'_>) -> Option<(Self, Vec<Event>)> {
@@ -348,7 +381,11 @@ impl Scripted {
             events: Vec::new(),
             cell: [[0.; 4]; 5],
         };
-        match script::tick_tree(&mut self.instance, main, &mut calls, BUDGET) {
+        let exit = script::tick_tree(&mut self.instance, main, &mut calls, BUDGET);
+        let events = calls.events;
+        // FUN_1401e7880 copies obj+8 to obj+0x18 after the script's turn.
+        self.state.last_place = Some(frame.enemy.position);
+        match exit {
             Exit::Halt => {}
             Exit::Fault(f) => {
                 self.fault = Some(f);
@@ -360,7 +397,7 @@ impl Scripted {
                 }
             }
         }
-        calls.events
+        events
     }
 
     /// The object's weapons for a frame (their gb::GUN updates): the shots
@@ -755,6 +792,14 @@ impl Calls<'_, '_> {
             }
             // FUN_140216dc0 on the motion player (obj+0xb8): its +0x18.
             35 => self.state.motion = int(args[1]),
+            // FUN_140227740 -> FUN_140216dc0 with its two blend arguments:
+            // the queue is emptied (+0x38, the linked entries) and motion
+            // `id` starts (+0x18). [U] The blend arguments are not used:
+            // the flight draws no blends.
+            128 => {
+                self.state.queued.clear();
+                self.state.motion = int(args[1]);
+            }
             // FUN_140216ab0: the player's queue of four.
             37 => {
                 if self.state.queued.len() == 4 {
@@ -773,8 +818,9 @@ impl Calls<'_, '_> {
                 w.reload_left = v;
             }
             // FUN_140226c70 -> FUN_1401e7580: the object goes on the rail's
-            // frame (obj+0x1f8 bit 1). [U] Its places are not turned into the
-            // rail's frame here.
+            // frame (obj+0x1f8 bit 1): from then on its place is kept in the
+            // rail's frame, so it travels with the rail (the flight carries
+            // it each tick, `State::on_rail`).
             45 => self.state.flags_1f8 |= 2,
             // FUN_140226db0 -> FUN_1401e77c0: an effect on the object's list
             // (+0x1c8, FUN_1402c6b30). [U] Effects are not built in the
@@ -854,6 +900,57 @@ impl Calls<'_, '_> {
             // obj+0x470 bit 1 set / cleared.
             162 => self.state.flags_470 |= 2,
             163 => self.state.flags_470 &= !2,
+            // FUN_140227650 -> FUN_140206ba0: a gb::CAPTURE_BONE record (the
+            // object, a bone, an offset) on the global list DAT_140af3080.
+            126 => {
+                let v = vector(m, args[2].value)?;
+                self.state.capture_bones.push((int(args[1]), v));
+            }
+            // FUN_1402276a0: how far the object is from its place at the
+            // start of the last update (obj+8 - obj+0x18, FUN_140140f50).
+            127 => {
+                let p = self.frame.enemy.position;
+                let q = self.state.last_place.unwrap_or(p);
+                let d: [f32; 3] = std::array::from_fn(|k| p[k] - q[k]);
+                args[0] = Slot::float((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+            }
+            // FUN_1402277f0 -> FUN_140216a20 on the motion player: the motion
+            // has reached its end (its time at or past +0x28, with +0x20 bit
+            // 7 clear and +0x2c not positive). [U] With no model loaded the
+            // length is not known: answered 0.
+            130 => {
+                let ended = self
+                    .frame
+                    .motion_length
+                    .is_some_and(|n| self.frame.motion_frame >= (n - 1.).max(0.));
+                args[0] = Slot::int(i32::from(ended));
+            }
+            // FUN_140227830 -> FUN_140216810: a motion other than the one
+            // playing starts (a negative id changes nothing). [U] The
+            // wrapper answers whatever the routine left in its return
+            // register: 0 here.
+            131 => {
+                let id = int(args[1]);
+                if id >= 0 && id != self.state.motion {
+                    self.state.motion = id;
+                }
+                args[0] = Slot::float(0.);
+            }
+            // FUN_140227880 -> FUN_140216870: the playing motion's time
+            // (its vt+0x30).
+            132 => args[0] = Slot::float(self.frame.motion_frame),
+            // FUN_140227c00 -> FUN_140216b30: a sound (`bank * 1000 + id`,
+            // FUN_1401de150) at the object's place; its handle goes to the
+            // motion player's +0x34.
+            172 => {
+                let id = int(args[1]);
+                if id > 0 {
+                    self.events.push(Event::Sound {
+                        id,
+                        position: self.frame.enemy.position,
+                    });
+                }
+            }
             // FUN_140227520 -> FUN_1401e63c0: obj+0x3dc = -1 / v.
             113 => self.state.rate_3dc = -1. / float(args[1]),
             // FUN_1401e7240: obj+0x48 scaled by 0.

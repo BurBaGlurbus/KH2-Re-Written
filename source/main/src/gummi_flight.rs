@@ -900,6 +900,10 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                 serde_json::json!({"event":"gummi_enemy_fire","tick":tick,"enemy":enemy,
                     "weapons":weapons})
             }
+            gummi::script::Event::Sound { id, position } => {
+                serde_json::json!({"event":"gummi_enemy_sound","tick":tick,"enemy":enemy,
+                    "id":id,"position":position})
+            }
             gummi::script::Event::Leave => {
                 let e = &f.script.enemies[enemy];
                 serde_json::json!({"event":"gummi_enemy_leave","tick":tick,"enemy":enemy,
@@ -927,6 +931,8 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
         to_rail: &to_rail,
         on_rail_before: &on_rail_before,
         rng: &mut f.rng,
+        motion_frame: 0.,
+        motion_length: None,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
         return;
@@ -963,6 +969,27 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
         let to_rail = |p| from_frame(&frame.matrix, p);
         let before = f.last_matrix.unwrap_or(frame.matrix);
         let on_rail_before = |p| in_frame(&before, p);
+        // An object on the rail's frame (3:45) keeps its place in that
+        // frame (FUN_1401e7580; FUN_1401e6ba0 turns it back for a reader):
+        // as the rail moves on, so does it.
+        if s.on_rail() {
+            let e = &mut f.script.enemies[*enemy];
+            e.position = on_rail(from_frame(&before, e.position));
+            if tick.is_multiple_of(120) {
+                let (object, local) = (e.object, to_rail(e.position));
+                f.log
+                    .push(serde_json::json!({"event":"gummi_on_rail","tick":tick,
+                    "enemy":*enemy,"object":object,"rail_place":local}));
+            }
+        }
+        // The motion player's time: frames since the motion began (one a
+        // tick, as drawn), and the motion's length from the model's set.
+        let motion_frame = tick.saturating_sub(f.motion_clock[enemy].1) as f32;
+        let motion_length = models
+            .0
+            .get(&f.script.enemies[*enemy].object)
+            .and_then(|m| m.bone_motions.get(&s.state.motion))
+            .map(|a| a.frames.len().max(a.bone_frames.len()) as f32);
         let script = &mut f.script;
         let mut view = gummi::script::Frame {
             enemy: &mut script.enemies[*enemy],
@@ -973,6 +1000,8 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
             to_rail: &to_rail,
             on_rail_before: &on_rail_before,
             rng: &mut f.rng,
+            motion_frame,
+            motion_length,
         };
         let had_fault = s.fault.is_some();
         let events = s.tick(&mut view);
