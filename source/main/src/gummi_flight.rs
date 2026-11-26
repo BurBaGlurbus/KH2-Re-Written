@@ -77,6 +77,8 @@ struct Flight {
     script: gummi::enemy::Script,
     /// `enemyparam.bin`: object id -> (HP, scale).
     enemy_param: std::collections::HashMap<i32, (i32, f32)>,
+    /// The whole `enemyparam.bin` records by object (obj+0x448).
+    enemy_records: std::collections::HashMap<i32, [u8; 64]>,
     /// The enemies' object scripts whose every call is built
     /// (`gummi::script::BUILT`), by object id.
     programs: std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>>,
@@ -648,14 +650,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         })
         .collect();
     let path_takers = path_takers(&mut library);
-    let enemy_param: std::collections::HashMap<i32, (i32, f32)> = library
+    let params = library
         .read("gumibattle/enemyparam.bin")
         .ok()
         .and_then(|b| data::gummi_table::read_enemyparam(&b))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| (e.object, (e.hp, e.scale)))
-        .collect();
+        .unwrap_or_default();
+    let enemy_param: std::collections::HashMap<i32, (i32, f32)> =
+        params.iter().map(|e| (e.object, (e.hp, e.scale))).collect();
+    let enemy_records: std::collections::HashMap<i32, [u8; 64]> =
+        params.iter().map(|e| (e.object, e.raw)).collect();
     eprintln!(
         "Gummi script: {} zones, {} spawn groups ({} on the rail), {} enemy records",
         stage.zones().len(),
@@ -749,6 +752,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 shots_fired: 0,
                 script,
                 enemy_param,
+                enemy_records,
                 programs,
                 scripted: Vec::new(),
                 path_takers,
@@ -900,6 +904,17 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                 serde_json::json!({"event":"gummi_enemy_fire","tick":tick,"enemy":enemy,
                     "weapons":weapons})
             }
+            gummi::script::Event::ShipKnock { direction } => {
+                serde_json::json!({"event":"gummi_ship_knock","tick":tick,"enemy":enemy,
+                    "direction":direction})
+            }
+            gummi::script::Event::Reward => {
+                serde_json::json!({"event":"gummi_enemy_reward","tick":tick,"enemy":enemy})
+            }
+            gummi::script::Event::Prizes { kind0, kind2 } => {
+                serde_json::json!({"event":"gummi_enemy_prizes","tick":tick,"enemy":enemy,
+                    "kind0":kind0,"kind2":kind2})
+            }
             gummi::script::Event::Sound { id, position } => {
                 serde_json::json!({"event":"gummi_enemy_sound","tick":tick,"enemy":enemy,
                     "id":id,"position":position})
@@ -921,6 +936,10 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
     let to_rail = |p| from_frame(&frame.matrix, p);
     let before = f.last_matrix.unwrap_or(frame.matrix);
     let on_rail_before = |p| in_frame(&before, p);
+    let record = f
+        .enemy_records
+        .get(&f.script.enemies[enemy].object)
+        .copied();
     let s = &mut f.script;
     let mut view = gummi::script::Frame {
         enemy: &mut s.enemies[enemy],
@@ -933,6 +952,7 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
         rng: &mut f.rng,
         motion_frame: 0.,
         motion_length: None,
+        record,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
         return;
@@ -990,6 +1010,10 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
             .get(&f.script.enemies[*enemy].object)
             .and_then(|m| m.bone_motions.get(&s.state.motion))
             .map(|a| a.frames.len().max(a.bone_frames.len()) as f32);
+        let record = f
+            .enemy_records
+            .get(&f.script.enemies[*enemy].object)
+            .copied();
         let script = &mut f.script;
         let mut view = gummi::script::Frame {
             enemy: &mut script.enemies[*enemy],
@@ -1002,6 +1026,7 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
             rng: &mut f.rng,
             motion_frame,
             motion_length,
+            record,
         };
         let had_fault = s.fault.is_some();
         let events = s.tick(&mut view);

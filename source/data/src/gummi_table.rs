@@ -214,6 +214,8 @@ pub struct EnemyParam {
     pub scale: f32,
     /// +0x20: the HP (obj+0x450): 0 never takes damage (FUN_140214190).
     pub hp: i32,
+    /// The whole record (the scripts read bytes of it through obj+0x448).
+    pub raw: [u8; 64],
 }
 
 pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
@@ -223,6 +225,7 @@ pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
                 object: i32::from_le_bytes(r.get(0..4)?.try_into().ok()?),
                 scale: f32::from_le_bytes(r.get(0x10..0x14)?.try_into().ok()?),
                 hp: i32::from_le_bytes(r.get(0x20..0x24)?.try_into().ok()?),
+                raw: r.get(..0x40)?.try_into().ok()?,
             })
         })
         .collect()

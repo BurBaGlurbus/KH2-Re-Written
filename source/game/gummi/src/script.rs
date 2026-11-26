@@ -24,7 +24,7 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 73] = [
+pub const BUILT: [(u16, u16, u32); 82] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
@@ -62,7 +62,16 @@ pub const BUILT: [(u16, u16, u32); 73] = [
     (3, 88, 0x1),
     (3, 89, 0x1),
     (3, 90, 0x4000_0001),
+    (3, 93, 0x4),
+    (3, 94, 0x4),
+    (3, 95, 0x4000_0001),
+    (3, 98, 0x4000_0001),
+    (3, 106, 0x2),
     (3, 113, 0x2),
+    (3, 114, 0x1),
+    (3, 135, 0x1),
+    (3, 166, 0x1),
+    (3, 167, 0x4000_0001),
     (3, 119, 0x4000_0001),
     (3, 123, 0x4000_0001),
     (3, 126, 0x3),
@@ -259,6 +268,10 @@ pub struct State {
     /// 3:126's gb::CAPTURE_BONE records (FUN_140206ba0): the bone and the
     /// offset. [U] Their reader is not traced.
     pub capture_bones: Vec<(i32, [f32; 4])>,
+    /// 3:93 / 3:94's records on the list DAT_140aee728 (64 at most,
+    /// FUN_1401f6890): the kind (1 / 0), a value, a place, a value.
+    /// [U] Their reader is not traced.
+    pub marks: Vec<(u8, u32, [f32; 4], u32)>,
 }
 
 /// What one run did, for the flight's log.
@@ -275,6 +288,17 @@ pub enum Event {
     Sound {
         id: i32,
         position: [f32; 3],
+    },
+    /// 3:106: the ship is knocked back along a way (FUN_1401fd7e0).
+    ShipKnock {
+        direction: [f32; 3],
+    },
+    /// 3:114: the enemy's score and the ship's share of it (FUN_1402144f0).
+    Reward,
+    /// 3:135: prize drops, by kind (0 and 2) and count (FUN_140214570).
+    Prizes {
+        kind0: u8,
+        kind2: u8,
     },
 }
 
@@ -308,6 +332,8 @@ pub struct Frame<'a> {
     /// started, and its length when the object's model is loaded.
     pub motion_frame: f32,
     pub motion_length: Option<f32>,
+    /// obj+0x448: the object's `gumibattle/enemyparam.bin` record.
+    pub record: Option<[u8; 64]>,
 }
 
 /// What a call's object handle names.
@@ -616,7 +642,7 @@ impl Calls<'_, '_> {
         // may name the ship; the others the work area.
         if !matches!(
             index,
-            23 | 24 | 25 | 27 | 32 | 43 | 44 | 66 | 69 | 119 | 123
+            23 | 24 | 25 | 27 | 32 | 43 | 44 | 66 | 69 | 98 | 106 | 119 | 123
         ) {
             self.object(m, args[0])?;
         }
@@ -951,6 +977,67 @@ impl Calls<'_, '_> {
                     });
                 }
             }
+            // FUN_140228320 / FUN_140228390 -> FUN_1401f6890(obj, 1 / 0,
+            // a, place, b): a record on the list DAT_140aee728 (64 at most).
+            93 | 94 => {
+                let v = vector(m, args[2].value)?;
+                if self.state.marks.len() < 64 {
+                    let kind = u8::from(index == 93);
+                    self.state
+                        .marks
+                        .push((kind, args[1].value, v, args[3].value));
+                }
+            }
+            // FUN_140228400 -> FUN_140214cc0: the enemyparam record's +6.
+            95 => {
+                let v = self.frame.record.map_or(0, |r| i32::from(r[6]));
+                args[0] = Slot::int(v);
+            }
+            // FUN_140228a30 -> FUN_1401ffdb0: the ship's +0x140c bit 1.
+            // [U] What sets it is not traced: answered 0.
+            98 => {
+                self.target(m, args[0])?;
+                args[0] = Slot::int(0);
+            }
+            // FUN_140228c60 -> FUN_1401fd7e0: the ship (the work area 3:44
+            // gave) is knocked back along a way (state 5, +0x458).
+            // [U] The flight logs it; the ship is not moved by it.
+            106 => {
+                if let Target::Ship = self.target(m, args[0])? {
+                    let v = vector(m, args[1].value)?;
+                    self.events.push(Event::ShipKnock {
+                        direction: [v[0], v[1], v[2]],
+                    });
+                }
+            }
+            // FUN_140228570 -> FUN_1402144f0: unless obj+0x470 bit 11, the
+            // enemy's score goes to the result (DAT_140af7140) and the ship.
+            114 => {
+                if self.state.flags_470 & 0x800 == 0 && self.frame.record.is_some() {
+                    self.events.push(Event::Reward);
+                }
+            }
+            // FUN_140228670 -> FUN_140214570: unless obj+0x470 bit 11, the
+            // record's +0xd prizes of kind 0 and +0xe of kind 2
+            // (FUN_14020d560). [U] The ship's share that moves some from
+            // the first kind to the second (FUN_140225e20 / FUN_140226080)
+            // is not read.
+            135 => {
+                if self.state.flags_470 & 0x800 == 0
+                    && let Some(r) = self.frame.record
+                {
+                    self.events.push(Event::Prizes {
+                        kind0: r[0xd],
+                        kind2: r[0xe],
+                    });
+                }
+            }
+            // FUN_1402288a0 -> FUN_1402146a0: with obj+0x21c set, a prize
+            // table's drop (FUN_140208240) or 3:135's. [U] obj+0x21c is not
+            // kept (answered 0 by 3:167), so nothing drops here.
+            166 => {}
+            // FUN_1402288c0 -> FUN_140214d20: obj+0x21c != 0. [U] Not kept.
+            167 => args[0] = Slot::int(0),
             // FUN_140227520 -> FUN_1401e63c0: obj+0x3dc = -1 / v.
             113 => self.state.rate_3dc = -1. / float(args[1]),
             // FUN_1401e7240: obj+0x48 scaled by 0.
