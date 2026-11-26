@@ -71,6 +71,10 @@ struct Running {
     flags: u32,
     local: ([f32; 3], [f32; 3], [f32; 3]),
     anchor: Option<Anchor>,
+    /// The object the element keeps for its end rule (+0x50): its anchor,
+    /// or for an effect a script started on another object, that script's
+    /// own object (it never follows it).
+    owner: Option<Anchor>,
     /// `effect_set_pos` (simulation space), `effect_set_dir` and
     /// `effect_set_scale` (effect space).
     pos: Option<[f32; 3]>,
@@ -93,7 +97,7 @@ struct Running {
 /// FUN_1402c58f0 for an element started with an object: the bind step's
 /// reading of it, then the end its flags ask for. Returns what the tick did.
 fn step_bound(r: &mut Running, frames: &Frames) -> Option<super::bound_object::Tick> {
-    let anchor = r.anchor?;
+    let anchor = r.owner?;
     let b = r.held.as_mut()?;
     let t = b.step(
         r.flags,
@@ -500,6 +504,7 @@ impl SpellFx {
 /// One tick: the scripts' calls, then every instance steps and batches.
 pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>) {
     let calls = std::mem::take(&mut game.fx_state.fx_calls);
+    let owners = std::mem::take(&mut game.fx_state.fx_owners);
     let tick = game.tick;
     // The bound objects' poses, read only by effects: none to start and none
     // running (the calls below are what start them) needs no snapshot.
@@ -562,6 +567,8 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     flags: element.flags,
                     local,
                     anchor: bound,
+                    owner: bound
+                        .or_else(|| owners.iter().find(|&&(k, _)| k == key).map(|&(_, a)| a)),
                     pos: at,
                     rot: None,
                     scl: None,
@@ -569,12 +576,14 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
                     followed: None,
-                    held: bound.map(|a| {
-                        super::bound_object::Bound::new(
-                            element.flags,
-                            frames.as_ref().expect("frames while effects start").held(a),
-                        )
-                    }),
+                    held: bound
+                        .or_else(|| owners.iter().find(|&&(k, _)| k == key).map(|&(_, a)| a))
+                        .map(|a| {
+                            super::bound_object::Bound::new(
+                                element.flags,
+                                frames.as_ref().expect("frames while effects start").held(a),
+                            )
+                        }),
                     fade_frames: f32::from(element.fadeout_frame),
                 };
                 r.instance.world = r.world(frames.as_ref().expect("frames while effects start"));

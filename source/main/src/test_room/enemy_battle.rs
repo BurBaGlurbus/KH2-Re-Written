@@ -2099,6 +2099,7 @@ pub fn tick(
                     if let (Brain::Script(a), Some(sfx)) =
                         (&mut battle.brain, battle.script_fx.as_mut())
                     {
+                        game.fx_state.fx_owners.append(&mut a.fx.owners);
                         for (object, fx) in std::mem::take(&mut a.fx.calls) {
                             let Some(entry) = a.object_entry(object) else {
                                 continue;

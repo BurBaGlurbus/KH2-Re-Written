@@ -63,6 +63,11 @@ pub struct BrainFx {
     /// The effect calls for the host, each with the object whose script
     /// made it.
     pub calls: Vec<(u32, player::magic::Fx)>,
+    /// Effects this script started on another object (no anchor of their
+    /// own): the key and this script's own anchor. FUN_1402c6b30 keeps the
+    /// caller's object (+0x50) on every element, bound or not, and its end
+    /// rule (flag 0x400: the object gone) reads it.
+    pub owners: Vec<(u64, player::magic::Anchor)>,
 }
 
 impl BrainFx {
@@ -2016,6 +2021,9 @@ impl ScriptBrain {
                             let (bound, at) = if by == self.object.id {
                                 (self.fx.anchor, position)
                             } else {
+                                if let Some(own) = self.fx.anchor {
+                                    self.fx.owners.push((key, own));
+                                }
                                 (None, position.or_else(|| self.object_position(by)))
                             };
                             if let Some(p) = at.or_else(|| self.object_position(by)) {

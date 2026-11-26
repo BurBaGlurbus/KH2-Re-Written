@@ -482,6 +482,9 @@ pub struct FxState {
     /// The spell scripts' effect calls of this tick and the effects' state
     /// after the last effect update (`spell_fx`).
     pub fx_calls: Vec<spell_fx::Call>,
+    /// Effect keys started with no anchor whose script's own object still
+    /// owns them for the end rule (`BrainFx::owners`).
+    pub fx_owners: Vec<(u64, player::magic::Anchor)>,
     pub fx_live: HashMap<u64, magic::FxLive>,
     pub effect_queue: Vec<EffectRequest>,
     /// Elements to start next tick at a place other than Sora's own.
