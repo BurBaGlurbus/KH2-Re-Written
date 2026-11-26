@@ -38,6 +38,57 @@ const NEAR: f32 = 5.;
 /// The stage's sky (SK0) spans 5,000,000 each way.
 const FAR: f32 = 12_000_000.;
 
+/// The flight's sound (FUN_140212540): its banks `gumibattle/se/se997`
+/// (the ship's and the stage's own sounds), `se998` (the enemies', 3:172)
+/// and `se020`, each registered under the number in its header
+/// (FUN_1401e0d70) in the bank table DAT_1407282f0; a request
+/// `bank * 1000 + id` (FUN_1401de150) plays from them.
+#[derive(Resource)]
+struct FlightAudio {
+    output: Option<audio::Output>,
+    banks: visual::sound::Banks,
+}
+
+/// The mixer key the flight's sounds play under.
+const SOUND_KEY: u32 = 8_500_000;
+/// FUN_1401dd510: 25 sounds at most at once (DAT_140ad93c4 < 0x19); a
+/// request past them is dropped.
+const SOUND_VOICES: usize = 25;
+/// The ship's dodge (FUN_1401fe860 -> FUN_140212650, id 0xf36d5): se997 #77.
+const DODGE_SOUND: u32 = 997_077;
+/// The basic gun's shot (FUN_14021e660 -> FUN_1401f6250, id 0xf3751): se997
+/// #201.
+const SHOT_SOUND: u32 = 997_201;
+
+/// The flight's banks, read from the source (`gumibattle/se/`).
+fn flight_audio(library: &mut Library) -> FlightAudio {
+    let mut banks = visual::sound::Banks::default();
+    let mut loaded = Vec::new();
+    // [I] se020 is loaded only while FUN_140151b20() < 9 (not traced):
+    // always here.
+    for name in ["se997", "se998", "se020"] {
+        match library.read(&format!("gumibattle/se/{name}.win32.scd")) {
+            Ok(bytes) => match banks.insert(bytes) {
+                Ok(n) => loaded.push(n),
+                Err(e) => eprintln!("Gummi sound bank {name}: {e}"),
+            },
+            Err(e) => eprintln!("Gummi sound bank {name}: {e}"),
+        }
+    }
+    let output = match audio::Output::open() {
+        Ok(o) => Some(o),
+        Err(e) => {
+            eprintln!("Sound output unavailable: {e}");
+            None
+        }
+    };
+    eprintln!(
+        "Gummi sound: banks {loaded:?}, output {}",
+        if output.is_some() { "open" } else { "none" }
+    );
+    FlightAudio { output, banks }
+}
+
 /// The running flight.
 #[derive(Resource)]
 struct Flight {
@@ -64,6 +115,8 @@ struct Flight {
     enemy_flying: Vec<Shot>,
     /// The scripts' random generator (DAT_1407535c0).
     rng: enemy::world::Lcg,
+    /// Sound requests (`bank * 1000 + id`) of this tick, played after it.
+    sounds: Vec<u32>,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
     last_matrix: Option<gummi::rail::Matrix>,
@@ -253,7 +306,12 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if f.ship.state == gummi::ship::State::Init {
         f.ship.start();
     }
+    let was_dodging = f.ship.dodging;
     f.ship.tick(&f.param, &pad, 1.);
+    // FUN_1401fe860: the dodge's start plays se997 #77.
+    if f.ship.dodging && !was_dodging {
+        f.sounds.push(DODGE_SOUND);
+    }
     // FUN_1401fd040: the fire button asks every gun block to fire.
     if f.ship.state == gummi::ship::State::Playing && pad.pressed & gummi::ship::button::FIRE != 0 {
         f.gun.trigger();
@@ -268,6 +326,8 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             f.shots
                 .push(Shot::new(f.ship.offset, [0., 0., 1.], &m, BASIC_GUN_DAMAGE));
             f.shots_fired += 1;
+            // FUN_14021e660 (a type 0x21 shot) -> FUN_1401f6250: se997 #201.
+            f.sounds.push(SHOT_SOUND);
         }
     }
     f.shots.retain_mut(|s| s.tick(1.));
@@ -719,12 +779,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         param.max_speed,
         missile.map(|m| (m.speed, m.life)),
     );
+    let audio_banks = flight_audio(&mut library);
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (Gummi flight; rewrite)",
         move |app| {
-            app.insert_resource(EnemyModels(enemy_models))
+            app.insert_resource(audio_banks)
+                .insert_resource(EnemyModels(enemy_models))
                 .insert_resource(DrawnEnemies::default());
             app.insert_resource(Flight {
                 route,
@@ -745,6 +807,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_shots: 0,
                 enemy_flying: Vec::new(),
                 rng: enemy::world::Lcg::default(),
+                sounds: Vec::new(),
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
@@ -777,7 +840,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 visual::frame_limit::ORIGINAL_FPS,
             ))
             .add_systems(Startup, setup)
-            .add_systems(FixedUpdate, tick)
+            .add_systems(FixedUpdate, (tick, play_sounds).chain())
             .add_systems(PreUpdate, read_input)
             .add_systems(Update, (present, draw_enemies, finish).chain());
             // The 2D layer (nothing yet) over the 3D scene, not clearing it.
@@ -916,6 +979,9 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                     "kind0":kind0,"kind2":kind2})
             }
             gummi::script::Event::Sound { id, position } => {
+                if let Ok(id) = u32::try_from(id) {
+                    f.sounds.push(id);
+                }
                 serde_json::json!({"event":"gummi_enemy_sound","tick":tick,"enemy":enemy,
                     "id":id,"position":position})
             }
@@ -1412,5 +1478,34 @@ fn draw_enemies(
         // vertices per tick needs the de-duplicated corner order of
         // `visual::room::part_mesh` (T848 wrote the corners in part order,
         // which scrambled the shape). All the scripted enemies are skinned.
+    }
+}
+
+/// FUN_1401de150 for this tick's requests: each starts its sound from the
+/// flight's banks (unplaced [I]: the voice's place and the camera pan of
+/// FUN_1401deb50 are not built), 25 at most at once.
+fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
+    let f = &mut *flight;
+    if f.sounds.is_empty() {
+        return;
+    }
+    let tick = f.tick;
+    let FlightAudio { output, banks } = &mut *sound;
+    for id in std::mem::take(&mut f.sounds) {
+        let request = banks.request(id).ok().flatten();
+        let mut played = false;
+        if let (Some(request), Some(out)) = (request.as_ref(), output.as_ref())
+            && let Ok(mut mixer) = out.mixer.lock()
+            && mixer.voices() < SOUND_VOICES
+        {
+            for clip in request.layers.clone() {
+                mixer.play(clip, SOUND_KEY, request.volume, 1.);
+            }
+            played = true;
+        }
+        f.log.push(
+            serde_json::json!({"event":"gummi_sound","tick":tick,"id":id,
+            "found":request.is_some(),"played":played}),
+        );
     }
 }
