@@ -1,11 +1,23 @@
-//! pppRyjMegaBirthUserCtrl (239) and pppRyjMegaBirthUserCtrl3 (242): sprites
-//! at points an object hands the effect, not particles of its own. The
+//! pppRyjMegaBirthUserCtrl (239), pppRyjMegaBirthUserCtrl2 (240) and
+//! pppRyjMegaBirthUserCtrl3 (242): sprites (and 240's models) at points an
+//! object hands the effect, not particles of its own. The
 //! object gives an element's instance a list (FUN_1402bebe0 sets flag
 //! 0x40000, FUN_1402bebd0 flag 0x80000, both with the list at +0x48 and its
 //! length at +0x50), and the instance's draw makes it the current one
 //! (FUN_1402bebf0 → DAT_140b60268 / +0x264 for the first kind,
 //! DAT_140b60270 / +0x278 for the second). The final Xemnas's crowd of
-//! lasers is the one user in the installed data (FUN_14053a3f0).
+//! lasers is the one user of 239 / 242 in the installed data
+//! (FUN_14053a3f0); the Gummi flight's lasers (gb::ENEMY_LASER, kind 0x22,
+//! FUN_14021f7c0) and ring lasers (gb::ENEMY_RING_LASER, kind 0x24,
+//! FUN_1402209c0) hand 240 their matrix lists.
+//!
+//! 240 (draw FUN_1404db5e0, create FUN_1404db640, no update) reads the
+//! segment list: first the model of key +0x10 (colour +0x14..+0x17) at
+//! every entry's whole matrix, its axes scaled by the look's size
+//! (FUN_1404e3880), then the shape of key +4 (colour +8..+0xb) as a sprite
+//! at every entry's position (FUN_1404e2c90), which steps the look as 239
+//! does. A set entry's alpha stays the colour's alpha for the entries after
+//! it (both loops keep one running alpha).
 //!
 //! Translated from the draws FUN_1404db590 (239) and FUN_1404db660 →
 //! FUN_1404e2fe0 (242) and the creates FUN_1404db5c0 / FUN_1404db6c0. The
@@ -22,9 +34,11 @@
 //! Uncertain:
 //! - The plain entries' matrix `DAT_142b0ef60` is taken as no rotation, as
 //!   the ModelFilter draw reads it.
-//! - The draw-state bits from key bytes +0x10 / +0x11 (242: +0x1c / +0x1d)
-//!   and the alpha 0xff flag (0x100) are not modelled; the create's
-//!   instance byte +0xc3 neither.
+//! - The draw-state bits from key bytes +0x10 / +0x11 (240: +0x18 / +0x19,
+//!   242: +0x1c / +0x1d) and the alpha 0xff flag (0x100) are not modelled;
+//!   the create's instance byte +0xc3 neither, nor 240's model descriptor
+//!   flags (FUN_1404e3880 builds 0x24 / 0x2c / 0x10 from the model's first
+//!   byte): the model draws with its own mode word.
 //! - The frame steps unless the instance skips this half tick; the exe's
 //!   other pause tests (`DAT_142b0efc0`, instance +0xc1) are taken as clear,
 //!   as in mega_birth.
@@ -35,6 +49,8 @@ use data::object_effect::{Program, i16_at};
 
 /// pppRyjMegaBirthUserCtrl: sprites at the point list.
 pub(crate) const POINTS: u32 = 239;
+/// pppRyjMegaBirthUserCtrl2: models and sprites at the segment list.
+pub(crate) const BEAMS: u32 = 240;
 /// pppRyjMegaBirthUserCtrl3: sprites along the segment list.
 pub(crate) const SEGMENTS: u32 = 242;
 
@@ -52,10 +68,12 @@ pub struct UserPoint {
     pub look: [u8; 4],
 }
 
-/// A 0x40-byte entry of the segment list (a matrix): its direction (+0x20),
-/// position (+0x30) and the look at +0x3c.
+/// A 0x40-byte entry of the segment list (a matrix): its first two axes
+/// (+0x00, +0x10; only 240 reads them), its direction (+0x20), position
+/// (+0x30) and the look at +0x3c.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UserSegment {
+    pub axes: [[f32; 3]; 2],
     pub direction: [f32; 3],
     pub at: [f32; 3],
     pub look: [u8; 4],
@@ -71,10 +89,11 @@ pub struct UserLists {
 }
 
 pub(crate) fn handles(kind: u32) -> bool {
-    matches!(kind, POINTS | SEGMENTS)
+    matches!(kind, POINTS | BEAMS | SEGMENTS)
 }
 
-/// FUN_1404db5c0 / FUN_1404db6c0: the instance draws on layer 3.
+/// FUN_1404db5c0 / FUN_1404db640 / FUN_1404db6c0: the instance draws on
+/// layer 3.
 pub(crate) fn create(ctx: &mut Ctx) {
     ctx.flags[0] = 3;
 }
@@ -82,6 +101,7 @@ pub(crate) fn create(ctx: &mut Ctx) {
 pub(crate) fn draw(p: &Program, cursor: usize, _part: &mut Part, ctx: &mut Ctx) {
     match p.kind {
         POINTS => draw_points(cursor, ctx),
+        BEAMS => draw_beams(cursor, ctx),
         SEGMENTS => draw_segments(cursor, ctx),
         _ => {}
     }
@@ -232,6 +252,83 @@ fn draw_segments(cursor: usize, ctx: &mut Ctx) {
             );
             t += gap;
         }
+        if !is_plain {
+            step(ctx, anim, &mut segment.look);
+        }
+    }
+    ctx.user.segments = segments;
+}
+
+/// FUN_1404db5e0: 240's models (FUN_1404e3880), then its sprites
+/// (FUN_1404e2c90), both over the segment list.
+fn draw_beams(cursor: usize, ctx: &mut Ctx) {
+    if ctx.user.segments.is_empty() {
+        return;
+    }
+    beam_models(cursor, ctx);
+    beam_sprites(cursor, ctx);
+}
+
+/// FUN_1404e3880: the model of key +0x10 at each entry's matrix (axes
+/// scaled by the size), through ede0 · view (DAT_142b0ef20).
+fn beam_models(cursor: usize, ctx: &mut Ctx) {
+    let model = word(ctx, cursor + 0x10);
+    if model == 0xffff || !ctx.dpd.models.contains_key(&(model as i16)) {
+        return;
+    }
+    let mut rgba = std::array::from_fn(|i| byte(ctx, cursor + 0x14 + i));
+    let ef20 = math::mul(&ctx.ede0, &ctx.view);
+    let mut draws = Vec::new();
+    for segment in &ctx.user.segments {
+        let s = if plain(segment.look) {
+            1.
+        } else if segment.look[0] != 0 {
+            rgba[3] = segment.look[0];
+            segment.look[3] as f32 * SIZE_UNIT
+        } else {
+            continue;
+        };
+        let row = |v: [f32; 3]| [v[0] * s, v[1] * s, v[2] * s, 0.];
+        let m: Mat = [
+            row(segment.axes[0]),
+            row(segment.axes[1]),
+            row(segment.direction),
+            [segment.at[0], segment.at[1], segment.at[2], 1.],
+        ];
+        draws.push(crate::ModelDraw {
+            model: model as i16,
+            vertices: None,
+            a: math::mul(&ef20, &m),
+            b: None,
+            rgba,
+            scroll: [0, 0],
+            mode: None,
+            depth_only: false,
+        });
+    }
+    ctx.model_draws.extend(draws);
+}
+
+/// FUN_1404e2c90: the shape of key +4 as one sprite at each entry's
+/// position, stepping the look.
+fn beam_sprites(cursor: usize, ctx: &mut Ctx) {
+    let Some(anim) = shape(ctx, cursor) else {
+        return;
+    };
+    let mut rgba: [u8; 4] = std::array::from_fn(|i| byte(ctx, cursor + 8 + i));
+    let mut segments = std::mem::take(&mut ctx.user.segments);
+    for segment in &mut segments {
+        let is_plain = plain(segment.look);
+        let (s, frame) = if is_plain {
+            (1., 0)
+        } else if segment.look[0] != 0 {
+            rgba[3] = segment.look[0];
+            (segment.look[3] as f32 * SIZE_UNIT, segment.look[1])
+        } else {
+            continue;
+        };
+        let d = placed(ctx, IDENTITY, s, segment.at);
+        emit_sprites(ctx, anim, frame as usize, &d, rgba);
         if !is_plain {
             step(ctx, anim, &mut segment.look);
         }

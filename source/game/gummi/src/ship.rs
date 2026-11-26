@@ -504,6 +504,71 @@ pub struct Shot {
     /// number for it (its effect's handle).
     pub kind: u8,
     pub serial: u32,
+    /// An enemy shot's entry look in its pool's effect list (alpha, frame,
+    /// turn, size; [`enemy_look`]); the draw steps the frame and the flight
+    /// copies it back, as the exe's draw writes into the list.
+    pub look: [u8; 4],
+    /// +0x9c of a laser (its roll, radians) or a ring laser (its growth
+    /// angle); 0 at the start (FUN_14021f410 / FUN_140220690).
+    pub turn: f32,
+    /// +0x80 bit 5 (set by the enemy shots' makers FUN_14021e660,
+    /// FUN_14021f410, FUN_140220690): the shot is held at the end of its
+    /// life while near the rail; bit 13 once it has been let go.
+    pub hold: bool,
+    pub released: bool,
+    /// +0x7c: the life left over the last [`FADE_LIFE`] ticks (1 to 0),
+    /// the entry's alpha · 128 from then on.
+    pub fade: f32,
+}
+
+/// DAT_140623bb4: the ticks a shot fades over at the end of its life.
+pub const FADE_LIFE: f32 = 10.;
+/// DAT_1405b6438: a held shot is let go once this far (squared) from the
+/// rail's place.
+pub const HOLD_REACH_SQ: f32 = 9_000_000.;
+/// DAT_1405b2300: a laser's roll per tick (10 degrees).
+const LASER_ROLL: f32 = 0.174_532_92;
+/// DAT_1405b5398 and DAT_140623ab0: a ring laser's growth angle per tick
+/// and its end (a quarter turn); DAT_1405b5574 the size byte at the end.
+const RING_STEP: f32 = 0.087_266_46;
+const RING_END: f32 = std::f32::consts::FRAC_PI_2;
+const RING_SIZE: f32 = 25.;
+
+/// The first look an enemy shot's maker writes in its list (FUN_14021f2a0
+/// 0x5000080, FUN_14021fdd0 0x4000080, FUN_140220e90 0x80): alpha 0x80,
+/// size 0.5 / 0.4 / 0 (tenths). Kinds without a pool list keep 0x80.
+pub fn enemy_look(kind: u8) -> [u8; 4] {
+    match kind {
+        0x21 => [0x80, 0, 0, 5],
+        0x22 => [0x80, 0, 0, 4],
+        _ => [0x80, 0, 0, 0],
+    }
+}
+
+/// Whether an enemy shot's maker sets the hold bit (+0x80 bit 5): the
+/// shot (0x21), laser (0x22) and ring laser (0x24) makers do; the bomb
+/// (0x23) and homing (0x25) makers are not traced.
+pub fn enemy_holds(kind: u8) -> bool {
+    matches!(kind, 0x21 | 0x22 | 0x24)
+}
+
+/// A 0x40-byte entry of a laser pool's matrix list: the first two axes, the
+/// direction, the place and the look (+0x3c).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    pub axes: [[f32; 3]; 2],
+    pub direction: [f32; 3],
+    pub at: [f32; 3],
+    pub look: [u8; 4],
+}
+
+/// FUN_140142120: `a` × `b`.
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// FUN_14023e060: a shot starts this far along its direction from the
@@ -522,7 +587,100 @@ impl Shot {
             damage,
             kind: 0x26,
             serial: 0,
+            look: [0; 4],
+            turn: 0.,
+            hold: false,
+            released: false,
+            fade: 0.,
         }
+    }
+
+    /// FUN_14023d8d0, the enemy shots' update: the move, then the life; at
+    /// the last [`FADE_LIFE`] ticks a held shot stays at full life while
+    /// within reach of the rail's place `anchor`, and is let go (and fades)
+    /// once out of it. False once the life is out.
+    pub fn tick_enemy(&mut self, dt: f32, anchor: [f32; 3]) -> bool {
+        for k in 0..3 {
+            self.position[k] += self.direction[k] * dt * self.speed;
+        }
+        self.speed += dt * self.accel;
+        self.life -= dt;
+        if self.life <= FADE_LIFE {
+            if self.hold && !self.released {
+                let d: f32 = (0..3).map(|k| (self.position[k] - anchor[k]).powi(2)).sum();
+                if d >= HOLD_REACH_SQ {
+                    self.released = true;
+                } else {
+                    self.life = FADE_LIFE;
+                }
+            }
+            self.fade = self.life / FADE_LIFE;
+        }
+        self.life >= 0.
+    }
+
+    /// The entry's alpha while the shot fades (FUN_14021f140, FUN_14021fad0,
+    /// FUN_140220c60: `(int)(+0x7c · 128)` into the look's first byte).
+    fn faded(&self, mut look: [u8; 4]) -> [u8; 4] {
+        if self.life <= FADE_LIFE {
+            look[0] = (self.fade * 128.) as i32 as u8;
+        }
+        look
+    }
+
+    /// FUN_14021f140: kind 0x21's point entry (its place and look).
+    pub fn point_look(&mut self) -> [u8; 4] {
+        self.look = self.faded(self.look);
+        self.look
+    }
+
+    /// FUN_14021fad0: a laser's matrix entry. The axes come from the
+    /// direction and the world's up, rolled by `turn` about the direction;
+    /// the roll then grows by [`LASER_ROLL`] a tick.
+    pub fn laser_beam(&mut self, dt: f32) -> Beam {
+        let (side, up) = self.axes();
+        let (s, c) = self.turn.sin_cos();
+        // FUN_1401aadc0 / FUN_140141320: rows (c, s) and (-s, c) times the
+        // matrix (FUN_14013f850).
+        let axes = [
+            std::array::from_fn(|k| c * side[k] + s * up[k]),
+            std::array::from_fn(|k| -s * side[k] + c * up[k]),
+        ];
+        self.turn = wrap(dt * LASER_ROLL + self.turn);
+        self.look = self.faded(self.look);
+        Beam {
+            axes,
+            direction: self.direction,
+            at: self.position,
+            look: self.look,
+        }
+    }
+
+    /// FUN_140220c60: a ring laser's matrix entry; its size byte is
+    /// sin(`turn`) · 25, the angle growing by [`RING_STEP`] a tick up to a
+    /// quarter turn.
+    pub fn ring_beam(&mut self, dt: f32) -> Beam {
+        let (side, up) = self.axes();
+        let mut look = self.faded(self.look);
+        look[3] = (self.turn.sin() * RING_SIZE) as i32 as u8;
+        self.look = look;
+        let mut t = self.turn;
+        if t < RING_END {
+            t += dt * RING_STEP;
+        }
+        self.turn = t.min(RING_END);
+        Beam {
+            axes: [side, up],
+            direction: self.direction,
+            at: self.position,
+            look,
+        }
+    }
+
+    /// The beam's first two axes: direction × up, then that × direction.
+    fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let side = cross(self.direction, [0., 1., 0.]);
+        (side, cross(side, self.direction))
     }
 
     /// FUN_1402228b0 with no target: false once its life is out.

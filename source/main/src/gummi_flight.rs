@@ -394,6 +394,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // The enemy shots (FUN_14023d8d0) and their hits on the ship
     // (FUN_14021ee20 -> FUN_1401ff340).
     let ship_at = ship_place(f, &frame);
+    let anchor = frame.position;
     let mut struck = Vec::new();
     {
         let Flight {
@@ -403,7 +404,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             ..
         } = &mut *f;
         enemy_flying.retain_mut(|s| {
-            if !s.tick(1.) {
+            if !s.tick_enemy(1., anchor) {
                 return false;
             }
             let d: f32 = (0..3).map(|k| (s.position[k] - ship_at[k]).powi(2)).sum();
@@ -1244,6 +1245,11 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
                     damage: m.damage,
                     kind,
                     serial: f.shot_serial,
+                    look: gummi::ship::enemy_look(kind),
+                    turn: 0.,
+                    hold: gummi::ship::enemy_holds(kind),
+                    released: false,
+                    fade: 0.,
                 });
             }
         }

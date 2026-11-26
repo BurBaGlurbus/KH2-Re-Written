@@ -32,14 +32,22 @@ type Sprites = (Arc<Dpd>, Arc<Prize>, [u8; 16]);
 /// (FUN_1401f1110).
 const SHOT_CATEGORY: u64 = 0x1_0000_0000;
 const FLASH_CATEGORY: u64 = 0x2_0000_0000;
-/// The handle of kind 0x21's point element; a shot's own element runs
-/// under `SHOT_HANDLES` + its number, a flash under `FLASH_HANDLES` + n.
+/// The handles of the pooled kinds' elements (0x21's points, the lasers'
+/// and ring lasers' matrices); a shot's own element runs under
+/// `SHOT_HANDLES` + its number, a flash under `FLASH_HANDLES` + n.
 const POINTS_HANDLE: u64 = 2;
+const LASERS_HANDLE: u64 = 3;
+const RINGS_HANDLE: u64 = 4;
 const SHOT_HANDLES: u64 = 0x1_0000_0000;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
-/// Kind 0x21's point (FUN_14021f2a0: +0xc = 0x5000080): alpha 0x80,
-/// frame 0, no turn, size 0.5.
-const SHOT_LOOK: [u8; 4] = [0x80, 0, 0, 5];
+
+/// The pools that hand one element a list (FUN_14021ea80, FUN_14021f7c0,
+/// FUN_1402209c0): the kind, its handle and the list's length.
+const POOLS: [(u8, u64, usize); 3] = [
+    (0x21, POINTS_HANDLE, 0x300),
+    (0x22, LASERS_HANDLE, 0x200),
+    (0x24, RINGS_HANDLE, 0x80),
+];
 
 /// FUN_1401efea0's bit for a shot kind (0x21..0x28).
 fn kind_bit(kind: u8) -> u64 {
@@ -65,7 +73,10 @@ pub struct FlightFx {
     /// made so far.
     shots: Vec<u32>,
     flashes: u64,
-    points_started: bool,
+    /// The pools whose element runs, and the shots in each list this tick
+    /// (their numbers, in list order) for the looks the draw steps.
+    pools_started: Vec<u64>,
+    listed: Vec<(u64, Vec<u32>)>,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -150,6 +161,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
         fx.add_quads(dpd.clone(), *mask, 0, quads);
     }
     fx.step(&view, &mut step);
+    read_back_looks(f, &mut fx, &ffx);
     let tick = f.tick;
     for mut e in step.log {
         if let Some(o) = e.as_object_mut() {
@@ -161,12 +173,15 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
 }
 
 /// The shots' effects (FUN_1402228b0's kinds):
-/// - kind 0x21: one point each in its pool's element (FUN_14021ea80 starts
-///   element 7 with a 0x300-point list; FUN_14021f140 writes the place);
-/// - the others: an element each by category, following the shot
-///   (FUN_14023d4d0 keeps the container; [I] the element is started at the
-///   shot and moved with it); kinds whose element runs a program the effect
-///   player lacks (240, 241) are stepped and not shown;
+/// - the pooled kinds: one entry each in their pool's element, started once
+///   with the list (FUN_1402bebe0 / FUN_1402bebd0): kind 0x21's points
+///   (element 7, program 239; FUN_14021f140 writes the place), the lasers'
+///   (0x22) and ring lasers' (0x24) matrices (elements by category and the
+///   kind's bit, program 240; FUN_14021fad0 / FUN_140220c60);
+/// - the bombs (0x23) and homing shots (0x25): an element each by
+///   category, following the shot (FUN_14023d4d0 keeps the container; [I]
+///   the element is started at the shot and moved with it); 0x25's program
+///   (241) the effect player lacks, so it is stepped and not shown;
 /// - each gun's flash where the shot leaves (FUN_1401f1110).
 fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) {
     let Some(pax) = ffx.pax.clone() else {
@@ -174,38 +189,56 @@ fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) 
         return;
     };
     let none = |_: usize, _: i16| None;
-    if !ffx.points_started
-        && let Some(id) = element_id(&pax, SHOT_CATEGORY | kind_bit(0x21))
-    {
-        ffx.points_started = true;
-        fx.start(
-            POINTS_HANDLE,
-            &pax,
-            Start::Object { actor: 0, id },
-            none,
-            step,
-        );
-        if let Some(i) = fx.instance_mut(POINTS_HANDLE) {
-            i.world = ::effect::math::IDENTITY;
+    ffx.listed.clear();
+    for (kind, handle, length) in POOLS {
+        if !ffx.pools_started.contains(&handle)
+            && let Some(id) = element_id(&pax, SHOT_CATEGORY | kind_bit(kind))
+        {
+            ffx.pools_started.push(handle);
+            fx.start(handle, &pax, Start::Object { actor: 0, id }, none, step);
+            if let Some(i) = fx.instance_mut(handle) {
+                i.world = ::effect::math::IDENTITY;
+            }
         }
-    }
-    if let Some(i) = fx.instance_mut(POINTS_HANDLE) {
-        i.user.points = f
-            .enemy_flying
-            .iter()
-            .filter(|s| s.kind == 0x21)
-            .take(0x300)
-            .map(|s| ::effect::UserPoint {
-                at: s.position,
-                look: SHOT_LOOK,
-            })
-            .collect();
+        let Some(i) = fx.instance_mut(handle) else {
+            continue;
+        };
+        let mut listed = Vec::new();
+        let mut points = Vec::new();
+        let mut segments = Vec::new();
+        for s in f.enemy_flying.iter_mut().filter(|s| s.kind == kind) {
+            if listed.len() == length {
+                break;
+            }
+            listed.push(s.serial);
+            if kind == 0x21 {
+                points.push(::effect::UserPoint {
+                    at: s.position,
+                    look: s.point_look(),
+                });
+                continue;
+            }
+            let b = if kind == 0x22 {
+                s.laser_beam(1.)
+            } else {
+                s.ring_beam(1.)
+            };
+            segments.push(::effect::UserSegment {
+                axes: b.axes,
+                direction: b.direction,
+                at: b.at,
+                look: b.look,
+            });
+        }
+        i.user.points = points;
+        i.user.segments = segments;
+        ffx.listed.push((handle, listed));
     }
     // The other kinds' own elements: made, moved, and stopped with the shot.
     let live: Vec<(u32, u8, [f32; 3])> = f
         .enemy_flying
         .iter()
-        .filter(|s| s.kind != 0x21)
+        .filter(|s| !POOLS.iter().any(|p| p.0 == s.kind))
         .map(|s| (s.serial, s.kind, s.position))
         .collect();
     for &n in &ffx.shots {
@@ -235,6 +268,26 @@ fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) 
         fx.start(handle, &pax, Start::Object { actor: 0, id }, none, step);
         if let Some(i) = fx.instance_mut(handle) {
             i.world = at(p);
+        }
+    }
+}
+
+/// The looks the pooled lists' draws stepped (frame, cleared alpha), back
+/// into their shots, as the exe's draws write into the object's list.
+fn read_back_looks(f: &mut Flight, fx: &mut Effects, ffx: &FlightFx) {
+    for (handle, serials) in &ffx.listed {
+        let Some(i) = fx.instance_mut(*handle) else {
+            continue;
+        };
+        let looks: Vec<[u8; 4]> = if *handle == POINTS_HANDLE {
+            i.user.points.iter().map(|p| p.look).collect()
+        } else {
+            i.user.segments.iter().map(|s| s.look).collect()
+        };
+        for (serial, look) in serials.iter().zip(looks) {
+            if let Some(s) = f.enemy_flying.iter_mut().find(|s| s.serial == *serial) {
+                s.look = look;
+            }
         }
     }
 }

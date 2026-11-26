@@ -1766,6 +1766,8 @@ fn laser_lists(crowd: &enemy::traps::laser::Crowd, list: u8) -> ::effect::UserLi
                     .beams
                     .iter()
                     .map(|b| ::effect::UserSegment {
+                        // 242 reads only the direction and place.
+                        axes: [[0.; 3]; 2],
                         direction: scene(b.velocity),
                         at: scene(b.position),
                         look: b.look(),
