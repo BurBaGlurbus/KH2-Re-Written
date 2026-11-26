@@ -726,8 +726,10 @@ impl EnemyCombat {
 }
 
 /// The REACTION shapes (kinds 5 and 14, FUN_1403b6250 with mask 0x4020)
-/// on a bone of the skeleton or the actor's origin. [U] Other attachments
-/// (0x4001..) are left out.
+/// on a bone of the skeleton or the actor's origin. No collision table of
+/// the source uses FUN_1403b50f0's other codes (0x4001..0x4009, or a bone
+/// through the alias table, bit 15): T1001's census
+/// (`collision_bone_census`) found only 0x4000 among 13908 entries.
 fn reaction_shapes(entries: &[object_collision::Entry], bones: usize) -> Vec<(HitShape, u8, i16)> {
     entries
         .iter()
@@ -773,8 +775,8 @@ pub fn origin_offset(offset: Vec3) -> Vec3 {
 /// while the actor's +0x9b8 bit 10 is clear, and the motion calculation
 /// (FUN_1403beec0 / FUN_1403bfab0) sets that bit on every object it poses,
 /// so a posed actor's bone spheres are live: the Groundshaker's back and
-/// legs carry two dozen. [U] The other attachments (0x4001..0x4009) need the
-/// executable's bone-pair anchors (FUN_1403b5450) and are left out.
+/// legs carry two dozen. FUN_1403b50f0's other codes (0x4001..0x4009) are
+/// used by no collision table (T1001's census), so none is left out.
 fn camera_spheres(entries: &[object_collision::Entry], bones: usize) -> Vec<HitShape> {
     entries
         .iter()
