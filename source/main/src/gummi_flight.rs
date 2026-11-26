@@ -54,11 +54,15 @@ const SOUND_KEY: u32 = 8_500_000;
 /// FUN_1401dd510: 25 sounds at most at once (DAT_140ad93c4 < 0x19); a
 /// request past them is dropped.
 const SOUND_VOICES: usize = 25;
-/// The ship's dodge (FUN_1401fe860 -> FUN_140212650, id 0xf36d5): se997 #77.
-const DODGE_SOUND: u32 = 997_077;
-/// The basic gun's shot (FUN_14021e660 -> FUN_1401f6250, id 0xf3751): se997
-/// #201.
-const SHOT_SOUND: u32 = 997_201;
+/// The basic gun's shot: missile record 5 is kind 0x26, which FUN_1401f0c50
+/// makes through FUN_1401f65e0 -> FUN_1401f6210 (id 0xf3752): se997 #202.
+const SHOT_SOUND: u32 = 997_202;
+/// The enemies' guns' shots by record (kinds 0x21..0x25, FUN_1401f0c50):
+/// FUN_14021e660 -> FUN_1401f6250 #201, FUN_14021f410 -> FUN_1401f6230
+/// #204, FUN_140220060 (gb::ENEMY_BOMB) -> FUN_1401f6200 #203,
+/// FUN_140220690 -> FUN_1401f6240 #205, FUN_140221120 (gb::ENEMY_HOMING)
+/// -> FUN_1401f6220 #206.
+const ENEMY_SHOT_SOUNDS: [u32; 5] = [997_201, 997_204, 997_203, 997_205, 997_206];
 
 /// The flight's banks, read from the source (`gumibattle/se/`).
 fn flight_audio(library: &mut Library) -> FlightAudio {
@@ -309,12 +313,10 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if f.ship.state == gummi::ship::State::Init {
         f.ship.start();
     }
-    let was_dodging = f.ship.dodging;
+    // [Note] FUN_1401fe860's sound site (0x1401fe96f, se997 #77) is its
+    // camera view switch (FUN_1401ea0d0 / FUN_1401ea150), not the dodge;
+    // the flight keeps field mode 0, so it plays nothing.
     f.ship.tick(&f.param, &pad, 1.);
-    // FUN_1401fe860: the dodge's start plays se997 #77.
-    if f.ship.dodging && !was_dodging {
-        f.sounds.push(DODGE_SOUND);
-    }
     // FUN_1401fd040: the fire button asks every gun block to fire.
     if f.ship.state == gummi::ship::State::Playing && pad.pressed & gummi::ship::button::FIRE != 0 {
         f.gun.trigger();
@@ -329,7 +331,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             f.shots
                 .push(Shot::new(f.ship.offset, [0., 0., 1.], &m, BASIC_GUN_DAMAGE));
             f.shots_fired += 1;
-            // FUN_14021e660 (a type 0x21 shot) -> FUN_1401f6250: se997 #201.
+            // FUN_1401f0c50 kind 0x26 -> FUN_1401f65e0 -> FUN_1401f6210.
             f.sounds.push(SHOT_SOUND);
         }
     }
@@ -1176,6 +1178,13 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
                 None => gun_aim(e.position, s.state.facing, w, v.turn),
             };
             if let Some((muzzle, dir)) = aimed {
+                // The shot's maker plays its kind's sound as it makes it.
+                if let Some(&id) = v
+                    .record
+                    .and_then(|r| ENEMY_SHOT_SOUNDS.get(usize::try_from(r).ok()?))
+                {
+                    f.sounds.push(id);
+                }
                 f.enemy_flying.push(Shot {
                     position: muzzle,
                     direction: dir,
