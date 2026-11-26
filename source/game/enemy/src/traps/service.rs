@@ -16,8 +16,8 @@ use super::math::{native, read_native};
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::class_flag;
 use crate::world::{
-    Ctx, Event, LIGHT_HANDLES, Light, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef, TrapFn,
-    VACUUM_HANDLES, Vacuum, status,
+    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef,
+    TrapFn, VACUUM_HANDLES, Vacuum, status,
 };
 
 type Args = [Slot; 16];
@@ -317,7 +317,6 @@ forward_traps! {
     command_override = "command_override", None, Some(2), None;
     screen_whitein = "func_screen_whitein", None, None, None;
     camera_reset = "camera_reset", None, None, None;
-    message_open = "message_open", None, None, None;
     message_close = "message_close", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
@@ -339,8 +338,6 @@ forward_traps! {
     event_layer_off = "event_layer_off", None, None, None;
     event_layer_on = "event_layer_on", None, None, None;
     obj_star = "obj_star", Some(0), None, None;
-    motion_sync = "obj_motion_sync", Some(0), Some(1), None;
-    motion_unsync = "obj_motion_unsync", Some(0), Some(1), None;
     set_stealth = "obj_set_stealth", Some(0), None, None;
     reset_stealth = "obj_reset_stealth", Some(0), None, None;
     disable_occ = "obj_disable_occ", Some(0), None, None;
@@ -481,6 +478,53 @@ fn play_se_loop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 }
 
 // --- Lights ---------------------------------------------------------------
+
+/// 1:126 FUN_14042d2c0 -> FUN_1403c8e90: the second object's motion player
+/// joins the first's list, so it starts whatever motion the first starts
+/// (FUN_1403c8cd0). Handed on too, for a host that plays the follower.
+fn motion_sync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let leader = object_of(ctx, m, args[0].value);
+    let follower = object_of(ctx, m, args[1].value);
+    if let (Some(l), Some(f)) = (leader, follower)
+        && !ctx.world.motion_syncs.contains(&(l, f))
+    {
+        ctx.world.motion_syncs.push((l, f));
+    }
+    forward(ctx, m, args, "obj_motion_sync", Some(0), Some(1), None)
+}
+
+/// 1:236 FUN_14042d310 -> FUN_1403c8f20: the follower leaves the list.
+fn motion_unsync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let leader = object_of(ctx, m, args[0].value);
+    let follower = object_of(ctx, m, args[1].value);
+    ctx.world
+        .motion_syncs
+        .retain(|&(l, f)| Some(l) != leader || Some(f) != follower);
+    forward(ctx, m, args, "obj_motion_unsync", Some(0), Some(1), None)
+}
+
+/// 1:32 FUN_14042e5c0: a YS::WINDOW_BALLOON (FUN_1403bb270: message
+/// `args[0]`, its second word `args[1]`) inside a YS::WINDOW_OBJ2D at sprite
+/// priority 25000 (FUN_1403bb5c0); the window's handle comes back. The
+/// window is the host's: it gets the message, the second word and the
+/// handle (words 0..2). 1:33 (`message_close`) hands the handle back.
+fn message_open(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let handle = MESSAGE_HANDLES + (ctx.world.messages_opened % 0x10_0000) * 16;
+    ctx.world.messages_opened += 1;
+    let mut words = [0u32; 8];
+    words[0] = args[0].value;
+    words[1] = args[1].value;
+    words[2] = handle;
+    ctx.world.events.push(Event::Service {
+        name: "message_open",
+        object: None,
+        other: None,
+        words,
+        vector: None,
+    });
+    args[0] = Slot::address(handle);
+    Ok(())
+}
 
 fn light<'a>(ctx: &'a mut Ctx<'_>, handle: u32) -> Result<&'a mut Light, Fault> {
     let slot = ctx.world.light_slot(handle).ok_or(Fault::Memory(handle))?;

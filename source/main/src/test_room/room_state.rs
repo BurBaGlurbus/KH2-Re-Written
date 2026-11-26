@@ -257,6 +257,12 @@ pub struct WorldSignals {
     /// The other world a door is fading out to.
     pub door_out: Option<(u8, u8, u8)>,
     pub mission_signals: Vec<(i32, i32)>,
+    /// The scripts' message balloons this frame (1:32 / 1:33): the window's
+    /// handle, and the message to open (`None`: close it).
+    pub balloons: Vec<(u32, Option<u32>)>,
+    /// Each balloon still up and its window state (0 while it opens, 3 once
+    /// its last page is read), for `method_message_is_end`.
+    pub balloon_states: Vec<(u32, u8)>,
     /// The Light Cycle's turn prompt task and this frame's HUD plays
     /// (light_cycle_race.rs).
     pub cycle_prompt: player::light_cycle::Prompt,

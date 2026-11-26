@@ -904,6 +904,7 @@ pub fn tick(
         let velocity = a.sora_velocity(game.sora.player.position);
         a.brain.facts = super::enemy_script::HostFacts {
             battle: super::second_deck::battle(game),
+            balloons: [(0, 0); 4],
             drive_time: game.sora.player.drive.time,
             // FUN_1403de460 sets DAT_1409acdd7 for Peter Pan (0x132).
             tink: s.command == 0x132,

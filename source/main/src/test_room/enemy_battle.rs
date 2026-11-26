@@ -1655,6 +1655,15 @@ pub fn tick(
             // whether Sora cannot be damaged (`obj_is_star`).
             a.facts.battle = true;
             a.facts.event_running = super::mickey::event_current(&game);
+            a.facts.balloons = [(0, 0); 4];
+            for (slot, &b) in a
+                .facts
+                .balloons
+                .iter_mut()
+                .zip(&game.world_signals.balloon_states)
+            {
+                *slot = b;
+            }
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
             a.facts.player_zone = game.world_signals.sora_zone;

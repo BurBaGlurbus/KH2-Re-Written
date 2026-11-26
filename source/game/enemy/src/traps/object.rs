@@ -10,7 +10,7 @@ use super::math::{native, native_own, native_own_yaw, read_native, read_sanitize
 use crate::act::Entry;
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::{JumpMotions, PendingFly};
-use crate::world::{Ctx, Event, SysRef, TrapFn};
+use crate::world::{Ctx, Event, ObjId, SysRef, TrapFn};
 
 type Args = [Slot; 16];
 
@@ -242,7 +242,44 @@ fn motion_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     obj.sys.motion_queue.clear();
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    followers_start(ctx, id, slot, blend, true);
     Ok(())
+}
+
+/// FUN_1403c8cd0's loop: each object whose motion player is on `leader`'s
+/// list (`obj_motion_sync`) starts the same motion (in its own set), and
+/// theirs in turn. [U] Sora as a follower is handed on (the host's) and not
+/// played here.
+fn followers_start(ctx: &mut Ctx<'_>, leader: ObjId, slot: i32, blend: f32, restart: bool) {
+    let mut todo = vec![leader];
+    let mut seen = vec![leader];
+    while let Some(l) = todo.pop() {
+        let followers: Vec<ObjId> = ctx
+            .world
+            .motion_syncs
+            .iter()
+            .filter(|&&(a, _)| a == l)
+            .map(|&(_, f)| f)
+            .collect();
+        for f in followers {
+            if seen.contains(&f) {
+                continue;
+            }
+            seen.push(f);
+            let env = ctx.env;
+            let Ok(obj) = ctx.object(f) else {
+                continue;
+            };
+            let clips = env.clips(obj.sys.model);
+            if restart {
+                obj.sys.motion_queue.clear();
+                obj.sys.motion_start(slot.max(0) as usize, blend, clips);
+            } else {
+                obj.sys.motion_change(slot.max(0) as usize, blend, clips);
+            }
+            todo.push(f);
+        }
+    }
 }
 
 /// 1:12 FUN_14042b3b0 -> FUN_1403c6dc0: change motion unless it already plays.
@@ -253,6 +290,7 @@ fn motion_change(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
     let obj = ctx.object(id)?;
     obj.sys
         .motion_change(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    followers_start(ctx, id, slot, blend, false);
     Ok(())
 }
 

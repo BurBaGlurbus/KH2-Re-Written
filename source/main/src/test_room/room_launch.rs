@@ -1300,6 +1300,8 @@ fn start_world_signals(
         answer_jump: None,
         door_out: None,
         mission_signals: Vec::new(),
+        balloons: Vec::new(),
+        balloon_states: Vec::new(),
         cycle_prompt: Default::default(),
         cycle_prompt_plays: Vec::new(),
         story_signals: Vec::new(),

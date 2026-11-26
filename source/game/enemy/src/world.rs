@@ -1031,6 +1031,9 @@ pub struct Vacuum {
 
 /// Vacuum handles are 16 bytes apart from here.
 pub const VACUUM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0900_0000;
+/// The message windows `message_open` (1:32) makes: one handle each, in
+/// order (the window is the host's).
+pub const MESSAGE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0c00_0000;
 
 /// FUN_1403f9130 (summed into an object's movement by FUN_1403b89a0): the
 /// pull of every vacuum on an object at `position` of objentry type
@@ -1365,6 +1368,13 @@ pub struct World {
     pub lights: Vec<Option<Light>>,
     /// The vacuums scripts made, by handle slot.
     pub vacuums: Vec<Option<Vacuum>>,
+    /// The message windows scripts opened (1:32), for their handles.
+    pub messages_opened: u32,
+    /// `obj_motion_sync` (1:126, FUN_1403c8e90): (leader, follower) pairs.
+    /// A follower's motion player sits on its leader's list (+0xd8 .. +0xe0,
+    /// linked by +0xe8), and starts the motion its leader starts
+    /// (FUN_1403c8cd0). `obj_motion_unsync` (1:236) takes it off.
+    pub motion_syncs: Vec<(ObjId, ObjId)>,
     /// Duck Flare's flare pool (`flare_init`, DAT_142b59670).
     pub flares: Option<crate::traps::flare::Pool>,
     /// Trinity Limit's shot pool (`trinity_shot_init`, DAT_142b596d0).
@@ -1506,6 +1516,8 @@ impl Default for World {
             appear_depth: 0,
             lights: Vec::new(),
             vacuums: Vec::new(),
+            messages_opened: 0,
+            motion_syncs: Vec::new(),
             flares: None,
             shots: None,
             laser: None,

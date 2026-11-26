@@ -409,6 +409,12 @@ pub trait Env {
     fn tutorial_open(&self) -> bool {
         false
     }
+    /// A message window's state (its +0xa0: 3 when its last page has been
+    /// read), by the handle `message_open` gave; `None` when the host keeps
+    /// no such window.
+    fn message_state(&self, _handle: u32) -> Option<u8> {
+        None
+    }
     fn area_world(&self) -> i32 {
         0
     }

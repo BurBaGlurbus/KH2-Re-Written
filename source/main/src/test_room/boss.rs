@@ -535,6 +535,14 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                         .screen_fade
                         .fade_in(n.max(0) as u32, false);
                 }
+                // 1:32 / 1:33: a message balloon by its handle
+                // (field_tutorial.rs draws it).
+                "message_open" => {
+                    game.world_signals.balloons.push((words[2], Some(words[0])));
+                    // Up (opening) from now, so the script's next poll waits.
+                    game.world_signals.balloon_states.push((words[2], 0));
+                }
+                "message_close" => game.world_signals.balloons.push((words[0], None)),
                 _ => {}
             }
             game.event(serde_json::json!({"event":"boss_presentation","tick":tick,

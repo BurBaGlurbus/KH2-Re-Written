@@ -968,6 +968,29 @@ pub fn hud_present(
         });
         draws.extend(w.draw_with_icons(first, first + 1, icons));
     }
+    // The scripts' message balloons (WINDOW_OBJ2D, priority 25000).
+    for (w, art) in tutorial.iter().flat_map(|t| t.balloons()) {
+        let first = textures.len();
+        textures.push(Texture {
+            rgba: &art.sheet.texture_rgba,
+            size: art.sheet.texture_size.map(|v| v as usize),
+            texel_scale: art.sheet.texel_scale as f32,
+        });
+        textures.push(Texture {
+            rgba: &art.font.rgba,
+            size: art.font.size.map(|v| v as usize),
+            texel_scale: art.font.texel_scale as f32,
+        });
+        let icons = art.icons.as_ref().map(|i| {
+            textures.push(Texture {
+                rgba: &i.rgba,
+                size: i.size.map(|v| v as usize),
+                texel_scale: i.texel_scale as f32,
+            });
+            first + 2
+        });
+        draws.extend(w.draw_with_icons(first, first + 1, icons));
+    }
     // Message windows (task priority 25000) draw above the HUD.
     if let Some(t) = &talk {
         let first = textures.len();

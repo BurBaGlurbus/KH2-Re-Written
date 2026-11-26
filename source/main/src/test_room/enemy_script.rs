@@ -138,6 +138,9 @@ impl EnemyClips for NoClips {
 pub struct HostFacts {
     /// The battle flag (DAT_142a11404).
     pub battle: bool,
+    /// The scripts' message balloons and their states (handle 0: none),
+    /// for `method_message_is_end` (1:48).
+    pub balloons: [(u32, u8); 4],
     /// Sora is off the ground (`obj_is_air` on him).
     pub player_air: bool,
     /// Sora's form or summon time (sheet +0x1b4).
@@ -218,6 +221,13 @@ impl Env for BrainEnv<'_> {
     }
     fn tutorial_open(&self) -> bool {
         self.facts.tutorial_open
+    }
+    fn message_state(&self, handle: u32) -> Option<u8> {
+        self.facts
+            .balloons
+            .iter()
+            .find(|(h, _)| *h == handle && handle != 0)
+            .map(|&(_, s)| s)
     }
     fn event_running(&self) -> bool {
         self.facts.event_running
@@ -2122,7 +2132,9 @@ impl ScriptBrain {
                         | "screen_fadeout"
                         | "screen_fadein"
                         | "camera_reset"
-                        | "obj_show_picture"),
+                        | "obj_show_picture"
+                        | "message_open"
+                        | "message_close"),
                     object,
                     words,
                     ..

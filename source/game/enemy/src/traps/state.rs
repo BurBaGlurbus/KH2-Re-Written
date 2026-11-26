@@ -922,20 +922,13 @@ macro_rules! recorded_traps {
 
 recorded_traps! {}
 
-macro_rules! constant_int_traps {
-    ($($name:ident = $value:literal, $label:literal;)*) => {$(
-        /// A query whose source this build does not have. [U] Returns the
-        /// stated constant.
-        fn $name(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-            let _ = $label;
-            args[0] = Slot::int($value);
-            Ok(())
-        }
-    )*};
-}
-
-constant_int_traps! {
-    message_is_end = 1, "method_message_is_end";
+/// 1:48 FUN_14042e640: the message window's state (+0xa0) is 3, its last
+/// page read. A window the host does not keep answers 1, so a script
+/// waiting on it goes on.
+fn message_is_end(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let ended = ctx.env.message_state(args[0].value).is_none_or(|s| s == 3);
+    args[0] = Slot::int(i32::from(ended));
+    Ok(())
 }
 
 /// 1:155 FUN_14042dc60: the object's HP change (vt+0xe8: FUN_1403d2eb0, or
