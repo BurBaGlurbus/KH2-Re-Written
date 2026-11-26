@@ -434,6 +434,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
         let placed = a.sora_placed.take();
+        let members_placed = std::mem::take(&mut a.members_placed);
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         // FUN_1403aabe0's signals go to the mission's trigger 10.
@@ -451,6 +452,15 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         // capture after them expects (its root motion starts there).
         if let Some(yaw) = faced {
             game.sora.player.yaw = yaw;
+        }
+        // `obj_set_pos` on a member's stand-in: the member stands there.
+        for (n, p) in members_placed {
+            if let Some(m) = game.party.get_mut(n as usize).filter(|m| !m.stored) {
+                m.follower.position = p;
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"boss_member_placed","tick":tick,
+                    "object":object,"member":n,"position":p}));
+            }
         }
         if let Some(p) = placed {
             game.sora.player.position = p;

@@ -660,6 +660,11 @@ pub struct Sysobj {
     pub head_look: HeadLook,
     /// The captured motion playing, if any.
     pub capture: Option<Capture>,
+    /// On Sora's stand-in, after a captured motion has played out: its end
+    /// holds against the host's motion (`motion_is_end` on him) until he
+    /// starts another one after the one he went back to (the first slot the
+    /// host reported since, `u32::MAX` before that).
+    pub capture_held: Option<u32>,
     /// +0x184 for a motion of a limit file's set: the token
     /// `limit_motion_start` handed out (FUN_1403c64a0), and whether that
     /// motion still counts as playing for the limit (+0x1b0).
@@ -1001,6 +1006,7 @@ impl Sysobj {
             reaction_groups: Default::default(),
             head_look: HeadLook::default(),
             capture: None,
+            capture_held: None,
             limit_token: 0,
             limit_motion: false,
             hook: None,

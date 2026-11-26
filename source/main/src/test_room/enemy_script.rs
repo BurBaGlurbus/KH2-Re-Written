@@ -868,6 +868,10 @@ pub struct ScriptBrain {
     /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
     /// puts him at the arena's centre before its capture).
     pub sora_placed: Option<Vec3>,
+    /// Party members the script placed (`obj_set_pos` and the like on a
+    /// member's stand-in): party list entry and place, for the host to
+    /// stand the member there.
+    pub members_placed: Vec<(u32, Vec3)>,
     pub sora_faced: Option<f32>,
     /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
     pub sora_sysjumps: Vec<f32>,
@@ -1277,6 +1281,7 @@ impl ScriptBrain {
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
             sora_placed: None,
+            members_placed: Vec::new(),
             sora_faced: None,
             sora_sysjumps: Vec::new(),
             proxy_falling: false,
@@ -2536,6 +2541,7 @@ impl ScriptBrain {
         if self.limit.is_some() || self.world.limit.is_some() {
             return;
         }
+        self.members_placed.append(&mut self.world.members_placed);
         if let Some(p) = self.world.player_placed.take() {
             self.sora_placed = Some(p);
         }

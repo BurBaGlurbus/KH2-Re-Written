@@ -1443,6 +1443,8 @@ pub struct World {
     /// (`obj_set_dir`), for the host to carry out after the tick. Until then
     /// his stand-in keeps them instead of taking the host's again.
     pub player_placed: Option<crate::sysobj::Vec3>,
+    /// The same for the party members' stand-ins: list entry and place.
+    pub members_placed: Vec<(u32, crate::sysobj::Vec3)>,
     pub player_faced: Option<f32>,
     /// `obj_sysjump` on Sora (1:128): the upward speed his fall starts at,
     /// for the host to carry out.
@@ -1548,6 +1550,7 @@ impl Default for World {
             mission: MissionState::default(),
             player_scripted: false,
             player_placed: None,
+            members_placed: Vec::new(),
             player_faced: None,
             player_sysjump: None,
             hover_spec: [0.; 9],
@@ -1563,6 +1566,18 @@ impl World {
     pub fn place_player(&mut self, id: ObjId, p: crate::sysobj::Vec3) {
         if id == PLAYER_OBJECT && !self.player_scripted {
             self.player_placed = Some(p);
+        }
+        let member = if self.partner_proxy == Some(id) {
+            Some(0)
+        } else {
+            self.member_proxies
+                .iter()
+                .find(|&&(_, o)| o == id)
+                .map(|&(n, _)| n)
+        };
+        if let Some(n) = member {
+            self.members_placed.retain(|&(m, _)| m != n);
+            self.members_placed.push((n, p));
         }
     }
 
@@ -1729,6 +1744,7 @@ impl World {
                     return;
                 }
                 sys.capture = None;
+                sys.capture_held = Some(u32::MAX);
                 sys.motion.flags.word &= !(1 << 14);
                 sys.motion.flags.word |= crate::motion::flag::ENDED;
             }
@@ -2334,8 +2350,23 @@ impl Ctx<'_> {
                 proxy.sys.motion.flags.pulses = pulses;
             }
             // His motion id and end (`sysobj_motion_id`, `_is_end` on him).
+            // A captured motion that played out keeps its end until he
+            // starts a motion after the one the host put him back in: the
+            // script that captured him polls for that end, and the host may
+            // have let him go a tick before the stand-in's clip ran out.
+            let host = self.env.player_motion();
+            if proxy.sys.capture.is_some() {
+                proxy.sys.capture_held = None;
+            } else if let (Some(held), Some((slot, _))) = (proxy.sys.capture_held, host) {
+                if held == u32::MAX {
+                    proxy.sys.capture_held = Some(slot);
+                } else if held != slot {
+                    proxy.sys.capture_held = None;
+                }
+            }
             if !self.world.player_scripted
-                && let Some((slot, ended)) = self.env.player_motion()
+                && proxy.sys.capture_held.is_none()
+                && let Some((slot, ended)) = host
             {
                 proxy.sys.motion.slot = slot as usize;
                 let flags = &mut proxy.sys.motion.flags;
