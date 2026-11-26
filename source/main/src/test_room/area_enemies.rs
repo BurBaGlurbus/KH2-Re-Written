@@ -682,9 +682,26 @@ pub fn tick(
         };
         for (id, enabled) in s.take_unit_requests() {
             let found = area.current.state.set_unit(id, enabled);
+            let sora = game.sora.player.position;
+            // The point as it stands: its kind, flags, wave and timer, its
+            // zones, the wave header bytes +0x22..+0x24 (weight cap, end,
+            // restart), and each entity's object, spawn type, serial,
+            // required count and respawn delay.
+            let point = area
+                .current
+                .state
+                .objects
+                .iter()
+                .find(|o| u32::from(o.point.id) == id)
+                .map(|o| {
+                    serde_json::json!({"kind":o.point.kind,"flags":o.flags,"wave":o.wave,
+                    "timer":o.timer,"zones":o.zones.iter().map(|z| (z.center, z.half, z.option)).collect::<Vec<_>>(),"header":&o.point.header[0x22..0x25],
+                    "entities":o.point.entities.iter().map(|e| (e.object, e.spawn_type,
+                        e.serial, e.required_count, e.respawn_delay)).collect::<Vec<_>>()})
+                });
             game.event(
                 serde_json::json!({"event":"area_unit","tick":tick,"unit":id,
-                "enabled":enabled,"found":found}),
+                "enabled":enabled,"found":found,"point":point,"sora":sora}),
             );
         }
     }
@@ -699,6 +716,37 @@ pub fn tick(
             };
             area.current.state.group_spawn(object, &mut census)
         };
+        // `KH2RW_AREA_DEBUG=1` [Test]: once a second, a group point that made
+        // nothing, with its wave, timer and each entity's (serial, required
+        // count, listed, alive).
+        if made.is_empty()
+            && tick.is_multiple_of(60)
+            && visual::env::is_set("KH2RW_AREA_DEBUG")
+            && let Some(o) = area.current.state.objects.get(object)
+        {
+            use ::area::Census as _;
+            let census = Census {
+                gallery: &gallery,
+                listed: &mut state.listed,
+                source: &area.source,
+            };
+            let entities: Vec<_> = o
+                .point
+                .entities
+                .iter()
+                .map(|e| {
+                    (
+                        e.serial,
+                        e.required_count,
+                        census.listed(e.serial),
+                        census.alive(e.serial),
+                    )
+                })
+                .collect();
+            game.event(serde_json::json!({"event":"area_group_idle","tick":tick,
+                "point":o.point.id,"wave":o.wave,"timer":o.timer,"flags":o.flags,
+                "entities":entities}));
+        }
         let env = MapEnv {
             room: &game.world,
             player: game.sora.player.position,
@@ -715,6 +763,11 @@ pub fn tick(
             if let Some(p) = place(&mut gallery, &g.spawn, Some(at), game.sephiroth, world) {
                 join_unit(&mut state, &area.source, &g.spawn);
                 placed.push(p);
+            } else {
+                // Not made (the list is full): off the made list again, so a
+                // later round makes it. [rewrite design: the engine's list
+                // has no such cap]
+                state.listed.remove(g.spawn.entity.serial);
             }
         }
         if !placed.is_empty() {
@@ -743,6 +796,13 @@ pub fn tick(
         if required < 100 {
             state.kept.insert(a.spawn_serial);
         }
+    }
+    // Then the gone leave the list (the list holds at most
+    // `enemy_gallery::MAX_ACTORS`; the final ride's later waves need the
+    // places of the earlier ones, #171).
+    let reaped = gallery.reap_gone();
+    if !reaped.is_empty() {
+        game.event(serde_json::json!({"event":"area_actors_reaped","tick":tick,"actors":reaped}));
     }
     let mut signals = Vec::new();
     units_tick(

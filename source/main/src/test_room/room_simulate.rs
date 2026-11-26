@@ -916,6 +916,13 @@ fn field_after_step(
             } else if let ::area::Request::Rail { id } = request {
                 boards.rail_zone(id);
             } else if let ::area::Request::Group { object } = request {
+                // `KH2RW_AREA_DEBUG=1` [Test]: the group requests, with where
+                // the zones were tested.
+                if visual::env::is_set("KH2RW_AREA_DEBUG") && tick.is_multiple_of(30) {
+                    let id = a.current.state.objects.get(object).map(|o| o.point.id);
+                    game.event(serde_json::json!({"event":"area_group_request","tick":tick,
+                        "point":id,"probe":probe.position}));
+                }
                 a.groups.push(object);
             } else if let ::area::Request::CyclePrompt { mask, show } = request {
                 game.world_signals.cycle_prompt.ask(mask, show);
