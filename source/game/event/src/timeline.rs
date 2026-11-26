@@ -117,7 +117,33 @@ fn track(t: &mut Timeline, id: i16) -> &mut ActorTrack {
     &mut t.actors[i]
 }
 
+/// The player objects FUN_1402d3590 follows (objentry 0x553 in one world,
+/// 0x5d1 in another, else 0x23c; FUN_1402ceb10 / FUN_1402ceb00 pick).
+pub const FOLLOWED_OBJECTS: [u16; 3] = [0x553, 0x5d1, 0x23c];
+
 impl Timeline {
+    /// SeqFollowPlayer (0x4A, FUN_1402d34f0): whether the camera follows
+    /// the player object at `frame`. `stop` 0 starts the task
+    /// (FUN_1402d3590, `DAT_140b64faa` = 1), anything else ends it.
+    pub fn follows_player(&self, frame: f32) -> bool {
+        self.other
+            .iter()
+            .filter_map(|c| match c {
+                Command::FollowPlayer { frame: at, stop } if f32::from(*at) <= frame => Some(!stop),
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or(false)
+    }
+
+    /// The actor whose object the camera follows: [I] the first of
+    /// [`FOLLOWED_OBJECTS`] the event places (the exe picks by world).
+    pub fn followed_actor(&self) -> Option<i16> {
+        FOLLOWED_OBJECTS
+            .iter()
+            .find_map(|&o| self.actors.iter().find(|a| a.object == o).map(|a| a.id))
+    }
+
     /// The background group mask at `frame`: `initial` with every `BgGrupe`
     /// at or before the frame applied in script order (bit `group` of the
     /// area's mask, FUN_140162a00 show / FUN_1401629b0 hide).

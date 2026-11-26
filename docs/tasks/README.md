@@ -609,3 +609,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T874](T874-control-off-setters-scan-pool-run.md) | Control-off set by event and talk edges; script flags 32..63 write +0x124 (bit 21 shuts the follow gate); Scan shows a secondary HP pool in a run (al05 B_AL020, pool 1) (#53) | PASS for the slice. |
 | [T875](T875-event-opcode-census.md) | Cutscenes: 951 installed events decode with no raw opcode; 17 decoded command kinds are never acted on by the player (#177) | PARTIAL. |
 | [T880](T880-light-cycle-swing-reach.md) | Light Cycle: the swing's reach in Sora's frame, +0xb50 is the stick's x (left swing needs the stick held left), an aimed-swing test aid; 3 riders down, no clear yet (#169) | PARTIAL. |
+| [T881](T881-event-follow-player-unhandled-kinds.md) | Cutscenes: the 17 unplayed kinds sorted (6 unused, 5 with nothing to play, 5 need missing systems); SeqFollowPlayer 0x4A played (#177) | PASS for 0x4A. |

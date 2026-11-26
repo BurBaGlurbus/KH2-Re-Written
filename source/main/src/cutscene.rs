@@ -1131,6 +1131,17 @@ fn present(
         && let Ok((mut transform, mut projection)) = cameras.single_mut()
     {
         *transform = pose;
+        // SeqFollowPlayer (0x4A): while it runs, FUN_1402d3590 puts the
+        // camera's eye and target through the player object's matrix
+        // (+0x40), so the shot rides with the ship or vehicle.
+        if event.timeline.follows_player(frame)
+            && let Some(id) = event.timeline.followed_actor()
+            && let Some(i) = event.actors.iter().position(|a| a.id == id)
+            && let Some(m) = placed.get(&i)
+        {
+            transform.translation = m.rotation * transform.translation + m.translation;
+            transform.rotation = m.rotation * transform.rotation;
+        }
         // SetShake (0x27, FUN_140528bc0): each axis +-amplitude/2 times the
         // envelope, a new random value every tick, added to the eye in the
         // camera's rolled frame.
