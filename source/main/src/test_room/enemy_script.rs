@@ -178,6 +178,8 @@ pub struct HostFacts {
     pub enemy_radius: f32,
     /// Sora cannot be damaged now (`obj_is_star`).
     pub player_star: bool,
+    /// SSTM +0x4c, the lock-on range (target search kind 4).
+    pub lock_range: Option<f32>,
     /// How far above his feet the centre of Sora's OBJ shape is (his
     /// bone 0x4001).
     pub player_centre: f32,
@@ -529,6 +531,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_invulnerable(&self) -> bool {
         self.facts.player_star
+    }
+    fn lock_range(&self) -> Option<f32> {
+        self.facts.lock_range
     }
     /// FUN_1403b50f0 for Sora: 0x4000 his origin, 0x4001 the centre of his
     /// first enabled OBJ shape, both with his rotation, in the script's

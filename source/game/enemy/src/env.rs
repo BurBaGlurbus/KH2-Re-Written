@@ -387,6 +387,17 @@ pub trait Env {
     fn pick_target(&self, _kind: i32, _from: Vec3) -> Option<u32> {
         None
     }
+    /// SSTM +0x4c (DAT_142ae5760): the lock-on range target search kind 4
+    /// measures in (FUN_1403bea30). `None`: the host has no SSTM.
+    fn lock_range(&self) -> Option<f32> {
+        None
+    }
+    /// The object's automatic-target parameters (its obj+0x150 record,
+    /// +0x5c..+0x70) for target search kind 6 (FUN_1403be4b0). `None`: the
+    /// host gives none for the object.
+    fn target_params(&self, _object: u32) -> Option<player::targeting::Params> {
+        None
+    }
     fn is_culled(&self, _position: Vec3) -> bool {
         false
     }

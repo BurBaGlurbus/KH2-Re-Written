@@ -2,9 +2,9 @@
 //! the small battle-record traps of table 2.
 //!
 //! The battle target table's selection (FUN_14040c870 over DAT_142a16370, with
-//! the engine's generator) and search kinds 0, 1, 3 and 5 are translated;
-//! kinds 4 and 6 (the same with the object's own range and angle parameters)
-//! are not and answer Sora, and the host's
+//! the engine's generator) and search kinds 0 to 6 are translated. Kind 4
+//! needs the host's lock-on range and kind 6 the object's own targeting
+//! parameters; without them they answer Sora. The host's
 //! [`Env::pick_target`](crate::env::Env::pick_target) fills in for objects
 //! this crate does not hold.
 
@@ -335,10 +335,102 @@ fn len3(v: Vec3) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
-/// The record `kind` search writes (FUN_1403be2b0): Sora, the battle
-/// target table's pick, or (kinds 3 and 5) the nearest enemy-class target.
-/// [U] Kinds 4 and 6 (the same with ranges and angles of the object's own
-/// parameters) are not translated and answer Sora.
+/// An object, a TARGET shape's group, centre and radius, and whether the
+/// object is a preferred target.
+type EnemyShape = (ObjId, u32, Vec3, f32, bool);
+
+/// An enemy-class object's TARGET shapes for kinds 4 and 6 (FUN_1403ba260
+/// over the object list, FUN_1403bf4f0; shapes whose byte 2 bit 0 is clear):
+/// the object, the shape's group, centre and radius, and whether it is a
+/// preferred target (+0x6c8 bit 10).
+fn enemy_shapes(ctx: &mut Ctx<'_>) -> Result<Vec<EnemyShape>, Fault> {
+    let mut ids: Vec<ObjId> = ctx.world.objects.iter().flatten().map(|o| o.id).collect();
+    ids.push(ctx.me.id);
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        let o = ctx.object(id)?;
+        // [I] FUN_1403ba260's tests are stood in for by the ones kind 3
+        // uses (alive, not withdrawn, enemy class).
+        let alive = !o.sys.gone
+            && o.sys.hp > 0
+            && o.sys.state_flags & state_flag::DEAD_MARKED == 0
+            && o.sys.flags & crate::world::SEARCH_SKIP_FLAGS == 0;
+        let class = o.sys.class_flags;
+        if class & class_flag::ENEMY == 0 || !alive {
+            continue;
+        }
+        let preferred = class & class_flag::PRIORITY_TARGET != 0;
+        for (shape, at, radius) in super::searcher::posed_shapes(ctx, id) {
+            out.push((id, shape, at, radius, preferred));
+        }
+    }
+    Ok(out)
+}
+
+/// FUN_1403bea30 (kind 4): the TARGET shape nearest the searching object,
+/// measured to the shape's surface (distance less radius). A shape farther
+/// than `range` x DAT_142a1141c (SSTM +0x4c, the lock-on range) is passed
+/// over, unless its object is a preferred target and the scale is at least
+/// one. [I] Both of the game's origins (the owner's vt+0x140 point for the
+/// range, FUN_1403b5cb0's for the distance) are taken as the object's
+/// position.
+fn nearest_in_lock_range(
+    ctx: &mut Ctx<'_>,
+    from: ObjId,
+    range: f32,
+) -> Result<Option<(ObjId, u32)>, Fault> {
+    use player::targeting::SCALE;
+    let own = ctx.object(from)?.sys.position;
+    let mut best: Option<(ObjId, u32, f32)> = None;
+    for (id, shape, at, radius, preferred) in enemy_shapes(ctx)? {
+        let distance = len3(sub3(at, own)) - radius;
+        if (!preferred || SCALE < 1.) && SCALE * range < distance {
+            continue;
+        }
+        if best.is_none_or(|(_, _, d)| distance < d) {
+            best = Some((id, shape, distance));
+        }
+    }
+    Ok(best.map(|(id, shape, _)| (id, shape)))
+}
+
+/// FUN_1403be4b0 (kind 6) with the object's own parameters: the shape
+/// `player::targeting::choose` scores lowest from the object's position and
+/// facing, in a range of +0x5c x DAT_142a1141c. [I] The shapes' heights
+/// (TARGET +0x12) are not kept and count as 0.
+fn automatic_target(
+    ctx: &mut Ctx<'_>,
+    from: ObjId,
+    params: &player::targeting::Params,
+) -> Result<Option<(ObjId, u32)>, Fault> {
+    let (own, yaw) = {
+        let o = ctx.object(from)?;
+        (o.sys.position, o.sys.yaw)
+    };
+    let shapes = enemy_shapes(ctx)?;
+    // The chooser is Y-up (the scripts' frame is Y-down) and faces (sin,
+    // cos) of the heading in x / z.
+    let up = |v: Vec3| [v[0], -v[1], v[2]];
+    let targets: Vec<player::ptya::Target> = shapes
+        .iter()
+        .map(|&(_, _, at, radius, _)| player::ptya::Target {
+            centre: up(at),
+            radius,
+            height: 0.,
+        })
+        .collect();
+    let range = player::targeting::SCALE * params.range;
+    let facing = [yaw.sin(), yaw.cos()];
+    let pick = player::targeting::choose(params, up(own), facing, &targets, range);
+    Ok(pick.map(|i| (shapes[i].0, shapes[i].1)))
+}
+
+/// The record `kind` search writes (FUN_1403be2b0): Sora (kind 2 and the
+/// default), the battle target table's pick, the nearest enemy-class target
+/// (kinds 3 and 5), the nearest in lock-on range (kind 4) or the automatic
+/// target's choice (kind 6).
 fn search(ctx: &mut Ctx<'_>, kind: i32, from: u32) -> Result<Target, Fault> {
     let obj = ctx.object(from)?;
     let (flags, position) = (obj.sys.flags, obj.sys.position);
@@ -381,6 +473,36 @@ fn search(ctx: &mut Ctx<'_>, kind: i32, from: u32) -> Result<Target, Fault> {
             }
             0
         }
+        4 => match ctx.env.lock_range() {
+            Some(range) => {
+                if let Some((found, shape)) = nearest_in_lock_range(ctx, from, range)? {
+                    return Ok(Target {
+                        id: target_id_of(found),
+                        kind,
+                        group: shape as i32,
+                    });
+                }
+                0
+            }
+            // [U] No range from the host: Sora, as before.
+            None => PLAYER_TARGET,
+        },
+        6 => match ctx.env.target_params(from) {
+            Some(params) => {
+                if let Some((found, shape)) = automatic_target(ctx, from, &params)? {
+                    return Ok(Target {
+                        id: target_id_of(found),
+                        kind,
+                        group: shape as i32,
+                    });
+                }
+                0
+            }
+            // [U] FUN_1403be2b0 leaves the record as it was when the object
+            // has no +0x150 record. Whether an enemy has one was not traced:
+            // without the host's parameters, Sora.
+            None => PLAYER_TARGET,
+        },
         _ => PLAYER_TARGET,
     };
     Ok(Target { id, kind, group: 0 })

@@ -927,6 +927,7 @@ pub fn tick(
             enemy_radius: super::party_limit::room_enemy_radius(game).unwrap_or(0.),
             player_air: game.sora.player.in_air(),
             player_star: false,
+            lock_range: None,
             player_centre: super::SORA_OBJ[2],
             player_zone: game.world_signals.sora_zone,
             // The limit scene plays its own stand-in of Sora.
