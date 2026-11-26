@@ -64,6 +64,9 @@ struct Flight {
     enemy_flying: Vec<Shot>,
     /// The scripts' random generator (DAT_1407535c0).
     rng: enemy::world::Lcg,
+    /// Each scripted enemy's motion and the tick it began (for the joints
+    /// its weapons sit on).
+    motion_clock: std::collections::HashMap<usize, (i32, u64)>,
     gun: Gun,
     shots: Vec<Shot>,
     shots_fired: u32,
@@ -221,7 +224,7 @@ fn setup(
 /// The stage and its camera for one 60 Hz tick (FUN_1401e8a30, then
 /// FUN_1401e2c40), the ship (FUN_1401fd1e0) and its gun (FUN_1401fd040,
 /// FUN_1401f0f00) and shots (FUN_1402228b0).
-fn tick(mut flight: ResMut<Flight>) {
+fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if flight.finished {
         return;
     }
@@ -300,7 +303,7 @@ fn tick(mut flight: ResMut<Flight>) {
         };
         f.log.push(entry);
     }
-    run_scripts(f, &frame);
+    run_scripts(f, &frame, &models);
     // The enemy shots (FUN_14023d8d0) and their hits on the ship
     // (FUN_14021ee20 -> FUN_1401ff340).
     let ship_at = ship_place(f, &frame);
@@ -677,18 +680,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
     // The scripted enemies' models, posed in their sets' first motion.
     let enemy_models = enemy_models(&source, &mut library, &programs);
-    eprintln!("Gummi enemy models (object, motion slots): {:?}", {
-        let mut ids: Vec<_> = enemy_models
-            .iter()
-            .map(|(k, m)| {
-                let mut slots: Vec<_> = m.motions.keys().copied().collect();
-                slots.sort_unstable();
-                (*k, slots)
-            })
-            .collect();
-        ids.sort_unstable();
-        ids
-    });
+    eprintln!(
+        "Gummi enemy models (object, skinned, motion slots): {:?}",
+        {
+            let mut ids: Vec<_> = enemy_models
+                .iter()
+                .map(|(k, m)| {
+                    let mut slots: Vec<_> = m.bone_motions.keys().copied().collect();
+                    slots.sort_unstable();
+                    (*k, m.rigid.is_some() && !m.bone_motions.is_empty(), slots)
+                })
+                .collect();
+            ids.sort_unstable();
+            ids
+        }
+    );
     let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
     let missile = missile_bytes
         .as_deref()
@@ -732,6 +738,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_shots: 0,
                 enemy_flying: Vec::new(),
                 rng: enemy::world::Lcg::default(),
+                motion_clock: std::collections::HashMap::new(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
                 shots_fired: 0,
@@ -922,7 +929,7 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
 }
 
 /// OBJ_MAIN of every scripted enemy still there.
-fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
+fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels) {
     let ship = ship_place(f, frame);
     let mut scripted = std::mem::take(&mut f.scripted);
     scripted.retain(|(enemy, _)| {
@@ -930,6 +937,14 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
         !e.destroyed() && !e.gone
     });
     for (enemy, s) in &mut scripted {
+        let tick = f.tick;
+        let clock = f
+            .motion_clock
+            .entry(*enemy)
+            .or_insert((s.state.motion, tick));
+        if clock.0 != s.state.motion {
+            *clock = (s.state.motion, tick);
+        }
         let on_rail = |p| in_frame(&frame.matrix, p);
         let to_rail = |p| from_frame(&frame.matrix, p);
         let script = &mut f.script;
@@ -955,7 +970,20 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
             ) else {
                 continue;
             };
-            if let Some((muzzle, dir)) = gun_aim(e.position, s.state.facing, w, v.turn) {
+            // A weapon on a joint (3:6) leaves from that joint of the
+            // motion shown (FUN_1401f1b20 -> FUN_1401e64e0).
+            let joint = w.joint.and_then(|(j, _)| {
+                let model = models.0.get(&e.object)?;
+                let anim = model.bone_motions.get(&s.state.motion)?;
+                let since = f.motion_clock.get(enemy).map_or(f.tick, |c| c.1);
+                let bones = &anim.bone_frames[motion_tick(anim, f.tick.saturating_sub(since))];
+                bones.get(usize::try_from(j).ok()?).copied()
+            });
+            let aimed = match joint {
+                Some(bone) => joint_aim(e, s.state.facing, &bone, w, v.turn),
+                None => gun_aim(e.position, s.state.facing, w, v.turn),
+            };
+            if let Some((muzzle, dir)) = aimed {
                 f.enemy_flying.push(Shot {
                     position: muzzle,
                     direction: dir,
@@ -975,8 +1003,10 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame) {
                     let m = v
                         .record
                         .and_then(|r| f.enemy_missiles.get(r as usize).copied().flatten());
+                    let joint = s.state.weapons.get(v.weapon).and_then(|w| w.joint);
                     serde_json::json!({"weapon":v.weapon,"record":v.record,"speed":v.speed,
-                        "turn":v.turn,"life":m.map(|m| m.life),"damage":m.map(|m| m.damage)})
+                        "turn":v.turn,"life":m.map(|m| m.life),"damage":m.map(|m| m.damage),
+                        "joint":joint})
                 })
                 .collect();
             f.log
@@ -1043,11 +1073,54 @@ fn gun_aim(
     Some((std::array::from_fn(|k| at[k] + muzzle[k]), d.map(|c| c / n)))
 }
 
+/// An enemy's model placement in the scene: at its place, its model's +Z
+/// along its facing, scaled by its enemyparam scale ([I], as drawn).
+fn enemy_transform(e: &gummi::enemy::Enemy, facing: [f32; 3]) -> Transform {
+    let d = to_scene(facing);
+    let rotation = if d.length_squared() > 1e-6 {
+        Transform::default()
+            .looking_to(-d.normalize(), Vec3::Y)
+            .rotation
+    } else {
+        Quat::IDENTITY
+    };
+    Transform::from_translation(to_scene(e.position))
+        .with_rotation(rotation)
+        .with_scale(Vec3::splat(e.scale.max(0.01)))
+}
+
+/// FUN_1401f1b20 for a weapon on a joint: the joint's matrix this tick
+/// (model space, root removed) carries the weapon's offset and direction.
+/// [I] The offset and direction, in the exe's model frame, are turned into
+/// the scene's as the model's vertices are (y and z negated); the result is
+/// turned back into stage space the same way.
+fn joint_aim(
+    e: &gummi::enemy::Enemy,
+    facing: [f32; 3],
+    bone: &Mat4,
+    w: &gummi::script::Weapon,
+    turn: f32,
+) -> Option<([f32; 3], [f32; 3])> {
+    let place = enemy_transform(e, facing).to_matrix() * *bone;
+    let o = Vec3::new(w.offset[0], -w.offset[1], -w.offset[2]);
+    let d = Vec3::new(w.direction[0], -w.direction[1], -w.direction[2]);
+    let muzzle = place.transform_point3(o);
+    let dir = place.transform_vector3(d);
+    let dir = Quat::from_rotation_y(turn) * dir;
+    let dir = dir.try_normalize()?;
+    let back = |v: Vec3| [v.x, -v.y, -v.z];
+    Some((back(muzzle), back(dir)))
+}
+
 /// One enemy object's model, posed in its set's first motion, and the
-/// set's motions by slot (`npcs::build_anim`: each tick's vertex places).
+/// set's motions by slot.
 struct EnemyModel {
     posed: crate::test_room::skateboard_room::PosedModel,
-    motions: std::collections::HashMap<i32, std::sync::Arc<crate::npcs::Anim>>,
+    /// A model whose every vertex follows one bone: each vertex's bone and
+    /// place in it, and the motions as each tick's bone matrices
+    /// (`npcs::build_anim_bones`), skinned on the GPU so its joints track.
+    rigid: Option<Vec<(u16, [f32; 3])>>,
+    bone_motions: std::collections::HashMap<i32, std::sync::Arc<crate::npcs::Anim>>,
 }
 
 /// The enemies' models by object id (`50gumientry.bin`'s model and
@@ -1059,7 +1132,6 @@ struct EnemyModels(std::collections::HashMap<i32, std::sync::Arc<EnemyModel>>);
 /// with the flight tick it started at.
 struct Drawn {
     holder: Entity,
-    parts: Vec<(usize, Entity)>,
     motion: i32,
     since: u64,
 }
@@ -1102,7 +1174,8 @@ fn enemy_models(
         }) else {
             continue;
         };
-        let mut motions = std::collections::HashMap::new();
+        let mut bone_motions = std::collections::HashMap::new();
+        let rigid = posed.model.skinning.rigid();
         let set_name = set.trim_end_matches(".mset");
         if let Some(found) = library.find(&format!("obj/{set_name}.mset")) {
             let slots: Vec<usize> = (0..MOTION_SLOTS).collect();
@@ -1115,16 +1188,24 @@ fn enemy_models(
             ) {
                 for (slot, m) in all.into_iter().enumerate() {
                     let Some(m) = m else { continue };
-                    if let Ok(anim) =
-                        crate::npcs::build_anim(&posed.model, &std::sync::Arc::new(m), None)
-                        && !anim.frames.is_empty()
+                    let m = std::sync::Arc::new(m);
+                    if rigid.is_some()
+                        && let Ok(anim) = crate::npcs::build_anim_bones(&posed.model, &m, None)
+                        && !anim.bone_frames.is_empty()
                     {
-                        motions.insert(slot as i32, std::sync::Arc::new(anim));
+                        bone_motions.insert(slot as i32, std::sync::Arc::new(anim));
                     }
                 }
             }
         }
-        out.insert(id, std::sync::Arc::new(EnemyModel { posed, motions }));
+        out.insert(
+            id,
+            std::sync::Arc::new(EnemyModel {
+                posed,
+                rigid,
+                bone_motions,
+            }),
+        );
     }
     out
 }
@@ -1132,7 +1213,7 @@ fn enemy_models(
 /// The tick of a motion `ticks` after it started: past its end it wraps to
 /// its return frame (`loop_start`).
 fn motion_tick(anim: &crate::npcs::Anim, ticks: u64) -> usize {
-    let len = anim.frames.len().max(1) as u64;
+    let len = anim.frames.len().max(anim.bone_frames.len()).max(1) as u64;
     if ticks < len {
         return ticks as usize;
     }
@@ -1156,7 +1237,7 @@ fn draw_enemies(
     models: Res<EnemyModels>,
     mut drawn: ResMut<DrawnEnemies>,
     mut holders: Query<&mut Transform>,
-    part_meshes: Query<&Mesh3d>,
+    mut skins: Query<&mut visual::skin::SkinPose>,
 ) {
     let live: std::collections::HashMap<usize, ([f32; 3], i32)> = flight
         .scripted
@@ -1185,35 +1266,45 @@ fn draw_enemies(
         let Some(model) = models.0.get(&e.object) else {
             continue;
         };
-        let at = to_scene(e.position);
-        let d = to_scene(facing);
-        let rotation = if d.length_squared() > 1e-6 {
-            Transform::default()
-                .looking_to(-d.normalize(), Vec3::Y)
-                .rotation
-        } else {
-            Quat::IDENTITY
-        };
-        let transform = Transform::from_translation(at)
-            .with_rotation(rotation)
-            .with_scale(Vec3::splat(e.scale.max(0.01)));
+        let transform = enemy_transform(e, facing);
         if let std::collections::hash_map::Entry::Vacant(slot) = drawn.0.entry(k) {
             let holder = commands.spawn((transform, Visibility::default())).id();
-            let parts = crate::test_room::spawn_model(
-                &mut commands,
-                &model.posed.model,
-                &model.posed.pose,
-                holder,
-                &mut meshes,
-                &mut materials,
-                &mut images,
-            )
-            .into_iter()
-            .filter_map(|(part, entity)| entity.map(|e| (part, e)))
-            .collect();
+            // Skinned when the model's vertices each follow one bone and its
+            // motions were built as bones; else posed vertices.
+            let first = model
+                .bone_motions
+                .get(&motion)
+                .or_else(|| model.bone_motions.values().next())
+                .and_then(|a| a.bone_frames.first());
+            match (&model.rigid, first) {
+                (Some(rigid), Some(bones)) => {
+                    commands
+                        .entity(holder)
+                        .insert(visual::skin::SkinPose::new(bones.clone()));
+                    crate::test_room::spawn_skinned_unshadowed(
+                        &mut commands,
+                        &model.posed.model,
+                        rigid,
+                        holder,
+                        &mut meshes,
+                        &mut materials,
+                        &mut images,
+                    );
+                }
+                _ => {
+                    crate::test_room::spawn_model(
+                        &mut commands,
+                        &model.posed.model,
+                        &model.posed.pose,
+                        holder,
+                        &mut meshes,
+                        &mut materials,
+                        &mut images,
+                    );
+                }
+            }
             slot.insert(Drawn {
                 holder,
-                parts,
                 motion: -1,
                 since: flight.tick,
             });
@@ -1228,23 +1319,20 @@ fn draw_enemies(
             d.motion = motion;
             d.since = flight.tick;
         }
-        let Some(anim) = model.motions.get(&motion) else {
-            continue;
-        };
-        let pose = &anim.frames[motion_tick(anim, flight.tick.saturating_sub(d.since))];
-        for &(part, entity) in &d.parts {
-            let (Ok(mesh), Some(p)) = (part_meshes.get(entity), model.posed.model.parts.get(part))
-            else {
-                continue;
-            };
-            let positions: Vec<[f32; 3]> = p
-                .indices
-                .iter()
-                .map(|&i| pose.get(i as usize).copied().unwrap_or_default().to_array())
-                .collect();
-            if let Some(mut m) = meshes.get_mut(&mesh.0) {
-                m.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        // A skinned model: this tick's bone matrices to its pose.
+        if let Ok(mut skin) = skins.get_mut(d.holder) {
+            if let Some(anim) = model.bone_motions.get(&motion) {
+                let bones =
+                    &anim.bone_frames[motion_tick(anim, flight.tick.saturating_sub(d.since))];
+                if skin.matrices.len() == bones.len() && skin.matrices != *bones {
+                    skin.matrices.copy_from_slice(bones);
+                }
             }
+            continue;
         }
+        // A model not skinned keeps its first pose: rewriting its parts'
+        // vertices per tick needs the de-duplicated corner order of
+        // `visual::room::part_mesh` (T848 wrote the corners in part order,
+        // which scrambled the shape). All the scripted enemies are skinned.
     }
 }

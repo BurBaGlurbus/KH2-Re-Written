@@ -100,7 +100,7 @@ fn build_kind_anim(
 
 /// `build_anim` with each tick's bone matrices (root removed) in place of
 /// its vertices: the matrices `sample_evaluated` skins them with.
-fn build_anim_bones(
+pub(crate) fn build_anim_bones(
     model: &InspectionModel,
     selected: &Arc<motion::SelectedMotion>,
     bone: Option<usize>,
