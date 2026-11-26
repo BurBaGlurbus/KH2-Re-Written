@@ -612,3 +612,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T881](T881-event-follow-player-unhandled-kinds.md) | Cutscenes: the 17 unplayed kinds sorted (6 unused, 5 with nothing to play, 5 need missing systems); SeqFollowPlayer 0x4A played (#177) | PASS for 0x4A. |
 | [T882](T882-light-cycle-press-lean-try.md) | Light Cycle: leaning only on the swing press tried (0 riders) and dropped (#169) | FAIL for the try. |
 | [T883](T883-final-ride-unforced-run.md) | Final ride: Laser / Drain / Megalaser only, 12000 ticks: 3 Megalasers, no part broke (#171) | FAIL for the unforced run. |
+| [T884](T884-final-ride-sora-level-tail-breaks.md) | Final ride: `KH2RW_TOUR_SORA_LEVEL` aid; at level 50 the tail breaks unforced (19 per beam hit), the second phase stalls on the gauge (gauge enemies held at 1 HP by the kill veto) (#171) | PARTIAL. |

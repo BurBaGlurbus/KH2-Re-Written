@@ -167,6 +167,29 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
 /// tour's MP, stand-off and limit abilities, and the deck and summon tours'
 /// summon charms.
 pub fn setup(game: &mut Game, tick: u64) {
+    // `KH2RW_TOUR_SORA_LEVEL=<n>` [Tour setup]: at tick 1 Sora takes the
+    // EXP to level `n` (the level table's EXP, `prize_room::grant_exp`), so
+    // a late fight is tried with a late-game Sora instead of the room's
+    // level 1. Not a rule of the original.
+    if tick == 1
+        && let Some(want) =
+            visual::env::var("KH2RW_TOUR_SORA_LEVEL").and_then(|v| v.parse::<u8>().ok())
+    {
+        let Game {
+            enemy, sora, log, ..
+        } = game;
+        if let Some(battle) = enemy.as_mut()
+            && let Some(row) = battle.sora_levels.get(usize::from(want.max(2)) - 2)
+        {
+            let need = row.exp.saturating_sub(battle.exp_total);
+            if need > 0 {
+                super::prize_room::grant_exp(battle, &mut sora.vitals, need, log, tick);
+            }
+        }
+        let (level, strength) = (game.sora.vitals.level, game.sora.vitals.attacker.strength);
+        game.event(serde_json::json!({"event":"tour_sora_level","tick":tick,
+            "level":level,"strength":strength}));
+    }
     // The limit tour: full MP before each limit, and Trinity Limit.
     if game.tours.limit {
         if limit_tour::refill(tick) {
