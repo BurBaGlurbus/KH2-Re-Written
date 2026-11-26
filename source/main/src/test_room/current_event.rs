@@ -51,6 +51,8 @@ pub struct Holds {
     pub script_camera: bool,
     /// What [`is_current`] said at the last tick (for the log).
     was: bool,
+    /// Whether a talk ran at the last tick.
+    was_talking: bool,
 }
 
 /// Once a tick (after Sora's): the limit camera's time runs, and a change
@@ -58,6 +60,27 @@ pub struct Holds {
 pub fn tick(game: &mut Game) {
     limit_camera_tick(game);
     let now = is_current(game);
+    // The engine's own control-off setters (DAT_142a171e8, FUN_1403bf2c0 /
+    // FUN_1403bf2e0): an event's start (FUN_1403ad2d0) turns bits 0 and 1
+    // off and its end (FUN_1403acde0) back on; a talk's start
+    // (FUN_140401410) turns bit 0 off and its end (FUN_140400da0) back on
+    // unless an event is current (FUN_1403ac220). [U] The event record's
+    // +2 bit 3 and the end's flag bit 5, which skip these, are taken as
+    // clear.
+    if now != game.current_event.was {
+        enemy::world::set_control_off(0, now);
+        enemy::world::set_control_off(1, now);
+    }
+    let talking = game.talking;
+    if talking != game.current_event.was_talking {
+        game.current_event.was_talking = talking;
+        if talking || !now {
+            enemy::world::set_control_off(0, talking);
+        }
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"control_off","tick":tick,
+            "cause":"talk","off":talking,"bit0":enemy::world::control_off_test(0)}));
+    }
     if now != game.current_event.was {
         game.current_event.was = now;
         let tick = game.tick;

@@ -1930,15 +1930,19 @@ pub fn simulate(
     // bit 4, which its end sequences set and `trap_mission_return` clears),
     // or while Sora's control is off (FUN_1403bfa40: bit 0 of DAT_142a171e8,
     // his type index being 0; scripts set it with `func_obj_control_off(0)`).
-    // [U] The engine's own setters of that bit (event start FUN_1403ad2d0,
-    // FUN_140401410) and +0x124 bit 21 are not modelled; Sora's +0x9b8 bit
-    // 7 is taken as set.
+    // The engine's own setters of that bit (an event's start and end, a
+    // talk's) are in current_event.rs. FUN_1403bfa40 also shuts it on
+    // Sora's +0x124 bit 21: the engine sets it in Sora's special motion
+    // routines FUN_1404150e0 / FUN_140415500 / FUN_140415b40 /
+    // FUN_140415c20 / FUN_140415ff0 [U: not modelled], and a script with
+    // `obj_set_flag(Sora, 53)`. Sora's +0x9b8 bit 7 is taken as set.
     let follow_closed = area
         .as_deref()
         .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
         || tutorial.as_deref().is_some_and(|t| t.open())
         || game.mission_state.pete_curtain
         || enemy::world::control_off_test(0)
+        || enemy::world::player_state_bit(21)
         || super::enemy_script::fighters_teamwork()
             .lock()
             .is_ok_and(|t| t.life.exists && t.life.ending);

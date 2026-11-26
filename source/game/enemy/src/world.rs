@@ -1150,11 +1150,42 @@ pub fn control_off_test(index: u32) -> bool {
     })
 }
 
+/// Sora's +0x124 as the scripts left it (`obj_set_flag` / `obj_reset_flag`
+/// 32..63 on him), for the host: bit 21 shuts his follow gate
+/// (FUN_1403bfa40).
+static PLAYER_STATE_WORD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_player_state_word(word: u32) {
+    PLAYER_STATE_WORD.store(word, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether Sora's +0x124 bit `bit` is set by a script.
+pub fn player_state_bit(bit: u32) -> bool {
+    PLAYER_STATE_WORD.load(std::sync::atomic::Ordering::Relaxed) >> bit & 1 != 0
+}
+
+/// FUN_1403bf2c0 / FUN_1403bf2e0 called by the engine itself (an event's
+/// start and end, a talk's): control bit `index` off or back on.
+pub fn set_control_off(index: u32, off: bool) {
+    if let Ok(mut c) = CONTROL_OFF.lock()
+        && let Some(word) = c.get_mut((index >> 5) as usize)
+    {
+        let bit = 1u32 << (index & 31);
+        if off {
+            *word |= bit;
+        } else {
+            *word &= !bit;
+        }
+    }
+}
+
 /// FUN_1403bf810: every control bit back on (an area starts).
 pub fn clear_control_off() {
     if let Ok(mut c) = CONTROL_OFF.lock() {
         *c = [0; 8];
     }
+    // A new area makes Sora anew: the scripts' state bits on him go.
+    set_player_state_word(0);
 }
 
 /// The host hands the scripts the progress flags (every tick it keeps them).

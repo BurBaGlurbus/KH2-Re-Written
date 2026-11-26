@@ -543,8 +543,15 @@ fn motion_loop_top(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
 fn set_flag(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let n = args[1].value;
-    if n >> 5 == 0 {
-        ctx.object(id)?.sys.flags |= 1 << (n & 31);
+    let sys = &mut ctx.object(id)?.sys;
+    match n >> 5 {
+        0 => sys.flags |= 1 << (n & 31),
+        // The next word is +0x124 (the state bits).
+        1 => sys.state_flags |= 1 << (n & 31),
+        _ => {}
+    }
+    if id == crate::world::PLAYER_OBJECT && n >> 5 == 1 {
+        crate::world::set_player_state_word(sys.state_flags);
     }
     Ok(())
 }
@@ -553,8 +560,14 @@ fn set_flag(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
 fn reset_flag(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let n = args[1].value;
-    if n >> 5 == 0 {
-        ctx.object(id)?.sys.flags &= !(1 << (n & 31));
+    let sys = &mut ctx.object(id)?.sys;
+    match n >> 5 {
+        0 => sys.flags &= !(1 << (n & 31)),
+        1 => sys.state_flags &= !(1 << (n & 31)),
+        _ => {}
+    }
+    if id == crate::world::PLAYER_OBJECT && n >> 5 == 1 {
+        crate::world::set_player_state_word(sys.state_flags);
     }
     Ok(())
 }
