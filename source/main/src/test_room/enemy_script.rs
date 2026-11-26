@@ -872,6 +872,12 @@ pub struct ScriptBrain {
     /// member's stand-in): party list entry and place, for the host to
     /// stand the member there.
     pub members_placed: Vec<(u32, Vec3)>,
+    /// Their headings, and the motions the script started on them (entry,
+    /// slot, blend), told by each stand-in's motion serial against the one
+    /// it had before the tick.
+    pub members_faced: Vec<(u32, f32)>,
+    pub members_motions: Vec<(u32, usize, f32)>,
+    member_serials: Vec<(u32, enemy::world::ObjId, u64)>,
     pub sora_faced: Option<f32>,
     /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
     pub sora_sysjumps: Vec<f32>,
@@ -1282,6 +1288,9 @@ impl ScriptBrain {
             sora_jumps: Vec::new(),
             sora_placed: None,
             members_placed: Vec::new(),
+            members_faced: Vec::new(),
+            members_motions: Vec::new(),
+            member_serials: Vec::new(),
             sora_faced: None,
             sora_sysjumps: Vec::new(),
             proxy_falling: false,
@@ -1476,6 +1485,17 @@ impl ScriptBrain {
                 self.world.member_stand_in(n, at, yaw, character);
             }
         }
+        self.member_serials = self
+            .world
+            .partner_proxy
+            .map(|id| (0, id))
+            .into_iter()
+            .chain(self.world.member_proxies.iter().copied())
+            .filter_map(|(n, id)| {
+                let o = self.world.objects.get(id as usize)?.as_ref()?;
+                Some((n, id, o.sys.motion.serial))
+            })
+            .collect();
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -2542,6 +2562,15 @@ impl ScriptBrain {
             return;
         }
         self.members_placed.append(&mut self.world.members_placed);
+        self.members_faced.append(&mut self.world.members_faced);
+        for (n, id, serial) in std::mem::take(&mut self.member_serials) {
+            if let Some(Some(o)) = self.world.objects.get(id as usize)
+                && o.sys.motion.serial != serial
+            {
+                self.members_motions
+                    .push((n, o.sys.motion.slot, o.sys.motion.blend));
+            }
+        }
         if let Some(p) = self.world.player_placed.take() {
             self.sora_placed = Some(p);
         }

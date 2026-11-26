@@ -844,6 +844,13 @@ impl Follower {
         });
     }
 
+    /// A script's motion start on the member (its stand-in's): the
+    /// controller plays `motion` of the member's set with `blend`; the
+    /// member's own choices go on after it.
+    pub fn play_motion(&mut self, motion: u16, blend: f32) {
+        self.request = Some(Request::start(motion, blend, None));
+    }
+
     /// The personality's follow distances and the member's highest jump
     /// (PRTY word 2).
     pub fn with_personality(mut self, personality: Personality) -> Self {

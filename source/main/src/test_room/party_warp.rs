@@ -157,12 +157,17 @@ pub fn tick(
     let blocked = battle_blocks(area.as_deref()) && game.party_state.party_battle.on;
     let trail: &Trail = &game.world_signals.party_trail;
     let mut warps = Vec::new();
+    let mut settled = Vec::new();
     for (i, m) in game.party.iter().enumerate().take(3) {
         let w = &mut game.world_signals.party_warp[i];
         if m.stored {
             continue;
         }
         w.tick();
+        // The warp state ends with the guard frames (kn::Friend +0xb8).
+        if w.settle(m.guard_frames <= 0.) {
+            settled.push(i);
+        }
         let at = to_world(m.follower.position);
         let dy = sora[1] - at[1];
         let (dx, dz) = (sora[0] - at[0], sora[2] - at[2]);
@@ -196,6 +201,10 @@ pub fn tick(
             w.warped();
             warps.push((i, to, k, forced));
         }
+    }
+    for i in settled {
+        let name = game.party[i].kind.name;
+        game.event(serde_json::json!({"event":"party_warp_end","tick":tick,"member":name}));
     }
     for m in &mut game.party {
         if m.guard_frames > 0. {

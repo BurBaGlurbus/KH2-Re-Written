@@ -1445,6 +1445,8 @@ pub struct World {
     pub player_placed: Option<crate::sysobj::Vec3>,
     /// The same for the party members' stand-ins: list entry and place.
     pub members_placed: Vec<(u32, crate::sysobj::Vec3)>,
+    /// And their headings (`obj_set_dir` on a member's stand-in).
+    pub members_faced: Vec<(u32, f32)>,
     pub player_faced: Option<f32>,
     /// `obj_sysjump` on Sora (1:128): the upward speed his fall starts at,
     /// for the host to carry out.
@@ -1551,6 +1553,7 @@ impl Default for World {
             player_scripted: false,
             player_placed: None,
             members_placed: Vec::new(),
+            members_faced: Vec::new(),
             player_faced: None,
             player_sysjump: None,
             hover_spec: [0.; 9],
@@ -1567,15 +1570,7 @@ impl World {
         if id == PLAYER_OBJECT && !self.player_scripted {
             self.player_placed = Some(p);
         }
-        let member = if self.partner_proxy == Some(id) {
-            Some(0)
-        } else {
-            self.member_proxies
-                .iter()
-                .find(|&&(_, o)| o == id)
-                .map(|&(n, _)| n)
-        };
-        if let Some(n) = member {
+        if let Some(n) = self.member_of(id) {
             self.members_placed.retain(|&(m, _)| m != n);
             self.members_placed.push((n, p));
         }
@@ -1586,6 +1581,22 @@ impl World {
         if id == PLAYER_OBJECT && !self.player_scripted {
             self.player_faced = Some(yaw);
         }
+        if let Some(n) = self.member_of(id) {
+            self.members_faced.retain(|&(m, _)| m != n);
+            self.members_faced.push((n, yaw));
+        }
+    }
+
+    /// The party list entry object `id` stands in for (`friend_get`'s
+    /// stand-ins), if any.
+    pub fn member_of(&self, id: ObjId) -> Option<u32> {
+        if self.partner_proxy == Some(id) {
+            return Some(0);
+        }
+        self.member_proxies
+            .iter()
+            .find(|&&(_, o)| o == id)
+            .map(|&(n, _)| n)
     }
 
     /// The C library's `rand()` (Microsoft's generator): 15 bits.

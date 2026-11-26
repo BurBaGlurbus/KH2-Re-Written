@@ -435,6 +435,8 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let jumps = std::mem::take(&mut a.sora_jumps);
         let placed = a.sora_placed.take();
         let members_placed = std::mem::take(&mut a.members_placed);
+        let members_faced = std::mem::take(&mut a.members_faced);
+        let members_motions = std::mem::take(&mut a.members_motions);
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         // FUN_1403aabe0's signals go to the mission's trigger 10.
@@ -460,6 +462,26 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 let tick = game.tick;
                 game.event(serde_json::json!({"event":"boss_member_placed","tick":tick,
                     "object":object,"member":n,"position":p}));
+            }
+        }
+        // `obj_set_dir` and motion starts on a member's stand-in: the member
+        // turns and plays the motion (its own set's slot).
+        for (n, yaw) in members_faced {
+            if let Some(m) = game.party.get_mut(n as usize).filter(|m| !m.stored) {
+                m.follower.yaw = yaw;
+            }
+        }
+        for (n, slot, blend) in members_motions {
+            if let Some(m) = game.party.get_mut(n as usize).filter(|m| !m.stored)
+                && let Ok(slot) = u16::try_from(slot)
+            {
+                let played = m.kind.motions.contains_key(&slot);
+                if played {
+                    m.follower.play_motion(slot, blend);
+                }
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"boss_member_motion","tick":tick,
+                    "object":object,"member":n,"slot":slot,"played":played}));
             }
         }
         if let Some(p) = placed {

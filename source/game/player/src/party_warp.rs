@@ -106,6 +106,10 @@ pub struct Member {
     pub since: i32,
     /// +0xe18 bit 15: 6:13 asked for a warp to the place nearest Sora.
     pub forced: bool,
+    /// +0xe18 bit 0: a warp is under way. It lasts while the member cannot
+    /// be hit (kn::Friend's +0xb8, FUN_1401b0280 -> FUN_1403d65a0: its 30
+    /// guard frames); then bits 0 and 15 clear (FUN_1401b15f0).
+    pub warping: bool,
 }
 
 /// What a warp place must pass (FUN_1401b3030), the host's part.
@@ -179,7 +183,7 @@ impl Member {
         roll: u32,
         ground: &dyn Ground,
     ) -> Option<usize> {
-        if trail.head < 0 || self.cool > 0. || self.lost < LOST || seen {
+        if self.warping || trail.head < 0 || self.cool > 0. || self.lost < LOST || seen {
             return None;
         }
         if self.forced {
@@ -204,6 +208,17 @@ impl Member {
         self.since += 1;
         self.lost = 0;
         self.cool = COOL;
-        self.forced = false;
+        self.warping = true;
+    }
+
+    /// FUN_1401b15f0 while a warp is under way: it ends (bits 0 and 15
+    /// clear) once the member can be hit again. True when it ended.
+    pub fn settle(&mut self, hittable: bool) -> bool {
+        if self.warping && hittable {
+            self.warping = false;
+            self.forced = false;
+            return true;
+        }
+        false
     }
 }
