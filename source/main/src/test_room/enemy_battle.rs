@@ -1656,6 +1656,7 @@ pub fn tick(
             a.facts.battle = true;
             a.facts.event_running = super::mickey::event_current(&game);
             a.facts.balloons = [(0, 0); 4];
+            a.facts.area_cost_rest = game.world_signals.area_cost_rest;
             for (slot, &b) in a
                 .facts
                 .balloons

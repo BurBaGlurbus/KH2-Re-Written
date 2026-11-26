@@ -263,6 +263,9 @@ pub struct WorldSignals {
     /// Each balloon still up and its window state (0 while it opens, 3 once
     /// its last page is read), for `method_message_is_end`.
     pub balloon_states: Vec<(u32, u8)>,
+    /// FUN_1403a1f50: the area's object budget left (`area_cost_rest`,
+    /// 1:197), as area_enemies.rs counts it.
+    pub area_cost_rest: f32,
     /// The Light Cycle's turn prompt task and this frame's HUD plays
     /// (light_cycle_race.rs).
     pub cycle_prompt: player::light_cycle::Prompt,

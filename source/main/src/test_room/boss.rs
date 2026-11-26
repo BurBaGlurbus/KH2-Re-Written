@@ -543,6 +543,13 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                     game.world_signals.balloon_states.push((words[2], 0));
                 }
                 "message_close" => game.world_signals.balloons.push((words[0], None)),
+                // 1:91 FUN_14042f9c0 -> FUN_1403d7e40: the object's +0xd70,
+                // which on Sora is his invulnerability frames (FUN_1403d65a0
+                // reads it, FUN_1403d4cc0 counts it down). [U] Another
+                // class's +0xd70 is not this; only Sora's is kept.
+                "obj_star" if target == Some(enemy::world::PLAYER_OBJECT) => {
+                    game.sora.vitals.invulnerable = f32::from_bits(words[1]).max(0.);
+                }
                 _ => {}
             }
             game.event(serde_json::json!({"event":"boss_presentation","tick":tick,

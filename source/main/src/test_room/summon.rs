@@ -905,6 +905,7 @@ pub fn tick(
         a.brain.facts = super::enemy_script::HostFacts {
             battle: super::second_deck::battle(game),
             balloons: [(0, 0); 4],
+            area_cost_rest: game.world_signals.area_cost_rest,
             drive_time: game.sora.player.drive.time,
             // FUN_1403de460 sets DAT_1409acdd7 for Peter Pan (0x132).
             tink: s.command == 0x132,

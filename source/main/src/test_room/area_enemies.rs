@@ -458,6 +458,31 @@ pub fn tick(
     super::enemy_target::tour_scan(&mut game);
     let tick = game.tick;
     gimmick_trace(&mut game, &gallery, tick);
+    // FUN_1403a1f50: the area's budget (DAT_142a0f7dc, ARD op 4, default
+    // 10000) less what its objects use (DAT_142a0f830): each object adds its
+    // objentry +0x54 as it is made (FUN_1403b3200) and takes it off as it
+    // goes (FUN_1403b2e10 / FUN_1403b4700). [U] The magic threads' costs
+    // (2:68 `trap_magic_set_cost`, FUN_1403c6130) are not counted, and only
+    // the room's battle actors are (not Sora or the party).
+    let used: u32 = gallery
+        .actors
+        .iter()
+        .filter(|a| {
+            a.battle
+                .as_ref()
+                .is_some_and(|b| b.brain.alive() && !b.brain.gone())
+        })
+        .map(|a| {
+            let id = gallery.catalog.entries[a.entry].object_id;
+            u32::from(area.source.object(id).map_or(0, |o| o.spawn_limit))
+        })
+        .sum();
+    game.world_signals.area_cost_rest = area.current.state.setup.capacity - used as f32;
+    if tick.is_multiple_of(300) {
+        game.event(serde_json::json!({"event":"area_cost","tick":tick,
+            "capacity":area.current.state.setup.capacity,"used":used,
+            "rest":area.current.state.setup.capacity - used as f32}));
+    }
     let here = (area.current.world, area.current.area);
     let load = area.loads;
     if state.placed != Some((here.0, here.1, load)) {

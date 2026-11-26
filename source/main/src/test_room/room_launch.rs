@@ -1302,6 +1302,7 @@ fn start_world_signals(
         mission_signals: Vec::new(),
         balloons: Vec::new(),
         balloon_states: Vec::new(),
+        area_cost_rest: AREA_CAPACITY,
         cycle_prompt: Default::default(),
         cycle_prompt_plays: Vec::new(),
         story_signals: Vec::new(),
@@ -2956,3 +2957,7 @@ pub fn main(args: Vec<PathBuf>, interactive: bool) -> std::process::ExitCode {
         }
     }
 }
+
+/// FUN_1403a2170's object budget before an area's op 4 sets it
+/// (DAT_1405b22e4).
+pub const AREA_CAPACITY: f32 = 10000.;

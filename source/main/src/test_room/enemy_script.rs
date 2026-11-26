@@ -141,6 +141,8 @@ pub struct HostFacts {
     /// The scripts' message balloons and their states (handle 0: none),
     /// for `method_message_is_end` (1:48).
     pub balloons: [(u32, u8); 4],
+    /// The area's object budget left (`area_cost_rest`, 1:197).
+    pub area_cost_rest: f32,
     /// Sora is off the ground (`obj_is_air` on him).
     pub player_air: bool,
     /// Sora's form or summon time (sheet +0x1b4).
@@ -221,6 +223,13 @@ impl Env for BrainEnv<'_> {
     }
     fn tutorial_open(&self) -> bool {
         self.facts.tutorial_open
+    }
+    fn service_value(&self, name: &'static str, _argument: i32) -> i32 {
+        match name {
+            // 1:197 FUN_14042e4d0: `(int)` the budget left.
+            "area_cost_rest" => self.facts.area_cost_rest as i32,
+            _ => 0,
+        }
     }
     fn message_state(&self, handle: u32) -> Option<u8> {
         self.facts
@@ -2134,7 +2143,8 @@ impl ScriptBrain {
                         | "camera_reset"
                         | "obj_show_picture"
                         | "message_open"
-                        | "message_close"),
+                        | "message_close"
+                        | "obj_star"),
                     object,
                     words,
                     ..
