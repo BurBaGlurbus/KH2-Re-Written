@@ -611,3 +611,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T880](T880-light-cycle-swing-reach.md) | Light Cycle: the swing's reach in Sora's frame, +0xb50 is the stick's x (left swing needs the stick held left), an aimed-swing test aid; 3 riders down, no clear yet (#169) | PARTIAL. |
 | [T881](T881-event-follow-player-unhandled-kinds.md) | Cutscenes: the 17 unplayed kinds sorted (6 unused, 5 with nothing to play, 5 need missing systems); SeqFollowPlayer 0x4A played (#177) | PASS for 0x4A. |
 | [T882](T882-light-cycle-press-lean-try.md) | Light Cycle: leaning only on the swing press tried (0 riders) and dropped (#169) | FAIL for the try. |
+| [T883](T883-final-ride-unforced-run.md) | Final ride: Laser / Drain / Megalaser only, 12000 ticks: 3 Megalasers, no part broke (#171) | FAIL for the unforced run. |
