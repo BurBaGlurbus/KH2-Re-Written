@@ -1,7 +1,8 @@
 //! Research probe: every field gimmick (an `F_` model) placed in the areas'
 //! spawn sets (`ard/us/<world><area>.ard`, BAR type 12), with the areas it
 //! stands in. Prints counts only; with a model named, also the spawn sets
-//! (`<area>/<set name>`) that place it.
+//! (`<area>/<set name>`) that place it. A name ending in `*` is a prefix (any
+//! model, not only `F_`), and a fourth argument keeps one area (`hb22`).
 use data::{ard, bar, objentry, path_lookup::Library, probe_source::ProbeSource};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,11 +14,21 @@ const WORLDS: [&str; 19] = [
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if !(2..=3).contains(&args.len()) {
-        return Err("usage: gimmick_census <Steam-root> <manifest> [<model>]".into());
+    if !(2..=4).contains(&args.len()) {
+        return Err("usage: gimmick_census <Steam-root> <manifest> [<model>[*] [<area>]]".into());
     }
     let wanted = args.get(2).map(|m| m.to_string_lossy().into_owned());
+    let only = args.get(3).map(|m| m.to_string_lossy().into_owned());
+    let matches = |model: &str| match wanted.as_deref() {
+        Some(w) => match w.strip_suffix('*') {
+            Some(prefix) => model.starts_with(prefix),
+            None => model == w,
+        },
+        None => false,
+    };
     let mut sets: Vec<String> = Vec::new();
+    // For the named model: (point kind, point flags, spawn type) -> count.
+    let mut shapes: BTreeMap<(u8, u8, u8), usize> = BTreeMap::new();
     let source = ProbeSource::bind_session(&args[0], &args[1])?;
     source.verify_session()?;
     let mut library = Library::open(&source)?;
@@ -52,7 +63,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let model = String::from_utf8_lossy(&o.model_name)
                             .trim_end_matches('\0')
                             .to_string();
-                        if !model.starts_with("F_") {
+                        if !model.starts_with("F_") && !matches(&model) {
                             continue;
                         }
                         let row =
@@ -61,10 +72,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .or_insert((o.object_type, 0, Vec::new()));
                         row.1 += 1;
                         let here = format!("{world}{area:02}");
-                        if wanted.as_deref() == Some(model.as_str()) {
+                        if matches(&model) && only.as_deref().is_none_or(|a| a == here) {
                             let set = String::from_utf8_lossy(&entry.name_bytes)
                                 .trim_end_matches('\0')
                                 .to_string();
+                            *shapes
+                                .entry((point.kind, point.flags, e.spawn_type))
+                                .or_default() += 1;
                             let at = format!("{here}/{set}");
                             if !sets.contains(&at) {
                                 sets.push(at);
@@ -89,6 +103,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(model) = wanted {
         println!("{model} spawn sets: {}", sets.join(" "));
+        println!("{model} (point kind, point flags, spawn type) counts: {shapes:?}");
         // The area programs (type 13 `map` / `btl` / `evt`) that name
         // those sets, by the set's tag in a command's words.
         let mut named = Vec::new();
