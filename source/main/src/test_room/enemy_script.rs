@@ -51,6 +51,9 @@ pub struct BrainFx {
     pub key_base: u64,
     /// Handle -> (effect key, tick asked for).
     handles: std::collections::HashMap<u32, (u64, u64)>,
+    /// Handle -> the object whose effect list (obj+0x80, FUN_1402c6b30's
+    /// container) holds it, until `obj_effect_kill_all` empties the list.
+    lists: std::collections::HashMap<u32, u32>,
     /// Handle -> where the effect started (scene frame): its position
     /// until the room's effect update tracks it (the exe places an effect
     /// as it starts it, so `effect_pos` a frame later is already there).
@@ -2034,6 +2037,7 @@ impl ScriptBrain {
                         } else {
                             let key = self.fx.key_base | u64::from(handle);
                             self.fx.handles.insert(handle, (key, self.fx.tick));
+                            self.fx.lists.insert(handle, object);
                             // [I] Bound to the brain's own root when it or its
                             // own object starts it; another object's effect
                             // starts where that object stands.
@@ -2063,6 +2067,7 @@ impl ScriptBrain {
                 Event::MotionEffect { object, id, handle } if self.fx.drawn => {
                     let key = self.fx.key_base | u64::from(handle);
                     self.fx.handles.insert(handle, (key, self.fx.tick));
+                    self.fx.lists.insert(handle, object);
                     let (bound, at) = if object == self.object.id {
                         (self.fx.anchor, None)
                     } else {
@@ -2103,6 +2108,34 @@ impl ScriptBrain {
                         self.fx
                             .calls
                             .push((self.object.id, player::magic::Fx::Unbind(key)));
+                    }
+                }
+                // 1:349 FUN_14042d690 -> FUN_1402c6490: every element of the
+                // object's effect list is killed (FUN_1402be8a0, as 0:51
+                // kills one) and the list emptied; an unbound element
+                // (obj_effect_unbind clears only its bit 0) is still in it.
+                // [U] The fade of an element's sound (+0x60, FUN_1401de500
+                // over 0x78 frames) is not carried out.
+                Event::Service {
+                    name: "obj_effect_kill_all",
+                    object: Some(object),
+                    ..
+                } if self.fx.drawn => {
+                    let mut listed: Vec<u32> = self
+                        .fx
+                        .lists
+                        .iter()
+                        .filter(|&(_, &by)| by == object)
+                        .map(|(&h, _)| h)
+                        .collect();
+                    listed.sort_unstable();
+                    for handle in listed {
+                        self.fx.lists.remove(&handle);
+                        if let Some(&(key, _)) = self.fx.handles.get(&handle) {
+                            self.fx
+                                .calls
+                                .push((self.object.id, player::magic::Fx::Kill(key)));
+                        }
                     }
                 }
                 Event::Voice { id, arg, .. } => self.voices.push((id, arg)),

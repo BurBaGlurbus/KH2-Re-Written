@@ -1504,7 +1504,7 @@ fn sora_takes_hit(
         }
         event(
             log,
-            serde_json::json!({"event":"gallery_sora_hit","tick":tick,"actor":actor.id,"atkp":atkp,"damage":damage,"counted":counted,"hp":vitals.hp,"step":row}),
+            serde_json::json!({"event":"gallery_sora_hit","tick":tick,"actor":actor.id,"atkp":atkp,"damage":damage,"counted":counted,"hp":vitals.hp,"step":row,"group":group,"script":script_slot.is_some()}),
         );
         // FUN_1403d1730 ends with the owner's vt+0xe0 (OBJ_ATTACK).
         if !direct {
