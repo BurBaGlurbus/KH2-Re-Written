@@ -61,7 +61,7 @@ T865 has the states. These rounds read the rest:
 - [I] The view's frame is taken as the rail's: the ship's offset lives there.
 - [I] The prize generator's first value is 1. DAT_140783ca0's seed was not traced.
 - [I] The heal factor's +0x30 stat is taken as 0 (factor 1).
-- [I] The pool's size is taken as 272 (256 in flight).
+- The pool's size, taken as 272 (256 in flight), is FUN_14020dea0's 0x110 (T868).
 - [U] The ship's share that trades kinds (FUN_140225e20 / FUN_140226080) and the special homing reach (flag 8, state 3) are not built.
 - [U] The four-place trail and FUN_140207c30's medal-ten sounds are not built.
 

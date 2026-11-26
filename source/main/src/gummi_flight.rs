@@ -1605,8 +1605,7 @@ fn destroyed_count(f: &Flight) -> u32 {
 }
 
 /// The most prizes in flight at once: the pool keeps 16 back (FUN_14020d560
-/// needs more than 16 free). [I] The pool's size (+0xbafc / 0xb0 entries)
-/// is taken as 272.
+/// needs more than 16 free) of its 0x110 (FUN_14020dea0).
 const PRIZES_AT_ONCE: usize = 256;
 /// The prizes' pick-up sounds (FUN_14020e260 case 4): a medal se997 #71
 /// (0xf36cf), a heal #72 (0xf36d0).
