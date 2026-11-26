@@ -675,6 +675,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
+    // The scripted enemies' models, posed in their sets' first motion.
+    let enemy_models = enemy_models(&source, &mut library, &programs);
+    eprintln!("Gummi enemy models: {:?}", {
+        let mut ids: Vec<_> = enemy_models.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    });
     let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
     let missile = missile_bytes
         .as_deref()
@@ -697,6 +704,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (Gummi flight; rewrite)",
         move |app| {
+            app.insert_resource(EnemyModels(enemy_models))
+                .insert_resource(DrawnEnemies::default());
             app.insert_resource(Flight {
                 route,
                 level,
@@ -747,7 +756,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .add_systems(Startup, setup)
             .add_systems(FixedUpdate, tick)
             .add_systems(PreUpdate, read_input)
-            .add_systems(Update, (present, finish).chain());
+            .add_systems(Update, (present, draw_enemies, finish).chain());
             // The 2D layer (nothing yet) over the 3D scene, not clearing it.
             visual::overlay::configure_camera(app.world_mut(), 1, true);
             if autoplaying {
@@ -1025,4 +1034,123 @@ fn gun_aim(
         .sqrt()
         .max(f32::MIN_POSITIVE);
     Some((std::array::from_fn(|k| at[k] + muzzle[k]), d.map(|c| c / n)))
+}
+
+/// The enemies' posed models by object id (`50gumientry.bin`'s model and
+/// motion set; `obj/<model>.mdlx`, its set's first motion that has one).
+#[derive(Resource)]
+struct EnemyModels(
+    std::collections::HashMap<i32, std::sync::Arc<crate::test_room::skateboard_room::PosedModel>>,
+);
+
+/// The drawn enemies: enemy index -> its holder entity.
+#[derive(Resource, Default)]
+struct DrawnEnemies(std::collections::HashMap<usize, Entity>);
+
+/// The models of the objects whose scripts run (the enemies that move and
+/// leave; the standing ones are not drawn yet).
+fn enemy_models(
+    source: &ProbeSource,
+    library: &mut Library,
+    programs: &std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>>,
+) -> std::collections::HashMap<i32, std::sync::Arc<crate::test_room::skateboard_room::PosedModel>> {
+    let mut out = std::collections::HashMap::new();
+    let Some(objects) = library
+        .read("50gumientry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok())
+    else {
+        return out;
+    };
+    let name = |b: &[u8]| {
+        String::from_utf8_lossy(b)
+            .trim_end_matches('\0')
+            .to_string()
+    };
+    for &id in programs.keys() {
+        let Some(o) = objects.iter().find(|o| o.object_id as i32 == id) else {
+            continue;
+        };
+        let (model, set) = (name(&o.model_name), name(&o.animation_name));
+        if let Some(posed) = (0..8).find_map(|slot| {
+            crate::test_room::skateboard_room::posed_model(source, &model, &set, slot)
+        }) {
+            out.insert(id, std::sync::Arc::new(posed));
+        }
+    }
+    out
+}
+
+/// Draws the scripted enemies that are there: made when one appears, moved
+/// to its place and turned to its facing each frame (enemyparam's scale),
+/// removed once destroyed or gone. [I] The model's front is taken as its
+/// +Z in the scene (the exe's -Z, where G_EX200's guns point).
+#[allow(clippy::too_many_arguments)]
+fn draw_enemies(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    flight: Res<Flight>,
+    models: Res<EnemyModels>,
+    mut drawn: ResMut<DrawnEnemies>,
+    mut holders: Query<&mut Transform>,
+) {
+    let live: std::collections::HashMap<usize, [f32; 3]> = flight
+        .scripted
+        .iter()
+        .map(|(k, s)| (*k, s.state.facing))
+        .collect();
+    drawn.0.retain(|k, entity| {
+        let keep = live.contains_key(k)
+            && flight
+                .script
+                .enemies
+                .get(*k)
+                .is_some_and(|e| !e.destroyed() && !e.gone);
+        if !keep {
+            commands.entity(*entity).despawn();
+        }
+        keep
+    });
+    for (&k, facing) in &live {
+        let Some(e) = flight.script.enemies.get(k) else {
+            continue;
+        };
+        if e.destroyed() || e.gone {
+            continue;
+        }
+        let at = to_scene(e.position);
+        let d = to_scene(*facing);
+        let rotation = if d.length_squared() > 1e-6 {
+            Transform::default()
+                .looking_to(-d.normalize(), Vec3::Y)
+                .rotation
+        } else {
+            Quat::IDENTITY
+        };
+        let transform = Transform::from_translation(at)
+            .with_rotation(rotation)
+            .with_scale(Vec3::splat(e.scale.max(0.01)));
+        if let Some(&entity) = drawn.0.get(&k) {
+            if let Ok(mut t) = holders.get_mut(entity) {
+                *t = transform;
+            }
+            continue;
+        }
+        let Some(model) = models.0.get(&e.object) else {
+            continue;
+        };
+        let holder = commands.spawn((transform, Visibility::default())).id();
+        crate::test_room::spawn_model(
+            &mut commands,
+            &model.model,
+            &model.pose,
+            holder,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+        );
+        drawn.0.insert(k, holder);
+    }
 }
