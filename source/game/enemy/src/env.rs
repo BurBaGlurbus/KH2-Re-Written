@@ -475,6 +475,11 @@ pub trait Env {
     fn partner(&self) -> Option<(crate::sysobj::Vec3, f32, u16)> {
         None
     }
+    /// Party list entry `n` (FUN_1403c3270(n)), as [`Self::partner`] is
+    /// entry 0.
+    fn party_member(&self, n: u32) -> Option<(crate::sysobj::Vec3, f32, u16)> {
+        if n == 0 { self.partner() } else { None }
+    }
     /// How many ticks the camera `name` of object entry `entry` runs (its
     /// archive's BAR type 22 entry, to its EndFrame), when the host has it.
     fn object_camera_ticks(&self, _entry: u32, _name: [u8; 4]) -> Option<f32> {

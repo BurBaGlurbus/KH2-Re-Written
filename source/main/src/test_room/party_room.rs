@@ -795,6 +795,7 @@ pub fn room_loaded(game: &mut Game) {
         m.weapon_draw = Default::default();
     }
     game.sora.player.room_loaded();
+    super::party_warp::room_loaded(game);
 }
 
 /// The members stand in the order of `world`'s table (FUN_1403e3680: party

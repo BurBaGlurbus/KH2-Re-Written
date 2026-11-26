@@ -564,6 +564,24 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                         _ => {}
                     }
                 }
+                // 10:56 / 10:57 / 6:13: the party's warp trail
+                // (party_warp.rs); the place is the engine's (x, -y, -z
+                // for the room's).
+                "friend_add_warp_point" | "friend_invalidate_warp_point" => {
+                    let f = |k: usize| f32::from_bits(words[k]);
+                    let radius = (name == "friend_invalidate_warp_point")
+                        .then_some(f32::from_bits(words[0]));
+                    game.world_signals
+                        .warp_calls
+                        .push(super::room_state::WarpCall::Point(
+                            [f(1), -f(2), -f(3)],
+                            radius,
+                        ));
+                }
+                "friend_force_warp" if words[4] > 0 => game
+                    .world_signals
+                    .warp_calls
+                    .push(super::room_state::WarpCall::Force(words[4] as usize - 1)),
                 "obj_star" if target == Some(enemy::world::PLAYER_OBJECT) => {
                     game.sora.vitals.invulnerable = f32::from_bits(words[1]).max(0.);
                 }

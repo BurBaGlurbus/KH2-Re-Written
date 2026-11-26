@@ -33,6 +33,7 @@ pub mod party_motion;
 pub mod party_roster;
 pub mod party_spell;
 pub mod party_style;
+pub mod party_warp;
 pub mod pearl;
 pub mod player_class;
 pub mod ptya;

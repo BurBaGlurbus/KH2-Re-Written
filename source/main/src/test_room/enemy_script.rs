@@ -190,6 +190,9 @@ pub struct HostFacts {
     /// The first party member: where it stands, its heading and its
     /// character id ([`Env::partner`]).
     pub partner: Option<(Vec3, f32, u16)>,
+    /// The party members after the first, in the list's order (entries 1
+    /// and 2, [`Env::party_member`]).
+    pub party_rest: [Option<(Vec3, f32, u16)>; 2],
     /// A system tutorial window is open (DAT_142a16328, native 1:301).
     pub tutorial_open: bool,
     /// An event is current (DAT_142a11478, FUN_1403ac220): `event_is_exec`
@@ -406,6 +409,12 @@ impl Env for BrainEnv<'_> {
     }
     fn partner(&self) -> Option<(Vec3, f32, u16)> {
         self.facts.partner
+    }
+    fn party_member(&self, n: u32) -> Option<(Vec3, f32, u16)> {
+        match n {
+            0 => self.facts.partner,
+            n => *self.facts.party_rest.get(n as usize - 1)?,
+        }
     }
     fn player_motion_pulses(&self) -> Option<u8> {
         self.facts.player_pulses
@@ -1455,6 +1464,13 @@ impl ScriptBrain {
         {
             self.world.partner_stand_in(at, yaw, character);
         }
+        for (n, _) in self.world.member_proxies.clone() {
+            if let Some(Some((at, yaw, character))) =
+                self.facts.party_rest.get(n as usize - 1).copied()
+            {
+                self.world.member_stand_in(n, at, yaw, character);
+            }
+        }
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -2159,7 +2175,10 @@ impl ScriptBrain {
                         | "message_close"
                         | "obj_star"
                         | "camera_warp"
-                        | "friend_set_target"),
+                        | "friend_set_target"
+                        | "friend_add_warp_point"
+                        | "friend_invalidate_warp_point"
+                        | "friend_force_warp"),
                     object,
                     words,
                     ..

@@ -1714,6 +1714,16 @@ pub fn tick(
                     u16::from(m.kind.character),
                 )
             });
+            // FUN_1403c3270(n): the list's later entries, in its order.
+            a.facts.party_rest = [1, 2].map(|n| {
+                game.party.get(n).filter(|m| !m.stored).map(|m| {
+                    (
+                        m.follower.position,
+                        m.follower.yaw,
+                        u16::from(m.kind.character),
+                    )
+                })
+            });
             a.facts.partner_obj = game
                 .party
                 .first()

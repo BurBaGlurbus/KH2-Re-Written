@@ -382,9 +382,6 @@ forward_traps! {
     friend_set_special_command = "obj_set_special_command", Some(0), None, None;
     friend_reset_special_command = "obj_reset_special_command", Some(0), None, None;
     friend_disable_follow = "friend_disable_follow_player", Some(0), None, None;
-    friend_invalidate_warp = "friend_invalidate_warp_point", None, None, Some(0);
-    friend_add_warp = "friend_add_warp_point", None, None, Some(0);
-    friend_force_warp = "friend_force_warp", Some(0), None, None;
     friend_link_magic = "friend_link_magic", Some(0), Some(1), None;
     player_capture_form = "player_capture_form", None, None, None;
     player_capture_form_end = "player_capture_form_end", None, None, None;
@@ -477,17 +474,90 @@ fn play_se_loop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 
 /// 6:14 FUN_14053e600 -> FUN_1403c3270(n): party list entry `n`
 /// (DAT_142a239b0). The first (`n` 0) is the host's first party member, its
-/// stand-in ([`crate::world::World::partner_stand_in`]); [U] the others are
-/// not kept: 0.
+/// stand-in ([`crate::world::World::partner_stand_in`]), the others theirs
+/// ([`crate::world::World::member_stand_in`]); 0 past the list's end.
 fn friend_get(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let handle = match (args[0].as_int(), ctx.env.partner()) {
-        (0, Some((at, yaw, character))) => {
-            crate::world::object_handle(ctx.world.partner_stand_in(at, yaw, character))
+    let n = args[0].as_int();
+    let member = u32::try_from(n)
+        .ok()
+        .and_then(|n| Some((n, ctx.env.party_member(n)?)));
+    let handle = match member {
+        Some((n, (at, yaw, character))) => {
+            crate::world::object_handle(ctx.world.member_stand_in(n, at, yaw, character))
         }
-        _ => 0,
+        None => 0,
     };
     args[0] = Slot::address(handle);
     Ok(())
+}
+
+/// The warp-point calls, for the host's party: 10:56 FUN_1405371f0 ->
+/// FUN_1401b4f00 (the place and a radius), 10:57 FUN_140537260 ->
+/// FUN_1401b1b10 (the place), each lane that is not a number read as 0;
+/// 6:13 FUN_14053e5e0 -> FUN_1401b48d0 on a member. Words: 0 the radius,
+/// 1..3 the place, 4 the party list entry + 1 the object stands in for (0
+/// none).
+fn warp_call(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &Args,
+    name: &'static str,
+) -> Result<(), Fault> {
+    let mut words = [0u32; 8];
+    let (object, vector) = if name == "friend_force_warp" {
+        let object = object_of(ctx, m, args[0].value);
+        let world = &ctx.world;
+        let entry = object.and_then(|id| {
+            if world.partner_proxy == Some(id) {
+                return Some(0);
+            }
+            world
+                .member_proxies
+                .iter()
+                .find(|&&(_, o)| o == id)
+                .map(|&(n, _)| n)
+        });
+        words[4] = entry.map_or(0, |n| n + 1);
+        (object, None)
+    } else {
+        let mut v = read_native(ctx, m, args[0].value)?;
+        for x in &mut v {
+            if x.is_nan() {
+                *x = 0.;
+            }
+        }
+        if name == "friend_invalidate_warp_point" {
+            words[0] = args[1].as_float().to_bits();
+        }
+        for k in 0..3 {
+            words[1 + k] = v[k].to_bits();
+        }
+        (None, Some(v))
+    };
+    ctx.world.events.push(Event::Service {
+        name,
+        object,
+        other: None,
+        words,
+        vector,
+    });
+    Ok(())
+}
+
+fn friend_invalidate_warp(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_invalidate_warp_point")
+}
+
+fn friend_add_warp(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_add_warp_point")
+}
+
+fn friend_force_warp(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_force_warp")
 }
 
 /// 10:14 FUN_140536750 -> FUN_1401b8070(member, mode, place): the member's

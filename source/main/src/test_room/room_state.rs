@@ -244,6 +244,14 @@ pub struct ActorState {
     pub actor_scan: HashMap<u64, (u64, f32)>,
 }
 
+/// A script's call on the party's warp trail (10:56, 10:57, 6:13).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WarpCall {
+    /// Room coordinates (scene), and 10:56's radius.
+    Point([f32; 3], Option<f32>),
+    Force(usize),
+}
+
 /// The area's and the story's signals: gates, the world menu, answers, doors, zones and resumes.
 pub struct WorldSignals {
     /// A gate's reaction was taken: `LoadedArea::gates` index.
@@ -263,6 +271,13 @@ pub struct WorldSignals {
     /// Each balloon still up and its window state (0 while it opens, 3 once
     /// its last page is read), for `method_message_is_end`.
     pub balloon_states: Vec<(u32, u8)>,
+    /// The scripts' warp-point calls this tick (`party_warp::tick` takes
+    /// them): a place pushed (radius `None`), a place with its radius, or a
+    /// member's forced warp (party list entry).
+    pub warp_calls: Vec<WarpCall>,
+    /// The party's warp trail (DAT_140ad6ae0) and each slot's part of it.
+    pub party_trail: player::party_warp::Trail,
+    pub party_warp: [player::party_warp::Member; 3],
     /// FUN_1403a1f50: the area's object budget left (`area_cost_rest`,
     /// 1:197), as area_enemies.rs counts it.
     pub area_cost_rest: f32,

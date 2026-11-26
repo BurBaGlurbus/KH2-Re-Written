@@ -100,6 +100,7 @@ pub mod party_hit_tour;
 pub mod party_items_tour;
 pub mod party_limit;
 pub mod party_room;
+pub mod party_warp;
 pub mod perf_overlay;
 pub mod prize_room;
 pub mod reaction_command;

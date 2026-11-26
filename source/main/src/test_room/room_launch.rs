@@ -44,10 +44,10 @@ use super::{
     item_room, journal_model, journal_tour, level_growth, light_cycle_race, limit_form_tour,
     limit_tour, magic_room, magic_tour, menu_friend, mickey, minigame_room, mission_choice,
     move_runner, outfit, party_anim_tour, party_camp_tour, party_change, party_hit_tour,
-    party_items_tour, party_room, perf_overlay, piece, pooh_room, prize_room, reaction_command,
-    rival, room_planes, room_touch, sephiroth, settings_room, shop_room, skateboard_room,
-    soak_tour, spell_fx, spot_sounds, status_forms, story_events, struggle_orbs, summon,
-    summon_picture, summon_tour, tutorial_pause, unlock_all, voice_partner, wall_hit,
+    party_items_tour, party_room, party_warp, perf_overlay, piece, pooh_room, prize_room,
+    reaction_command, rival, room_planes, room_touch, sephiroth, settings_room, shop_room,
+    skateboard_room, soak_tour, spell_fx, spot_sounds, status_forms, story_events, struggle_orbs,
+    summon, summon_picture, summon_tour, tutorial_pause, unlock_all, voice_partner, wall_hit,
     world_menu_room,
 };
 use crate::load_timer::LoadTimer;
@@ -1304,6 +1304,9 @@ fn start_world_signals(
         mission_signals: Vec::new(),
         balloons: Vec::new(),
         balloon_states: Vec::new(),
+        warp_calls: Vec::new(),
+        party_trail: Default::default(),
+        party_warp: Default::default(),
         area_cost_rest: AREA_CAPACITY,
         cycle_prompt: Default::default(),
         cycle_prompt_plays: Vec::new(),
@@ -2817,6 +2820,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             field_tutorial::tick,
                             area_reset::tick,
                             party_change::tick,
+                            party_warp::tick,
                         )
                             .chain()
                             .in_set(RoomSet::FieldObjects),

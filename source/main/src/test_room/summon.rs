@@ -936,6 +936,7 @@ pub fn tick(
             player_obj: None,
             partner_obj: None,
             partner: None,
+            party_rest: [None; 2],
             tutorial_open: false,
             event_running: super::mickey::event_current(game),
             player_pulses: None,

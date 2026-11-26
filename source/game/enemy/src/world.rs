@@ -1336,6 +1336,9 @@ pub struct World {
     /// a script searches for its character ([`Env::partner`]); the host
     /// places it every tick.
     pub partner_proxy: Option<ObjId>,
+    /// Stand-ins for the party members after the first (list entry, object),
+    /// made when a script asks for one (`friend_get`); the host places them.
+    pub member_proxies: Vec<(u32, ObjId)>,
     /// Stand-ins for the weapons (+0xd60 slots) of Sora and the partner
     /// stand-in, made when a script asks for one (`party_get_weapon`):
     /// owner, slot, object.
@@ -1504,6 +1507,7 @@ impl Default for World {
             bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
+            member_proxies: Vec::new(),
             weapon_proxies: Vec::new(),
             capture_holds: Default::default(),
             camera_event: None,
@@ -1598,7 +1602,27 @@ impl World {
     /// with its character, where the host has it. [U] What scripts do to it
     /// (moves, motions, hooks) does not reach the member.
     pub fn partner_stand_in(&mut self, at: crate::sysobj::Vec3, yaw: f32, character: u16) -> ObjId {
-        if let Some(id) = self.partner_proxy
+        self.member_stand_in(0, at, yaw, character)
+    }
+
+    /// Party list entry `n`'s stand-in: the first is
+    /// [`Self::partner_proxy`], the others [`Self::member_proxies`].
+    pub fn member_stand_in(
+        &mut self,
+        n: u32,
+        at: crate::sysobj::Vec3,
+        yaw: f32,
+        character: u16,
+    ) -> ObjId {
+        let kept = if n == 0 {
+            self.partner_proxy
+        } else {
+            self.member_proxies
+                .iter()
+                .find(|&&(m, _)| m == n)
+                .map(|&(_, id)| id)
+        };
+        if let Some(id) = kept
             && let Some(Some(o)) = self.objects.get_mut(id as usize)
         {
             o.sys.position = at;
@@ -1617,7 +1641,12 @@ impl World {
             self.objects.resize_with(id as usize + 1, || None);
         }
         self.objects[id as usize] = Some(Box::new(o));
-        self.partner_proxy = Some(id);
+        if n == 0 {
+            self.partner_proxy = Some(id);
+        } else {
+            self.member_proxies.retain(|&(m, _)| m != n);
+            self.member_proxies.push((n, id));
+        }
         id
     }
 
