@@ -610,3 +610,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T875](T875-event-opcode-census.md) | Cutscenes: 951 installed events decode with no raw opcode; 17 decoded command kinds are never acted on by the player (#177) | PARTIAL. |
 | [T880](T880-light-cycle-swing-reach.md) | Light Cycle: the swing's reach in Sora's frame, +0xb50 is the stick's x (left swing needs the stick held left), an aimed-swing test aid; 3 riders down, no clear yet (#169) | PARTIAL. |
 | [T881](T881-event-follow-player-unhandled-kinds.md) | Cutscenes: the 17 unplayed kinds sorted (6 unused, 5 with nothing to play, 5 need missing systems); SeqFollowPlayer 0x4A played (#177) | PASS for 0x4A. |
+| [T882](T882-light-cycle-press-lean-try.md) | Light Cycle: leaning only on the swing press tried (0 riders) and dropped (#169) | FAIL for the try. |
