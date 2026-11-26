@@ -38,6 +38,8 @@ const FLASH_CATEGORY: u64 = 0x2_0000_0000;
 const POINTS_HANDLE: u64 = 2;
 const LASERS_HANDLE: u64 = 3;
 const RINGS_HANDLE: u64 = 4;
+/// The clear sequence's goal effect (element 0x33).
+const GOAL_HANDLE: u64 = 5;
 const SHOT_HANDLES: u64 = 0x1_0000_0000;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
 
@@ -138,6 +140,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
     let view = effects::view(view.eye, view.look);
     let mut step = Step::default();
     shots(f, &mut fx, &mut ffx, &mut step);
+    goal(f, &mut fx, &ffx, &mut step, &matrix);
     let FlightFx { prizes, rng, .. } = &mut *ffx;
     if let Some((dpd, sprites, mask)) = prizes.as_ref() {
         let mut order: Vec<usize> = (0..f.prizes.len()).collect();
@@ -269,6 +272,43 @@ fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) 
         if let Some(i) = fx.instance_mut(handle) {
             i.world = at(p);
         }
+    }
+}
+
+/// FUN_140210730's goal effect: element 0x33 started in state 0, then
+/// placed each tick at (0, 0, ahead) in the rail frame with the frame's
+/// turn and scale 0.5 (FUN_140210d30).
+fn goal(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+) {
+    let Some(pax) = ffx.pax.as_ref() else {
+        return;
+    };
+    if std::mem::take(&mut f.goal_effect_start) {
+        let id = gummi::goal::EFFECT_ELEMENT;
+        fx.start(
+            GOAL_HANDLE,
+            pax,
+            Start::Object { actor: 0, id },
+            |_: usize, _: i16| None,
+            step,
+        );
+    }
+    if let Some(ahead) = f.goal_effect.take()
+        && let Some(i) = fx.instance_mut(GOAL_HANDLE)
+    {
+        let s = gummi::goal::EFFECT_SCALE;
+        let mut m = ::effect::math::IDENTITY;
+        for (row, axis) in m.iter_mut().zip(matrix).take(3) {
+            *row = [axis[0] * s, axis[1] * s, axis[2] * s, 0.];
+        }
+        let p = in_frame(matrix, [0., 0., ahead]);
+        m[3] = [p[0], p[1], p[2], 1.];
+        i.world = m;
     }
 }
 

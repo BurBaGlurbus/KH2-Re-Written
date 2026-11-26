@@ -197,6 +197,8 @@ pub struct Ship {
     pub damage_taken: i32,
     /// obj+0x570: the HP, when the ship's blueprint was read.
     pub hp: Option<Hp>,
+    /// Flag 0x400000, set at the goal: enemy shots do nothing.
+    pub goal_guard: bool,
 }
 
 /// The ship's HP (obj+0x570 + 8 / +0xc).
@@ -277,15 +279,43 @@ impl Ship {
         self.state = State::Playing;
     }
 
+    /// FUN_1402104b0 at the goal: unless the ship is destroyed, flags
+    /// 0x400000 (hits do nothing, FUN_1401ff340) and 0x200000
+    /// (FUN_1401ff830).
+    pub fn guard_for_goal(&mut self) {
+        if self.state != State::Dead {
+            self.goal_guard = true;
+        }
+    }
+
+    /// FUN_1401ffc00: the goal state (3). [U] A ship in the knock-back's
+    /// state 5 first recovers (FUN_140200150); the rewrite has no state 5.
+    pub fn reach_goal(&mut self) {
+        if self.state == State::Playing {
+            self.state = State::Goal;
+        }
+    }
+
     /// FUN_1401fd1e0 case 2 for one tick with default stats (speed and
     /// dodge stat 0, no slow-down source) in field mode 0: the dodge
     /// (FUN_1401fe860), the move (FUN_1401ffe80) into the box
     /// (FUN_1401e9b00), the bank (FUN_1401fd930), the roll (FUN_1401fda40)
     /// and the invincibility clock; then the field's z decay (FUN_1401e94a0).
+    ///
+    /// In the goal state (case 3) the stick and buttons are not read; the
+    /// ship first glides back toward the box's middle (field +0x80 negated,
+    /// normalised, times dt · min(1.5, length / 50), through FUN_1401e9b00),
+    /// then the dodge's fall-off, the bank and the roll run as in play.
     pub fn tick(&mut self, p: &PlayerParam, pad: &Pad, dt: f32) {
-        if self.state != State::Playing {
-            return;
-        }
+        let idle = Pad::default();
+        let pad = match self.state {
+            State::Playing => pad,
+            State::Goal => {
+                self.glide_home(dt);
+                &idle
+            }
+            _ => return,
+        };
         // FUN_1401fe860: a dodge starts on the back button.
         if pad.pressed & button::DODGE != 0 && !self.dodging {
             let k = stat_factor(0., 0., 3.);
@@ -399,7 +429,7 @@ impl Ship {
     /// [U] The shield blocks (FUN_1401ffae0/af0), flags 0x400000 / 0x40000
     /// / 0x10 and the HP's hit kinds are not modelled. True when it struck.
     pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
-        if self.invincible > 0. {
+        if self.invincible > 0. || self.goal_guard {
             return false;
         }
         self.invincible = p.hit_invincible;
@@ -412,6 +442,19 @@ impl Ship {
             self.state = State::Dead;
         }
         true
+    }
+
+    /// FUN_1401fd1e0 case 3's glide (DAT_1405b532c 50, DAT_1405b22e0 1.5).
+    fn glide_home(&mut self, dt: f32) {
+        let v = self.offset.map(|c| -c);
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if length == 0. {
+            return;
+        }
+        let s = (length / 50.).clamp(0., 1.5) * dt / length;
+        self.offset[0] = (self.offset[0] + v[0] * s).clamp(-BOX_X, BOX_X);
+        self.offset[1] = (self.offset[1] + v[1] * s).clamp(-BOX_Y, BOX_Y);
+        self.offset[2] += v[2] * s;
     }
 
     /// The ship's roll about its forward axis: bank plus barrel roll

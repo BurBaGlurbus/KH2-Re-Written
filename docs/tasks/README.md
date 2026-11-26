@@ -616,3 +616,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T885](T885-unbound-script-effect-owner.md) | Script effects started on another object keep the script's own object for their end rule (flag 0x400) (#156) | PASS at build level; run NOT RUN. |
 | [T886](T886-final-ride-attack-flags.md) | Final ride: only the Megalaser beam (ATKP 1709, flag 0x20) can kill the gauge enemies; the second phase deadlocks without a Megalaser (#171) | PASS for the finding. |
 | [T900](T900-gummi-lasers-program-240.md) | Gummi flight: lasers and ring lasers drawn by program 240 (models and sprites on the pool matrix lists); enemy shots held near the rail and faded (#142) | PASS for the slice. |
+| [T901](T901-gummi-goal-sequence.md) | Gummi flight: the goal sequence (keyhole element 0x33, goal sound, ship glides home and is guarded, fade-out) before the result (#142) | PASS for the slice. |
+| [T902](T902-gummi-medal-value-score.md) | Gummi flight: the medal value (rises per ten medals, falls on hits) and the score (kills x medal factor, medals, enemy hits, the ship-hit digit), handed to the result (#142) | PASS for the slice. |

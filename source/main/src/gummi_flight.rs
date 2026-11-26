@@ -138,6 +138,10 @@ struct Flight {
     prize_rng: gummi::prize::Lcg,
     prize_spawns: Vec<([f32; 3], gummi::prize::Kind)>,
     medals: u32,
+    /// The medal value (`gummi::medal`): its rises and the hits' losses.
+    medal: gummi::medal::Medals,
+    /// The score (`gummi::score`).
+    score: gummi::score::Score,
     reach: f32,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
@@ -167,6 +171,13 @@ struct Flight {
     stick: [f32; 3],
     tick: u64,
     finished: bool,
+    /// The clear sequence (gb::GOAL_EVENT) once the goal is reached; the
+    /// goal effect's start and this tick's place ahead along the rail, for
+    /// `fx`; the fade-out's ticks so far (FUN_14020f580).
+    goal: Option<gummi::goal::GoalEvent>,
+    goal_effect_start: bool,
+    goal_effect: Option<f32>,
+    fade_out: Option<f32>,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
@@ -310,7 +321,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     let f = &mut *flight;
     f.tick += 1;
-    let Some(frame) = f.rail.at(f.progress) else {
+    // Past the rail's last point the stage stops (its state 5); the clear
+    // sequence goes on at the last frame.
+    let Some(frame) = f.rail.at(f.progress).or_else(|| f.goal.and(f.frame)) else {
         f.finished = true;
         return;
     };
@@ -418,11 +431,16 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         });
     }
     for damage in struck {
+        // The ship's next update sees the hit's flag 1 and takes medal
+        // value off (FUN_140207db0).
+        f.medal.hit(f.level);
+        f.score.ship_hit();
         let tick = f.tick;
         let hp = f.ship.hp.map(|h| (h.hp, h.max, h.kind, h.low()));
         f.log.push(
             serde_json::json!({"event":"gummi_ship_hit","tick":tick,"damage":damage,
-            "hits":f.ship.hits_taken,"damage_total":f.ship.damage_taken,"hp":hp}),
+            "hits":f.ship.hits_taken,"damage_total":f.ship.damage_taken,"hp":hp,
+            "medal_value":f.medal.value}),
         );
     }
     // The ship destroyed (flag 0x10, FUN_14020fdc0(6)): the flight ends.
@@ -481,6 +499,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             if flags & 0x200 == 0 && flags & 0x800 == 0 {
                 f.rewards += 1;
                 let object = f.script.enemies[enemy].object;
+                score_destroyed(f, object);
                 if let Some(r) = f.enemy_records.get(&object) {
                     let (kind0, kind2) = (r[0xd], r[0xe]);
                     f.log.push(serde_json::json!({"event":"gummi_enemy_prizes",
@@ -489,12 +508,16 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                     queue_prizes(f, enemy, kind0, kind2);
                 }
             }
+        } else {
+            // FUN_140214190 -> FUN_140233a10: a hit that leaves it standing.
+            f.score.enemy_hit(f.medal.value);
         }
         let e = f.script.enemies[enemy];
         f.log.push(
             serde_json::json!({"event":"gummi_hit","tick":tick,"enemy":enemy,
             "object":e.object,"hp":e.hp,"destroyed":destroyed,
-            "destroyed_total":f.script.destroyed,"destroyed_count":destroyed_count(f)}),
+            "destroyed_total":f.script.destroyed,"destroyed_count":destroyed_count(f),
+            "score":f.score.value}),
         );
     }
     if f.tick.is_multiple_of(20) {
@@ -512,12 +535,50 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             "travel_along_z":ahead});
         f.log.push(entry);
     }
-    if f.rail.at_goal(f.progress) {
+    // FUN_1401e8c80 -> battle phase 0xe: FUN_1402104b0 guards the ship and
+    // the clear sequence runs (`gummi::goal`) until the result screen.
+    if f.goal.is_none() && f.rail.at_goal(f.progress) {
         let (tick, progress) = (f.tick, f.progress);
         f.log
             .push(serde_json::json!({"event":"gummi_goal","tick":tick,"progress":progress}));
-        f.finished = true;
-        return;
+        f.ship.guard_for_goal();
+        f.goal = Some(gummi::goal::GoalEvent::default());
+    }
+    if let Some(t) = f.fade_out.as_mut() {
+        *t += 1.;
+    }
+    if let Some(mut goal) = f.goal {
+        for step in goal.tick(1.) {
+            use gummi::goal::Step;
+            let tick = f.tick;
+            match step {
+                Step::Start => {
+                    f.goal_effect_start = true;
+                    f.sounds.push(gummi::goal::SOUND);
+                }
+                Step::Carry { ahead } => {
+                    f.goal_effect = Some(ahead);
+                    continue;
+                }
+                // [Not built] the goal HUD task (FUN_140231aa0).
+                // FUN_1401ffc00 also stops the score (FUN_140207ac0).
+                Step::ShipGoal => {
+                    f.ship.reach_goal();
+                    f.score.stopped = true;
+                }
+                Step::FadeOut => f.fade_out = Some(0.),
+                Step::Result => f.finished = true,
+            }
+            f.log
+                .push(serde_json::json!({"event":"gummi_goal_step","tick":tick,
+                "step":format!("{step:?}"),"ship":format!("{:?}",f.ship.state),
+                "offset":f.ship.offset,"score":f.score.value,"medal_value":f.medal.value,
+                "medal_best":f.medal.best}));
+        }
+        f.goal = Some(goal);
+        if f.finished {
+            return;
+        }
     }
     // The stage plays (state 2): one unit a frame.
     f.progress += 1.;
@@ -581,8 +642,9 @@ fn finish(
         );
     }
     let window_closed = closed.read().count() > 0;
-    let captures_done = flight.captures_taken >= flight.captures.len();
-    if !(window_closed || (flight.finished && (flight.autoplay.is_none() || captures_done))) {
+    // A finished flight ends once no capture is being written (captures
+    // asked for after its end are skipped).
+    if !(window_closed || (flight.finished && !flight.capture_pending)) {
         return;
     }
     for line in flight.log.drain(..) {
@@ -601,11 +663,12 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:0:{}:{}:0",
+            "{}:{}:{}:{}:{}:{}:0",
             flight.route,
             flight.level,
             u8::from(flight.ex),
-            flight.medals,
+            flight.score.value,
+            flight.medal.best,
             destroyed_count(&flight)
         ));
         crate::save_files::start_next(args);
@@ -875,6 +938,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 prize_rng: gummi::prize::Lcg::default(),
                 prize_spawns: Vec::new(),
                 medals: 0,
+                medal: gummi::medal::Medals::default(),
+                score: gummi::score::Score::default(),
                 reach: ship_reach.unwrap_or(0) as f32,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
@@ -892,6 +957,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 stick: [0.; 3],
                 tick: 0,
                 finished: false,
+                goal: None,
+                goal_effect_start: false,
+                goal_effect: None,
+                fade_out: None,
                 back,
                 root,
                 manifest,
@@ -910,7 +979,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .add_systems(Startup, setup)
             .add_systems(FixedUpdate, (tick, fx::tick, play_sounds).chain())
             .add_systems(PreUpdate, read_input)
-            .add_systems(Update, (present, draw_enemies, fx::present, finish).chain());
+            .add_systems(
+                Update,
+                (present, draw_enemies, fx::present, draw_fade, finish).chain(),
+            );
             // The 2D layer (nothing yet) over the 3D scene, not clearing it.
             visual::overlay::configure_camera(app.world_mut(), 1, true);
             if autoplaying {
@@ -919,6 +991,23 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             }
         },
     ))
+}
+
+/// The clear sequence's fade-out (FUN_14020f580(60, 0, 1)) as a black
+/// layer over the flight. [I] The alpha rises in a straight line over the
+/// 60 ticks; the gummi fade's own curve (DAT_140af73c0) is not read.
+fn draw_fade(
+    flight: Res<Flight>,
+    frame: Option<ResMut<visual::overlay::Ui2dFrame>>,
+    mut images: ResMut<Assets<Image>>,
+    mut white: Local<Option<usize>>,
+) {
+    let (Some(t), Some(mut frame)) = (flight.fade_out, frame) else {
+        return;
+    };
+    let w = *white.get_or_insert_with(|| frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.));
+    let alpha = (t / gummi::goal::FADE_TICKS).clamp(0., 1.);
+    frame.fill(w, [0., 0., 0., alpha]);
 }
 
 /// Unattended runs hold the clock for the first frames so the first
@@ -1062,6 +1151,8 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
             }
             gummi::script::Event::Reward => {
                 f.rewards += 1;
+                let object = f.script.enemies[enemy].object;
+                score_destroyed(f, object);
                 serde_json::json!({"event":"gummi_enemy_reward","tick":tick,"enemy":enemy,
                     "destroyed_count":destroyed_count(f)})
             }
@@ -1628,6 +1719,15 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
 /// The result's destroyed count (+6): each kill FUN_140214350 rewards
 /// (obj+0x470 bits 9 and 11 clear), and each 3:114 a script calls
 /// (FUN_1402144f0 -> FUN_140209920).
+/// FUN_140233920 for a destroyed enemy's object: its `enemyparam.bin` +8
+/// points.
+fn score_destroyed(f: &mut Flight, object: i32) {
+    if let Some(r) = f.enemy_records.get(&object) {
+        let points = u32::from_le_bytes([r[8], r[9], r[10], r[11]]);
+        f.score.destroyed(points, f.medal.value);
+    }
+}
+
 fn destroyed_count(f: &Flight) -> u32 {
     f.rewards
 }
@@ -1695,7 +1795,13 @@ fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
     });
     for kind in collected {
         match kind {
+            // FUN_14020e260 case 4: the value (FUN_140207c30), the result's
+            // count (FUN_140209940), the pick-up sound.
             gummi::prize::Kind::Medal => {
+                if let Some(rise) = f.medal.collect() {
+                    f.sounds.push(rise);
+                }
+                f.score.medal(f.medal.value);
                 f.medals += 1;
                 f.sounds.push(MEDAL_SOUND);
             }
@@ -1710,7 +1816,8 @@ fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
         let hp = f.ship.hp.map(|h| h.hp);
         f.log.push(
             serde_json::json!({"event":"gummi_prize_collected","tick":tick,
-            "kind":format!("{kind:?}"),"medals":f.medals,"hp":hp}),
+            "kind":format!("{kind:?}"),"medals":f.medals,"medal_value":f.medal.value,
+            "hp":hp}),
         );
     }
 }
