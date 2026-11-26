@@ -688,9 +688,10 @@ pub fn tick(
                 .iter()
                 .map(|(k, s)| (*k, SHOT_ATTACK, vec![(from_world(s.pos), SHOT_RADIUS)]))
                 .chain(beams)
-                .chain(tour_hit.map(|(c, r)| {
-                    (MEGA_KEY + 16, vehicle::ATK_MEGALASER_BEAM.0, vec![(c, r)])
-                }))
+                .chain(
+                    tour_hit
+                        .map(|(c, r)| (MEGA_KEY + 16, vehicle::ATK_MEGALASER_BEAM.0, vec![(c, r)])),
+                )
                 .collect();
         }
         Play::BaseOnly => {}

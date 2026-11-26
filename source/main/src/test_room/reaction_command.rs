@@ -406,6 +406,7 @@ fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
 }
 
 /// FUN_1403b2340's reaction part, every tick before Sora's update.
+#[allow(clippy::too_many_arguments)]
 pub fn tick(
     mut game: ResMut<Game>,
     gallery: Option<ResMut<EnemyGallery>>,
@@ -707,7 +708,16 @@ pub fn tick(
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh, &mut minigames);
+            carry_out(
+                &mut game,
+                actors,
+                c,
+                row,
+                tick,
+                &mut boards,
+                &mut pooh,
+                &mut minigames,
+            );
         }
         Some(rc::Press::Refused) => game.sound_requests.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
@@ -753,7 +763,16 @@ pub fn tick(
                 source: rc::Source::Offered,
                 ..Default::default()
             };
-            carry_out(&mut game, actors, c, row, tick, &mut boards, &mut pooh, &mut minigames);
+            carry_out(
+                &mut game,
+                actors,
+                c,
+                row,
+                tick,
+                &mut boards,
+                &mut pooh,
+                &mut minigames,
+            );
         }
     }
     game.reaction = state;
