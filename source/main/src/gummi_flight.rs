@@ -124,6 +124,15 @@ struct Flight {
     /// The result's destroyed count (+6, FUN_140209920): the destroys
     /// FUN_140214350 rewards and the scripts' own 3:114 calls.
     rewards: u32,
+    /// The prizes in flight (FUN_14020d560 / FUN_14020e260), their
+    /// generator, those still to be made (stage place, kind), the medals
+    /// collected (the result's +0x12) and the blocks' pick-up reach (the
+    /// HP's +0x48).
+    prizes: Vec<gummi::prize::Prize>,
+    prize_rng: gummi::prize::Lcg,
+    prize_spawns: Vec<([f32; 3], gummi::prize::Kind)>,
+    medals: u32,
+    reach: f32,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
     last_matrix: Option<gummi::rail::Matrix>,
@@ -374,6 +383,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.log.push(entry);
     }
     run_scripts(f, &frame, &models);
+    update_prizes(f, &frame);
     f.last_matrix = Some(frame.matrix);
     // The enemy shots (FUN_14023d8d0) and their hits on the ship
     // (FUN_14021ee20 -> FUN_1401ff340).
@@ -469,6 +479,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                     f.log.push(serde_json::json!({"event":"gummi_enemy_prizes",
                         "tick":tick,"enemy":enemy,"kind0":kind0,"kind2":kind2,
                         "on":"destroy"}));
+                    queue_prizes(f, enemy, kind0, kind2);
                 }
             }
         }
@@ -583,10 +594,11 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:0:0:{}:0",
+            "{}:{}:{}:0:{}:{}:0",
             flight.route,
             flight.level,
             u8::from(flight.ex),
+            flight.medals,
             destroyed_count(&flight)
         ));
         crate::save_files::start_next(args);
@@ -768,6 +780,18 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         data::gummi_table::blueprint_hp(plan, &blocks, &deco)
     })();
     eprintln!("Gummi ship: planset entry {ship_plan}, HP {ship_hp:?}");
+    // FUN_1401fb8b0: the blocks' pick-up reach (decogumiparam +0x12, into
+    // the HP's +0x48 by FUN_140225ce0).
+    let ship_reach = (|| -> Option<i32> {
+        let plans = library.read("gumimenu/planset.bin").ok()?;
+        let table = data::bar::read_bar(&plans).ok()?;
+        let e = table.entries.get(ship_plan)?;
+        let plan = plans.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
+        let deco = library.read("gumibattle/decogumiparam.bin").ok()?;
+        data::gummi_table::blueprint_stat(plan, &blocks, &deco, 0x12)
+    })();
+    eprintln!("Gummi ship: pick-up reach {ship_reach:?}");
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
@@ -835,6 +859,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 rng: enemy::world::Lcg::default(),
                 sounds: Vec::new(),
                 rewards: 0,
+                prizes: Vec::new(),
+                prize_rng: gummi::prize::Lcg::default(),
+                prize_spawns: Vec::new(),
+                medals: 0,
+                reach: ship_reach.unwrap_or(0) as f32,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
@@ -1025,6 +1054,7 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                     "destroyed_count":destroyed_count(f)})
             }
             gummi::script::Event::Prizes { kind0, kind2 } => {
+                queue_prizes(f, enemy, kind0, kind2);
                 serde_json::json!({"event":"gummi_enemy_prizes","tick":tick,"enemy":enemy,
                     "kind0":kind0,"kind2":kind2})
             }
@@ -1572,4 +1602,88 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
 /// (FUN_1402144f0 -> FUN_140209920).
 fn destroyed_count(f: &Flight) -> u32 {
     f.rewards
+}
+
+/// The most prizes in flight at once: the pool keeps 16 back (FUN_14020d560
+/// needs more than 16 free). [I] The pool's size (+0xbafc / 0xb0 entries)
+/// is taken as 272.
+const PRIZES_AT_ONCE: usize = 256;
+/// The prizes' pick-up sounds (FUN_14020e260 case 4): a medal se997 #71
+/// (0xf36cf), a heal #72 (0xf36d0).
+const MEDAL_SOUND: u32 = 997_071;
+const HEAL_SOUND: u32 = 997_072;
+
+/// FUN_140214570's prizes from an enemy: `kind0` medals and `kind2` heals
+/// at its place, made at the next prize update. [U] The ship's share that
+/// trades some of one kind for the other (FUN_140225e20 / FUN_140226080) is
+/// not read.
+fn queue_prizes(f: &mut Flight, enemy: usize, kind0: u8, kind2: u8) {
+    let Some(e) = f.script.enemies.get(enemy) else {
+        return;
+    };
+    let at = e.position;
+    for _ in 0..kind0 {
+        f.prize_spawns.push((at, gummi::prize::Kind::Medal));
+    }
+    for _ in 0..kind2 {
+        f.prize_spawns.push((at, gummi::prize::Kind::Heal));
+    }
+}
+
+/// FUN_14020d760: the prizes made this frame, then each one's frame
+/// (FUN_14020e260) in the view's frame (here the rail's, where the ship's
+/// offset lives); a medal adds to the result's medals (+0x12,
+/// FUN_140209940), a heal gives the ship HP (FUN_1401ffc60: the HP's
+/// factor, 1 with no +0x30 stat [I], times playerparam +0x64).
+fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
+    let tick = f.tick;
+    for (at, kind) in std::mem::take(&mut f.prize_spawns) {
+        if f.prizes.len() >= PRIZES_AT_ONCE {
+            break;
+        }
+        let local = from_frame(&frame.matrix, at);
+        f.prizes
+            .push(gummi::prize::Prize::new(&mut f.prize_rng, kind, local));
+    }
+    if f.prizes.is_empty() {
+        return;
+    }
+    let eye = f.view.map_or([0.; 3], |v| from_frame(&frame.matrix, v.eye));
+    let ship = gummi::prize::Ship {
+        at: f.ship.offset,
+        eye,
+        reach: f.reach,
+    };
+    let mut collected = Vec::new();
+    let Flight {
+        prizes, prize_rng, ..
+    } = &mut *f;
+    prizes.retain_mut(|p| match p.tick(prize_rng, &ship, 1.) {
+        gummi::prize::Step::Alive => true,
+        gummi::prize::Step::Collected(kind) => {
+            collected.push(kind);
+            false
+        }
+        gummi::prize::Step::Gone => false,
+    });
+    for kind in collected {
+        match kind {
+            gummi::prize::Kind::Medal => {
+                f.medals += 1;
+                f.sounds.push(MEDAL_SOUND);
+            }
+            gummi::prize::Kind::Heal => {
+                let amount = f.param.heal as f32;
+                if let Some(hp) = f.ship.hp.as_mut() {
+                    hp.heal(amount);
+                }
+                f.sounds.push(HEAL_SOUND);
+            }
+        }
+        let hp = f.ship.hp.map(|h| h.hp);
+        f.log.push(
+            serde_json::json!({"event":"gummi_prize_collected","tick":tick,
+            "kind":format!("{kind:?}"),"medals":f.medals,"hp":hp}),
+        );
+    }
 }

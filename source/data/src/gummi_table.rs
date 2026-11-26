@@ -231,6 +231,51 @@ pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
         .collect()
 }
 
+/// FUN_1401fb8b0's sum over a blueprint's blocks of one stat: each block's
+/// kind (as `blueprint_hp` finds it) looks up its record of
+/// `decogumiparam.bin` (FUN_1402064c0; "2i 11s 2c": the kind at +0, then
+/// the stats), whose short at `offset` it adds. +0x12 is the pick-up reach
+/// (FUN_140225ce0 into the HP's +0x48). The record size is the file's own
+/// ((length - 8) / count). `None` when a block is outside the tables.
+pub fn blueprint_stat(
+    blueprint: &[u8],
+    blockdata: &[u8],
+    deco: &[u8],
+    offset: usize,
+) -> Option<i32> {
+    let short = |b: &[u8], at: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    };
+    let count = usize::try_from(short(blueprint, 8)?).ok()?
+        + usize::try_from(short(blueprint, 0xa)?).ok()?;
+    let at = u32::from_le_bytes(blueprint.get(0xd8..0xdc)?.try_into().ok()?) as usize;
+    let blocks = u32::from_le_bytes(blockdata.get(..4)?.try_into().ok()?) as usize;
+    let rows = u32::from_le_bytes(deco.get(4..8)?.try_into().ok()?) as usize;
+    let size = deco.len().checked_sub(8)?.checked_div(rows)?;
+    let stats: Vec<(i32, i16)> = records(deco, size)?
+        .map(|r| {
+            Some((
+                i32::from_le_bytes(r.get(..4)?.try_into().ok()?),
+                short(r, offset)?,
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let mut sum = 0i32;
+    for k in 0..count {
+        let index = usize::from(*blueprint.get(at + 4 * k)?);
+        if index >= blocks {
+            return None;
+        }
+        let record = blockdata.get(4 + 0x80 * index..4 + 0x80 * (index + 1))?;
+        let kind = i32::from(u16::from_le_bytes(record.get(2..4)?.try_into().ok()?));
+        sum += stats
+            .iter()
+            .find(|r| r.0 == kind)
+            .map_or(0, |r| i32::from(r.1));
+    }
+    Some(sum)
+}
+
 /// FUN_14052e5d0: a ship blueprint's HP. The blueprint (a `gumimenu/
 /// planset.bin` entry, or a saved ship) counts its blocks at +8 and +0xa
 /// and keeps them 4 bytes each from +0xd8's offset; each block's first byte

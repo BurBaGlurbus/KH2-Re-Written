@@ -4,6 +4,7 @@
 pub mod enemy;
 pub mod menu;
 pub mod path;
+pub mod prize;
 pub mod rail;
 pub mod record;
 pub mod rules;

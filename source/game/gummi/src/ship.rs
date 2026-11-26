@@ -39,6 +39,8 @@ pub struct PlayerParam {
     pub lock_step: f32,
     /// +0x6c: invincibility after a hit.
     pub hit_invincible: f32,
+    /// +0x64: a heal prize's HP (FUN_1401ffc60).
+    pub heal: i32,
 }
 
 fn f32_at(b: &[u8], o: usize) -> Option<f32> {
@@ -77,6 +79,7 @@ impl PlayerParam {
             dodge_roll: f(0x48)?,
             lock_step: f(0x60)?,
             hit_invincible: f(0x6c)?,
+            heal: i32_at(r, 0x64)?,
         })
     }
 
@@ -236,6 +239,14 @@ impl Hp {
             return false;
         }
         true
+    }
+
+    /// FUN_1402265e0: HP back (at least 1), to the maximum; the last
+    /// change's kind (+0x50) is 1.
+    pub fn heal(&mut self, amount: f32) {
+        let amount = if amount <= 0. { 1. } else { amount };
+        self.hp = (self.hp + amount).min(self.max as f32);
+        self.kind = 1;
     }
 
     /// FUN_140226260.
