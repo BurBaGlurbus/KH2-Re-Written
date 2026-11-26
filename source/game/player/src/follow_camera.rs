@@ -506,6 +506,10 @@ pub struct FollowCamera {
     pub aim_yaw: f32,
     /// Mode 5 or 8, started by the room's camera kind.
     pub special: Special,
+    /// The main camera's +0x40 (`camera_warp`, 1:193, FUN_140165bc0): on
+    /// the next update the view takes its goals at once (FUN_140166100 ->
+    /// FUN_140164d70), with nothing left to ease.
+    pub warp: bool,
 }
 
 /// The executable's angle wrap into [-pi, pi].
@@ -603,6 +607,7 @@ impl FollowCamera {
             aiming: false,
             aim_yaw: 0.,
             special: Special::None,
+            warp: false,
         };
         camera.place_targets(input.player_position, true);
         camera
@@ -1270,6 +1275,16 @@ impl FollowCamera {
 
     /// FUN_140165700: the current look-at and eye ease toward their targets.
     fn spring_to_targets(&mut self, gain: f32) {
+        // FUN_140164d70: a warp takes the goals as they are (and their last
+        // values), so nothing eases this update or the next.
+        if self.warp {
+            self.warp = false;
+            self.look_at = self.look_at_target;
+            self.look_at_target_prev = self.look_at_target;
+            self.eye = self.eye_target;
+            self.eye_target_prev = self.eye_target;
+            return;
+        }
         self.look_at = spring(
             self.look_at,
             self.look_at_target,

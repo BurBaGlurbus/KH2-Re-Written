@@ -2157,7 +2157,8 @@ impl ScriptBrain {
                         | "obj_show_picture"
                         | "message_open"
                         | "message_close"
-                        | "obj_star"),
+                        | "obj_star"
+                        | "camera_warp"),
                     object,
                     words,
                     ..

@@ -291,6 +291,8 @@ pub struct WorldSignals {
 
 /// The camera's and the screen's requests: moves, fades, overlay and chest cameras, blur, tint, lasers.
 pub struct ScreenState {
+    /// A script's `camera_warp` (1:193) for the follow camera's next update.
+    pub camera_warp: bool,
     /// A created move's camera this tick (`move_runner`): how far it turns
     /// to the locked target, and its shake (camera side, up).
     pub move_camera: (f32, [f32; 2]),

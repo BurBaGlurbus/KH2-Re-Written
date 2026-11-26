@@ -547,6 +547,9 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 // which on Sora is his invulnerability frames (FUN_1403d65a0
                 // reads it, FUN_1403d4cc0 counts it down). [U] Another
                 // class's +0xd70 is not this; only Sora's is kept.
+                // 1:193 FUN_140430b40 -> FUN_140165bc0: the main camera's
+                // +0x40, its warp on the next update.
+                "camera_warp" => game.screen_state.camera_warp = true,
                 "obj_star" if target == Some(enemy::world::PLAYER_OBJECT) => {
                     game.sora.vitals.invulnerable = f32::from_bits(words[1]).max(0.);
                 }

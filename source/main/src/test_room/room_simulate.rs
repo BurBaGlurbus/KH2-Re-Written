@@ -2154,6 +2154,9 @@ fn camera_tick(
     camera.hang_point = hang_point(game).map(|p| to_world(p.to_array()));
     camera.follow_closed = follow_closed;
     follow_hang(game, &mut rig.camera);
+    if std::mem::take(&mut game.screen_state.camera_warp) {
+        rig.camera.warp = true;
+    }
     let CameraRig {
         camera: follow,
         collision,

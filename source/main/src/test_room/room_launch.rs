@@ -1274,6 +1274,7 @@ fn start_sound_requests() -> super::room_state::SoundRequests {
 /// `Game`'s `screen_state` as the room starts.
 fn start_screen_state() -> super::room_state::ScreenState {
     super::room_state::ScreenState {
+        camera_warp: false,
         move_camera: (0., [0.; 2]),
         screen_fade: Fade::default(),
         overlay_camera: None,
