@@ -117,6 +117,9 @@ struct Flight {
     rng: enemy::world::Lcg,
     /// Sound requests (`bank * 1000 + id`) of this tick, played after it.
     sounds: Vec<u32>,
+    /// The result's destroyed count (+6, FUN_140209920): the destroys
+    /// FUN_140214350 rewards and the scripts' own 3:114 calls.
+    rewards: u32,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
     last_matrix: Option<gummi::rail::Matrix>,
@@ -446,11 +449,32 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     for (enemy, destroyed) in hits {
         let tick = f.tick;
+        // FUN_140214350 (killed): unless obj+0x470 bit 9, the destroy;
+        // unless bit 11, the reward (the result's count, the ship's share,
+        // FUN_1402144f0's body) and the prizes (FUN_140214570; obj+0x21c's
+        // prize table is not kept).
+        if destroyed {
+            let flags = f
+                .scripted
+                .iter()
+                .find(|(i, _)| *i == enemy)
+                .map_or(0, |(_, s)| s.state.flags_470);
+            if flags & 0x200 == 0 && flags & 0x800 == 0 {
+                f.rewards += 1;
+                let object = f.script.enemies[enemy].object;
+                if let Some(r) = f.enemy_records.get(&object) {
+                    let (kind0, kind2) = (r[0xd], r[0xe]);
+                    f.log.push(serde_json::json!({"event":"gummi_enemy_prizes",
+                        "tick":tick,"enemy":enemy,"kind0":kind0,"kind2":kind2,
+                        "on":"destroy"}));
+                }
+            }
+        }
         let e = f.script.enemies[enemy];
         f.log.push(
             serde_json::json!({"event":"gummi_hit","tick":tick,"enemy":enemy,
             "object":e.object,"hp":e.hp,"destroyed":destroyed,
-            "destroyed_total":f.script.destroyed}),
+            "destroyed_total":f.script.destroyed,"destroyed_count":destroyed_count(f)}),
         );
     }
     if f.tick.is_multiple_of(20) {
@@ -561,7 +585,7 @@ fn finish(
             flight.route,
             flight.level,
             u8::from(flight.ex),
-            flight.script.destroyed
+            destroyed_count(&flight)
         ));
         crate::save_files::start_next(args);
     }
@@ -808,6 +832,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_flying: Vec::new(),
                 rng: enemy::world::Lcg::default(),
                 sounds: Vec::new(),
+                rewards: 0,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
@@ -927,6 +952,26 @@ fn enemy_programs(
             no_program.push((id, "program"));
             continue;
         };
+        // Which triggers reach the reward and prize calls (3:114 / 3:135).
+        if let Ok(p) = data::bdscript::Program::read(payload) {
+            let mut reach = Vec::new();
+            for t in &p.triggers {
+                let mut one = data::bdscript::Program::read(payload).ok();
+                if let Some(q) = one.as_mut() {
+                    q.triggers = vec![t.clone()];
+                    if let Ok(code) = q.direct_graph() {
+                        let calls: Vec<u16> = code
+                            .iter()
+                            .filter_map(|i| i.trap())
+                            .filter(|c| c.0 == 3 && matches!(c.1, 114 | 135))
+                            .map(|c| c.1)
+                            .collect();
+                        reach.push((t.id, calls));
+                    }
+                }
+            }
+            eprintln!("Gummi script {id}: triggers and their 3:114 / 3:135 calls {reach:?}");
+        }
         let mut lacks = std::collections::BTreeSet::new();
         for call in code.iter().filter_map(|i| i.trap()) {
             if !gummi::script::BUILT
@@ -968,11 +1013,14 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                     "weapons":weapons})
             }
             gummi::script::Event::ShipKnock { direction } => {
+                let knocked = f.ship.knock(&f.param, [direction[0], direction[1]]);
                 serde_json::json!({"event":"gummi_ship_knock","tick":tick,"enemy":enemy,
-                    "direction":direction})
+                    "direction":direction,"knocked":knocked})
             }
             gummi::script::Event::Reward => {
-                serde_json::json!({"event":"gummi_enemy_reward","tick":tick,"enemy":enemy})
+                f.rewards += 1;
+                serde_json::json!({"event":"gummi_enemy_reward","tick":tick,"enemy":enemy,
+                    "destroyed_count":destroyed_count(f)})
             }
             gummi::script::Event::Prizes { kind0, kind2 } => {
                 serde_json::json!({"event":"gummi_enemy_prizes","tick":tick,"enemy":enemy,
@@ -1508,4 +1556,11 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
             "found":request.is_some(),"played":played}),
         );
     }
+}
+
+/// The result's destroyed count (+6): each kill FUN_140214350 rewards
+/// (obj+0x470 bits 9 and 11 clear), and each 3:114 a script calls
+/// (FUN_1402144f0 -> FUN_140209920).
+fn destroyed_count(f: &Flight) -> u32 {
+    f.rewards
 }

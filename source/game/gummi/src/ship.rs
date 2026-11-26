@@ -357,6 +357,31 @@ impl Ship {
         self.offset[2] += (0. - self.offset[2]) * 0.2;
     }
 
+    /// FUN_1401fd7e0 (3:106): the ship is knocked along a way in the rail's
+    /// screen plane (FUN_1401e9f80, the depth dropped, normalised: +0x458).
+    /// The push is the dodge's (FUN_1401ffe80): +0x5e0 the speed
+    /// (playerparam +0x1c), +0x5e4 / +0x5e8 its ticks (+0x20), falling off
+    /// with the ticks left. The invincibility starts (+0x6c) unless it runs.
+    /// [U] The tumble FUN_140200440 starts (an axis across the way, a spin
+    /// from +0x24, flags 0x6000) is not drawn. True when it knocked.
+    pub fn knock(&mut self, p: &PlayerParam, direction: [f32; 2]) -> bool {
+        if self.state != State::Playing {
+            return false;
+        }
+        let l = (direction[0] * direction[0] + direction[1] * direction[1]).sqrt();
+        if l <= 0. {
+            return false;
+        }
+        self.dodge_dir = [direction[0] / l, direction[1] / l];
+        self.dodge_v0 = p.knock_speed;
+        self.dodge_total = p.knock_time;
+        self.dodge_left = p.knock_time;
+        if self.invincible <= 0. {
+            self.invincible = p.hit_invincible;
+        }
+        true
+    }
+
     /// FUN_1401ff340: an enemy shot's hit. While the invincibility runs
     /// (flag 0x20) it does nothing; else the invincibility starts
     /// (playerparam +0x6c) and the damage lands (FUN_140225e60 on the HP).

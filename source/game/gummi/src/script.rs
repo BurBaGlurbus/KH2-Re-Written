@@ -289,7 +289,8 @@ pub enum Event {
         id: i32,
         position: [f32; 3],
     },
-    /// 3:106: the ship is knocked back along a way (FUN_1401fd7e0).
+    /// 3:106: the ship is knocked back along a way (FUN_1401fd7e0), in the
+    /// rail's frame.
     ShipKnock {
         direction: [f32; 3],
     },
@@ -1000,13 +1001,15 @@ impl Calls<'_, '_> {
                 args[0] = Slot::int(0);
             }
             // FUN_140228c60 -> FUN_1401fd7e0: the ship (the work area 3:44
-            // gave) is knocked back along a way (state 5, +0x458).
-            // [U] The flight logs it; the ship is not moved by it.
+            // gave) is knocked back along a way, turned into the rail's
+            // frame (FUN_1401e9f80); the flight moves it (`Ship::knock`).
             106 => {
                 if let Target::Ship = self.target(m, args[0])? {
                     let v = vector(m, args[1].value)?;
+                    let a = (self.frame.to_rail)([v[0], v[1], v[2]]);
+                    let o = (self.frame.to_rail)([0.; 3]);
                     self.events.push(Event::ShipKnock {
-                        direction: [v[0], v[1], v[2]],
+                        direction: [a[0] - o[0], a[1] - o[1], a[2] - o[2]],
                     });
                 }
             }
