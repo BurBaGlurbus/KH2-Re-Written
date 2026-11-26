@@ -506,18 +506,7 @@ fn warp_call(
     let mut words = [0u32; 8];
     let (object, vector) = if name == "friend_force_warp" {
         let object = object_of(ctx, m, args[0].value);
-        let world = &ctx.world;
-        let entry = object.and_then(|id| {
-            if world.partner_proxy == Some(id) {
-                return Some(0);
-            }
-            world
-                .member_proxies
-                .iter()
-                .find(|&&(_, o)| o == id)
-                .map(|&(n, _)| n)
-        });
-        words[4] = entry.map_or(0, |n| n + 1);
+        words[4] = member_entry(ctx, object).map_or(0, |n| n + 1);
         (object, None)
     } else {
         let mut v = read_native(ctx, m, args[0].value)?;
@@ -542,6 +531,20 @@ fn warp_call(
         vector,
     });
     Ok(())
+}
+
+/// The party list entry `object` stands in for (`friend_get`'s stand-ins).
+fn member_entry(ctx: &Ctx<'_>, object: Option<ObjId>) -> Option<u32> {
+    let world = &ctx.world;
+    let id = object?;
+    if world.partner_proxy == Some(id) {
+        return Some(0);
+    }
+    world
+        .member_proxies
+        .iter()
+        .find(|&&(_, o)| o == id)
+        .map(|&(n, _)| n)
 }
 
 fn friend_invalidate_warp(
@@ -574,6 +577,8 @@ fn friend_set_target(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
     };
     let mut words = [0u32; 8];
     words[0] = mode as u32;
+    // Word 4: the party list entry + 1 the object stands in for (0 none).
+    words[4] = member_entry(ctx, object).map_or(0, |n| n + 1);
     // The place's lanes also in words 1..3 (the room's presentation list
     // keeps words only).
     if let Some(v) = vector {

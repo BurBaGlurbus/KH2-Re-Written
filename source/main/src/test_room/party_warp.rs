@@ -3,8 +3,10 @@
 //! are applied, and a member long out of reach that nobody sees is put on a
 //! ring place nobody sees either (FUN_1401b15f0's tail).
 //!
-//! [U] The member's own warp state (its controller's +0x58 / +0xb8) and its
-//! guard frames (FUN_1403d7e40, 30) are not played: the member is moved.
+//! The warped member gets 30 guard frames (FUN_1403d7e40 on +0xd70). [U]
+//! Its actor's +0xb8, which the warp waits on before clearing +0xe18 bit 0,
+//! is not read (Donald's and Goofy's personality +0x58 does nothing,
+//! FUN_1401cd1e0): the member is only moved.
 
 use super::room_area::{AreaRes, RoomWorld, to_world};
 use super::room_state::{CameraRig, Game, WarpCall};
@@ -195,10 +197,16 @@ pub fn tick(
             warps.push((i, to, k, forced));
         }
     }
+    for m in &mut game.party {
+        if m.guard_frames > 0. {
+            m.guard_frames -= 1.;
+        }
+    }
     for (i, to, k, forced) in warps {
         let m = &mut game.party[i];
         let from = m.follower.position;
         m.follower.position = to;
+        m.guard_frames = player::party_warp::GUARD;
         let name = m.kind.name;
         game.event(
             serde_json::json!({"event":"party_warp","tick":tick,"member":name,

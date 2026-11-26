@@ -176,7 +176,8 @@ pub fn receive<W: player::World>(
     effect_queue: &mut Vec<EffectRequest>,
     log: &mut Option<File>,
 ) -> Option<Reflect> {
-    if m.stored {
+    // FUN_1403d65a0: no hit while the guard frames (+0xd70) run.
+    if m.stored || m.guard_frames > 0. {
         return None;
     }
     let bodies = m.bodies();

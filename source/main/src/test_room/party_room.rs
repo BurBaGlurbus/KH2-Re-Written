@@ -147,6 +147,9 @@ pub struct MemberRt {
     pub bash_keys: Vec<(u64, usize)>,
     /// A party limit's scene drives the member this tick (party_limit).
     pub limit: Option<party_members::Scripted>,
+    /// obj+0xd70: frames no attack can hit it (FUN_1403d65a0), set by a
+    /// warp (FUN_1403d7e40, 30) and run down a frame at a time.
+    pub guard_frames: f32,
     /// The battle style's targeting (FUN_1401b8910) and the enemy that hit
     /// the member last (obj+0xf88), by candidate key.
     pub targeting: player::party_style::Targeting,
@@ -2290,9 +2293,9 @@ pub fn tick(game: &mut Game, tick: u64) {
             position: e.position.to_array(),
             radius: e.radius,
         });
-        // `friend_set_target` (10:14) mode 1 holds the first member's target
-        // at the script's place (FUN_1401b8070, +0xbf8).
-        let forced = (index == 0).then_some(*party_forced).flatten();
+        // `friend_set_target` (10:14) mode 1 holds the member's target at
+        // the script's place (FUN_1401b8070, +0xbf8).
+        let forced = party_forced.get(index).copied().flatten();
         if let Some(p) = forced {
             target = Some(Target {
                 position: p,

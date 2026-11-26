@@ -1121,7 +1121,7 @@ fn start_target_state(
     item_point: Option<data::object_collision::Entry>,
 ) -> super::room_state::TargetState {
     super::room_state::TargetState {
-        party_forced: None,
+        party_forced: [None; 3],
         selected_target: None,
         target_locked: false,
         player_target_shape: target_shape,
@@ -1449,6 +1449,7 @@ fn start_member(
     party_styles: &[u8],
 ) -> party_room::MemberRt {
     party_room::MemberRt {
+        guard_frames: 0.,
         replacing: None,
         away: false,
         hp: kind.hp,

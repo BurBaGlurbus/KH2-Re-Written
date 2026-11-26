@@ -560,18 +560,22 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 // 1:193 FUN_140430b40 -> FUN_140165bc0: the main camera's
                 // +0x40, its warp on the next update.
                 "camera_warp" => game.screen_state.camera_warp = true,
-                // 10:14 FUN_1401b8070 on a party member (the first's
-                // stand-in): mode 1 holds its battle target at a place
-                // (engine frame: the room's is x, -y, -z), mode 3 frees it.
-                // [U] Mode 2 is not read.
+                // 10:14 FUN_1401b8070 on a party member (its stand-in, word
+                // 4 its list entry + 1; an object that is no stand-in is
+                // taken as the first): mode 1 holds its battle target at a
+                // place (engine frame: the room's is x, -y, -z), mode 3 frees
+                // it. [U] Mode 2 is not read.
                 "friend_set_target" if target != Some(enemy::world::PLAYER_OBJECT) => {
-                    match words[0] {
-                        1 => {
-                            let f = |k: usize| f32::from_bits(words[k]);
-                            game.target_state.party_forced = Some([f(1), -f(2), -f(3)]);
+                    let n = (words[4] as usize).saturating_sub(1);
+                    if let Some(slot) = game.target_state.party_forced.get_mut(n) {
+                        match words[0] {
+                            1 => {
+                                let f = |k: usize| f32::from_bits(words[k]);
+                                *slot = Some([f(1), -f(2), -f(3)]);
+                            }
+                            3 => *slot = None,
+                            _ => {}
                         }
-                        3 => game.target_state.party_forced = None,
-                        _ => {}
                     }
                 }
                 // 10:56 / 10:57 / 6:13: the party's warp trail
