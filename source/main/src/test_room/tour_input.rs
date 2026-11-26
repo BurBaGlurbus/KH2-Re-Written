@@ -190,6 +190,18 @@ pub fn setup(game: &mut Game, tick: u64) {
         game.event(serde_json::json!({"event":"tour_sora_level","tick":tick,
             "level":level,"strength":strength}));
     }
+    // `KH2RW_TOUR_SORA_HP=<n>` [Tour setup]: at tick 1 Sora's maximum and
+    // current HP become `n`. Levels give no HP in KH2 (the bonuses do), so a
+    // late fight tried with the room's Sora has 20 HP however high his
+    // level. Not a rule of the original.
+    if tick == 1
+        && let Some(hp) = visual::env::var("KH2RW_TOUR_SORA_HP").and_then(|v| v.parse::<i32>().ok())
+    {
+        let v = &mut game.sora.vitals;
+        v.target.max_hp = hp.max(1);
+        v.hp = v.target.max_hp;
+        game.event(serde_json::json!({"event":"tour_sora_hp","tick":tick,"hp":hp}));
+    }
     // The limit tour: full MP before each limit, and Trinity Limit.
     if game.tours.limit {
         if limit_tour::refill(tick) {
