@@ -1197,7 +1197,7 @@ fn draw_enemies(
         let transform = Transform::from_translation(at)
             .with_rotation(rotation)
             .with_scale(Vec3::splat(e.scale.max(0.01)));
-        if !drawn.0.contains_key(&k) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = drawn.0.entry(k) {
             let holder = commands.spawn((transform, Visibility::default())).id();
             let parts = crate::test_room::spawn_model(
                 &mut commands,
@@ -1211,15 +1211,12 @@ fn draw_enemies(
             .into_iter()
             .filter_map(|(part, entity)| entity.map(|e| (part, e)))
             .collect();
-            drawn.0.insert(
-                k,
-                Drawn {
-                    holder,
-                    parts,
-                    motion: -1,
-                    since: flight.tick,
-                },
-            );
+            slot.insert(Drawn {
+                holder,
+                parts,
+                motion: -1,
+                since: flight.tick,
+            });
         }
         let Some(d) = drawn.0.get_mut(&k) else {
             continue;
