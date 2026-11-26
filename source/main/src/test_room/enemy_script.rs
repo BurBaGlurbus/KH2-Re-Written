@@ -30,6 +30,18 @@ struct BrainEnv<'a> {
     fx: &'a BrainFx,
     /// The object's own collider id (its collision meshes, CB+0x80).
     own_collider: Option<u32>,
+    /// The object and its posed bones, place and heading (`OwnPose`).
+    own_pose: Option<(u32, &'a OwnPose)>,
+}
+
+/// A battle actor's bones as the host last posed them (one tick old when
+/// the script runs), with the place and heading they were posed at: what
+/// FUN_1403b50f0 reads of the object's own skeleton.
+#[derive(Clone, Debug)]
+pub struct OwnPose {
+    pub bones: super::enemy_combat::ActorBones,
+    pub position: glam::Vec3,
+    pub yaw: f32,
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -543,6 +555,14 @@ impl Env for BrainEnv<'_> {
     /// (engine) frame: the scene's (x, -y, -z) and the engine heading
     /// pi - yaw. [U] His skeleton's own bones are not handed over.
     fn bone_matrix(&self, object: u32, bone: u32) -> Option<[f32; 16]> {
+        // The object's own skeleton: its origin (0x4000) or a posed bone.
+        if let Some((own, pose)) = self.own_pose
+            && own == object
+            && object != PLAYER_OBJECT
+        {
+            let code = i32::try_from(bone).ok()?;
+            return super::enemy_combat::mesh_matrix(code, &pose.bones, pose.position, pose.yaw);
+        }
         let lift = match (object, bone) {
             (PLAYER_OBJECT, 0x4000) => 0.,
             (PLAYER_OBJECT, 0x4001) => self.facts.player_centre,
@@ -930,6 +950,8 @@ pub struct ScriptBrain {
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
+    /// Its bones as the host last posed them (`set_own_pose`).
+    own_pose: Option<OwnPose>,
     /// What the host last logged the object riding (obj+0x9d8).
     pub ride_seen: Option<enemy::env::Riding>,
 }
@@ -1166,6 +1188,7 @@ impl ScriptBrain {
         }
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1205,6 +1228,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1251,6 +1275,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1329,6 +1354,7 @@ impl ScriptBrain {
             command_image: None,
             occ: Vec::new(),
             collider: None,
+            own_pose: None,
             ride_seen: None,
         }
     }
@@ -1349,6 +1375,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1461,6 +1488,7 @@ impl ScriptBrain {
         self.fx.fresh = self.world.effect_watermark();
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1623,6 +1651,7 @@ impl ScriptBrain {
     pub fn mark_attack_hit(&mut self, slot: usize) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1791,6 +1820,7 @@ impl ScriptBrain {
     pub fn mark_attack_reflected(&mut self, slot: usize) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1993,6 +2023,7 @@ impl ScriptBrain {
         };
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2609,12 +2640,18 @@ impl ScriptBrain {
     pub fn yaw(&self) -> f32 {
         self.object.sys.yaw
     }
+    /// The host's pose of the object this tick, for the script's bone
+    /// queries next tick (`trap_obj_apply_bone_matrix`).
+    pub fn set_own_pose(&mut self, pose: OwnPose) {
+        self.own_pose = Some(pose);
+    }
     /// FUN_1403d1730's last step for a hit on Sora: the attack's owner's
     /// OBJ_ATTACK (FUN_140410ce0) with Sora and the attack: a script attack
     /// object (`slot`) or a motion window's attack `param_id`.
     pub fn attack_reached_player(&mut self, slot: Option<usize>, param_id: i32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2847,6 +2884,7 @@ impl ScriptBrain {
     ) -> Option<i32> {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2935,6 +2973,7 @@ impl ScriptBrain {
     pub fn hit_made(&mut self, id: u32, hit: &enemy::damage::Hit<'_>) -> Option<i32> {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2960,6 +2999,7 @@ impl ScriptBrain {
     pub fn reflect(&mut self, motion: usize, back: f32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3026,6 +3066,7 @@ impl ScriptBrain {
     pub fn mark_attack_hit_on(&mut self, slot: usize, target: u32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3065,6 +3106,7 @@ impl ScriptBrain {
         }
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3131,6 +3173,7 @@ impl ScriptBrain {
     pub fn start_act(&mut self, name: &[u8]) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3173,6 +3216,7 @@ impl ScriptBrain {
         self.object.sys.hp = 0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,

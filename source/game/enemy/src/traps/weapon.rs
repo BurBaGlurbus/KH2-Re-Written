@@ -50,20 +50,33 @@ fn obj_thread_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
 
 /// 1:83 FUN_14042f6f0 `trap_obj_apply_bone_matrix(obj, bone, point)`: the
 /// point of the bone's model in the world (the executable's Y-down vector
-/// back out); the object's own position when the host has no bone data.
+/// back out). A host without that point may hand over the bone's matrix
+/// (FUN_1403b50f0, `Env::bone_matrix`): `out[k] = m[k]*x + m[4+k]*y +
+/// m[8+k]*z + m[12+k]*w` on the point as given. With neither, the object's
+/// own position.
 fn apply_bone_matrix(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = object_arg(ctx, m, args[0])?;
     let bone = args[1].as_int();
-    let local = native_local(read_sanitized(ctx, m, args[2].value)?);
+    let raw = read_sanitized(ctx, m, args[2].value)?;
+    let local = native_local(raw);
     let (own, yaw) = {
         let sys = &ctx.object(id)?.sys;
         (sys.position, sys.yaw)
     };
-    let world = ctx
+    let point = ctx
         .env
-        .bone_point(id, bone, [local[0], local[1], local[2]], own, yaw)
-        .unwrap_or(own);
-    let out = native([world[0], world[1], world[2], 1.0]);
+        .bone_point(id, bone, [local[0], local[1], local[2]], own, yaw);
+    let matrix = u32::try_from(bone)
+        .ok()
+        .filter(|_| point.is_none())
+        .and_then(|b| ctx.env.bone_matrix(id, b));
+    let out = match (point, matrix) {
+        (Some(world), _) => native([world[0], world[1], world[2], 1.0]),
+        (None, Some(mx)) => std::array::from_fn(|k| {
+            mx[k] * raw[0] + mx[4 + k] * raw[1] + mx[8 + k] * raw[2] + mx[12 + k] * raw[3]
+        }),
+        (None, None) => native([own[0], own[1], own[2], 1.0]),
+    };
     let cell = ctx.world.static_cell(1, 83, 0);
     for (k, lane) in out.iter().enumerate() {
         ctx.write_f32(m, cell + 4 * k as u32, *lane);

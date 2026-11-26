@@ -1959,6 +1959,18 @@ pub fn tick(
                     Ok(_) => {}
                 }
                 super::enemy_motion_fx::scan(&mut game, actor);
+                // The script reads its own bones next tick (the final
+                // ride's dragon aims its blown gauge enemies at points on
+                // its bones, B_EX330 L1005 / L1227 / L1561).
+                if let Some(battle) = actor.battle.as_mut()
+                    && let Brain::Script(s) = &mut battle.brain
+                {
+                    s.set_own_pose(super::enemy_script::OwnPose {
+                        bones: battle.bones.clone(),
+                        position: actor.position,
+                        yaw: actor.yaw,
+                    });
+                }
                 // FUN_14040a2b0 at the object's creation, then FUN_14040a380
                 // every update: its own collision meshes follow its bones.
                 let mut joined = None;
