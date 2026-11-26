@@ -619,3 +619,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T901](T901-gummi-goal-sequence.md) | Gummi flight: the goal sequence (keyhole element 0x33, goal sound, ship glides home and is guarded, fade-out) before the result (#142) | PASS for the slice. |
 | [T902](T902-gummi-medal-value-score.md) | Gummi flight: the medal value (rises per ten medals, falls on hits) and the score (kills x medal factor, medals, enemy hits, the ship-hit digit), handed to the result (#142) | PASS for the slice. |
 | [T1000](T1000-crowd-depth-write.md) | Crowd members (and every program 203 point of a 0xff group) write depth, so near members hide the ones behind (#186) | PASS for the field crowd; event crowd build level. |
+| [T903](T903-gummi-flight-hud-medal-score.md) | Gummi flight HUD: the medal gauge (frame, pips, value picture and digits, destroyed count) and the score on sprite.bar, dimming under the ship (#142) | PASS for the slice. |

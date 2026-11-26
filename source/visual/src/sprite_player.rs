@@ -83,6 +83,8 @@ pub struct Sprite {
     /// keeps them while no IsActive animation runs).
     pub ctx: [f32; 2],
     pub ctx_color: [f32; 4],
+    /// An extra Z turn (the player's +0x174, FUN_140193820).
+    pub rotation: f32,
 }
 
 impl Sprite {
@@ -164,6 +166,7 @@ impl Sprites {
             scale: [1.; 2],
             ctx: [0.; 2],
             ctx_color: [1.; 4],
+            rotation: 0.,
         });
         let id = Id(self.list.len() - 1);
         self.list[id.0].refresh(seq);
@@ -252,6 +255,7 @@ impl Sprites {
             color: s.multiplier,
             scale_x: s.scale[0],
             scale_y: s.scale[1],
+            rotation: s.rotation,
             ..Modifiers::default()
         };
         if s.inherit_alpha
