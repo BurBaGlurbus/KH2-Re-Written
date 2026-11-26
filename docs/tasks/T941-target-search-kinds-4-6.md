@@ -46,7 +46,7 @@ Kinds 4 and 6 answered Sora.
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all`, `cargo clippy -p enemy -p main --all-targets --locked -- -D warnings` | PASS |
-| A run of a kind-4 script (M_EX780, N_HE010_BTL) | NOT RUN |
+| Roster run with M_EX780 (Aerial Knocker, a kind-4 caller): `run1.sh` in `%USERPROFILE%\kh2-issues-out\enemy-scripts-t940\` (`KH2RW_TOUR_ROSTER=1 KH2RW_TOUR_MODELS=M_EX060,M_EX780 KH2RW_TOUR_SLOT=900`, arena 07, 1800 frames) | PASS as a smoke run: no fault, no unsupported call, appear to death in 850 ticks. Which target its kind-4 search picked was not logged. |
 | Side by side with the installed game | NOT RUN |
 
 ## Uncertainty

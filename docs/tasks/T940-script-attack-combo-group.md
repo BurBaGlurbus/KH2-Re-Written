@@ -33,7 +33,7 @@ The engine kept the script's group on the attack (`Attack::group`), but the room
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all`, `cargo clippy -p main --all-targets --locked -- -D warnings` | PASS |
-| A run with a script that shares a group over attacks (43 scripts call 2:67, among them M_EX060, M_EX110, B_EX120) | NOT RUN |
+| The same roster run as T941 (`run1.sh`, private) | PARTIAL: 3 hits on Sora, all motion windows (groups 257, 259 and 260; 258 went to the script's counter between them). No script attack landed, so the script-group path was not seen. M_EX060 got no slot. |
 | Side by side with the installed game | NOT RUN |
 
 ## Uncertainty
