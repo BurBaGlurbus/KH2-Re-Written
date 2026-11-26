@@ -14,13 +14,17 @@ use crate::enemy::Enemy;
 /// The handle the script is given for its object, and the first of its
 /// weapons' handles.
 const OBJECT: u32 = 0x6000_0100;
+/// The player's ship as 3:44 hands it (FUN_1401fd150). Like every gummi
+/// object it holds its own handle at +4, so it can stand where a work area
+/// does.
+const SHIP: u32 = 0x6000_0200;
 const WEAPONS: u32 = 0x6000_1000;
 /// The instruction budget of one run (a runaway loop stops there).
 const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 48] = [
+pub const BUILT: [(u16, u16, u32); 66] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
@@ -44,7 +48,25 @@ pub const BUILT: [(u16, u16, u32); 48] = [
     (3, 11, 0x2),
     (3, 18, 0x4000_0002),
     (3, 25, 0x2),
+    (3, 43, 0x2),
+    (3, 44, 0x4000_0000),
+    (3, 45, 0x1),
+    (3, 53, 0x4000_0004),
+    (3, 60, 0x2),
+    (3, 61, 0x2),
+    (3, 63, 0x2),
     (3, 66, 0x4000_0001),
+    (3, 67, 0x4000_0001),
+    (3, 86, 0x4000_0001),
+    (3, 87, 0x1),
+    (3, 88, 0x1),
+    (3, 89, 0x1),
+    (3, 90, 0x4000_0001),
+    (3, 113, 0x2),
+    (3, 119, 0x4000_0001),
+    (3, 123, 0x4000_0001),
+    (3, 162, 0x1),
+    (3, 163, 0x1),
     (3, 69, 0x4000_0001),
     (3, 80, 0x4000_0001),
     (3, 96, 0x1),
@@ -104,6 +126,9 @@ pub struct Weapon {
     pub burst_count: u8,
     /// +0x84: the burst timer.
     pub burst_timer: f32,
+    /// 3:43 (FUN_1401f2680): +0x88 the reload, +0x8c its timer.
+    pub reload: f32,
+    pub reload_left: f32,
     /// 3:6: the joint it sits on (+0x40, +0x44).
     pub joint: Option<(i32, i32)>,
     /// 3:25: +0x97 (flag 0x10).
@@ -159,7 +184,16 @@ impl Weapon {
     /// a request fires once, or for a burst gun its burst, one each
     /// `burst.0` frames.
     fn tick(&mut self, weapon: usize, dt: f32, out: &mut Vec<Volley>) {
-        if self.flags & 1 == 0 {
+        // The reload: counted down while a fire is asked, set again when
+        // none is (FUN_1401f0f00's tail), and it holds the fire.
+        let asked = self.flags & 1 != 0;
+        let ready = self.reload_left <= 0.;
+        self.reload_left = if asked {
+            (self.reload_left - dt).max(0.)
+        } else {
+            self.reload
+        };
+        if !asked || !ready {
             return;
         }
         if self.flags & 4 == 0 {
@@ -208,6 +242,9 @@ pub struct State {
     pub flags_1f8: u32,
     /// obj+0x470 bits 3:30 sets ([U] the same).
     pub flags_470: u32,
+    /// obj+0x3dc: 3:113's `-1 / v` (DAT_140623c48 = -1). [U] What reads it
+    /// is not traced.
+    pub rate_3dc: f32,
 }
 
 /// What one run did, for the flight's log.
@@ -239,8 +276,17 @@ pub struct Frame<'a> {
     /// The rail's frame to the stage's (a path with flags bit 0), and back.
     pub on_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
     pub to_rail: &'a dyn Fn([f32; 3]) -> [f32; 3],
+    /// The rail's frame of the frame before (its +0x5c, which
+    /// FUN_1401e8a30 copies from +0x1c before it moves) to the stage's.
+    pub on_rail_before: &'a dyn Fn([f32; 3]) -> [f32; 3],
     /// The scripts' shared random generator (DAT_1407535c0).
     pub rng: &'a mut enemy::world::Lcg,
+}
+
+/// What a call's object handle names.
+enum Target {
+    Object,
+    Ship,
 }
 
 struct Calls<'a, 'b> {
@@ -335,9 +381,18 @@ impl Scripted {
 impl Calls<'_, '_> {
     /// The wrappers' `FUN_1404ad270(*(work + 4))`: the object.
     fn object(&self, m: &Memory<'_>, work: Slot) -> Result<(), Fault> {
+        match self.target(m, work)? {
+            Target::Object => Ok(()),
+            Target::Ship => Err(Fault::Memory(work.value)),
+        }
+    }
+
+    /// The object a call names: this script's own, or the ship (3:44).
+    fn target(&self, m: &Memory<'_>, work: Slot) -> Result<Target, Fault> {
         let at = work.value.wrapping_add(4);
         match m.read_u32(at) {
-            Some(OBJECT) => Ok(()),
+            Some(OBJECT) => Ok(Target::Object),
+            Some(SHIP) => Ok(Target::Ship),
             _ => Err(Fault::Memory(at)),
         }
     }
@@ -395,6 +450,9 @@ impl Host for Calls<'_, '_> {
     }
 
     fn peek(&self, address: u32) -> Option<u32> {
+        if address == SHIP + 4 {
+            return Some(SHIP);
+        }
         let k = address.checked_sub(CELL)? as usize;
         k.is_multiple_of(4)
             .then(|| self.cell.get(k / 16).map(|c| c[(k % 16) / 4].to_bits()))
@@ -517,8 +575,12 @@ impl Calls<'_, '_> {
         index: u16,
         args: &mut [Slot; 16],
     ) -> Result<(), Fault> {
-        // The calls on a weapon take its handle; the others the work area.
-        if !matches!(index, 23 | 24 | 32) {
+        // The calls on a weapon take its handle; 3:44 none; the place calls
+        // may name the ship; the others the work area.
+        if !matches!(
+            index,
+            23 | 24 | 25 | 27 | 32 | 43 | 44 | 66 | 69 | 119 | 123
+        ) {
             self.object(m, args[0])?;
         }
         match index {
@@ -700,13 +762,100 @@ impl Calls<'_, '_> {
                 }
                 self.state.queued.push((int(args[1]), float(args[2])));
             }
+            // FUN_1402289c0: the player's ship (FUN_1401fd150).
+            44 => args[0] = Slot::address(SHIP),
+            // FUN_140228eb0 -> FUN_1401f2680: the weapon's reload (+0x88,
+            // its timer +0x8c).
+            43 => {
+                let v = float(args[1]);
+                let w = self.weapon(args[0].value)?;
+                w.reload = v;
+                w.reload_left = v;
+            }
+            // FUN_140226c70 -> FUN_1401e7580: the object goes on the rail's
+            // frame (obj+0x1f8 bit 1). [U] Its places are not turned into the
+            // rail's frame here.
+            45 => self.state.flags_1f8 |= 2,
+            // FUN_140226db0 -> FUN_1401e77c0: an effect on the object's list
+            // (+0x1c8, FUN_1402c6b30). [U] Effects are not built in the
+            // flight: answered as an object with no list does, 0.
+            53 => args[0] = Slot::address(0),
             // FUN_140227090 -> FUN_1401e6ba0: the object's place (obj+8;
-            // [I] a rail-relative object's is not turned, FUN_1401e8140).
+            // [I] a rail-relative object's is not turned, FUN_1401e8140), or
+            // the ship's.
             66 => {
-                let p = self.frame.enemy.position;
+                let p = match self.target(m, args[0])? {
+                    Target::Object => self.frame.enemy.position,
+                    Target::Ship => self.frame.ship,
+                };
                 self.cell[0] = [p[0], p[1], p[2], 1.];
                 args[0] = Slot::address(CELL);
             }
+            // FUN_140226f10 -> FUN_1401e7510: the place (obj+8, w 1), given
+            // in the stage's frame (a rail-relative object turns it into
+            // the rail's, FUN_1401e8300(·, 0); places here stay in the
+            // stage's).
+            60 => {
+                let v = vector(m, args[1].value)?;
+                self.frame.enemy.position = [v[0], v[1], v[2]];
+            }
+            // FUN_140226fd0 -> FUN_1401e7640: the place given in the rail's
+            // frame (an object not on it turns it into the stage's,
+            // FUN_1401e8140(·, 0)).
+            63 => {
+                let v = vector(m, args[1].value)?;
+                self.frame.enemy.position = (self.frame.on_rail)([v[0], v[1], v[2]]);
+            }
+            // FUN_140226f50 -> FUN_1401e73d0: the facing (obj+0x28, w 0) in
+            // the stage's frame.
+            61 => {
+                let v = vector(m, args[1].value)?;
+                self.state.facing = [v[0], v[1], v[2]];
+            }
+            // FUN_1402270e0 -> FUN_1401e6790: the facing, in the stage's
+            // frame, into the place cell (DAT_14072fe50).
+            67 => {
+                let f = self.state.facing;
+                self.cell[0] = [f[0], f[1], f[2], 0.];
+                args[0] = Slot::address(CELL);
+            }
+            // FUN_1402281c0 -> FUN_140214d40: obj+0x470 bit 5.
+            86 => args[0] = Slot::int(((self.state.flags_470 >> 5) & 1) as i32),
+            // FUN_140228260 -> FUN_140214d50: obj+0x470 bit 0.
+            90 => args[0] = Slot::int((self.state.flags_470 & 1) as i32),
+            // FUN_140228220 -> FUN_140215730: obj+0x470 bit 4.
+            88 => self.state.flags_470 |= 0x10,
+            // FUN_140228240 -> FUN_140215440: obj+0x470 bit 9.
+            89 => self.state.flags_470 |= 0x200,
+            // FUN_140228200 -> FUN_140215890 -> FUN_1401f26d0 on each
+            // weapon: the fire asked is taken back (+0x9c bit 0).
+            87 => {
+                for w in &mut self.state.weapons {
+                    w.flags &= !1;
+                }
+            }
+            // FUN_140229030 / FUN_1402290d0 -> FUN_1401e8220(·, 0 / 1): a
+            // place (w 1) or a way (w 0) in the frame before's rail frame
+            // (DAT_14072979c) to the stage's, into the place cell.
+            119 | 123 => {
+                let v = vector(m, args[0].value)?;
+                let p = [v[0], v[1], v[2]];
+                let at = (self.frame.on_rail_before)(p);
+                let out = if index == 119 {
+                    [at[0], at[1], at[2], 1.]
+                } else {
+                    let o = (self.frame.on_rail_before)([0.; 3]);
+                    [at[0] - o[0], at[1] - o[1], at[2] - o[2], 0.]
+                };
+                self.cell[0] = out;
+                args[0] = Slot::address(CELL);
+            }
+            // FUN_140228820 / FUN_140228840 -> FUN_140215420 / FUN_140214e50:
+            // obj+0x470 bit 1 set / cleared.
+            162 => self.state.flags_470 |= 2,
+            163 => self.state.flags_470 &= !2,
+            // FUN_140227520 -> FUN_1401e63c0: obj+0x3dc = -1 / v.
+            113 => self.state.rate_3dc = -1. / float(args[1]),
             // FUN_1401e7240: obj+0x48 scaled by 0.
             96 => {
                 self.state.stopped = true;
@@ -749,7 +898,11 @@ impl Calls<'_, '_> {
             // FUN_140227180 -> FUN_1401e6c20: the place in the rail's frame
             // (FUN_1401e8300(·, 0) for an object not on it).
             69 => {
-                let p = (self.frame.to_rail)(self.frame.enemy.position);
+                let at = match self.target(m, args[0])? {
+                    Target::Object => self.frame.enemy.position,
+                    Target::Ship => self.frame.ship,
+                };
+                let p = (self.frame.to_rail)(at);
                 self.cell[0] = [p[0], p[1], p[2], 1.];
                 args[0] = Slot::address(CELL);
             }

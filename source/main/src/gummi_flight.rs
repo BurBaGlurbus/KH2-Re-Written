@@ -64,6 +64,9 @@ struct Flight {
     enemy_flying: Vec<Shot>,
     /// The scripts' random generator (DAT_1407535c0).
     rng: enemy::world::Lcg,
+    /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
+    /// 3:123; `None` before the first tick.
+    last_matrix: Option<gummi::rail::Matrix>,
     /// Each scripted enemy's motion and the tick it began (for the joints
     /// its weapons sit on).
     motion_clock: std::collections::HashMap<usize, (i32, u64)>,
@@ -304,6 +307,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.log.push(entry);
     }
     run_scripts(f, &frame, &models);
+    f.last_matrix = Some(frame.matrix);
     // The enemy shots (FUN_14023d8d0) and their hits on the ship
     // (FUN_14021ee20 -> FUN_1401ff340).
     let ship_at = ship_place(f, &frame);
@@ -738,6 +742,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_shots: 0,
                 enemy_flying: Vec::new(),
                 rng: enemy::world::Lcg::default(),
+                last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
@@ -826,6 +831,8 @@ fn enemy_programs(
     // Why the others are not run, for the console.
     let mut no_program = Vec::new();
     let mut missing: std::collections::BTreeMap<(u16, u16), u32> = Default::default();
+    // Each object still short of calls, with the calls it lacks.
+    let mut short: Vec<(i32, std::collections::BTreeSet<(u16, u16)>)> = Vec::new();
     for id in ids {
         let Some(entry) = objects.iter().find(|o| o.object_id as i32 == id) else {
             no_program.push((id, "objentry"));
@@ -853,23 +860,27 @@ fn enemy_programs(
             no_program.push((id, "program"));
             continue;
         };
-        let mut built = true;
+        let mut lacks = std::collections::BTreeSet::new();
         for call in code.iter().filter_map(|i| i.trap()) {
             if !gummi::script::BUILT
                 .iter()
                 .any(|b| b.0 == call.0 && b.1 == call.1)
             {
-                built = false;
+                lacks.insert(call);
                 *missing.entry(call).or_default() += 1;
             }
         }
-        if built {
+        if lacks.is_empty() {
             out.insert(id, std::sync::Arc::new(payload.to_vec()));
+        } else {
+            short.push((id, lacks));
         }
     }
     eprintln!(
         "Gummi enemy scripts: no readable program for {no_program:?}; calls not built: {missing:?}"
     );
+    short.sort_by_key(|(id, lacks)| (lacks.len(), *id));
+    eprintln!("Gummi enemy scripts short of calls (object: calls): {short:?}");
     out
 }
 
@@ -904,6 +915,8 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
     let ship = ship_place(f, frame);
     let on_rail = |p| in_frame(&frame.matrix, p);
     let to_rail = |p| from_frame(&frame.matrix, p);
+    let before = f.last_matrix.unwrap_or(frame.matrix);
+    let on_rail_before = |p| in_frame(&before, p);
     let s = &mut f.script;
     let mut view = gummi::script::Frame {
         enemy: &mut s.enemies[enemy],
@@ -912,6 +925,7 @@ fn start_script(f: &mut Flight, enemy: usize, program: &[u8], frame: &gummi::rai
         paths: &s.paths,
         on_rail: &on_rail,
         to_rail: &to_rail,
+        on_rail_before: &on_rail_before,
         rng: &mut f.rng,
     };
     let Some((scripted, events)) = gummi::script::Scripted::start(program, &mut view) else {
@@ -947,6 +961,8 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
         }
         let on_rail = |p| in_frame(&frame.matrix, p);
         let to_rail = |p| from_frame(&frame.matrix, p);
+        let before = f.last_matrix.unwrap_or(frame.matrix);
+        let on_rail_before = |p| in_frame(&before, p);
         let script = &mut f.script;
         let mut view = gummi::script::Frame {
             enemy: &mut script.enemies[*enemy],
@@ -955,10 +971,18 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
             paths: &script.paths,
             on_rail: &on_rail,
             to_rail: &to_rail,
+            on_rail_before: &on_rail_before,
             rng: &mut f.rng,
         };
+        let had_fault = s.fault.is_some();
         let events = s.tick(&mut view);
         script_events(f, *enemy, events);
+        if !had_fault && let Some(fault) = s.fault {
+            let object = f.script.enemies[*enemy].object;
+            f.log
+                .push(serde_json::json!({"event":"gummi_script_fault","tick":tick,
+                "enemy":*enemy,"object":object,"fault":format!("{fault:?}")}));
+        }
         // The enemy's guns (gb::GUN), their shots (gb::ENEMY_SHOT).
         let volleys = s.guns(1.);
         let e = &f.script.enemies[*enemy];
