@@ -96,8 +96,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 354) => event_layer_off,
         (1, 356) => event_layer_on,
         (1, 91) => obj_star,
-        (1, 126) => motion_sync,
-        (1, 236) => motion_unsync,
         (1, 185) => set_parts_color,
         (1, 186) => reset_parts_color,
         (1, 194) => set_stealth,
@@ -383,7 +381,6 @@ forward_traps! {
     laser_optimize_end = "special_last_xemnus_laser_optimize_end", None, None, None;
     friend_set_special_command = "obj_set_special_command", Some(0), None, None;
     friend_reset_special_command = "obj_reset_special_command", Some(0), None, None;
-    friend_set_target = "friend_set_target", Some(0), Some(2), None;
     friend_disable_follow = "friend_disable_follow_player", Some(0), None, None;
     friend_invalidate_warp = "friend_invalidate_warp_point", None, None, Some(0);
     friend_add_warp = "friend_add_warp_point", None, None, Some(0);
@@ -421,7 +418,6 @@ macro_rules! forward_object_traps {
 
 forward_object_traps! {
     show_picture = "obj_show_picture", Some(0);
-    friend_get = "friend_get", None;
     party_get_weapon = "party_get_weapon", Some(0);
     score_get = "score_get", None;
 }
@@ -479,28 +475,50 @@ fn play_se_loop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 
 // --- Lights ---------------------------------------------------------------
 
-/// 1:126 FUN_14042d2c0 -> FUN_1403c8e90: the second object's motion player
-/// joins the first's list, so it starts whatever motion the first starts
-/// (FUN_1403c8cd0). Handed on too, for a host that plays the follower.
-fn motion_sync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let leader = object_of(ctx, m, args[0].value);
-    let follower = object_of(ctx, m, args[1].value);
-    if let (Some(l), Some(f)) = (leader, follower)
-        && !ctx.world.motion_syncs.contains(&(l, f))
-    {
-        ctx.world.motion_syncs.push((l, f));
-    }
-    forward(ctx, m, args, "obj_motion_sync", Some(0), Some(1), None)
+/// 6:14 FUN_14053e600 -> FUN_1403c3270(n): party list entry `n`
+/// (DAT_142a239b0). The first (`n` 0) is the host's first party member, its
+/// stand-in ([`crate::world::World::partner_stand_in`]); [U] the others are
+/// not kept: 0.
+fn friend_get(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let handle = match (args[0].as_int(), ctx.env.partner()) {
+        (0, Some((at, yaw, character))) => {
+            crate::world::object_handle(ctx.world.partner_stand_in(at, yaw, character))
+        }
+        _ => 0,
+    };
+    args[0] = Slot::address(handle);
+    Ok(())
 }
 
-/// 1:236 FUN_14042d310 -> FUN_1403c8f20: the follower leaves the list.
-fn motion_unsync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let leader = object_of(ctx, m, args[0].value);
-    let follower = object_of(ctx, m, args[1].value);
-    ctx.world
-        .motion_syncs
-        .retain(|&(l, f)| Some(l) != leader || Some(f) != follower);
-    forward(ctx, m, args, "obj_motion_unsync", Some(0), Some(1), None)
+/// 10:14 FUN_140536750 -> FUN_1401b8070(member, mode, place): the member's
+/// target override (+0xbf8): mode 1 a place (and its +0x10 word), mode 3
+/// cleared (FUN_1403bda50). The member is the host's: handed on with the
+/// mode (word 0) and, for mode 1, the place.
+fn friend_set_target(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let object = object_of(ctx, m, args[0].value);
+    let mode = args[1].as_int();
+    let vector = if mode == 1 {
+        Some(read_native(ctx, m, args[2].value)?)
+    } else {
+        None
+    };
+    let mut words = [0u32; 8];
+    words[0] = mode as u32;
+    // The place's lanes also in words 1..3 (the room's presentation list
+    // keeps words only).
+    if let Some(v) = vector {
+        for k in 0..3 {
+            words[1 + k] = v[k].to_bits();
+        }
+    }
+    ctx.world.events.push(Event::Service {
+        name: "friend_set_target",
+        object,
+        other: None,
+        words,
+        vector,
+    });
+    Ok(())
 }
 
 /// 1:32 FUN_14042e5c0: a YS::WINDOW_BALLOON (FUN_1403bb270: message

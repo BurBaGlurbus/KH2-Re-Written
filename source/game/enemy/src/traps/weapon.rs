@@ -74,9 +74,18 @@ fn apply_bone_matrix(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
 
 /// 1:126 `trap_obj_motion_sync(owner, weapon)`: the weapon's motion follows the
 /// owner's again.
+///
+/// FUN_14042d2c0 -> FUN_1403c8e90: the second's motion player joins the
+/// first's list (+0xd8 .. +0xe0), so it also starts each motion the first
+/// starts (FUN_1403c8cd0, `World::motion_syncs`).
 fn motion_sync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let weapon = object_arg(ctx, m, args[1])?;
     ctx.object(weapon)?.sys.synced = true;
+    if let Ok(owner) = object_arg(ctx, m, args[0])
+        && !ctx.world.motion_syncs.contains(&(owner, weapon))
+    {
+        ctx.world.motion_syncs.push((owner, weapon));
+    }
     Ok(())
 }
 
@@ -85,6 +94,7 @@ fn motion_sync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
 fn motion_unsync(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let weapon = object_arg(ctx, m, args[1])?;
     ctx.object(weapon)?.sys.synced = false;
+    ctx.world.motion_syncs.retain(|&(_, f)| f != weapon);
     Ok(())
 }
 

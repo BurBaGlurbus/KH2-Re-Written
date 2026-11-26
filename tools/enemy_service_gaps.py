@@ -43,6 +43,22 @@ def forwarded():
     return out
 
 
+def shadowed():
+    """`table:index` keys an earlier module of `traps::lookup` answers
+    first (`traps/mod.rs` asks each module in turn), so service.rs's own
+    entry for them never runs."""
+    mod = (ROOT / "source/game/enemy/src/traps/mod.rs").read_text(encoding="utf-8")
+    earlier = set()
+    for name in re.findall(r"(\w+)::lookup\(table, index\)", mod):
+        if name == "service":
+            break
+        src = (ROOT / f"source/game/enemy/src/traps/{name}.rs").read_text(encoding="utf-8")
+        start = src.find("pub fn lookup")
+        body = src[start : src.find("\n}\n", start)]
+        earlier |= {f"{t}:{i}" for t, i in re.findall(r"\((\d+), (\d+)\)", body)}
+    return earlier
+
+
 def named_in_room():
     names = set()
     for f in MAIN.rglob("*.rs"):
@@ -51,7 +67,8 @@ def named_in_room():
 
 
 def main(argv):
-    traps = forwarded()
+    hidden = shadowed()
+    traps = {k: v for k, v in forwarded().items() if k not in hidden}
     room = named_in_room()
     gaps = {k: v for k, v in traps.items() if v not in room}
     print(f"{len(traps)} forwarded traps, {len(gaps)} the room never names:")

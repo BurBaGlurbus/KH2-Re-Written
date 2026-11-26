@@ -2110,6 +2110,7 @@ pub fn tick(game: &mut Game, tick: u64) {
             crate::test_room::room_state::TargetState {
                 selected_target,
                 target_locked,
+                party_forced,
                 ..
             },
         fx_state:
@@ -2284,10 +2285,19 @@ pub fn tick(game: &mut Game, tick: u64) {
             );
         }
         let chosen = key.and_then(|k| enemies.iter().find(|e| e.key == k));
-        let target = chosen.map(|e| Target {
+        let mut target = chosen.map(|e| Target {
             position: e.position.to_array(),
             radius: e.radius,
         });
+        // `friend_set_target` (10:14) mode 1 holds the first member's target
+        // at the script's place (FUN_1401b8070, +0xbf8).
+        let forced = (index == 0).then_some(*party_forced).flatten();
+        if let Some(p) = forced {
+            target = Some(Target {
+                position: p,
+                radius: 0.,
+            });
+        }
         let centre = chosen.map(|e| e.centre.to_array());
         // The Bash: the engine runs the `blade` act of Goofy's own script, and
         // the member follows what it says.

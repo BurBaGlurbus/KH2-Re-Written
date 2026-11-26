@@ -495,6 +495,9 @@ pub struct FxState {
 /// The lock-on: the selected target, the lock, Sora's own target and push shapes, the camera's watched actor.
 pub struct TargetState {
     pub selected_target: Option<[f32; 3]>,
+    /// `friend_set_target` (10:14) mode 1 on the first party member: the
+    /// place its battle target is held at, until mode 3 clears it.
+    pub party_forced: Option<[f32; 3]>,
     pub target_locked: bool,
     pub player_target_shape: Option<object_collision::Entry>,
     /// Sora's HEAD shape (kind 0x11), the shown kit's: camera mode 6's anchor.

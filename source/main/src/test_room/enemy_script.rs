@@ -2158,7 +2158,8 @@ impl ScriptBrain {
                         | "message_open"
                         | "message_close"
                         | "obj_star"
-                        | "camera_warp"),
+                        | "camera_warp"
+                        | "friend_set_target"),
                     object,
                     words,
                     ..
