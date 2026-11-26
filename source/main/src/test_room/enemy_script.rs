@@ -2150,6 +2150,15 @@ impl ScriptBrain {
                     object,
                     ..
                 } if object == Some(self.object.id) => self.occ.push(Occ::Clear),
+                // 6:0 camera_shake (FUN_1402c7b70 / FUN_1402c78b0) writes
+                // only two sine offsets, DAT_140abc620 / 624 (FUN_14015efb0).
+                // No code in the PC build reads them (T852: whole-code
+                // instruction and reference searches find only the writes),
+                // so the shake shows nothing on PC.
+                Event::Service {
+                    name: "camera_shake",
+                    ..
+                } => {}
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }

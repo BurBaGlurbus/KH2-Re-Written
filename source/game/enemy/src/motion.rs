@@ -222,6 +222,12 @@ impl Flags {
             0x35 => self.word3 |= 0x80,
             // 8, 0x2b, 0x30 do nothing.
             8 | 0x2b | 0x30 => {}
+            // 0x33 (FUN_1403db080) writes `bank * 1000 + id` into the
+            // object's sound-slot table (obj+0xbe8 + 0xc * slot). No code in
+            // the PC build reads that table (T852: whole-code instruction and
+            // reference searches find only this write), so it changes
+            // nothing that can be heard.
+            0x33 => {}
             // The remaining kinds reach other subsystems (damage-timers at
             // +0x4e0/+0x5a0, voices, the player's lock-on, hit marks).
             4..=7 => out.push(Effect::ReactionGroup {
@@ -229,7 +235,7 @@ impl Flags {
                 p0: p(0),
                 p1: p(1),
             }),
-            0xa | 0x14 | 0x16 | 0x17 | 0x1c | 0x21 | 0x33 => out.push(Effect::Other {
+            0xa | 0x14 | 0x16 | 0x17 | 0x1c | 0x21 => out.push(Effect::Other {
                 range: true,
                 kind: e.kind,
                 params: e.params.clone(),

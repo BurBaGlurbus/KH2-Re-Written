@@ -96,6 +96,7 @@
 !/tools/census_report.py
 !/tools/room_survey_report.py
 !/tools/trace_summary.py
+!/tools/enemy_service_gaps.py
 !/docs/progress/coverage.json
 !/docs/progress/summary.json
 /target/
