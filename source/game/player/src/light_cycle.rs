@@ -63,7 +63,7 @@ pub const BUTTON_ROWS: [(u16, u8); 3] = [(0x193, 1), (0x192, 3), (0x191, 4)];
 /// The motion command `command` plays (TRPLAYER slot 39, FUN_140403550);
 /// `side` is the command manager's +0xb50: the stick's x (FUN_1403b2340
 /// writes it with the y, and the slot-37 move FUN_1404034b0 scales by it;
-/// T876).
+/// T880).
 pub fn command_motion(command: u16, side: f32) -> Option<u16> {
     match command {
         0x191 if side < 0. => Some(motion::SWING_LEFT),

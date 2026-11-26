@@ -1,6 +1,6 @@
-# T876 — Light Cycle: where Sora's swings reach, the left swing's stick, and an aimed-swing test aid (#169)
+# T880 — Light Cycle: where Sora's swings reach, the left swing's stick, and an aimed-swing test aid (#169)
 
-- **ID:** T876
+- **ID:** T880
 - **Gate:** G-MINIGAME, no gate advanced
 - **Owner:** Claude (issues pass 2026-11-25, round 35)
 - **Prerequisites:** T540, T834, T836, T838, T840
