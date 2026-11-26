@@ -631,6 +631,16 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     r.instance.release();
                 }
             }
+            // FUN_1402c7340: the binding's +0x70 bit 0 and +0x50 cleared,
+            // FUN_1402be1c0(e, 0): the element keeps its last place, as a
+            // let-go one does.
+            Fx::Unbind(key) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if let Some(b) = r.held.as_mut() {
+                        b.let_go = true;
+                    }
+                }
+            }
         }
     }
     let evicted = fx.cap_running();

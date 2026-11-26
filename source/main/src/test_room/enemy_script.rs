@@ -2011,6 +2011,19 @@ impl ScriptBrain {
                     };
                     self.fx.calls.push((self.object.id, fx));
                 }
+                // 1:169 FUN_14042d650 -> FUN_1402c7340: the effect (its
+                // handle, the second argument) leaves the object's list.
+                Event::Service {
+                    name: "obj_effect_unbind",
+                    words,
+                    ..
+                } if self.fx.drawn => {
+                    if let Some(&(key, _)) = self.fx.handles.get(&words[1]) {
+                        self.fx
+                            .calls
+                            .push((self.object.id, player::magic::Fx::Unbind(key)));
+                    }
+                }
                 Event::Voice { id, arg, .. } => self.voices.push((id, arg)),
                 // FUN_1403b6170: the prize table row the script scatters
                 // (Soldier's death act passes the row its init stored).

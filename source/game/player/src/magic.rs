@@ -355,6 +355,9 @@ pub enum Fx {
     Kill(u64),
     /// `effect_loop_end`.
     LoopEnd(u64),
+    /// `obj_effect_unbind` (FUN_1402c7340): the element stops following
+    /// its object and stays where it is.
+    Unbind(u64),
 }
 
 /// What the effect system knows of a script's effect handle.
