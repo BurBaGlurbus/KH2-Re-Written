@@ -15,6 +15,8 @@
 //! The battle mode loads `gumibattle/gm<route><level>.gbx` (FUN_1401f6f70)
 //! and the stage map it names (FUN_1401e7d10), an ordinary map BAR drawn by
 //! the field's room renderer.
+mod fx;
+
 use crate::test_room::spawn_room;
 use bevy::{
     app::AppExit,
@@ -830,12 +832,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         missile.map(|m| (m.speed, m.life)),
     );
     let audio_banks = flight_audio(&mut library);
+    let (flight_fx, effects) = fx::load(&mut library);
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (Gummi flight; rewrite)",
         move |app| {
             app.insert_resource(audio_banks)
+                .insert_resource(flight_fx)
+                .insert_resource(effects)
                 .insert_resource(EnemyModels(enemy_models))
                 .insert_resource(DrawnEnemies::default());
             app.insert_resource(Flight {
@@ -896,9 +901,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 visual::frame_limit::ORIGINAL_FPS,
             ))
             .add_systems(Startup, setup)
-            .add_systems(FixedUpdate, (tick, play_sounds).chain())
+            .add_systems(FixedUpdate, (tick, fx::tick, play_sounds).chain())
             .add_systems(PreUpdate, read_input)
-            .add_systems(Update, (present, draw_enemies, finish).chain());
+            .add_systems(Update, (present, draw_enemies, fx::present, finish).chain());
             // The 2D layer (nothing yet) over the 3D scene, not clearing it.
             visual::overlay::configure_camera(app.world_mut(), 1, true);
             if autoplaying {

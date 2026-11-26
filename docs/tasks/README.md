@@ -602,3 +602,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T868](T868-gummi-prize-draw-trace.md) | Gummi flight: the prizes are drawn as effect 40 of `60gb_effect.bar`'s PAX, instanced per prize (place, kind, tint, alpha); the flight has no effect host yet (#142) | PASS as a trace; not built. |
 | [T869](T869-captured-end-member-placing.md) | Sora's played-out captured motion keeps its end for the polling script (eh27 F_EH050 reaches `friend_get`); scripts' placements of member stand-ins move the members (#61) | PASS for the slice. |
 | [T870](T870-member-guard-frames-targets.md) | Party: 30 guard frames (+0xd70) after a warp; `friend_set_target` holds each member's target by its stand-in (#61) | PASS for the slice. |
+| [T871](T871-gummi-flight-effects-prizes.md) | Gummi flight: the world map's effect player runs `60gb_effect.bar`; prizes drawn with element 0x28's program 203 (medal sprites seen) (#142) | PASS for the slice. |

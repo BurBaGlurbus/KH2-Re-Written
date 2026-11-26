@@ -39,6 +39,16 @@ pub enum Kind {
     Heal,
 }
 
+impl Kind {
+    /// The byte FUN_14020d560 keeps (+0x95).
+    pub fn byte(self) -> u8 {
+        match self {
+            Kind::Medal => 0,
+            Kind::Heal => 2,
+        }
+    }
+}
+
 /// The screen box a drifting prize's goal is kept in (FUN_1401e9330 in
 /// view modes 0..3: DAT_1405b4e6c / DAT_140623bec, DAT_1405b4e68 /
 /// DAT_140623be8).
@@ -68,6 +78,9 @@ pub struct Prize {
     /// +0x96 / +0x97: the tint and the alpha the depth gives.
     pub tint: u8,
     pub alpha: u8,
+    /// +0x98: the last byte of its draw point, copied back after each draw
+    /// (FUN_14020e260).
+    pub look3: u8,
 }
 
 /// What a frame did to a prize.
@@ -114,8 +127,9 @@ impl Prize {
             slow: 0.,
             time: 0.,
             behind: false,
-            tint: 0,
-            alpha: 0,
+            tint: 0xd0,
+            alpha: 0x80,
+            look3: 0,
         }
     }
 

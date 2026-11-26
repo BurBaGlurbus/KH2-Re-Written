@@ -166,6 +166,9 @@ pub struct Effects {
     models: HashMap<(usize, i16), Option<ParsedModel>>,
     batches: HashMap<BatchKey, Batch>,
     dirty: bool,
+    /// Sprites an owner drew itself this tick (a program the owner runs,
+    /// as the prizes' 203), batched with the next step's.
+    extra: Vec<Drawn<Quad>>,
     images: PageCache,
     materials: HashMap<BatchKey, Handle<EffectMaterial>>,
     missing: Vec<(usize, u16)>,
@@ -279,6 +282,28 @@ impl Effects {
                 hidden: false,
             });
         }
+    }
+
+    /// Sprites the owner drew (effect view space) with their DPD, texture
+    /// mask and layer rank, batched at the next [`Self::step`].
+    pub fn add_quads(&mut self, dpd: Arc<Dpd>, mask: [u8; 16], layer: i8, quads: Vec<Quad>) {
+        if quads.is_empty() {
+            return;
+        }
+        // Its pictures are looked up by the DPD (`image`).
+        if !self.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
+            self.dpds.push(dpd.clone());
+        }
+        self.extra.push((dpd, mask, layer, quads));
+    }
+
+    /// The running instance of `handle` (the first), for an owner that
+    /// moves it or hands it lists.
+    pub fn instance_mut(&mut self, handle: u64) -> Option<&mut Instance> {
+        self.running
+            .iter_mut()
+            .find(|r| r.handle == handle)
+            .map(|r| &mut r.instance)
     }
 
     /// FUN_1402be8a0: the element is freed at once.
@@ -465,6 +490,7 @@ impl Effects {
             }
         }
         self.running.retain(|r| !r.instance.finished());
+        quads.append(&mut self.extra);
         let to_scene = |p: [f32; 3]| {
             scene(
                 view_inverse
