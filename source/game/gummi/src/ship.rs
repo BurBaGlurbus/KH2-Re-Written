@@ -500,6 +500,10 @@ pub struct Shot {
     pub accel: f32,
     pub life: f32,
     pub damage: i32,
+    /// The kind FUN_1401f0c50 made it as (0x21..0x28), and the flight's
+    /// number for it (its effect's handle).
+    pub kind: u8,
+    pub serial: u32,
 }
 
 /// FUN_14023e060: a shot starts this far along its direction from the
@@ -516,6 +520,8 @@ impl Shot {
             accel: m.accel,
             life: m.life,
             damage,
+            kind: 0x26,
+            serial: 0,
         }
     }
 

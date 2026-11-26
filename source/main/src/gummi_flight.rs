@@ -119,6 +119,10 @@ struct Flight {
     /// Shots the enemies' guns fired, and those in flight (stage space).
     enemy_shots: u32,
     enemy_flying: Vec<Shot>,
+    /// The last shot number given, and the guns' flashes this tick (kind,
+    /// muzzle) for the effects.
+    shot_serial: u32,
+    flashes: Vec<(u8, [f32; 3])>,
     /// The scripts' random generator (DAT_1407535c0).
     rng: enemy::world::Lcg,
     /// Sound requests (`bank * 1000 + id`) of this tick, played after it.
@@ -861,6 +865,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_missiles,
                 enemy_shots: 0,
                 enemy_flying: Vec::new(),
+                shot_serial: 0,
+                flashes: Vec::new(),
                 rng: enemy::world::Lcg::default(),
                 sounds: Vec::new(),
                 rewards: 0,
@@ -1220,6 +1226,15 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
                 {
                     f.sounds.push(id);
                 }
+                // Records 0..4 are kinds 0x21..0x25 (FUN_1401f0c50).
+                let kind = v
+                    .record
+                    .and_then(|r| u8::try_from(r).ok())
+                    .map_or(0x21, |r| 0x21 + r.min(4));
+                f.shot_serial += 1;
+                // The gun's flash (FUN_1401f1110: category 0x2_0000_0000
+                // and the kind's bit), at the muzzle.
+                f.flashes.push((kind, muzzle));
                 f.enemy_flying.push(Shot {
                     position: muzzle,
                     direction: dir,
@@ -1227,6 +1242,8 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
                     accel: m.accel,
                     life: m.life,
                     damage: m.damage,
+                    kind,
+                    serial: f.shot_serial,
                 });
             }
         }
