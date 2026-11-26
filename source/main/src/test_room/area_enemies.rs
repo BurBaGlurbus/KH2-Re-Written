@@ -420,6 +420,29 @@ fn place(
     )
 }
 
+/// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's place, motion and
+/// fault every 60 frames, to see which of them move (#164's riding check).
+fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u64) {
+    if !tick.is_multiple_of(60) || visual::env::var("KH2RW_FIELD_GIMMICKS").is_none() {
+        return;
+    }
+    let gimmicks: Vec<_> = gallery
+        .actors
+        .iter()
+        .filter_map(|a| {
+            let e = &gallery.catalog.entries[a.entry];
+            e.model_name.starts_with("F_").then(|| {
+                serde_json::json!({"actor":a.id,"model":e.model_name,
+                    "position":a.position.to_array(),"yaw":a.yaw,
+                    "motion":a.motion_choice,"error":a.error})
+            })
+        })
+        .collect();
+    if !gimmicks.is_empty() {
+        game.event(serde_json::json!({"event":"field_gimmicks","tick":tick,"actors":gimmicks}));
+    }
+}
+
 pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
@@ -434,6 +457,7 @@ pub fn tick(
     };
     super::enemy_target::tour_scan(&mut game);
     let tick = game.tick;
+    gimmick_trace(&mut game, &gallery, tick);
     let here = (area.current.world, area.current.area);
     let load = area.loads;
     if state.placed != Some((here.0, here.1, load)) {

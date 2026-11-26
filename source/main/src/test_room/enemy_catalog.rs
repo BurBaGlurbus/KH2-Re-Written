@@ -207,8 +207,11 @@ impl Catalog {
             // boss type as proof of Heartless/Nobody species.
             // The objects a boss's fight searches for only in such a fight
             // (`enemy_battle::supported`).
-            let gimmick =
-                matches!(object.object_type, 8 | 13 | 23) && super::enemy_battle::fight_objects();
+            let gimmick = matches!(object.object_type, 8 | 13 | 23)
+                && (super::enemy_battle::fight_objects()
+                    || super::enemy_battle::field_gimmick(&String::from_utf8_lossy(
+                        &object.model_name,
+                    )));
             if !matches!(object.object_type, 3 | 4 | 12 | 21)
                 && !gimmick
                 && !journal.iter().any(|j| j.object == object.object_id)

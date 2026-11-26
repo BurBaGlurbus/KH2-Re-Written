@@ -897,7 +897,22 @@ const FALLBACK_SHEET: u16 = 0x45;
 /// 23) only in a boss fight, or with `KH2RW_ENEMY_BOSSES` for unattended runs.
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
-        || (matches!(e.object_type, 8 | 13 | 23) && fight_objects())
+        || (matches!(e.object_type, 8 | 13 | 23)
+            && (fight_objects() || field_gimmick(&e.model_name)))
+}
+
+/// `KH2RW_FIELD_GIMMICKS=<model>[,<model>...]|all` [Test]: the field rooms'
+/// gimmick objects (types 8, 13, 23: `F_` models) of these models take part
+/// as the objects of a boss's fight do. Off by default while each type is
+/// checked.
+pub fn field_gimmick(model: &str) -> bool {
+    let Some(list) = visual::env::var("KH2RW_FIELD_GIMMICKS") else {
+        return false;
+    };
+    let name = model.trim_end_matches('\0');
+    list.split(',')
+        .map(str::trim)
+        .any(|m| m == "all" || m.eq_ignore_ascii_case(name))
 }
 
 static BOSS_FIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
