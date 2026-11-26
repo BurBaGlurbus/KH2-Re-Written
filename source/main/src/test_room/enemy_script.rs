@@ -573,6 +573,9 @@ pub struct ScriptAttack {
     pub serial: u64,
     pub id: i32,
     pub extra: i32,
+    /// The combo group the script gave `attack_new` (its third argument,
+    /// often one `attack_new_combo_group` handed out); negative for none.
+    pub group: i32,
     pub position: Vec3,
     pub previous: Option<Vec3>,
     pub radius: f32,
@@ -679,6 +682,7 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
                 serial: a.serial,
                 id: a.param_id,
                 extra: a.param_extra,
+                group: a.group,
                 position: v(a.position),
                 previous: Some(v(a.previous)),
                 radius: a.current_radius(),
@@ -1751,14 +1755,25 @@ impl ScriptBrain {
         std::mem::take(&mut self.enemy_strikes)
     }
 
+    /// `attack_new_combo_group`'s counter (DAT_142a24afc): one counter in
+    /// the game for every attack's new group (FUN_1403cf490), so the room
+    /// hands its own in before the script runs and takes it back after.
+    pub fn combo_counter(&self) -> i32 {
+        self.world.combo_group as i32
+    }
+    pub fn set_combo_counter(&mut self, counter: i32) {
+        self.world.combo_group = counter as u32;
+    }
+
     /// The attacks the script applied to Sora directly, with their parameter
-    /// ids (an attack freed since is dropped).
-    pub fn take_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
+    /// ids and combo group (an attack freed since is dropped).
+    pub fn take_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
         std::mem::take(&mut self.strikes)
             .into_iter()
             .filter_map(|slot| {
                 let a = self.world.attacks.get(slot)?.as_ref()?;
-                Some((slot, a.param_id, a.param_extra, attack_strike_from(a)))
+                let key = [a.param_id, a.param_extra, a.group];
+                Some((slot, key, attack_strike_from(a)))
             })
             .collect()
     }

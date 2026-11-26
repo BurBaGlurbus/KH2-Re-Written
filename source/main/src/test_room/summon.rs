@@ -2030,6 +2030,7 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
                 slot,
                 id,
                 extra,
+                group: -1,
                 serial,
                 position: enemy_at,
                 previous: None,

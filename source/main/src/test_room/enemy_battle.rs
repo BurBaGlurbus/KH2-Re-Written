@@ -375,7 +375,7 @@ impl Brain {
     /// The attacks a script applied to Sora directly this frame
     /// (`attack_strike`): slot, parameter id, extra and what its direction
     /// is measured from.
-    pub fn take_script_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
+    pub fn take_script_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
         match self {
             Self::Script(a) => a.take_strikes(),
             _ => Vec::new(),
@@ -1552,6 +1552,9 @@ pub fn tick(
     // Scripts consume one shared stream. Summoning a new actor must not
     // restart that stream or give every actor an identical private seed.
     let mut rng = std::mem::take(&mut rt.rng);
+    // The scripts' `attack_new_combo_group` and the room's new attack groups
+    // count on one counter (DAT_142a24afc, FUN_1403cf490).
+    let mut groups = rt.next_group;
     // A spawn set's objects all exist before the first of them updates: a
     // script's first act may search for another (B_CA050 for its F_CA690_BTL).
     let spawning = gallery.spawns_pending();
@@ -1785,6 +1788,9 @@ pub fn tick(
                 }
             }
         }
+        if let Brain::Script(me) = &mut battle.brain {
+            me.set_combo_counter(groups);
+        }
         let ticked = battle.tick(
             &game.world,
             game.sora.player.position,
@@ -1792,6 +1798,7 @@ pub fn tick(
             &mut rng,
         );
         if let Brain::Script(me) = &mut battle.brain {
+            groups = me.combo_counter();
             for other in before.iter_mut().chain(after.iter_mut()) {
                 if let Some(other) = fighter_brain(other) {
                     other.take_back_objects(me);
@@ -2139,7 +2146,9 @@ pub fn tick(
             game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position()}));
         }
     }
-    game.enemy.as_mut().expect("combat session retained").rng = rng;
+    let rt = game.enemy.as_mut().expect("combat session retained");
+    rt.rng = rng;
+    rt.next_group = groups;
     super::ride_tour::drop(&mut game, &mut gallery.actors, tick);
     pass_shouts(&mut game, &mut gallery.actors, tick);
     super::enemy_battle_hits::tick(

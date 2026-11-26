@@ -40,6 +40,9 @@ struct Candidate {
     atkp: u16,
     sub: u8,
     script_slot: Option<usize>,
+    /// A script attack's own combo group (its +0x24 before the ATKP row's
+    /// byte is applied); negative for none and for a motion window.
+    group: i32,
     /// Applied by `attack_strike`: no hit callback runs for it.
     direct: bool,
     shapes: Vec<(u8, usize, Vec3, f32, f32, Option<Vec3>)>,
@@ -138,10 +141,22 @@ fn overlap(centre: Vec3, radius: f32, height: f32, sphere: bool, target: &WorldS
 }
 
 fn allocate(ids: &mut combat::AttackIds, next_group: &mut i32, combo: u8) -> (u8, i32) {
-    let group = if combo == 0 {
-        combat::allocate_group(next_group)
-    } else {
-        combo as i32
+    allocate_in(ids, next_group, combo, -1)
+}
+
+/// FUN_1403cf830's +0x24: the ATKP row's combo byte (+0x2c) when it is not
+/// zero, else the group the attack was made with when that is not negative
+/// (a script's `attack_new` argument), else a new one (FUN_1403cf490).
+fn allocate_in(
+    ids: &mut combat::AttackIds,
+    next_group: &mut i32,
+    combo: u8,
+    given: i32,
+) -> (u8, i32) {
+    let group = match (combo, given) {
+        (0, g) if g >= 0 => g,
+        (0, _) => combat::allocate_group(next_group),
+        (c, _) => c as i32,
     };
     (ids.allocate(), group)
 }
@@ -968,6 +983,7 @@ fn sora_attack_candidates(
             atkp: w.id,
             sub: 0,
             script_slot: None,
+            group: -1,
             direct: false,
             shapes: battle
                 .pose
@@ -993,6 +1009,7 @@ fn sora_attack_candidates(
             atkp: id,
             sub,
             script_slot: Some(a.slot),
+            group: a.group,
             direct: false,
             shapes: vec![(
                 3,
@@ -1007,7 +1024,7 @@ fn sora_attack_candidates(
     }
     // An attack a script applied to Sora directly (`attack_strike`) lands
     // on her first body sphere without a sweep.
-    for (slot, id, extra, strike) in battle.brain.take_script_strikes() {
+    for (slot, [id, extra, group], strike) in battle.brain.take_script_strikes() {
         let (Ok(id), Ok(sub), Some(&(body, ..))) = (
             u16::try_from(id),
             u8::try_from(extra.max(0)),
@@ -1020,6 +1037,7 @@ fn sora_attack_candidates(
             atkp: id,
             sub,
             script_slot: Some(slot),
+            group,
             direct: true,
             shapes: vec![(3, 0, body, 0., 0., None)],
             strike: Some(strike),
@@ -1071,7 +1089,14 @@ fn attack_contacts(
                 break;
             }
         };
-        let new_ids = || allocate(&mut rt.ids, &mut rt.next_group, rows[0].combo_group);
+        let new_ids = || {
+            allocate_in(
+                &mut rt.ids,
+                &mut rt.next_group,
+                rows[0].combo_group,
+                cand.group,
+            )
+        };
         let ids = if cand.script_slot.is_some() && !cand.direct {
             *battle
                 .contacts

@@ -1,0 +1,50 @@
+# T940 — A script attack's own combo group reaches the hit record (#61)
+
+- **ID:** T940
+- **Gate:** G-ENEMY, no gate advanced
+- **Owner:** Claude (enemy scripts thread, 2026-11-26)
+- **Prerequisites:** T190 (script attacks hit Sora), T853 (the gap list)
+- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751
+
+Private evidence: plain headless Ghidra decompiles in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t940\a.c\` (FUN_1403cf830, FUN_1404371b0, FUN_1403cf490).
+
+## What the original does
+
+- `attack_new(ai, id, group, extra)` (2:10, FUN_140432250) calls FUN_1404371b0, which calls the attack constructor FUN_1403cf830 with the script's third argument as its last parameter.
+- FUN_1403cf830 sets the attack's combo group (+0x24):
+  - the ATKP row's combo byte (+0x2c) when it is not zero;
+  - else the group it was given, when that is not negative;
+  - else a new one from FUN_1403cf490 (DAT_142a24afc + 1, back to 0x100 past 0x1000_0000).
+- `attack_new_combo_group` (2:67, FUN_140432b80) calls the same FUN_1403cf490. The scripts' groups and every other new attack group come from one counter.
+- The hit record (FUN_1403cf600, `combat::HitRecord::hit`) counts a hit of the record's last group as the next of a combo, and on a player-type victim locks other groups out for 30 frames. So a script that hands several attack objects one group (a barrage) lands them as one combo on Sora. With a group each, the second object inside 30 frames was locked out.
+
+## Before
+
+The engine kept the script's group on the attack (`Attack::group`), but the room never read it. Every script attack took the row's byte or a fresh group from the room's counter. Each script's world also counted `attack_new_combo_group` from 0, apart from the room's counter, so its numbers could collide with the room's or another script's.
+
+## Changes
+
+- `enemy_script::ScriptAttack::group` carries the attack's +0x24 as the script gave it. `take_strikes` also returns it for `attack_strike`'s attacks.
+- `enemy_battle_hits::allocate_in`: FUN_1403cf830's rule (row byte, else the given group, else a new one). Script attack and direct-strike candidates use it.
+- `ScriptBrain::combo_counter` / `set_combo_counter`: the room hands its group counter (`EnemyRuntime::next_group`, which starts at 0x100) to each enemy script before it runs and takes it back after.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all`, `cargo clippy -p main --all-targets --locked -- -D warnings` | PASS |
+| A run with a script that shares a group over attacks (43 scripts call 2:67, among them M_EX060, M_EX110, B_EX120) | NOT RUN |
+| Side by side with the installed game | NOT RUN |
+
+## Uncertainty
+
+- [I] A new group is taken when the attack first meets a target, not when it is made, so the counter's order differs from the game's. Groups stay unique either way.
+- Summons, party limits and the other script worlds still count their own groups. Only the battle's enemy scripts share the room's counter.
+
+## Verdict
+
+PASS at build level. The run is NOT RUN. #61's "combo groups" box is done in code.
+
+## Next
+
+- #61: search kinds 4 and 6 (T941), then the gap list (`tools/enemy_service_gaps.py`).
