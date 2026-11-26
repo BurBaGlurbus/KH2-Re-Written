@@ -91,6 +91,10 @@ struct Volume {
     pax: Option<std::sync::Arc<data::object_effect::Pax>>,
     /// The running limit's container (party_room::OutVolume::container).
     container: Option<std::sync::Arc<data::object_effect::Pax>>,
+    /// The battle actor whose motion window carries the attack, for an
+    /// attack Sora owns there (an ATKP row of team 1; `enemy_window_volumes`):
+    /// it does not strike its own carrier, and its OBJ_ATTACK runs on a hit.
+    from_actor: Option<u64>,
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
@@ -228,6 +232,7 @@ fn sora_volumes(
                 swept: false,
                 pax: None,
                 container: None,
+                from_actor: None,
             });
         }
     }
@@ -263,6 +268,7 @@ fn sora_volumes(
                 swept: false,
                 pax: None,
                 container: None,
+                from_actor: None,
             });
         }
     }
@@ -305,6 +311,7 @@ fn push_other_volumes(
                 swept: false,
                 pax: None,
                 container: None,
+                from_actor: None,
             });
         }
     }
@@ -330,6 +337,7 @@ fn push_other_volumes(
             swept: false,
             pax: None,
             container: None,
+            from_actor: None,
         });
     }
     // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
@@ -355,6 +363,7 @@ fn push_other_volumes(
             swept: false,
             pax: None,
             container: None,
+            from_actor: None,
         });
     }
     // The party's attacks (party_room::tick, one tick old).
@@ -379,7 +388,79 @@ fn push_other_volumes(
             swept: pv.spell,
             pax: pv.pax.clone(),
             container: pv.container.clone(),
+            from_actor: None,
         });
+    }
+}
+
+/// Volume keys of the enemies' windows Sora owns, by the actor, the window's
+/// collision group and its ATKP: the attack set (+0xc10, FUN_1403d25d0)
+/// keeps the attack of a group and owner while its window stays open, a
+/// restarted motion included, so one hit id lives that long and what it
+/// struck is not struck again. [rewrite design: the key space]
+const ENEMY_WINDOW_KEY: u64 = 1 << 59;
+
+/// Whether an ATKP row of team 1 makes Sora the attack's owner
+/// (FUN_1403cf830: +0x10 becomes DAT_142a105d0, the team byte +0x38 is 1,
+/// and the mask +0x39 = !(1 << 1 | 1) leaves teams 0 and 1 out).
+fn sora_owns(assets: &super::enemy_combat::EnemyCombat, atkp: u16) -> bool {
+    assets.attack_steps(atkp, 0).is_ok_and(|rows| {
+        rows.first()
+            .is_some_and(|r| combat::strike_from_player(r.team))
+    })
+}
+
+/// The open motion windows of the battle actors whose attack Sora owns:
+/// they strike the other actors as his own volumes do, with his numbers,
+/// and never him. The final ride's gauge enemies take this way into the
+/// dragon (EH_G_EX290's `blow_to_boss`, motion 181, ATKP 1626 of team 1).
+fn enemy_window_volumes(
+    volumes: &mut Vec<Volume>,
+    rt: &mut super::room_enemy::EnemyRuntime,
+    actors: &[GalleryActor],
+) {
+    for actor in actors {
+        let Some(battle) = actor.battle.as_ref() else {
+            continue;
+        };
+        if battle.error.is_some() || battle.paused || !battle.brain.alive() {
+            continue;
+        }
+        for w in &battle.windows {
+            if !w.active(battle.frame)
+                || !sora_owns(&battle.assets, w.id)
+                || !ensure_attack_rows(rt, w.id, 0)
+            {
+                continue;
+            }
+            let centres = battle
+                .pose
+                .attacks
+                .get(&w.group)
+                .into_iter()
+                .flatten()
+                .map(|s| (s.centre, s.radius, s.height, None))
+                .collect();
+            volumes.push(Volume {
+                key: ENEMY_WINDOW_KEY
+                    | (actor.id & 0xffff) << 32
+                    | u64::from(w.group) << 16
+                    | u64::from(w.id),
+                atkp: w.id,
+                sub: 0,
+                centres,
+                moving: None,
+                magic: None,
+                guard: false,
+                member: None,
+                stats: None,
+                origin: Some(actor.position),
+                swept: false,
+                pax: None,
+                container: None,
+                from_actor: Some(actor.id),
+            });
+        }
     }
 }
 
@@ -423,6 +504,9 @@ struct Hits<'a> {
     sora_damages: &'a mut Vec<(i32, u8)>,
     cheats: &'a mut super::debug_menu::Cheats,
     enemy_battle_tour: &'a mut bool,
+    /// The carriers of Sora's windows that reached an actor this tick, and
+    /// the attack (`enemy_window_volumes`).
+    carried_hits: Vec<(u64, u16)>,
 }
 
 /// The fields of a gallery actor the phases read or set beside its battle.
@@ -596,6 +680,7 @@ fn actor_aim_and_prizes(
 /// stands and that contact.
 fn outgoing_contact(
     cx: &mut Hits<'_>,
+    actor: u64,
     battle: &mut super::enemy_battle::BattleActor,
 ) -> (Vec3, Option<(Volume, WorldShape, Vec3, Vec3)>) {
     let rt = &mut *cx.rt;
@@ -620,6 +705,7 @@ fn outgoing_contact(
                     .insert((v.key, sphere), *centre)
             };
             if v.guard
+                || v.from_actor == Some(actor)
                 || !battle.brain.targetable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
@@ -688,6 +774,11 @@ fn actor_takes_hit(
     if let Some((v, target, centre, volume_centre)) = outgoing {
         // The volume hit an actor: it no longer tests the map (wall_hit.rs).
         wall.struck(v.key);
+        // A window Sora owns on another actor: that actor's OBJ_ATTACK runs
+        // whether or not this one could be damaged (FUN_1403d1730 -> vt+0xe0).
+        if let Some(from) = v.from_actor {
+            cx.carried_hits.push((from, v.atkp));
+        }
         let rows = &rt.steps[&(v.atkp, v.sub)];
         let (aid, group) = rt.instance_ids[&v.key];
         let (counted, row) =
@@ -875,13 +966,16 @@ fn script_objects_take_hits(
     // one hit per volume (FUN_1403cf830 tests every object's HIT shapes).
     if let super::enemy_battle::Brain::Script(brain) = &mut battle.brain {
         for t in brain.made_targets() {
-            let found = volumes.iter().filter(|v| !v.guard).find_map(|v| {
-                let &(aid, group) = rt.instance_ids.get(&v.key)?;
-                v.centres.iter().find_map(|(c, r, ..)| {
-                    let &(s, sr) = t.spheres.iter().find(|(s, sr)| c.distance(*s) <= r + sr)?;
-                    Some((v, aid, group, *c, (s, sr)))
-                })
-            });
+            let found = volumes
+                .iter()
+                .filter(|v| !v.guard && v.from_actor != Some(actor.id))
+                .find_map(|v| {
+                    let &(aid, group) = rt.instance_ids.get(&v.key)?;
+                    v.centres.iter().find_map(|(c, r, ..)| {
+                        let &(s, sr) = t.spheres.iter().find(|(s, sr)| c.distance(*s) <= r + sr)?;
+                        Some((v, aid, group, *c, (s, sr)))
+                    })
+                });
             let Some((v, aid, group, contact, sphere)) = found else {
                 continue;
             };
@@ -972,12 +1066,14 @@ fn sora_attack_candidates(
     sora_body: &[(Vec3, f32, bool)],
 ) -> Vec<Candidate> {
     // The motion's attack windows, then the attack objects the script placed.
+    // A window whose attack Sora owns leaves his team out of its mask
+    // (`enemy_window_volumes`).
     let keys = super::enemy_combat::hit_keys(&battle.windows);
     let mut candidates: Vec<Candidate> = battle
         .windows
         .iter()
         .enumerate()
-        .filter(|(_, w)| w.active(battle.frame))
+        .filter(|(_, w)| w.active(battle.frame) && !sora_owns(&battle.assets, w.id))
         .map(|(window, w)| Candidate {
             window: keys[window],
             atkp: w.id,
@@ -1631,6 +1727,7 @@ pub fn tick(
         party_volumes,
         *enemy_battle_tour,
     );
+    enemy_window_volumes(&mut volumes, rt, actors);
     gallery_targets.clear();
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);
@@ -1712,6 +1809,7 @@ pub fn tick(
         sora_damages: &mut *sora_damages,
         cheats: &mut *cheats,
         enemy_battle_tour: &mut *enemy_battle_tour,
+        carried_hits: Vec::new(),
     };
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
@@ -1727,7 +1825,7 @@ pub fn tick(
             continue;
         }
         actor_aim_and_prizes(&mut cx, &mut actor, battle);
-        let (at, outgoing) = outgoing_contact(&mut cx, battle);
+        let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
         actor_takes_hit(&mut cx, &mut actor, battle, at, outgoing);
         script_objects_take_hits(&mut cx, &mut actor, battle);
         if battle.paused || !battle.brain.alive() || battle.brain.serial() != battle.serial {
@@ -1748,6 +1846,24 @@ pub fn tick(
         );
         party_takes_attacks(&mut cx, &mut actor, battle, at, member_samples);
         sora_takes_hit(&mut cx, &mut actor, battle, at, incoming);
+    }
+    // The carriers' OBJ_ATTACK (EH_G_EX290's: ATKP 1626 that reached its
+    // boss reference ends it, `290_dead`). [I] The struck actor is no object
+    // of the carrier's script world, so Sora's object stands in as the
+    // victim; the ride's carrier cannot bind its boss reference either
+    // (its search runs in its own world), and the two compare equal.
+    for (from, atkp) in std::mem::take(&mut cx.carried_hits) {
+        if let Some(battle) = actors
+            .iter_mut()
+            .find(|a| a.id == from)
+            .and_then(|a| a.battle.as_mut())
+        {
+            battle.brain.attack_reached_player(None, atkp);
+            event(
+                &mut *cx.log,
+                serde_json::json!({"event":"carried_attack_reached","tick":tick,"actor":from,"atkp":atkp}),
+            );
+        }
     }
     apply_pulls(rt, actors, &pulls, move_runner, world, log, tick);
 }
