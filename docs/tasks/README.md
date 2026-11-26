@@ -579,3 +579,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T845](T845-gummi-enemies-drawn.md) | Gummi flight: the scripted enemies drawn with their models (50gumientry model + first motion), placed, turned and scaled each frame (#142) | PASS for the slice. |
 | [T846](T846-enemy-ride-drop-lk15.md) | lk15: the drop tour put actor 2 on Groundshaker's back, but it is a still prop and never fell or rode (#155) | NOT RUN. |
 | [T847](T847-black-tint-stop-map-parts.md) | The black-tint stop's map parts traced (map group models +0x180 bit 2, two models' +0x118 bit 2): nothing visible under a black tint (#156) | PASS by reading. |
+| [T848](T848-gummi-enemy-motions.md) | Gummi flight: the enemies play the motion their scripts ask for (sets' slots = motion ids 44/152), per-part vertex rewrite each tick (#142) | PASS for the slice. |

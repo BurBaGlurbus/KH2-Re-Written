@@ -677,8 +677,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
     // The scripted enemies' models, posed in their sets' first motion.
     let enemy_models = enemy_models(&source, &mut library, &programs);
-    eprintln!("Gummi enemy models: {:?}", {
-        let mut ids: Vec<_> = enemy_models.keys().copied().collect();
+    eprintln!("Gummi enemy models (object, motion slots): {:?}", {
+        let mut ids: Vec<_> = enemy_models
+            .iter()
+            .map(|(k, m)| {
+                let mut slots: Vec<_> = m.motions.keys().copied().collect();
+                slots.sort_unstable();
+                (*k, slots)
+            })
+            .collect();
         ids.sort_unstable();
         ids
     });
@@ -1036,24 +1043,42 @@ fn gun_aim(
     Some((std::array::from_fn(|k| at[k] + muzzle[k]), d.map(|c| c / n)))
 }
 
-/// The enemies' posed models by object id (`50gumientry.bin`'s model and
-/// motion set; `obj/<model>.mdlx`, its set's first motion that has one).
-#[derive(Resource)]
-struct EnemyModels(
-    std::collections::HashMap<i32, std::sync::Arc<crate::test_room::skateboard_room::PosedModel>>,
-);
+/// One enemy object's model, posed in its set's first motion, and the
+/// set's motions by slot (`npcs::build_anim`: each tick's vertex places).
+struct EnemyModel {
+    posed: crate::test_room::skateboard_room::PosedModel,
+    motions: std::collections::HashMap<i32, std::sync::Arc<crate::npcs::Anim>>,
+}
 
-/// The drawn enemies: enemy index -> its holder entity.
+/// The enemies' models by object id (`50gumientry.bin`'s model and
+/// motion set; `obj/<model>.mdlx`).
+#[derive(Resource)]
+struct EnemyModels(std::collections::HashMap<i32, std::sync::Arc<EnemyModel>>);
+
+/// A drawn enemy: its holder, its parts' entities, and the motion it shows
+/// with the flight tick it started at.
+struct Drawn {
+    holder: Entity,
+    parts: Vec<(usize, Entity)>,
+    motion: i32,
+    since: u64,
+}
+
+/// The drawn enemies by enemy index.
 #[derive(Resource, Default)]
-struct DrawnEnemies(std::collections::HashMap<usize, Entity>);
+struct DrawnEnemies(std::collections::HashMap<usize, Drawn>);
+
+/// The motion slots an enemy's set is read for (the scripts' motion ids,
+/// 3:35, are taken as slots [I]).
+const MOTION_SLOTS: usize = 512;
 
 /// The models of the objects whose scripts run (the enemies that move and
-/// leave; the standing ones are not drawn yet).
+/// leave; the standing ones are not drawn yet), with their sets' motions.
 fn enemy_models(
     source: &ProbeSource,
     library: &mut Library,
     programs: &std::collections::HashMap<i32, std::sync::Arc<Vec<u8>>>,
-) -> std::collections::HashMap<i32, std::sync::Arc<crate::test_room::skateboard_room::PosedModel>> {
+) -> std::collections::HashMap<i32, std::sync::Arc<EnemyModel>> {
     let mut out = std::collections::HashMap::new();
     let Some(objects) = library
         .read("50gumientry.bin")
@@ -1072,19 +1097,55 @@ fn enemy_models(
             continue;
         };
         let (model, set) = (name(&o.model_name), name(&o.animation_name));
-        if let Some(posed) = (0..8).find_map(|slot| {
+        let Some(posed) = (0..8).find_map(|slot| {
             crate::test_room::skateboard_room::posed_model(source, &model, &set, slot)
-        }) {
-            out.insert(id, std::sync::Arc::new(posed));
+        }) else {
+            continue;
+        };
+        let mut motions = std::collections::HashMap::new();
+        let set_name = set.trim_end_matches(".mset");
+        if let Some(found) = library.find(&format!("obj/{set_name}.mset")) {
+            let slots: Vec<usize> = (0..MOTION_SLOTS).collect();
+            if let Ok(all) = data::motion::read_slots_each(
+                source,
+                found.index,
+                found.ordinal,
+                found.name_hash,
+                &slots,
+            ) {
+                for (slot, m) in all.into_iter().enumerate() {
+                    let Some(m) = m else { continue };
+                    if let Ok(anim) =
+                        crate::npcs::build_anim(&posed.model, &std::sync::Arc::new(m), None)
+                        && !anim.frames.is_empty()
+                    {
+                        motions.insert(slot as i32, std::sync::Arc::new(anim));
+                    }
+                }
+            }
         }
+        out.insert(id, std::sync::Arc::new(EnemyModel { posed, motions }));
     }
     out
 }
 
+/// The tick of a motion `ticks` after it started: past its end it wraps to
+/// its return frame (`loop_start`).
+fn motion_tick(anim: &crate::npcs::Anim, ticks: u64) -> usize {
+    let len = anim.frames.len().max(1) as u64;
+    if ticks < len {
+        return ticks as usize;
+    }
+    let start = u64::from(anim.loop_start).min(len - 1);
+    let span = (len - start).max(1);
+    (start + (ticks - start) % span) as usize
+}
+
 /// Draws the scripted enemies that are there: made when one appears, moved
 /// to its place and turned to its facing each frame (enemyparam's scale),
-/// removed once destroyed or gone. [I] The model's front is taken as its
-/// +Z in the scene (the exe's -Z, where G_EX200's guns point).
+/// playing the motion its script asked for (3:35, obj+0xd0), removed once
+/// destroyed or gone. [I] The model's front is taken as its +Z in the scene
+/// (the exe's -Z, where G_EX200's guns point).
 #[allow(clippy::too_many_arguments)]
 fn draw_enemies(
     mut commands: Commands,
@@ -1095,13 +1156,14 @@ fn draw_enemies(
     models: Res<EnemyModels>,
     mut drawn: ResMut<DrawnEnemies>,
     mut holders: Query<&mut Transform>,
+    part_meshes: Query<&Mesh3d>,
 ) {
-    let live: std::collections::HashMap<usize, [f32; 3]> = flight
+    let live: std::collections::HashMap<usize, ([f32; 3], i32)> = flight
         .scripted
         .iter()
-        .map(|(k, s)| (*k, s.state.facing))
+        .map(|(k, s)| (*k, (s.state.facing, s.state.motion)))
         .collect();
-    drawn.0.retain(|k, entity| {
+    drawn.0.retain(|k, d| {
         let keep = live.contains_key(k)
             && flight
                 .script
@@ -1109,19 +1171,22 @@ fn draw_enemies(
                 .get(*k)
                 .is_some_and(|e| !e.destroyed() && !e.gone);
         if !keep {
-            commands.entity(*entity).despawn();
+            commands.entity(d.holder).despawn();
         }
         keep
     });
-    for (&k, facing) in &live {
+    for (&k, &(facing, motion)) in &live {
         let Some(e) = flight.script.enemies.get(k) else {
             continue;
         };
         if e.destroyed() || e.gone {
             continue;
         }
+        let Some(model) = models.0.get(&e.object) else {
+            continue;
+        };
         let at = to_scene(e.position);
-        let d = to_scene(*facing);
+        let d = to_scene(facing);
         let rotation = if d.length_squared() > 1e-6 {
             Transform::default()
                 .looking_to(-d.normalize(), Vec3::Y)
@@ -1132,25 +1197,57 @@ fn draw_enemies(
         let transform = Transform::from_translation(at)
             .with_rotation(rotation)
             .with_scale(Vec3::splat(e.scale.max(0.01)));
-        if let Some(&entity) = drawn.0.get(&k) {
-            if let Ok(mut t) = holders.get_mut(entity) {
-                *t = transform;
-            }
-            continue;
+        if !drawn.0.contains_key(&k) {
+            let holder = commands.spawn((transform, Visibility::default())).id();
+            let parts = crate::test_room::spawn_model(
+                &mut commands,
+                &model.posed.model,
+                &model.posed.pose,
+                holder,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+            )
+            .into_iter()
+            .filter_map(|(part, entity)| entity.map(|e| (part, e)))
+            .collect();
+            drawn.0.insert(
+                k,
+                Drawn {
+                    holder,
+                    parts,
+                    motion: -1,
+                    since: flight.tick,
+                },
+            );
         }
-        let Some(model) = models.0.get(&e.object) else {
+        let Some(d) = drawn.0.get_mut(&k) else {
             continue;
         };
-        let holder = commands.spawn((transform, Visibility::default())).id();
-        crate::test_room::spawn_model(
-            &mut commands,
-            &model.model,
-            &model.pose,
-            holder,
-            &mut meshes,
-            &mut materials,
-            &mut images,
-        );
-        drawn.0.insert(k, holder);
+        if let Ok(mut t) = holders.get_mut(d.holder) {
+            *t = transform;
+        }
+        if d.motion != motion {
+            d.motion = motion;
+            d.since = flight.tick;
+        }
+        let Some(anim) = model.motions.get(&motion) else {
+            continue;
+        };
+        let pose = &anim.frames[motion_tick(anim, flight.tick.saturating_sub(d.since))];
+        for &(part, entity) in &d.parts {
+            let (Ok(mesh), Some(p)) = (part_meshes.get(entity), model.posed.model.parts.get(part))
+            else {
+                continue;
+            };
+            let positions: Vec<[f32; 3]> = p
+                .indices
+                .iter()
+                .map(|&i| pose.get(i as usize).copied().unwrap_or_default().to_array())
+                .collect();
+            if let Some(mut m) = meshes.get_mut(&mesh.0) {
+                m.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            }
+        }
     }
 }
