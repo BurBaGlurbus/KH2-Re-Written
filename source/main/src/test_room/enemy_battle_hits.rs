@@ -1578,6 +1578,25 @@ pub fn tick(
         *action_started,
         sora_attack,
     );
+    // [Test] On the Light Cycle, where Sora's own attack spheres reach this
+    // frame, in his frame (x right, z ahead), for aiming the autoplay's
+    // swings (#169).
+    if player.cycle_tuning.is_some() && !volumes.is_empty() {
+        let back = sora_turn.inverse();
+        let spheres: Vec<_> = volumes
+            .iter()
+            .flat_map(|v| v.centres.iter().map(|c| (v.atkp, c.0, c.1)))
+            .map(|(atkp, c, r)| {
+                let l = back * (c - sora_at);
+                serde_json::json!([atkp, [l.x, l.y, l.z], r])
+            })
+            .collect();
+        event(
+            log,
+            serde_json::json!({"event":"cycle_swing_volume","tick":tick,
+                "motion":player.motion_id(clips),"frame":frame,"spheres":spheres}),
+        );
+    }
     push_other_volumes(
         &mut volumes,
         rt,

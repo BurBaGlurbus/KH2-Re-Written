@@ -132,6 +132,17 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         if game.unattended.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
             // The talk room's and the townspeople's unattended runs stand still.
             (Vec2::ZERO, false, false)
+        } else if game.sora.player.cycle_tuning.is_some()
+            && visual::env::var("KH2RW_CYCLE_ATTACK") == Some("aim")
+        {
+            // `KH2RW_CYCLE_ATTACK=aim` [Test]: Cross while a rider is in
+            // the swing's reach (enemy_battle.rs), and the autoplay's stick.
+            let (mut stick, jump, _) = autoplay_input(tick);
+            let side = CYCLE_AIM.swap(0, std::sync::atomic::Ordering::Relaxed);
+            if side != 0 {
+                stick.x = f32::from(side);
+            }
+            (stick, jump, side != 0)
         } else if let Some(every) = game
             .sora
             .player
@@ -292,4 +303,13 @@ pub fn casts(
         menu_item = party_items_tour::use_slot(tick).or(menu_item);
     }
     (cast, menu_item)
+}
+
+/// [Test] A rider is in the Light Cycle swing's reach this tick
+/// (`KH2RW_CYCLE_ATTACK=aim`).
+/// The side to swing to: 1 right, -1 left (the stick's x), 0 none.
+static CYCLE_AIM: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(0);
+
+pub fn aim_cycle_swing(side: i8) {
+    CYCLE_AIM.store(side, std::sync::atomic::Ordering::Relaxed);
 }

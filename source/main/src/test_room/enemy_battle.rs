@@ -1606,6 +1606,26 @@ pub fn tick(
                 game.sora.player.cycle.speed = 0.;
             }
         }
+        // `KH2RW_CYCLE_ATTACK=aim` [Test]: on the Light Cycle, a live rider
+        // inside the reach of Sora's Cross swing asks the autoplay to swing
+        // toward it. Motion 0xb8's attack spheres (as `cycle_swing_volume`
+        // logs them) reach from 277 on his right to 14 on his left, 115
+        // ahead or behind, radius 60 counted in, plus a rider's 100. Cross
+        // swings to the left instead (0xb5) while the stick leans left: the
+        // command manager's +0xb50 is the stick's x (FUN_1403b2340 writes
+        // it, FUN_1404034b0 moves by it). Not a rule of the original.
+        if game.sora.player.cycle_tuning.is_some()
+            && battle.brain.hp() > 0
+            && visual::env::var("KH2RW_CYCLE_ATTACK") == Some("aim")
+        {
+            let at = Vec3::from_array(battle.brain.position());
+            let p = Vec3::from_array(game.sora.player.position);
+            let l = Quat::from_rotation_y(game.sora.player.yaw).inverse() * (at - p);
+            if l.z.abs() <= 215. && l.x.abs() <= 377. {
+                // Local +x is Sora's left.
+                super::tour_input::aim_cycle_swing(if l.x > 0. { -1 } else { 1 });
+            }
+        }
         // On the Light Cycle the riders' places every second, beside
         // Sora's (the race's runs read them).
         if game.sora.player.cycle_tuning.is_some() && tick.is_multiple_of(60) {
