@@ -1241,9 +1241,54 @@ fn draw_running(
     }
 }
 
+/// One program 203 draw's points split by FUN_1404d7ed0's depth rule:
+/// the quads of groups whose +0xb byte is 0xff write depth.
+#[derive(Default)]
+struct Points {
+    flat: Vec<Quad>,
+    deep: Vec<Quad>,
+}
+
+impl Points {
+    fn add(
+        &mut self,
+        prize: &::effect::prize::Prize,
+        dpd: &Dpd,
+        kind: u8,
+        frame: usize,
+        centre: [f32; 3],
+        alpha: u8,
+    ) {
+        let list = if prize.writes_depth(kind) {
+            &mut self.deep
+        } else {
+            &mut self.flat
+        };
+        list.extend(prize.quads(dpd, kind, frame, centre, alpha));
+    }
+
+    fn len(&self) -> usize {
+        self.flat.len() + self.deep.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn push(self, dpd: Arc<Dpd>, quads: &mut Vec<Drawn<Quad>>, depth: &mut Vec<Drawn<Quad>>) {
+        if !self.flat.is_empty() {
+            quads.push((dpd.clone(), [0xff; 16], 0, self.flat));
+        }
+        if !self.deep.is_empty() {
+            depth.push((dpd, [0xff; 16], 0, self.deep));
+        }
+    }
+}
+
 /// The point-drawn objects: prizes on the ground and in flight, Balloon
 /// Bounce's thrown prizes, the Struggle's orbs, the area's crowds and a
-/// limit's shot pool, each as program 203 quads.
+/// limit's shot pool, each as program 203 quads. Returns the lists that
+/// write depth (the crowds' groups whose +0xb byte is 0xff).
 fn prize_points(
     tick: u64,
     view: [[f32; 4]; 4],
@@ -1252,11 +1297,12 @@ fn prize_points(
     pooh: &Res<super::pooh_room::PoohLink>,
     area: &mut Option<ResMut<AreaRes>>,
     quads: &mut Vec<Drawn<Quad>>,
-) {
+) -> Vec<Drawn<Quad>> {
+    let mut depth_quads = Vec::new();
     // The prizes on the ground and in flight (obj/PRIZE.mdlx, program 203):
     // billboards at each prize's centre.
     if let (Some((dpd, prize)), Some(rt)) = (&fx.prize, game.enemy.as_ref()) {
-        let mut list = Vec::new();
+        let mut list = Points::default();
         let store = super::enemy_script::fighters_teamwork();
         let team = store.lock();
         let medals = team
@@ -1270,23 +1316,23 @@ fn prize_points(
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
             // The alpha byte (+0x16, 0xff full) as the draw's 0x80 scale.
             let alpha = (u16::from(orb.alpha) * 0x80 / 0xff) as u8;
-            list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], alpha));
+            list.add(prize, dpd, orb.kind, frame, [v[0], v[1], v[2]], alpha);
         }
         if !list.is_empty() {
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
+            list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
     // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind
     // (+0x14, the descriptor's first byte), at the prize's place, already in
     // game space (pooh_room.rs).
     if let Some((dpd, prize)) = &fx.prize_po {
-        let mut list = Vec::new();
+        let mut list = Points::default();
         for &(kind, at, age, alpha) in pooh.prizes() {
             let Some(frame) = prize.frame(kind, age, 0.) else {
                 continue;
             };
             let v = ::effect::math::apply(&view, [at[0], at[1], at[2], 1.]);
-            list.extend(prize.quads(dpd, kind, frame, [v[0], v[1], v[2]], alpha));
+            list.add(prize, dpd, kind, frame, [v[0], v[1], v[2]], alpha);
         }
         if !list.is_empty() {
             let (tick, n) = (game.tick, list.len());
@@ -1296,7 +1342,7 @@ fn prize_points(
                     "quads":n}),
                 );
             }
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
+            list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
     // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
@@ -1304,7 +1350,7 @@ fn prize_points(
     if let Some((dpd, prize)) = &fx.prize_tt
         && !game.battle_rules.struggle_orbs.is_empty()
     {
-        let mut list = Vec::new();
+        let mut list = Points::default();
         for s in &game.battle_rules.struggle_orbs {
             let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
                 continue;
@@ -1316,7 +1362,7 @@ fn prize_points(
             ]);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
             let alpha = (u16::from(s.orb.alpha) * 0x80 / 0xff) as u8;
-            list.extend(prize.quads(dpd, s.template, frame, [v[0], v[1], v[2]], alpha));
+            list.add(prize, dpd, s.template, frame, [v[0], v[1], v[2]], alpha);
         }
         if !list.is_empty() {
             let (tick, n) = (game.tick, list.len());
@@ -1326,7 +1372,7 @@ fn prize_points(
                     "quads":n}),
                 );
             }
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
+            list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
     // The area's crowds (crate::crowds): each pool's records are points of
@@ -1334,7 +1380,7 @@ fn prize_points(
     // drawn as the shots below are.
     if let Some(area) = area.as_mut() {
         let started = std::time::Instant::now();
-        let mut drawn = 0;
+        let (mut drawn, mut deep) = (0, 0);
         for c in &mut area.current.crowds {
             let (Some(dpd), Some(sprites)) = (c.dpd.clone(), c.sprites.clone()) else {
                 continue;
@@ -1342,7 +1388,7 @@ fn prize_points(
             if !fx.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
                 fx.dpds.push(dpd.clone());
             }
-            let mut list = Vec::new();
+            let mut list = Points::default();
             for m in &mut c.members {
                 if m.alpha == 0 {
                     continue;
@@ -1355,17 +1401,18 @@ fn prize_points(
                 // Members are in the game's own frame, as the view is.
                 let centre = m.position;
                 let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-                list.extend(sprites.quads(&dpd, m.sprite, frame, [v[0], v[1], v[2]], m.alpha));
+                list.add(&sprites, &dpd, m.sprite, frame, [v[0], v[1], v[2]], m.alpha);
             }
             drawn += list.len();
+            deep += list.deep.len();
             if !list.is_empty() {
-                quads.push((dpd, [0xff; 16], 0, list));
+                list.push(dpd, quads, &mut depth_quads);
             }
         }
         if drawn > 0 && (tick.is_multiple_of(60) || game.tours.crowd) {
             let micros = started.elapsed().as_micros() as u64;
             game.event(serde_json::json!({"event":"crowd_draw","tick":tick,
-                "quads":drawn,"micros":micros}));
+                "quads":drawn,"depth_writing":deep,"micros":micros}));
         }
     }
     // A limit's shot pool (Trinity Limit: FUN_140541a00 on object 0x5c3,
@@ -1373,7 +1420,7 @@ fn prize_points(
     // 203 draw (FUN_1404d7ed0), which skips a point of alpha 0 and steps its
     // flip-book frame.
     if let (Some((dpd, prize)), Some(run)) = (&fx.prize, game.limits.party_limit.as_mut()) {
-        let mut list = Vec::new();
+        let mut list = Points::default();
         for p in run.shot_points() {
             if p.alpha == 0 {
                 continue;
@@ -1384,12 +1431,13 @@ fn prize_points(
             run.set_shot_frame(p.base, next);
             let centre = to_world(p.position);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            list.extend(prize.quads(dpd, p.group, frame, [v[0], v[1], v[2]], p.alpha));
+            list.add(prize, dpd, p.group, frame, [v[0], v[1], v[2]], p.alpha);
         }
         if !list.is_empty() {
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
+            list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
+    depth_quads
 }
 
 /// One tick: start the queued elements, follow Sora, step every instance
@@ -1596,7 +1644,7 @@ pub fn tick(
                 .any(|r| r.owner == owner && !r.instance.is_released());
         }
     }
-    prize_points(tick, view, fx, &mut game, &pooh, &mut area, &mut quads);
+    let depth_quads = prize_points(tick, view, fx, &mut game, &pooh, &mut area, &mut quads);
     visual::refraction::publish(
         visual::refraction::Host::Drive,
         visual::refraction::room_scene(&view),
@@ -1613,7 +1661,10 @@ pub fn tick(
         )
         .to_array()
     };
-    for (dpd, mask, layer, list) in quads {
+    let lists = quads.into_iter().map(|d| (d, false));
+    for ((dpd, mask, layer, list), depth_write) in
+        lists.chain(depth_quads.into_iter().map(|d| (d, true)))
+    {
         for q in list {
             let Some(key) = TexKey::pick(&dpd, &mask, fx.common.as_ref(), q.tex0) else {
                 report_missing(
@@ -1633,6 +1684,7 @@ pub fn tick(
                     blend,
                     repeat: true,
                     layer,
+                    depth_write,
                 })
                 .or_default();
             let grade = |c: [f32; 4]| c.map(|v| v.clamp(0., 1.99));
@@ -1658,6 +1710,7 @@ pub fn tick(
                     blend,
                     repeat: false,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             for i in 0..3 {
@@ -1735,12 +1788,10 @@ pub fn present(
                 let texture = key
                     .texture
                     .map(|t| image(&mut fx, t, key.repeat, &mut images));
-                let m = materials.add(EffectMaterial::new(
-                    key.blend,
-                    texture,
-                    key.layer as f32 * 500.,
-                    true,
-                ));
+                let m = materials.add(
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                        .writing_depth(key.depth_write),
+                );
                 fx.materials.insert(key, m.clone());
                 m
             }

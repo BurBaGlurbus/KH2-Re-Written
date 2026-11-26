@@ -105,6 +105,17 @@ impl Prize {
             .collect()
     }
 
+    /// Whether group `kind`'s draws write depth (its +0xb byte is 0xff:
+    /// FUN_1404d7ed0's draw flag 0x100). The prize's own flags never carry
+    /// the 0x10 (depth test off) bit that would keep FUN_1404ae220 on the
+    /// non-writing ZBUF.
+    pub fn writes_depth(&self, kind: u8) -> bool {
+        self.groups
+            .get(kind as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|g| g.depth_write)
+    }
+
     /// The frame of a prize of `kind` at `age`, or `None` for a kind
     /// without a shape.
     pub fn frame(&self, kind: u8, age: u32, seed: f32) -> Option<usize> {

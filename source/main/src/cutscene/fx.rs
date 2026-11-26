@@ -525,11 +525,14 @@ impl Fx {
             );
         }
         self.waves.retain(|w| w.1 >= 0.);
+        // FUN_1404d7ed0's depth rule: a group whose +0xb byte is 0xff writes
+        // depth (all six of the townspeople's groups do).
+        let mut depth_quads = Vec::new();
         for c in &mut self.crowds {
             if !c.standing {
                 continue;
             }
-            let mut list = Vec::new();
+            let (mut list, mut deep) = (Vec::new(), Vec::new());
             for m in &mut c.members {
                 enemy::crowd::event_follow(m, c.at, c.yaw);
                 if m.alpha == 0 {
@@ -544,7 +547,12 @@ impl Fx {
                 m.frame = next;
                 let p = m.position;
                 let v = ::effect::math::apply(&view, [p[0], p[1], p[2], 1.]);
-                list.extend(
+                let sink = if c.sprites.writes_depth(m.sprite) {
+                    &mut deep
+                } else {
+                    &mut list
+                };
+                sink.extend(
                     c.sprites
                         .quads(&c.dpd, m.sprite, at, [v[0], v[1], v[2]], m.alpha),
                 );
@@ -553,12 +561,15 @@ impl Fx {
                 c.shown = true;
                 self.log
                     .push(serde_json::json!({"event":"event_crowd","actor":c.actor,
-                    "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len(),
+                    "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len() + deep.len(),
                     "at":c.at,"first":c.members.first().map(|m| m.position),
                     "draw_flags":c.sprites.flags,"depth_writers":c.sprites.depth_writers()}));
             }
             if !list.is_empty() {
                 quads.push((c.dpd.clone(), [0xff; 16], 0, list));
+            }
+            if !deep.is_empty() {
+                depth_quads.push((c.dpd.clone(), [0xff; 16], 0, deep));
             }
         }
         visual::refraction::publish(
@@ -570,7 +581,10 @@ impl Fx {
                 .map(|r| &r.instance),
         );
         let scene = |p: [f32; 3]| to_scene.transform_point3(Vec3::from_array(p)).to_array();
-        for (dpd, mask, layer, list) in quads {
+        let lists = quads.into_iter().map(|d| (d, false));
+        for ((dpd, mask, layer, list), depth_write) in
+            lists.chain(depth_quads.into_iter().map(|d| (d, true)))
+        {
             for q in list {
                 let Some(key) = TexKey::pick(&dpd, &mask, self.common.as_ref(), q.tex0) else {
                     let at = Arc::as_ptr(&dpd) as usize;
@@ -586,6 +600,7 @@ impl Fx {
                         blend,
                         repeat: true,
                         layer,
+                        depth_write,
                     })
                     .or_default();
                 let grade = |c: [f32; 4]| c.map(|v| v.clamp(0., 1.99));
@@ -664,12 +679,10 @@ pub fn present(
             Some(m) => m.clone(),
             None => {
                 let texture = key.texture.map(|t| fx.image(t, key.repeat, &mut images));
-                let m = materials.add(EffectMaterial::new(
-                    key.blend,
-                    texture,
-                    key.layer as f32 * 500.,
-                    true,
-                ));
+                let m = materials.add(
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                        .writing_depth(key.depth_write),
+                );
                 fx.materials.insert(*key, m.clone());
                 m
             }

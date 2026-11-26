@@ -819,6 +819,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     blend,
                     repeat: true,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             let colour = q.colour.map(|c| c.clamp(0., 1.99));
@@ -841,6 +842,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     blend,
                     repeat: false,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             for i in 0..3 {

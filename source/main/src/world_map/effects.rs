@@ -515,6 +515,7 @@ impl Effects {
                         blend,
                         repeat: true,
                         layer,
+                        depth_write: false,
                     })
                     .or_default();
                 for i in [0, 1, 2, 0, 2, 3] {
@@ -539,6 +540,7 @@ impl Effects {
                         blend,
                         repeat: false,
                         layer,
+                        depth_write: false,
                     })
                     .or_default();
                 for i in 0..3 {

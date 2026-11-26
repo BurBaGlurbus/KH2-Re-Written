@@ -51,6 +51,9 @@ pub struct BatchKey {
     pub repeat: bool,
     /// Draw layer rank (pppRyjMngFlag): negative behind, positive in front.
     pub layer: i8,
+    /// The draw writes depth (a program 203 group with +0xb 0xff:
+    /// [`visual::effect_draw::EffectMaterial::depth_write`]).
+    pub depth_write: bool,
 }
 
 /// The state a model draw writes into: the parsed models, the batches, the
@@ -127,6 +130,7 @@ pub fn model(
                 blend,
                 repeat,
                 layer,
+                depth_write: false,
             })
             .or_default();
         for t in &mesh.triangles {
