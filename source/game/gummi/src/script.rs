@@ -20,14 +20,20 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 42] = [
+pub const BUILT: [(u16, u16, u32); 48] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
     (0, 7, 0x4000_0001),
     (0, 23, 0x4000_0001),
     (0, 43, 0x4000_0001),
+    (0, 78, 0x4000_0003),
     (0, 83, 0x4000_0003),
+    (0, 84, 0x4000_0002),
+    (3, 1, 0x4000_0003),
+    (3, 27, 0x1),
+    (3, 30, 0x1),
+    (3, 38, 0x4000_0001),
     (3, 2, 0x1),
     (3, 29, 0x4000_0001),
     (3, 34, 0x1),
@@ -200,6 +206,8 @@ pub struct State {
     pub velocity: [f32; 4],
     /// obj+0x1f8 bits 3:34 sets ([U] what they change is not traced).
     pub flags_1f8: u32,
+    /// obj+0x470 bits 3:30 sets ([U] the same).
+    pub flags_470: u32,
 }
 
 /// What one run did, for the flight's log.
@@ -240,7 +248,7 @@ struct Calls<'a, 'b> {
     state: &'a mut State,
     events: Vec<Event>,
     /// DAT_14072fe50: the 16-byte cell 3:66 answers with.
-    cell: [[f32; 4]; 4],
+    cell: [[f32; 4]; 5],
 }
 
 /// Where the script reads `cell`: one 16-byte cell for the place calls
@@ -265,7 +273,7 @@ impl Scripted {
             frame,
             state: &mut me.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 4],
+            cell: [[0.; 4]; 5],
         };
         let init = instance.trigger(enemy::object::INIT);
         if init > 0 {
@@ -292,7 +300,7 @@ impl Scripted {
             frame,
             state: &mut self.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 4],
+            cell: [[0.; 4]; 5],
         };
         match script::tick_tree(&mut self.instance, main, &mut calls, BUDGET) {
             Exit::Halt => {}
@@ -440,6 +448,30 @@ impl Host for Calls<'_, '_> {
                     enemy::traps::math::wrap_angle(a)
                 } else {
                     0.
+                });
+            }
+            // trap_vector_inter (FUN_14041d490 -> FUN_140140230): the
+            // second vector times 1 - t plus the first times t, into its
+            // own cell, as the field's.
+            (0, 78) => {
+                let a = sanitized(m, args[0].value)?;
+                let b = sanitized(m, args[1].value)?;
+                let t = float(args[2]);
+                self.cell[4] = std::array::from_fn(|k| b[k] * (1. - t) + a[k] * t);
+                args[0] = Slot::address(CELL + 64);
+            }
+            // trap_vector_angle (FUN_1403b7510): the angle between two unit
+            // vectors, as the field's.
+            (0, 84) => {
+                let a = sanitized(m, args[0].value)?;
+                let b = sanitized(m, args[1].value)?;
+                let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                args[0] = Slot::float(if dot >= 1. {
+                    0.
+                } else if dot <= -1. {
+                    std::f32::consts::PI
+                } else {
+                    dot.acos()
                 });
             }
             // trap_vector_rot, as the field's 0:83 (`enemy::traps::homing`),
@@ -680,6 +712,29 @@ impl Calls<'_, '_> {
                 self.state.stopped = true;
                 self.state.velocity = [0.; 4];
             }
+            // FUN_140226860 -> FUN_1401e71b0: obj+0x48 = the way from the
+            // object to the given place, normalised; +0x54 the value,
+            // which it answers. [U] As with 3:18, the object does not move
+            // by it here.
+            1 => {
+                let to = vector(m, args[1].value)?;
+                let v = float(args[2]);
+                let p = self.frame.enemy.position;
+                let d: [f32; 3] = std::array::from_fn(|k| to[k] - p[k]);
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let d = if l > 0. { d.map(|c| c / l) } else { d };
+                self.state.velocity = [d[0], d[1], d[2], v];
+                self.state.stopped = false;
+                args[0] = Slot::float(v);
+            }
+            // FUN_140228e30 -> FUN_1401f0c40: the weapon's flag 0x40.
+            27 => self.weapon(args[0].value)?.flags |= 0x40,
+            // FUN_140228050 -> FUN_140215810: obj+0x470 bit 3.
+            30 => self.state.flags_470 |= 8,
+            // FUN_140226ba0: the motion player's +0x20 bit 1 (obj+0xd8).
+            // [U] Who sets it is not traced and motions are not played:
+            // answered 0.
+            38 => args[0] = Slot::int(0),
             // FUN_1401e7110: obj+0x48 = the facing (obj+0x28), its +0x54
             // (the fourth lane) the given value, which it answers.
             // [U] What the object's update does with obj+0x48 is not traced:

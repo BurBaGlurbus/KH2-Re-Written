@@ -575,3 +575,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T841](T841-script-black-screen-fades.md) | Script calls 0:87 / 0:88 carry out the black screen fades; trap 6:0 shake and range 0x33 traced, readers not found (#61, #163) | PASS by reading; run NOT RUN. |
 | [T842](T842-gummi-calls-fixrad-rot-angle.md) | Gummi flight: calls 0:43, 0:83, 3:2, 3:29, 3:34 (no third enemy type yet) (#142) | PASS for the calls. |
 | [T843](T843-stopped-object-element-wait.md) | A stopped object's element keeps stepping; only its start wait holds (instance +0xc1, FUN_1402bd190 / FUN_1402c28e0) (#156) | PASS by reading; run NOT RUN. |
+| [T844](T844-gummi-calls-inter-angle-velocity.md) | Gummi flight: calls 0:78, 0:84, 3:1, 3:27, 3:30, 3:38; weapon-on-joint blocked (no enemy models) (#142) | PASS for the calls. |
