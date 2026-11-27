@@ -361,9 +361,12 @@ pub fn camp_setup(
 /// The camp's and the journal's images as 2D sheets (again after a text
 /// language change).
 pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut Assets<Image>) {
+    // The pictures move to the GPU, as the font and icons do: every upload
+    // comes with a fresh `source` (a language change reloads it).
     for n in 0..4 {
-        if let Some((t, scale)) = c.source.menu.texture_for(0, n) {
-            let (rgba, size) = (t.rgba.clone(), t.size);
+        let scale = c.source.menu.texture_for(0, n).map(|(_, s)| s);
+        if let (Some(scale), Some(t)) = (scale, c.source.menu.replacements[n].as_mut()) {
+            let (rgba, size) = (std::mem::take(&mut t.rgba), t.size);
             c.art[n] = Some(frame.add_sheet(images, rgba, size, scale));
         }
     }

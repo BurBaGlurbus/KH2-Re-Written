@@ -903,7 +903,7 @@ pub fn setup(params: SetupParams) {
         sheets,
         friend_faces,
         field,
-        iris,
+        mut iris,
         stats: (hp, mp),
         menu,
     }) = startup.hud.take()
@@ -945,10 +945,12 @@ pub fn setup(params: SetupParams) {
         // The 16:9 HUD canvas over the whole window, composed in gamma space
         // after the scene.
         compose.hud_sheet = Some(frame.add_image(image.clone(), [width, height], true));
-        if let Some(i) = &iris {
+        // (Afterwards only the iris's sequence is read: its picture lives
+        // on the GPU.)
+        if let Some(i) = iris.as_mut() {
             compose.iris_sheet = Some(frame.add_sheet(
                 &mut images,
-                i.texture_rgba.clone(),
+                std::mem::take(&mut i.texture_rgba),
                 i.texture_size,
                 i.texel_scale as f32,
             ));
