@@ -105,7 +105,9 @@ rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
 ## Stage 7 — Skate 3 as a code mod
 
 Built in `..\KH2RW-Skate3-Mod` (beside the checkout, GPL-3.0-only, not in this
-repository): the stage 2 copies of `skate-sim`, `skate-disc`, `skate_source`, the five
+repository; since 2026-11-27 its own private repository `BurBaGlurbus/KH2RW-Skate3-Mod`,
+first commit 8c46eb0, built against this checkout's `modding/sdk` by path, the upstream
+test fixture left out): the stage 2 copies of `skate-sim`, `skate-disc`, `skate_source`, the five
 upstream engine crates vendored from `2e16697`, and the mod `ride` (crate
 `skate3-ride`). Changes to the carried code: every file read the riding needs goes
 through a small `skate-vfs` crate that the mod points at its cache (22 call sites in
