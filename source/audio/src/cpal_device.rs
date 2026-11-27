@@ -16,6 +16,10 @@ use std::{
 /// Tried in this order; a device that refuses a fixed size picks its own.
 const BUFFER_SIZES: [BufferSize; 2] = [BufferSize::Fixed(512), BufferSize::Default];
 
+/// Frames mixed ahead of what is heard [I: a fixed 512-frame buffer,
+/// double-buffered; a device's own size may differ].
+pub const QUEUED_FRAMES: usize = 2 * 512;
+
 type Fill = Arc<Mutex<dyn FnMut(&mut [i16]) + Send>>;
 
 pub struct Device {

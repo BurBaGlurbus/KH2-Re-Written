@@ -19,6 +19,12 @@ use winmm as device;
 
 /// Device format: 16-bit stereo.
 pub const RATE: u32 = 48_000;
+
+/// How long a sound started now takes to reach the speakers: the frames the
+/// output keeps queued (the system's own mixer adds its own, not counted).
+pub fn output_latency() -> f32 {
+    device::QUEUED_FRAMES as f32 / RATE as f32
+}
 const MAX_VOICES: usize = 32;
 
 /// A decoded sound: interleaved 16-bit samples with an optional loop range

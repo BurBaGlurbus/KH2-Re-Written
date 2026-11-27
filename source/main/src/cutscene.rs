@@ -135,6 +135,17 @@ struct Event {
     log: Vec<serde_json::Value>,
 }
 
+/// How much later than its frame a sound must start to be heard with the
+/// picture of that frame, in seconds: a frame is computed about two frames
+/// before it is shown (the render runs a frame behind, then the swap
+/// chain), while a sound waits only for the output's queue
+/// (`audio::output_latency`). Nothing at 60 FPS and up; it grows as the
+/// frame rate drops [rewrite design: the exe draws in the frame it
+/// simulates].
+fn sound_delay(frame_time: f32) -> f32 {
+    (2. * frame_time - audio::output_latency()).clamp(0., 0.15)
+}
+
 /// Frames the scene draws before its clock starts.
 const START_FRAMES: u64 = 3;
 /// The longest frame the clock catches up on, in seconds.
@@ -869,7 +880,18 @@ fn tick(
     mut movie: ResMut<stage::MovieState>,
     overlay: Res<Overlay>,
     pads: Query<&bevy::input::gamepad::Gamepad>,
+    real: Res<Time<Real>>,
+    mut frame_time: Local<f32>,
 ) {
+    // The frame time, smoothed, for `sound_delay`.
+    let dt = real.delta_secs();
+    if dt > 0. {
+        *frame_time = if *frame_time == 0. {
+            dt
+        } else {
+            *frame_time + (dt.min(0.25) - *frame_time) * 0.05
+        };
+    }
     // Start (Esc on PC) opens the pause menu: Continue / Skip Scene.
     let start = keys.just_pressed(KeyCode::Escape)
         || keys.just_pressed(KeyCode::Tab)
@@ -1074,9 +1096,21 @@ fn tick(
                 "id":bed,"frame":frame}));
         }
     }
+    // Voices and sound records start on their frame as it is seen: a
+    // picture reaches the screen later than the sound that starts with it
+    // (`sound_delay`).
+    let heard = frame - sound_delay(*frame_time) * EVENT_FPS * stage::step(&event) * 2.;
+    if event.tick % 60 == 1 {
+        let tick = event.tick;
+        let delay = sound_delay(*frame_time);
+        event
+            .log
+            .push(serde_json::json!({"event":"sound_delay","tick":tick,
+            "frame_time":*frame_time,"delay":delay}));
+    }
     // Voices start on their frame.
     while let Some((at, name)) = event.timeline.voices.get(event.voices_started).cloned()
-        && at as f32 <= frame
+        && at as f32 <= heard
     {
         event.voices_started += 1;
         if let (Some(out), Some(clip)) = (output.as_ref(), voices.get(&name))
@@ -1092,7 +1126,7 @@ fn tick(
     // Sound records (FUN_1402d8be0): a start takes the slot, a stop fades
     // the slot's last sound out over 1 s.
     while let Some(&cue) = effects.get(*effects_started)
-        && cue.frame as f32 <= frame
+        && cue.frame as f32 <= heard
     {
         *effects_started += 1;
         let mixer = output.as_ref().and_then(|o| o.mixer.lock().ok());

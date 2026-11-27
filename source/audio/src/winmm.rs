@@ -19,6 +19,8 @@ const WAVE_FORMAT_PCM: u16 = 1;
 const WHDR_DONE: u32 = 1;
 const BUFFERS: usize = 4;
 const FRAMES_PER_BUFFER: usize = 512;
+/// Frames mixed ahead of what is heard: the ring of queued buffers.
+pub const QUEUED_FRAMES: usize = BUFFERS * FRAMES_PER_BUFFER;
 
 #[repr(C, packed(1))]
 struct WaveFormatEx {
