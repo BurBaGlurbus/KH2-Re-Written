@@ -553,6 +553,17 @@ impl AreaSource {
         Some((self.library.find(name)?, &self.source))
     }
 
+    /// The field track (BGM slot 0) playing as an event of `world`/`area`
+    /// starts: the pair playing now when that is the area here, else the
+    /// arif row's [I: without that area's ARD override]. None for silence.
+    pub fn field_track(&self, world: u8, area: u8, here: (u8, u8)) -> Option<u16> {
+        let pair = match self.last_pair {
+            Some(p) if here == (world, area) => p,
+            _ => self.bgm_pair(world, area, None),
+        };
+        (pair[0] != 0).then_some(pair[0])
+    }
+
     /// The BGM pair of a room: the ARD override, else the arif row's pair
     /// for the world's set index (FUN_1403a5960; bgm-input §A4).
     pub(super) fn bgm_pair(&self, world: u8, area: u8, ard: Option<[u16; 2]>) -> [u16; 2] {

@@ -24,6 +24,29 @@ pub struct EventId {
     pub world: String,
     pub area: u8,
     pub name: String,
+    /// The field track playing as the event starts (BGM slot 0): the event's
+    /// PlayBgm records fade or replace it. `--event <w>:<a>:<name>@<bgm>`.
+    pub field_bgm: Option<i16>,
+}
+
+impl EventId {
+    /// `<world>:<area>:<name>`, with an optional `@<field track>`.
+    pub fn parse(spec: &str) -> Result<Self> {
+        let (spec, bgm) = match spec.split_once('@') {
+            Some((s, b)) => (s, Some(b.parse::<i16>()?)),
+            None => (spec, None),
+        };
+        let parts: Vec<_> = spec.split(':').collect();
+        let [world, area, name] = parts[..] else {
+            return Err("--event wants <world>:<area>:<name>[@<bgm>]".into());
+        };
+        Ok(Self {
+            world: world.into(),
+            area: area.parse()?,
+            name: name.into(),
+            field_bgm: bgm.filter(|&b| b > 0),
+        })
+    }
 }
 
 pub struct Actor {
@@ -557,6 +580,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         voices.insert(name, bytes);
     }
     let mut music = HashMap::new();
+    music_ids.extend(id.field_bgm);
     for id in music_ids {
         if let std::collections::hash_map::Entry::Vacant(e) = music.entry(id) {
             e.insert(library.read(&format!("bgm/music{id:03}.win32.scd"))?);

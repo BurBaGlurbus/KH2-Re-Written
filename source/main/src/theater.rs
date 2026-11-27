@@ -95,7 +95,13 @@ pub fn scene_event(
         .take_while(|&&b| b != 0)
         .map(|&b| b as char)
         .collect();
-    Some(format!("{code}:{}:{name}", target.area))
+    // The area's field track as the program sets it (map script 0x10), which
+    // plays as the scene starts [I: without one, the arif row's is not
+    // looked up here].
+    Some(match setup.bgm.map(|p| p[0]).filter(|&b| b != 0) {
+        Some(bgm) => format!("{code}:{}:{name}@{bgm}", target.area),
+        None => format!("{code}:{}:{name}", target.area),
+    })
 }
 
 /// The Theater's chapters, read from the installed `eventviewer.bar`.

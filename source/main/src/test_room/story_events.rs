@@ -454,7 +454,7 @@ pub(super) fn leave_mode(
                     root,
                     manifest,
                     "--event".into(),
-                    ev.clone(),
+                    with_field_track(ev, a),
                     "--ending".into(),
                 ])
         }
@@ -476,7 +476,7 @@ pub(super) fn leave_mode(
             root,
             manifest,
             "--event".into(),
-            ev.clone(),
+            with_field_track(ev, a),
             "--then-title".into(),
             String::new(),
         ]),
@@ -532,6 +532,24 @@ fn jump_mode(word: i16) -> (Leave, Option<u8>) {
         }
     };
     (leave, arrival)
+}
+
+/// The event player's `--event` for `event` (`<world>:<area>:<name>`),
+/// with the field track that plays as it starts (`@<bgm>`).
+fn with_field_track(event: &str, a: &AreaRes) -> String {
+    let mut parts = event.split(':');
+    let world = parts
+        .next()
+        .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code));
+    let area = parts.next().and_then(|n| n.parse::<u8>().ok());
+    let here = (a.current.world, a.current.area);
+    match (world, area) {
+        (Some(w), Some(n)) => match a.source.field_track(w as u8, n, here) {
+            Some(bgm) => format!("{event}@{bgm}"),
+            None => event.to_owned(),
+        },
+        _ => event.to_owned(),
+    }
 }
 
 /// The image at the jump's place, and the event program, which starts the next
@@ -621,7 +639,7 @@ fn start_event(
                     root.to_string_lossy().into_owned(),
                     manifest.to_string_lossy().into_owned(),
                     "--event".into(),
-                    event.to_owned(),
+                    with_field_track(event, a),
                     if then_map {
                         "--then-map"
                     } else {

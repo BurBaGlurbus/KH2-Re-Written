@@ -34,7 +34,7 @@ use data::{
 };
 use event::Timeline;
 use std::{collections::HashMap, fs::OpenOptions, path::PathBuf, sync::Arc};
-use visual::area_fog::FogMaterial;
+use visual::area_fog::{AddFogged, FogMaterial};
 use visual::dialogue;
 use visual::field_command_menu;
 use visual::hud::SystemFont;
@@ -130,8 +130,15 @@ struct Event {
     captures_taken: usize,
     capture_pending: bool,
     rendered_frames: u64,
+    /// The clock was let go (the start gate in `finish`).
+    started: bool,
     log: Vec<serde_json::Value>,
 }
+
+/// Frames the scene draws before its clock starts.
+const START_FRAMES: u64 = 3;
+/// The longest frame the clock catches up on, in seconds.
+const MAX_CATCH_UP: u64 = 2;
 
 impl Event {
     /// The title after this event: the launcher's flow when it has one,
@@ -603,7 +610,6 @@ fn setup(
     event: Res<Event>,
     mut overlay: ResMut<Overlay>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut fog_materials: ResMut<Assets<FogMaterial>>,
     bg: Res<BgGroups>,
     mut layout_materials: ResMut<Assets<LayoutMaterial>>,
@@ -738,10 +744,27 @@ fn setup(
                     texture = Some(handle.clone());
                 }
             }
+            let mut drawn = mesh(positions, uvs, vec![[1.; 4]; part.indices.len()]);
+            // FUN_1401bb350: a model's opaque triangles with a vertex alpha
+            // over 0x80 write the glow stencil as the map's do (the computer
+            // screens of f_hb660), as the room's models (`visual::glow`).
+            if part.corner_colours.len() == part.indices.len()
+                && part.corner_colours.iter().any(|c| c[3] > 0x80)
+            {
+                let classes: Vec<[f32; 2]> = part
+                    .corner_colours
+                    .iter()
+                    .map(|c| [if c[3] > 0x80 { 1. } else { 0. }, 0.])
+                    .collect();
+                drawn = drawn.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, classes);
+            }
             commands.spawn((
                 ChildOf(root),
-                Mesh3d(meshes.add(mesh(positions, uvs, vec![[1.; 4]; part.indices.len()]))),
-                MeshMaterial3d(materials.add(StandardMaterial {
+                Mesh3d(meshes.add(drawn)),
+                // As the room's actors: the area's fog, and the glow pass's
+                // stencil of 0 for a model (FUN_1401bb350), so actors do not
+                // bloom.
+                MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
                     base_color: Color::WHITE,
                     base_color_texture: texture,
                     unlit: true,
@@ -1203,13 +1226,13 @@ fn present(
         (
             &ActorPart,
             &Mesh3d,
-            &MeshMaterial3d<StandardMaterial>,
+            &MeshMaterial3d<FogMaterial>,
             &mut Visibility,
         ),
         Without<ActorRoot>,
     >,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<EventCamera>, Without<ActorRoot>)>,
     mut look_logged: Local<std::collections::HashSet<(i16, i32)>>,
     mut shadows: Query<(&ActorRoot, &mut visual::actor_shadow::ShadowCaster)>,
@@ -1457,11 +1480,11 @@ fn present(
         // Entity +0x4db, 0x80 opaque: a fading actor draws blended.
         let alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
         if let Some(m) = materials.get(&material.0)
-            && (m.base_color.alpha() - alpha).abs() > f32::EPSILON
+            && (m.base.base_color.alpha() - alpha).abs() > f32::EPSILON
             && let Some(mut m) = materials.get_mut(&material.0)
         {
-            m.base_color.set_alpha(alpha);
-            m.alpha_mode = if alpha < 1. {
+            m.base.base_color.set_alpha(alpha);
+            m.base.alpha_mode = if alpha < 1. {
                 AlphaMode::Blend
             } else if event.actors[part.actor].model.parts[part.part].source_is_opaque {
                 AlphaMode::Opaque
@@ -1728,11 +1751,21 @@ fn finish(
     if music_ready {
         event.rendered_frames += 1;
     }
-    if event.autoplay.is_some()
-        && time.is_paused()
+    // The clock starts once the scene has drawn a few frames with its music
+    // decoded (the exe's player waits for its loads, FUN_1402cb5d0 and
+    // FUN_1401dc340), so the first frames' stalls do not leave the picture
+    // behind the sound. An unattended run waits longer, for steady captures.
+    let settle = if event.autoplay.is_some() {
+        30
+    } else {
+        START_FRAMES
+    };
+    if time.is_paused()
         && !event.capture_pending
-        && event.rendered_frames >= 30
+        && event.rendered_frames >= settle
+        && !event.started
     {
+        event.started = true;
         time.unpause();
     }
     if let Some(dir) = event.autoplay.clone()
@@ -1926,6 +1959,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         world: "tt".into(),
         area: 19,
         name: "613".into(),
+        field_bgm: None,
     };
     let mut load_only = false;
     let mut demo = false;
@@ -2016,15 +2050,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     .next()
                     .and_then(|v| v.to_str())
                     .ok_or("event absent")?;
-                let parts: Vec<_> = spec.split(':').collect();
-                let [world, area, name] = parts[..] else {
-                    return Err("--event wants <world>:<area>:<name>".into());
-                };
-                id = load::EventId {
-                    world: world.into(),
-                    area: area.parse()?,
-                    name: name.into(),
-                };
+                id = load::EventId::parse(spec)?;
             }
             _ => return Err("unknown/duplicate event option".into()),
         }
@@ -2126,6 +2152,18 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         crate::preload::wanted(),
     );
     let effects = sound_cues(&loaded.commands);
+    // The event's own sounds are decoded now, on the loading thread: a long
+    // scene track decoded on the game's thread as it starts would stall the
+    // frame, and the clock would fall behind the sound already playing.
+    for cue in &effects {
+        if let Some(id) = cue.play
+            && let Err(e) = banks.request(id)
+        {
+            eprintln!("Sound {id} failed to decode: {e}");
+        }
+    }
+    // The field track playing as the event starts (slot 0).
+    let field_track = id.field_bgm;
     let names: Vec<_> = actors.iter().map(|a| a.name.clone()).collect();
     eprintln!(
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
@@ -2161,13 +2199,33 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 captures_taken: 0,
                 capture_pending: false,
                 rendered_frames: 0,
+                started: false,
                 log: vec![look_setup],
             })
             .insert_resource(Audio {
                 output,
                 voices,
                 music,
-                music_cues: music_cues(&loaded.commands),
+                music_cues: field_track
+                    .into_iter()
+                    .flat_map(|bgm| {
+                        [
+                            MusicCue::Set {
+                                frame: i32::MIN,
+                                slot: 0,
+                                bgm,
+                            },
+                            MusicCue::Play {
+                                frame: i32::MIN,
+                                slot: 0,
+                                start: 0,
+                                end: 0,
+                                fade: 0,
+                            },
+                        ]
+                    })
+                    .chain(music_cues(&loaded.commands))
+                    .collect(),
                 music_next: 0,
                 music_slots: [BgmSlot::default(); 2],
                 banks,
@@ -2253,9 +2311,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             if let Some(m) = musical {
                 app.insert_resource(m);
             }
-            if autoplaying {
-                app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| time.pause());
-            }
+            // Held until the scene is ready (`finish`); a long frame later
+            // on is caught up rather than dropped, so the picture keeps
+            // time with the sound.
+            app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| {
+                time.pause();
+                time.set_max_delta(std::time::Duration::from_secs(MAX_CATCH_UP));
+            });
         },
     ))
 }
