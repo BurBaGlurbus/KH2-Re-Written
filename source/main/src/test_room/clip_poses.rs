@@ -443,19 +443,3 @@ pub fn keyblade_bones(game: &Game, clip: usize, frame: usize) -> Option<Vec<Mat4
     }
     game.clip_poses[clip].weapon_bones(0, frame)
 }
-
-/// The Keyblade's own pose at the end of this tick, which the next tick's
-/// effects anchor at its top (`spell_fx::Frames`). It was kept by `present`,
-/// so at frame rates under 60 a tick could read a pose two or more ticks
-/// old; kept here, every tick reads its predecessor's, as at 60 FPS.
-pub fn keep_weapon_pose(mut game: ResMut<Game>) {
-    let Some(&clip) = game.poses.get(&game.sora.player.pose_key()) else {
-        return;
-    };
-    let frame = game.sora.player.motion_frame(&game.clips) as usize;
-    if let Some(pose) = keyblade_pose(&game, clip, frame)
-        && pose != game.body_display.weapon_display
-    {
-        game.body_display.weapon_display = pose;
-    }
-}

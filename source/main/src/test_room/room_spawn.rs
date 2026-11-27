@@ -1384,7 +1384,6 @@ pub fn setup(params: SetupParams) {
         ));
         compose.snapshot_sheet = Some(frame.add_image(snapshot, [1280, 720], true));
     }
-    game.body_display.weapon_display = weapon_pose;
     game.body_display.part_indices = part_indices;
     game.display = pose;
     // Base Sora's model and Keyblade, respawned on a revert; the camp's Sora

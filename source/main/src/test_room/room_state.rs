@@ -416,7 +416,6 @@ pub struct BodyDisplay {
     /// the room's default), and whether the effect sources must take it.
     pub weapon_pax: Option<Arc<object_effect::Pax>>,
     pub weapon_pax_changed: bool,
-    pub weapon_display: Vec<Vec3>,
     /// Slot 1's Keyblade effects (its own `obj/<model>.a.us`).
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
     pub part_indices: Vec<Vec<u32>>,

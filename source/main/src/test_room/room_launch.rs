@@ -7,7 +7,6 @@ use super::camp_load::{
 use super::camp_menu::{
     CampRes, JournalSheets, camp_present, camp_setup, camp_tick, field_running,
 };
-use super::clip_poses::keep_weapon_pose;
 use super::extension::{RoomExtension, RoomSet};
 use super::field_npcs::{
     NPC_TOUR_CAPTURES, NPC_TOUR_END, Shape, Talk, dissolve_present, field_npc_present,
@@ -1209,7 +1208,6 @@ fn start_body_display() -> super::room_state::BodyDisplay {
         weapon2_indices: Vec::new(),
         weapon_pax: None,
         weapon_pax_changed: false,
-        weapon_display: Vec::new(),
         weapon2_pax: None,
         part_indices: Vec::new(),
     }
@@ -2839,7 +2837,6 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         .chain()
                         .in_set(RoomSet::Field)
                         .run_if(field_running),
-                    keep_weapon_pose.in_set(RoomSet::KeepWeaponPose),
                 )
                     .chain(),
             )

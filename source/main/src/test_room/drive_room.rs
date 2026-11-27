@@ -2748,7 +2748,6 @@ pub fn present(params: PresentParams) {
     g.display = pose;
     g.pose_display.display_bones.clear();
     g.pose_display.blend_from_bones.clear();
-    g.body_display.weapon_display = weapon_pose;
     g.pose_display.blend_from = None;
     g.pose_display.display_joints.clear();
     g.pose_display.blend_from_joints.clear();

@@ -148,8 +148,7 @@ pub use camp_menu::{
 };
 mod clip_poses;
 pub use clip_poses::{
-    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keep_weapon_pose, keyblade_bones,
-    keyblade_pose,
+    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keyblade_bones, keyblade_pose,
 };
 mod field_npcs;
 pub use field_npcs::{
