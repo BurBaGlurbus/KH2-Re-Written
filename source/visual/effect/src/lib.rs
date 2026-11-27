@@ -317,8 +317,9 @@ pub struct Instance {
     pub occluded: bool,
     /// +0xc1 (FUN_1402c3590), set by the host before [`Instance::frame`]:
     /// the element's object is stopped (FUN_1402bd190: element +0xc bit
-    /// 22, among others). It holds only the start wait (FUN_1402c28e0); an
-    /// instance already running keeps stepping.
+    /// 22, among others). It holds the start wait (FUN_1402c28e0) and the
+    /// alpha ramp of a fade (FUN_1402bd190); an instance already running
+    /// keeps stepping its frames.
     pub held: bool,
 }
 
@@ -462,7 +463,10 @@ impl Instance {
         if self.finished {
             return quads;
         }
-        if let Some((level, step)) = self.fade {
+        // FUN_1402bd190: the element's alpha ramp (+0x38 by +0x3c a frame,
+        // the end at zero with bit 0x20000) does not run while its object
+        // is stopped (+0xc bit 22); the level stays where it was.
+        if let Some((level, step)) = self.fade.filter(|_| !self.held) {
             let level = level - step;
             if level <= 0. {
                 self.finished = true;
