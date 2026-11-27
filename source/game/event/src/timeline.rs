@@ -13,6 +13,54 @@ pub struct Animation {
     pub name: String,
 }
 
+impl Animation {
+    /// The motion's time, in event frames (30 a second), `elapsed` event
+    /// frames after the record ran.
+    ///
+    /// Without a loop (`loop_end` -1) the motion free-runs from
+    /// `motion_start`. With one, the record's slot (FUN_1402d2160) keeps its
+    /// own time in ticks, two a frame, from `(motion_start - blend) * 2`;
+    /// each tick FUN_1402d1c80 restarts the motion, with no blend, once that
+    /// time reaches `loop_end * 2 + 1`, at
+    /// `max(floor(time) - loop_end * 2, 2) + loop_start * 2`, and from then
+    /// on the slot's time is the motion's.
+    pub fn motion_frame(&self, elapsed: f32) -> f32 {
+        let ticks = elapsed.max(0.) * 2.;
+        let start = self.motion_start as f32 * 2.;
+        if self.loop_end == -1 {
+            return (start + ticks) / 2.;
+        }
+        let slot = (self.motion_start - self.blend) as f32 * 2.;
+        let limit = self.loop_end as f32 * 2. + 1.;
+        let first = (limit - slot).max(0.).ceil();
+        if ticks < first {
+            return (start + ticks) / 2.;
+        }
+        let restart = ((slot + first).floor() - self.loop_end as f32 * 2.).max(2.)
+            + self.loop_start as f32 * 2.;
+        let period = limit - restart;
+        if period <= 0. {
+            // Restarted every tick: it stands at the restart time.
+            return restart / 2.;
+        }
+        (restart + (ticks - first) % period) / 2.
+    }
+
+    /// The lead-in's weight of this record's motion `elapsed` event frames
+    /// after it ran: `blend * 2` ticks from the pose it replaced
+    /// (FUN_1403c8730 -> FUN_1403c8a40), as the field's motion switch ramps
+    /// ((ticks + 3) / blend, a blend of 2 ticks or less starting at once).
+    /// None once the motion shows alone.
+    pub fn blend_weight(&self, elapsed: f32) -> Option<f32> {
+        let blend = self.blend as f32 * 2.;
+        if blend <= 2. {
+            return None;
+        }
+        let weight = ((elapsed.max(0.) * 2. + 3.) / blend).clamp(0., 1.);
+        (weight < 1.).then_some(weight)
+    }
+}
+
 /// One `SeqActorPosition` (0x02).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
@@ -326,6 +374,14 @@ impl Timeline {
             elapsed: frame - animation.start as f32,
             placement,
         })
+    }
+
+    /// The animation `current` replaced on actor `id`: the one playing just
+    /// before `current` started, none when the actor was away then.
+    pub fn animation_before(&self, id: i16, current: &Animation) -> Option<&Animation> {
+        self.actor_at(id, current.start as f32 - 0.01)
+            .map(|f| f.animation)
+            .filter(|a| !std::ptr::eq(*a, current))
     }
 
     /// The message showing in each subtitle slot at `frame`.

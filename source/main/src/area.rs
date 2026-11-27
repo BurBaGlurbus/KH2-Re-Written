@@ -406,7 +406,7 @@ impl script::Game for Flags<'_> {
 /// (FUN_1401613c0 +0x68 → FUN_1401722f0 with the area's group mask).
 /// The map's effect container: the first type-18 entry of the map BAR, with
 /// the remaster pages of its textures among the map's replacements.
-fn map_pax(
+pub(crate) fn map_pax(
     map: &[u8],
     replacements: &[data::replacement_payload::ReplacementSample],
 ) -> Option<data::object_effect::Pax> {

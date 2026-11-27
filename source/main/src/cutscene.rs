@@ -146,6 +146,19 @@ fn sound_delay(frame_time: f32) -> f32 {
     (2. * frame_time - audio::output_latency()).clamp(0., 0.15)
 }
 
+/// The sample time of `motion` at motion frame `frame` (30 a second): past
+/// its end it jumps to FrameReturn (equal to the end holds the last pose,
+/// earlier loops) [core-spec].
+fn motion_sample(motion: &InterpolatedMotion, frame: f32) -> f32 {
+    let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
+    let frame = if frame > end && ret < end {
+        ret + (frame - end) % (end - ret)
+    } else {
+        frame.min(end)
+    };
+    frame * 60. / fps
+}
+
 /// Frames the scene draws before its clock starts.
 const START_FRAMES: u64 = 3;
 /// The longest frame the clock catches up on, in seconds.
@@ -880,6 +893,7 @@ fn tick(
     mut movie: ResMut<stage::MovieState>,
     overlay: Res<Overlay>,
     pads: Query<&bevy::input::gamepad::Gamepad>,
+    bg: Res<BgGroups>,
     real: Res<Time<Real>>,
     mut frame_time: Local<f32>,
 ) {
@@ -1241,7 +1255,8 @@ fn tick(
         }
         *music_next += 1;
     }
-    fx.step(frame, &event.timeline, &event.actors);
+    let bg_mask = event.timeline.bg_mask(bg.initial, frame);
+    fx.step(frame, &event.timeline, &event.actors, bg_mask);
     let logged = std::mem::take(&mut fx.log);
     event.log.extend(logged);
     // A movie event ends with its movie, not at EndFrame (FUN_1402cf980,
@@ -1291,6 +1306,9 @@ fn present(
         };
         // After a landing the set's motions 5 and 0 play until the next
         // record (`landing`).
+        // The record's own motion plays (not a landing's): its loop and
+        // its blend lead-in apply.
+        let mut record_motion = false;
         let (motion, motion_frame) =
             match actor.landing.as_ref().and_then(|l| {
                 landing::playing(l, grounds.landed(root.0), state.animation.start, frame)
@@ -1301,22 +1319,14 @@ fn present(
                         *visibility = Visibility::Hidden;
                         continue;
                     };
-                    (
-                        &**motion,
-                        state.animation.motion_start as f32 + state.elapsed,
-                    )
+                    record_motion = true;
+                    (&**motion, state.animation.motion_frame(state.elapsed))
                 }
             };
         // The motion free-runs from the record's frame at 30 motion
         // frames per second; past its end it jumps to FrameReturn (equal
         // to the end holds the last pose, earlier loops) [core-spec].
-        let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
-        let motion_frame = if motion_frame > end && ret < end {
-            ret + (motion_frame - end) % (end - ret)
-        } else {
-            motion_frame.min(end)
-        };
-        let sample = motion_frame * 60. / fps;
+        let sample = motion_sample(motion, motion_frame);
         // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
         // pass, before skinning (FUN_1401d3b80; `event::look_at`).
         let look = actor.look_bone.filter(|_| !*NO_LOOK_AT).and_then(|bone| {
@@ -1327,7 +1337,7 @@ fn present(
         });
         // The look bone's Y axis before and after the look (test log).
         let mut turned = None;
-        let Ok((pose, _)) =
+        let Ok((pose, evaluated)) =
             actor
                 .model
                 .skinning
@@ -1341,6 +1351,41 @@ fn present(
         else {
             continue;
         };
+        // SeqPlayAnimation's blend: the pose the record replaced leads into
+        // its motion (`event::timeline::Animation::blend_weight`), joint by
+        // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
+        // are not solved again].
+        let lead_in = record_motion
+            .then(|| state.animation.blend_weight(state.elapsed))
+            .flatten()
+            .and_then(|weight| {
+                let before = event.timeline.animation_before(actor.id, state.animation)?;
+                let from_motion = actor.motions.get(&before.name)?;
+                let at = before.motion_frame((state.animation.start - before.start) as f32);
+                let skinning = &actor.model.skinning;
+                let (_, from) = skinning
+                    .sample_evaluated(from_motion, motion_sample(from_motion, at))
+                    .ok()?;
+                let n = skinning.bones.len();
+                if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
+                    return None;
+                }
+                let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
+                let mut matrices: Vec<_> = data::motion_eval::blend_poses(
+                    &parents,
+                    &from.joints[..n],
+                    &evaluated.joints[..n],
+                    weight,
+                )
+                .iter()
+                .map(|w| w.matrix())
+                .collect();
+                if let Some((bone, (dir, w))) = look {
+                    data::model_pose::apply_look_direction(&mut matrices, &parents, bone, dir, w);
+                }
+                skinning.pose_from_look_matrices(matrices).ok()
+            });
+        let pose = lead_in.unwrap_or(pose);
         if let (Some((bone, (_, w))), Some((before, after))) = (look, turned) {
             let whole = frame.floor() as i32;
             if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id, whole)) {

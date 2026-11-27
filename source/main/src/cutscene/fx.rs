@@ -108,6 +108,11 @@ pub struct Fx {
     running: HashMap<i16, Running>,
     /// Effects the actors' motion triggers spawned (no EffectId handle).
     spawned_effects: Vec<Running>,
+    /// The map's effect container, its running elements by background
+    /// group, and the group mask they were last matched to.
+    map: Option<Arc<Pax>>,
+    map_effects: Vec<(u8, Running)>,
+    map_mask: Option<u64>,
     /// AttachEffect type 0: EffectId â†’ the actor it is bound to (+0x4c).
     bound: HashMap<i16, i16>,
     /// Actor â†’ PaxId of the container SeqEffect type 5 / 0 gave it
@@ -182,6 +187,9 @@ impl Fx {
             declared: HashMap::new(),
             running: HashMap::new(),
             spawned_effects: Vec::new(),
+            map: files.map.map(Arc::new),
+            map_effects: Vec::new(),
+            map_mask: None,
             bound: HashMap::new(),
             containers: HashMap::new(),
             triggers: files.triggers,
@@ -387,7 +395,71 @@ impl Fx {
 
     /// One 60 Hz tick: due script records and motion triggers, then every
     /// instance one game frame, converted to scene-space triangles.
-    pub(super) fn step(&mut self, frame: f32, timeline: &Timeline, actors: &[ActorRuntime]) {
+    /// The map's elements follow the background groups (FUN_1402c7010 per
+    /// group bit, as `test_room::room_effects::start_map_effects`): a group
+    /// that comes on starts its elements, in table order, each at its own
+    /// placement; one that goes off loses them [I: at once; the field's
+    /// visibility tests and tints are not applied here].
+    fn map_groups(&mut self, mask: u64, frame: f32) {
+        let before = self.map_mask.unwrap_or(0);
+        if self.map_mask == Some(mask) {
+            return;
+        }
+        self.map_mask = Some(mask);
+        let Some(pax) = self.map.clone() else {
+            return;
+        };
+        let (mut started, mut ended) = (0usize, 0usize);
+        for bit in 0..64u8 {
+            let (was, on) = (before >> bit & 1 != 0, mask >> bit & 1 != 0);
+            if was && !on {
+                let count = self.map_effects.len();
+                self.map_effects.retain(|(group, _)| *group != bit);
+                ended += count - self.map_effects.len();
+            }
+            if on && !was {
+                for element in pax.elements.iter().filter(|e| e.group == bit) {
+                    let Some(dpx) = pax.effect(element.effect_number) else {
+                        continue;
+                    };
+                    let local = ::effect::instance_matrix(
+                        element.translation,
+                        element.rotation,
+                        element.scale,
+                    );
+                    let dpd = pax.dpds[dpx.dpd].clone();
+                    if let Some(instance) =
+                        Instance::new(dpd.clone(), dpx.pdata, local, element.start_wait)
+                    {
+                        self.map_effects.push((
+                            bit,
+                            Running {
+                                instance,
+                                dpd,
+                                bind: None,
+                            },
+                        ));
+                        started += 1;
+                    }
+                }
+            }
+        }
+        if started + ended > 0 {
+            self.log
+                .push(serde_json::json!({"event":"map_effects","frame":frame,
+                "started":started,"ended":ended,"running":self.map_effects.len(),
+                "elements":pax.elements.len()}));
+        }
+    }
+
+    pub(super) fn step(
+        &mut self,
+        frame: f32,
+        timeline: &Timeline,
+        actors: &[ActorRuntime],
+        bg_mask: u64,
+    ) {
+        self.map_groups(bg_mask, frame);
         while let Some(c) = self.script.get(self.next).cloned() {
             if script_frame(&c) as f32 > frame {
                 break;
@@ -473,6 +545,13 @@ impl Fx {
             }
         }
         self.spawned_effects = alive;
+        let mut alive = Vec::new();
+        for (group, mut r) in std::mem::take(&mut self.map_effects) {
+            if !step_one(&mut r, -2, &mut self.rng) {
+                alive.push((group, r));
+            }
+        }
+        self.map_effects = alive;
         // Each crowd stands from its SeqMob to the SeqLeave on its actor; a
         // crowd made again takes that make's fresh places (crowd_shots.rs).
         for c in &mut self.crowds {
@@ -578,6 +657,7 @@ impl Fx {
             self.running
                 .values()
                 .chain(&self.spawned_effects)
+                .chain(self.map_effects.iter().map(|(_, r)| r))
                 .map(|r| &r.instance),
         );
         let scene = |p: [f32; 3]| to_scene.transform_point3(Vec3::from_array(p)).to_array();

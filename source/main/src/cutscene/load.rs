@@ -124,6 +124,9 @@ pub struct EffectFiles {
     pub triggers: HashMap<(i16, String), Vec<FrameTrigger>>,
     /// The crowds the event's SeqMob records make.
     pub crowds: Vec<EventCrowd>,
+    /// The map's own effect container (the map BAR's type-18 entry), whose
+    /// elements play with their background groups as in the field.
+    pub map: Option<object_effect::Pax>,
 }
 
 /// A crowd an event places (SeqMob 0x4F, FUN_1402d23b0): the actor's
@@ -717,6 +720,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         paxes: pax_files,
         triggers,
         crowds,
+        map: crate::area::map_pax(&map, &replacements),
     };
     let texcommon = match object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd") {
         Ok(dpd) => Some(dpd),
