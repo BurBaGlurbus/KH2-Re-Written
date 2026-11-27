@@ -141,6 +141,9 @@ pub struct Game {
     pub treasure: Treasure,
     /// A created attack's move builder parts while Sora plays it.
     pub move_runner: move_runner::Runner,
+    /// Code mods' attack volumes this tick (`mod_hooks`, `attack_sphere`):
+    /// instance key, ATKP row, spheres; struck as Sora's own.
+    pub mod_attacks: Vec<super::screen_compose::ActiveVolume>,
     /// The battle actors' poses, bones and centres as last shown.
     pub actor_state: ActorState,
     /// Field talk: control locked, and this tick's reaction / advance

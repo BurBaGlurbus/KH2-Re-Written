@@ -277,12 +277,14 @@ fn sora_volumes(
 
 /// The other attack volumes Sora's enemies are struck by: his spells', a
 /// created move's, the final ride's vehicle shots and the party's (one
-/// tick old; the combat tour keeps the party out).
+/// tick old; the combat tour keeps the party out), and code mods' attacks.
+#[allow(clippy::too_many_arguments)]
 fn push_other_volumes(
     volumes: &mut Vec<Volume>,
     rt: &mut super::room_enemy::EnemyRuntime,
     magic: &Option<magic_room::MagicRt>,
     move_runner: &super::move_runner::Runner,
+    mod_attacks: &[super::screen_compose::ActiveVolume],
     vehicle: &[super::minigame_room::VehicleVolume],
     party_volumes: &[party_room::OutVolume],
     enemy_battle_tour: bool,
@@ -331,6 +333,33 @@ fn push_other_volumes(
             moving: move_runner.moving(key).map(Vec3::from_array),
             magic: None,
             guard: false,
+            member: None,
+            stats: None,
+            origin: None,
+            swept: false,
+            pax: None,
+            container: None,
+            from_actor: None,
+        });
+    }
+    // Code mods' attack volumes (`mod_hooks`): Sora's numbers, struck from
+    // his own object, one attack id per key while the mod keeps it.
+    // [rewrite design: the original has no mods]
+    for (key, atkp, spheres) in mod_attacks.iter().cloned() {
+        if !ensure_attack_rows(rt, atkp, 0) {
+            continue;
+        }
+        volumes.push(Volume {
+            key,
+            atkp,
+            sub: 0,
+            centres: spheres
+                .into_iter()
+                .map(|(c, r, h)| (c, r, h, None))
+                .collect(),
+            moving: None,
+            magic: None,
+            guard: matches!(rt.rows[&atkp].kind, 2 | 3),
             member: None,
             stats: None,
             origin: None,
@@ -1682,6 +1711,7 @@ pub fn tick(
             },
         items,
         move_runner,
+        mod_attacks,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -1726,6 +1756,7 @@ pub fn tick(
         rt,
         magic,
         move_runner,
+        mod_attacks,
         vehicle,
         party_volumes,
         *enemy_battle_tour,

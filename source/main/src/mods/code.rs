@@ -135,6 +135,25 @@ pub fn statuses() -> Vec<(String, Status)> {
     .unwrap_or_default()
 }
 
+/// The started code mods still in their start (compiling, in `kh2_init`),
+/// by name, and those turned off with why (the preload panel).
+pub fn start_progress() -> (Vec<String>, Vec<(String, String)>) {
+    with(|rt| {
+        rt.poll();
+        let mut starting = Vec::new();
+        let mut off = Vec::new();
+        for s in &rt.slots {
+            match &s.status {
+                Status::Starting => starting.push(s.name.clone()),
+                Status::Off(why) => off.push((s.name.clone(), why.clone())),
+                Status::Running { .. } => {}
+            }
+        }
+        (starting, off)
+    })
+    .unwrap_or_default()
+}
+
 /// What the running code mods ask of Sora's input this tick (read by the
 /// field's simulate, which runs after them).
 static LOCK: AtomicBool = AtomicBool::new(false);

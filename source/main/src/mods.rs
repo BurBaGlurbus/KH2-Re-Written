@@ -35,6 +35,7 @@ pub mod code;
 pub mod creator;
 pub mod openkh;
 pub mod pcpatch;
+pub mod preload_panel;
 pub mod screen;
 
 /// The folder mods go in, beside the game's executable.

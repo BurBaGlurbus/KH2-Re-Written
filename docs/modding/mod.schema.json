@@ -36,7 +36,7 @@
       "description": "The host API groups the code uses. A module importing a function of an unlisted group is not run.",
       "uniqueItems": true,
       "items": {
-        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache"]
+        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache", "attack", "models"]
       }
     },
     "needs": {

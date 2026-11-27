@@ -133,7 +133,8 @@ Things to know:
 
 - **Draw every tick.** Each tick's HUD list replaces the last.
 - **Permissions.** Each SDK module says which `mod.json` permission it needs (`input`,
-  `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`, `needs`, `cache`).
+  `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`, `needs`, `cache`,
+  `attack`, `models`).
   Use a function without listing its group and the game will not run the mod, and say
   which function and group.
 - **Time.** A tick has 16 ms by default. Heavy setup goes in `init` (60 s).

@@ -307,7 +307,8 @@ Things to know:
 
 - **Draw every tick.** Each tick's HUD list replaces the last.
 - **Permissions.** Each SDK module says which `mod.json` permission it needs (`input`,
-  `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`, `needs`, `cache`).
+  `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`, `needs`, `cache`,
+  `attack`, `models`).
   Use a function without listing its group and the game will not run the mod, and say
   which function and group.
 - **Time.** A tick has 16 ms by default. Heavy setup goes in `init` (60 s).
@@ -372,7 +373,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
 | Sticky requests | Control lock, blocked buttons, hidden HUD, camera override, bone pose: hold until the mod changes them. |
-| One-tick requests | Position, facing, HP, MP: applied once, this tick. |
+| One-tick requests | Position, facing, HP, MP, attack volumes, shown models: applied once, this tick. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -385,6 +386,11 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | `kh2_stop` | `() -> ()` | Optional. When the game closes normally, within 100 ms. |
 
 The SDK's `export_mod!(Type)` makes all three from `impl Mod for Type`.
+
+While any mod is still compiling or in `kh2_init`, the title screen (and the field, if
+the player starts first) shows a small "Preloading mods" panel with the mod's name from
+`mod.json`; a mod whose start fails gets a short line there for a few seconds. The
+screens under it stay usable.
 
 During `kh2_init` there is no field yet: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
@@ -698,7 +704,7 @@ segment's box covers; keep rays short where you can.
 
 ### Enemies (`enemies`)
 
-Read-only in v1 (no damage, no spawning).
+Read-only (no spawning). To damage them, see Attack (`attack`).
 
 #### `enemy_count() -> i32`
 
@@ -747,6 +753,61 @@ SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, 
 
 ---
 
+### Attack (`attack`)
+
+Attack volumes of the mod's own that strike the room's enemies as Sora's attacks do:
+his strength and abilities, the ATKP row's damage, element and reaction, the hit spark,
+the hit sounds, and a `HIT_DEALT` event (`ENEMY_DEFEATED` when it finishes one). The
+hit comes from Sora's own body (not the Keyblade). Hits land only while the field runs;
+in a menu, a load or a cutscene the volumes are ignored.
+
+#### `attack_sphere(key: i32, atkp: i32, x, y, z, radius, height: f32) -> i32`
+Puts one volume in the field for **this tick only**: a sphere of `radius` at `x, y, z`
+(field units, the space of `player_position` and `enemy_get`), or with `height` > 0 an
+upright cylinder of that radius and height around the point, as the game's body attack
+shapes. `atkp` is the ATKP row (1..65535); **0 is the default, row 126** (the
+Keyblade's first ground combo hit: moderate damage, a normal flinch). Rows the game
+lacks strike nothing. Use rows of Sora's side; an enemy's row behaves as that row says.
+
+`key` is the mod's own number for the attack. The same key on consecutive ticks is one
+attack, which strikes each enemy **once**, as one Keyblade swing does; call it every
+tick the attack is out. Leave the key out for a tick (or use another key) and the
+attack is over: the next one can strike the same enemy again. Several volumes with one
+key in a tick are one attack (each enemy is struck once by any of them).
+
+0, or `-1` (a row past 65535, a centre not finite, a radius not in 0 < r ≤ 5000, a
+height not in 0..5000), `-3` past 16 volumes this tick.
+
+SDK: `attack::sphere(key, atkp, centre, radius)`, `attack::cylinder(key, atkp, centre,
+radius, height)`, `attack::DEFAULT` (0).
+
+---
+
+### Models (`models`)
+
+The game's own models, `obj/<name>.mdlx` of the player's installed game (no model
+files from the mod), drawn in the field in their bind pose. Names are 1 to 32 of
+`A-Z a-z 0-9 _`, without `.mdlx`; e.g. `F_TT010`, Twilight Town's skateboard.
+
+#### `model_show(name_ptr, name_len, matrix_ptr) -> i32`
+Draws the model **this tick** with the 16-`f32` column-major transform at `matrix_ptr`
+(world space, the space of `player_position`; rotation, translation and scale).
+A tick that does not call it hides it. The first call for a name reads the model on a
+worker thread; it shows up a few frames later. Twice the same name is two copies.
+0, `-1` (a bad name, a matrix not finite), `-3` past 4 models this tick. A name the
+game does not have draws nothing (the log says so).
+
+#### `model_bounds(name_ptr, name_len, out) -> i32`
+The model's bounds in its own space (as drawn with the identity transform): writes
+min x, y, z, max x, y, z (6 × `f32`) and returns 1. 0 while it is being read (asking
+starts the read; ask again a later tick), `-4` when the game has no such model,
+`-1` a bad name.
+
+SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
+`model::place(position, yaw, scale) -> Mat4`.
+
+---
+
 ### Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |
@@ -763,9 +824,10 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ### Not in v1
 
-Drawing models or meshes in the world, spawning objects, the game's own motions,
-effects and sound effects by id, party members, Drive forms and commands by id, damage
-to enemies, menus, saves and story flags, rebinding keys, the mouse's position, running
+Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
+animating a shown model, spawning objects, the game's own motions, effects and sound
+effects by id, party members, Drive forms and commands by id, menus, saves and story
+flags, rebinding keys, the mouse's position, running
 outside the field (title, world map, Gummi Ship, minigames), networking and talking
 between mods. A function for any of these would come with a later API version.
 
@@ -1267,9 +1329,11 @@ The mod reads it by offset and length; it never learns the path.
 | `hud` | textures, textured quads and triangles, text, hiding the game's HUD |
 | `sound` | sound clips and a streamed output |
 | `world` | the area's id, its collision triangles and ray casts |
-| `enemies` | the room's enemies: position, HP, kind; damage an enemy |
+| `enemies` | the room's enemies: position, HP, kind |
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
+| `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
+| `models` | draw the game's own `obj/` models in the field, read their bounds |
 
 ### Runtime choice: Wasmtime
 
@@ -1433,7 +1497,7 @@ Named here so no one looks for them; each would be a later API version:
       "description": "The host API groups the code uses. A module importing a function of an unlisted group is not run.",
       "uniqueItems": true,
       "items": {
-        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache"]
+        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache", "attack", "models"]
       }
     },
     "needs": {
@@ -2627,11 +2691,124 @@ pub mod cache {
     }
 }
 
+/// Attacks of the mod's own that strike the room's enemies as Sora's do:
+/// his strength, the ATKP row's damage and reaction, the hit's spark,
+/// sound and the `HitDealt` event. Permission `attack`.
+///
+/// An attack lasts one tick: call [`sphere`] every tick it should be out.
+/// The same `key` on consecutive ticks is one attack, which strikes each
+/// enemy once (as one Keyblade swing does); leave it out for a tick, or
+/// use a new key, and it can strike again. Several spheres of one key in a
+/// tick are one attack. At most 16 spheres a tick. Hits land while the
+/// field runs.
+pub mod attack {
+    use crate::{Error, Vec3};
+
+    /// Row 0: the game's default, ATKP 126 (the Keyblade's first ground
+    /// combo hit).
+    pub const DEFAULT: u16 = 0;
+
+    /// A sphere at `centre` (field units) of `radius`, with the damage and
+    /// reaction of ATKP row `atkp` (0 for [`DEFAULT`]).
+    pub fn sphere(key: u32, atkp: u16, centre: Vec3, radius: f32) -> Result<(), Error> {
+        cylinder(key, atkp, centre, radius, 0.)
+    }
+
+    /// An upright cylinder of `radius` and `height` around `centre`, as the
+    /// game's body attack shapes; `height` 0 is a sphere.
+    pub fn cylinder(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+    ) -> Result<(), Error> {
+        let r = crate::sys::attack_sphere(
+            key as i32,
+            atkp as i32,
+            centre[0],
+            centre[1],
+            centre[2],
+            radius,
+            height,
+        );
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The game's own models, drawn in the field. Permission `models`.
+///
+/// A model is `obj/<name>.mdlx` of the game's files (names of A-Z, a-z,
+/// 0-9 and _, up to 32 long, e.g. `"F_TT010"`, the Twilight Town
+/// skateboard), drawn in its bind pose. [`show`] draws it for one tick:
+/// call it every tick it should be seen. The first use reads the model on
+/// a worker thread, so it appears a few frames later. At most 4 a tick.
+pub mod model {
+    use crate::{Error, Mat4, Vec3};
+
+    /// Draws `name` this tick at `transform` (column-major, world space:
+    /// the space of the player's position; scale allowed).
+    pub fn show(name: &str, transform: &Mat4) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r =
+            unsafe { crate::sys::model_show(name.as_ptr(), name.len() as i32, transform.as_ptr()) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The model's bounds in its own space (as [`show`] with the identity
+    /// draws it): `Ok(Some((min, max)))`; `Ok(None)` while it is being read
+    /// (asking starts the read); `Err(Error::Missing)` when the game has no
+    /// such model.
+    pub fn bounds(name: &str) -> Result<Option<(Vec3, Vec3)>, Error> {
+        let mut o = [0f32; 6];
+        // SAFETY: the name's bytes are readable, 6 floats writable.
+        let r =
+            unsafe { crate::sys::model_bounds(name.as_ptr(), name.len() as i32, o.as_mut_ptr()) };
+        match r {
+            1 => Ok(Some(([o[0], o[1], o[2]], [o[3], o[4], o[5]]))),
+            0 => Ok(None),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
+    /// the player's) and a uniform scale.
+    pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {
+        let (s, c) = yaw.sin_cos();
+        [
+            c * scale,
+            0.,
+            -s * scale,
+            0.,
+            0.,
+            scale,
+            0.,
+            0.,
+            s * scale,
+            0.,
+            c * scale,
+            0.,
+            position[0],
+            position[1],
+            position[2],
+            1.,
+        ]
+    }
+}
+
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`.
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
-    pub use crate::{Color, Field, Mat4, Mod, Vec3, export_mod, hud, log, player};
+    pub use crate::{Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player};
 }
 ```
 
@@ -2773,6 +2950,21 @@ unsafe extern "C" {
     pub fn cache_delete(name: *const u8, len: i32) -> i32;
     pub safe fn cache_used() -> i64;
     pub safe fn cache_limit() -> i64;
+
+    // attack
+    pub safe fn attack_sphere(
+        key: i32,
+        atkp: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+    ) -> i32;
+
+    // models
+    pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
 }
 ```
 

@@ -3,6 +3,7 @@
 //! game fills one and reads the other; nothing here knows the engine.
 
 use crate::collision::Collision;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `field_state` bits.
@@ -280,6 +281,10 @@ pub struct Snapshot {
     /// The canvas the window shows: left, top, right, bottom (1280 x 720
     /// for 16:9; wider windows widen it around x 640).
     pub canvas: [f32; 4],
+    /// The game models mods have asked for (`model_show`, `model_bounds`),
+    /// by name: their bounds in their own space (min x, y, z, max x, y, z),
+    /// or None when the game has no such model. Not here yet: being read.
+    pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
 }
 
 impl Snapshot {
@@ -383,6 +388,36 @@ pub enum SoundOp {
     Stop(u32),
 }
 
+/// An attack volume a mod puts in the field for one tick (`attack_sphere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Attack {
+    /// The mod's own key: the same key on consecutive ticks is one attack,
+    /// which strikes each enemy once.
+    pub key: u32,
+    /// The ATKP row its damage and reaction come from; 0 is the game's
+    /// default (`DEFAULT_ATKP`).
+    pub atkp: u16,
+    /// Its centre in field units.
+    pub centre: [f32; 3],
+    pub radius: f32,
+    /// 0: a sphere; else an upright cylinder of this height, as the game's
+    /// body attack shapes.
+    pub height: f32,
+}
+
+/// The ATKP row a mod's attack of row 0 takes: 126, the Keyblade's first
+/// ground combo hit (W_EX010, docs/tasks/T064, T434).
+pub const DEFAULT_ATKP: u16 = 126;
+
+/// One of the game's own models drawn for one tick (`model_show`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelDraw {
+    /// Its name in the game's `obj/` folder, without `.mdlx`.
+    pub name: String,
+    /// Its transform in the field (column-major, scale included).
+    pub matrix: [f32; 16],
+}
+
 /// What one mod asks of the game. The first group holds until the mod
 /// changes it; the second applies once (cleared before each tick); the HUD
 /// list is the last tick's; the queues are taken by the game.
@@ -398,6 +433,10 @@ pub struct Requests {
     pub yaw: Option<f32>,
     pub hp: Option<i32>,
     pub mp: Option<i32>,
+    pub attacks: Vec<Attack>,
+    pub models: Vec<ModelDraw>,
+    /// Models `model_bounds` asked about that the game has not read yet.
+    pub model_loads: Vec<String>,
 
     pub hud: Vec<HudDraw>,
 
@@ -411,6 +450,9 @@ impl Requests {
         self.yaw = None;
         self.hp = None;
         self.mp = None;
+        self.attacks.clear();
+        self.models.clear();
+        self.model_loads.clear();
         self.hud.clear();
     }
 }

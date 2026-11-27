@@ -133,4 +133,19 @@ unsafe extern "C" {
     pub fn cache_delete(name: *const u8, len: i32) -> i32;
     pub safe fn cache_used() -> i64;
     pub safe fn cache_limit() -> i64;
+
+    // attack
+    pub safe fn attack_sphere(
+        key: i32,
+        atkp: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+    ) -> i32;
+
+    // models
+    pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
 }

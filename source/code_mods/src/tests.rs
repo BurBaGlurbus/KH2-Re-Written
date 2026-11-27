@@ -119,6 +119,182 @@ fn api_reads_snapshot_and_records_requests() {
     assert!(r.lock && r.position.is_none() && r.hud.is_empty());
 }
 
+/// `attack_sphere` and `model_show` are refused without their groups.
+#[test]
+fn attack_and_models_need_their_groups() {
+    let attack = r#"(module
+      (import "kh2" "attack_sphere" (func (param i32 i32 f32 f32 f32 f32 f32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")))"#;
+    let model = r#"(module
+      (import "kh2" "model_show" (func (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")))"#;
+    let bounds = r#"(module
+      (import "kh2" "model_bounds" (func (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")))"#;
+    let all = [Group::Input, Group::Player, Group::Control, Group::Enemies];
+    let mut rt = Runtime::start(vec![
+        start("attack", attack, spec(&all, 16, 16)),
+        start("model", model, spec(&[Group::Attack], 16, 16)),
+        start("bounds", bounds, spec(&[Group::Attack], 16, 16)),
+        start("attack-ok", attack, spec(&[Group::Attack], 16, 16)),
+        start("model-ok", model, spec(&[Group::Models], 16, 16)),
+    ]);
+    started(&mut rt);
+    let off = |i: usize| match &rt.slots[i].status {
+        Status::Off(why) => why.clone(),
+        s => panic!("{} must be off: {s:?}", rt.slots[i].name),
+    };
+    assert!(off(0).contains("\"attack\" group"), "{}", off(0));
+    assert!(off(1).contains("\"models\" group"), "{}", off(1));
+    assert!(off(2).contains("\"models\" group"), "{}", off(2));
+    assert!(matches!(rt.slots[3].status, Status::Running { .. }));
+    assert!(matches!(rt.slots[4].status, Status::Running { .. }));
+}
+
+/// Attack spheres: bad arguments return -1 and record nothing, a tick takes
+/// at most `ATTACKS` (then -3), and the next tick starts empty. Each check
+/// that passes sets one bit of the MP the mod asks for.
+#[test]
+fn attack_sphere_checks_and_caps() {
+    let wat = r#"(module
+      (import "kh2" "attack_sphere" (func $atk (param i32 i32 f32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick") (local $bits i32) (local $i i32) (local $r i32)
+        (if (i64.ne (call $tick) (i64.const 0)) (then (return)))
+        ;; radius 0, a negative height, atkp past 65535, a NaN centre
+        (if (i32.eq (call $atk (i32.const 1) (i32.const 0) (f32.const 0) (f32.const 0) (f32.const 0)
+              (f32.const 0) (f32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 1)))))
+        (if (i32.eq (call $atk (i32.const 1) (i32.const 0) (f32.const 0) (f32.const 0) (f32.const 0)
+              (f32.const 50) (f32.const -1)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 2)))))
+        (if (i32.eq (call $atk (i32.const 1) (i32.const 70000) (f32.const 0) (f32.const 0) (f32.const 0)
+              (f32.const 50) (f32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 4)))))
+        (if (i32.eq (call $atk (i32.const 1) (i32.const 0) (f32.const nan) (f32.const 0) (f32.const 0)
+              (f32.const 50) (f32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 8)))))
+        ;; a good one with the default row, then the cap
+        (if (i32.eqz (call $atk (i32.const 7) (i32.const 0) (f32.const 1) (f32.const 2) (f32.const 3)
+              (f32.const 40) (f32.const 0)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 16)))))
+        (loop $l
+          (local.set $r (call $atk (i32.const 8) (i32.const 127) (f32.const 0) (f32.const 0)
+            (f32.const 0) (f32.const 30) (f32.const 60)))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $l (i32.lt_u (local.get $i) (i32.const 20))))
+        (if (i32.eq (local.get $r) (i32.const -3))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 32)))))
+        (call $mp (local.get $bits))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "attack",
+        wat,
+        spec(&[Group::Attack, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.mp, Some(63));
+    assert_eq!(r.attacks.len(), api::ATTACKS);
+    assert_eq!(
+        r.attacks[0],
+        frame::Attack {
+            key: 7,
+            atkp: 0,
+            centre: [1., 2., 3.],
+            radius: 40.,
+            height: 0.,
+        }
+    );
+    assert!(r.attacks[1..].iter().all(|a| a.key == 8 && a.atkp == 127));
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert!(r.attacks.is_empty());
+}
+
+/// Models: names of A-Z, a-z, 0-9 and _ up to 32 long, a finite matrix, at
+/// most `MODELS` a tick; `model_bounds` reads the snapshot's bounds, says a
+/// missing model is missing and asks for one not read yet.
+#[test]
+fn model_show_checks_and_caps() {
+    let wat = r#"(module
+      (import "kh2" "model_show" (func $show (param i32 i32 i32) (result i32)))
+      (import "kh2" "model_bounds" (func $bounds (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "F_TT010")
+      (data (i32.const 120) "F-TT010")
+      (data (i32.const 140) "NOPE")
+      (data (i32.const 160) "LATER")
+      (data (i32.const 200) "\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\c8\42\00\00\00\00\00\00\00\00\00\00\80\3f")
+      (data (i32.const 300) "\00\00\c0\7f")
+      (func (export "kh2_tick") (local $bits i32) (local $i i32) (local $r i32)
+        (if (i64.ne (call $tick) (i64.const 0)) (then (return)))
+        (if (i32.eq (call $show (i32.const 120) (i32.const 7) (i32.const 200)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 1)))))
+        (if (i32.eq (call $show (i32.const 100) (i32.const 0) (i32.const 200)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 2)))))
+        (if (i32.eq (call $show (i32.const 100) (i32.const 40) (i32.const 200)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 4)))))
+        (if (i32.eq (call $show (i32.const 100) (i32.const 7) (i32.const 252)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 8)))))
+        (loop $l
+          (local.set $r (call $show (i32.const 100) (i32.const 7) (i32.const 200)))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $l (i32.lt_u (local.get $i) (i32.const 5))))
+        (if (i32.eq (local.get $r) (i32.const -3))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 16)))))
+        (if (i32.and
+              (i32.eq (call $bounds (i32.const 100) (i32.const 7) (i32.const 400)) (i32.const 1))
+              (f32.eq (f32.load (i32.const 412)) (f32.const 30)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 32)))))
+        (if (i32.eq (call $bounds (i32.const 140) (i32.const 4) (i32.const 400)) (i32.const -4))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 64)))))
+        (if (i32.eqz (call $bounds (i32.const 160) (i32.const 5) (i32.const 400)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 128)))))
+        (call $mp (local.get $bits))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "model",
+        wat,
+        spec(&[Group::Models, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    let mut models = HashMap::new();
+    models.insert("F_TT010".to_owned(), Some([-10., 0., -40., 30., 5., 40.]));
+    models.insert("NOPE".to_owned(), None);
+    rt.tick(&Arc::new(Snapshot {
+        models: Arc::new(models),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.mp, Some(255));
+    assert_eq!(r.models.len(), api::MODELS);
+    assert_eq!(r.models[0].name, "F_TT010");
+    let mut matrix = [0.; 16];
+    for i in [0, 5, 10, 15] {
+        matrix[i] = 1.;
+    }
+    // Column-major: the translation is 12, 13, 14 (x 100 here).
+    matrix[12] = 100.;
+    assert_eq!(r.models[0].matrix, matrix);
+    assert_eq!(r.model_loads, vec!["LATER".to_owned()]);
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert!(r.models.is_empty() && r.model_loads.is_empty());
+}
+
 /// An endless loop, a trap and memory past the cap each turn that mod off
 /// with a reason; the well-behaved mod beside them keeps running.
 #[test]

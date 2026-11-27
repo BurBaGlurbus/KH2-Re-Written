@@ -7,13 +7,14 @@
 use super::camp_menu::CampRes;
 use super::debug_menu::DebugMenu;
 use super::enemy_gallery::EnemyGallery;
-use super::room_area::AreaRes;
+use super::room_area::{AreaRes, SceneRoot};
 use super::room_sound::Audio;
-use super::room_spawn::SoraRig;
+use super::room_spawn::{SoraRig, spawn_model};
 use super::room_state::{CameraOnly, Game, SoraRoot};
 use super::{game_over, mission_choice, tutorial_pause};
 use crate::launcher::paint::{Face, Paint};
 use crate::mods::code;
+use crate::mods::preload_panel::Piece;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
@@ -27,6 +28,7 @@ use code_mods::{Collision, Snapshot};
 use player::Action;
 use std::collections::HashMap;
 use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 use visual::overlay::{HEIGHT, LayoutMaterial, Ui2dFrame, WIDE_WIDTH};
 
 /// World letters by number, for an area's short name.
@@ -52,6 +54,116 @@ const LAYOUT_CENTRE_X: f32 = 256.;
 const MOD_HUD_Z: f32 = 500.;
 /// Sora's bind pose and bone parents, for the bone count they were made for.
 type Rest = (usize, Arc<Vec<[f32; 16]>>, Arc<Vec<i32>>);
+
+/// A code mod's attack instance key (`attack_sphere`): this bit, the mod's
+/// slot (bits 40..47) and its own key (bits 8..40), with 2 in bits 5..7 so
+/// the hit comes from Sora's own object (`enemy_battle_hits::container_of`)
+/// and never meets another volume's key. [rewrite design]
+const MOD_ATTACK_KEY: u64 = 1 << 55;
+
+fn attack_key(slot: usize, key: u32) -> u64 {
+    MOD_ATTACK_KEY | (slot as u64 & 0x7f) << 40 | (key as u64) << 8 | 2 << 5
+}
+
+/// The most game models code mods may have read in one session.
+const MODEL_NAMES: usize = 64;
+
+/// A game model a code mod shows: read once on a worker thread, posed in
+/// its bind pose, with its bounds (None: the game has no such model).
+type ModelRead = Option<(Arc<super::skateboard_room::PosedModel>, [f32; 6])>;
+
+/// The game models code mods use (`model_show`, `model_bounds`).
+#[derive(Default)]
+struct ModModels {
+    reads: HashMap<String, Arc<std::sync::OnceLock<ModelRead>>>,
+    /// What the snapshot tells the mods, and how many reads it counts.
+    info: Arc<HashMap<String, Option<[f32; 6]>>>,
+    counted: usize,
+    /// This tick's draws: slot, name, transform (column-major).
+    draws: Vec<(usize, String, [f32; 16])>,
+    /// The drawn models: by slot, name and which of that name.
+    holders: HashMap<(usize, String, usize), Entity>,
+}
+
+/// `obj/<name>.mdlx` from the game's files, in its bind pose.
+fn read_model(source: &data::probe_source::ProbeSource, name: &str) -> ModelRead {
+    let library = data::path_lookup::Library::open(source).ok()?;
+    let found = library.find(&format!("obj/{name}.mdlx"))?;
+    let mut models =
+        data::model_inspection::read_model_at(source, found.index, found.ordinal, found.name_hash)
+            .ok()?;
+    if models.is_empty() {
+        return None;
+    }
+    let mut model = models.remove(0);
+    model.merge_parts_by_texture();
+    let pose: Vec<Vec3> = model
+        .skinning
+        .bind_pose(data::model_pose::PoseProfile::Legacy)
+        .ok()?
+        .position_bits
+        .iter()
+        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+        .collect();
+    let (lo, hi) = pose.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+        (lo.min(*p), hi.max(*p))
+    });
+    if pose.is_empty() || !lo.is_finite() || !hi.is_finite() {
+        return None;
+    }
+    Some((
+        Arc::new(super::skateboard_room::PosedModel { model, pose }),
+        [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z],
+    ))
+}
+
+impl ModModels {
+    /// Starts reading `name` once.
+    fn want(&mut self, source: &Arc<data::probe_source::ProbeSource>, name: &str) {
+        if self.reads.contains_key(name) || self.reads.len() >= MODEL_NAMES {
+            return;
+        }
+        let cell = Arc::new(std::sync::OnceLock::new());
+        self.reads.insert(name.to_owned(), cell.clone());
+        let (source, owned) = (source.clone(), name.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name(format!("mod model {name}"))
+            .spawn(move || {
+                let read = read_model(&source, &owned);
+                match &read {
+                    Some((m, b)) => eprintln!(
+                        "Code mods: model obj/{owned}.mdlx read ({} vertices, bounds {:?}).",
+                        m.pose.len(),
+                        b
+                    ),
+                    None => {
+                        eprintln!("Code mods: obj/{owned}.mdlx is not a model in the game's files.")
+                    }
+                }
+                let _ = cell.set(read);
+            });
+        if spawned.is_err()
+            && let Some(cell) = self.reads.get(name)
+        {
+            let _ = cell.set(None);
+        }
+    }
+
+    /// The snapshot's model list, rebuilt when a read has ended.
+    fn info(&mut self) -> Arc<HashMap<String, Option<[f32; 6]>>> {
+        let done = self.reads.values().filter(|c| c.get().is_some()).count();
+        if done != self.counted {
+            self.counted = done;
+            self.info = Arc::new(
+                self.reads
+                    .iter()
+                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.1))))
+                    .collect(),
+            );
+        }
+        self.info.clone()
+    }
+}
 
 /// What the code mods asked, merged, and what the field keeps between
 /// ticks to make the next snapshot.
@@ -83,6 +195,7 @@ pub struct ModHooks {
     /// Gone off since the last frame: their textures and voices go.
     dropped: Vec<usize>,
     slots: usize,
+    models: ModModels,
 }
 
 /// The conditions `camp_menu::field_running` checks.
@@ -511,15 +624,33 @@ pub fn tick(
         enemies,
         events,
         canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
+        models: h.models.info(),
     });
     // Every mod's tick, then their requests merged in list order.
     let mut merged = Requests::default();
     let mut hud = Vec::new();
     let mut slots = 0;
+    let mut attacks: Vec<super::screen_compose::ActiveVolume> = Vec::new();
+    let mut draws = Vec::new();
+    let mut wanted = Vec::new();
     code::with(|rt| {
         rt.tick(&snapshot);
         slots = rt.slots.len();
         for (slot, r) in rt.requests() {
+            // Attack spheres of one key are one attack (one hit an enemy).
+            for a in &r.attacks {
+                let key = attack_key(slot, a.key);
+                let atkp = if a.atkp == 0 { f::DEFAULT_ATKP } else { a.atkp };
+                let height = if a.height > 0. { a.height } else { a.radius };
+                let sphere = (Vec3::from_array(a.centre), a.radius, height);
+                match attacks.iter_mut().find(|v| v.0 == key) {
+                    Some(v) => v.2.push(sphere),
+                    None => attacks.push((key, atkp, vec![sphere])),
+                }
+            }
+            draws.extend(r.models.iter().map(|m| (slot, m.name.clone(), m.matrix)));
+            wanted.extend(r.models.iter().map(|m| m.name.clone()));
+            wanted.extend(r.model_loads.iter().cloned());
             merged.lock |= r.lock;
             merged.block |= r.block;
             merged.hide_hud |= r.hide_hud;
@@ -550,6 +681,13 @@ pub fn tick(
     });
     h.slots = slots;
     h.hud = hud;
+    for name in &wanted {
+        h.models.want(&gallery.source, name);
+    }
+    h.models.draws = draws;
+    // The mods' attacks strike while the field runs (enemy_battle_hits,
+    // room_enemy); a key left out this tick ends its attack.
+    game.mod_attacks = if running { attacks } else { Vec::new() };
     h.camera = merged.camera;
     h.pose = merged.pose;
     h.move_to = merged.position.filter(|_| running);
@@ -635,6 +773,76 @@ pub fn pose(hooks: Res<ModHooks>, mut skins: Query<&mut visual::skin::SkinPose, 
     }
 }
 
+/// A game model a code mod shows (its children are the model's parts).
+#[derive(Component)]
+pub struct ModModel;
+
+/// The models the mods showed this tick, where they asked; the rest hidden.
+/// Each is made the first frame it is shown after its read ends, under the
+/// field's root (the place Sora's position is in).
+#[allow(clippy::too_many_arguments)]
+pub fn models(
+    mut hooks: ResMut<ModHooks>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    root: Option<Res<SceneRoot>>,
+    mut holders: Query<(&mut Transform, &mut Visibility), With<ModModel>>,
+) {
+    let m = &mut hooks.models;
+    if m.draws.is_empty() && m.holders.is_empty() {
+        return;
+    }
+    // Holders gone with a room's reload are made again.
+    m.holders.retain(|_, e| holders.contains(*e));
+    let mut used = std::collections::HashSet::new();
+    let mut nth: HashMap<(usize, &str), usize> = HashMap::new();
+    for (slot, name, matrix) in &m.draws {
+        let n = nth.entry((*slot, name.as_str())).or_default();
+        let id = (*slot, name.clone(), *n);
+        *n += 1;
+        let Some(Some((model, _))) = m.reads.get(name).and_then(|c| c.get()) else {
+            continue;
+        };
+        let transform = Transform::from_matrix(Mat4::from_cols_array(matrix));
+        let entity = match m.holders.get(&id) {
+            Some(&e) => {
+                if let Ok((mut t, mut v)) = holders.get_mut(e) {
+                    *t = transform;
+                    v.set_if_neq(Visibility::Visible);
+                }
+                e
+            }
+            None => {
+                let Some(root) = root.as_ref() else { continue };
+                let holder = commands
+                    .spawn((ModModel, ChildOf(root.0), transform, Visibility::Visible))
+                    .id();
+                spawn_model(
+                    &mut commands,
+                    &model.model,
+                    &model.pose,
+                    holder,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                );
+                m.holders.insert(id, holder);
+                holder
+            }
+        };
+        used.insert(entity);
+    }
+    for &e in m.holders.values() {
+        if !used.contains(&e)
+            && let Ok((_, mut v)) = holders.get_mut(e)
+        {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct ModHudMesh;
 
@@ -650,6 +858,7 @@ pub struct HudState {
     paint_failed: bool,
     clips: HashMap<(usize, u32), audio::Clip>,
     stream_set: bool,
+    panel: crate::mods::preload_panel::PanelState,
 }
 
 fn rgba(c: u32) -> [f32; 4] {
@@ -684,6 +893,7 @@ pub fn present(
     mut frame: ResMut<Ui2dFrame>,
     mut shown: Query<&mut Visibility, With<ModHudMesh>>,
     audio: Option<Res<Audio>>,
+    time: Res<Time>,
 ) {
     let st = &mut *state;
     let h = &mut *hooks;
@@ -792,7 +1002,45 @@ pub fn present(
         _ => runs.push((image, blend, v.to_vec())),
     };
     let mut glyphs: Vec<(usize, data::sprite_sequence::Quad)> = Vec::new();
-    for (slot, draws) in h.hud.iter().filter(|_| !hidden) {
+    // Code mods still starting: the preload panel, over the mods' HUD.
+    let right = 640. + 640. * frame.widen.max(1.);
+    let panel: Vec<HudDraw> =
+        crate::mods::preload_panel::pieces(&mut st.panel, time.elapsed_secs(), right)
+            .into_iter()
+            .map(|p| match p {
+                Piece::Rect([x, y, w, hh], rgba) => {
+                    let v = |x, y| f::Vertex {
+                        x,
+                        y,
+                        u: 0.5,
+                        v: 0.5,
+                        rgba,
+                    };
+                    let (a, b, c, d) = (v(x, y), v(x + w, y), v(x, y + hh), v(x + w, y + hh));
+                    HudDraw::Triangles {
+                        texture: 0,
+                        blend: 0,
+                        vertices: vec![a, b, c, b, d, c],
+                    }
+                }
+                Piece::Text([x, y], size, rgba, text) => HudDraw::Text {
+                    x,
+                    y,
+                    size,
+                    rgba,
+                    align: 0.,
+                    face: 0,
+                    text,
+                },
+            })
+            .collect();
+    let lists = h
+        .hud
+        .iter()
+        .filter(|_| !hidden)
+        .map(|(slot, draws)| (slot, draws.as_slice()))
+        .chain(std::iter::once((&usize::MAX, panel.as_slice())));
+    for (slot, draws) in lists {
         for d in draws {
             match d {
                 HudDraw::Triangles {
@@ -971,6 +1219,7 @@ pub fn add(app: &mut crate::host::PartApp) {
         .add_systems(
             Update,
             (
+                models.in_set(RoomSet::ObjectPresent),
                 camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
                 pose.after(RoomSet::Present).before(RoomSet::Finish),
                 present.after(RoomSet::Finish).before(RoomSet::GameSettings),

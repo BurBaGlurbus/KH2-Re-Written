@@ -2051,6 +2051,7 @@ pub(super) fn prepare_with(
         summon_stick: [0.; 3],
         outfit_tour,
         move_runner: move_runner::Runner::new(source.clone()),
+        mod_attacks: Vec::new(),
         talking: false,
         save: game_save::SaveState {
             items: std::mem::take(&mut loaded.item_rows),

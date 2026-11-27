@@ -91,6 +91,9 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("cache_delete", Group::Cache),
     ("cache_used", Group::Cache),
     ("cache_limit", Group::Cache),
+    ("attack_sphere", Group::Attack),
+    ("model_show", Group::Models),
+    ("model_bounds", Group::Models),
 ];
 
 pub fn group_of(name: &str) -> Option<Group> {
@@ -117,6 +120,30 @@ pub const LOG_CHARS: usize = 1000;
 pub const STREAM_FRAMES: usize = 48_000;
 /// The most bytes one cache or needs call moves.
 pub const IO_CHUNK: usize = 64 << 20;
+/// Attack volumes one mod may put in one tick, and their largest size.
+pub const ATTACKS: usize = 16;
+pub const ATTACK_SIZE: f32 = 5000.;
+/// Models one mod may show in one tick, and the longest name.
+pub const MODELS: usize = 4;
+pub const MODEL_NAME: usize = 32;
+
+/// A model name: 1 to `MODEL_NAME` of A-Z, a-z, 0-9 and _.
+fn model_name(bytes: &[u8]) -> Option<String> {
+    (!bytes.is_empty()
+        && bytes.len() <= MODEL_NAME
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_'))
+    .then(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn read_model_name(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Option<String>> {
+    if !(1..=MODEL_NAME as i32).contains(&len) {
+        return Ok(None);
+    }
+    let bytes = read_bytes(c, ptr, len, what)?;
+    Ok(model_name(&bytes))
+}
 
 type C<'a> = Caller<'a, Host>;
 
@@ -973,5 +1000,87 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         c.data_mut().cache.used() as i64
     })?;
     linker.func_wrap(m, "cache_limit", |c: C<'_>| c.data().cache.limit() as i64)?;
+
+    // Attack.
+    linker.func_wrap(
+        m,
+        "attack_sphere",
+        |mut c: C<'_>,
+         key: i32,
+         atkp: i32,
+         x: f32,
+         y: f32,
+         z: f32,
+         radius: f32,
+         height: f32|
+         -> i32 {
+            let size = 0. ..=ATTACK_SIZE;
+            if !(0..=u16::MAX as i32).contains(&atkp)
+                || ![x, y, z].iter().all(|v| v.is_finite())
+                || !(radius > 0. && size.contains(&radius))
+                || !size.contains(&height)
+            {
+                return ERR_ARG;
+            }
+            let req = &mut c.data_mut().req;
+            if req.attacks.len() >= ATTACKS {
+                return ERR_LIMIT;
+            }
+            req.attacks.push(frame::Attack {
+                key: key as u32,
+                atkp: atkp as u16,
+                centre: [x, y, z],
+                radius,
+                height,
+            });
+            0
+        },
+    )?;
+
+    // Models.
+    linker.func_wrap(
+        m,
+        "model_show",
+        |mut c: C<'_>, ptr: i32, len: i32, matrix: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_show")? else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, matrix, 64, "model_show")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.models.len() >= MODELS {
+                return Ok(ERR_LIMIT);
+            }
+            req.models.push(frame::ModelDraw { name, matrix });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_bounds",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_bounds")? else {
+                return Ok(ERR_ARG);
+            };
+            let known = c.data().snapshot.models.get(&name).copied();
+            match known {
+                Some(Some(bounds)) => {
+                    write_f32s(&mut c, out, &bounds, "model_bounds")?;
+                    Ok(1)
+                }
+                Some(None) => Ok(ERR_MISSING),
+                None => {
+                    let req = &mut c.data_mut().req;
+                    if req.model_loads.len() < MODELS && !req.model_loads.contains(&name) {
+                        req.model_loads.push(name);
+                    }
+                    Ok(0)
+                }
+            }
+        },
+    )?;
     Ok(())
 }
