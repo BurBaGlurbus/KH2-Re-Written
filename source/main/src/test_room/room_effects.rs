@@ -844,6 +844,8 @@ pub fn effects_tick(
         reported,
         ..
     } = &mut *fx;
+    // The spread is only reported in the log's `effects_state` line.
+    let report = tick.is_multiple_of(10) && game.logging();
     let mut spread: Vec<(&'static str, f32)> = Vec::new();
     quads.clear();
     for r in running.iter_mut() {
@@ -851,17 +853,19 @@ pub fn effects_tick(
             r.instance.world = bound_world(position, yaw, element);
         }
         let drawn = r.instance.frame(&view, rng);
-        // Farthest quad centre from the instance origin (view space).
-        let o = ::effect::math::apply(&view, r.instance.world[3]);
-        let far = drawn
-            .iter()
-            .map(|q| {
-                let c: [f32; 3] =
-                    std::array::from_fn(|i| q.corners.iter().map(|p| p[i]).sum::<f32>() / 4.);
-                ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt()
-            })
-            .fold(0f32, f32::max);
-        spread.push((r.label, far));
+        if report {
+            // Farthest quad centre from the instance origin (view space).
+            let o = ::effect::math::apply(&view, r.instance.world[3]);
+            let far = drawn
+                .iter()
+                .map(|q| {
+                    let c: [f32; 3] =
+                        std::array::from_fn(|i| q.corners.iter().map(|p| p[i]).sum::<f32>() / 4.);
+                    ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt()
+                })
+                .fold(0f32, f32::max);
+            spread.push((r.label, far));
+        }
         quads.extend(drawn);
         for &kind in &r.instance.unsupported {
             if !reported.contains(&kind) {
@@ -877,7 +881,7 @@ pub fn effects_tick(
     );
     running.retain(|r| !r.instance.finished());
     *view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    if tick.is_multiple_of(10) && !running.is_empty() && game.logging() {
+    if report && !running.is_empty() {
         game.event(serde_json::json!({"event":"effects_state","tick":tick,"running":running.len(),
             "parts":running.iter().map(|r| r.instance.live_parts()).sum::<usize>(),"quads":quads.len(),
             "spread":spread}));
@@ -889,10 +893,16 @@ pub fn effects_tick(
 /// Colours are PS2 gamma-space multipliers, converted to linear.
 pub fn present_effects(
     fx: Res<Effects>,
-    targets: Query<(&EffectMesh, &Mesh3d)>,
+    targets: Query<(Ref<EffectMesh>, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    // The quads change once a tick: frames between ticks (over 60 FPS)
+    // would rebuild the same meshes.
+    let changed = fx.is_changed();
     for (target, handle) in &targets {
+        if !changed && !target.is_added() {
+            continue;
+        }
         let mut positions = Vec::new();
         let mut uvs = Vec::new();
         let mut colors = Vec::new();
