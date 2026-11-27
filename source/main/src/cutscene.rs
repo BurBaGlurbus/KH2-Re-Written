@@ -156,7 +156,11 @@ struct Audio {
     output: Option<audio::Output>,
     voices: HashMap<String, audio::Clip>,
     music: HashMap<i16, sound::MusicSlot>,
-    music_started: bool,
+    /// The event's music records (0x30 SetBgm, 0x2E PlayBgm) in frame
+    /// order, the next one to run, and the two BGM slots.
+    music_cues: Vec<MusicCue>,
+    music_next: usize,
+    music_slots: [BgmSlot; 2],
     banks: sound::Banks,
     /// The event's sound records (0x2B), in frame order.
     effects: Vec<SoundCue>,
@@ -172,6 +176,106 @@ struct Audio {
     /// record (0x15, FUN_140155260) or the movie record (0x44,
     /// FUN_140155750), whichever comes first.
     ambient_fade_at: Option<i32>,
+}
+
+/// A music record.
+#[derive(Clone, Copy, Debug)]
+enum MusicCue {
+    /// 0x30 SetBgm (FUN_1402cf3b0): `bgm` goes into slot `slot` (2 = slot
+    /// 0, with both slots' ids set).
+    Set { frame: i32, slot: i16, bgm: i16 },
+    /// 0x2E PlayBgm (FUN_1402cf490) on slot `slot`.
+    Play {
+        frame: i32,
+        slot: u8,
+        start: u8,
+        end: u8,
+        fade: u8,
+    },
+}
+
+impl MusicCue {
+    fn frame(&self) -> i32 {
+        match self {
+            MusicCue::Set { frame, .. } | MusicCue::Play { frame, .. } => *frame,
+        }
+    }
+}
+
+/// One of the two BGM slots under the event.
+#[derive(Clone, Copy, Debug, Default)]
+struct BgmSlot {
+    bgm: Option<i16>,
+    playing: bool,
+    /// The track's own level (`sound::Music::volume`).
+    track: f32,
+}
+
+/// PlayBgm's levels by index (DAT_1405b8f90) and fade lengths by index
+/// (DAT_1405b8f80, times 8 in FUN_1401dc290; units of 1/240 s,
+/// FUN_1401df310).
+const BGM_LEVELS: [u16; 3] = [0x3000, 0x1800, 0];
+const BGM_FADES: [u16; 4] = [0x14, 0x28, 0x50, 1];
+
+/// What a PlayBgm record does to its slot (FUN_1402cf490).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BgmAction {
+    /// Start the slot's track from the top at this level (FUN_1401dc2c0:
+    /// the slot's old voice is stopped first).
+    Start(u16),
+    /// Fade the playing track to this level over this many seconds
+    /// (FUN_1401dc290 -> FUN_1401df310).
+    Fade(u16, f32),
+    Nothing,
+}
+
+/// FUN_1402cf490: levels 0 and 0 start the track at 0x3000; 1 and 1 start
+/// it at 0x1800, or, while slot 0 plays, fade to 0x1800 over 0x1800 * 8
+/// units (the record's level is passed as the fade length, 204.8 s); any
+/// other pair fades to the end level over the fade index's length. The
+/// start level is not read otherwise.
+fn bgm_action(start: u8, end: u8, fade: u8, slot0_playing: bool) -> BgmAction {
+    match (start, end) {
+        (0, 0) => BgmAction::Start(0x3000),
+        (1, 1) if slot0_playing => BgmAction::Fade(0x1800, f32::from(0x1800u16) * 8. / 240.),
+        (1, 1) => BgmAction::Start(0x1800),
+        _ => match (BGM_LEVELS.get(end as usize), BGM_FADES.get(fade as usize)) {
+            (Some(&level), Some(&units)) => BgmAction::Fade(level, f32::from(units) * 8. / 240.),
+            _ => BgmAction::Nothing,
+        },
+    }
+}
+
+/// The event's music records in frame order.
+fn music_cues(commands: &[data::event_script::Command]) -> Vec<MusicCue> {
+    use data::event_script::Command;
+    let mut cues: Vec<MusicCue> = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::SetBgm { frame, bank, bgm } => Some(MusicCue::Set {
+                frame: i32::from(*frame),
+                slot: *bank,
+                bgm: *bgm,
+            }),
+            Command::PlayBgm {
+                frame,
+                volume_start,
+                volume_end,
+                fade,
+                bank,
+                ..
+            } => Some(MusicCue::Play {
+                frame: i32::from(*frame),
+                slot: *bank,
+                start: *volume_start,
+                end: *volume_end,
+                fade: *fade,
+            }),
+            _ => None,
+        })
+        .collect();
+    cues.sort_by_key(|c| c.frame());
+    cues
 }
 
 /// A sound record (0x2B SeqSe, FUN_1402d8be0): kind 0 starts `play` in
@@ -468,10 +572,10 @@ const VOICE_KEY: u32 = 8_000_000;
 const MUSIC_KEY: u32 = 8_100_000;
 const SE_KEY: u32 = 8_200_000;
 /// The area's ambient bed.
-const AMBIENT_KEY: u32 = 8_400_000;
+const AMBIENT_KEY: u32 = 8_600_000;
 /// Every key of the event's own sounds (held by the pause menu, stopped by
-/// Skip Scene).
-const EVENT_KEYS: [u32; 4] = [VOICE_KEY, MUSIC_KEY, SE_KEY, AMBIENT_KEY];
+/// Skip Scene); MUSIC_KEY + 1 is BGM slot 1.
+const EVENT_KEYS: [u32; 5] = [VOICE_KEY, MUSIC_KEY, MUSIC_KEY + 1, SE_KEY, AMBIENT_KEY];
 /// The pause list's own sounds (they play while the event's are held).
 const MENU_KEY: u32 = 8_300_000;
 
@@ -880,7 +984,9 @@ fn tick(
         output,
         voices,
         music,
-        music_started,
+        music_cues,
+        music_next,
+        music_slots,
         banks,
         effects,
         effects_started,
@@ -981,34 +1087,86 @@ fn tick(
             }
         }
     }
-    // The BGM record at full level (frame 336): music151 at 0x3000.
-    let cue = event.timeline.play_bgm.iter().find_map(|c| match c {
-        data::event_script::Command::PlayBgm {
-            frame: f,
-            volume_end: 0,
-            ..
-        } => Some(*f as i32),
-        _ => None,
-    });
-    if !*music_started
-        && let Some(at) = cue
-        && at as f32 <= frame
-        && let Some(&(_, _, bgm)) = event.timeline.set_bgm.first()
-        && let Some(slot) = music.get(&bgm)
-        && let Some(Ok(m)) = slot.lock().ok().and_then(|r| {
-            r.as_ref().map(|r| {
-                r.as_ref()
-                    .map(|m| (m.clip.clone(), m.volume))
-                    .map_err(|e| e.clone())
-            })
-        })
+    // Music records: SetBgm loads a slot, PlayBgm starts or fades it. A
+    // start waits for its track to be decoded (the exe waits for the load,
+    // FUN_1401dc340).
+    while let Some(&cue) = music_cues.get(*music_next)
+        && cue.frame() as f32 <= frame
     {
-        *music_started = true;
-        if let Some(out) = output.as_ref()
-            && let Ok(mut mixer) = out.mixer.lock()
-        {
-            mixer.play(m.0, MUSIC_KEY, m.1 * 0x3000 as f32 / 16383., 1.);
+        let tick = event.tick;
+        let mut mixer = output.as_ref().and_then(|o| o.mixer.lock().ok());
+        match cue {
+            MusicCue::Set { slot, bgm, .. } => {
+                // Slot 1's track stops first (FUN_140138880(1) ->
+                // FUN_140138d20(1)) [U: whether a new track in a playing
+                // slot 0 cuts it at once is not traced; it plays on until
+                // the next start].
+                if music_slots[1].playing {
+                    if let Some(m) = mixer.as_mut() {
+                        m.stop(MUSIC_KEY + 1);
+                    }
+                    music_slots[1].playing = false;
+                }
+                let s = if slot == 1 { 1 } else { 0 };
+                music_slots[s].bgm = Some(bgm);
+                event
+                    .log
+                    .push(serde_json::json!({"event":"bgm_set","tick":tick,"slot":slot,"bgm":bgm}));
+            }
+            MusicCue::Play {
+                slot,
+                start,
+                end,
+                fade,
+                ..
+            } => {
+                let s = usize::from(slot.min(1));
+                let key = MUSIC_KEY + s as u32;
+                let action = bgm_action(start, end, fade, music_slots[0].playing);
+                match action {
+                    BgmAction::Start(level) => {
+                        let loaded = music_slots[s].bgm.and_then(|b| music.get(&b));
+                        let track = loaded.and_then(|slot| {
+                            slot.lock().ok().and_then(|r| {
+                                r.as_ref().map(|r| {
+                                    r.as_ref()
+                                        .map(|m| (m.clip.clone(), m.volume))
+                                        .map_err(|e| e.clone())
+                                })
+                            })
+                        });
+                        match track {
+                            // Not decoded yet: try again next tick.
+                            None if loaded.is_some() => break,
+                            Some(Ok((clip, volume))) => {
+                                if let Some(m) = mixer.as_mut() {
+                                    m.stop(key);
+                                    m.play(clip, key, volume * f32::from(level) / 16383., 1.);
+                                }
+                                music_slots[s].playing = true;
+                                music_slots[s].track = volume;
+                            }
+                            _ => {}
+                        }
+                    }
+                    BgmAction::Fade(level, seconds) => {
+                        if music_slots[s].playing
+                            && let Some(m) = mixer.as_mut()
+                        {
+                            let target = music_slots[s].track * f32::from(level) / 16383.;
+                            m.fade(key, target, seconds, audio::FadeEnd::Hold);
+                        }
+                    }
+                    BgmAction::Nothing => {}
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"bgm_play","tick":tick,
+                    "slot":slot,"start":start,"end":end,"fade":fade,"action":format!("{action:?}"),
+                    "bgm":music_slots[s].bgm,"playing":music_slots[s].playing}));
+            }
         }
+        *music_next += 1;
     }
     fx.step(frame, &event.timeline, &event.actors);
     let logged = std::mem::take(&mut fx.log);
@@ -1980,7 +2138,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 output,
                 voices,
                 music,
-                music_started: false,
+                music_cues: music_cues(&loaded.commands),
+                music_next: 0,
+                music_slots: [BgmSlot::default(); 2],
                 banks,
                 effects,
                 effects_started: 0,
