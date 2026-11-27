@@ -32,6 +32,7 @@
 | `made for host API 2; this game has API 1` | The mod needs a newer game. |
 | `Its code "mod.wasm" is not in the mod.` | The file named by `"code"` is missing; `pack.ps1` copies it. |
 | `It imports "wasi_snapshot_preview1...."` / `"env...."` | Built for the wrong target, or a crate wants the OS. Build for `wasm32-unknown-unknown` (the kit does); drop crates that need files, threads or the clock. |
+| `... it called "__wbindgen_placeholder__...." (wasm-bindgen)` | A crate that links wasm-bindgen (Bevy does on wasm32) called into JavaScript. Such imports are accepted so these crates load, but they only trap: keep the code path that calls them out of the mod. |
 | `It uses "camera_set_look" of the "camera" group, which its mod.json "permissions" does not list.` | Add the group to `"permissions"`. |
 | `It uses "x", which host API 1 does not have.` | A function from a newer SDK, or a typo in your own bindings. |
 | `It has no "kh2_tick" function` | Forgot `export_mod!(YourType);`. |

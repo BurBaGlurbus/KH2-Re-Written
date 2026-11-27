@@ -13,6 +13,7 @@ unsafe extern "C" {
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;
+    pub safe fn tick_budget(ms: i32) -> i32;
 
     // input
     pub safe fn key_down(key: i32) -> i32;

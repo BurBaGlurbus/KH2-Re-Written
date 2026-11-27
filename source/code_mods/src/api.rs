@@ -21,6 +21,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("field_state", Group::Core),
     ("event_next", Group::Core),
     ("random_seed", Group::Core),
+    ("tick_budget", Group::Core),
     ("key_down", Group::Input),
     ("key_pressed", Group::Input),
     ("key_released", Group::Input),
@@ -95,6 +96,11 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
 pub fn group_of(name: &str) -> Option<Group> {
     FUNCTIONS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)
 }
+
+/// `tick_budget`: the longest one tick may ask for, and how many ticks
+/// apart two asks must be.
+pub const LONG_TICK_MS: u64 = 5000;
+pub const LONG_TICK_EVERY: u64 = 60;
 
 /// Per-tick and per-mod caps (the design doc's table).
 pub const HUD_VERTICES: usize = 20_000;
@@ -214,6 +220,20 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         Ok(1)
     })?;
     linker.func_wrap(m, "random_seed", |c: C<'_>| c.data().seed as i64)?;
+    linker.func_wrap(m, "tick_budget", |mut c: C<'_>, ms: i32| -> i32 {
+        let h = c.data_mut();
+        let most = (h.init_ms).min(LONG_TICK_MS);
+        let tick = h.snapshot.tick;
+        if ms < 1 || ms as u64 > most {
+            return ERR_ARG;
+        }
+        if h.long_tick_at.is_some_and(|at| tick < at + LONG_TICK_EVERY) {
+            return ERR_LIMIT;
+        }
+        h.long_tick_at = Some(tick);
+        h.next_budget = Some(ms as u32);
+        0
+    })?;
 
     // Input.
     linker.func_wrap(m, "key_down", |c: C<'_>, k: i32| {

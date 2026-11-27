@@ -197,6 +197,28 @@ fn init() -> Result<Self, String> {
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
 
+## A loading step (no permission)
+
+Work that cannot be split across ticks (building a level when the player starts
+something) can have one long tick:
+
+```rust
+// tick N: the player asked to start
+if self.start_pressed {
+    kh2mod::tick_budget(2000); // the next tick may take up to 2 s
+    self.loading = true;
+    hud::text(560., 340., 28., Color::WHITE, "Loading...");
+    return;
+}
+// tick N + 1
+if self.loading {
+    self.world = Some(build_the_heavy_thing());
+    self.loading = false;
+}
+```
+
+The game waits for that tick, so the player sees a short pause.
+
 ## Keep things fast
 
 - A tick has 16 ms by default (`limits.tick_ms`, up to 50). Heavy work goes in `init`.

@@ -123,6 +123,14 @@ pub fn random_seed() -> u64 {
     sys::random_seed() as u64
 }
 
+/// Asks for a longer time limit for the next tick only (up to 5000 ms and
+/// the mod's `limits.init_s`), for loading work that cannot be split. The
+/// game waits for that tick: players see a pause, so keep it rare. At most
+/// once every 60 ticks; false when refused.
+pub fn tick_budget(ms: u32) -> bool {
+    sys::tick_budget(ms.min(i32::MAX as u32) as i32) == 0
+}
+
 /// The field's state this tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Field(pub u32);

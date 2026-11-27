@@ -15,7 +15,7 @@ pub struct Cache {
 
 /// The longest name, and parts deep.
 const NAME_LIMIT: usize = 240;
-const DEPTH_LIMIT: usize = 8;
+const DEPTH_LIMIT: usize = 16;
 
 /// `name` as a path under the folder, when every part is plain: letters,
 /// digits, `-`, `_` and `.`, not starting with `.`.

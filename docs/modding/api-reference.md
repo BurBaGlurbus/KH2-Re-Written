@@ -40,7 +40,8 @@ Binding, textures, sounds, needs, the cache and logging all work.
 
 ## Permission groups
 
-A module that imports a function of a group not listed in `mod.json` `"permissions"`
+A module may import only module `kh2` (and wasm-bindgen's placeholder modules, whose
+functions trap if called). A module that imports a function of a group not listed in `mod.json` `"permissions"`
 is not run; the Mods screen names the function and the group. Core functions need no
 permission. A mod with `"needs"` gets `needs` automatically.
 
@@ -95,6 +96,14 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
+
+### `tick_budget(ms: i32) -> i32`
+Asks for a longer time limit for the **next** tick only: up to `ms` (1..5000, and no
+more than the mod's `limits.init_s`), for loading work that cannot be split across
+ticks (building a level's physics when the player starts something). The game waits
+for that tick, so players see a pause: keep it rare. At most once every 60 ticks.
+Returns 0, `-1` for a time out of range, `-3` when asked again too soon.
+SDK: `kh2mod::tick_budget(ms) -> bool`.
 
 ---
 
@@ -371,7 +380,7 @@ SDK: `needs::size(id)`, `needs::read(id, offset, &mut buf)`, `needs::File::open(
 
 The mod's own folder, `<data folder>/mod-cache/<mod>`, kept between sessions, within
 `limits.cache_mb` (default 512 MiB). Names are relative paths of letters, digits, `-`,
-`_` and `.`, up to 8 parts and 240 characters, no part starting with `.`.
+`_` and `.`, up to 16 parts and 240 characters, no part starting with `.`.
 
 | Function | Does |
 | --- | --- |
@@ -393,6 +402,7 @@ SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, 
 | Memory | 256 MiB | 2048 MiB (`memory_mb`) | memory.grow traps: the mod is off |
 | Time per tick | 16 ms | 50 ms (`tick_ms`) | the tick is cut: the mod is off |
 | Time of `kh2_init` | 60 s | 300 s (`init_s`) | the mod is off |
+| One long tick (`tick_budget`) | — | 5 s, every 60 ticks at most | the mod is off |
 | Cache | 512 MiB | 8192 MiB (`cache_mb`) | `cache_write` returns `-3` |
 | Module | 64 MiB | — | not run |
 

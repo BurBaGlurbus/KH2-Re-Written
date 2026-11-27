@@ -392,7 +392,8 @@ Binding, textures, sounds, needs, the cache and logging all work.
 
 ### Permission groups
 
-A module that imports a function of a group not listed in `mod.json` `"permissions"`
+A module may import only module `kh2` (and wasm-bindgen's placeholder modules, whose
+functions trap if called). A module that imports a function of a group not listed in `mod.json` `"permissions"`
 is not run; the Mods screen names the function and the group. Core functions need no
 permission. A mod with `"needs"` gets `needs` automatically.
 
@@ -447,6 +448,14 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
+
+#### `tick_budget(ms: i32) -> i32`
+Asks for a longer time limit for the **next** tick only: up to `ms` (1..5000, and no
+more than the mod's `limits.init_s`), for loading work that cannot be split across
+ticks (building a level's physics when the player starts something). The game waits
+for that tick, so players see a pause: keep it rare. At most once every 60 ticks.
+Returns 0, `-1` for a time out of range, `-3` when asked again too soon.
+SDK: `kh2mod::tick_budget(ms) -> bool`.
 
 ---
 
@@ -723,7 +732,7 @@ SDK: `needs::size(id)`, `needs::read(id, offset, &mut buf)`, `needs::File::open(
 
 The mod's own folder, `<data folder>/mod-cache/<mod>`, kept between sessions, within
 `limits.cache_mb` (default 512 MiB). Names are relative paths of letters, digits, `-`,
-`_` and `.`, up to 8 parts and 240 characters, no part starting with `.`.
+`_` and `.`, up to 16 parts and 240 characters, no part starting with `.`.
 
 | Function | Does |
 | --- | --- |
@@ -745,6 +754,7 @@ SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, 
 | Memory | 256 MiB | 2048 MiB (`memory_mb`) | memory.grow traps: the mod is off |
 | Time per tick | 16 ms | 50 ms (`tick_ms`) | the tick is cut: the mod is off |
 | Time of `kh2_init` | 60 s | 300 s (`init_s`) | the mod is off |
+| One long tick (`tick_budget`) | — | 5 s, every 60 ticks at most | the mod is off |
 | Cache | 512 MiB | 8192 MiB (`cache_mb`) | `cache_write` returns `-3` |
 | Module | 64 MiB | — | not run |
 
@@ -964,6 +974,28 @@ fn init() -> Result<Self, String> {
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
 
+### A loading step (no permission)
+
+Work that cannot be split across ticks (building a level when the player starts
+something) can have one long tick:
+
+```rust
+// tick N: the player asked to start
+if self.start_pressed {
+    kh2mod::tick_budget(2000); // the next tick may take up to 2 s
+    self.loading = true;
+    hud::text(560., 340., 28., Color::WHITE, "Loading...");
+    return;
+}
+// tick N + 1
+if self.loading {
+    self.world = Some(build_the_heavy_thing());
+    self.loading = false;
+}
+```
+
+The game waits for that tick, so the player sees a short pause.
+
 ### Keep things fast
 
 - A tick has 16 ms by default (`limits.tick_ms`, up to 50). Heavy work goes in `init`.
@@ -1019,6 +1051,7 @@ for WebAssembly (clang) to build at all.
 | `made for host API 2; this game has API 1` | The mod needs a newer game. |
 | `Its code "mod.wasm" is not in the mod.` | The file named by `"code"` is missing; `pack.ps1` copies it. |
 | `It imports "wasi_snapshot_preview1...."` / `"env...."` | Built for the wrong target, or a crate wants the OS. Build for `wasm32-unknown-unknown` (the kit does); drop crates that need files, threads or the clock. |
+| `... it called "__wbindgen_placeholder__...." (wasm-bindgen)` | A crate that links wasm-bindgen (Bevy does on wasm32) called into JavaScript. Such imports are accepted so these crates load, but they only trap: keep the code path that calls them out of the mod. |
 | `It uses "camera_set_look" of the "camera" group, which its mod.json "permissions" does not list.` | Add the group to `"permissions"`. |
 | `It uses "x", which host API 1 does not have.` | A function from a newer SDK, or a typo in your own bindings. |
 | `It has no "kh2_tick" function` | Forgot `export_mod!(YourType);`. |
@@ -1173,6 +1206,11 @@ surface; there is no other way out.
 Lua scripts and DLLs inside mods stay never-run. WebAssembly is the only code the game
 runs from a mod.
 
+A module may import only module `kh2`, with one exception: the placeholder imports
+wasm-bindgen leaves (`__wbindgen_placeholder__`, `__wbindgen_externref_xform__`) when a
+crate such as Bevy links it on wasm32. The game gives each a function that only traps, so
+those crates load and a mod that actually calls one is turned off.
+
 ### mod.json additions
 
 ```json
@@ -1221,7 +1259,7 @@ The mod reads it by offset and length; it never learns the path.
 
 | Group | Functions |
 | --- | --- |
-| (always) | `api_version`, `log`, `tick_count`, `field_state`, `event_next`, `random_seed` |
+| (always) | `api_version`, `log`, `tick_count`, `field_state`, `event_next`, `random_seed`, `tick_budget` |
 | `input` | keys, pad buttons and sticks, named bindings |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level |
 | `control` | lock Sora's control, block game buttons, set his position, facing and bone pose, set HP and MP |
@@ -1274,6 +1312,7 @@ results). A 60 FPS frame is 16.7 ms.
 | Memory (`memory_mb`) | 256 MiB | 2048 MiB |
 | Time per tick (`tick_ms`) | 16 ms | 50 ms |
 | Time for `kh2_init` (`init_s`) | 60 s | 300 s |
+| One long tick (`tick_budget`) | asked for by the mod, at most every 60 ticks | 5 s |
 | Cache folder (`cache_mb`) | 512 MiB | 8192 MiB |
 | Module size | 64 MiB | — |
 | HUD draws per tick | 20,000 vertices, 64 textures of up to 2048×2048 | — |
@@ -1570,6 +1609,14 @@ pub fn tick() -> u64 {
 /// random generator with it.
 pub fn random_seed() -> u64 {
     sys::random_seed() as u64
+}
+
+/// Asks for a longer time limit for the next tick only (up to 5000 ms and
+/// the mod's `limits.init_s`), for loading work that cannot be split. The
+/// game waits for that tick: players see a pause, so keep it rare. At most
+/// once every 60 ticks; false when refused.
+pub fn tick_budget(ms: u32) -> bool {
+    sys::tick_budget(ms.min(i32::MAX as u32) as i32) == 0
 }
 
 /// The field's state this tick.
@@ -2606,6 +2653,7 @@ unsafe extern "C" {
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;
+    pub safe fn tick_budget(ms: i32) -> i32;
 
     // input
     pub safe fn key_down(key: i32) -> i32;

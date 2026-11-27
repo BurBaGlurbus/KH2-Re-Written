@@ -65,7 +65,7 @@ rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
   functions of host API v1, only groups its `permissions` list. Any trap or deadline
   turns that mod off with the reason (`Status::Off`); nothing else is called on it.
   No WASI: a mod has no file system, network, process or clock beyond the API.
-- Host API v1: 75 functions in 11 groups (`api.rs` `FUNCTIONS`), snapshot in
+- Host API v1: 76 functions in 11 groups (`api.rs` `FUNCTIONS`), snapshot in
   (`frame::Snapshot`), requests out (`frame::Requests`); cache folder with a size cap
   and plain-path names (`cache.rs`); collision triangles with a 2 m grid ray cast
   (`collision.rs`).
@@ -102,6 +102,35 @@ rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
   written by `tools/modding_manual.py`). `docs/mods.md`'s safety section now says what
   a code mod can and cannot do.
 
+## Stage 7 — Skate 3 as a code mod
+
+Built in `..\KH2RW-Skate3-Mod` (beside the checkout, GPL-3.0-only, not in this
+repository): the stage 2 copies of `skate-sim`, `skate-disc`, `skate_source`, the five
+upstream engine crates vendored from `2e16697`, and the mod `ride` (crate
+`skate3-ride`). Changes to the carried code: every file read the riding needs goes
+through a small `skate-vfs` crate that the mod points at its cache (22 call sites in
+skate-sim and skate-data); skate-disc prepares straight into the cache (no staging
+folder; the marker written last).
+
+- Preparation: in `kh2_init`, from the player's ISO through `needs` (`skate3`, read by
+  offset and length through the rewrite's own xdvdfs reader), into the mod cache
+  (`limits.init_s` 300, `cache_mb` 1024, `memory_mb` 1024).
+- Riding: J (or L3) asks for one long tick (`tick_budget`, added to host API v1 for
+  this: 5 s at most, every 60 ticks at most) and builds `Sim` on the room's collision
+  (`world::triangles`, units / 100) at Sora's place and facing; then each tick steps it
+  with the keyboard and pad as an Xbox pad, locks Sora's control, sets his position and
+  yaw from the rider's root, retargets the rider's pose onto him (the rewrite's removed
+  `skate_rig.rs`, the rider's pitch and roll folded into the bones) and puts Skate 3's
+  gameplay camera in place. J again, an area change or a load gets off.
+- Two runtime changes it needed, both general: the cache allows 16 path parts (was 8),
+  and wasm-bindgen's placeholder imports (Bevy links wasm-bindgen on wasm32) are given
+  trap-on-call functions instead of refusing the module.
+- Sound: none. The old version converted Skate 3's EA-XMA audio by running vgmstream; a
+  code mod cannot start programs and no Rust decoder for it was available, so the ride is
+  silent (the host API's stream would carry it once decoded). No board model (v1 cannot
+  draw models) and no score HUD.
+- Built `skate3_ride.wasm` 5.3 MB; `out\skate3-ride.kh2mod` 1.7 MB.
+
 ## Checks
 
 - `cargo test -p code_mods --locked` (the two tests that cover the runtime:
@@ -125,7 +154,7 @@ rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
     PASS.
   - Attack blocked from tick 380 to 460: the autoplay's attack at tick 401 (taken in the
     run without the block) did not start: PASS.
-  - a probe build importing all 75 functions with the SDK's declarations links and
+  - a probe build importing all 76 functions with the SDK's declarations links and
     runs (signatures match): PASS.
   - sound: a clip and a streamed tone were sent to the mixer; heard: NOT RUN (no
     listening check).
@@ -134,7 +163,33 @@ rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
   The Right picker itself (a system dialog): NOT RUN.
 - Linux and Android builds of the game with the runtime: NOT RUN (the stage 2 harness
   with Wasmtime linked for aarch64-linux-android).
+- Packed `.kh2mod` code mods (the two examples from `pack.ps1`) load and run: PASS.
+- Skate 3 code mod, test-room arena with the owner's ISO chosen in `mods.json` and the
+  mod's test hook (get on at tick 200, push): first start prepared 160 MB into the cache
+  inside the sandbox; the ride started (one tick of 936 ms); Sora pushed from z 231 to
+  4457 in 6 s, met the arena's far wall and rolled back, state `PhysicsGround`
+  throughout; captures show Skate 3's camera behind him and the rider's stance on Sora:
+  PASS. 1102 ticks, 3.63 ms a tick on average with the start (about 2.8 ms without),
+  inside the 20 ms limit. Second start: "already prepared": PASS. Real keyboard and pad
+  riding, tricks, J to get off, area change: NOT RUN (unattended run only).
+- Every documented function against the code: `FUNCTIONS` (76) = linked = the SDK's
+  `sys.rs` = named in `api-reference.md`, by script: PASS.
+
+## Uncertainty
+
+- The time limit is wall-clock time, so a slow PC gives a mod less work per tick; the
+  watchdog's 1 ms steps rest on the OS sleep's resolution.
+- Wasmtime on Android and Linux inside the game: compiled for the Android target only in
+  the stage 2 harness, never run on a device.
+- `MOD-TERMS.md` is a draft until the owner approves it.
 
 ## Verdict
 
-IN PROGRESS (stage 7 next).
+PASS for stages 1–6 as checked above; stage 7 PASS for unattended riding, with no sound,
+no board model and no score HUD (named in its README). Interactive play: NOT RUN.
+
+## Next
+
+Owner: try the Skate 3 mod and the examples by hand, read and approve `MOD-TERMS.md`.
+Later API versions: drawing models (the board), the game's own sound effects, enemy
+damage, rebinding keys.

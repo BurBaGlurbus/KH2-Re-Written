@@ -87,6 +87,10 @@ pub struct Host {
     seed: u64,
     /// Lines logged in the current second of ticks, and that second.
     log_count: (u64, u32),
+    /// `tick_budget`: the next tick's time (ms), and the tick it was asked.
+    next_budget: Option<u32>,
+    long_tick_at: Option<u64>,
+    init_ms: u64,
 }
 
 impl Host {
@@ -166,6 +170,8 @@ struct Running {
     stop: Option<TypedFunc<(), ()>>,
     tick_ms: u32,
     times: VecDeque<f32>,
+    /// Every tick's count, summed time and worst time (ms), for the log.
+    total: (u64, f64, f32),
 }
 
 enum State {
@@ -225,6 +231,9 @@ fn engine() -> &'static Engine {
 pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
     for import in module.imports() {
         let (m, name) = (import.module(), import.name());
+        if WASM_BINDGEN.contains(&m) && import.ty().func().is_some() {
+            continue;
+        }
         if m != "kh2" {
             return Err(format!(
                 "It imports \"{m}.{name}\": a code mod may only use this game's \"kh2\" functions \
@@ -244,6 +253,29 @@ pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
                 ));
             }
             Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// wasm-bindgen's placeholder modules: a crate that links wasm-bindgen
+/// (Bevy on wasm32 does) leaves imports from these that its own tool would
+/// have replaced. A code mod gets a function for each that only traps.
+const WASM_BINDGEN: [&str; 2] = ["__wbindgen_placeholder__", "__wbindgen_externref_xform__"];
+
+/// The trap-on-call functions for `module`'s wasm-bindgen imports.
+fn link_wasm_bindgen(linker: &mut Linker<Host>, module: &Module) -> wasmtime::Result<()> {
+    for import in module.imports() {
+        let (m, name) = (import.module(), import.name());
+        if !WASM_BINDGEN.contains(&m) {
+            continue;
+        }
+        if let Some(ty) = import.ty().func() {
+            let called =
+                format!("it called \"{m}.{name}\" (wasm-bindgen), which code mods do not have");
+            linker.func_new(m, name, ty.clone(), move |_, _, _| {
+                Err(wasmtime::Error::msg(called.clone()))
+            })?;
         }
     }
     Ok(())
@@ -281,6 +313,7 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
     check_imports(&module, &spec)?;
     let mut linker = Linker::new(engine);
     api::link(&mut linker).map_err(|e| format!("host API: {e}"))?;
+    link_wasm_bindgen(&mut linker, &module).map_err(|e| format!("host API: {e}"))?;
     let limits = StoreLimitsBuilder::new()
         .memory_size(spec.limits.memory_mb as usize * (1 << 20))
         .memories(1)
@@ -311,6 +344,9 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
         stream,
         seed,
         log_count: (0, 0),
+        next_budget: None,
+        long_tick_at: None,
+        init_ms: spec.limits.init_s as u64 * 1000,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -343,6 +379,7 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
         stop,
         tick_ms: spec.limits.tick_ms,
         times: VecDeque::new(),
+        total: (0, 0., 0.),
     })
 }
 
@@ -422,13 +459,18 @@ impl Runtime {
                 host.events.pop_front();
             }
             host.req.begin_tick();
-            run.store
-                .set_epoch_deadline(run.tick_ms as u64 * EPOCHS_PER_MS + 1);
+            let ms = host.next_budget.take().unwrap_or(run.tick_ms);
+            run.store.set_epoch_deadline(ms as u64 * EPOCHS_PER_MS + 1);
             let t = Instant::now();
             let result = run.tick.call(&mut run.store, ());
             let ms = t.elapsed().as_secs_f32() * 1000.;
             match result {
                 Ok(()) => {
+                    run.total = (
+                        run.total.0 + 1,
+                        run.total.1 + ms as f64,
+                        run.total.2.max(ms),
+                    );
                     run.times.push_back(ms);
                     if run.times.len() > 60 {
                         run.times.pop_front();
@@ -474,6 +516,14 @@ impl Runtime {
             return;
         }
         for slot in &mut self.slots {
+            if let State::Running(run) = &slot.state {
+                let (n, sum, worst) = run.total;
+                eprintln!(
+                    "Code mod \"{}\": {n} ticks, {:.2} ms a tick, worst {worst:.2} ms.",
+                    slot.name,
+                    sum / n.max(1) as f64
+                );
+            }
             if let State::Running(run) = &mut slot.state
                 && let Some(stop) = run.stop.clone()
             {

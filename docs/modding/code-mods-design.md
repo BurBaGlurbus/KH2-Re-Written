@@ -29,6 +29,11 @@ surface; there is no other way out.
 Lua scripts and DLLs inside mods stay never-run. WebAssembly is the only code the game
 runs from a mod.
 
+A module may import only module `kh2`, with one exception: the placeholder imports
+wasm-bindgen leaves (`__wbindgen_placeholder__`, `__wbindgen_externref_xform__`) when a
+crate such as Bevy links it on wasm32. The game gives each a function that only traps, so
+those crates load and a mod that actually calls one is turned off.
+
 ## mod.json additions
 
 ```json
@@ -77,7 +82,7 @@ The mod reads it by offset and length; it never learns the path.
 
 | Group | Functions |
 | --- | --- |
-| (always) | `api_version`, `log`, `tick_count`, `field_state`, `event_next`, `random_seed` |
+| (always) | `api_version`, `log`, `tick_count`, `field_state`, `event_next`, `random_seed`, `tick_budget` |
 | `input` | keys, pad buttons and sticks, named bindings |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level |
 | `control` | lock Sora's control, block game buttons, set his position, facing and bone pose, set HP and MP |
@@ -130,6 +135,7 @@ results). A 60 FPS frame is 16.7 ms.
 | Memory (`memory_mb`) | 256 MiB | 2048 MiB |
 | Time per tick (`tick_ms`) | 16 ms | 50 ms |
 | Time for `kh2_init` (`init_s`) | 60 s | 300 s |
+| One long tick (`tick_budget`) | asked for by the mod, at most every 60 ticks | 5 s |
 | Cache folder (`cache_mb`) | 512 MiB | 8192 MiB |
 | Module size | 64 MiB | — |
 | HUD draws per tick | 20,000 vertices, 64 textures of up to 2048×2048 | — |
