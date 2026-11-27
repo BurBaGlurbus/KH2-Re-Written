@@ -31,6 +31,7 @@
 | `t920-h` (16000 ticks, level 50) | Tail 533, right cannon 1812, **left cannon 3198**, all by blown enemies (1626 / 1627 / 1633 hits), no Megalaser needed. Then a game over at 4049: the room's Sora has 20 HP (see T923) |
 | `t920-i` (`KH2RW_TOUR_SORA_HP=120`) | Tail 533, right cannon 1812, left cannon 3198, **right wing 5333**. The left wing's waves (points 103 / 104 again from 6926) were never made: the list was full (T921's cap, 20 EH_G_EX120 from the napalm staying on it) |
 | `t920-l` (as `t920-i`, list of 64 places, T921) | Tail 533, right cannon 1812, left cannon 3198, right wing 5333, **left wing 7044, `boss_fight_won` at 7332**. No forced breaks and no Megalaser: every part broke to blown gauge enemies |
+| `t923-a` / `t923-b` (rebased onto local main `205604b4`, which has T940) | Tail, both cannons and the right wing broke at the same ticks (533 / 1812 / 3198 / 5333). Game over at 5277 with 120 HP and at 5724 with 250 HP: since T940 gives the dragon's napalm (ATKP 279, script group 0) one combo group, nearly every napalm contact counts (120 counted hits of 125, against 46 of 1334 before). The win was not reached on that base |
 | Unit tests | NOT RUN |
 
 ## Uncertainty
