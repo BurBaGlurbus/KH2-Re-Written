@@ -389,15 +389,45 @@ impl rc::Env for World<'_> {
     }
 }
 
-/// Sora's FUN_1403ba070 state as the room keeps it: an ANB range 0..2 or a
-/// reaction's tail for the window, range 26 for the state, also of the
-/// motions a summon's limit captures him in (Genie's 543 chains to the 535
-/// of capture 253, Stitch's 527 to the 600 of his).
+/// Sora's FUN_1403ba070 state as the room keeps it, from his motion's
+/// ranges (FUN_14040d810): ranges 0..2 for the window (+0x18c & 0x1c),
+/// "allow combo" (11, and 35 for its own motion id) for +0x18c bit 10 and
+/// range 50 for +0x194 bit 5, which open it too for a record without flag
+/// bit 7 (every enemy command's), so a press mid-combo is taken in the
+/// combo's window; range 26 for the state, also of the motions a summon's
+/// limit captures him in (Genie's 543 chains to the 535 of capture 253,
+/// Stitch's 527 to the 600 of his). [U] Ranges 14 (+0x18c bit 19, with
+/// record flag bit 8) and 40 (bit 30) are not kept by his kit.
 fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
+    use player::Action;
+    let p = &game.sora.player;
+    let clips = &game.clips;
+    let live = !p.dead() && p.action != Action::Drive;
+    let in_range = p.in_command_range(clips);
+    let clip = p.clip(clips);
+    let frame = p.motion_frame(clips);
+    let within = |r: &[(u32, u32)]| r.iter().any(|&(a, b)| (a..=b).contains(&frame));
+    // +0xb94 (frame trigger 16) counts down only inside a range 0..2 and is
+    // cleared outside one, so it holds exactly when the player's own
+    // window test refuses inside a range. [I] Hurt, guard, item and Drive
+    // motions have a test of their own there; their lockout is taken as
+    // run out.
+    let special = matches!(
+        p.action,
+        Action::Hurt(_)
+            | Action::Guard
+            | Action::GuardRecoil
+            | Action::WallRecoil
+            | Action::Item
+            | Action::DriveIn
+    );
     rc::Actor {
-        no_control: game.sora.player.no_control(&game.clips),
-        state: game.sora.player.reaction_state(&game.clips),
-        window: game.sora.player.can_command(&game.clips),
+        no_control: p.no_control(clips),
+        state: p.reaction_state(clips),
+        window: live && in_range,
+        bit10: live && within(&clip.combo_windows),
+        finisher: live && within(&clip.finisher_windows),
+        lockout: in_range && !special && !p.can_command(clips),
         // +0x18c bit 17 with +0x638: range 20 of a captured motion
         // (FUN_14040d810 case 0x14, sora_capture.rs).
         takes: super::sora_capture::offer(game, captor).map(|(c, _)| c),
