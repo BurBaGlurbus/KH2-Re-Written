@@ -166,6 +166,9 @@ pub struct Loaded {
     /// SeqBgcol (0x0C) puts in map collision.
     pub map_collision: Option<collision::World>,
     pub fall_max: f32,
+    /// The area's ambient bed (its request id), from the world's
+    /// 12soundinfo row; its bank is among `banks`.
+    pub ambient: Option<u32>,
     pub summary: serde_json::Value,
 }
 
@@ -606,6 +609,19 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         bank_numbers.push(0);
     }
     let mut banks = Vec::new();
+    // The area's ambient bed (FUN_140155380: row +6 bank, +8 number) is
+    // started by the field with the area, so it plays under the area's
+    // events. Its bank is a long stream bank, read past the 32 MiB default.
+    let ambient = ambient_bed(&mut library, &id.world, id.area);
+    if let Some(bed) = ambient {
+        let bank = (bed / 1000) as i16;
+        if !bank_numbers.contains(&bank) {
+            match library.read_limited(&format!("se/se{bank:03}.win32.scd"), AMBIENT_BANK_LIMIT) {
+                Ok(bytes) => banks.push(bytes),
+                Err(e) => eprintln!("Ambient bank se{bank:03} not read: {e}"),
+            }
+        }
+    }
     for bank in bank_numbers {
         banks.push(library.read(&format!("se/se{bank:03}.win32.scd"))?);
     }
@@ -710,6 +726,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             format!("{:?}", m.frame_window().ok()))).collect::<BTreeMap<_, _>>(),
         "voices": voices.len(),
         "music": music.keys().collect::<Vec<_>>(),
+        "ambient": ambient,
         "messages": message_ids,
         "room_models": room.rooms.len(),
         "effect_paxes": paxes.paxes.iter().map(|(i, p)| (*i, p.name.clone(), p.elements.len())).collect::<Vec<_>>(),
@@ -735,8 +752,26 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         layouts,
         map_collision,
         fall_max,
+        ambient,
         summary,
     })
+}
+
+/// Largest ambient bank read whole (as `test_room::room_sound`'s
+/// SOUND_BANK_LIMIT).
+const AMBIENT_BANK_LIMIT: u32 = 256 * 1024 * 1024;
+
+/// The ambient bed of `area` in `world`: its 12soundinfo row's bank and
+/// sound number as a request id (bank * 1000 + number), None without a row
+/// or a bed.
+fn ambient_bed(library: &mut Library, world: &str, area: u8) -> Option<u32> {
+    let code = world.as_bytes().get(..2)?;
+    let bytes = library.read("12soundinfo.bar").ok()?;
+    let table = bar::read_bar(&bytes).ok()?;
+    let entry = table.entries.iter().find(|e| e.name_bytes[..2] == *code)?;
+    let start = entry.offset as usize;
+    let row = bytes.get(start..start.checked_add(entry.size as usize)?)?;
+    visual::footsteps::WorldInfo::read(row)?.ambient(area)
 }
 
 /// `pause.2ld`, pause definition 4 with its messages and the system font.

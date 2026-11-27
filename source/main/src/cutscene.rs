@@ -161,6 +161,55 @@ struct Audio {
     /// (frame, bank, sound number) of the plain sound requests, in order.
     effects: Vec<(i32, i16, i32)>,
     effects_started: usize,
+    /// The area's ambient bed (`load::Loaded::ambient`) and where it is.
+    ambient: Option<u32>,
+    ambient_state: AmbientState,
+    /// The event frame the bed fades out at: a recap's first subtitle
+    /// record (0x15, FUN_140155260) or the movie record (0x44,
+    /// FUN_140155750), whichever comes first.
+    ambient_fade_at: Option<i32>,
+}
+
+/// The ambient bed under the event.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AmbientState {
+    Waiting,
+    Playing,
+    FadedOut,
+}
+
+/// The frame the area's ambient bed fades out at, from the event's records:
+/// in a story recap (a project name in `event::project::SUMMARY`) each
+/// subtitle record fades it over 0x1e0 (2 s, FUN_140155260 ->
+/// FUN_1401de500); a movie record does the same and forgets the bed until
+/// the next area load (FUN_140155750). No other record touches it: 0x42
+/// SeqBgse only sets or clears bit 3 of +0x28 on the kind-2 requests
+/// (FUN_1401df0a0 / FUN_1401df060), which FUN_1401ddd60 reads when a bed
+/// starts (volume 0) and the per-tick update FUN_1401dda80 never reapplies
+/// to a playing kind-2 request; its pause hook FUN_1401df730 is a stub on
+/// PC.
+fn ambient_fade_frame(commands: &[data::event_script::Command]) -> Option<i32> {
+    use data::event_script::Command;
+    let recap = commands.iter().any(|c| {
+        matches!(c, Command::Project { name, .. }
+            if event::project::mode(name) & event::project::RECAP_SUBTITLE != 0)
+    });
+    let subtitle = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Subtitle { frame, .. } => Some(i32::from(*frame)),
+            _ => None,
+        })
+        .min()
+        .filter(|_| recap);
+    let movie = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Movie { frame, .. } => Some(i32::from(*frame)),
+            _ => None,
+        })
+        .min();
+    subtitle.into_iter().chain(movie).min()
 }
 
 /// The event's pause menu (audio-spec section 5): pause definition 4 on
@@ -350,6 +399,11 @@ fn room_animation(
 const VOICE_KEY: u32 = 8_000_000;
 const MUSIC_KEY: u32 = 8_100_000;
 const SE_KEY: u32 = 8_200_000;
+/// The area's ambient bed.
+const AMBIENT_KEY: u32 = 8_400_000;
+/// Every key of the event's own sounds (held by the pause menu, stopped by
+/// Skip Scene).
+const EVENT_KEYS: [u32; 4] = [VOICE_KEY, MUSIC_KEY, SE_KEY, AMBIENT_KEY];
 /// The pause list's own sounds (they play while the event's are held).
 const MENU_KEY: u32 = 8_300_000;
 
@@ -598,7 +652,7 @@ fn hold_audio(audio: &Audio, held: bool) {
     if let Some(out) = audio.output.as_ref()
         && let Ok(mut mixer) = out.mixer.lock()
     {
-        for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+        for key in EVENT_KEYS {
             mixer.hold(key, held);
         }
     }
@@ -697,7 +751,7 @@ fn tick(
                 if let Some(out) = audio.output.as_ref()
                     && let Ok(mut mixer) = out.mixer.lock()
                 {
-                    for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+                    for key in EVENT_KEYS {
                         mixer.stop(key);
                     }
                 }
@@ -723,7 +777,7 @@ fn tick(
         if let Some(out) = audio.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
         {
-            for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+            for key in EVENT_KEYS {
                 mixer.stop(key);
             }
         }
@@ -762,8 +816,49 @@ fn tick(
         banks,
         effects,
         effects_started,
-        ..
+        ambient,
+        ambient_state,
+        ambient_fade_at,
     } = &mut *audio;
+    // The area's ambient bed plays from the event's start, as the field
+    // started it with the area [I: whether the event start's bit 2 (0.8,
+    // FUN_1401de960 -> FUN_1401ddd60) reaches a bed that starts in the same
+    // tick is not traced; full volume], and fades out over 2 s at a recap's
+    // subtitle or a movie.
+    if let Some(bed) = *ambient {
+        if *ambient_state == AmbientState::Waiting {
+            *ambient_state = AmbientState::Playing;
+            let request = banks.request(bed).ok().flatten();
+            let found = request.is_some();
+            if let Some(r) = request
+                && let Some(out) = output.as_ref()
+                && let Ok(mut mixer) = out.mixer.lock()
+            {
+                for clip in r.layers {
+                    mixer.play(clip, AMBIENT_KEY, r.volume, 1.);
+                }
+            }
+            let tick = event.tick;
+            event
+                .log
+                .push(serde_json::json!({"event":"ambient","tick":tick,"id":bed,"found":found}));
+        }
+        if *ambient_state == AmbientState::Playing
+            && ambient_fade_at.is_some_and(|at| at as f32 <= frame)
+        {
+            *ambient_state = AmbientState::FadedOut;
+            if let Some(out) = output.as_ref()
+                && let Ok(mut mixer) = out.mixer.lock()
+            {
+                mixer.fade(AMBIENT_KEY, 0., 2., audio::FadeEnd::Stop);
+            }
+            let tick = event.tick;
+            event
+                .log
+                .push(serde_json::json!({"event":"ambient_fade","tick":tick,
+                "id":bed,"frame":frame}));
+        }
+    }
     // Voices start on their frame.
     while let Some((at, name)) = event.timeline.voices.get(event.voices_started).cloned()
         && at as f32 <= frame
@@ -1746,6 +1841,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     for bytes in &loaded.banks {
         banks.insert(bytes.clone())?;
     }
+    // The ambient bed is a long stream: decoded ahead, off the game's
+    // thread, as the room does for its area's beds.
+    banks.warm_fresh(
+        &loaded.ambient.into_iter().collect::<Vec<_>>(),
+        crate::preload::wanted(),
+    );
     let mut effects: Vec<(i32, i16, i32)> = Vec::new();
     let mut bank = 0i16;
     for c in &loaded.commands {
@@ -1805,6 +1906,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 banks,
                 effects,
                 effects_started: 0,
+                ambient: loaded.ambient,
+                ambient_state: AmbientState::Waiting,
+                ambient_fade_at: ambient_fade_frame(&loaded.commands),
             })
             .insert_resource(Pause {
                 src: loaded.pause,

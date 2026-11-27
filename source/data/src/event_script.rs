@@ -455,7 +455,9 @@ pub enum Command {
         value: u8,
     },
     /// 0x42 SeqBgse (FUN_1402d8ba0): the map ambient sounds paused or
-    /// resumed.
+    /// resumed: bit 3 of +0x28 on the kind-2 sound requests. On PC only a
+    /// bed that starts while it is set is silent (FUN_1401ddd60); a playing
+    /// one is not touched (FUN_1401dda80).
     MapSound {
         frame: i16,
         resume: bool,
