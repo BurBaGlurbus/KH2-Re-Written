@@ -45,6 +45,18 @@ The engine kept the script's group on the attack (`Attack::group`), but the room
 
 PASS at build level. The run is NOT RUN. #61's "combo groups" box is done in code.
 
+## Follow-up: the final ride's napalm (reported by the #171 thread, T922)
+
+Since T940, nearly every napalm contact on the final ride counts: 120 of 125, against 46 of 1334 before. The ride is lost at 250 HP. Checked against the game:
+
+- B_EX330 makes each napalm shot in a block from `memory_alloc` (0:47, zeroed): the constructor at word 5497 and the thread at 5542. The shot's `attack_new(ai, 279, block+100, 0)` (word 5657) passes the block's +100 as the group.
+- The constructor takes the `attack_new_combo_group` result (word 5351) as its first argument but never stores it. Word 5526 `push.d.pop 100` only reads +100 and drops it (opcode 3 in `enemy::script` is a load). So the group is 0 in the script itself, and every shot shares group 0.
+- FUN_1403cf830 keeps a group of 0 (only a negative group gets a new one). FUN_1403cf600 (decompiled again, `h` in `research\enemy-scripts-t940\`) counts a hit whose group equals the record's last group, so each shot's new attack id counts. That matches `combat::HitRecord::hit`.
+
+So T940 follows the game here. The win before it rested on every shot taking a fresh group, which the 30-frame group lock then turned away.
+
+What else limits napalm hits is not found. T922's own open item fits: the napalm's EH_G_EX120 never leave, and nothing can hit them, so shots keep coming. Not checked: the record's first last-group value, and whether Sora is protected from damage on the ride.
+
 ## Next
 
 - #61: search kinds 4 and 6 (T941), then the gap list (`tools/enemy_service_gaps.py`).
