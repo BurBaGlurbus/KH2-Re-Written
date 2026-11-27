@@ -66,6 +66,8 @@ pub enum Event {
     OpenFileMenu,
     /// The Mods screen opens over the title [rewrite design].
     OpenMods,
+    /// The Cutscenes screen opens over the title [rewrite design].
+    OpenCutscenes,
     /// The title has decided; play out and hand off.
     Leave(Action),
 }
@@ -81,7 +83,7 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
-    /// The sandbox's title: Continue and Mods [rewrite design].
+    /// The sandbox's title: Continue, Cutscenes and Mods [rewrite design].
     pub continue_only: bool,
 }
 
@@ -91,6 +93,8 @@ enum Row {
     Go(Action),
     /// The Mods screen opens over the rows; the title stays.
     Mods,
+    /// The Cutscenes screen opens over the rows; the title stays.
+    Cutscenes,
 }
 
 impl Title {
@@ -198,7 +202,7 @@ impl Title {
         } else if trig & bits::DECIDE != 0 {
             use Row::Go;
             let rows: &[Row] = if self.continue_only {
-                &[Go(Action::Continue), Row::Mods]
+                &[Go(Action::Continue), Row::Cutscenes, Row::Mods]
             } else if self.theater {
                 &[
                     Go(Action::NewGame),
@@ -213,6 +217,10 @@ impl Title {
                 Row::Mods => {
                     ev.push(Event::Sound(SOUND_DECIDE));
                     ev.push(Event::OpenMods);
+                }
+                Row::Cutscenes => {
+                    ev.push(Event::Sound(SOUND_DECIDE));
+                    ev.push(Event::OpenCutscenes);
                 }
                 Go(action) => {
                     self.action = Some(action);
@@ -302,29 +310,30 @@ impl Title {
     }
 }
 
-/// The sandbox's Continue and Mods rows [rewrite design]: title.2ld has no
+/// The sandbox's Continue, Cutscenes and Mods rows [rewrite design]: title.2ld has no
 /// such labels, so they are set from the letters of its own row labels, in
 /// image 8's texels: the `(left, right)` columns of each letter, the label
 /// band it is cut from and its scale (the I, U and S come from the smaller
 /// SQUARE ENIX line, scaled to the rows' cap height). CONTINUE takes NEW
-/// GAME's place and MODS takes LOAD's, so the layout's own first two cursor
-/// scenes light them.
+/// GAME's place, CUTSCENES takes LOAD's and MODS takes BACK's (the
+/// three-row title's third row), so the layout's own three cursor scenes
+/// light them.
 pub mod continue_row {
     use data::sprite_sequence::Quad;
 
-    /// The sandbox title's rows: Continue, Mods.
-    pub const ROWS: usize = 2;
+    /// The sandbox title's rows: Continue, Cutscenes, Mods.
+    pub const ROWS: usize = 3;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
     /// The NEW GAME label's texel band: the quads that draw it become
     /// CONTINUE.
     pub const NEW_GAME_UV: [i32; 4] = [0, 33, 255, 53];
-    /// The LOAD label's texel band: the quads that draw it become MODS.
+    /// The LOAD label's texel band: the quads that draw it become
+    /// CUTSCENES.
     pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
-    /// The screen band of the rows the sandbox title leaves out (the third
-    /// row at 377 and below, sliding lower as the title leaves; the second
-    /// row, at 341, is 36 above it): nothing is drawn there.
-    pub const OTHER_ROWS: [f32; 2] = [371., 480.];
+    /// The BACK label's texel band (the three-row title's third row): the
+    /// quads that draw it become MODS.
+    pub const BACK_UV: [i32; 4] = [0, 133, 255, 153];
     /// A label band of image 8: top and bottom texel rows, and the scale
     /// that brings its letters to the rows' cap height.
     type Band = (i32, i32, f32);
@@ -350,6 +359,21 @@ pub mod continue_row {
         (107, 123, ROW, 1.),    // M
         (19, 32, LOAD, 1.),     // O
         (55, 68, LOAD, 1.),     // D
+        (2, 10, SMALL, 1.3),    // S
+    ];
+
+    /// CUTSCENES: the C of BACK, the U, S of the small line, the T of
+    /// THEATER, the E and N of NEW GAME.
+    #[rustfmt::skip]
+    const CUTSCENES: [Letter; 9] = [
+        (39, 52, BACK, 1.),     // C
+        (25, 34, SMALL, 1.2),   // U
+        (2, 15, THEATER, 1.),   // T
+        (2, 10, SMALL, 1.3),    // S
+        (39, 52, BACK, 1.),     // C
+        (21, 33, ROW, 1.),      // E
+        (3, 16, ROW, 1.),       // N
+        (21, 33, ROW, 1.),      // E
         (2, 10, SMALL, 1.3),    // S
     ];
 
@@ -403,14 +427,12 @@ pub mod continue_row {
     pub fn apply(quads: &mut Vec<Quad>) {
         let mut out = Vec::with_capacity(quads.len() + 12);
         for q in quads.drain(..) {
-            let mid = q.corners.iter().map(|c| c[1]).sum::<f32>() / 4.;
-            if (OTHER_ROWS[0]..OTHER_ROWS[1]).contains(&mid) {
-                continue;
-            }
-            if q.uv == NEW_GAME_UV {
+            if q.uv == BACK_UV {
+                out.extend(spell(&q, &MODS));
+            } else if q.uv == NEW_GAME_UV {
                 out.extend(letters(&q));
             } else if q.uv == LOAD_UV {
-                out.extend(spell(&q, &MODS));
+                out.extend(spell(&q, &CUTSCENES));
             } else {
                 out.push(q);
             }

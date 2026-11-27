@@ -644,15 +644,18 @@ fn start_title(s: &mut Session) {
         && s.fade.state == fade::State::Idle
         && !music_pending
     {
-        let unlocked = s.theater.as_ref().is_some_and(|t| t.unlocked);
+        // The sandbox title keeps its three rows; its Theater is the
+        // Cutscenes screen's.
+        let sandbox = crate::sandbox::on();
+        let unlocked = s.theater.as_ref().is_some_and(|t| t.unlocked) && !sandbox;
         let mut t = Title::new(&s.menu.layout, s.first_boot, unlocked);
         // Back from a Theater scene (FUN_1402b4590 with the theater bit):
         // the list opens again on the same rows.
         if s.theater.as_ref().is_some_and(|t| t.resume.is_some()) {
             t.state = State::Theater;
-            t.cursor = 2;
+            t.cursor = if sandbox { 1 } else { 2 };
         }
-        t.continue_only = crate::sandbox::on();
+        t.continue_only = sandbox;
         let scene = t.main.scene;
         s.title = Some(t);
         s.event(
@@ -703,6 +706,58 @@ fn new_game_dialog(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
             }
         }
     }
+}
+
+/// What the Cutscenes screen chose: the Theater opens in its place, or a
+/// movie's event starts in the event player (its pause list has Continue
+/// and Skip Scene), and the title opens the screen again on that movie
+/// afterwards.
+fn cutscenes_choice(s: &mut Session, c: &mut crate::cutscene_menu::CutscenesMenu) {
+    let tick = s.tick;
+    if std::mem::take(&mut c.open_theater) {
+        match s.title.as_mut() {
+            Some(t) if s.theater.is_some() => {
+                t.state = State::Theater;
+                t.timer = 0.;
+            }
+            _ => {
+                eprintln!("The Theater's files are not installed.");
+                s.play(visual::theater::SOUND_LOCKED, "cutscenes");
+            }
+        }
+    }
+    let Some(row) = c.play.take() else {
+        return;
+    };
+    let Some(video) = crate::cutscene_menu::VIDEOS.get(row) else {
+        return;
+    };
+    let Some(t) = s.title.as_mut() else {
+        return;
+    };
+    s.theater_request = Some(vec![
+        "event".to_owned(),
+        s.root_manifest.0.clone(),
+        s.root_manifest.1.clone(),
+        "--event".to_owned(),
+        video.event.to_owned(),
+        "--cutscenes".to_owned(),
+        row.to_string(),
+        "--then-title".to_owned(),
+        s.title_config.clone(),
+    ]);
+    // As a Theater pick: 15 frames to black, the BGM to silence.
+    t.action = Some(Action::Theater);
+    s.handoff = Some(Action::Theater);
+    s.fade.fade_out(15, false);
+    if let Some(o) = &s.output
+        && let Ok(mut m) = o.mixer.lock()
+    {
+        m.fade(BGM_KEY, 0., 0., audio::FadeEnd::Stop);
+    }
+    s.bgm_wanted = false;
+    s.event(serde_json::json!({"event":"cutscenes_play","tick":tick,
+        "movie":video.file,"scene":video.event}));
 }
 
 /// A frame of the Theater list; a picked scene becomes the event hand-off.
@@ -848,6 +903,7 @@ fn title_events(
     s: &mut Session,
     events: Vec<Event>,
     mut mods: Option<&mut crate::mods::screen::ModsMenu>,
+    mut cutscenes: Option<&mut crate::cutscene_menu::CutscenesMenu>,
     widths: &[u8],
 ) {
     let tick = s.tick;
@@ -873,6 +929,12 @@ fn title_events(
                     m.request = true;
                 }
                 s.event(serde_json::json!({"event":"mods_row","tick":tick}));
+            }
+            Event::OpenCutscenes => {
+                if let Some(c) = cutscenes.as_mut() {
+                    c.request = true;
+                }
+                s.event(serde_json::json!({"event":"cutscenes_row","tick":tick}));
             }
             Event::Sound(n) => s.play(n, "title"),
             Event::FadeOut(n) => s.fade.fade_out(n, false),
@@ -908,6 +970,7 @@ fn tick(
     overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
     settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
     mods: Option<ResMut<crate::mods::screen::ModsMenu>>,
+    cutscenes: Option<ResMut<crate::cutscene_menu::CutscenesMenu>>,
 ) {
     let s = &mut *session;
     s.tick += 1;
@@ -931,6 +994,18 @@ fn tick(
         }
         s.wheel = 0.;
         return;
+    }
+    // And the Cutscenes screen; what it chose is taken up here.
+    let mut cutscenes = cutscenes;
+    if cutscenes.as_ref().is_some_and(|c| c.up || c.request) {
+        if let Some(o) = overlay.as_mut() {
+            o.allowed = false;
+        }
+        s.wheel = 0.;
+        return;
+    }
+    if let Some(c) = cutscenes.as_mut() {
+        cutscenes_choice(s, c);
     }
     let (file_open, trig) = read_input(s, &keys, &mouse, &pads, controls.as_deref());
 
@@ -957,7 +1032,13 @@ fn tick(
         }
         let widths = s.font.widths.clone();
         file_menu_frame(s, &mut t, &mut events, &widths);
-        title_events(s, events, mods.as_deref_mut(), &widths);
+        title_events(
+            s,
+            events,
+            mods.as_deref_mut(),
+            cutscenes.as_deref_mut(),
+            &widths,
+        );
         let after = (
             t.main.scene,
             t.cursor_layout.as_ref().map(|c| c.scene),
@@ -996,7 +1077,8 @@ fn tick(
             && !file_open
             && s.dialog.is_none()
             && s.handoff.is_none()
-            && !mods.as_ref().is_some_and(|m| m.up || m.request);
+            && !mods.as_ref().is_some_and(|m| m.up || m.request)
+            && !cutscenes.as_ref().is_some_and(|c| c.up || c.request);
     }
 }
 
@@ -1010,6 +1092,7 @@ fn touch(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut session: ResMut<Session>,
     mods: Option<Res<crate::mods::screen::ModsMenu>>,
+    cutscenes: Option<Res<crate::cutscene_menu::CutscenesMenu>>,
 ) {
     let (Some(mut touch), Ok(window)) = (touch, windows.single()) else {
         return;
@@ -1026,7 +1109,8 @@ fn touch(
     }
     touch.hold_menu();
     // The Mods screen over the rows takes the menu buttons, not row taps.
-    let mods_up = mods.is_some_and(|m| m.up || m.request);
+    let mods_up =
+        mods.is_some_and(|m| m.up || m.request) || cutscenes.is_some_and(|c| c.up || c.request);
     if !rows_up || files_open || s.dialog.is_some() || mods_up {
         return;
     }
@@ -1105,6 +1189,7 @@ fn finish(
     mut exit: MessageWriter<AppExit>,
     overlay: Option<ResMut<crate::game_settings::title_host::TitleHost>>,
     mods: Option<Res<crate::mods::screen::ModsMenu>>,
+    cutscenes: Option<Res<crate::cutscene_menu::CutscenesMenu>>,
 ) {
     // The overlay's log lines go to the title's log.
     let mut overlay = overlay;
@@ -1118,7 +1203,9 @@ fn finish(
         None => (false, false),
     };
     // Esc on the Mods screen backs out of it; a restart it started leaves.
-    let esc_taken = esc_taken || mods.as_ref().is_some_and(|m| m.esc_taken || m.up);
+    let esc_taken = esc_taken
+        || mods.as_ref().is_some_and(|m| m.esc_taken || m.up)
+        || cutscenes.as_ref().is_some_and(|c| c.esc_taken || c.up);
     let quit = quit || mods.as_ref().is_some_and(|m| m.quit);
     session.rendered_frames += 1;
     if session.autoplay.is_some()
@@ -1273,6 +1360,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     let mut files_plan = false;
     let mut savepoint_plan = false;
     let mut theater_resume = None;
+    let mut cutscenes_resume = None;
     let mut theater_plan = false;
     let mut theater_play = false;
     let mut look_plan = false;
@@ -1301,6 +1389,13 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     .next()
                     .and_then(|v| v.to_str())
                     .and_then(crate::theater::parse_cursors);
+            }
+            // Back from a movie the Cutscenes screen started: its row.
+            Some("--cutscenes-resume") => {
+                cutscenes_resume = options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.parse::<usize>().ok());
             }
             Some("--autoplay-settings") if autoplay.is_none() => {
                 settings_plan = true;
@@ -1385,13 +1480,13 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         save_files::FileBackend::open(&crate::launcher::data_dir(), Path::new(&args[0]))?
     };
     // The Theater: its list, the saved files' flags and the title row.
-    let theater = if crate::sandbox::on() {
-        None
-    } else {
+    // In the sandbox it is the Cutscenes screen's in-engine list, with every
+    // scene there [rewrite design].
+    let theater = {
         let images: Vec<save::data::SaveData> = (0..save::menu::Backend::slots(&backend).len())
             .filter_map(|i| save::menu::Backend::load(&mut backend, i))
             .collect();
-        match crate::theater::Screen::load(&source, &images, theater_resume) {
+        match crate::theater::Screen::load(&source, &images, theater_resume, crate::sandbox::on()) {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!("Theater unavailable: {e}");
@@ -1474,6 +1569,8 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     // a mod file that matches none.
     let mods_menu =
         crate::mods::screen::ModsMenu::new(autoplay.is_some(), crate::mods::known_files(&source));
+    let cutscenes_menu =
+        crate::cutscene_menu::CutscenesMenu::new(&source, autoplay.is_some(), cutscenes_resume);
     let session = Session {
         menu,
         first_boot,
@@ -1536,6 +1633,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         move |app| {
             overlay.insert(app);
             app.insert_resource(mods_menu);
+            app.insert_resource(cutscenes_menu);
             app.insert_resource(session)
                 .insert_resource(Time::<Fixed>::from_hz(60.))
                 .insert_resource(ClearColor(Color::BLACK))
@@ -1551,10 +1649,12 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                     (
                         crate::game_settings::title_host::tick,
                         crate::mods::screen::tick,
+                        crate::cutscene_menu::tick,
                         draw,
                         // Over the title and its fade.
                         crate::game_settings::draw,
                         crate::mods::screen::draw,
+                        crate::cutscene_menu::draw,
                         finish,
                     )
                         .chain(),

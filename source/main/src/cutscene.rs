@@ -106,6 +106,9 @@ struct Event {
     party_notice: Option<PathBuf>,
     /// A Theater scene: the list's rows, and the scenes left to play.
     theater: Option<String>,
+    /// `--cutscenes <row>`: a movie the title's Cutscenes screen started;
+    /// the title opens the screen on that row again after it.
+    cutscenes: Option<String>,
     theater_queue: Option<String>,
     /// `--then-title <config>`: the title follows (the idle demo, a Theater
     /// scene), with the launcher's flow or else this config.
@@ -845,8 +848,11 @@ fn tick(
     pads: Query<&bevy::input::gamepad::Gamepad>,
 ) {
     // Start (Esc on PC) opens the pause menu: Continue / Skip Scene.
-    let start = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab);
-    let cancel = keys.just_pressed(KeyCode::Backspace);
+    let start = keys.just_pressed(KeyCode::Escape)
+        || keys.just_pressed(KeyCode::Tab)
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::Start));
+    let cancel = keys.just_pressed(KeyCode::Backspace)
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::East));
     let pause = &mut *pause;
     if pause.menu.is_none() && !event.finished {
         let scripted = pause.at.is_some_and(|at| event.frame >= at);
@@ -878,6 +884,16 @@ fn tick(
             ([KeyCode::Enter, KeyCode::Space], PAD_DECIDE),
         ] {
             if keys.any_just_pressed(keys_of) {
+                trig |= bit;
+            }
+        }
+        // The pad: the D-pad and the decide button.
+        for (button, bit) in [
+            (GamepadButton::DPadUp, PAD_UP),
+            (GamepadButton::DPadDown, PAD_DOWN),
+            (GamepadButton::South, PAD_DECIDE),
+        ] {
+            if pads.iter().any(|p| p.just_pressed(button)) {
                 trig |= bit;
             }
         }
@@ -1823,8 +1839,16 @@ fn finish(
                 }
             }
         }
+        // A movie from the Cutscenes screen: back to that screen.
+        if !window_closed && let Some(row) = event.cutscenes.clone() {
+            event.back_to_title(vec!["--cutscenes-resume".to_owned(), row]);
+        }
         // The idle demo: back to the title.
-        if !window_closed && event.theater.is_none() && !event.ending && event.then_title.is_some()
+        if !window_closed
+            && event.theater.is_none()
+            && event.cutscenes.is_none()
+            && !event.ending
+            && event.then_title.is_some()
         {
             event.back_to_title(Vec::new());
         }
@@ -1906,6 +1930,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut load_only = false;
     let mut demo = false;
     let mut theater = None;
+    let mut cutscenes = None;
     let mut theater_queue = None;
     let mut ending = false;
     let mut journal = None;
@@ -1931,6 +1956,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             // scenes "Play all" still has to play.
             Some("--theater") => {
                 theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
+            Some("--cutscenes") => {
+                cutscenes = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
             Some("--ending") => ending = true,
             Some("--journal") => {
@@ -2122,6 +2150,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 then_map,
                 party_notice,
                 theater,
+                cutscenes,
                 theater_queue,
                 ending,
                 ending_queue,

@@ -152,16 +152,25 @@ const PLAY_ALL: u32 = 0x4f2e;
 
 impl Screen {
     /// FUN_1402b4c60 / FUN_1402b3d90's loads, and the union of the files'
-    /// flags (FUN_1402b6e90).
+    /// flags (FUN_1402b6e90). With `all` (the sandbox title's Cutscenes
+    /// screen) every flag counts as set, as on a file that has seen every
+    /// scene, so every chapter and scene is there [rewrite design]; the
+    /// title row stays as the files make it.
     pub fn load(
         source: &ProbeSource,
         images: &[save::data::SaveData],
         resume: Option<visual::theater::Cursors>,
+        all: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut library = Library::open(source)?;
         let chapters = event_viewer::read(&library.read("eventviewer.bar")?)?;
         let areas = program_areas(&mut library)?;
-        let flags = union_flags(images);
+        let saved = union_flags(images);
+        let flags = if all {
+            vec![0xff; saved.len()]
+        } else {
+            saved.clone()
+        };
         let ids: Vec<u32> = chapters
             .iter()
             .flat_map(|c| std::iter::once(&c.header).chain(&c.scenes))
@@ -209,7 +218,7 @@ impl Screen {
         // Unlocked by a cleared file; KH2RW_THEATER=1 opens it for tests
         // [rewrite test aid].
         let unlocked =
-            flag_in(&flags, CLEAR_FLAG) || resume.is_some() || visual::env::is_set("KH2RW_THEATER");
+            flag_in(&saved, CLEAR_FLAG) || resume.is_some() || visual::env::is_set("KH2RW_THEATER");
         Ok(Self {
             chapters,
             views,
