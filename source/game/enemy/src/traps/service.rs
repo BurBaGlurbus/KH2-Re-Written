@@ -117,6 +117,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 362) => treasure_get,
         (1, 364) => jigsaw_get,
         (1, 296) => tutorial_open,
+        (1, 284) => tutorial_pause,
         (1, 359) => hook_command_image,
         (1, 360) => reset_command_image,
         (1, 365) => command_disable_group,
@@ -356,6 +357,9 @@ forward_traps! {
     jigsaw_get = "jigsaw_get", None, None, None;
     // FUN_1404316e0 makes a menu::TutorialWidget; the room has none.
     tutorial_open = "trap_tutorial_open", None, None, None;
+    // 1:284 FUN_140431680 makes a YS::TUTORIAL_PAUSE over the message (its
+    // pages shown as a pause screen); the host records it [not drawn].
+    tutorial_pause = "trap_tutorial_pause", None, None, None;
     hook_command_image = "obj_hook_command_image", Some(0), None, None;
     reset_command_image = "obj_reset_command_image", Some(0), None, None;
     command_disable_group = "command_disable_group", None, None, None;

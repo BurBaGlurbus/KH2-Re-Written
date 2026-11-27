@@ -2637,6 +2637,16 @@ impl Host for Machine<'_> {
             if offset < 16 {
                 return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
             }
+            // Sora's damage record as a mission's OBJ_DAMAGE reads it
+            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
+            // attacker. [I] The host keeps no attacker for Sora's hits, so
+            // it reads as no object, which `obj_is_player` (1:309) answers
+            // false as it would for the enemy that struck (TT04_MS107).
+            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
+                0x10 => return Some(0),
+                0x14 => return Some(PLAYER_HANDLE),
+                _ => {}
+            }
             let sys = &self.ctx.world.player_proxy.as_ref()?.sys;
             if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
                 return Some(target_record_word(
@@ -2848,6 +2858,43 @@ pub struct MissionState {
     /// World events `trap_worldflag_set` asked for (FUN_14041dcc0), for the
     /// host to mark (save+0x4038) and queue.
     pub world_events: Vec<u8>,
+}
+
+/// FUN_1403e1840: a trigger runs on a throw-away thread, with the object's
+/// own thread as the running thread FUN_1403e1c80 sets (DAT_142a25048), so
+/// the threads it starts (`trap_thread_start`, FUN_14041da20) and the kills
+/// it asks for (FUN_1403e1f00) are that thread's children, ticked with it
+/// later; the throw-away thread has none of its own to run.
+pub fn run_trigger(
+    world: &mut World,
+    env: &dyn Env,
+    obj: &mut Object,
+    thread: &mut Thread,
+) -> Exit {
+    if let Some(main) = obj.script.main.as_mut() {
+        thread.children = std::mem::take(&mut main.children);
+    }
+    let mut instance = std::mem::replace(&mut obj.script.instance, Instance::placeholder());
+    let world_tolerates = world.tolerate_missing;
+    let exit = {
+        let mut machine = Machine {
+            ctx: Ctx {
+                world,
+                me: obj,
+                env,
+            },
+            tolerate_missing: world_tolerates,
+        };
+        script::run(&mut instance, thread, &mut machine, 1_000_000)
+    };
+    obj.script.instance = instance;
+    if let Some(main) = obj.script.main.as_mut() {
+        main.children.append(&mut thread.children);
+    }
+    if let Exit::Fault(f) = exit {
+        obj.script.faults.push((thread.pc, f));
+    }
+    exit
 }
 
 /// Run one thread of `obj`'s script to its next yield.

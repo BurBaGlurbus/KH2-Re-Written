@@ -171,7 +171,7 @@ impl Object {
             entry,
             args,
         );
-        run_thread(world, env, self, &mut t);
+        crate::world::run_trigger(world, env, self, &mut t);
     }
 
     /// An attack's hit callback (`attack_set_hit_callback`): `entry` runs on a
