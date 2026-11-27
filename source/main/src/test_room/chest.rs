@@ -184,6 +184,7 @@ pub fn tick(
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let mut at = sora;
+    let mut carried = false;
     game.screen_state.chest_camera = None;
     for k in 0..area.current.chests.len() {
         let chest = &area.current.chests[k];
@@ -236,6 +237,44 @@ pub fn tick(
             {
                 game.treasure.treasure_events.push(item);
             }
+            // FUN_1403d9fe0(sora, chest, 0x4002, 1): a big chest carries
+            // Sora on its model matrix while its opening motion's range 13
+            // holds (FUN_1403b4980 lets go after). Without flag bit 1 his
+            // own offset and turn are cleared, so he stands on the chest's
+            // +0x808 frame, and his capture motion's root places his body
+            // there: his place is his model matrix plus the root, as
+            // FUN_1403cca30 has it (+0x808 = place less root). +0x808 is the
+            // matrix the chest itself is drawn with, so it carries the
+            // chest's own yaw (the event camera's half turn is the camera
+            // event's base, not this matrix's). The chest holds its last
+            // frame once the motion ends, and the carry ends with the motion;
+            // [I] a capture that ends first leaves him where it put him.
+            let running = t + 1 < chest.kind.opening.frames.len() as u32;
+            let capturing = boss::capture_slot(game.sora.player.motion_id(&game.clips)).is_some();
+            if chest.kind.big
+                && running
+                && capturing
+                && chest.kind.carry.is_some_and(|(a, b)| (a..=b).contains(&t))
+            {
+                let frame = game.sora.player.motion_frame(&game.clips) as usize;
+                let root = game
+                    .poses
+                    .get(&game.sora.player.pose_key())
+                    .and_then(|&c| game.clip_poses.get(c))
+                    .and_then(|c| c.root.get(frame.min(c.root.len().saturating_sub(1))))
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                let yaw = chest.yaw;
+                let (sin, cos) = yaw.sin_cos();
+                at = chest.position
+                    + Vec3::new(
+                        root.x * cos + root.z * sin,
+                        root.y,
+                        -root.x * sin + root.z * cos,
+                    );
+                game.sora.player.yaw = yaw;
+                carried = true;
+            }
             if t < TURN_TICKS && !chest.kind.big {
                 let to = chest.position - sora;
                 let target = to.x.atan2(to.z);
@@ -248,9 +287,19 @@ pub fn tick(
         }
         // [I] The kind-1 shape is the chest's solid body, as the townspeople's.
         let body = chest.kind.body;
-        if let Some((_, back)) = crate::npcs::push(at, SORA_OBJ, chest.position, body, false) {
+        if !carried
+            && let Some((_, back)) = crate::npcs::push(at, SORA_OBJ, chest.position, body, false)
+        {
             at.x += back[0];
             at.z += back[1];
+        }
+    }
+    if carried {
+        game.sora.player.position = at.to_array();
+        if game.tick.is_multiple_of(30) {
+            let (tick, yaw) = (game.tick, game.sora.player.yaw);
+            game.event(serde_json::json!({"event":"chest_carry","tick":tick,
+                "at":at.to_array(),"yaw":yaw}));
         }
     }
     game.sora.player.position[0] = at.x;
@@ -337,7 +386,7 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
             .iter()
             .map(|c| {
                 serde_json::json!({"object":c.object,"item":c.item,"bit":c.bit,
-                "at":c.position.to_array(),"yaw":c.yaw,"big":c.kind.big})
+                "at":c.position.to_array(),"yaw":c.yaw,"big":c.kind.big,"carry":c.kind.carry})
             })
             .collect();
         game.event(serde_json::json!({"event":"chests","list":chests}));

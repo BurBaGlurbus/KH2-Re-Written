@@ -35,6 +35,10 @@ pub struct ChestKind {
     pub big: bool,
     /// That event's script (`re_f_ex040-00`).
     pub event: Option<Vec<u8>>,
+    /// The opening motion's range 13, first and last frame: while it holds a
+    /// big chest carries Sora (FUN_1403d9fe0(sora, chest, 0x4002, 1) and
+    /// FUN_1403b4980's check of the holder's +0x18c bit 15).
+    pub carry: Option<(u32, u32)>,
 }
 
 impl ChestKind {
@@ -102,6 +106,14 @@ impl ChestKind {
                 ))
             })
             .collect();
+        // Range 13 (+0x18c bit 15, FUN_14040d810 case 0xd): what Sora rides
+        // the big chest on.
+        let carry = opening
+            .triggers
+            .iter()
+            .flat_map(|t| &t.records.ranges)
+            .find(|r| r.trigger == 13)
+            .map(|r| (r.start_frame.max(0) as u32, r.end_frame.max(0) as u32));
         let opening = build_anim(&model, &opening, None)?;
         let archive = library.read_found(&found)?;
         let table = data::bar::read_bar(&archive)?;
@@ -150,6 +162,7 @@ impl ChestKind {
             pax,
             big,
             event,
+            carry,
         })
     }
 }
