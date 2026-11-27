@@ -9,6 +9,12 @@
 //! ends) or 0x40 (it fades); 0x800 takes its alpha from what it is bound to.
 //! An element's own sound plays at its start.
 //!
+//! An element started with an object (Sora, another Sora, a battle actor,
+//! a party member) keeps that object as the element record does
+//! (`bound_object`): each tick it reads whether the object is still there,
+//! hidden or stopped, and ends, is let go or fades as the object's motion
+//! and state say (FUN_1402c5f70, FUN_1402c58f0).
+//!
 //! The drawing follows the event player's effect presenter
 //! (`cutscene/fx.rs`): the PC's texture for each TEX0
 //! ([`visual::effect_draw`]; the element's own textures shadow the
@@ -40,7 +46,7 @@ pub struct FxRequest {
 }
 
 /// Where an element starts, when it is not Sora's own.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Anchor {
     /// Sora's own object (his bones, for bound elements).
     Sora,
@@ -310,9 +316,16 @@ struct Running {
     /// Flag 0x20000 (FUN_1402c4da0): the element's own matrix under the
     /// camera's.
     camera: Option<Mat>,
-    /// Flag 0x20 (FUN_1403c8000): the motion it ends with, with how it ends.
-    motion: Option<(u64, Action)>,
-    end: MotionEnd,
+    /// The element's flags and fade frames (PAX +5).
+    flags: u32,
+    fade_frames: f32,
+    /// Ticks left of its start wait: a BindOnlyStart element (flag 2)
+    /// follows an actor or member only until it has passed.
+    follow_wait: f32,
+    /// The object it was started with and the element record's side of it
+    /// (`bound_object`): its motion list (flag 0x20, FUN_1403c8000), let go,
+    /// ended, hidden and stopped.
+    object: Option<(Anchor, super::bound_object::Bound)>,
     /// The element, when it follows the room enemy's object.
     enemy_element: Option<object_effect::Element>,
     /// The battle actor an element follows, with the element.
@@ -359,11 +372,7 @@ pub(super) enum MotionEnd {
 }
 
 impl MotionEnd {
-    pub(super) fn of(element: &object_effect::Element) -> Self {
-        Self::of_flags(element.flags, f32::from(element.fadeout_frame))
-    }
-
-    /// The same from the element's flags and fade frames.
+    /// From the element's flags and fade frames.
     pub(super) fn of_flags(flags: u32, fade: f32) -> Self {
         if flags & 0x80 != 0 {
             Self::Release
@@ -711,6 +720,43 @@ fn bound_world(pose: &SoraPose, bind: &Bind) -> Mat {
     world
 }
 
+/// The anchors that are an object an element keeps (FUN_1402c6b30's +0x50).
+/// [I] The room enemy's death element, hit sparks at a contact, map
+/// elements, trails and bullets are not taken as kept objects here.
+fn is_object(anchor: Anchor) -> bool {
+    matches!(
+        anchor,
+        Anchor::Sora | Anchor::Rival(_) | Anchor::Actor(_) | Anchor::Member(_)
+    )
+}
+
+/// What an element started with `anchor` reads of its object this tick
+/// (FUN_1403ba720: None when it is gone or withdrawn). [I] Sora and the
+/// other Soras are never hidden, stopped or in range 0x27 here (as in
+/// `spell_fx`).
+fn object_held(
+    game: &Game,
+    pose: &SoraPose,
+    rival_poses: &[(u8, SoraPose)],
+    anchor: Anchor,
+) -> Option<super::bound_object::Held> {
+    use super::bound_object::{Held, MotionKey};
+    let sora = |p: &SoraPose| Held::plain(MotionKey::Sora(p.motion.0, p.motion.1));
+    match anchor {
+        Anchor::Sora => Some(sora(pose)),
+        Anchor::Rival(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| sora(&p.1)),
+        Anchor::Actor(id) => game.actor_held.get(&id).copied(),
+        // A member a Drive form or the summon took is withdrawn; its motion
+        // is its controller's start count.
+        Anchor::Member(i) => game
+            .party
+            .get(i)
+            .filter(|m| !m.stored)
+            .map(|m| Held::plain(MotionKey::Serial(u64::from(m.follower.ctl.serial)))),
+        _ => None,
+    }
+}
+
 /// The effects this tick ends or fades: an owner's release or fade, the
 /// Wisdom bullets' and Pearl's orbs' ends, the hit-effect ring's
 /// displaced sparks and a background group's map elements.
@@ -880,7 +926,12 @@ fn start_requests(
         let mut bullet = None;
         let mut rival = None;
         let mut camera = None;
-        let mut motion = None;
+        // FUN_1402c6b30: the element keeps its object; a bound one with
+        // flag 0x20 joins the object's motion list.
+        let object = is_object(anchor).then(|| {
+            let held = object_held(game, pose, rival_poses, anchor);
+            (anchor, super::bound_object::Bound::new(element.flags, held))
+        });
         let (bind, world) = match anchor {
             Anchor::Sora | Anchor::Rival(_) => {
                 let pose = match anchor {
@@ -893,7 +944,6 @@ fn start_requests(
                     }
                     _ => pose,
                 };
-                motion = (element.flags & 0x21 == 0x21).then_some(pose.motion);
                 if element.flags & 0x20000 != 0 {
                     camera = Some(local);
                     (None, ::effect::math::mul(&camera_matrix, &local))
@@ -1009,8 +1059,10 @@ fn start_requests(
                 spark,
                 owner: req.owner,
                 camera,
-                motion,
-                end: MotionEnd::of(element),
+                flags: element.flags,
+                fade_frames: f32::from(element.fadeout_frame),
+                follow_wait: wait,
+                object,
                 enemy_element,
                 actor_element,
                 member_element,
@@ -1071,7 +1123,49 @@ fn draw_running(
             Some(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| &p.1),
             None => Some(pose),
         };
-        if let (Some(b), Some(own)) = (r.bind.as_mut(), own) {
+        // FUN_1402c58f0 → FUN_1402c5f70: the bind step reads the element's
+        // object (let go when it is gone or withdrawn; its hidden bit and
+        // stop); then the end its flags ask for (the object's next motion,
+        // FUN_1403c7300's mark; flag 0x200 once let go; flag 0x400 when it
+        // is gone or in range 0x27) through FUN_1402c7300.
+        let binding = r.flags & 2 == 0 || r.follow_wait > 0.;
+        r.follow_wait -= 1.;
+        let stepped = r.object.as_mut().map(|(anchor, b)| {
+            let held = object_held(game, pose, rival_poses, *anchor);
+            (*anchor, b.step(r.flags, r.fade_frames, binding, held))
+        });
+        if let Some((anchor, t)) = stepped {
+            let anchor = format!("{anchor:?}");
+            if let Some((end, motion)) = t.end {
+                match end {
+                    MotionEnd::Release => r.instance.release(),
+                    MotionEnd::Fade(frames) => r.instance.fade_out(frames),
+                    MotionEnd::Stay => {}
+                }
+                let event = if motion {
+                    "drive_effect_motion_end"
+                } else {
+                    "drive_effect_object_end"
+                };
+                let tick = game.tick;
+                game.event(
+                    serde_json::json!({"event":event,"tick":tick,"owner":r.owner,
+                    "anchor":anchor,"end":format!("{end:?}")}),
+                );
+            }
+            if t.let_go {
+                let tick = game.tick;
+                game.event(
+                    serde_json::json!({"event":"drive_effect_let_go","tick":tick,
+                    "owner":r.owner,"anchor":anchor}),
+                );
+            }
+        }
+        let let_go = r.object.is_some_and(|(_, b)| b.let_go);
+        let (object_hidden, object_stopped) = r
+            .object
+            .map_or((false, false), |(_, b)| (b.hidden, b.stopped));
+        if let (Some(b), Some(own), false) = (r.bind.as_mut(), own, let_go) {
             // FUN_1402c58f0: flag 2 binds only until the start wait has
             // passed; the element then stays where it was.
             if b.flags & 2 == 0 || b.wait > 0. {
@@ -1082,18 +1176,6 @@ fn draw_running(
         if let Some(local) = &r.camera {
             r.instance.world = ::effect::math::mul(&camera_matrix, local);
         }
-        // FUN_1403c7300 marks a motion's elements when the next motion starts
-        // (+0xc bit 25); FUN_1402c58f0 → FUN_1402c7300 ends them.
-        if let (Some(started), Some(own)) = (r.motion, own)
-            && started != own.motion
-        {
-            r.motion = None;
-            match r.end {
-                MotionEnd::Release => r.instance.release(),
-                MotionEnd::Fade(frames) => r.instance.fade_out(frames),
-                MotionEnd::Stay => {}
-            }
-        }
         // Flag 0x800 (FUN_1402c58f0): the alpha of what it is bound to: a
         // weapon slot's, none when it is not there, or Sora's fade.
         let faded = match r.bind.as_ref().filter(|b| b.flags & 0x800 != 0) {
@@ -1103,12 +1185,17 @@ fn draw_running(
             Some(_) if r.rival.is_none() => Some(rig.fade.value),
             _ => None,
         };
+        // A let-go element stays where it was; a BindOnlyStart one only
+        // follows until its start wait has passed.
+        let follows = binding && !let_go;
         if let Some((id, element)) = &r.actor_element
+            && follows
             && let Some(&(position, yaw)) = game.actor_state.actor_poses.get(id)
         {
             r.instance.world = super::bound_world(position.to_array(), yaw, element);
         }
         if let Some((i, element)) = &r.member_element
+            && follows
             && let Some(m) = game.party.get(*i)
         {
             r.instance.world = super::bound_world(m.follower.position, m.follower.yaw, element);
@@ -1139,7 +1226,7 @@ fn draw_running(
         // not drawn (+0xc bit 23, FUN_1402be7b0 -> FUN_1401df020): the map's
         // elements at a black tint.
         if let Some(id) = r.followed {
-            if r.hidden {
+            if r.hidden || object_hidden || object_stopped {
                 game.sound_state.sound_mute.push(id);
             } else {
                 game.sound_state
@@ -1186,6 +1273,8 @@ fn draw_running(
                 *held += 1;
             }
         }
+        // FUN_1402bd190: a stopped object holds its element's start wait.
+        r.instance.held = object_stopped;
         let mut q = r.instance.frame(&view, &mut fx.rng);
         if let Some(fresh) = shown {
             let looks = game.screen_state.laser_looks.get_or_insert(fresh);
@@ -1223,8 +1312,9 @@ fn draw_running(
             }
         }
         // A program this translation lacks: stepped, not shown; a hidden
-        // element is stepped and not drawn either (FUN_1402bd830).
-        let complete = r.instance.unsupported.is_empty() && !r.hidden;
+        // element (the map's at a black tint, or one whose object is hidden,
+        // +0xc bit 23) is stepped and not drawn either (FUN_1402bd830).
+        let complete = r.instance.unsupported.is_empty() && !r.hidden && !object_hidden;
         let d = std::mem::take(&mut r.instance.model_draws);
         let layer = layer_rank(r.instance.layer());
         let mask = r.instance.use_texture();
