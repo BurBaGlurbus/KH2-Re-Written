@@ -631,3 +631,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T923](T923-tour-sora-hp.md) | `KH2RW_TOUR_SORA_HP=<n>` test setting: the room's Sora has 20 HP at any level (#171) | PASS. |
 | [T960](T960-drive-presenter-bound-objects.md) | The Drive presenter's elements keep their object (`bound_object`): let go, ended by the next motion or the object leaving, hidden and stopped with it, for Sora, other Soras, battle actors and members (#156) | PASS at build level; new paths NOT RUN. |
 | [T961](T961-effect-alpha-ramp-held.md) | An element's fade ramp (FUN_1402be6a0, FUN_1402bd190) waits while its object is stopped (#156) | PASS at build level; held fade NOT RUN. |
+| [T962](T962-crowd-frame-cost.md) | The hb17 crowd's frame cost in the rewrite: under 0.2 ms CPU a frame, one batch; the installed game's side not measured (#186) | PASS for the measurement; comparison BLOCKED. |
