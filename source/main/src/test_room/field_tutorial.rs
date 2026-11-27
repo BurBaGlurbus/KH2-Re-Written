@@ -44,6 +44,10 @@ const COLOUR_ID: u32 = 6;
 const BALLOON_COLOUR_ID: u32 = 5;
 /// sys.bar's message for an id no table has (FUN_1403ad9a0).
 const MISSING: u32 = 0xadc;
+/// FUN_1403bc150 / FUN_1403bc170, every YS window's vt+0x38 (its close:
+/// state 4): FUN_1403aabe0(0x22, the window's message, +0xb0). Missions
+/// wait for it (TT07_MS101 ends when tutorial 0x3d7d closes).
+pub const WINDOW_CLOSED: i32 = 0x22;
 
 /// The window's art for one world: the window SEQD and box image, the
 /// event font, the text colour and palette, and the messages.
@@ -128,20 +132,22 @@ pub struct FieldTutorial {
     area: Option<(u8, u8)>,
     scripts: Vec<(String, enemy_script::ScriptBrain)>,
     art: Option<(u8, Arc<Art>)>,
-    window: Option<(TalkWindow, Arc<Art>)>,
-    /// The scripts' message balloons (1:32 / 1:33) by handle.
-    balloons: Vec<(u32, TalkWindow, Arc<Art>)>,
+    /// The window, its art and its message.
+    window: Option<(TalkWindow, Arc<Art>, u32)>,
+    /// The scripts' message balloons (1:32 / 1:33) by handle, with their
+    /// messages.
+    balloons: Vec<(u32, TalkWindow, Arc<Art>, u32)>,
 }
 
 impl FieldTutorial {
     /// The window and its art, for the HUD's draw.
     pub fn window(&self) -> Option<(&TalkWindow, &Art)> {
-        self.window.as_ref().map(|(w, a)| (w, a.as_ref()))
+        self.window.as_ref().map(|(w, a, _)| (w, a.as_ref()))
     }
 
     /// The scripts' balloons, for the HUD's draw.
     pub fn balloons(&self) -> impl Iterator<Item = (&TalkWindow, &Art)> {
-        self.balloons.iter().map(|(_, w, a)| (w, a.as_ref()))
+        self.balloons.iter().map(|(_, w, a, _)| (w, a.as_ref()))
     }
 
     /// The area's window art, loaded once per world.
@@ -248,7 +254,8 @@ pub fn tick(
     }
     // The scripts run with the save's flags and 1:301's answer.
     let open = t.open();
-    let mut asked = Vec::new();
+    // The mission script's 1:296 calls (boss::mission_tick) come first.
+    let mut asked = std::mem::take(&mut game.world_signals.tutorials);
     if !t.scripts.is_empty() {
         let mut rng = game
             .enemy
@@ -283,7 +290,7 @@ pub fn tick(
                 true,
             )
             .with_palette(art.palette.clone());
-            t.window = Some((w, art));
+            t.window = Some((w, art, id));
             game.event(serde_json::json!({"event":"tutorial_open","tick":tick,"message":id}));
         }
     }
@@ -316,15 +323,21 @@ pub fn tick(
                     .with_palette(art.palette.clone());
                     t.balloons.retain(|(h, ..)| *h != handle);
                     let size = w.size();
-                    t.balloons.push((handle, w, art));
+                    t.balloons.push((handle, w, art, id));
                     game.event(serde_json::json!({"event":"balloon_open","tick":tick,
                         "message":id,"handle":handle,"size":size}));
                 }
             }
             None => {
-                for (h, w, _) in &mut t.balloons {
+                for (h, w, _, message) in &mut t.balloons {
                     if *h == handle {
+                        let before = w.state;
                         w.dismiss();
+                        if before < 4 && w.state >= 4 {
+                            game.world_signals
+                                .mission_signals
+                                .push((WINDOW_CLOSED, *message as i32));
+                        }
                     }
                 }
                 game.event(serde_json::json!({"event":"balloon_close","tick":tick,
@@ -333,21 +346,30 @@ pub fn tick(
         }
     }
     {
-        let waiting = t.balloons.iter().any(|(_, w, _)| w.state == 2);
+        let waiting = t.balloons.iter().any(|(_, w, _, _)| w.state == 2);
         let advance = waiting
             && (std::mem::take(&mut game.input_queues.advance_queued)
                 || (game.unattended.autoplay.is_some() && tick.is_multiple_of(120)));
         let mut sounds = Vec::new();
-        for (_, w, _) in &mut t.balloons {
+        for (_, w, _, message) in &mut t.balloons {
             let read = advance && w.state == 2;
+            let before = w.state;
             sounds.extend(w.step(read));
+            if before < 4 && w.state >= 4 {
+                game.world_signals
+                    .mission_signals
+                    .push((WINDOW_CLOSED, *message as i32));
+            }
         }
         for s in sounds {
             game.sound_requests.sound_queue.push((s, "balloon_window"));
         }
-        t.balloons.retain(|(_, w, _)| !w.deleted());
-        game.world_signals.balloon_states =
-            t.balloons.iter().map(|(h, w, _)| (*h, w.state)).collect();
+        t.balloons.retain(|(_, w, _, _)| !w.deleted());
+        game.world_signals.balloon_states = t
+            .balloons
+            .iter()
+            .map(|(h, w, _, _)| (*h, w.state))
+            .collect();
     }
     // FUN_1401570f0: the play clock stands still while the window exists.
     if t.window.is_some() {
@@ -357,20 +379,31 @@ pub fn tick(
     // glyph set: 0 the keyboard, 1..3 a pad's family).
     let pad = camp.as_ref().map_or(1, |c| c.glyph.min(3) as u8);
     // FUN_1403bce30: decide or cancel pages on (and closes after the last).
-    let waiting = t.window.as_ref().is_some_and(|(w, _)| w.state == 2);
+    let waiting = t.window.as_ref().is_some_and(|(w, _, _)| w.state == 2);
     let advance = waiting
         && (std::mem::take(&mut game.input_queues.advance_queued)
             || (game.unattended.autoplay.is_some() && tick.is_multiple_of(120)));
-    if let Some((w, _)) = t.window.as_mut() {
+    if let Some((w, _, message)) = t.window.as_mut() {
         w.set_pad(pad);
+        let before = w.state;
         for s in w.step(advance) {
             game.sound_requests.sound_queue.push((s, "tutorial_window"));
+        }
+        // FUN_1403bcb90 -> vt+0x38 (FUN_1403bc170) after the last page.
+        if before < 4 && w.state >= 4 {
+            let message = *message;
+            game.world_signals
+                .mission_signals
+                .push((WINDOW_CLOSED, message as i32));
+            game.event(serde_json::json!({"event":"tutorial_closing","tick":tick,
+                "message":message}));
         }
         if w.deleted() {
             t.window = None;
             game.event(serde_json::json!({"event":"tutorial_close","tick":tick}));
         }
     }
+    game.world_signals.tutorial_open = t.open();
 }
 
 /// The handle the tour aid's balloon uses (outside the scripts' range).

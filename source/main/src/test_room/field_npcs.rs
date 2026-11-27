@@ -763,6 +763,10 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                         let mut w = talk.current.take().unwrap();
                         w.close();
                         talk.closing.push(w);
+                        // The talk window's vt+0x38 (FUN_1403bc170).
+                        game.world_signals
+                            .mission_signals
+                            .push((super::field_tutorial::WINDOW_CLOSED, id as i32));
                         i += 1;
                     }
                     Some(_) => break,

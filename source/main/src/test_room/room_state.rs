@@ -265,6 +265,11 @@ pub struct WorldSignals {
     /// The other world a door is fading out to.
     pub door_out: Option<(u8, u8, u8)>,
     pub mission_signals: Vec<(i32, i32)>,
+    /// The tutorial windows the mission's script asked for (1:296), for
+    /// `field_tutorial::tick` to open.
+    pub tutorials: Vec<u32>,
+    /// A tutorial window exists (DAT_142a16328, native 1:301's answer).
+    pub tutorial_open: bool,
     /// The scripts' message balloons this frame (1:32 / 1:33): the window's
     /// handle, and the message to open (`None`: close it).
     pub balloons: Vec<(u32, Option<u32>)>,

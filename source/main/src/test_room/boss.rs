@@ -1832,6 +1832,8 @@ pub fn mission_tick(
     if let Some(mut script) = game.mission.as_mut().and_then(|m| m.script.take()) {
         // `event_is_exec` (1:34) sees King Mickey's events.
         script.facts.event_running = mickey::event_current(&game);
+        // 1:301 (FUN_1403bbea0): a tutorial window is up.
+        script.facts.tutorial_open = game.world_signals.tutorial_open;
         let mut rng = game
             .enemy
             .as_mut()
@@ -1977,6 +1979,9 @@ pub fn mission_tick(
         game.world_signals
             .mission_signals
             .append(&mut script.signals);
+        // Its 1:296 calls (FUN_1404316e0) open the system tutorial window,
+        // which the field's tutorial host draws (field_tutorial.rs).
+        game.world_signals.tutorials.append(&mut script.tutorials);
         if let Some(m) = game.mission.as_mut() {
             m.script = Some(script);
         }
@@ -1994,7 +1999,19 @@ pub fn mission_tick(
                     let code = complete_code(game.mission.as_ref(), area.as_deref(), arg);
                     end_mission(&mut game, area.as_deref(), code, arg)
                 }
-                enemy::world::MissionCall::Exit(_) => game.mission_state.mission_cleared = true,
+                // FUN_1404334f0: the end sequence, the mission torn down
+                // (FUN_1403a3460: its script stops) and FUN_1403aabe0(0xf,
+                // arg) to the area's entries (TT07_MS101's Exit(-1) answers
+                // entry 15: event 104). [I] The mission's HUD widgets stay.
+                enemy::world::MissionCall::Exit(arg) => {
+                    game.mission_state.mission_cleared = true;
+                    if let Some(m) = game.mission.as_mut() {
+                        m.script = None;
+                    }
+                    game.world_signals.mission_signals.push((MISSION_EXIT, arg));
+                    let tick = game.tick;
+                    game.event(serde_json::json!({"event":"mission_exit","tick":tick,"arg":arg}));
+                }
                 // thunk_FUN_1403a3800: the record's +0x18 sound (bank 0).
                 // [U] Its game-over overlays and jump.
                 enemy::world::MissionCall::Failed => {
@@ -2334,6 +2351,9 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
 /// the overlays' opcodes 0x41/0x46/0x51 are not carried out.
 /// The end code of a mission completed again (FUN_1404334c0).
 const REPEAT_CLEAR: i32 = 0x9c;
+/// The signal `trap_mission_exit` (4:22, FUN_1404334f0) raises with its
+/// argument once the mission is gone.
+const MISSION_EXIT: i32 = 0xf;
 
 /// FUN_1404334c0: a mission of kind 0x1e whose area entry for signal 7 and
 /// `arg` names a story flag that is already set ends with 0x9c, any other

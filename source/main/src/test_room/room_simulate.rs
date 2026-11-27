@@ -51,6 +51,8 @@ pub const LOCOMOTION: [(&str, u16); 6] = [
 
 /// Test-room choices, recorded in the startup log.
 pub const STEP_HEIGHT: f32 = 24.;
+/// The signal the lock manager raises as a lock engages (FUN_1403dd650).
+const LOCK_ON: i32 = 0x9e;
 
 /// Run at stick magnitude 0.8 (DAT_140585c7c).
 pub const WALK_THRESHOLD: f32 = actor_physics::RUN_MAGNITUDE;
@@ -1195,6 +1197,24 @@ fn lock_on(
     };
     if selected.locked && (!game.target_state.target_locked || other_actor) {
         game.sound_requests.sound_queue.push((SE_LOCK, "lock_on"));
+        // FUN_1403dd650 state 2 / FUN_1403dcd70: FUN_1403aabe0(0x9e, the
+        // locked object's spawn serial, FUN_1403b5bf0: its spawn record's
+        // +0x1e, 0 with none). TT07_MS105 waits for it.
+        let serial = match selected.id {
+            Some(enemy_target::TargetId::Gallery(a, _)) => gallery
+                .actors
+                .iter()
+                .find(|x| x.id == a)
+                .and_then(|x| match x.battle.as_ref().map(|b| &b.brain) {
+                    Some(enemy_battle::Brain::Script(brain)) => {
+                        Some(i32::from(brain.spawn_serial()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or(0),
+            _ => 0,
+        };
+        game.world_signals.mission_signals.push((LOCK_ON, serial));
     } else if !selected.locked
         && game.target_state.target_locked
         && (toggle
