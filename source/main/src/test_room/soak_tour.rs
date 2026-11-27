@@ -201,7 +201,15 @@ pub fn survey(
         for (m, v) in &mesh_entities {
             if v.get() {
                 drawn += 1;
-                vertices += meshes.get(&m.0).map_or(0, Mesh::count_vertices);
+                // (GPU-only meshes, such as map chunks, keep no vertices
+                // here to count.)
+                vertices += meshes
+                    .get(&m.0)
+                    .filter(|m| {
+                        m.asset_usage
+                            .contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)
+                    })
+                    .map_or(0, Mesh::count_vertices);
             } else {
                 hidden += 1;
             }

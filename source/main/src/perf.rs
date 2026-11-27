@@ -40,6 +40,9 @@ impl Plugin for PerfPlugin {
                 ..default()
             },
         ));
+        if visual::env::is_set("KH2RW_GPU_ALLOC_REPORT") {
+            app.add_systems(Last, gpu_alloc_report);
+        }
         if let Some(dir) = &self.dir {
             app.insert_resource(PerfRecord {
                 dir: dir.clone(),
@@ -155,6 +158,49 @@ fn record_frame(
         images_modified,
     };
     record.rows.push(row);
+}
+
+/// `KH2RW_GPU_ALLOC_REPORT=1`: every 600 frames, the GPU allocator's live
+/// memory blocks and its largest allocations by label, on stderr, so the
+/// driver memory a process commits can be attributed.
+fn gpu_alloc_report(
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    mut frame: Local<u32>,
+) {
+    *frame += 1;
+    if *frame % 600 != 0 {
+        return;
+    }
+    let Some(report) = device.and_then(|d| d.wgpu_device().generate_allocator_report()) else {
+        return;
+    };
+    const MIB: f64 = (1u64 << 20) as f64;
+    let mut sizes: std::collections::BTreeMap<u64, u32> = Default::default();
+    for b in &report.blocks {
+        *sizes.entry(b.size).or_default() += 1;
+    }
+    let mut by_name: std::collections::HashMap<&str, (u64, u32)> = Default::default();
+    for a in &report.allocations {
+        let e = by_name.entry(a.name.as_str()).or_default();
+        e.0 += a.size;
+        e.1 += 1;
+    }
+    let mut names: Vec<_> = by_name.into_iter().collect();
+    names.sort_by_key(|(_, (bytes, _))| std::cmp::Reverse(*bytes));
+    eprintln!(
+        "gpu_alloc frame {}: allocated {:.1} MiB, reserved {:.1} MiB, {} blocks {:?}",
+        *frame,
+        report.total_allocated_bytes as f64 / MIB,
+        report.total_reserved_bytes as f64 / MIB,
+        report.blocks.len(),
+        sizes
+            .iter()
+            .map(|(s, n)| format!("{n}x{:.0}MiB", *s as f64 / MIB))
+            .collect::<Vec<_>>()
+    );
+    for (name, (bytes, n)) in names.iter().take(30) {
+        eprintln!("  gpu_alloc {:8.2} MiB {n:5}x {name}", *bytes as f64 / MIB);
+    }
 }
 
 fn write_record(mut exit: MessageReader<AppExit>, mut record: ResMut<PerfRecord>) {
