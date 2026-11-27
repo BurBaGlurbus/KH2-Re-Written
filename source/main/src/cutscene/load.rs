@@ -19,6 +19,10 @@ use visual::room::{self, LoadedRoom};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A motion range that asks for a texture animation: first and last motion
+/// tick, and the animation's number.
+pub type TextureRange = (i16, i16, u16);
+
 /// Which event to play: `ard/<lang>/<world><area>.ard`, entry `name`.
 pub struct EventId {
     pub world: String,
@@ -192,6 +196,11 @@ pub struct Loaded {
     /// SeqBgcol (0x0C) puts in map collision.
     pub map_collision: Option<collision::World>,
     pub fall_max: f32,
+    /// Range trigger 0x17 of the event's motions, by (actor id, script
+    /// animation path): `(start, end, number)` in motion ticks. While the
+    /// motion is in the range, texture animation `number` plays in place
+    /// of the idle one (FUN_14040d810 case 0x17 -> FUN_1403cd890).
+    pub texture_ranges: HashMap<(i16, String), Vec<TextureRange>>,
     /// The area's ambient bed (its request id), from the world's
     /// 12soundinfo row; its bank is among `banks`.
     pub ambient: Option<u32>,
@@ -545,6 +554,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
 
     let mut motions = HashMap::new();
     let mut triggers: HashMap<(i16, String), Vec<FrameTrigger>> = HashMap::new();
+    let mut texture_ranges: HashMap<(i16, String), Vec<TextureRange>> = HashMap::new();
     for (actor, script) in motion_requests {
         if motions.contains_key(&(actor, script.clone())) {
             continue;
@@ -570,6 +580,17 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                     .collect();
                 if !list.is_empty() {
                     triggers.insert((actor, script.clone()), list);
+                }
+                let ranges: Vec<TextureRange> = entries
+                    .iter()
+                    .flat_map(|e| e.records.ranges.iter())
+                    .filter(|r| r.trigger == 0x17)
+                    .filter_map(|r| {
+                        Some((r.start_frame, r.end_frame, *r.parameters.first()? as u16))
+                    })
+                    .collect();
+                if !ranges.is_empty() {
+                    texture_ranges.insert((actor, script.clone()), ranges);
                 }
             }
             Err(e) => eprintln!("{path}: motion triggers unreadable: {e}"),
@@ -754,6 +775,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             format!("{:?}", m.frame_window().ok()))).collect::<BTreeMap<_, _>>(),
         "voices": voices.len(),
         "music": music.keys().collect::<Vec<_>>(),
+        "texture_ranges": texture_ranges.iter().map(|((a, n), r)| (format!("{a}:{n}"), r.len())).collect::<BTreeMap<_, _>>(),
         "ambient": ambient,
         "messages": message_ids,
         "room_models": room.rooms.len(),
@@ -780,6 +802,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         layouts,
         map_collision,
         fall_max,
+        texture_ranges,
         ambient,
         summary,
     })

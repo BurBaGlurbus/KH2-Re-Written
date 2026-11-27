@@ -393,8 +393,6 @@ impl Fx {
         }
     }
 
-    /// One 60 Hz tick: due script records and motion triggers, then every
-    /// instance one game frame, converted to scene-space triangles.
     /// The map's elements follow the background groups (FUN_1402c7010 per
     /// group bit, as `test_room::room_effects::start_map_effects`): a group
     /// that comes on starts its elements, in table order, each at its own
@@ -452,6 +450,8 @@ impl Fx {
         }
     }
 
+    /// One 60 Hz tick: due script records and motion triggers, then every
+    /// instance one game frame, converted to scene-space triangles.
     pub(super) fn step(
         &mut self,
         frame: f32,

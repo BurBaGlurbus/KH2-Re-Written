@@ -8,10 +8,13 @@
 //! h6 = animation count, h7 = image count, h8/h9 = destination x/y in the
 //! texture, h10/h11 = image size. Frame record (8 bytes): `i16 flags,
 //! u16 dur_min, u16 dur_max, u16 image`; low nibble of flags 0 = show the
-//! image for `dur_min` ticks, 1 = show it for a random time in
-//! `dur_min..=dur_max` (the exe draws from the unseeded CRT `rand`, so a
-//! blink's period is not reproducible; the midpoint stands in), 2 = jump
-//! `flags >> 4` records, 3 = stop.
+//! image, 1 = show no image: the draw patches the texture only for a record
+//! whose nibble is 0 (FUN_1401bfe60 gives no pixels otherwise), so the
+//! texture's own pixels show; 2 = jump `flags >> 4` records, 3 = stop.
+//! Either lasts a random time in `dur_min..=dur_max` (FUN_14019bed0 in
+//! FUN_1401c0310 and FUN_1401c0750; the exe draws from the unseeded CRT
+//! `rand`, so a blink's period is not reproducible; the midpoint stands
+//! in).
 use crate::model_texture;
 use std::io;
 
@@ -26,6 +29,15 @@ pub struct Record {
     pub min_ticks: u16,
     pub max_ticks: u16,
     pub image: u16,
+}
+
+/// What a texture animation node shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Image `n` of the patch's strip over the texture.
+    Image(u16),
+    /// No patch: the texture's own pixels.
+    Texture,
 }
 
 /// One TEXA chunk: a patch rectangle of one texture and its animations.
@@ -174,8 +186,87 @@ impl Patch {
         .filter(|&a| a < self.animations.len())
     }
 
+    /// What an animation shows `ticks` after it started: a patch image, or
+    /// the texture's own pixels for a record that carries none.
+    pub fn shown_at(&self, animation: usize, ticks: f32) -> Option<Shown> {
+        let records = self.animations.get(animation)?;
+        let (mut index, mut t) = (0usize, 0f32);
+        let mut shown = None;
+        let mut idle_steps = 0usize;
+        for _ in 0..1_000_000 {
+            let r = records.get(index)?;
+            match r.control {
+                0 | 1 => {
+                    let d = (r.min_ticks as f32 + r.max_ticks as f32) / 2.;
+                    shown = Some(if r.control == 0 {
+                        Shown::Image(r.image)
+                    } else {
+                        Shown::Texture
+                    });
+                    if d > 0. {
+                        idle_steps = 0;
+                        if ticks < t + d {
+                            return shown;
+                        }
+                        t += d;
+                    } else {
+                        idle_steps += 1;
+                        if idle_steps > records.len() * 2 {
+                            return shown;
+                        }
+                    }
+                    index += 1;
+                }
+                2 => {
+                    let next = index as i64 + r.jump as i64;
+                    if next < 0 || next as usize >= records.len() {
+                        return shown;
+                    }
+                    idle_steps += 1;
+                    if idle_steps > records.len() * 2 {
+                        return shown;
+                    }
+                    index = next as usize;
+                }
+                _ => return shown,
+            }
+        }
+        shown
+    }
+
+    /// The patch's rectangle of a decoded RGBA texture of `texture_width`,
+    /// row by row: the texture's own pixels there, kept so `restore` can put
+    /// them back.
+    pub fn copy_texture(&self, rgba: &[u8], texture_width: u32) -> Vec<u8> {
+        let line = (self.width * 4) as usize;
+        let mut out = Vec::with_capacity(line * self.height as usize);
+        for row in 0..self.height {
+            let from = (((self.y + row) * texture_width + self.x) * 4) as usize;
+            match rgba.get(from..from + line) {
+                Some(pixels) => out.extend_from_slice(pixels),
+                None => out.resize(out.len() + line, 0),
+            }
+        }
+        out
+    }
+
+    /// Puts `copy_texture`'s pixels back.
+    pub fn restore(&self, rgba: &mut [u8], texture_width: u32, own: &[u8]) {
+        let line = (self.width * 4) as usize;
+        for row in 0..self.height {
+            let to = (((self.y + row) * texture_width + self.x) * 4) as usize;
+            let from = row as usize * line;
+            if let (Some(dst), Some(src)) =
+                (rgba.get_mut(to..to + line), own.get(from..from + line))
+            {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
+
     /// The image index an animation shows `ticks` after it started
-    /// (random durations take their midpoint).
+    /// (random durations take their midpoint). A record without an image
+    /// counts as its image field here; `shown_at` tells the two apart.
     pub fn image_at(&self, animation: usize, ticks: f32) -> Option<u16> {
         let records = self.animations.get(animation)?;
         let (mut index, mut t) = (0usize, 0f32);

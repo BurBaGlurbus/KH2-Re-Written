@@ -72,6 +72,8 @@ struct ActorRuntime {
     name: String,
     model: InspectionModel,
     motions: HashMap<String, Arc<InterpolatedMotion>>,
+    /// Each motion's texture animation ranges (`load::Loaded::texture_ranges`).
+    texture_ranges: HashMap<String, Vec<load::TextureRange>>,
     /// The object collision's look bone (event look-at, 0x36).
     look_bone: Option<usize>,
     /// Its map body (SeqBgcol 0x0C).
@@ -2182,11 +2184,17 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .or_default()
             .insert(name, Arc::new(m));
     }
+    let mut ranges_by_actor: HashMap<i16, HashMap<String, Vec<load::TextureRange>>> =
+        HashMap::new();
+    for ((actor, name), r) in loaded.texture_ranges {
+        ranges_by_actor.entry(actor).or_default().insert(name, r);
+    }
     let actors = loaded
         .actors
         .into_iter()
         .map(|a| ActorRuntime {
             motions: motions_by_actor.remove(&a.id).unwrap_or_default(),
+            texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),
             id: a.id,
             name: a.name,
             model: a.model,
