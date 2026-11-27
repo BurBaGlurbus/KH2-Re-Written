@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kh2rw-mod.schema.json",
+  "title": "mod.json of a Kingdom Hearts II Re:Written mod",
+  "description": "Every field a .kh2mod's mod.json can have (docs/mods.md for data mods, docs/modding for code mods). Fields the game does not know are ignored.",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "maxLength": 48, "description": "Shown in the Mods list. Recommended." },
+    "author": { "type": "string", "maxLength": 40 },
+    "version": { "type": ["string", "number"], "description": "Shown as 'Version ...'." },
+    "description": { "type": "string", "maxLength": 600, "description": "\\n starts a new line." },
+    "logo": { "type": "string", "description": "A PNG inside the mod; logo.png when left out." },
+    "enabled_by_default": { "type": "boolean", "default": true },
+    "code": {
+      "type": "string",
+      "description": "Path inside the mod of the WebAssembly module (wasm32-unknown-unknown). Makes this a code mod.",
+      "examples": ["mod.wasm"]
+    },
+    "api": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The host API version the code was built for. This game offers 1. Needed with \"code\"."
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX id of the mod's open-source license (MOD-TERMS.md). Shown on the Mods screen; not checked.",
+      "examples": ["MIT", "Apache-2.0", "GPL-3.0-only"]
+    },
+    "source": {
+      "type": "string",
+      "description": "Where the mod's source code is published. Shown on the Mods screen; not checked.",
+      "examples": ["https://github.com/someone/my-mod"]
+    },
+    "permissions": {
+      "type": "array",
+      "description": "The host API groups the code uses. A module importing a function of an unlisted group is not run.",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache"]
+      }
+    },
+    "needs": {
+      "type": "array",
+      "description": "Files the player supplies themselves (their own legally obtained copy). Chosen once on the Mods screen, read-only.",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$" },
+          "title": { "type": "string", "maxLength": 80 },
+          "kind": { "enum": ["file", "folder"], "default": "file" },
+          "why": { "type": "string", "maxLength": 200 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "limits": {
+      "type": "object",
+      "description": "Raises the defaults, up to the ceilings.",
+      "properties": {
+        "memory_mb": { "type": "integer", "minimum": 1, "maximum": 2048, "default": 256 },
+        "tick_ms": { "type": "integer", "minimum": 1, "maximum": 50, "default": 16 },
+        "init_s": { "type": "integer", "minimum": 1, "maximum": 300, "default": 60 },
+        "cache_mb": { "type": "integer", "minimum": 1, "maximum": 8192, "default": 512 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "dependentRequired": {
+    "code": ["api"]
+  }
+}

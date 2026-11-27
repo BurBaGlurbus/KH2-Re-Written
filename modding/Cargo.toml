@@ -1,0 +1,15 @@
+# Code mods for Kingdom Hearts II Re:Written: the SDK, the template and the
+# examples. Its own workspace, built for WebAssembly only
+# (docs/modding/tutorial.md); the game's workspace leaves this folder out.
+[workspace]
+# Add your own mods here, e.g. "mods/my-mod" (copied from template/code-mod).
+members = ["sdk", "template/code-mod", "examples/*"]
+resolver = "3"
+
+# Small, fast modules: a mod is loaded by the game at every start.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

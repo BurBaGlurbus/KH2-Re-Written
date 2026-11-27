@@ -97,6 +97,8 @@
 !/tools/room_survey_report.py
 !/tools/trace_summary.py
 !/tools/enemy_service_gaps.py
+# Writes docs/modding/FOR-AI.md from the code mod docs and kit.
+!/tools/modding_manual.py
 !/docs/progress/coverage.json
 !/docs/progress/summary.json
 # Code mods (docs/modding): the sandbox runtime, the mod.json schema, and the

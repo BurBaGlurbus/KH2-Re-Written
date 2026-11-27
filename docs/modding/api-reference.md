@@ -1,0 +1,408 @@
+# Host API v1 reference
+
+Every function a code mod can call, as the game offers it in WebAssembly module `kh2`,
+with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
+`source/code_mods/src/api.rs`; the SDK's raw declarations are `modding/sdk/src/sys.rs`.
+
+## Conventions
+
+| Thing | Convention |
+| --- | --- |
+| Pointers | `i32` offsets into the mod's exported `memory`. A pointer and length outside it is a bug: the call **traps** and the mod is turned off for the session. |
+| Text | UTF-8, passed as pointer + length. Text out: the function writes up to `cap` bytes and returns the full length. |
+| Return codes | `0` or a count/id on success. Negative: `-1` bad argument, `-2` not available now, `-3` past a limit, `-4` not there, `-5` input/output failed. |
+| Booleans | `i32` 0 or 1. |
+| Positions | Field units, **Y up**. Sora is about 171 units tall (roughly 1 unit = 1 cm). |
+| Facing (yaw) | Radians about +Y. Yaw 0 faces +Z; forward is `(sin yaw, 0, cos yaw)`. |
+| Matrices | 16 `f32`, column-major (glam / Bevy layout): elements 12, 13, 14 are the translation. |
+| HUD canvas | 1280 × 720 for the 16:9 picture, (0, 0) top-left, y down. A wider window widens it around x 640 (`hud_canvas`). |
+| Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
+| Time | Ticks, 60 a second. No wall clock. |
+| Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
+| Sticky requests | Control lock, blocked buttons, hidden HUD, camera override, bone pose: hold until the mod changes them. |
+| One-tick requests | Position, facing, HP, MP: applied once, this tick. |
+| HUD list | Replaced by each tick's draws: draw every tick. |
+
+## What the mod exports
+
+| Export | Signature | When |
+| --- | --- | --- |
+| `memory` | memory | Required (Rust makes it). |
+| `kh2_tick` | `() -> ()` | Required. Every field tick, within `limits.tick_ms`. |
+| `kh2_init` | `() -> i32` | Optional. Once, before the first tick, on a worker thread, within `limits.init_s`. Return 0 to run; anything else keeps the mod off. |
+| `kh2_stop` | `() -> ()` | Optional. When the game closes normally, within 100 ms. |
+
+The SDK's `export_mod!(Type)` makes all three from `impl Mod for Type`.
+
+During `kh2_init` there is no field yet: player, camera, world and enemy functions
+return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
+Binding, textures, sounds, needs, the cache and logging all work.
+
+## Permission groups
+
+A module that imports a function of a group not listed in `mod.json` `"permissions"`
+is not run; the Mods screen names the function and the group. Core functions need no
+permission. A mod with `"needs"` gets `needs` automatically.
+
+---
+
+## Core (no permission)
+
+### `api_version() -> i32`
+The host API version: `1`. SDK: `kh2mod::api_version()`.
+
+### `log(level: i32, ptr: i32, len: i32)`
+Writes a line to the game's log as `[mod <name>] <level>: <text>`. Levels: 0 debug,
+1 info, 2 warning, 3 error. At most 200 lines a second (the rest of that second are left
+out, with one note) and 1000 characters a line.
+SDK: `log::debug/info/warn/error(&str)`, `kh2mod::info!("..", ..)`. Panics are logged at
+error level by `export_mod!` before the mod stops.
+
+### `tick_count() -> i64`
+The game's field tick (60 a second); 0 during `kh2_init`. SDK: `kh2mod::tick()`.
+
+### `field_state() -> i32`
+Bits: 1 running (Sora moves this tick), 2 a menu is open (camp, shop, game over,
+settings, the debug menu), 8 the area is changing. A mod is ticked in all of these; check
+before acting. SDK: `Field::now().running() / .menu() / .loading()`.
+
+### `event_next(out: i32) -> i32`
+Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
+queue across ticks (the newest 256 are kept).
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | i32 | kind |
+| 4 | i32 | a |
+| 8 | i32 | b |
+| 12 | i32 | c (0 in v1) |
+| 16..32 | 4 × f32 | x, y, z, w (0 in v1) |
+
+| Kind | Name | a | b |
+| --- | --- | --- | --- |
+| 1 | area changed | world | area |
+| 2 | hit taken (Sora lost HP) | damage | HP left |
+| 3 | hit dealt (an enemy lost HP, to anyone's hit) | damage | enemy id |
+| 4 | Sora knocked out (HP reached 0) | — | — |
+| 5 | enemy defeated | — | enemy id |
+| 6 | field started (a = 1) or stopped (a = 0) | running | — |
+
+Hits are seen as HP going down between ticks, so a guarded hit (no damage) is not an
+event, and two hits in one tick are one event with their sum.
+SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
+{ damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
+`Field { running }`, `Other { .. }`.
+
+### `random_seed() -> i64`
+A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
+
+---
+
+## Input (`input`)
+
+The keyboard, mouse buttons and the first controller, as they were at the start of this
+tick. "Pressed" and "released" are measured from tick to tick, so a tap between two
+ticks is not missed twice or counted twice. Reading a key does not stop the game seeing
+it: to keep a press from Sora, use `control_block` or `control_lock`.
+
+### `key_down(key) -> i32`, `key_pressed(key) -> i32`, `key_released(key) -> i32`
+
+Key codes:
+
+| Codes | Keys |
+| --- | --- |
+| 1–26 | A–Z |
+| 27–36 | Digit0–Digit9 |
+| 37–48 | F1–F12 |
+| 49–52 | Up, Down, Left, Right |
+| 53–57 | Space, Enter, Escape, Tab, Backspace |
+| 58–63 | ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight |
+| 64–69 | Insert, Delete, Home, End, PageUp, PageDown |
+| 70–80 | Minus, Equal, BracketLeft, BracketRight, Semicolon, Quote, Comma, Period, Slash, Backslash, Backquote |
+| 81–90 | Numpad0–Numpad9 |
+| 91–93 | MouseLeft, MouseRight, MouseMiddle |
+
+SDK: `input::key_down(Key::J)` etc.
+
+### `pad_connected() -> i32`
+A controller is connected.
+
+### `pad_down(button) -> i32`, `pad_pressed(button) -> i32`, `pad_released(button) -> i32`
+Buttons (Xbox names; South is A on Xbox, Cross on PlayStation): 0 South, 1 East, 2 West,
+3 North, 4 L1, 5 R1, 6 L2, 7 R2, 8 Select, 9 Start, 10 L3, 11 R3, 12 Up, 13 Down, 14 Left,
+15 Right. SDK: `input::button_down(Button::South)`.
+
+### `pad_axis(axis) -> f32`
+0 left stick x (−1 left .. 1 right), 1 left stick y (−1 down .. 1 up), 2 right x, 3 right
+y, 4 L2 (0..1), 5 R2 (0..1). No dead zone is applied. SDK: `input::axis(Axis::LeftX)`.
+
+### `bind(name_ptr, name_len, key, button) -> i32`
+A named action on a key (0 = none) and/or a pad button (−1 = none); returns its handle
+(0, 1, ...) or `-3` past 64. The name is for the player (and later versions' rebinding);
+v1 has no rebinding screen.
+SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
+
+### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
+Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+---
+
+## Player (`player`)
+
+Sora at the start of this tick, before he moves. Before the field starts, these return 0
+(or `-2` where noted).
+
+| Function | Returns | SDK |
+| --- | --- | --- |
+| `player_present() -> i32` | 1 once the field runs | `player::present()` |
+| `player_position(out: i32) -> i32` | writes 3 f32 (his feet); 1, or 0 none | `player::position()` |
+| `player_yaw() -> f32` | facing, radians | `player::yaw()` |
+| `player_velocity(out) -> i32` | 3 f32: his move since the last tick, units per tick | `player::velocity()` |
+| `player_grounded() -> i32` | 1 on the ground (not in a jump, fall, air attack, glide or aerial dodge), `-2` none | `player::grounded()` |
+| `player_hp() / player_max_hp() -> i32` | HP | `player::hp()`, `max_hp()` |
+| `player_mp() / player_max_mp() -> i32` | MP | `player::mp()`, `max_mp()` |
+| `player_level() -> i32` | level | `player::level()` |
+| `player_action() -> i32` | what he is doing (table below) | `player::action()` |
+| `player_action_detail() -> i32` | the action's own number (an attack's record, a growth motion), −1 none | in `Action` |
+| `player_action_name(out, cap) -> i32` | e.g. `Attack(3)`; length | `player::action_name()` |
+| `player_root(out) -> i32` | 16 f32: his model's root in the world (position and turn), as last drawn | `player::root()` |
+| `player_bone_count() -> i32` | bones of his model (P_EX100 and its Drive forms) | `player::bone_count()` |
+| `player_bones(out, first, count) -> i32` | 16 f32 each: bone matrices in the root's space, as last drawn; how many written | `player::bones()` |
+| `player_rest_bones(out, first, count) -> i32` | the same in the bind pose | `player::rest_bones()` |
+| `player_bone_parents(out, first, count) -> i32` | an i32 each: parent bone, −1 for a root | `player::bone_parents()` |
+
+A bone's world matrix is `root × bone`. Bones are numbered in the model's own order
+(KH2 bones have no names).
+
+Actions (`player_action`): 0 Idle, 1 Walk, 2 Run, 3 Jump, 4 Fall, 5 Land, 6 Attack,
+7 AirAttack, 8 Cast, 9 AirCast, 10 Hurt, 11 StanceSwitch, 12 Guard, 13 GuardRecoil,
+14 WallRecoil, 15 Item, 16 Drive, 17 DriveIn, 18 HighJump, 19 Growth (Aerial Dodge, Quick
+Run, Glide, Dodge Roll; detail = motion), 20 Scripted (detail = motion). A combo's next
+swing is a new attack record, so `Attack(n)` changes.
+
+---
+
+## Control (`control`)
+
+### `control_lock(on: i32)`
+Sticky. While on, no stick, button, command or spell reaches Sora (as when the game
+holds him in a cutscene). Menus still open. SDK: `control::lock(true)`.
+
+### `control_block(mask: i32)`
+Sticky. These game buttons do nothing for Sora until changed: 1 move (the stick), 2
+attack, 4 jump, 8 guard (Square), 16 commands (magic, items, shortcuts, Drive), 32 the
+reaction command. `control_block(0)` frees them. SDK: `control::block(control::ATTACK)`.
+
+### `player_set_position(x, y, z: f32) -> i32`
+Puts Sora there after his move this tick (the mod has the last word). Only while the
+field runs. `-1` for a value that is not finite. SDK: `control::set_position([x, y, z])`.
+To hold him in place, call it every tick (and lock control).
+
+### `player_set_yaw(yaw: f32) -> i32`
+His facing after his move this tick. SDK: `control::set_yaw(y)`.
+
+### `player_set_pose(ptr: i32, count: i32) -> i32`
+Sticky. Draws Sora in this pose from the next frame until changed: `count` matrices of
+16 f32 (64 bytes each), each bone in the root's space as `player_bones` gives them;
+`count` 0 gives the pose back to the game. The pose must hold every bone (a different
+count is ignored), up to 1024. Only on the GPU skinning path (the default); with
+`KH2RW_CPU_SKIN` set it has no effect. The game's own motion keeps running underneath
+(effects and hit volumes follow it). SDK: `control::set_pose(&bones)`,
+`control::clear_pose()`.
+
+### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
+Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
+knock-out rules take it from there. SDK: `control::set_hp(n)`, `control::set_mp(n)`.
+
+---
+
+## Camera (`camera`)
+
+### `camera_get(out: i32) -> i32`
+16 f32: the camera's transform in the world as last drawn (it looks along its −Z, +Y is
+up). 1, or 0 none. SDK: `camera::matrix()`, `camera::position()`.
+
+### `camera_fov() -> f32`
+Vertical field of view, radians. SDK: `camera::fov()`.
+
+### `camera_set_look(eye x, y, z, target x, y, z, fov: f32) -> i32`
+Sticky. Every frame the camera sits at `eye` looking at `target` (up is +Y) with this
+vertical field of view (0.01..3.1 radians), until changed or released.
+SDK: `camera::look_at(eye, target, fov)`.
+
+### `camera_set_matrix(ptr: i32, fov: f32) -> i32`
+Sticky. The camera's whole transform (16 f32). SDK: `camera::set_matrix(&m, fov)`.
+
+### `camera_release()`
+Gives the camera back to the game. SDK: `camera::release()`.
+
+The override is applied after the game's own camera each frame, so the game's camera
+keeps following Sora underneath and takes over cleanly on release.
+
+---
+
+## HUD (`hud`)
+
+The mod's drawing lies over the 3D scene and the game's HUD, under the game's menus. Its
+text lies over its shapes.
+
+### `hud_canvas(out: i32)`
+4 f32: the visible canvas, left, top, right, bottom. 0, 0, 1280, 720 at 16:9. SDK:
+`hud::canvas()`.
+
+### `texture_create(width, height, rgba_ptr, len) -> i32`
+Uploads a picture (`len` = width × height × 4, rows top to bottom, straight RGBA, up to
+2048 a side, 64 per mod); returns its id (1, 2, ...) or `-1`/`-3`. Linear filtering,
+clamped at the edges. SDK: `hud::Texture::new(w, h, &rgba)`.
+
+### `texture_update(id, rgba_ptr, len) -> i32`
+Replaces its pixels (same size). SDK: `texture.update(&rgba)`. A texture updated every
+tick costs an upload every tick; keep it small.
+
+### `texture_delete(id) -> i32`
+SDK: `texture.delete()`.
+
+### `hud_triangles(texture, vertices_ptr, count, blend) -> i32`
+Draws `count` vertices (a multiple of 3) as triangles with texture `texture` (0 = plain
+white). Each vertex is 20 bytes: x, y (canvas), u, v (0..1 across the texture), f32 each,
+then the colour `u32` 0xRRGGBBAA (multiplied with the texture). `blend` 0 covers (alpha),
+1 adds light. Up to 20,000 vertices a tick. Draws keep their order.
+SDK: `hud::triangles(Some(t), &vertices, false)`, `hud::rect(x, y, w, h, color)`,
+`hud::image(t, x, y, w, h, tint)`, `hud::image_part(t, x, y, w, h, uv, tint)`.
+
+### `hud_text(x, y, size, rgba, align, face, ptr, len) -> i32`
+Text with its top at `y`, `size` canvas units tall (1..400). `align` 0 starts at x,
+0.5 centres on x, 1 ends at x. Faces: 0 body, 1 heading, 2 plain, 3 bold, 4 mono (the
+system's fonts, as the game's own settings screens use). Up to 200 texts a tick, 500
+characters each. On a window wider than 16:9, text outside the 16:9 picture is not
+drawn. SDK: `hud::text(x, y, size, color, "...")`, `hud::text_with(.., align, face, ..)`.
+
+### `hud_hide_game(on: i32)`
+Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
+debug menu still shows. SDK: `hud::hide_game(true)`.
+
+---
+
+## Sound (`sound`)
+
+### `sound_create(channels, rate, samples_ptr, frames, loop_start, loop_end) -> i32`
+Uploads 16-bit PCM (1 or 2 channels interleaved, 8,000–96,000 Hz); returns its id. A loop
+from `loop_start` to `loop_end` (frames, end exclusive) when `loop_start >= 0`. Up to 256
+clips and 64 M samples per mod. SDK: `sound::Sound::new(channels, rate, &samples, loop)`.
+
+### `sound_play(id, gain, pitch, pan: f32) -> i32`
+Starts it; returns the voice. `gain` 1 as recorded (0..4), `pitch` 1 as recorded
+(0.125..8, also the speed), `pan` −1 left .. 1 right. Plays on the effects volume; the
+game's voice limit drops the oldest voice. SDK: `sound.play(gain, pitch, pan)`.
+
+### `sound_stop(voice)`
+SDK: `voice.stop()`.
+
+### `stream_push(ptr, frames) -> i32`
+Adds stereo frames (2 f32 each, −1..1, 48 kHz) to the mod's stream; returns how many fit.
+The buffer holds one second; push about 800 frames a tick (48,000 / 60) to keep it
+playing. The streams of every code mod are mixed over the game's sound on the effects
+volume, while no cutscene holds the game's stream. SDK: `sound::stream_push(&frames)`.
+
+### `stream_queued() -> i32`
+Frames waiting. SDK: `sound::stream_queued()`.
+
+The game's own sound effects by id are not in v1.
+
+---
+
+## World (`world`)
+
+### `area_id() -> i32`
+`world << 8 | area`, or `-2` before the field. SDK: `world::area() -> Option<(u8, u8)>`.
+
+### `area_name(out, cap) -> i32`
+The area's short name, e.g. `tt07` (world letters and two digits). SDK:
+`world::area_name()`.
+
+### `collision_count() -> i32`
+Triangles in the area's collision (walls and floors; in field coordinates). Ready from
+the area's first tick.
+
+### `collision_triangles(out, first, count) -> i32`
+9 f32 each (three corners). How many written. SDK: `world::triangles()`.
+
+### `raycast(from x, y, z, to x, y, z, out) -> i32`
+The first collision triangle on the segment; 1 and 7 f32 at `out` (hit point x, y, z;
+normal x, y, z facing back along the ray; t 0..1 along the segment), or 0.
+SDK: `world::raycast(from, to) -> Option<Hit>`. Cost: the triangles in the 2 m cells the
+segment's box covers; keep rays short where you can.
+
+---
+
+## Enemies (`enemies`)
+
+Read-only in v1 (no damage, no spawning).
+
+### `enemy_count() -> i32`
+
+### `enemy_get(index, out) -> i32`
+32 bytes: id u32 (the same while the enemy lives in this area), alive i32, hp i32, max
+HP i32 (−1 when the game keeps none for it), position 3 × f32, yaw f32. 1, or 0 for an
+index past the end.
+
+### `enemy_name(index, out, cap) -> i32`
+Its object's name in the game's table. SDK: `enemies::all() -> Vec<Enemy>`.
+
+---
+
+## Needs (`needs`)
+
+Files the player chose for the mod's `"needs"` on the Mods screen, read-only. The mod
+never learns the path. Name a need by its id; for a folder need, a file inside it as
+`"<id>/<path>"` (plain parts only).
+
+### `need_size(id_ptr, id_len) -> i64`
+Its size, `-4` until the player chooses it, `-1` for an unknown id.
+
+### `need_read(id_ptr, id_len, offset: i64, out, out_len) -> i32`
+Reads up to `out_len` bytes (64 MiB at most a call) from `offset`; how many were read.
+SDK: `needs::size(id)`, `needs::read(id, offset, &mut buf)`, `needs::File::open(id)`
+(`std::io::Read + Seek`).
+
+---
+
+## Cache (`cache`)
+
+The mod's own folder, `<data folder>/mod-cache/<mod>`, kept between sessions, within
+`limits.cache_mb` (default 512 MiB). Names are relative paths of letters, digits, `-`,
+`_` and `.`, up to 8 parts and 240 characters, no part starting with `.`.
+
+| Function | Does |
+| --- | --- |
+| `cache_size(name_ptr, len) -> i64` | its size, or `-4` |
+| `cache_read(name_ptr, len, offset: i64, out, out_len) -> i32` | bytes read (64 MiB a call at most) |
+| `cache_write(name_ptr, len, data, data_len, append) -> i32` | writes (append 0) or adds to (1) the file; folders are made; `-3` past the cap |
+| `cache_delete(name_ptr, len) -> i32` | a file, or a folder and all in it |
+| `cache_used() -> i64`, `cache_limit() -> i64` | bytes |
+
+SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, `size`,
+`used`, `limit`.
+
+---
+
+## Limits
+
+| Limit | Default | Most (`"limits"` in mod.json) | Past it |
+| --- | --- | --- | --- |
+| Memory | 256 MiB | 2048 MiB (`memory_mb`) | memory.grow traps: the mod is off |
+| Time per tick | 16 ms | 50 ms (`tick_ms`) | the tick is cut: the mod is off |
+| Time of `kh2_init` | 60 s | 300 s (`init_s`) | the mod is off |
+| Cache | 512 MiB | 8192 MiB (`cache_mb`) | `cache_write` returns `-3` |
+| Module | 64 MiB | — | not run |
+
+The time is wall-clock time measured to about a millisecond; a slow PC gives a mod less
+work per tick. The Mods screen shows each mod's mean tick time.
+
+## Not in v1
+
+Drawing models or meshes in the world, spawning objects, the game's own motions,
+effects and sound effects by id, party members, Drive forms and commands by id, damage
+to enemies, menus, saves and story flags, rebinding keys, the mouse's position, running
+outside the field (title, world map, Gummi Ship, minigames), networking and talking
+between mods. A function for any of these would come with a later API version.

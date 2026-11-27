@@ -769,15 +769,19 @@ fn code_details(
     mut y: f32,
 ) -> f32 {
     let s = &code.spec;
-    let mut said = Vec::new();
     if !s.license.is_empty() {
-        said.push(format!("License: {}", s.license));
+        y = paragraph(
+            art,
+            f,
+            &format!("License: {}", s.license),
+            12.,
+            DIM,
+            left,
+            y,
+        ) + 2.;
     }
     if !s.source.is_empty() {
-        said.push(format!("Source: {}", s.source));
-    }
-    if !said.is_empty() {
-        y = paragraph(art, f, &said.join("      "), 12., DIM, left, y) + 2.;
+        y = paragraph(art, f, &format!("Source: {}", s.source), 12., DIM, left, y) + 2.;
     }
     let uses: Vec<&str> = s.groups().map(|g| g.meaning()).collect();
     if !uses.is_empty() {
@@ -826,8 +830,11 @@ fn code_details(
         .map(|(_, s)| s);
     let (line, colour) = match status {
         Some(code_mods::Status::Starting) => ("Starting...".to_owned(), DIM),
-        Some(code_mods::Status::Running { mean_ms, .. }) => {
+        Some(code_mods::Status::Running { mean_ms, worst_ms }) if worst_ms > 0. => {
             (format!("Running ({mean_ms:.1} ms a tick)."), GOLD)
+        }
+        Some(code_mods::Status::Running { .. }) => {
+            ("Ready: it runs in the field.".to_owned(), GOLD)
         }
         Some(code_mods::Status::Off(why)) => (format!("Turned off: {why}"), WARN),
         None if m.state.on(e) && s.problems.is_empty() => {

@@ -1,0 +1,135 @@
+//! The raw host API v1: every function the game offers in module `kh2`.
+//! Use the safe wrappers in the other modules; these are here for
+//! completeness and for other languages' bindings (the names, argument
+//! types and order are the ABI). Pointers are offsets in this module's
+//! memory; see docs/modding/api-reference.md.
+
+#[link(wasm_import_module = "kh2")]
+unsafe extern "C" {
+    // core
+    pub safe fn api_version() -> i32;
+    pub fn log(level: i32, ptr: *const u8, len: i32);
+    pub safe fn tick_count() -> i64;
+    pub safe fn field_state() -> i32;
+    pub fn event_next(out: *mut u8) -> i32;
+    pub safe fn random_seed() -> i64;
+
+    // input
+    pub safe fn key_down(key: i32) -> i32;
+    pub safe fn key_pressed(key: i32) -> i32;
+    pub safe fn key_released(key: i32) -> i32;
+    pub safe fn pad_connected() -> i32;
+    pub safe fn pad_down(button: i32) -> i32;
+    pub safe fn pad_pressed(button: i32) -> i32;
+    pub safe fn pad_released(button: i32) -> i32;
+    pub safe fn pad_axis(axis: i32) -> f32;
+    pub fn bind(name: *const u8, len: i32, key: i32, button: i32) -> i32;
+    pub safe fn binding_down(handle: i32) -> i32;
+    pub safe fn binding_pressed(handle: i32) -> i32;
+
+    // player
+    pub safe fn player_present() -> i32;
+    pub fn player_position(out: *mut f32) -> i32;
+    pub safe fn player_yaw() -> f32;
+    pub fn player_velocity(out: *mut f32) -> i32;
+    pub safe fn player_grounded() -> i32;
+    pub safe fn player_hp() -> i32;
+    pub safe fn player_max_hp() -> i32;
+    pub safe fn player_mp() -> i32;
+    pub safe fn player_max_mp() -> i32;
+    pub safe fn player_level() -> i32;
+    pub safe fn player_action() -> i32;
+    pub safe fn player_action_detail() -> i32;
+    pub fn player_action_name(out: *mut u8, cap: i32) -> i32;
+    pub fn player_root(out: *mut f32) -> i32;
+    pub safe fn player_bone_count() -> i32;
+    pub fn player_bones(out: *mut f32, first: i32, count: i32) -> i32;
+    pub fn player_rest_bones(out: *mut f32, first: i32, count: i32) -> i32;
+    pub fn player_bone_parents(out: *mut i32, first: i32, count: i32) -> i32;
+
+    // control
+    pub safe fn control_lock(on: i32);
+    pub safe fn control_block(mask: i32);
+    pub safe fn player_set_position(x: f32, y: f32, z: f32) -> i32;
+    pub safe fn player_set_yaw(yaw: f32) -> i32;
+    pub fn player_set_pose(matrices: *const f32, count: i32) -> i32;
+    pub safe fn player_set_hp(hp: i32);
+    pub safe fn player_set_mp(mp: i32);
+
+    // camera
+    pub fn camera_get(out: *mut f32) -> i32;
+    pub safe fn camera_fov() -> f32;
+    pub safe fn camera_set_look(
+        ex: f32,
+        ey: f32,
+        ez: f32,
+        tx: f32,
+        ty: f32,
+        tz: f32,
+        fov: f32,
+    ) -> i32;
+    pub fn camera_set_matrix(matrix: *const f32, fov: f32) -> i32;
+    pub safe fn camera_release();
+
+    // hud
+    pub fn hud_canvas(out: *mut f32);
+    pub fn texture_create(width: i32, height: i32, rgba: *const u8, len: i32) -> i32;
+    pub fn texture_update(id: i32, rgba: *const u8, len: i32) -> i32;
+    pub safe fn texture_delete(id: i32) -> i32;
+    pub fn hud_triangles(texture: i32, vertices: *const u8, count: i32, blend: i32) -> i32;
+    pub fn hud_text(
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: i32,
+        align: f32,
+        face: i32,
+        text: *const u8,
+        len: i32,
+    ) -> i32;
+    pub safe fn hud_hide_game(on: i32);
+
+    // sound
+    pub fn sound_create(
+        channels: i32,
+        rate: i32,
+        samples: *const i16,
+        frames: i32,
+        loop_start: i32,
+        loop_end: i32,
+    ) -> i32;
+    pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    pub safe fn sound_stop(voice: i32);
+    pub fn stream_push(samples: *const f32, frames: i32) -> i32;
+    pub safe fn stream_queued() -> i32;
+
+    // world
+    pub safe fn area_id() -> i32;
+    pub fn area_name(out: *mut u8, cap: i32) -> i32;
+    pub safe fn collision_count() -> i32;
+    pub fn collision_triangles(out: *mut f32, first: i32, count: i32) -> i32;
+    pub fn raycast(fx: f32, fy: f32, fz: f32, tx: f32, ty: f32, tz: f32, out: *mut f32) -> i32;
+
+    // enemies
+    pub safe fn enemy_count() -> i32;
+    pub fn enemy_get(index: i32, out: *mut u8) -> i32;
+    pub fn enemy_name(index: i32, out: *mut u8, cap: i32) -> i32;
+
+    // needs
+    pub fn need_size(id: *const u8, len: i32) -> i64;
+    pub fn need_read(id: *const u8, len: i32, offset: i64, out: *mut u8, out_len: i32) -> i32;
+
+    // cache
+    pub fn cache_size(name: *const u8, len: i32) -> i64;
+    pub fn cache_read(name: *const u8, len: i32, offset: i64, out: *mut u8, out_len: i32) -> i32;
+    pub fn cache_write(
+        name: *const u8,
+        len: i32,
+        data: *const u8,
+        data_len: i32,
+        append: i32,
+    ) -> i32;
+    pub fn cache_delete(name: *const u8, len: i32) -> i32;
+    pub safe fn cache_used() -> i64;
+    pub safe fn cache_limit() -> i64;
+}

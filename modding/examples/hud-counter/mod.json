@@ -1,0 +1,11 @@
+{
+  "name": "HUD Counter",
+  "author": "KH2 Re:Written examples",
+  "version": "1.0",
+  "description": "Counts enemies defeated and hits landed this session. F6 hides it.",
+  "code": "mod.wasm",
+  "api": 1,
+  "license": "Apache-2.0",
+  "source": "modding/examples/hud-counter in the Kingdom Hearts II Re:Written repository",
+  "permissions": ["input", "hud"]
+}

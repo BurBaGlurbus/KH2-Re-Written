@@ -2,7 +2,7 @@
 
 A mod is one file ending in `.kh2mod`. Drop it into the game's `mods` folder and it is installed: there is nothing to unpack. The title screen's **MODS** row lists every mod with its logo, name and description, and turns each one on or off.
 
-Mods are an addition of the rewrite; the original game has none.
+Mods are an addition of the rewrite; the original game has none. There are three ways to make one (Mythril Studio, files, and code mods): [modding/README.md](modding/README.md) compares them.
 
 ## Install a mod
 
@@ -39,7 +39,11 @@ The Mods screen's **Open mods folder** row shows the folder's full path.
 
 ### Is it safe?
 
-A mod is data only: pictures, models, sounds, text and tables. The game never runs anything from a mod, so a mod cannot start a program on your computer.
+Most mods are data only: pictures, models, sounds, text and tables.
+
+A **code mod** also carries a program (`mod.wasm`, WebAssembly; see [modding/](modding/README.md)). The game runs it in a sandbox: it can read the controller and keyboard, Sora's state, the camera, the room's walls and floors, the room's enemies and the game's events; it can lock and move Sora, pose him, take the camera, draw on the screen, hide the game's HUD and play its own sounds, but only the groups its Mods screen entry lists. It can keep files in its own cache folder (512 MB unless it asks for more, up to 8 GB), and read files you chose for it on the Mods screen, read-only. It cannot read or write any other file, use the network, start a program, or see the clock. A code mod that crashes, takes too long or uses too much memory is turned off for that session and the game goes on. The game cannot judge whether a mod's own game play is to your taste or tell whether it was sold: use mods from people you trust, and read the [terms](modding/MOD-TERMS.md) code mods are made under.
+
+Nothing else in a mod is ever run: a DLL or a Lua script in a mod does nothing here.
 
 Your installed copy of Kingdom Hearts is never changed. The game reads a mod's files in place of its own while the mod is On, and reads its own again once it is Off. Saves and settings are not touched.
 
@@ -132,7 +136,7 @@ A mod can replace any file in Kingdom Hearts II's packages (`kh2_first` to `kh2_
 A mod cannot:
 
 - remove a file;
-- change the game's code, or run a script or program (a mod's DLL or Lua script does nothing here; see [Lua mods do not work here](#lua-mods-do-not-work-here));
+- change the game's code, or run a script or program (a mod's DLL or Lua script does nothing here; see [Lua mods do not work here](#lua-mods-do-not-work-here)). A code mod's WebAssembly program is the one exception, and only through the game's host API: see [modding/](modding/README.md);
 - replace the pre-rendered movies, which are not in the packages;
 - touch the other games of the collection, your saves or your settings.
 
@@ -182,7 +186,7 @@ So a mod that swaps files (models, textures, sounds, whole archives or entries i
 
 ### Lua mods do not work here
 
-Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), or asked for as a feature of this game.
+Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), as a [code mod](modding/README.md), or asked for as a feature of this game.
 
 Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 
@@ -239,3 +243,4 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 - Every session still binds and verifies the installed source as before; a mod never changes what is checked.
 - Unattended runs (`--autoplay...`, tours, the chain test) load no mods, so captures and comparisons stay on the installed files. `KH2RW_MODS_DIR=<folder>` names another mods folder, lets an unattended run load it, and keeps that run's `mods.json` in that folder.
 - Scripted checks of the screen: `title ... --autoplay-settings <dir>` with `KH2RW_TITLE_PRESSES=700:down,760:decide` (the title's rows), `KH2RW_MODS_SCREEN=<tick>:<up|down|decide|back|insert|left|right>,...` and `KH2RW_TITLE_CAPTURES=<ticks>`.
+- Code mods: `source/code_mods` (the Wasmtime sandbox, host API v1, limits; no engine in it, `cargo test -p code_mods`), `source/main/src/mods/code.rs` (reading `mod.json`'s code fields, starting the mods), `source/main/src/test_room/mod_hooks.rs` (the field's snapshot and the requests applied). Design and docs: `docs/modding/`; SDK, template and examples: `modding/`.

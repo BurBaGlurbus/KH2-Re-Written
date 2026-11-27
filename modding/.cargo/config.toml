@@ -1,0 +1,3 @@
+# Every package here is a code mod or its SDK: build for WebAssembly.
+[build]
+target = "wasm32-unknown-unknown"

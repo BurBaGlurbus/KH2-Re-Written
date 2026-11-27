@@ -1,0 +1,46 @@
+# Modding Kingdom Hearts II Re:Written: start here
+
+There are three ways to change the game. Pick the one that fits what you want to make.
+
+| | Who it is for | What you make | Where to start |
+| --- | --- | --- | --- |
+| **1. Mythril Studio** | Anyone; no programming | New attacks, spells, items, Keyblades and enemies, in a window with a preview, exported as a `.kh2mod` | Mythril Studio (its own repository; `docs/creator-kit.md` there) |
+| **2. Drag-and-drop mods** | Players, and modders who change files | Replacement models, textures, sounds, text, tables and scripts. `.kh2mod` files, OpenKH Mods Manager mods and `.kh2pcpatch` patches all go in the mods folder as they are | [mods.md](../mods.md) |
+| **3. Code mods** | Experienced modders | Programs that change how the game plays: new mechanics, meters and HUD, a camera of your own, another game's riding on Sora | This folder |
+
+All three end up as a `.kh2mod` in the `mods` folder, turned on and off on the title
+screen's **MODS** screen. A code mod can carry replacement `files/` too.
+
+## Code mods
+
+A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
+in a sandbox, 60 times a second, while the field runs. It reads the pad, Sora, the
+camera, the room's collision and the game's events, and it can lock and move Sora,
+pose him, take the camera, draw its own HUD and play its own sound. It cannot touch
+your files, the network or other programs: it only has what the game hands it.
+
+**Every code mod must be open source and free.** Read the [terms](MOD-TERMS.md) before
+you publish one.
+
+| Read | For |
+| --- | --- |
+| [tutorial.md](tutorial.md) | Your first code mod, from installing Rust to the `.kh2mod` |
+| [api-reference.md](api-reference.md) | Every function, its arguments, units and limits |
+| [cookbook.md](cookbook.md) | Recipes: a meter, a key toggle, a custom camera, holding Sora, reading a disc image, ... |
+| [testing.md](testing.md) | Running, logging, reading why a mod was turned off |
+| [publishing.md](publishing.md) | Packing, the terms, where to post |
+| [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |
+| [code-mods-design.md](code-mods-design.md) | How it works inside the game, and why |
+| [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
+| [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
+
+The SDK, a template and two working examples are in [`modding/`](../../modding/):
+`modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
+`modding/examples/hud-counter` and `modding/examples/stamina`.
+
+### Using an AI assistant
+
+Give it [FOR-AI.md](FOR-AI.md) (or this folder) and the `modding/` folder, and say
+what you want to make. FOR-AI.md holds the rules, the whole API, the SDK and the build
+steps in one place, and tells the assistant what is not possible yet so it does not
+invent functions.
