@@ -750,6 +750,7 @@ impl FormSources {
                 blade_reach: [reach0, reach1],
                 weapon_pax,
                 weapon2_pax,
+                weapon_name: model_of(weapons.main).unwrap_or_default().to_owned(),
                 weapon_bank: weapon_banks[0],
                 weapon2_bank: weapon_banks[1],
                 weapon_joint: joints.0,
@@ -927,6 +928,8 @@ struct Stash {
     /// 1's.
     weapon_pax: Option<Arc<data::object_effect::Pax>>,
     weapon2_pax: Option<Arc<data::object_effect::Pax>>,
+    /// Its slot 0 Keyblade's model name.
+    weapon_name: String,
     /// Its body shapes (kind 1) and objentry weight (+0x50; Antiform 25).
     obj_shapes: Vec<object_collision::Entry>,
     item_point: Option<object_collision::Entry>,
@@ -1770,6 +1773,7 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 blade: kit.blades,
                 weapon_pax: kit.weapon_pax.map(Arc::new),
                 weapon2_pax: kit.weapon2_pax.map(Arc::new),
+                weapon_name: kit.weapon_name,
                 target_shape: kit.target_shape,
                 head_shape: kit.head_shape,
                 params: kit.params,
@@ -1823,6 +1827,10 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         blade,
         weapon_pax: std::mem::replace(&mut game.body_display.weapon_pax, incoming.weapon_pax),
         weapon2_pax: std::mem::replace(&mut game.body_display.weapon2_pax, incoming.weapon2_pax),
+        weapon_name: std::mem::replace(
+            &mut game.body_display.weapon_name,
+            incoming.weapon_name.clone(),
+        ),
         obj_shapes: std::mem::replace(&mut game.target_state.sora_obj_shapes, incoming.obj_shapes),
         item_point: std::mem::replace(&mut game.target_state.sora_item_point, incoming.item_point),
         weight: std::mem::replace(&mut game.sora_record.sora_weight, incoming.weight),
@@ -2579,7 +2587,10 @@ pub fn present(params: PresentParams) {
             if let Some(m) = hands.get(frame.min(hands.len().saturating_sub(1))) {
                 *t = Transform::from_matrix(*m);
             }
-            *v = if game.sora.player.weapon.shown && !hands.is_empty() {
+            *v = if game.sora.player.weapon.shown
+                && !hands.is_empty()
+                && !crate::mods::code::hides_weapon()
+            {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden

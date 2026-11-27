@@ -329,8 +329,9 @@ pub fn present(params: PresentParams) {
     game.body_display.display_hand = hand;
     if let Ok((mut transform, mut visibility)) = hands.single_mut() {
         *transform = hand;
-        // FUN_1403efa60's state, kept by `keyblade_tick`.
-        *visibility = if game.sora.player.weapon.shown {
+        // FUN_1403efa60's state, kept by `keyblade_tick`; a code mod may
+        // hide it (`player_hide_weapon`).
+        *visibility = if game.sora.player.weapon.shown && !crate::mods::code::hides_weapon() {
             Visibility::Inherited
         } else {
             Visibility::Hidden

@@ -47,10 +47,12 @@ unsafe extern "C" {
     pub fn player_bones(out: *mut f32, first: i32, count: i32) -> i32;
     pub fn player_rest_bones(out: *mut f32, first: i32, count: i32) -> i32;
     pub fn player_bone_parents(out: *mut i32, first: i32, count: i32) -> i32;
+    pub fn player_weapon_model(out: *mut u8, cap: i32) -> i32;
 
     // control
     pub safe fn control_lock(on: i32);
     pub safe fn control_block(mask: i32);
+    pub safe fn player_hide_weapon(on: i32);
     pub safe fn player_set_position(x: f32, y: f32, z: f32) -> i32;
     pub safe fn player_set_yaw(yaw: f32) -> i32;
     pub fn player_set_pose(matrices: *const f32, count: i32) -> i32;
@@ -89,6 +91,7 @@ unsafe extern "C" {
         len: i32,
     ) -> i32;
     pub safe fn hud_hide_game(on: i32);
+    pub safe fn hud_hide(mask: i32);
 
     // sound
     pub fn sound_create(

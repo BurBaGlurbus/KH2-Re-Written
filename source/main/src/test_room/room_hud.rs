@@ -13,6 +13,7 @@ use super::{
     reaction_command, summon,
 };
 use bevy::prelude::*;
+use code_mods::frame::hud as mod_hud;
 use std::sync::Arc;
 use visual::gauge::{Draw, FriendGauge, FriendStats, Texture};
 use visual::hud::Sheet;
@@ -793,6 +794,9 @@ pub fn hud_present(
     if let Some(Draw::Quads { sheet, .. }) = lock_on.as_mut() {
         *sheet = field_sheet;
     }
+    // What code mods have hidden (mod_hooks.rs): only the drawing; each
+    // part is still made, so its animations keep time.
+    let hidden = crate::mods::code::hides_hud;
     // The command menu (priorities 0x14b5..0x14b7) draws before the gauge
     // (7000).
     let mut draws: Vec<Draw> = Vec::new();
@@ -826,6 +830,9 @@ pub fn hud_present(
             first + 1,
             first + 2,
         );
+        if hidden(mod_hud::COMMAND_MENU) {
+            draws.clear();
+        }
     }
     // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
     // GET_MUNNY (4600) draw before the command menu.
@@ -837,13 +844,21 @@ pub fn hud_present(
     if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets) {
         early.extend(r.draw(at, at + 1));
     }
+    if hidden(mod_hud::OTHER) {
+        early.clear();
+    }
     draws.splice(0..0, early);
     let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
+    let gauges_from = draws.len();
     for friend in friends.iter_mut().flatten() {
         draws.extend(friend.draw(&seqs));
     }
     draws.extend(gauge.draw(&seqs));
     draws.extend(enemy_gauge.draw(&sheets[0].sequence, 0));
+    if hidden(mod_hud::GAUGES) {
+        draws.truncate(gauges_from);
+    }
+    let other_from = draws.len();
     // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
     // Layers 7..10 are not drawn during a summon's `appear` event.
     let widgets = !*widgets_hidden;
@@ -1072,10 +1087,9 @@ pub fn hud_present(
             sheet: *sheet,
         });
     }
-    // A code mod has hidden the game's HUD (mod_hooks.rs); the debug menu
-    // still shows.
-    if crate::mods::code::hides_hud() {
-        draws.clear();
+    // The debug menu still shows while code mods hide the rest.
+    if hidden(mod_hud::OTHER) {
+        draws.truncate(other_from);
     }
     // The debug menu (F3) draws over everything, also while it closes.
     if debug.visible()

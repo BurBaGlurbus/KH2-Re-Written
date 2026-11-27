@@ -31,6 +31,24 @@ pub mod block {
     pub const ALL: u32 = 63;
 }
 
+/// Parts of the game's own HUD a mod can hide (`hud_hide`); only their
+/// drawing: the game still reads its input (`control_block` stops that).
+pub mod hud {
+    /// The command menu (Attack, Magic, Items, Drive) and its submenus.
+    pub const COMMAND_MENU: u32 = 1;
+    /// Sora's HP, MP and Drive gauges, the party's faces and gauges and the
+    /// target enemy's HP gauge.
+    pub const GAUGES: u32 = 2;
+    /// The rest: the radar, the lock-on reticle, EXP, munny and item
+    /// popups, the information bar, level-up and chest panels, a party
+    /// limit's and a mission's gauges, counters, timers and banners, the
+    /// Light Cycle's arrows, tutorial windows, balloons and message
+    /// windows, the place name and exit guide, and the debug status line.
+    pub const OTHER: u32 = 4;
+    /// Everything `hud_hide_game(1)` hides.
+    pub const ALL: u32 = 7;
+}
+
 /// Keys by number (the API's key codes): the order is part of API v1.
 pub const KEYS: [&str; 94] = [
     "None",
@@ -174,6 +192,9 @@ pub struct Player {
     pub action: i32,
     pub action_detail: i32,
     pub action_name: String,
+    /// The model name of the Keyblade in his hand (`obj/<name>.mdlx`,
+    /// e.g. W_EX010; empty: not known).
+    pub weapon: String,
     /// His model's root in the world (column-major).
     pub root: [f32; 16],
     /// Each bone in the root's space as last drawn, and in the bind pose.
@@ -425,7 +446,9 @@ pub struct ModelDraw {
 pub struct Requests {
     pub lock: bool,
     pub block: u32,
-    pub hide_hud: bool,
+    /// `hud` bits hidden.
+    pub hide_hud: u32,
+    pub hide_weapon: bool,
     pub camera: Option<CameraOverride>,
     pub pose: Option<Arc<Vec<[f32; 16]>>>,
 

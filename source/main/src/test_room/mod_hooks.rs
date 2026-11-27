@@ -511,6 +511,7 @@ pub fn tick(
         action,
         action_detail,
         action_name: format!("{:?}", p.action),
+        weapon: game.body_display.weapon_name.clone(),
         root: cols(root.single().map_or(Mat4::IDENTITY, |t| t.to_matrix())),
         bones: Arc::new(
             game.pose_display
@@ -654,6 +655,7 @@ pub fn tick(
             merged.lock |= r.lock;
             merged.block |= r.block;
             merged.hide_hud |= r.hide_hud;
+            merged.hide_weapon |= r.hide_weapon;
             if r.camera.is_some() {
                 merged.camera = r.camera;
             }
@@ -693,7 +695,7 @@ pub fn tick(
     h.move_to = merged.position.filter(|_| running);
     h.yaw = merged.yaw.filter(|_| running);
     code::set_gate(merged.lock, merged.block);
-    code::set_hide_hud(merged.hide_hud);
+    code::set_hidden(merged.hide_hud, merged.hide_weapon);
     // This tick's presses of blocked buttons do not reach Sora.
     let q = &mut game.input_queues;
     if code::blocked(block::ATTACK) {

@@ -1421,6 +1421,7 @@ pub fn load(
             blade_reach: [character_kit::KINGDOM_KEY_REACH; 2],
             weapon_pax: None,
             weapon2_pax: None,
+            weapon_name: config.object_model_name.clone(),
             weapon_bank: None,
             weapon2_bank: None,
             weapon_joint,

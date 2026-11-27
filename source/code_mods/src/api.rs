@@ -51,8 +51,10 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("player_bones", Group::Player),
     ("player_rest_bones", Group::Player),
     ("player_bone_parents", Group::Player),
+    ("player_weapon_model", Group::Player),
     ("control_lock", Group::Control),
     ("control_block", Group::Control),
+    ("player_hide_weapon", Group::Control),
     ("player_set_position", Group::Control),
     ("player_set_yaw", Group::Control),
     ("player_set_pose", Group::Control),
@@ -70,6 +72,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("hud_triangles", Group::Hud),
     ("hud_text", Group::Hud),
     ("hud_hide_game", Group::Hud),
+    ("hud_hide", Group::Hud),
     ("sound_create", Group::Sound),
     ("sound_play", Group::Sound),
     ("sound_stop", Group::Sound),
@@ -434,9 +437,32 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         },
     )?;
 
+    linker.func_wrap(
+        m,
+        "player_weapon_model",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = c
+                .data()
+                .snapshot
+                .player
+                .as_ref()
+                .map(|p| p.weapon.clone())
+                .filter(|w| !w.is_empty())
+            else {
+                return Ok(ERR_NONE);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "player_weapon_model")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+
     // Control.
     linker.func_wrap(m, "control_lock", |mut c: C<'_>, on: i32| {
         c.data_mut().req.lock = on != 0;
+    })?;
+    linker.func_wrap(m, "player_hide_weapon", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.hide_weapon = on != 0;
     })?;
     linker.func_wrap(m, "control_block", |mut c: C<'_>, mask: i32| {
         c.data_mut().req.block = mask as u32 & frame::block::ALL;
@@ -686,7 +712,10 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         },
     )?;
     linker.func_wrap(m, "hud_hide_game", |mut c: C<'_>, on: i32| {
-        c.data_mut().req.hide_hud = on != 0;
+        c.data_mut().req.hide_hud = if on != 0 { frame::hud::ALL } else { 0 };
+    })?;
+    linker.func_wrap(m, "hud_hide", |mut c: C<'_>, mask: i32| {
+        c.data_mut().req.hide_hud = mask as u32 & frame::hud::ALL;
     })?;
 
     // Sound.

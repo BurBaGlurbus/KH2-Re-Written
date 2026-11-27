@@ -119,7 +119,7 @@ pub fn tick(game: &mut Game, pax: Option<&Arc<Pax>>, slot: usize, rival: Option<
 
 /// Whether the slot's weapon motion holds range 12 at this frame.
 fn window_open(game: &Game, slot: usize) -> bool {
-    if slot == 0 && !game.sora.player.weapon.shown {
+    if slot == 0 && (!game.sora.player.weapon.shown || crate::mods::code::hides_weapon()) {
         return false;
     }
     let Some(&clip) = game.poses.get(&game.sora.player.pose_key()) else {

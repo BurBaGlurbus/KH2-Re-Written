@@ -33,6 +33,8 @@ pub struct KitInputs<'a> {
     /// was built for a chosen Keyblade.
     pub weapon_pax: Option<data::object_effect::Pax>,
     pub weapon2_pax: Option<data::object_effect::Pax>,
+    /// The slot 0 Keyblade's model name (`obj/<name>.mdlx`).
+    pub weapon_name: String,
     /// The slot 0 Keyblade object's own sound bank (obj+0xbb0), which its
     /// motion's trigger-8 bank gate compares with (FUN_14040dd70 case 8);
     /// None: the Kingdom Key's [`WEAPON_BANK`].
@@ -159,6 +161,8 @@ pub struct Kit {
     pub blades: [Blade; 2],
     pub weapon_pax: Option<data::object_effect::Pax>,
     pub weapon2_pax: Option<data::object_effect::Pax>,
+    /// The slot 0 Keyblade's model name.
+    pub weapon_name: String,
     /// The two Keyblades' own sound banks (None: the room's Kingdom Key),
     /// and the bank files read for them, for the room to register.
     pub weapon_banks: [Option<u16>; 2],
@@ -726,6 +730,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         blade_reach,
         weapon_pax,
         weapon2_pax,
+        weapon_name,
         weapon_bank,
         weapon2_bank,
         weapon_joint,
@@ -1405,6 +1410,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
         blades,
         weapon_pax,
         weapon2_pax,
+        weapon_name,
         weapon_banks: [weapon_bank, None],
         bank_bytes: Vec::new(),
         body,

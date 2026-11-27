@@ -422,6 +422,8 @@ pub struct BodyDisplay {
     pub weapon_display: Vec<Vec3>,
     /// Slot 1's Keyblade effects (its own `obj/<model>.a.us`).
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
+    /// The slot 0 Keyblade's model name (`obj/<name>.mdlx`), for code mods.
+    pub weapon_name: String,
     pub part_indices: Vec<Vec<u32>>,
 }
 

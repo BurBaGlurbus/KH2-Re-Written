@@ -184,6 +184,7 @@ Sora at the start of this tick, before he moves. Before the field starts, these 
 | `player_bones(out, first, count) -> i32` | 16 f32 each: bone matrices in the root's space, as last drawn; how many written | `player::bones()` |
 | `player_rest_bones(out, first, count) -> i32` | the same in the bind pose | `player::rest_bones()` |
 | `player_bone_parents(out, first, count) -> i32` | an i32 each: parent bone, −1 for a root | `player::bone_parents()` |
+| `player_weapon_model(out, cap) -> i32` | the model name of the Keyblade in his hand (`W_EX010` is the Kingdom Key; a Drive form's own), for `model_show`; length, `-2` none | `player::weapon_model()` |
 
 A bone's world matrix is `root × bone`. Bones are numbered in the model's own order
 (KH2 bones have no names).
@@ -206,6 +207,12 @@ holds him in a cutscene). Menus still open. SDK: `control::lock(true)`.
 Sticky. These game buttons do nothing for Sora until changed: 1 move (the stick), 2
 attack, 4 jump, 8 guard (Square), 16 commands (magic, items, shortcuts, Drive), 32 the
 reaction command. `control_block(0)` frees them. SDK: `control::block(control::ATTACK)`.
+
+### `player_hide_weapon(on: i32)`
+Sticky, like `control_lock`: until `player_hide_weapon(0)` or the mod stops, the Keyblade
+in Sora's hand is not drawn (nor a Drive form's second Keyblade, nor its swing trail). Only
+the drawing: his swings still strike. A Limit that throws the Keyblade still shows it.
+SDK: `control::hide_weapon(true)`.
 
 ### `player_set_position(x, y, z: f32) -> i32`
 Puts Sora there after his move this tick (the mod has the last word). Only while the
@@ -293,7 +300,22 @@ drawn. SDK: `hud::text(x, y, size, color, "...")`, `hud::text_with(.., align, fa
 
 ### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
-debug menu still shows. SDK: `hud::hide_game(true)`.
+debug menu still shows. The same as `hud_hide(7)` (on) or `hud_hide(0)` (off).
+SDK: `hud::hide_game(true)`.
+
+### `hud_hide(mask: i32)`
+Sticky. Hides these parts of the game's HUD until changed; `hud_hide(0)` shows them all.
+It and `hud_hide_game` set the same state: the last call wins.
+
+| Bit | Part |
+| --- | --- |
+| 1 | the command menu (Attack, Magic, Items, Drive) and its submenus |
+| 2 | gauges: Sora's HP, MP and Drive, the party's faces and gauges, the target enemy's HP |
+| 4 | the rest: radar, lock-on reticle, EXP/munny/item popups, information bar, level-up and chest panels, a party limit's and a mission's gauges, counters, timers and banners, the Light Cycle's arrows, tutorial windows, balloons and message windows, place name and exit guide, the debug status line |
+
+Only the drawing: a hidden command menu still takes its buttons. To keep them from Sora,
+use `control_block(16)` or `control_lock`. The debug menu (F3) always shows.
+SDK: `hud::hide(hud::COMMAND_MENU)`, `hud::GAUGES`, `hud::OTHER`, `hud::ALL`.
 
 ---
 

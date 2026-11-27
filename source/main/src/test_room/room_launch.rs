@@ -1198,7 +1198,7 @@ fn start_party_state(
 }
 
 /// `Game`'s `body_display` as the room starts.
-fn start_body_display() -> super::room_state::BodyDisplay {
+fn start_body_display(weapon_name: String) -> super::room_state::BodyDisplay {
     super::room_state::BodyDisplay {
         sora_skinned: false,
         weapon_skinned: false,
@@ -1211,6 +1211,7 @@ fn start_body_display() -> super::room_state::BodyDisplay {
         weapon_pax_changed: false,
         weapon_display: Vec::new(),
         weapon2_pax: None,
+        weapon_name,
         part_indices: Vec::new(),
     }
 }
@@ -2090,7 +2091,7 @@ pub(super) fn prepare_with(
             &mut loaded.party_reload,
             party_notice,
         ),
-        body_display: start_body_display(),
+        body_display: start_body_display(loaded.kit.weapon_name.clone()),
         unattended: start_unattended(
             autoplay,
             show_collision,

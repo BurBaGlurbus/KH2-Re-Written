@@ -463,6 +463,18 @@ pub mod player {
         b.truncate(n.clamp(0, 64) as usize);
         String::from_utf8_lossy(&b).into_owned()
     }
+    /// The model name of the Keyblade in his hand (e.g. `W_EX010`, the
+    /// Kingdom Key), for [`crate::model::show`]; None when not known.
+    pub fn weapon_model() -> Option<String> {
+        let mut b = vec![0u8; 32];
+        // SAFETY: `b.len()` writable bytes.
+        let n = unsafe { crate::sys::player_weapon_model(b.as_mut_ptr(), b.len() as i32) };
+        if n <= 0 {
+            return None;
+        }
+        b.truncate((n as usize).min(32));
+        Some(String::from_utf8_lossy(&b).into_owned())
+    }
     /// His model's root in the world.
     pub fn root() -> Mat4 {
         let mut m = [0f32; 16];
@@ -521,6 +533,12 @@ pub mod control {
     /// These game buttons do nothing until changed (`block(0)` frees them).
     pub fn block(mask: u32) {
         crate::sys::control_block(mask as i32)
+    }
+    /// The Keyblade in Sora's hand (and a Drive form's second one, and its
+    /// swing trail) is not drawn until `hide_weapon(false)`. It still
+    /// strikes if he attacks.
+    pub fn hide_weapon(on: bool) {
+        crate::sys::player_hide_weapon(on as i32)
     }
     /// Puts Sora here after his move this tick.
     pub fn set_position(p: Vec3) {
@@ -742,9 +760,26 @@ pub mod hud {
         };
     }
 
+    /// Parts of the game's HUD for [`hide`].
+    /// The command menu (Attack, Magic, Items, Drive) and its submenus.
+    pub const COMMAND_MENU: u32 = 1;
+    /// Sora's HP, MP and Drive gauges, the party's and the target enemy's.
+    pub const GAUGES: u32 = 2;
+    /// The rest: radar, reticle, popups, panels, mission widgets, message
+    /// and tutorial windows, the place name.
+    pub const OTHER: u32 = 4;
+    pub const ALL: u32 = 7;
+
     /// Hides the game's own HUD (gauges, command menu) until `hide_game(false)`.
+    /// The same as `hide(ALL)` / `hide(0)`.
     pub fn hide_game(on: bool) {
         crate::sys::hud_hide_game(on as i32)
+    }
+    /// Hides these parts of the game's HUD until changed (`hide(0)` shows
+    /// them all). Only the drawing: the command menu still takes input
+    /// unless `control::block(control::COMMANDS)` or `control::lock`.
+    pub fn hide(parts: u32) {
+        crate::sys::hud_hide(parts as i32)
     }
 }
 
