@@ -39,6 +39,15 @@ pub enum RoomWorld {
 }
 
 impl RoomWorld {
+    /// The collision triangles in scene coordinates (code mods' `world`
+    /// group).
+    pub fn mod_triangles(&self) -> Vec<[Vec3; 3]> {
+        match self {
+            RoomWorld::Triangles(w) => w.triangles().map(|t| t.map(Vec3::from_array)).collect(),
+            RoomWorld::Map(w) => w.triangles(),
+        }
+    }
+
     /// An attack volume's segment against the map's attack polygons (scene
     /// coordinates in and out); the room's own triangles have none.
     pub fn attack_hit(&self, from: Vec3, to: Vec3) -> Option<::collision::AttackHit> {

@@ -359,6 +359,12 @@ impl Paint {
         glyph
     }
 
+    /// The glyph atlas's sheet in the 2D frame (code mods draw its quads
+    /// themselves).
+    pub fn atlas_sheet(&self) -> usize {
+        self.atlas
+    }
+
     /// Re-uploads the glyph atlas after new glyphs (once per frame).
     pub fn flush(&mut self, images: &mut Assets<Image>, frame: &mut Ui2dFrame) {
         if !self.dirty {

@@ -16,6 +16,7 @@ members = [
     "source/movie",
     "source/data",
     "source/creator",
+    "source/code_mods",
     "validation",
     "source/android",
 ]
@@ -39,11 +40,13 @@ default-members = [
     "source/movie",
     "source/data",
     "source/creator",
+    "source/code_mods",
     "validation",
 ]
 resolver = "3"
-# Vendored and patched for Android only (source/android/android-activity/PATCHED.md).
-exclude = ["source/android/android-activity"]
+# Vendored and patched for Android only (source/android/android-activity/PATCHED.md);
+# the code mod SDK and examples (`modding`) are their own WebAssembly workspace.
+exclude = ["source/android/android-activity", "modding"]
 
 # Android's activity glue with a gamepad input hook; built only for Android.
 [patch.crates-io]

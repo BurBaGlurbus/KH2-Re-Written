@@ -1,0 +1,416 @@
+//! What a tick hands every code mod (`Snapshot`, made by the game) and what
+//! a mod asks of the game (`Requests`, applied by the game). Plain data: the
+//! game fills one and reads the other; nothing here knows the engine.
+
+use crate::collision::Collision;
+use std::sync::Arc;
+
+/// `field_state` bits.
+pub mod field {
+    /// The field is running: Sora moves this tick.
+    pub const RUNNING: u32 = 1;
+    /// A menu is open over it (the camp, a shop, game over, settings).
+    pub const MENU: u32 = 2;
+    // 4 is kept for "a cutscene or talk has the field", not reported in v1.
+    /// The area is changing or loading.
+    pub const LOADING: u32 = 8;
+}
+
+/// Game buttons a mod can block (`control_block`): this tick's presses of
+/// them do not reach Sora.
+pub mod block {
+    pub const MOVE: u32 = 1;
+    pub const ATTACK: u32 = 2;
+    pub const JUMP: u32 = 4;
+    pub const GUARD: u32 = 8;
+    /// Magic, items, shortcuts and Drive from the command menu.
+    pub const COMMANDS: u32 = 16;
+    /// The reaction command (Triangle).
+    pub const REACTION: u32 = 32;
+    pub const ALL: u32 = 63;
+}
+
+/// Keys by number (the API's key codes): the order is part of API v1.
+pub const KEYS: [&str; 94] = [
+    "None",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Space",
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "ShiftLeft",
+    "ShiftRight",
+    "ControlLeft",
+    "ControlRight",
+    "AltLeft",
+    "AltRight",
+    "Insert",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Minus",
+    "Equal",
+    "BracketLeft",
+    "BracketRight",
+    "Semicolon",
+    "Quote",
+    "Comma",
+    "Period",
+    "Slash",
+    "Backslash",
+    "Backquote",
+    "Numpad0",
+    "Numpad1",
+    "Numpad2",
+    "Numpad3",
+    "Numpad4",
+    "Numpad5",
+    "Numpad6",
+    "Numpad7",
+    "Numpad8",
+    "Numpad9",
+    "MouseLeft",
+    "MouseRight",
+    "MouseMiddle",
+];
+
+/// Pad buttons by number (the API's button codes), in the layout of an
+/// Xbox pad: South is A / Cross.
+pub const BUTTONS: [&str; 16] = [
+    "South", "East", "West", "North", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3", "Up",
+    "Down", "Left", "Right",
+];
+
+/// Pad axes: left stick x, y (up +), right stick x, y (up +), L2, R2 (0..1).
+pub const AXES: usize = 6;
+
+/// Keys held, pressed and released this tick, one bit per key code.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Keys {
+    pub down: u128,
+    pub pressed: u128,
+    pub released: u128,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pad {
+    pub connected: bool,
+    pub down: u32,
+    pub pressed: u32,
+    pub released: u32,
+    pub axes: [f32; AXES],
+}
+
+/// Sora this tick, before he moves. Positions in field units, Y up.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Player {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    /// Since the last tick, per tick.
+    pub velocity: [f32; 3],
+    pub grounded: bool,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub mp: i32,
+    pub max_mp: i32,
+    pub level: i32,
+    /// `ACTIONS` index, the action's own number (an attack's record, a
+    /// growth motion; -1 none) and its name.
+    pub action: i32,
+    pub action_detail: i32,
+    pub action_name: String,
+    /// His model's root in the world (column-major).
+    pub root: [f32; 16],
+    /// Each bone in the root's space as last drawn, and in the bind pose.
+    pub bones: Arc<Vec<[f32; 16]>>,
+    pub rest: Arc<Vec<[f32; 16]>>,
+    pub parents: Arc<Vec<i32>>,
+}
+
+/// `player_action` numbers: the order is part of API v1.
+pub const ACTIONS: [&str; 21] = [
+    "Idle",
+    "Walk",
+    "Run",
+    "Jump",
+    "Fall",
+    "Land",
+    "Attack",
+    "AirAttack",
+    "Cast",
+    "AirCast",
+    "Hurt",
+    "StanceSwitch",
+    "Guard",
+    "GuardRecoil",
+    "WallRecoil",
+    "Item",
+    "Drive",
+    "DriveIn",
+    "HighJump",
+    "Growth",
+    "Scripted",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Camera {
+    /// The camera's transform in the world (column-major): its -Z looks
+    /// forward, +Y is up.
+    pub matrix: [f32; 16],
+    /// Vertical field of view, radians.
+    pub fov: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Area {
+    pub world: u8,
+    pub area: u8,
+    /// Its short name, e.g. "tt07".
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Enemy {
+    /// Stays the same while the enemy lives in this area.
+    pub id: u32,
+    pub alive: bool,
+    pub hp: i32,
+    /// -1 when the game does not keep it.
+    pub max_hp: i32,
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub name: String,
+}
+
+/// `event_next` kinds: the numbers are part of API v1.
+pub mod event {
+    /// a = world, b = area.
+    pub const AREA_CHANGED: u32 = 1;
+    /// a = damage, b = HP left.
+    pub const HIT_TAKEN: u32 = 2;
+    /// a = damage, b = the enemy's id.
+    pub const HIT_DEALT: u32 = 3;
+    pub const PLAYER_KO: u32 = 4;
+    /// b = the enemy's id.
+    pub const ENEMY_DEFEATED: u32 = 5;
+    /// The field started running (a = 1) or stopped (a = 0): a menu, an
+    /// event, a load.
+    pub const FIELD: u32 = 6;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Event {
+    pub kind: u32,
+    pub a: i32,
+    pub b: i32,
+    pub c: i32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+/// The tick as every code mod sees it.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub tick: u64,
+    pub field: u32,
+    pub keys: Keys,
+    pub pad: Pad,
+    pub player: Option<Player>,
+    pub camera: Option<Camera>,
+    pub area: Option<Area>,
+    pub collision: Arc<Collision>,
+    pub enemies: Vec<Enemy>,
+    pub events: Vec<Event>,
+    /// The canvas the window shows: left, top, right, bottom (1280 x 720
+    /// for 16:9; wider windows widen it around x 640).
+    pub canvas: [f32; 4],
+}
+
+impl Snapshot {
+    pub fn key(&self, code: i32) -> (bool, bool, bool) {
+        if !(1..KEYS.len() as i32).contains(&code) {
+            return (false, false, false);
+        }
+        let bit = 1u128 << code;
+        (
+            self.keys.down & bit != 0,
+            self.keys.pressed & bit != 0,
+            self.keys.released & bit != 0,
+        )
+    }
+
+    pub fn button(&self, code: i32) -> (bool, bool, bool) {
+        if !(0..BUTTONS.len() as i32).contains(&code) {
+            return (false, false, false);
+        }
+        let bit = 1u32 << code;
+        (
+            self.pad.down & bit != 0,
+            self.pad.pressed & bit != 0,
+            self.pad.released & bit != 0,
+        )
+    }
+}
+
+/// A camera a mod puts in place of the game's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CameraOverride {
+    Look {
+        eye: [f32; 3],
+        target: [f32; 3],
+        fov: f32,
+    },
+    Matrix {
+        matrix: [f32; 16],
+        fov: f32,
+    },
+}
+
+/// One HUD vertex: canvas x, y; texture u, v (0..1); colour 0xRRGGBBAA.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub u: f32,
+    pub v: f32,
+    pub rgba: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HudDraw {
+    /// Texture 0 is plain white. Blend 0 alpha, 1 additive.
+    Triangles {
+        texture: u32,
+        blend: u8,
+        vertices: Vec<Vertex>,
+    },
+    Text {
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: u32,
+        /// 0 left of x, 0.5 centred, 1 right.
+        align: f32,
+        face: u8,
+        text: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextureOp {
+    /// Made or replaced: straight RGBA, gamma space.
+    Put {
+        id: u32,
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+    },
+    Delete(u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SoundOp {
+    Create {
+        id: u32,
+        channels: u16,
+        rate: u32,
+        samples: Arc<[i16]>,
+        looped: Option<(u32, u32)>,
+    },
+    Play {
+        id: u32,
+        voice: u32,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    },
+    Stop(u32),
+}
+
+/// What one mod asks of the game. The first group holds until the mod
+/// changes it; the second applies once (cleared before each tick); the HUD
+/// list is the last tick's; the queues are taken by the game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Requests {
+    pub lock: bool,
+    pub block: u32,
+    pub hide_hud: bool,
+    pub camera: Option<CameraOverride>,
+    pub pose: Option<Arc<Vec<[f32; 16]>>>,
+
+    pub position: Option<[f32; 3]>,
+    pub yaw: Option<f32>,
+    pub hp: Option<i32>,
+    pub mp: Option<i32>,
+
+    pub hud: Vec<HudDraw>,
+
+    pub textures: Vec<TextureOp>,
+    pub sounds: Vec<SoundOp>,
+}
+
+impl Requests {
+    pub(crate) fn begin_tick(&mut self) {
+        self.position = None;
+        self.yaw = None;
+        self.hp = None;
+        self.mp = None;
+        self.hud.clear();
+    }
+}

@@ -17,6 +17,7 @@ collision = { path = "../game/collision" }
 event = { path = "../game/event" }
 data = { path = "../data" }
 creator = { path = "../creator" }
+code_mods = { path = "../code_mods" }
 player = { path = "../game/player" }
 enemy = { path = "../game/enemy" }
 save = { path = "../game/save" }

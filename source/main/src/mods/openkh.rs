@@ -433,6 +433,7 @@ pub(super) fn read(
         items: Vec::new(),
         enemies: Vec::new(),
         models: Vec::new(),
+        code: None,
         warnings,
     }))
 }

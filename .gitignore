@@ -99,6 +99,27 @@
 !/tools/enemy_service_gaps.py
 !/docs/progress/coverage.json
 !/docs/progress/summary.json
+# Code mods (docs/modding): the sandbox runtime, the mod.json schema, and the
+# SDK, template and examples (a WebAssembly workspace of their own).
+!/source/code_mods/Cargo.toml
+!/source/code_mods/src/**/*.rs
+!/docs/modding/*.json
+!/modding/.gitignore
+!/modding/Cargo.toml
+!/modding/Cargo.lock
+!/modding/rust-toolchain.toml
+!/modding/.cargo/config.toml
+!/modding/pack.ps1
+!/modding/pack.sh
+!/modding/**/*.md
+!/modding/sdk/Cargo.toml
+!/modding/sdk/src/**/*.rs
+!/modding/template/code-mod/Cargo.toml
+!/modding/template/code-mod/mod.json
+!/modding/template/code-mod/src/**/*.rs
+!/modding/examples/*/Cargo.toml
+!/modding/examples/*/mod.json
+!/modding/examples/*/src/**/*.rs
 /target/
 /.local/
 /private/

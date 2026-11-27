@@ -30,6 +30,7 @@ pub mod mickey;
 pub mod mickey_deck;
 pub mod mission_choice;
 pub mod mission_readout;
+pub mod mod_hooks;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;

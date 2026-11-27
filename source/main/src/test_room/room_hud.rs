@@ -1072,6 +1072,11 @@ pub fn hud_present(
             sheet: *sheet,
         });
     }
+    // A code mod has hidden the game's HUD (mod_hooks.rs); the debug menu
+    // still shows.
+    if crate::mods::code::hides_hud() {
+        draws.clear();
+    }
     // The debug menu (F3) draws over everything, also while it closes.
     if debug.visible()
         && let Some((sheet, widths)) = menu_font.as_ref()

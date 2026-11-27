@@ -111,6 +111,7 @@ pub(super) fn read(id: String, archive: &Path) -> Entry {
         items: Vec::new(),
         enemies: Vec::new(),
         models: Vec::new(),
+        code: None,
         warnings,
     }))
 }

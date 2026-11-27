@@ -1,0 +1,987 @@
+//! Code mods in the field (docs/modding/code-mods-design.md, "The tick"):
+//! each fixed tick the field's state is put in a snapshot and handed to the
+//! running code mods (`crate::mods::code`); what they ask is applied here.
+//! Input locks and blocks before Sora moves, his position after; the
+//! camera, his pose and the mods' HUD each drawn frame.
+
+use super::camp_menu::CampRes;
+use super::debug_menu::DebugMenu;
+use super::enemy_gallery::EnemyGallery;
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_spawn::SoraRig;
+use super::room_state::{CameraOnly, Game, SoraRoot};
+use super::{game_over, mission_choice, tutorial_pause};
+use crate::launcher::paint::{Face, Paint};
+use crate::mods::code;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::system::SystemParam;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use code_mods::frame::{
+    self as f, CameraOverride, HudDraw, Requests, SoundOp, TextureOp, block, event, field,
+};
+use code_mods::{Collision, Snapshot};
+use player::Action;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::overlay::{HEIGHT, LayoutMaterial, Ui2dFrame, WIDE_WIDTH};
+
+/// World letters by number, for an area's short name.
+const WORLDS: [&str; 19] = [
+    "zz", "es", "tt", "di", "hb", "bb", "he", "al", "mu", "po", "lk", "lm", "dc", "wi", "nm", "wm",
+    "ca", "tr", "eh",
+];
+
+/// The test room's own Shadow's enemy id (the area's enemies count from 0).
+const OWN_SHADOW: u32 = 0xFFFF_0000;
+
+/// A mod's voices in the mixer: this base, the slot and the voice.
+const VOICE_BASE: u32 = 0xC0DE_0000;
+
+/// A HUD vertex in the 2D layer: position (centred layout units), texture
+/// position (0..1), colour.
+type Corner = ([f32; 2], [f32; 2], [f32; 4]);
+/// Draws sharing a texture and blend, in order.
+type Run = (Handle<Image>, u8, Vec<Corner>);
+/// The layout's centre x (`visual::overlay`'s CENTRE_X).
+const LAYOUT_CENTRE_X: f32 = 256.;
+/// The mods' HUD lies over the whole 2D layer.
+const MOD_HUD_Z: f32 = 500.;
+/// Sora's bind pose and bone parents, for the bone count they were made for.
+type Rest = (usize, Arc<Vec<[f32; 16]>>, Arc<Vec<i32>>);
+
+/// What the code mods asked, merged, and what the field keeps between
+/// ticks to make the next snapshot.
+#[derive(Resource, Default)]
+pub struct ModHooks {
+    keys: u128,
+    pad: u32,
+    /// The area the collision was made for (None: not made yet; the test
+    /// room's own arena has no area).
+    area: Option<Option<(u8, u8)>>,
+    collision: Arc<Collision>,
+    hp: Option<i32>,
+    position: Option<[f32; 3]>,
+    enemies: HashMap<u32, (i32, bool)>,
+    running: bool,
+    /// A menu is over the field (the mods' HUD is not drawn).
+    menu: bool,
+    rest: Option<Rest>,
+    /// Applied after Sora's move.
+    move_to: Option<[f32; 3]>,
+    yaw: Option<f32>,
+    /// Held each frame until changed.
+    camera: Option<CameraOverride>,
+    pose: Option<Arc<Vec<[f32; 16]>>>,
+    hud: Vec<(usize, Vec<HudDraw>)>,
+    /// Taken by the frame's presentation.
+    textures: Vec<(usize, TextureOp)>,
+    sounds: Vec<(usize, SoundOp)>,
+    /// Gone off since the last frame: their textures and voices go.
+    dropped: Vec<usize>,
+    slots: usize,
+}
+
+/// The conditions `camp_menu::field_running` checks.
+#[derive(SystemParam)]
+pub struct FieldMenus<'w> {
+    camp: Option<Res<'w, CampRes>>,
+    debug: Res<'w, DebugMenu>,
+    game_over: Option<Res<'w, game_over::GameOverRes>>,
+    tutorial: Option<Res<'w, tutorial_pause::TutorialPause>>,
+    mission: Option<Res<'w, mission_choice::MissionChoice>>,
+    settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
+impl FieldMenus<'_> {
+    fn up(&self, game: &Game) -> bool {
+        !(game.battle_rules.field_step
+            && (game.versus
+                || self.camp.as_ref().is_none_or(|c| !c.menu_up())
+                    && self.tutorial.as_ref().is_none_or(|p| !p.up())
+                    && self.mission.as_ref().is_none_or(|p| !p.up())
+                    && self.settings.as_ref().is_none_or(|g| !g.up())
+                    && (!self.debug.open || game.outfit_tour.is_some())
+                    && self.game_over.as_ref().is_none_or(|g| g.field_runs())))
+    }
+}
+
+#[derive(SystemParam)]
+pub struct Devices<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+}
+
+fn key_codes() -> [(KeyCode, u8); 90] {
+    use KeyCode::*;
+    let letters = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
+        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    let digits = [
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    ];
+    let fkeys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    let rest = [
+        ArrowUp,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        Space,
+        Enter,
+        Escape,
+        Tab,
+        Backspace,
+        ShiftLeft,
+        ShiftRight,
+        ControlLeft,
+        ControlRight,
+        AltLeft,
+        AltRight,
+        Insert,
+        Delete,
+        Home,
+        End,
+        PageUp,
+        PageDown,
+        Minus,
+        Equal,
+        BracketLeft,
+        BracketRight,
+        Semicolon,
+        Quote,
+        Comma,
+        Period,
+        Slash,
+        Backslash,
+        Backquote,
+        Numpad0,
+        Numpad1,
+        Numpad2,
+        Numpad3,
+        Numpad4,
+        Numpad5,
+        Numpad6,
+        Numpad7,
+        Numpad8,
+        Numpad9,
+    ];
+    let mut out = [(KeyA, 0u8); 90];
+    for (i, k) in letters
+        .into_iter()
+        .chain(digits)
+        .chain(fkeys)
+        .chain(rest)
+        .enumerate()
+    {
+        out[i] = (k, i as u8 + 1);
+    }
+    out
+}
+
+fn read_keys(d: &Devices) -> u128 {
+    let mut down = 0u128;
+    for (k, i) in key_codes() {
+        if d.keys.pressed(k) {
+            down |= 1 << i;
+        }
+    }
+    for (b, i) in [
+        (MouseButton::Left, 91),
+        (MouseButton::Right, 92),
+        (MouseButton::Middle, 93),
+    ] {
+        if d.mouse.pressed(b) {
+            down |= 1 << i;
+        }
+    }
+    down
+}
+
+fn read_pad(d: &Devices) -> f::Pad {
+    let Some(pad) = d.pads.iter().next() else {
+        return f::Pad::default();
+    };
+    use GamepadButton::*;
+    let buttons = [
+        South,
+        East,
+        West,
+        North,
+        LeftTrigger,
+        RightTrigger,
+        LeftTrigger2,
+        RightTrigger2,
+        Select,
+        Start,
+        LeftThumb,
+        RightThumb,
+        DPadUp,
+        DPadDown,
+        DPadLeft,
+        DPadRight,
+    ];
+    let down = buttons
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| pad.pressed(**b))
+        .fold(0u32, |m, (i, _)| m | 1 << i);
+    let axis = |a| pad.get(a).unwrap_or(0.);
+    f::Pad {
+        connected: true,
+        down,
+        pressed: 0,
+        released: 0,
+        axes: [
+            axis(GamepadAxis::LeftStickX),
+            axis(GamepadAxis::LeftStickY),
+            axis(GamepadAxis::RightStickX),
+            axis(GamepadAxis::RightStickY),
+            pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.),
+            pad.get(GamepadButton::RightTrigger2).unwrap_or(0.),
+        ],
+    }
+}
+
+fn action_of(a: Action) -> (i32, i32) {
+    match a {
+        Action::Idle => (0, -1),
+        Action::Walk | Action::LoweredWalk => (1, -1),
+        Action::Run | Action::LoweredRun => (2, -1),
+        Action::Jump => (3, -1),
+        Action::Fall => (4, -1),
+        Action::Land => (5, -1),
+        Action::Attack(i) => (6, i as i32),
+        Action::AirAttack(i) => (7, i as i32),
+        Action::Cast(i) => (8, i as i32),
+        Action::AirCast(i) => (9, i as i32),
+        Action::Hurt(i) => (10, i as i32),
+        Action::StanceSwitch => (11, -1),
+        Action::Guard => (12, -1),
+        Action::GuardRecoil => (13, -1),
+        Action::WallRecoil => (14, -1),
+        Action::Item => (15, -1),
+        Action::Drive => (16, -1),
+        Action::DriveIn => (17, -1),
+        Action::HighJump => (18, -1),
+        Action::Growth(m) => (19, m as i32),
+        Action::Scripted(m) => (20, m as i32),
+    }
+}
+
+fn cols(m: Mat4) -> [f32; 16] {
+    m.to_cols_array()
+}
+
+/// The field's tick for code mods: the snapshot, every mod's tick, and what
+/// must apply before Sora moves (control, blocked buttons, HP and MP).
+#[allow(clippy::too_many_arguments)]
+pub fn tick(
+    mut hooks: ResMut<ModHooks>,
+    mut game: ResMut<Game>,
+    devices: Devices,
+    menus: FieldMenus,
+    area: Option<Res<AreaRes>>,
+    gallery: Res<EnemyGallery>,
+    camera: Query<(&Transform, &Projection), CameraOnly>,
+    root: Query<&Transform, With<SoraRoot>>,
+    rig: Option<Res<SoraRig>>,
+    frame: Res<Ui2dFrame>,
+) {
+    if code::with(|_| ()).is_none() {
+        return;
+    }
+    let h = &mut *hooks;
+    let mut events = Vec::new();
+    // Input, with presses and releases from tick to tick.
+    let down = read_keys(&devices);
+    let keys = f::Keys {
+        down,
+        pressed: down & !h.keys,
+        released: h.keys & !down,
+    };
+    h.keys = down;
+    let mut pad = read_pad(&devices);
+    pad.pressed = pad.down & !h.pad;
+    pad.released = h.pad & !pad.down;
+    h.pad = pad.down;
+    // The field's state.
+    let loading = area.as_ref().is_some_and(|a| a.transition.is_some());
+    let menu = menus.up(&game);
+    let running = !menu && !loading;
+    let state = (if running { field::RUNNING } else { 0 })
+        | (if menu { field::MENU } else { 0 })
+        | (if loading { field::LOADING } else { 0 });
+    h.menu = menu;
+    if running != h.running {
+        h.running = running;
+        events.push(f::Event {
+            kind: event::FIELD,
+            a: running as i32,
+            ..Default::default()
+        });
+    }
+    // The area, and its collision once per area.
+    let area_view = area.as_ref().map(|a| {
+        let (w, n) = (a.current.world, a.current.area);
+        f::Area {
+            world: w,
+            area: n,
+            name: format!("{}{:02}", WORLDS.get(w as usize).unwrap_or(&"xx"), n),
+        }
+    });
+    let key = area_view.as_ref().map(|a| (a.world, a.area));
+    if h.area != Some(key) && !loading {
+        h.area = Some(key);
+        let triangles = game
+            .world
+            .mod_triangles()
+            .into_iter()
+            .map(|t| t.map(|v| v.to_array()))
+            .collect();
+        h.collision = Arc::new(Collision::new(triangles));
+        if let Some((w, n)) = key {
+            events.push(f::Event {
+                kind: event::AREA_CHANGED,
+                a: w as i32,
+                b: n as i32,
+                ..Default::default()
+            });
+        }
+    }
+    // Sora.
+    let p = &game.sora.player;
+    let v = &game.sora.vitals;
+    let position = p.position;
+    let velocity = h.position.map_or([0.; 3], |q| {
+        [position[0] - q[0], position[1] - q[1], position[2] - q[2]]
+    });
+    h.position = Some(position);
+    if let Some(rig) = rig.as_ref()
+        && h.rest
+            .as_ref()
+            .is_none_or(|r| r.0 != rig.skinning.bones.len())
+    {
+        let rest = rig
+            .skinning
+            .bind_pose(data::model_pose::PoseProfile::Legacy)
+            .map(|pose| {
+                pose.matrix_bits
+                    .iter()
+                    .map(|b| b.map(f32::from_bits))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parents = rig.skinning.bones.iter().map(|b| b.header_i32[1]).collect();
+        h.rest = Some((rig.skinning.bones.len(), Arc::new(rest), Arc::new(parents)));
+    }
+    let (action, action_detail) = action_of(p.action);
+    let (rest, parents) = h
+        .rest
+        .as_ref()
+        .map(|r| (r.1.clone(), r.2.clone()))
+        .unwrap_or_default();
+    let player = f::Player {
+        position,
+        yaw: p.yaw,
+        velocity,
+        grounded: !p.action.airborne(),
+        hp: v.hp,
+        max_hp: v.target.max_hp,
+        mp: p.mp.cur,
+        max_mp: p.mp.max,
+        level: v.level as i32,
+        action,
+        action_detail,
+        action_name: format!("{:?}", p.action),
+        root: cols(root.single().map_or(Mat4::IDENTITY, |t| t.to_matrix())),
+        bones: Arc::new(
+            game.pose_display
+                .display_bones
+                .iter()
+                .map(|m| cols(*m))
+                .collect(),
+        ),
+        rest,
+        parents,
+    };
+    if let Some(before) = h.hp
+        && player.hp < before
+    {
+        events.push(f::Event {
+            kind: event::HIT_TAKEN,
+            a: before - player.hp,
+            b: player.hp,
+            ..Default::default()
+        });
+        if player.hp <= 0 {
+            events.push(f::Event {
+                kind: event::PLAYER_KO,
+                ..Default::default()
+            });
+        }
+    }
+    h.hp = Some(player.hp);
+    // The room's enemies: the field's own Shadow (the test room's), then
+    // the area's.
+    let mut enemies = Vec::new();
+    let own = game.enemy.as_ref().filter(|rt| rt.enabled).map(|rt| {
+        let e = &rt.enemy;
+        (
+            OWN_SHADOW,
+            e.hp,
+            e.alive(),
+            e.stats.max_hp,
+            e.position,
+            e.yaw,
+            "Shadow".to_owned(),
+        )
+    });
+    let area_enemies = gallery.actors.iter().filter_map(|a| {
+        let b = a.battle.as_ref()?;
+        Some((
+            a.id as u32,
+            b.brain.hp(),
+            b.brain.alive(),
+            b.brain.pool(0).map_or(-1, |p| p.1),
+            b.brain.position(),
+            b.brain.yaw(),
+            gallery
+                .catalog
+                .entries
+                .get(a.entry)
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+        ))
+    });
+    for (id, hp, alive, max_hp, position, yaw, name) in own.into_iter().chain(area_enemies) {
+        if let Some(&(before, was_alive)) = h.enemies.get(&id) {
+            if hp < before {
+                events.push(f::Event {
+                    kind: event::HIT_DEALT,
+                    a: before - hp,
+                    b: id as i32,
+                    ..Default::default()
+                });
+            }
+            if was_alive && !alive {
+                events.push(f::Event {
+                    kind: event::ENEMY_DEFEATED,
+                    b: id as i32,
+                    ..Default::default()
+                });
+            }
+        }
+        h.enemies.insert(id, (hp, alive));
+        enemies.push(f::Enemy {
+            id,
+            alive,
+            hp,
+            max_hp,
+            position,
+            yaw,
+            name,
+        });
+    }
+    if h.enemies.len() > enemies.len() * 2 + 64 {
+        let live: std::collections::HashSet<u32> = enemies.iter().map(|e| e.id).collect();
+        h.enemies.retain(|id, _| live.contains(id));
+    }
+    let camera = camera.single().ok().map(|(t, proj)| f::Camera {
+        matrix: cols(t.to_matrix()),
+        fov: match proj {
+            Projection::Perspective(p) => p.fov,
+            _ => 0.,
+        },
+    });
+    let widen = frame.widen.max(1.);
+    let snapshot = Arc::new(Snapshot {
+        tick: game.tick,
+        field: state,
+        keys,
+        pad,
+        player: Some(player),
+        camera,
+        area: area_view,
+        collision: h.collision.clone(),
+        enemies,
+        events,
+        canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
+    });
+    // Every mod's tick, then their requests merged in list order.
+    let mut merged = Requests::default();
+    let mut hud = Vec::new();
+    let mut slots = 0;
+    code::with(|rt| {
+        rt.tick(&snapshot);
+        slots = rt.slots.len();
+        for (slot, r) in rt.requests() {
+            merged.lock |= r.lock;
+            merged.block |= r.block;
+            merged.hide_hud |= r.hide_hud;
+            if r.camera.is_some() {
+                merged.camera = r.camera;
+            }
+            if r.pose.is_some() {
+                merged.pose = r.pose.clone();
+            }
+            merged.position = r.position.or(merged.position);
+            merged.yaw = r.yaw.or(merged.yaw);
+            merged.hp = r.hp.or(merged.hp);
+            merged.mp = r.mp.or(merged.mp);
+            hud.push((slot, r.hud.clone()));
+            h.textures.extend(
+                std::mem::take(&mut r.textures)
+                    .into_iter()
+                    .map(|t| (slot, t)),
+            );
+            h.sounds
+                .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
+        }
+        for (i, s) in rt.slots.iter().enumerate() {
+            if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
+                h.dropped.push(i);
+            }
+        }
+    });
+    h.slots = slots;
+    h.hud = hud;
+    h.camera = merged.camera;
+    h.pose = merged.pose;
+    h.move_to = merged.position.filter(|_| running);
+    h.yaw = merged.yaw.filter(|_| running);
+    code::set_gate(merged.lock, merged.block);
+    code::set_hide_hud(merged.hide_hud);
+    // This tick's presses of blocked buttons do not reach Sora.
+    let q = &mut game.input_queues;
+    if code::blocked(block::ATTACK) {
+        q.attack_queued = false;
+    }
+    if code::blocked(block::JUMP) {
+        q.jump_queued = false;
+    }
+    if code::blocked(block::GUARD) {
+        q.guard_queued = false;
+    }
+    if code::blocked(block::REACTION) {
+        q.rc_queued = false;
+    }
+    if code::blocked(block::COMMANDS) {
+        q.shortcut_queued = 0;
+    }
+    if let Some(hp) = merged.hp {
+        let max = game.sora.vitals.target.max_hp.max(1);
+        game.sora.vitals.hp = hp.min(max);
+    }
+    if let Some(mp) = merged.mp {
+        let mp = mp.min(game.sora.player.mp.max);
+        game.sora.player.mp.cur = mp;
+    }
+}
+
+/// After Sora's move: a mod's position and facing for him.
+pub fn after_move(mut hooks: ResMut<ModHooks>, mut game: ResMut<Game>) {
+    if let Some(p) = hooks.move_to.take() {
+        game.sora.player.position = p;
+    }
+    if let Some(y) = hooks.yaw.take() {
+        game.sora.player.yaw = y;
+    }
+}
+
+/// A mod's camera in place of the game's, every frame it holds one.
+pub fn camera(
+    hooks: Res<ModHooks>,
+    mut camera: Query<(&mut Transform, &mut Projection), CameraOnly>,
+) {
+    let Some(over) = hooks.camera else { return };
+    let Ok((mut t, mut proj)) = camera.single_mut() else {
+        return;
+    };
+    let fov = match over {
+        CameraOverride::Look { eye, target, fov } => {
+            let (eye, target) = (Vec3::from_array(eye), Vec3::from_array(target));
+            if eye.distance_squared(target) > 1e-6 {
+                *t = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+            }
+            fov
+        }
+        CameraOverride::Matrix { matrix, fov } => {
+            *t = Transform::from_matrix(Mat4::from_cols_array(&matrix));
+            fov
+        }
+    };
+    if let Projection::Perspective(p) = proj.as_mut() {
+        p.fov = fov;
+    }
+}
+
+/// A mod's pose for Sora, over the game's (GPU-skinned bodies).
+pub fn pose(hooks: Res<ModHooks>, mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>) {
+    let Some(pose) = hooks.pose.as_ref() else {
+        return;
+    };
+    if let Ok(mut skin) = skins.single_mut()
+        && skin.matrices.len() == pose.len()
+    {
+        for (m, p) in skin.matrices.iter_mut().zip(pose.iter()) {
+            *m = Mat4::from_cols_array(p);
+        }
+        skin.revision = skin.revision.wrapping_add(1);
+    }
+}
+
+#[derive(Component)]
+pub struct ModHudMesh;
+
+/// What the HUD presentation keeps: the mods' textures, their meshes and
+/// the text painter; the mods' sounds.
+#[derive(Default)]
+pub struct HudState {
+    white: Option<Handle<Image>>,
+    textures: HashMap<(usize, u32), Handle<Image>>,
+    materials: HashMap<(AssetId<Image>, u8), Handle<LayoutMaterial>>,
+    meshes: Vec<(Entity, Handle<Mesh>)>,
+    paint: Option<Paint>,
+    paint_failed: bool,
+    clips: HashMap<(usize, u32), audio::Clip>,
+    stream_set: bool,
+}
+
+fn rgba(c: u32) -> [f32; 4] {
+    let b = |s: u32| ((c >> s) & 0xff) as f32 / 255.;
+    [b(24), b(16), b(8), b(0)]
+}
+
+fn image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// The mods' HUD (their triangles on the 2D layer, under its menus; their
+/// text over those) and their sounds.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut hooks: ResMut<ModHooks>,
+    mut state: Local<HudState>,
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<LayoutMaterial>>,
+    mut frame: ResMut<Ui2dFrame>,
+    mut shown: Query<&mut Visibility, With<ModHudMesh>>,
+    audio: Option<Res<Audio>>,
+) {
+    let st = &mut *state;
+    let h = &mut *hooks;
+    // Mods turned off: their textures and sounds go.
+    for slot in std::mem::take(&mut h.dropped) {
+        st.textures.retain(|(s, _), _| *s != slot);
+        st.clips.retain(|(s, _), _| *s != slot);
+    }
+    for (slot, op) in std::mem::take(&mut h.textures) {
+        match op {
+            TextureOp::Put {
+                id,
+                width,
+                height,
+                rgba,
+            } => {
+                let handle = images.add(image(width, height, (*rgba).clone()));
+                st.textures.insert((slot, id), handle);
+            }
+            TextureOp::Delete(id) => {
+                st.textures.remove(&(slot, id));
+            }
+        }
+    }
+    // Sounds.
+    let mixer = audio
+        .as_ref()
+        .and_then(|a| a.output.as_ref())
+        .map(|o| o.mixer.clone());
+    if let Some(mixer) = mixer.as_ref()
+        && let Ok(mut m) = mixer.lock()
+    {
+        for (slot, op) in std::mem::take(&mut h.sounds) {
+            match op {
+                SoundOp::Create {
+                    id,
+                    channels,
+                    rate,
+                    samples,
+                    looped,
+                } => {
+                    st.clips.insert(
+                        (slot, id),
+                        audio::Clip {
+                            channels,
+                            rate,
+                            samples,
+                            loop_frames: looped,
+                            bus: 0,
+                        },
+                    );
+                }
+                SoundOp::Play {
+                    id,
+                    voice,
+                    gain,
+                    pitch,
+                    pan,
+                } => {
+                    if let Some(clip) = st.clips.get(&(slot, id)) {
+                        let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
+                        let pan = [(1. - pan).min(1.), (1. + pan).min(1.)];
+                        m.play_panned(clip.clone(), key, gain, pitch, pan);
+                    }
+                }
+                SoundOp::Stop(voice) => {
+                    m.stop(VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff));
+                }
+            }
+        }
+        // The mods' streams, mixed over the room's voices while nothing
+        // else (a cutscene's sound) holds the stream.
+        if h.slots > 0 && (!st.stream_set || !m.has_stream()) && !m.has_stream() {
+            let streams = code::with(|rt| {
+                rt.slots
+                    .iter()
+                    .map(|s| s.stream.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+            m.set_stream(Some(Box::new(move |out: &mut [f32]| {
+                for s in &streams {
+                    if let Ok(mut s) = s.lock() {
+                        s.mix_into(out);
+                    }
+                }
+            })));
+            st.stream_set = true;
+        }
+    } else {
+        h.sounds.clear();
+    }
+    // While a menu is over the field, the mods' HUD is not drawn.
+    let hidden = h.menu;
+    // Every draw as (texture, blend, vertices in the 2D layer's space).
+    let white = st
+        .white
+        .get_or_insert_with(|| images.add(image(4, 4, vec![255; 64])))
+        .clone();
+    let (sx, sy) = (WIDE_WIDTH / 1280., HEIGHT / 720.);
+    let mut runs: Vec<Run> = Vec::new();
+    let push = |runs: &mut Vec<Run>, image: Handle<Image>, blend: u8, v: &[Corner]| match runs
+        .last_mut()
+    {
+        Some(r) if r.0 == image && r.1 == blend => r.2.extend_from_slice(v),
+        _ => runs.push((image, blend, v.to_vec())),
+    };
+    let mut glyphs: Vec<(usize, data::sprite_sequence::Quad)> = Vec::new();
+    for (slot, draws) in h.hud.iter().filter(|_| !hidden) {
+        for d in draws {
+            match d {
+                HudDraw::Triangles {
+                    texture,
+                    blend,
+                    vertices,
+                } => {
+                    let image = if *texture == 0 {
+                        white.clone()
+                    } else {
+                        match st.textures.get(&(*slot, *texture)) {
+                            Some(t) => t.clone(),
+                            None => continue,
+                        }
+                    };
+                    let corners: Vec<Corner> = vertices
+                        .iter()
+                        .map(|v| {
+                            (
+                                [(v.x - 640.) * sx, (360. - v.y) * sy],
+                                [v.u, v.v],
+                                rgba(v.rgba),
+                            )
+                        })
+                        .collect();
+                    push(&mut runs, image, *blend, &corners);
+                }
+                HudDraw::Text {
+                    x,
+                    y,
+                    size,
+                    rgba: c,
+                    align,
+                    face,
+                    text,
+                } => {
+                    // Text through the painter the launcher and settings
+                    // use; its glyph quads are taken back out of the 2D
+                    // layer's list and drawn here, in the mod's order.
+                    if st.paint.is_none() && !st.paint_failed {
+                        match Paint::new(&mut images, &mut frame) {
+                            Ok(p) => st.paint = Some(p),
+                            Err(e) => {
+                                eprintln!("Code mods' text cannot be drawn: {e}");
+                                st.paint_failed = true;
+                            }
+                        }
+                    }
+                    let Some(paint) = st.paint.as_mut() else {
+                        continue;
+                    };
+                    let face = match face {
+                        1 => Face::Heading,
+                        2 => Face::Plain,
+                        3 => Face::Bold,
+                        4 => Face::Mono,
+                        _ => Face::Body,
+                    };
+                    let c = rgba(*c);
+                    let start = frame.draws.len();
+                    paint.text(&mut frame, face, *size, [*x, *y], *align, text, [c, c], 0.);
+                    // An empty run keeps the text's place in the order.
+                    runs.push((Handle::default(), 0, Vec::new()));
+                    let at = runs.len() - 1;
+                    for (_, quads) in frame.draws.drain(start..) {
+                        glyphs.extend(quads.into_iter().map(|q| (at, q)));
+                    }
+                }
+            }
+        }
+    }
+    // The glyph atlas as it stands after this frame's new glyphs.
+    if let Some(paint) = st.paint.as_mut() {
+        paint.flush(&mut images, &mut frame);
+        if let Some(sheet) = frame.sheets.get(paint.atlas_sheet()) {
+            let [w, h] = sheet.size.map(|v| v as f32);
+            for (at, q) in glyphs {
+                let [u0, v0, u1, v1] = q.uv.map(|v| v as f32);
+                let corner = |k: usize| -> Corner {
+                    let [x, y] = q.corners[k];
+                    (
+                        [x - LAYOUT_CENTRE_X, HEIGHT / 2. - y],
+                        [
+                            if k.is_multiple_of(2) { u0 / w } else { u1 / w },
+                            if k < 2 { v0 / h } else { v1 / h },
+                        ],
+                        q.colors[k],
+                    )
+                };
+                let run = &mut runs[at];
+                run.0 = sheet.image.clone();
+                run.2.extend([0, 1, 2, 1, 3, 2].map(corner));
+            }
+        }
+    }
+    runs.retain(|r| !r.2.is_empty());
+    for (i, (texture, blend, corners)) in runs.iter().enumerate() {
+        let positions: Vec<[f32; 3]> = corners.iter().map(|c| [c.0[0], c.0[1], 0.]).collect();
+        let uvs: Vec<[f32; 2]> = corners.iter().map(|c| c.1).collect();
+        let colors: Vec<[f32; 4]> = corners.iter().map(|c| c.2).collect();
+        let indices: Vec<u32> = (0..corners.len() as u32).collect();
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices));
+        let material = st
+            .materials
+            .entry((texture.id(), *blend))
+            .or_insert_with(|| {
+                materials.add(LayoutMaterial {
+                    texture: texture.clone(),
+                    blend: *blend,
+                    srgb_source: false,
+                })
+            })
+            .clone();
+        // Over the whole 2D layer (its own draws stack upward from z 0).
+        let z = MOD_HUD_Z + i as f32 * 0.001;
+        match st.meshes.get(i) {
+            Some((entity, handle)) => {
+                if let Some(mut m) = meshes.get_mut(handle) {
+                    *m = mesh;
+                }
+                commands.entity(*entity).insert((
+                    MeshMaterial2d(material),
+                    Transform::from_xyz(0., 0., z),
+                    Visibility::Visible,
+                ));
+            }
+            None => {
+                let handle = meshes.add(mesh);
+                let entity = commands
+                    .spawn((
+                        ModHudMesh,
+                        Mesh2d(handle.clone()),
+                        MeshMaterial2d(material),
+                        Transform::from_xyz(0., 0., z),
+                        Visibility::Visible,
+                        RenderLayers::layer(visual::overlay::LAYER),
+                    ))
+                    .id();
+                st.meshes.push((entity, handle));
+            }
+        }
+    }
+    for (entity, _) in st.meshes.iter().skip(runs.len()) {
+        if let Ok(mut v) = shown.get_mut(*entity) {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+    // Materials of textures gone (a mod off, an atlas replaced).
+    if st.materials.len() > 256 {
+        let live: std::collections::HashSet<AssetId<Image>> =
+            runs.iter().map(|r| r.0.id()).collect();
+        st.materials.retain(|(id, _), _| live.contains(id));
+    }
+}
+
+/// The room's systems for code mods (added by `room_systems`).
+pub fn add(app: &mut crate::host::PartApp) {
+    use super::RoomSet;
+    app.init_resource::<ModHooks>()
+        .add_systems(
+            FixedUpdate,
+            (
+                tick.after(RoomSet::ReadPad).before(RoomSet::CampTick),
+                after_move
+                    .after(RoomSet::SoraMove)
+                    .before(RoomSet::SummonTick),
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
+                pose.after(RoomSet::Present).before(RoomSet::Finish),
+                present.after(RoomSet::Finish).before(RoomSet::GameSettings),
+            ),
+        )
+        .add_systems(Last, stop_on_exit);
+}
+
+/// The window closing: each mod's `kh2_stop`.
+fn stop_on_exit(mut exits: MessageReader<AppExit>) {
+    if exits.read().next().is_some() {
+        code::stop();
+    }
+}

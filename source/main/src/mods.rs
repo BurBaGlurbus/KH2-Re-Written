@@ -31,6 +31,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod code;
 pub mod creator;
 pub mod openkh;
 pub mod pcpatch;
@@ -123,6 +124,8 @@ pub struct Mod {
     pub enemies: Vec<(u16, u16)>,
     /// Users' own models the mod's item recipes give items.
     pub models: Vec<ItemModel>,
+    /// Its program, when it is a code mod (`code`).
+    pub code: Option<Box<code::CodeMod>>,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
 }
@@ -152,6 +155,9 @@ impl Entry {
 pub struct State {
     #[serde(default)]
     pub enabled: BTreeMap<String, bool>,
+    /// The files chosen for code mods' `needs`: mod id -> need id -> path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs: BTreeMap<String, BTreeMap<String, PathBuf>>,
 }
 
 impl State {
@@ -314,11 +320,13 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().ok()?.is_dir();
-            // The folder's own notes, hidden files and the exports are not
-            // mods.
+            // The folder's own notes, hidden files, the exports and code
+            // mods' caches (there when the data folder is the mods folder)
+            // are not mods.
             let skip = name.starts_with('.')
                 || name.to_ascii_lowercase().starts_with("readme")
-                || (is_dir && name.eq_ignore_ascii_case(EXPORTED));
+                || (is_dir && name.eq_ignore_ascii_case(EXPORTED))
+                || (is_dir && name.eq_ignore_ascii_case(code::CACHE_FOLDER));
             (!skip).then(|| (name, e.path(), is_dir))
         })
         .collect();
@@ -616,6 +624,7 @@ fn read_mod(
     let items = creator::read_items(&name, contents, &mut warnings);
     let enemies = creator::read_enemies(&name, contents, &mut warnings);
     let models = creator::read_models(&name, contents, &mut warnings);
+    let code = code::read(map, contents, &mut warnings);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -634,6 +643,7 @@ fn read_mod(
         items,
         enemies,
         models,
+        code,
         warnings,
     }))
 }
@@ -1157,6 +1167,7 @@ pub fn apply_at_start(unattended: bool) {
         );
     }
     data::mod_files::set(Some(files));
+    code::start(&entries, &state);
     let _ = APPLIED.set(names);
 }
 

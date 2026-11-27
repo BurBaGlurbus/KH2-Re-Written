@@ -14,7 +14,10 @@
 //! were applied as the game started, so leaving after a change asks to
 //! restart; without one the change waits for the next start. Insert (the
 //! pad's Start) on a mod kept as a folder packs it into a `.kh2mod` in the
-//! mods folder's `exported` folder, on a thread, and shows it.
+//! mods folder's `exported` folder, on a thread, and shows it. A code mod
+//! (docs/modding) also shows its license and source as written, the groups
+//! it uses, its limits, whether it runs, and the files it needs; Right picks
+//! the next of those files.
 use super::{Entry, Mod, State};
 use crate::game_settings::title_host::TitleHost;
 use crate::game_settings::{self, GameSettings, Host, Press};
@@ -108,6 +111,11 @@ pub struct ModsMenu {
     /// news (an export is running, or done).
     note: Option<(String, bool)>,
     export: Option<Export>,
+    /// A code mod's need being chosen: the mod, the need and the picker.
+    picking: Option<(String, String, crate::launcher::folder_dialog::Picker)>,
+    /// A need was chosen this time the screen was up (applies at the next
+    /// start).
+    needs_changed: bool,
     script_next: usize,
     repeat: game_settings::Repeat,
 }
@@ -135,6 +143,8 @@ impl ModsMenu {
             logos: HashMap::new(),
             note: None,
             export: None,
+            picking: None,
+            needs_changed: false,
             script_next: 0,
             repeat: Default::default(),
         }
@@ -185,8 +195,19 @@ impl ModsMenu {
         now.sort_unstable();
         let mut then: Vec<&str> = super::applied().iter().map(|(id, _)| id.as_str()).collect();
         then.sort_unstable();
-        now != then
+        now != then || self.needs_changed
     }
+}
+
+/// The need Right picks next for a code mod: the first not chosen yet,
+/// else the first.
+fn next_need<'a>(m: &ModsMenu, e: &'a Mod) -> Option<&'a code_mods::Need> {
+    let needs = &e.code.as_ref()?.spec.needs;
+    let chosen = m.state.needs.get(&e.id);
+    needs
+        .iter()
+        .find(|n| chosen.is_none_or(|c| !c.contains_key(&n.id)))
+        .or(needs.first())
 }
 
 /// The names in the mods folder, sorted (a cheap look for changes).
@@ -355,8 +376,62 @@ pub fn tick(
         }
     }
 
+    // A need's file chosen (or the picker closed).
+    if let Some((id, need, picker)) = &m.picking
+        && let Some(answer) = picker.take()
+    {
+        let (id, need) = (id.clone(), need.clone());
+        m.picking = None;
+        if let Some(path) = answer {
+            m.state
+                .needs
+                .entry(id.clone())
+                .or_default()
+                .insert(need.clone(), path.clone());
+            m.needs_changed = true;
+            m.note = Some(match super::save_state(&m.data_dir, &m.state) {
+                Ok(()) => (
+                    format!(
+                        "Chosen: {}. The mod reads it from the next start.",
+                        path.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    ),
+                    false,
+                ),
+                Err(e) => (format!("Your choice could not be saved: {e}."), true),
+            });
+            host.event(serde_json::json!({"event":"mod_need_chosen","tick":tick,
+                "mod":id,"need":need}));
+        }
+    }
+
     let rows = m.rows();
-    if (p.up || p.down) && rows > 1 {
+    if p.right
+        && m.picking.is_none()
+        && let Some(Entry::Mod(chosen)) = m.entries.get(m.cursor)
+        && let Some(need) = next_need(m, chosen)
+    {
+        use crate::launcher::folder_dialog;
+        if folder_dialog::AVAILABLE && !m.unattended {
+            let title = format!("{}: {}", chosen.name, need.title);
+            let picker = if need.folder {
+                folder_dialog::open(&title, None)
+            } else {
+                folder_dialog::open_file_named(&title, None, "All files", &["*"])
+            };
+            m.picking = Some((chosen.id.clone(), need.id.clone(), picker));
+            menu.play(Cue::Decide);
+        } else {
+            m.note = Some((
+                format!(
+                    "Write the path of \"{}\" into mods.json (docs/modding/tutorial.md says how).",
+                    need.title
+                ),
+                true,
+            ));
+            menu.play(Cue::Refused);
+        }
+    } else if (p.up || p.down) && rows > 1 {
         m.cursor = if p.down {
             (m.cursor + 1) % rows
         } else {
@@ -634,6 +709,9 @@ fn details(
     if e.openkh {
         files.push_str("      OpenKH mod");
     }
+    if e.code.is_some() {
+        files.push_str("      Code mod");
+    }
     if !e.packed {
         files.push_str("      Folder");
     }
@@ -646,10 +724,19 @@ fn details(
         y = paragraph(art, f, &e.description, 14., WHITE, left, y) + 6.;
     }
     let mut warnings = e.warnings.clone();
+    if let Some(code) = &e.code {
+        y = code_details(m, e, code, art, f, left, y);
+        warnings.extend(
+            code.spec
+                .problems
+                .iter()
+                .map(|p| format!("Its code is not run: {p}")),
+        );
+    }
     if let Some(Err(why)) = logo {
         warnings.push(format!("The logo could not be shown: {why}."));
     }
-    if e.files.is_empty() && e.edits.is_empty() {
+    if e.files.is_empty() && e.edits.is_empty() && e.code.is_none() {
         warnings.push(if e.openkh {
             "Nothing of it can be applied here, so it changes nothing.".to_owned()
         } else {
@@ -668,6 +755,90 @@ fn details(
     for w in warnings {
         y = paragraph(art, f, &w, 12., WARN, left, y) + 2.;
     }
+}
+
+/// A code mod's lines: license and source as written, what it uses, its
+/// limits, the files it needs and whether it runs. The next line's top.
+fn code_details(
+    m: &ModsMenu,
+    e: &Mod,
+    code: &super::code::CodeMod,
+    art: &Art,
+    f: &mut Ui2dFrame,
+    left: f32,
+    mut y: f32,
+) -> f32 {
+    let s = &code.spec;
+    let mut said = Vec::new();
+    if !s.license.is_empty() {
+        said.push(format!("License: {}", s.license));
+    }
+    if !s.source.is_empty() {
+        said.push(format!("Source: {}", s.source));
+    }
+    if !said.is_empty() {
+        y = paragraph(art, f, &said.join("      "), 12., DIM, left, y) + 2.;
+    }
+    let uses: Vec<&str> = s.groups().map(|g| g.meaning()).collect();
+    if !uses.is_empty() {
+        y = paragraph(
+            art,
+            f,
+            &format!("It may {}.", uses.join(", ")),
+            12.,
+            WHITE,
+            left,
+            y,
+        ) + 2.;
+    }
+    let l = s.limits;
+    if l != code_mods::Limits::DEFAULT {
+        let line = format!(
+            "Limits: {} MB memory, {} ms a tick, {} MB cache.",
+            l.memory_mb, l.tick_ms, l.cache_mb
+        );
+        y = paragraph(art, f, &line, 12., DIM, left, y) + 2.;
+    }
+    let chosen = m.state.needs.get(&e.id);
+    for n in &s.needs {
+        let line = match chosen.and_then(|c| c.get(&n.id)) {
+            Some(p) => format!(
+                "Needs {}: {}",
+                n.title,
+                p.file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            ),
+            None => format!(
+                "Needs {} (your own copy): press Right to choose it. {}",
+                n.title, n.why
+            ),
+        };
+        let colour = if chosen.is_some_and(|c| c.contains_key(&n.id)) {
+            WHITE
+        } else {
+            WARN
+        };
+        y = paragraph(art, f, &line, 12., colour, left, y) + 2.;
+    }
+    let status = super::code::statuses()
+        .into_iter()
+        .find(|(id, _)| *id == e.id)
+        .map(|(_, s)| s);
+    let (line, colour) = match status {
+        Some(code_mods::Status::Starting) => ("Starting...".to_owned(), DIM),
+        Some(code_mods::Status::Running { mean_ms, .. }) => {
+            (format!("Running ({mean_ms:.1} ms a tick)."), GOLD)
+        }
+        Some(code_mods::Status::Off(why)) => (format!("Turned off: {why}"), WARN),
+        None if m.state.on(e) && s.problems.is_empty() => {
+            ("Runs from the next start.".to_owned(), DIM)
+        }
+        None => (String::new(), DIM),
+    };
+    if !line.is_empty() {
+        y = paragraph(art, f, &line, 12., colour, left, y) + 2.;
+    }
+    y
 }
 
 /// The screen: the overlay's background and list frame, the mods as rows,
@@ -882,6 +1053,14 @@ pub fn draw(
     }
     let hints = match (m.ask.is_some(), m.entries.get(m.cursor)) {
         (true, _) => "Enter  Decide      Esc  Back",
+        (_, Some(Entry::Mod(e)))
+            if e.code.as_ref().is_some_and(|c| !c.spec.needs.is_empty()) && !e.packed =>
+        {
+            "Enter  On / Off      Right  Choose file      Insert  Export      Esc  Back"
+        }
+        (_, Some(Entry::Mod(e))) if e.code.as_ref().is_some_and(|c| !c.spec.needs.is_empty()) => {
+            "Enter  On / Off      Right  Choose file      Esc  Back"
+        }
         (_, Some(Entry::Mod(e))) if !e.packed => {
             "Enter  On / Off      Insert  Export .kh2mod      Esc  Back"
         }

@@ -1823,7 +1823,8 @@ pub fn simulate(
         lock_on(&mut game, &gallery, &mut targeting, attack, tick);
     // An outside driver: a hold, a bench, a script, two more buttons.
     let room_hooks = hooks();
-    let frozen = (room_hooks.frozen)(&game);
+    // A code mod's control lock counts as a hold (mod_hooks.rs).
+    let frozen = (room_hooks.frozen)(&game) || crate::mods::code::gate().0;
     let drive = (room_hooks.drive)(&mut game, tick);
     let bench = drive.bench;
     let (direction, attack, jump, guard) = match bench {
@@ -1845,16 +1846,19 @@ pub fn simulate(
         shotlock: drive.buttons.shotlock && !frozen,
         flow: drive.buttons.flow && !frozen,
     };
+    let blocked = |bit| crate::mods::code::blocked(bit);
+    use code_mods::frame::block;
+    let move_blocked = blocked(block::MOVE);
     let input = Input {
-        direction: if frozen {
+        direction: if frozen || move_blocked {
             [0.; 2]
         } else {
             direction.to_array()
         },
-        jump: jump && !frozen,
+        jump: jump && !frozen && !blocked(block::JUMP),
         jump_up: jump_up && !frozen,
-        attack: attack && !frozen,
-        guard: guard && !frozen,
+        attack: attack && !frozen && !blocked(block::ATTACK),
+        guard: guard && !frozen && !blocked(block::GUARD),
         // Square held (logical 0x200).
         guard_held: !frozen
             && (game.unattended.autoplay.is_none() && game.input_queues.pad.held & 0x200 != 0
@@ -1866,7 +1870,7 @@ pub fn simulate(
         target_shape: shapes.first().copied(),
         nearby,
         probe_blocked: false,
-        stick_up: !frozen && stick_up,
+        stick_up: !frozen && !move_blocked && stick_up,
     };
     // L1 + face button: the shortcut's command (a spell's level-1 command id
     // stands for the spell of its magic type, FUN_1403b68b0). Unattended
@@ -1891,8 +1895,9 @@ pub fn simulate(
     } else {
         (cast.or(menu_cast), menu_item)
     };
-    let cast = cast.filter(|_| !frozen);
-    let menu_item = menu_item.filter(|_| !frozen);
+    let commands_blocked = blocked(block::COMMANDS);
+    let cast = cast.filter(|_| !frozen && !commands_blocked);
+    let menu_item = menu_item.filter(|_| !frozen && !commands_blocked);
     // Spells and items a form disables are refused (FUN_1403b6cb0).
     let (cast, menu_item) = match game.drive.as_ref() {
         Some(d) => (

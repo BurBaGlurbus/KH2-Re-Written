@@ -1,0 +1,491 @@
+//! Code mods: WebAssembly programs carried in a `.kh2mod` and run in a
+//! sandbox (docs/modding/code-mods-design.md). A mod sees only host API v1
+//! (`api`): the tick's snapshot in, requests out. It has no file system, no
+//! network, no clock and no other program; a trap, an overrun of its time
+//! or its memory turns it off for the session and the game goes on.
+//!
+//! The game makes a [`Snapshot`] each field tick, hands it to
+//! [`Runtime::tick`], and applies each running mod's [`Requests`]. Nothing
+//! here knows the engine. [rewrite design: the original has no mods]
+
+mod api;
+mod cache;
+pub mod collision;
+pub mod frame;
+mod spec;
+
+pub use api::{FUNCTIONS, group_of};
+pub use collision::Collision;
+pub use frame::{Requests, Snapshot};
+pub use spec::{API_VERSION, CodeSpec, Group, Limits, MODULE_LIMIT, Need, read};
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
+
+/// A bad argument.
+pub const ERR_ARG: i32 = -1;
+/// Nothing to give now (no field, no player).
+pub const ERR_NONE: i32 = -2;
+/// Past a limit.
+pub const ERR_LIMIT: i32 = -3;
+/// Not there (a file, a texture, a need not chosen).
+pub const ERR_MISSING: i32 = -4;
+/// Reading or writing a file failed.
+pub const ERR_IO: i32 = -5;
+
+/// A mod's streamed sound: stereo 48 kHz frames, filled by the mod each
+/// tick and drained by the mixer.
+#[derive(Default)]
+pub struct Stream {
+    samples: VecDeque<f32>,
+}
+
+impl Stream {
+    pub fn queued(&self) -> usize {
+        self.samples.len() / 2
+    }
+    fn room(&self) -> usize {
+        api::STREAM_FRAMES.saturating_sub(self.queued())
+    }
+    fn push(&mut self, samples: impl Iterator<Item = f32>) {
+        self.samples
+            .extend(samples.map(|s| if s.is_finite() { s.clamp(-1., 1.) } else { 0. }));
+    }
+    /// Adds what is queued to `out` (interleaved stereo); silence after.
+    pub fn mix_into(&mut self, out: &mut [f32]) {
+        for o in out.iter_mut() {
+            match self.samples.pop_front() {
+                Some(s) => *o += s,
+                None => break,
+            }
+        }
+    }
+}
+
+/// A code mod's state inside its store.
+pub struct Host {
+    limits: StoreLimits,
+    name: String,
+    snapshot: Arc<Snapshot>,
+    events: VecDeque<frame::Event>,
+    req: Requests,
+    cache: cache::Cache,
+    needs: Vec<(Need, Option<PathBuf>)>,
+    open_needs: HashMap<PathBuf, std::fs::File>,
+    bindings: Vec<(String, Option<i32>, Option<i32>)>,
+    textures: HashMap<u32, (u32, u32)>,
+    next_texture: u32,
+    sounds: u32,
+    sound_samples: usize,
+    next_voice: u32,
+    stream: Arc<Mutex<Stream>>,
+    seed: u64,
+    /// Lines logged in the current second of ticks, and that second.
+    log_count: (u64, u32),
+}
+
+impl Host {
+    fn log(&mut self, level: i32, text: &str) {
+        let second = self.snapshot.tick / 60;
+        if self.log_count.0 != second {
+            self.log_count = (second, 0);
+        }
+        self.log_count.1 += 1;
+        if self.log_count.1 > api::LOG_PER_SECOND {
+            if self.log_count.1 == api::LOG_PER_SECOND + 1 {
+                eprintln!("[mod {}] (more lines this second left out)", self.name);
+            }
+            return;
+        }
+        let kind = match level {
+            0 => "debug",
+            1 => "info",
+            2 => "warning",
+            _ => "error",
+        };
+        let text: String = text.chars().take(api::LOG_CHARS).collect();
+        eprintln!("[mod {}] {kind}: {text}", self.name);
+    }
+
+    /// The chosen file for need `id` (or `id/<path>` inside a folder need).
+    fn need_path(&self, id: &str) -> Result<PathBuf, i32> {
+        let (head, rest) = match id.split_once('/') {
+            Some((h, r)) => (h, Some(r)),
+            None => (id, None),
+        };
+        let Some((need, chosen)) = self.needs.iter().find(|(n, _)| n.id == head) else {
+            return Err(ERR_ARG);
+        };
+        let Some(chosen) = chosen else {
+            return Err(ERR_MISSING);
+        };
+        match (need.folder, rest) {
+            (false, None) => Ok(chosen.clone()),
+            (true, Some(rest)) => cache::plain_path(rest)
+                .map(|p| chosen.join(p))
+                .ok_or(ERR_ARG),
+            _ => Err(ERR_ARG),
+        }
+    }
+}
+
+/// Where a mod is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// Compiling, or in `kh2_init`.
+    Starting,
+    Running {
+        /// Mean and worst time of a tick over the last second, ms.
+        mean_ms: f32,
+        worst_ms: f32,
+    },
+    /// Turned off for the session, and why.
+    Off(String),
+}
+
+/// What the game hands the runtime for one enabled code mod.
+pub struct ModStart {
+    pub id: String,
+    pub name: String,
+    pub wasm: Vec<u8>,
+    pub spec: CodeSpec,
+    /// Its private cache folder.
+    pub cache: PathBuf,
+    /// Each need's chosen file or folder (None: not chosen yet).
+    pub needs: Vec<(Need, Option<PathBuf>)>,
+}
+
+struct Running {
+    store: Store<Host>,
+    tick: TypedFunc<(), ()>,
+    stop: Option<TypedFunc<(), ()>>,
+    tick_ms: u32,
+    times: VecDeque<f32>,
+}
+
+enum State {
+    Starting(mpsc::Receiver<Result<Running, String>>),
+    Running(Box<Running>),
+    Off,
+}
+
+pub struct Slot {
+    pub id: String,
+    pub name: String,
+    pub status: Status,
+    pub stream: Arc<Mutex<Stream>>,
+    state: State,
+}
+
+/// Every enabled code mod, for the session.
+pub struct Runtime {
+    pub slots: Vec<Slot>,
+}
+
+/// Epochs per second: the watchdog advances one each millisecond.
+const EPOCHS_PER_MS: u64 = 1;
+/// `kh2_stop`'s time.
+const STOP_MS: u64 = 100;
+
+fn engine() -> &'static Engine {
+    static ENGINE: std::sync::OnceLock<Engine> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config).expect("the code mod engine's settings are valid");
+        // The watchdog: advances the epoch by the milliseconds passed, so a
+        // coarse sleep still counts real time.
+        let watched = engine.clone();
+        std::thread::Builder::new()
+            .name("code-mod watchdog".into())
+            .spawn(move || {
+                let start = Instant::now();
+                let mut counted = 0u64;
+                loop {
+                    std::thread::sleep(Duration::from_millis(1));
+                    let now = start.elapsed().as_millis() as u64 * EPOCHS_PER_MS;
+                    while counted < now {
+                        watched.increment_epoch();
+                        counted += 1;
+                    }
+                }
+            })
+            .expect("the code mod watchdog starts");
+        engine
+    })
+}
+
+/// Why a module cannot run with the permissions it lists (checked before
+/// it is instantiated).
+pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
+    for import in module.imports() {
+        let (m, name) = (import.module(), import.name());
+        if m != "kh2" {
+            return Err(format!(
+                "It imports \"{m}.{name}\": a code mod may only use this game's \"kh2\" functions \
+                 (build it for wasm32-unknown-unknown, with no WASI)."
+            ));
+        }
+        match api::group_of(name) {
+            None => {
+                return Err(format!(
+                    "It uses \"{name}\", which host API {API_VERSION} does not have."
+                ));
+            }
+            Some(g) if !spec.allows(g) => {
+                return Err(format!(
+                    "It uses \"{name}\" of the \"{}\" group, which its mod.json \"permissions\" does not list.",
+                    g.name()
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// A trap's message, first line and the mod's own frames.
+fn describe(e: &wasmtime::Error) -> String {
+    if let Some(trap) = e.downcast_ref::<wasmtime::Trap>() {
+        if *trap == wasmtime::Trap::Interrupt {
+            return "it ran past its time".to_owned();
+        }
+        if *trap == wasmtime::Trap::UnreachableCodeReached {
+            return "it stopped itself (a panic or abort in the mod)".to_owned();
+        }
+    }
+    let text = format!("{e:?}");
+    text.lines().take(8).collect::<Vec<_>>().join(" / ")
+}
+
+fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> {
+    let ModStart {
+        name,
+        wasm,
+        spec,
+        cache,
+        needs,
+        ..
+    } = start;
+    if let Some(problem) = spec.problems.first() {
+        return Err(problem.clone());
+    }
+    let engine = engine();
+    let module = Module::new(engine, &wasm)
+        .map_err(|e| format!("Its code is not valid WebAssembly: {}", describe(&e)))?;
+    check_imports(&module, &spec)?;
+    let mut linker = Linker::new(engine);
+    api::link(&mut linker).map_err(|e| format!("host API: {e}"))?;
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(spec.limits.memory_mb as usize * (1 << 20))
+        .memories(1)
+        .tables(4)
+        .table_elements(1 << 20)
+        .instances(1)
+        .trap_on_grow_failure(true)
+        .build();
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+        ^ (wasm.len() as u64).rotate_left(17);
+    let host = Host {
+        limits,
+        name: name.clone(),
+        snapshot: Arc::new(Snapshot::default()),
+        events: VecDeque::new(),
+        req: Requests::default(),
+        cache: cache::Cache::new(cache, spec.limits.cache_mb as u64 * (1 << 20)),
+        needs,
+        open_needs: HashMap::new(),
+        bindings: Vec::new(),
+        textures: HashMap::new(),
+        next_texture: 1,
+        sounds: 0,
+        sound_samples: 0,
+        next_voice: 0,
+        stream,
+        seed,
+        log_count: (0, 0),
+    };
+    let mut store = Store::new(engine, host);
+    store.limiter(|h| &mut h.limits);
+    store.epoch_deadline_trap();
+    store.set_epoch_deadline(spec.limits.init_s as u64 * 1000 * EPOCHS_PER_MS);
+    let instance = linker
+        .instantiate(&mut store, &module)
+        .map_err(|e| format!("It could not start: {}", describe(&e)))?;
+    if instance.get_memory(&mut store, "memory").is_none() {
+        return Err("It exports no \"memory\".".to_owned());
+    }
+    let tick = instance
+        .get_typed_func::<(), ()>(&mut store, "kh2_tick")
+        .map_err(|_| {
+            "It has no \"kh2_tick\" function (taking and returning nothing).".to_owned()
+        })?;
+    let stop = instance
+        .get_typed_func::<(), ()>(&mut store, "kh2_stop")
+        .ok();
+    if let Ok(init) = instance.get_typed_func::<(), i32>(&mut store, "kh2_init") {
+        match init.call(&mut store, ()) {
+            Ok(0) => {}
+            Ok(code) => return Err(format!("Its kh2_init said it cannot run (code {code}).")),
+            Err(e) => return Err(format!("kh2_init: {}", describe(&e))),
+        }
+    }
+    Ok(Running {
+        store,
+        tick,
+        stop,
+        tick_ms: spec.limits.tick_ms,
+        times: VecDeque::new(),
+    })
+}
+
+impl Runtime {
+    /// Starts each mod on a worker thread (compile, check, `kh2_init`).
+    pub fn start(mods: Vec<ModStart>) -> Runtime {
+        let slots = mods
+            .into_iter()
+            .map(|m| {
+                let (id, name) = (m.id.clone(), m.name.clone());
+                let stream = Arc::new(Mutex::new(Stream::default()));
+                let (send, receive) = mpsc::channel();
+                let given = stream.clone();
+                let spawned = std::thread::Builder::new()
+                    .name(format!("code mod {name}"))
+                    .spawn(move || {
+                        let _ = send.send(load(m, given));
+                    });
+                let (state, status) = match spawned {
+                    Ok(_) => (State::Starting(receive), Status::Starting),
+                    Err(e) => (
+                        State::Off,
+                        Status::Off(format!("Its thread could not start: {e}")),
+                    ),
+                };
+                Slot {
+                    id,
+                    name,
+                    status,
+                    stream,
+                    state,
+                }
+            })
+            .collect();
+        Runtime { slots }
+    }
+
+    /// Picks up mods whose start has finished.
+    pub fn poll(&mut self) {
+        for slot in &mut self.slots {
+            if let State::Starting(r) = &slot.state {
+                match r.try_recv() {
+                    Ok(Ok(running)) => {
+                        eprintln!("Code mod \"{}\" is running.", slot.name);
+                        slot.state = State::Running(Box::new(running));
+                        slot.status = Status::Running {
+                            mean_ms: 0.,
+                            worst_ms: 0.,
+                        };
+                    }
+                    Ok(Err(why)) => {
+                        eprintln!("Code mod \"{}\" is off: {why}", slot.name);
+                        slot.state = State::Off;
+                        slot.status = Status::Off(why);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        slot.state = State::Off;
+                        slot.status = Status::Off("Its start stopped unexpectedly.".into());
+                    }
+                }
+            }
+        }
+    }
+
+    /// One field tick of every running mod.
+    pub fn tick(&mut self, snapshot: &Arc<Snapshot>) {
+        self.poll();
+        for slot in &mut self.slots {
+            let State::Running(run) = &mut slot.state else {
+                continue;
+            };
+            let host = run.store.data_mut();
+            host.snapshot = snapshot.clone();
+            host.events.extend(snapshot.events.iter().copied());
+            while host.events.len() > 256 {
+                host.events.pop_front();
+            }
+            host.req.begin_tick();
+            run.store
+                .set_epoch_deadline(run.tick_ms as u64 * EPOCHS_PER_MS + 1);
+            let t = Instant::now();
+            let result = run.tick.call(&mut run.store, ());
+            let ms = t.elapsed().as_secs_f32() * 1000.;
+            match result {
+                Ok(()) => {
+                    run.times.push_back(ms);
+                    if run.times.len() > 60 {
+                        run.times.pop_front();
+                    }
+                    let n = run.times.len() as f32;
+                    slot.status = Status::Running {
+                        mean_ms: run.times.iter().sum::<f32>() / n,
+                        worst_ms: run.times.iter().copied().fold(0., f32::max),
+                    };
+                }
+                Err(e) => {
+                    let why = format!("kh2_tick at tick {}: {}", snapshot.tick, describe(&e));
+                    eprintln!("Code mod \"{}\" turned off: {why}", slot.name);
+                    slot.status = Status::Off(why);
+                    slot.state = State::Off;
+                }
+            }
+        }
+    }
+
+    /// Each running mod's requests, in list order, with its slot index.
+    pub fn requests(&mut self) -> impl Iterator<Item = (usize, &mut Requests)> {
+        self.slots
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, s)| match &mut s.state {
+                State::Running(r) => Some((i, &mut r.store.data_mut().req)),
+                _ => None,
+            })
+    }
+
+    pub fn running(&self, slot: usize) -> bool {
+        matches!(
+            self.slots.get(slot).map(|s| &s.state),
+            Some(State::Running(_))
+        )
+    }
+
+    /// `kh2_stop` of every running mod, once (the game is closing).
+    pub fn stop(&mut self) {
+        static STOPPED: AtomicBool = AtomicBool::new(false);
+        if STOPPED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for slot in &mut self.slots {
+            if let State::Running(run) = &mut slot.state
+                && let Some(stop) = run.stop.clone()
+            {
+                run.store.set_epoch_deadline(STOP_MS * EPOCHS_PER_MS);
+                if let Err(e) = stop.call(&mut run.store, ()) {
+                    eprintln!("Code mod \"{}\": kh2_stop: {}", slot.name, describe(&e));
+                }
+            }
+            slot.state = State::Off;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

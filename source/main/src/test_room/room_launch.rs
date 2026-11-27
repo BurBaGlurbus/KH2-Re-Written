@@ -2948,6 +2948,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 ),
             );
     }
+    // Code mods' hooks (docs/modding/code-mods-design.md).
+    super::mod_hooks::add(app);
 }
 
 /// Runs this program with its arguments; `interactive` = started from the
