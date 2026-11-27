@@ -319,7 +319,13 @@ fn motion_is_end(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
 /// 1:15 FUN_14042b480: +0x180.
 fn motion_id(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of(args[0].value)?;
-    let slot = ctx.object(id)?.sys.motion.slot;
+    let sys = &ctx.object(id)?.sys;
+    // A capture writes its slot to +0x180 (FUN_1403c6cc0).
+    if let Some(c) = sys.capture {
+        int(args, c.motion);
+        return Ok(());
+    }
+    let slot = sys.motion.slot;
     // A limit motion's +0x180 is its id in the limit's own set
     // (FUN_1403c63e0 stores it), not the slot it plays in here.
     let slot = slot.checked_sub(super::limit::MOTIONS).unwrap_or(slot);
