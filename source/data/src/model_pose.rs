@@ -287,6 +287,11 @@ impl Skinning {
             assignment
         })
     }
+    /// `matrices` has one matrix per bone, as `skin` requires: for a caller
+    /// that needs only the evaluated skeleton, not the skinned vertices.
+    pub fn bones_match(&self, matrices: &[Matrix]) -> bool {
+        matrices.len() == self.bones.len()
+    }
     /// The vertices under `matrices` (one per bone), in assignment order.
     fn skin(&self, matrices: &[Matrix]) -> io::Result<Vec<[f32; 3]>> {
         if matrices.len() != self.bones.len() {

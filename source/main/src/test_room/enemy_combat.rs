@@ -620,16 +620,17 @@ impl EnemyCombat {
         if !position.is_finite() || !yaw.is_finite() || !frame.is_finite() {
             return Err("combat pose inputs must be finite".into());
         }
-        let (pose, evaluated) = kind
+        // The shapes follow the bones only: the skeleton is evaluated without
+        // skinning the model's vertices, which nothing here reads.
+        let (matrices, evaluated) = kind
             .model
             .skinning
-            .sample_evaluated(&motion.motion, frame)
+            .evaluated_matrices(&motion.motion, frame)
             .map_err(|e| e.to_string())?;
-        let matrices: Vec<_> = pose
-            .matrix_bits
-            .iter()
-            .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-            .collect();
+        if !kind.model.skinning.bones_match(&matrices) {
+            return Err("skin matrix count mismatch".into());
+        }
+        let matrices: Vec<_> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
         let root = if apply_root {
             Vec3::ZERO
         } else {
