@@ -335,9 +335,21 @@ impl Brain {
             Self::Soldier(a) => a.respawn(),
         }
     }
-    pub fn capture(&mut self, key: u64, centre: [f32; 3], radius: f32, spin: f32) -> bool {
+    /// Reaction class 5 (Magnet): held by the volume `key`. `body` is the
+    /// OBJ shape's centre above the origin (the script brain's mode needs
+    /// it).
+    pub fn capture(
+        &mut self,
+        key: u64,
+        centre: [f32; 3],
+        (radius, spin): (f32, f32),
+        body: [f32; 3],
+    ) -> bool {
         match self {
-            Self::Script(_) => false,
+            Self::Script(a) => {
+                a.magnet_hold(key, centre, (radius, spin), body);
+                true
+            }
             Self::Shadow(a) => {
                 a.capture(key, centre, radius, spin);
                 true
@@ -397,6 +409,10 @@ impl Brain {
         }
     }
     pub fn follow_capture(&mut self, volumes: &[player::magic::Volume]) {
+        if let Self::Script(a) = self {
+            a.magnet_follow(volumes);
+            return;
+        }
         if let Self::Shadow(a) = self
             && let Some(h) = a.held
         {

@@ -923,9 +923,12 @@ fn actor_takes_hit(
                         .rng
                         .range(rows[row].knockback[0] as f32, rows[row].knockback[1] as f32);
                     if let Some(volume) = m.volumes.iter().find(|volume| volume.key == key)
-                        && !battle
-                            .brain
-                            .capture(key, volume.centre, radius, rows[row].spin as f32)
+                        && !battle.brain.capture(
+                            key,
+                            volume.centre,
+                            (radius, rows[row].spin as f32),
+                            battle.assets.centres[0].to_array(),
+                        )
                     {
                         let error = "this source brain's magic capture is unqualified".to_string();
                         battle.error = Some(error.clone());

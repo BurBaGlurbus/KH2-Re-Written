@@ -302,7 +302,8 @@ fn area_track(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, checks: &m
 /// (every placed actor fought without a fault).
 /// [Tour setup] `KH2RW_TOUR_CAST=<ticks>`: Sora casts Thunder, Blizzard and Fire
 /// in turn, one every that many ticks, for the fights that turn on magic
-/// (B_CA050's medals).
+/// (B_CA050's medals). `KH2RW_TOUR_CAST_MAGNET=1` casts Magnet each time
+/// instead, for the enemies' pull reaction (class 5).
 pub fn cast(tick: u64) -> Option<u8> {
     use player::magic;
     let every = visual::env::var("KH2RW_TOUR_CAST")
@@ -310,6 +311,9 @@ pub fn cast(tick: u64) -> Option<u8> {
         .parse::<u64>()
         .ok()
         .filter(|&n| n != 0)?;
+    if visual::env::is_set("KH2RW_TOUR_CAST_MAGNET") {
+        return tick.is_multiple_of(every).then_some(magic::MAGNET);
+    }
     tick.is_multiple_of(every)
         .then(|| [magic::THUNDER, magic::BLIZZARD, magic::FIRE][(tick / every % 3) as usize])
 }

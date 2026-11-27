@@ -23,6 +23,9 @@ pub const DAMAGE_RECORD_OFFSET: u32 = 0x400;
 /// The motion a Light Cycle rider's death plays (FUN_140419d10).
 const CYCLE_CRASH: usize = 16;
 
+/// `+0x124` bit 17: the blow came from a finisher (FUN_1403d2fe0 case 4).
+const FINISH_BLOW: u32 = 1 << 17;
+
 /// The damage record's handle (the argument OBJ_DAMAGE receives).
 pub fn damage_handle(id: u32) -> u32 {
     object_handle(id) + DAMAGE_RECORD_OFFSET
@@ -98,7 +101,10 @@ impl Sysobj {
     /// HitBackToJump, which lands as any armed jump does.
     pub(crate) fn exec_damage_small(&mut self, strength: f32, clips: &dyn crate::env::Clips) {
         if self.mode_flags() & 0x10 != 0 {
-            self.air_flinch(0, clips);
+            // Held (modes 0xe / 0xf): the flinch goes back to the held
+            // motion (+0xd08, FUN_14040fbf0's).
+            let held = self.magnet.map_or(0, |m| m.motion);
+            self.air_flinch(held, clips);
             self.damage_knock(strength);
         } else if self.damage_in_air() {
             self.air_flinch(4, clips);
@@ -318,6 +324,9 @@ impl Object {
         // no act of the scripts checked registers one.
         self.fire(world, env, DAMAGE, &[Slot::address(damage_handle(self.id))]);
         if !self.sys.damage_exec {
+            if self.lets_go_when_hit() {
+                self.detach(world, env);
+            }
             self.react(env);
         }
         Some(damage)
@@ -326,10 +335,17 @@ impl Object {
     /// `trap_enemy_exec_damage` (2:0, FUN_140431b10): the object's reaction
     /// (vt+0xc8, FUN_1403d2fe0) to its damage record now, unless the record
     /// already had its reaction (flags bit 0).
-    pub(crate) fn exec_damage(&mut self, env: &dyn Env) {
-        if !self.sys.damage_exec {
-            self.react(env);
+    pub(crate) fn exec_damage(&mut self, env: &dyn Env) -> Option<(i32, u32)> {
+        if self.sys.damage_exec {
+            return None;
         }
+        let mut callback = None;
+        if self.lets_go_when_hit() {
+            callback = self.sys.attached.take().and_then(|a| a.callback);
+            self.sys.to_ground_mode();
+        }
+        self.react(env);
+        callback
     }
 
     /// FUN_1403d3ba0: a cure heals; otherwise the kill veto (vt+0xa8,
@@ -464,10 +480,24 @@ impl Object {
         }
     }
 
+    /// FUN_1403d2fe0's part before its switch: an object carried by another
+    /// (`+0x6a0`, FUN_1403da520) is let go (FUN_1403da250) by any reaction
+    /// whose class is not 0 or 2.
+    fn lets_go_when_hit(&self) -> bool {
+        self.sys.attached.is_some()
+            && combat::reaction_class(self.sys.damage_reaction as u8) & !2 != 0
+            && !self.sys.damage_exec
+            && !self.sys.stop_requests.iter().any(|r| r & 2 != 0)
+    }
+
     /// FUN_1403d2fe0: the engine's reaction to the record's (overridden)
     /// reaction, by class: 1 a knock slide, 2 the flinch motion, 3 both, 4
     /// the blow. The knock strength reads the original reaction
-    /// (FUN_1403ceab0), as do the blow's KB1/KB2.
+    /// (FUN_1403ceab0), as do the blow's KB1/KB2. An original reaction of 15
+    /// to 18 first turns the record's direction to point from the object
+    /// to the player (DAT_142a105d0), flattened, so the push goes toward
+    /// him. [U] A Light Cycle rider's action (0x17) takes FUN_1404036f0's
+    /// reactions instead, which are not ported.
     fn react(&mut self, env: &dyn Env) {
         let sys = &mut self.sys;
         if sys.stop_requests.iter().any(|r| r & 2 != 0) {
@@ -475,6 +505,11 @@ impl Object {
         }
         let reaction = sys.damage_reaction as u8;
         let orig = sys.damage_orig_reaction as u8;
+        if (15..=18).contains(&orig) {
+            let p = env.player_position();
+            let o = sys.position;
+            sys.damage_direction = horizontal([p[0] - o[0], 0., p[2] - o[2]]);
+        }
         let direction = sys.damage_direction;
         let knockback = sys.damage_knockback;
         let class = combat::reaction_class(reaction);
@@ -496,6 +531,13 @@ impl Object {
                     speed = sys.sstm.blow_speed;
                 }
                 sys.exec_damage_blow(16, 18, up, speed, clips);
+                // `+0x124` bit 17 marks a finisher's blow (FUN_1403cedc0:
+                // original reaction 6, 7, 10 or 11), which
+                // `trap_obj_is_finish_blow` reads.
+                sys.state_flags &= !FINISH_BLOW;
+                if matches!(orig, 6 | 7 | 10 | 11) {
+                    sys.state_flags |= FINISH_BLOW;
+                }
             }
             14 => sys.exec_damage_large(kb, clips),
             // Class 5 only captures (the host calls `capture`); 0 and 6..13

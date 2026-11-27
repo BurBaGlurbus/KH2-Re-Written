@@ -2645,6 +2645,34 @@ impl ScriptBrain {
     pub fn set_own_pose(&mut self, pose: OwnPose) {
         self.own_pose = Some(pose);
     }
+    /// Reaction class 5 (FUN_14040fbf0): the object is held by the pulling
+    /// volume `key` (see [`enemy::sysobj::Sysobj::magnet_hold`]).
+    pub fn magnet_hold(&mut self, key: u64, centre: Vec3, hold_spin: (f32, f32), body: Vec3) {
+        let clips = ClipView {
+            base: &self.clips,
+            captured: &self.captured,
+        };
+        self.object
+            .sys
+            .magnet_hold(key, centre, hold_spin, body, &clips);
+    }
+
+    /// The holding volume's centre this frame, or its end (FUN_1403d22d0):
+    /// the release in mode 0xe draws its rise from the engine's generator
+    /// (DAT_140783ca0 x 0x10dcd, `rand / 2^32 x 20`, FUN_14040fb60).
+    pub fn magnet_follow(&mut self, volumes: &[player::magic::Volume]) {
+        let Some(key) = self.object.sys.magnet.and_then(|m| m.key) else {
+            return;
+        };
+        match volumes.iter().find(|v| v.key == key) {
+            Some(v) => self.object.sys.magnet_follow(Some(v.centre), 0.),
+            None => {
+                let rise = self.world.engine_rng.step() as f32 * 2.328_306_4e-10 * 20.;
+                self.object.sys.magnet_follow(None, rise);
+            }
+        }
+    }
+
     /// FUN_1403d1730's last step for a hit on Sora: the attack's owner's
     /// OBJ_ATTACK (FUN_140410ce0) with Sora and the attack: a script attack
     /// object (`slot`) or a motion window's attack `param_id`.

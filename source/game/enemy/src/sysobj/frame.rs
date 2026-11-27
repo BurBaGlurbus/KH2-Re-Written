@@ -157,6 +157,9 @@ impl Sysobj {
         if self.attached.is_some() || self.camera_space || self.limit_stand.is_some() {
             return;
         }
+        if self.update_magnet(clips, env) {
+            return;
+        }
         if let Some(f) = self.limit_flight {
             // Like every mode routine it runs every `PHYSICS_STEP` frames.
             if self.sampler.due(self.move_speed) {

@@ -118,6 +118,28 @@ pub struct FlyBlow {
     pub steer: Option<Steer>,
 }
 
+/// Held by a pulling attack, reaction class 5 (FUN_14040fbf0): physics mode
+/// 0xe (flags 0x311), or 0xf (0x112) for an object that flew or held its
+/// arc. `+0xcf8` the attack, `+0xd00` the hold radius, `+0xd04` the spin,
+/// `+0xd08` the motion (20 with the attack before the object, 21 behind).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Magnet {
+    /// The holding attack (`+0xcf8`), the host's key for it; `None` once
+    /// FUN_1403d22d0 let it go, which the mode's next tick acts on.
+    pub key: Option<u64>,
+    /// The attack's centre this tick (its vt+8), Y-up.
+    pub centre: Vec3,
+    pub hold: f32,
+    pub spin: f32,
+    pub motion: usize,
+    /// Mode 0xf instead of 0xe.
+    pub fly: bool,
+    /// The OBJ shape's centre above the origin, unturned (FUN_1403b55a0).
+    pub body: Vec3,
+    /// The release's rise (`rand x 20`, the engine's generator).
+    pub rise: f32,
+}
+
 /// A request to leave the ground once a motion's take-off event fires
 /// (`trap_obj_flyjump`, physics mode 11).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -445,6 +467,8 @@ pub struct Sysobj {
     /// the motion: 0, or 4 for an aerial flinch).
     pub flinch_next: usize,
     pub fly_blow: Option<FlyBlow>,
+    /// Physics modes 0xe / 0xf: held by a pulling attack (Magnet).
+    pub magnet: Option<Magnet>,
     /// +0xa58/+0xa64: the second movement request (`trap_obj_move_request`).
     pub request_direction: Vec3,
     pub request_speed: f32,
@@ -912,6 +936,7 @@ impl Sysobj {
             damage_high: true,
             flinch_next: 0,
             fly_blow: None,
+            magnet: None,
             damage_reaction: 0,
             request_direction: [0.; 3],
             request_speed: 0.,
@@ -1032,6 +1057,9 @@ impl Sysobj {
         } else if self.limit_hover.is_some() {
             // Mode 0x2a's +0xc.
             0x100
+        } else if let Some(m) = &self.magnet {
+            // Modes 0xf's and 0xe's +0xc.
+            if m.fly { 0x112 } else { 0x311 }
         } else if self.blow.is_some() {
             0x1c1
         } else if self.fly_blow.is_some() {

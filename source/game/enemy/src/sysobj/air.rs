@@ -1062,4 +1062,172 @@ impl Sysobj {
     pub fn falling(&self) -> bool {
         self.jump.is_some()
     }
+
+    /// FUN_14040fbf0, reaction class 5 (FUN_1403d2fe0 case 5): held by the
+    /// pulling attack `key` centred at `centre`. Motion 20 with the attack
+    /// before the object (the record's direction against the facing,
+    /// FUN_140140200 < 0), 21 behind it; physics mode 0xf for an object that
+    /// flew (mode flag bit 1) or held its arc (`+0x18c` bit 6), else 0xe;
+    /// turned toward the centre (FUN_14040fa50). `hold` is `+0xd00` (the
+    /// host draws it between the ATKP's KB1 and KB2), `spin` the ATKP's
+    /// `+0x10`, `body` the OBJ shape's centre above the origin. [I] A second
+    /// hit of the attack already holding the object changes nothing.
+    pub fn magnet_hold(
+        &mut self,
+        key: u64,
+        centre: Vec3,
+        (hold, spin): (f32, f32),
+        body: Vec3,
+        clips: &dyn Clips,
+    ) {
+        if self.magnet.is_some_and(|m| m.key == Some(key)) {
+            return;
+        }
+        let d = self.damage_direction;
+        let before = self.yaw.sin() * d[0] + self.yaw.cos() * d[2] < 0.;
+        let motion = if before { 20 } else { 21 };
+        let fly = self.mode_flags() & 2 != 0 || self.motion.flags.word & motion::flag::HOLD != 0;
+        self.leave_air_modes();
+        self.knock = None;
+        self.jump = None;
+        self.mode7 = false;
+        self.hop = None;
+        self.steer = None;
+        self.fly = None;
+        self.pending_fly = None;
+        self.pending_hop = None;
+        self.fly_blow = None;
+        self.blow = None;
+        self.sampler.reset();
+        self.airborne = true;
+        self.magnet = Some(Magnet {
+            key: Some(key),
+            centre,
+            hold,
+            spin,
+            motion,
+            fly,
+            body,
+            rise: 0.,
+        });
+        self.motion_start(motion, 0., clips);
+        self.face_magnet();
+    }
+
+    /// The holding attack moved (its vt+8 each frame), or ended
+    /// (FUN_1403d22d0 clears `+0xcf8` of every object it holds); `rise` is
+    /// the engine draw the release in mode 0xe spends (see
+    /// [`Self::update_magnet`]).
+    pub fn magnet_follow(&mut self, centre: Option<Vec3>, rise: f32) {
+        let Some(m) = self.magnet.as_mut() else {
+            return;
+        };
+        match centre {
+            Some(c) => m.centre = c,
+            None => {
+                m.key = None;
+                m.rise = rise;
+            }
+        }
+    }
+
+    /// The OBJ shape's centre now (FUN_1403b55a0).
+    fn magnet_body(&self, body: Vec3) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos();
+        let p = self.position;
+        [
+            p[0] + body[0] * c + body[2] * s,
+            p[1] + body[1],
+            p[2] - body[0] * s + body[2] * c,
+        ]
+    }
+
+    /// FUN_14040fa50: facing the attack's centre, away from it in motion 21.
+    fn face_magnet(&mut self) {
+        let Some(m) = self.magnet else {
+            return;
+        };
+        let o = self.magnet_body(m.body);
+        let mut d = [m.centre[0] - o[0], m.centre[2] - o[2]];
+        if m.motion == 21 {
+            d = [-d[0], -d[1]];
+        }
+        if d[0] != 0. || d[1] != 0. {
+            self.yaw = d[0].atan2(d[1]);
+            self.wish_yaw = None;
+        }
+    }
+
+    /// One tick of physics modes 0xe / 0xf. Held: slot 7 (FUN_14040fb60 /
+    /// FUN_14040fb10) faces the centre and slot 8 (FUN_1404097a0 /
+    /// FUN_1404097f0 -> FUN_14040f8e0) moves by a pull toward it of
+    /// (distance - hold) x 0.1, kept within 20 either way, plus the
+    /// direction turned a quarter about Y, flattened, times the spin; over
+    /// the mode's two-frame step (x 2.0). Let go: mode 0xe takes the mode's
+    /// slot 4 (FUN_140409b00 -> FUN_1403cbc30, mode 1) with a rise of
+    /// `rand x 20` and changes to motion 4 over 8 frames; mode 0xf goes to
+    /// mode 5 and motion 0 over 8. Entering any other mode leaves these.
+    /// Returns whether the object was held this tick.
+    pub(super) fn update_magnet(&mut self, clips: &dyn Clips, env: &dyn Env) -> bool {
+        let Some(m) = self.magnet else {
+            return false;
+        };
+        let other = self.jump.is_some()
+            || self.steer.is_some()
+            || self.fly.is_some()
+            || self.hop.is_some()
+            || self.blow.is_some()
+            || self.fly_blow.is_some()
+            || self.cycle.is_some()
+            || self.limit_flight.is_some()
+            || self.limit_hover.is_some();
+        if other {
+            self.magnet = None;
+            return false;
+        }
+        if m.key.is_none() {
+            self.magnet = None;
+            self.velocity = [0.; 4];
+            self.sampler.reset();
+            if m.fly {
+                self.steer = Some(Steer {
+                    inertia: actor_physics::AIR_INERTIA,
+                    hover: false,
+                });
+                self.motion_start(0, MAGNET_BLEND, clips);
+            } else {
+                self.start_jump([0.; 3], m.rise, 0.);
+                self.jump_motions = JumpMotions::default();
+                self.motion_change(4, MAGNET_BLEND, clips);
+            }
+            return true;
+        }
+        self.face_magnet();
+        if self.sampler.due(0.) {
+            let o = self.magnet_body(m.body);
+            let d = [m.centre[0] - o[0], m.centre[1] - o[1], m.centre[2] - o[2]];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let n = if len > 0. {
+                d.map(|c| c / len)
+            } else {
+                [0.; 3]
+            };
+            let pull = ((len - m.hold) * 0.1).clamp(-20., 20.);
+            let mut v = n.map(|c| c * pull);
+            let side = hlen([n[2], 0., -n[0]]);
+            if side > 0. {
+                v[0] += n[2] / side * m.spin;
+                v[2] += -n[0] / side * m.spin;
+            }
+            self.velocity = [v[0], v[1], v[2], self.velocity[3]];
+            self.sampler
+                .store(v.map(|c| c * actor_physics::PHYSICS_STEP));
+        }
+        let d = self.sampler.displacement();
+        self.apply_movement(d, env);
+        true
+    }
 }
+
+/// DAT_140623bac: the blend of the motion a released hold changes to.
+const MAGNET_BLEND: f32 = 8.;
