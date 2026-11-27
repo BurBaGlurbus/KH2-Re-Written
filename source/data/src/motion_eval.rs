@@ -1576,8 +1576,12 @@ pub fn blend_poses(parents: &[i32], from: &[World], to: &[World], weight: f32) -
 /// relative to its own parent with FUN_1401c6150, which mixes the two axes
 /// that agree most between the poses and rebuilds the third and then the
 /// second by cross products. `helpers[j]` marks the helpers (missing entries
-/// are not). No IK chain is re-solved ([`blend_poses_with_chains`] with no
-/// chains).
+/// are not). The re-expression multiplies the helpers' unscaled local
+/// matrices, so a helper's scale does not reach the joints under it there.
+/// Scales blend per joint: each joint's own scale is mixed and multiplied by
+/// its parent's blended product (FUN_1401c3a30's first loop), and a joint's
+/// translation goes through its anchor's blended scale. No IK chain is
+/// re-solved ([`blend_poses_with_chains`] with no chains).
 pub fn blend_poses_with_helpers(
     parents: &[i32],
     helpers: &[bool],
@@ -1688,13 +1692,51 @@ pub fn blend_poses_with_chains(
     };
     let lerp =
         |a: Vec3, b: Vec3| -> Vec3 { std::array::from_fn(|k| a[k] + (b[k] - a[k]) * weight) };
-    // A pose's anchor-relative rotation and translation of joint `j`.
-    let local = |pose: &[World], j: usize| -> (Quat, Vec3) {
-        let p = frame(pose, anchor(j));
+    // A pose's parent-relative local of joint `j` as the snapshot keeps it
+    // (FUN_1401c5d00 copies the evaluator's unscaled local matrices and
+    // local scales): rotation, translation and the joint's own scale.
+    let parent_local = |pose: &[World], j: usize| -> (Quat, Vec3, Vec3) {
+        let p = frame(pose, parent_of(j));
         let inv = qconj(p.rotation);
         let t = rotate(inv, sub(pose[j].translation, p.translation));
-        (qnorm(qmul(inv, pose[j].rotation)), unscale(t, p.scale))
+        (
+            qnorm(qmul(inv, pose[j].rotation)),
+            unscale(t, p.scale),
+            unscale(pose[j].scale, p.scale),
+        )
     };
+    // A pose's anchor-relative rotation and translation of joint `j`. A
+    // helper keeps its parent-relative local; FUN_1401c55e0 takes every other
+    // joint through its helper ancestors by multiplying their unscaled local
+    // matrices, so the helpers' scales never reach the product.
+    let local = |pose: &[World], j: usize| -> (Quat, Vec3) {
+        let (mut q, mut t, _) = parent_local(pose, j);
+        if !helper(j) {
+            let mut p = parent_of(j);
+            while p >= 0 && (p as usize) < n && helper(p as usize) {
+                let (hq, ht, _) = parent_local(pose, p as usize);
+                t = add(ht, rotate(hq, t));
+                q = qnorm(qmul(hq, q));
+                p = parents[p as usize];
+            }
+        }
+        (q, t)
+    };
+    // The blended scales (the first loop of FUN_1401c3a30): each joint's own
+    // scale is mixed, then multiplied by its parent's blended product
+    // (FUN_14013fc80), parents first.
+    let mut scales = vec![[1.; 3]; n];
+    for j in 0..n {
+        let (_, _, sa) = parent_local(from, j);
+        let (_, _, sb) = parent_local(to, j);
+        let own = lerp(sa, sb);
+        let p = parent_of(j);
+        scales[j] = if p >= 0 && (p as usize) < j {
+            std::array::from_fn(|k| scales[p as usize][k] * own[k])
+        } else {
+            own
+        };
+    }
     let length_of = |j: usize| chains.lengths.get(j).copied().unwrap_or(0.);
     // An ancestor search that finds no non-helper joint falls back to the
     // joint's parent (both FUN_1401d2810 and FUN_1401c3a30).
@@ -1791,10 +1833,7 @@ pub fn blend_poses_with_chains(
                     z_up()
                 };
                 let pole = add(start, up);
-                let (sa, sm) = (
-                    lerp(from[j].scale, to[j].scale),
-                    lerp(from[mid].scale, to[mid].scale),
-                );
+                let (sa, sm) = (scales[j], scales[mid]);
                 let roll = mix_angle(roll_a, roll_b, weight);
                 if let Some((upper, bend)) = two_joint_turns(
                     aim,
@@ -1848,7 +1887,7 @@ pub fn blend_poses_with_chains(
             out[j] = World {
                 rotation: qnorm(qmul(p.rotation, rotation)),
                 translation: add(p.translation, rotate(p.rotation, scaled)),
-                scale: lerp(from[j].scale, to[j].scale),
+                scale: scales[j],
             };
             done[j] = true;
             remaining -= 1;
