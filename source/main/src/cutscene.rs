@@ -158,9 +158,13 @@ struct Audio {
     music: HashMap<i16, sound::MusicSlot>,
     music_started: bool,
     banks: sound::Banks,
-    /// (frame, bank, sound number) of the plain sound requests, in order.
-    effects: Vec<(i32, i16, i32)>,
+    /// The event's sound records (0x2B), in frame order.
+    effects: Vec<SoundCue>,
     effects_started: usize,
+    /// The mixer key of the last sound each slot (`put`) started
+    /// (DAT_140b65230), and every key started, for the pause and Skip Scene.
+    effect_slots: HashMap<i16, u32>,
+    effect_keys: Vec<u32>,
     /// The area's ambient bed (`load::Loaded::ambient`) and where it is.
     ambient: Option<u32>,
     ambient_state: AmbientState,
@@ -168,6 +172,70 @@ struct Audio {
     /// record (0x15, FUN_140155260) or the movie record (0x44,
     /// FUN_140155750), whichever comes first.
     ambient_fade_at: Option<i32>,
+}
+
+/// A sound record (0x2B SeqSe, FUN_1402d8be0): kind 0 starts `play` in
+/// slot `put` (FUN_1401dde80, a kind-3 request); any other kind fades the
+/// slot's last sound out over 0xf0 (1 s, FUN_1401de500).
+#[derive(Clone, Copy, Debug)]
+struct SoundCue {
+    frame: i32,
+    put: i16,
+    /// The request id; None for a stop.
+    play: Option<u32>,
+}
+
+/// The event's sound records in frame order. A number up to 1000 is in the
+/// bank of the last SeData (0x2A, DAT_140b65c90); a larger one is the id
+/// less 1000 (se000's: 1010 is the treasure window's 10). An id of 0 or
+/// below plays nothing.
+fn sound_cues(commands: &[data::event_script::Command]) -> Vec<SoundCue> {
+    use data::event_script::Command;
+    let mut cues = Vec::new();
+    let mut bank = 0i32;
+    for c in commands {
+        match c {
+            Command::SoundData { bank: b, .. } => bank = i32::from(*b),
+            Command::PlaySound {
+                put,
+                kind,
+                number,
+                frame,
+                ..
+            } => {
+                let play = if *kind == 0 {
+                    let id = if *number < 0x3e9 {
+                        bank * 1000 + number
+                    } else {
+                        number - 1000
+                    };
+                    if id <= 0 {
+                        continue;
+                    }
+                    Some(id as u32)
+                } else {
+                    None
+                };
+                cues.push(SoundCue {
+                    frame: i32::from(*frame),
+                    put: *put,
+                    play,
+                });
+            }
+            _ => {}
+        }
+    }
+    cues.sort_by_key(|c| c.frame);
+    cues
+}
+
+/// Every mixer key of the event's own sounds.
+fn event_keys(audio: &Audio) -> Vec<u32> {
+    EVENT_KEYS
+        .iter()
+        .chain(&audio.effect_keys)
+        .copied()
+        .collect()
 }
 
 /// The ambient bed under the event.
@@ -652,7 +720,7 @@ fn hold_audio(audio: &Audio, held: bool) {
     if let Some(out) = audio.output.as_ref()
         && let Ok(mut mixer) = out.mixer.lock()
     {
-        for key in EVENT_KEYS {
+        for key in event_keys(audio) {
             mixer.hold(key, held);
         }
     }
@@ -751,7 +819,7 @@ fn tick(
                 if let Some(out) = audio.output.as_ref()
                     && let Ok(mut mixer) = out.mixer.lock()
                 {
-                    for key in EVENT_KEYS {
+                    for key in event_keys(&audio) {
                         mixer.stop(key);
                     }
                 }
@@ -777,7 +845,7 @@ fn tick(
         if let Some(out) = audio.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
         {
-            for key in EVENT_KEYS {
+            for key in event_keys(&audio) {
                 mixer.stop(key);
             }
         }
@@ -816,6 +884,8 @@ fn tick(
         banks,
         effects,
         effects_started,
+        effect_slots,
+        effect_keys,
         ambient,
         ambient_state,
         ambient_fade_at,
@@ -874,18 +944,40 @@ fn tick(
             .log
             .push(serde_json::json!({"event":"voice","name":name,"frame":at,"tick":tick}));
     }
-    // Sound effects: bank id * 1000 + number (FUN_1402d8be0).
-    while let Some(&(at, bank, number)) = effects.get(*effects_started)
-        && at as f32 <= frame
+    // Sound records (FUN_1402d8be0): a start takes the slot, a stop fades
+    // the slot's last sound out over 1 s.
+    while let Some(&cue) = effects.get(*effects_started)
+        && cue.frame as f32 <= frame
     {
         *effects_started += 1;
-        let id = bank as u32 * 1000 + number as u32;
-        if let Ok(Some(request)) = banks.request(id)
-            && let Some(out) = output.as_ref()
-            && let Ok(mut mixer) = out.mixer.lock()
-        {
-            for clip in request.layers {
-                mixer.play(clip, SE_KEY, request.volume, 1.);
+        let mixer = output.as_ref().and_then(|o| o.mixer.lock().ok());
+        let tick = event.tick;
+        match cue.play {
+            Some(id) => {
+                let key = SE_KEY + 1 + effect_keys.len() as u32 % (MENU_KEY - SE_KEY - 1);
+                effect_slots.insert(cue.put, key);
+                effect_keys.push(key);
+                let request = banks.request(id).ok().flatten();
+                let found = request.is_some();
+                if let (Some(request), Some(mut mixer)) = (request, mixer) {
+                    for clip in request.layers {
+                        mixer.play(clip, key, request.volume, 1.);
+                    }
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"sound","tick":tick,
+                    "frame":cue.frame,"put":cue.put,"id":id,"found":found}));
+            }
+            None => {
+                let key = effect_slots.get(&cue.put).copied();
+                if let (Some(key), Some(mut mixer)) = (key, mixer) {
+                    mixer.fade(key, 0., 1., audio::FadeEnd::Stop);
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"sound_stop","tick":tick,
+                    "frame":cue.frame,"put":cue.put,"slot_sound":key.is_some()}));
             }
         }
     }
@@ -1847,21 +1939,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         &loaded.ambient.into_iter().collect::<Vec<_>>(),
         crate::preload::wanted(),
     );
-    let mut effects: Vec<(i32, i16, i32)> = Vec::new();
-    let mut bank = 0i16;
-    for c in &loaded.commands {
-        match c {
-            data::event_script::Command::SoundData { bank: b, .. } => bank = *b,
-            data::event_script::Command::PlaySound {
-                kind: 0,
-                number,
-                frame,
-                ..
-            } => effects.push((*frame as i32, bank, *number)),
-            _ => {}
-        }
-    }
-    effects.sort_by_key(|e| e.0);
+    let effects = sound_cues(&loaded.commands);
     let names: Vec<_> = actors.iter().map(|a| a.name.clone()).collect();
     eprintln!(
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
@@ -1906,6 +1984,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 banks,
                 effects,
                 effects_started: 0,
+                effect_slots: HashMap::new(),
+                effect_keys: Vec::new(),
                 ambient: loaded.ambient,
                 ambient_state: AmbientState::Waiting,
                 ambient_fade_at: ambient_fade_frame(&loaded.commands),
