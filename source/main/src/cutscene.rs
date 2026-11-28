@@ -92,6 +92,94 @@ struct ActorRuntime {
     tilt: Option<[data::object_collision::Entry; 2]>,
     /// Its set's land motion and the one queued after it (`landing`).
     landing: Option<landing::Motions>,
+    /// Its foot table (`load::foot_table`) and its SeqIk records (0x1C) in
+    /// frame order: the frame and whether the feet go onto the ground from
+    /// it on.
+    feet: Vec<data::motion_eval::Foot>,
+    foot_ik: Vec<(f32, bool)>,
+}
+
+/// SeqIk (0x1C, FUN_1402d0ed0): an event object is made with its ground
+/// placement off (entity +0x120 bit 30); a record with `on` clears the bit
+/// and one without sets it. The last record at or before `frame` holds.
+fn foot_ik_on(records: &[(f32, bool)], frame: f32) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|r| r.0 <= frame)
+        .is_some_and(|r| r.1)
+}
+
+/// `KH2RW_NO_FOOT_IK=1` leaves the feet where the motion has them
+/// (comparison aid).
+static NO_FOOT_IK: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| visual::env::is_set("KH2RW_NO_FOOT_IK"));
+
+/// Where a leg chain's target goes on the map (`motion_eval::Ground`,
+/// FUN_1401d3b80 with FUN_1401712b0): the target through the object's
+/// placement into the y-down world; the cast from `shin` above it to the
+/// foot's offset below it, and a further `shin` and offset for a foot that
+/// reaches down; the target the offset above the ground met.
+fn foot_on_ground(
+    placement: &Transform,
+    world: &collision::World,
+    foot: &data::motion_eval::Foot,
+    target: [f32; 3],
+    shin: f32,
+) -> Option<[f32; 3]> {
+    let matrix = placement.to_matrix();
+    let scene = matrix.transform_point3(Vec3::from_array(target));
+    let point = [scene.x, -scene.y, -scene.z];
+    let above = [point[0], point[1] - shin, point[2]];
+    let reach = if foot.down { shin + foot.offset } else { 0. };
+    let below = [point[0], point[1] + foot.offset + reach, point[2]];
+    let hit = world.foot_ray(above, below)?;
+    let on = Vec3::new(hit[0], -(hit[1] - foot.offset), -hit[2]);
+    Some(matrix.inverse().transform_point3(on).to_array())
+}
+
+/// An event object's placement at `frame`: the script's position and turn
+/// with its moves, and where the map collision left it.
+fn actor_placement(
+    event: &Event,
+    grounds: &collide::Grounds,
+    index: usize,
+    state: &event::timeline::ActorFrame<'_>,
+    frame: f32,
+) -> (
+    Option<event::timeline::Placement>,
+    event::actor_motion::Pose,
+) {
+    let actor = &event.actors[index];
+    // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
+    // (0x28, 0x3A) between the placements (event::actor_motion).
+    let moved = event.timeline.motion.pose(actor.id, frame);
+    let placement = match (state.placement, moved.position) {
+        (Some(mut p), _) => {
+            if let Some(position) = moved.position {
+                p.position = position;
+            }
+            if let Some(ry) = moved.ry {
+                p.rotation[1] = ry;
+            }
+            Some(p)
+        }
+        (None, Some(position)) => Some(event::timeline::Placement {
+            frame: 0,
+            position,
+            rotation: [0., moved.ry.unwrap_or(0.), 0.],
+            scale: 1.,
+        }),
+        (None, None) => None,
+    };
+    // SeqBgcol (0x0C): where the map collision left the object.
+    let placement = placement.map(|mut p| {
+        if let Some(offset) = grounds.offset(index) {
+            p.position = (Vec3::from_array(p.position) + offset).to_array();
+        }
+        p
+    });
+    (placement, moved)
 }
 
 #[derive(Resource)]
@@ -1467,20 +1555,49 @@ fn present(
         });
         // The look bone's Y axis before and after the look (test log).
         let mut turned = None;
-        let Ok((pose, evaluated)) =
-            actor
-                .model
-                .skinning
-                .sample_evaluated_with(motion, sample, |matrices, parents| {
-                    if let Some((bone, (dir, w))) = look {
-                        let before = matrices.get(bone).map(|m| m[1]);
-                        data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
-                        turned = before.zip(matrices.get(bone).map(|m| m[1]));
-                    }
-                })
-        else {
+        // Where the object stands, for its feet and for its drawing.
+        let (placement, moved) = actor_placement(&event, &grounds, root.0, &state, frame);
+        // SeqIk (0x1C): the leg chains' targets go onto the map (the turn
+        // is the script's; the slope's tilt comes after the pose).
+        let standing = placement.filter(|_| {
+            !*NO_FOOT_IK && !actor.feet.is_empty() && foot_ik_on(&actor.foot_ik, frame)
+        });
+        let placed_feet = std::cell::Cell::new(0u32);
+        let place = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
+            let p = standing?;
+            let at = frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
+            let on = foot_on_ground(&at, grounds.world.as_ref()?, foot, target, shin)?;
+            placed_feet.set(placed_feet.get() + 1);
+            Some(on)
+        };
+        let ground = standing.map(|_| data::motion_eval::Ground {
+            feet: &actor.feet,
+            place: &place,
+        });
+        let Ok((pose, evaluated)) = actor.model.skinning.sample_evaluated_on(
+            motion,
+            sample,
+            ground.as_ref(),
+            |matrices, parents| {
+                if let Some((bone, (dir, w))) = look {
+                    let before = matrices.get(bone).map(|m| m[1]);
+                    data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
+                    turned = before.zip(matrices.get(bone).map(|m| m[1]));
+                }
+            },
+        ) else {
             continue;
         };
+        if standing.is_some() {
+            let whole = frame.floor() as i32;
+            if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id + 4000, whole)) {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"event_feet","actor":actor.id,"frame":whole,
+                        "feet":actor.feet.len(),"on_ground":placed_feet.get()})
+                );
+            }
+        }
         // SeqPlayAnimation's blend: the pose the record replaced leads into
         // its motion (`event::timeline::Animation::blend_weight`), joint by
         // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
@@ -1562,35 +1679,7 @@ fn present(
             );
         }
         *visibility = Visibility::Inherited;
-        // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
-        // (0x28, 0x3A) between the placements (event::actor_motion).
-        let moved = event.timeline.motion.pose(actor.id, frame);
         alphas.insert(root.0, moved.alpha);
-        let placement = match (state.placement, moved.position) {
-            (Some(mut p), _) => {
-                if let Some(position) = moved.position {
-                    p.position = position;
-                }
-                if let Some(ry) = moved.ry {
-                    p.rotation[1] = ry;
-                }
-                Some(p)
-            }
-            (None, Some(position)) => Some(event::timeline::Placement {
-                frame: 0,
-                position,
-                rotation: [0., moved.ry.unwrap_or(0.), 0.],
-                scale: 1.,
-            }),
-            (None, None) => None,
-        };
-        // SeqBgcol (0x0C): where the map collision left the object.
-        let placement = placement.map(|mut p| {
-            if let Some(offset) = grounds.offset(root.0) {
-                p.position = (Vec3::from_array(p.position) + offset).to_array();
-            }
-            p
-        });
         if let Some(p) = placement {
             // The y-down script position and turn in the field's scene
             // frame (cutscene::frame), as the exe's object matrix has them.
@@ -2362,6 +2451,17 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .actors
         .into_iter()
         .map(|a| ActorRuntime {
+            foot_ik: loaded
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    data::event_script::Command::Ik { frame, actor, on } if *actor == a.id => {
+                        Some((f32::from(*frame), *on))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            feet: a.feet,
             texture_fades: fades_by_actor.remove(&a.id).unwrap_or_default(),
             motions: motions_by_actor.remove(&a.id).unwrap_or_default(),
             texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),

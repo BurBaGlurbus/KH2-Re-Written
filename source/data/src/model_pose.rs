@@ -551,7 +551,30 @@ impl Skinning {
         frame: f32,
         edit: impl FnOnce(&mut Vec<Matrix>, &[i32]),
     ) -> io::Result<(ModelPose, crate::motion_eval::Evaluated)> {
-        let (mut matrices, evaluated) = self.evaluated_matrices(motion, frame)?;
+        self.sample_evaluated_on(motion, frame, None, edit)
+    }
+
+    /// `sample_evaluated_with`, the leg chains placed on `ground` when one
+    /// is given (`motion_eval::Ground`).
+    pub fn sample_evaluated_on(
+        &self,
+        motion: &crate::motion::InterpolatedMotion,
+        frame: f32,
+        ground: Option<&crate::motion_eval::Ground<'_>>,
+        edit: impl FnOnce(&mut Vec<Matrix>, &[i32]),
+    ) -> io::Result<(ModelPose, crate::motion_eval::Evaluated)> {
+        let (mut matrices, evaluated) = match ground.filter(|_| motion.raw.is_none()) {
+            Some(ground) => {
+                let evaluated =
+                    crate::motion_eval::evaluate_on_ground(&self.bones, motion, frame, ground)?;
+                let matrices = evaluated.joints[..self.bones.len()]
+                    .iter()
+                    .map(|w| w.matrix())
+                    .collect();
+                (matrices, evaluated)
+            }
+            None => self.evaluated_matrices(motion, frame)?,
+        };
         if motion.raw.is_none() {
             let parents: Vec<i32> = self.bones.iter().map(|b| b.header_i32[1]).collect();
             edit(&mut matrices, &parents);

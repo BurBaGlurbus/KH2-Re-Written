@@ -71,6 +71,38 @@ pub struct Actor {
     pub tilt: Option<[data::object_collision::Entry; 2]>,
     /// Its motion set's motions 5 and 0, for a landing (`super::landing`).
     pub landing: Option<(InterpolatedMotion, Option<InterpolatedMotion>)>,
+    /// Its foot table (`foot_table`), for SeqIk (0x1C).
+    pub feet: Vec<data::motion_eval::Foot>,
+}
+
+/// The foot table of an object (FUN_1403c8070): one entry for each object
+/// collision entry of kind 10, then of kind 11, whose group is on
+/// (FUN_1403b4f10 -> FUN_1403ba550), naming the parent of the entry's bone
+/// as the chain's top (FUN_1401a8670: the bone record's +4) and the entry's
+/// height (+0x12) as the distance kept above the ground. A kind-11 entry's
+/// cast also reaches below the target.
+fn foot_table(
+    collision: &[u8],
+    entries: &[data::object_collision::Entry],
+    bones: &[data::model_skeleton::BoneRecord],
+) -> Vec<data::motion_eval::Foot> {
+    let groups = data::object_collision::default_groups(collision).unwrap_or(0);
+    [(10u8, false), (11, true)]
+        .into_iter()
+        .flat_map(|(kind, down)| {
+            entries
+                .iter()
+                .filter(move |e| e.kind == kind && e.group < 32 && groups >> e.group & 1 != 0)
+                .filter_map(move |e| {
+                    let bone = bones.get(usize::try_from(e.bone).ok()?)?;
+                    Some(data::motion_eval::Foot {
+                        top: usize::try_from(bone.header_i32[1]).ok()?,
+                        offset: f32::from(e.height),
+                        down,
+                    })
+                })
+        })
+        .collect()
 }
 
 /// An mdlx's look bone, from its object collision (BAR type 23).
@@ -516,6 +548,7 @@ pub fn load(
                 body: None,
                 root_motion: false,
                 tilt: None,
+                feet: Vec::new(),
                 landing: None,
             });
             continue;
@@ -533,10 +566,12 @@ pub fn load(
         .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
         let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
         let look = archive.as_deref().and_then(look_bone);
-        let entries = archive
-            .as_deref()
-            .and_then(object_collision)
+        let collision = archive.as_deref().and_then(object_collision);
+        let entries = collision
             .and_then(|b| data::object_collision::read(b).ok())
+            .unwrap_or_default();
+        let feet = collision
+            .map(|b| foot_table(b, &entries, &models[0].skinning.bones))
             .unwrap_or_default();
         let body = super::collide::event_body(&entries, entry.object_type);
         let tilt = super::slope_tilt::entries(&entries, entry.object_type);
@@ -563,6 +598,7 @@ pub fn load(
             root_motion: !matches!(entry.object_type, 7 | 0x16 | 0x18),
             tilt,
             landing,
+            feet,
         });
     }
 

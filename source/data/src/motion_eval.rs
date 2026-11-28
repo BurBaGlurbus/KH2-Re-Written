@@ -796,6 +796,54 @@ pub fn evaluate(bones: &[BoneRecord], m: &InterpolatedMotion, frame: f32) -> io:
     evaluate_with_clock(bones, m, frame, frame, true)
 }
 
+/// One entry of the foot table the object hands the evaluator
+/// (FUN_1403c8070 from the object collision's entries of kind 10 and 11,
+/// FUN_1401a8670): a leg chain whose target goes onto the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foot {
+    /// The chain's top joint: the parent of the entry's bone (+0x1c).
+    pub top: usize,
+    /// The entry's height (+0x18, flag 0x80000): how far the target stays
+    /// above the ground met.
+    pub offset: f32,
+    /// A kind-11 entry (flag 0x100000): the cast also reaches below the
+    /// target.
+    pub down: bool,
+}
+
+/// The ground placement of leg chains (FUN_1401d3b80 / FUN_1401d60f0 before
+/// the chain's solve): `place(foot, target, shin)` is given a chain's target
+/// in character space and the middle joint's length times its scale, and
+/// answers the target on the ground met, or None for no ground. The caller
+/// owns the object's matrix and the map: the exe takes the target into the
+/// world, casts from `shin` above it to `offset` below it (and a further
+/// `shin + offset` for a `down` foot, FUN_1401712b0), and puts the target
+/// `offset` above the hit.
+pub struct Ground<'a> {
+    pub feet: &'a [Foot],
+    pub place: &'a dyn Fn(&Foot, Vec3, f32) -> Option<Vec3>,
+}
+
+impl Ground<'_> {
+    fn placed(&self, top: usize, target: Vec3, shin: f32) -> Vec3 {
+        self.feet
+            .iter()
+            .find(|f| f.top == top)
+            .and_then(|foot| (self.place)(foot, target, shin))
+            .unwrap_or(target)
+    }
+}
+
+/// [`evaluate`] with the leg chains placed on the ground.
+pub fn evaluate_on_ground(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    ground: &Ground<'_>,
+) -> io::Result<Evaluated> {
+    evaluate_full(bones, m, frame, frame, true, Some(ground))
+}
+
 /// [`evaluate`] with the expression time node (kind 30) reading `clock`
 /// instead of `frame`. The exe passes its motion clock there (FUN_1401d2c80,
 /// context +0x30); the local PS2 reference adapter never sets that clock, so
@@ -808,6 +856,17 @@ pub fn evaluate_with_clock(
     frame: f32,
     clock: f32,
     timed_activations: bool,
+) -> io::Result<Evaluated> {
+    evaluate_full(bones, m, frame, clock, timed_activations, None)
+}
+
+fn evaluate_full(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    clock: f32,
+    timed_activations: bool,
+    ground: Option<&Ground<'_>>,
 ) -> io::Result<Evaluated> {
     if m.raw.is_some() {
         return Err(invalid(
@@ -1128,6 +1187,8 @@ pub fn evaluate_with_clock(
                     lengths[j] * world[j].scale[0],
                     lengths[mid] * world[mid].scale[0],
                 ];
+                // A foot of the caller's table goes onto the ground.
+                let target = ground.map_or(target, |g| g.placed(j, target, reach[1]));
                 solve_two_joint(
                     &mut world,
                     &locals,
@@ -1205,6 +1266,8 @@ pub fn evaluate_with_clock(
                             lengths[top as usize] * world[top as usize].scale[0],
                             lengths[mid as usize] * world[mid as usize].scale[0],
                         ];
+                        let target =
+                            ground.map_or(target, |g| g.placed(top as usize, target, reach[1]));
                         solve_two_joint(
                             &mut world,
                             &locals,
