@@ -42,6 +42,7 @@ pub mod message_text;
 pub mod message_write;
 pub mod mixdata;
 pub mod mod_files;
+pub mod mod_format;
 pub mod model_geometry;
 pub mod model_inspection;
 pub mod model_inspection_textures;

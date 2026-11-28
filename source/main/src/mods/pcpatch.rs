@@ -98,6 +98,7 @@ pub(super) fn read(id: String, archive: &Path) -> Entry {
         place: archive.to_path_buf(),
         packed: true,
         openkh: false,
+        format: 1,
         author: String::new(),
         version: String::new(),
         description: "A patch for the PC release (.kh2pcpatch, made with KHPCPatchManager)."

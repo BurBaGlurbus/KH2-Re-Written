@@ -7,7 +7,7 @@ use super::*;
 fn spec(permissions: &[Group], tick_ms: u32, memory_mb: u32) -> CodeSpec {
     CodeSpec {
         code: "mod.wasm".into(),
-        api: 1,
+        api: ApiVersion::new(1, 0),
         license: String::new(),
         source: String::new(),
         permissions: permissions.iter().map(|g| g.bit()).fold(0, |a, b| a | b),

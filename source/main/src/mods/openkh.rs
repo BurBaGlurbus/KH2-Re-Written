@@ -286,7 +286,12 @@ pub(super) fn read(
     };
     let value = match data::yaml_subset::parse(&String::from_utf8_lossy(&bytes)) {
         Ok(v) => v,
-        Err(e) => return broken(format!("{MANIFEST} could not be read: {e}.")),
+        Err(e) => {
+            return broken(format!(
+                "{MANIFEST} could not be read: {e}. (This game reads the YAML OpenKH mods are \
+                 written in, without anchors, aliases, tags or several documents in one file.)"
+            ));
+        }
     };
     let Some(map) = value.as_object() else {
         return broken(format!("{MANIFEST} is not a list of settings."));
@@ -418,6 +423,7 @@ pub(super) fn read(
         place,
         packed,
         openkh: true,
+        format: 1,
         name,
         author: clean(text(map, "originalAuthor"), super::SMALL_CHARS, false),
         version: String::new(),

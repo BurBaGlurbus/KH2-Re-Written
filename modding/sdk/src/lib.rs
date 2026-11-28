@@ -59,11 +59,27 @@ pub trait Mod: Sized + 'static {
     fn stop(&mut self) {}
 }
 
+/// The host API version this SDK is built against (docs/modding/compatibility.md).
+/// Write it as the mod's `mod.json` `"api"`: `1` (which is 1.0, and what
+/// games from before minor versions read too) or `"1.N"` once a mod uses
+/// something added in 1.N. A game whose host API has the same major version
+/// and the same or a higher minor runs the mod.
+pub const API_MAJOR: u32 = 1;
+pub const API_MINOR: u32 = 0;
+/// `API_MAJOR.API_MINOR` as `mod.json` takes it.
+pub const API: &str = "1.0";
+
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
-/// logs any panic before the mod stops.
+/// logs any panic before the mod stops. It also exports `kh2_api`, the
+/// host API version this SDK was built against, which the game checks
+/// beside `mod.json`'s `"api"`.
 #[macro_export]
 macro_rules! export_mod {
     ($t:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_api() -> i32 {
+            (($crate::API_MAJOR << 16) | $crate::API_MINOR) as i32
+        }
         ::std::thread_local! {
             static __KH2MOD_STATE: ::core::cell::RefCell<::core::option::Option<$t>> =
                 const { ::core::cell::RefCell::new(::core::option::Option::None) };
@@ -106,7 +122,9 @@ pub fn __panic_to_log() {
     std::panic::set_hook(Box::new(|info| log::error(&format!("panic: {info}"))));
 }
 
-/// The host API version the game offers (1).
+/// The host API's major version the game offers (1). The minor version is
+/// not given at run time: a function the game lacks keeps the mod from
+/// starting, with its name on the Mods screen.
 pub fn api_version() -> i32 {
     sys::api_version()
 }

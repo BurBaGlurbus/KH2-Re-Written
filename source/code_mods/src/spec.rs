@@ -3,8 +3,93 @@
 
 use serde_json::{Map, Value};
 
-/// The host API version this game offers.
-pub const API_VERSION: u32 = 1;
+/// A host API version, `major.minor` (docs/modding/compatibility.md):
+/// a minor version only adds (new functions under new names, new event
+/// kinds, new groups); a major version may change or remove what was
+/// there. A mod made for `M.n` runs on a game whose API is `M.m` with
+/// `m >= n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ApiVersion {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl std::fmt::Display for ApiVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl ApiVersion {
+    pub const fn new(major: u32, minor: u32) -> Self {
+        ApiVersion { major, minor }
+    }
+
+    /// `"api"` as a mod writes it: a whole number (`1`, the major version:
+    /// `1.0`), text (`"1.2"`), or a number with a fraction (`1.2`, read as
+    /// its digits).
+    pub fn parse(value: &Value) -> Option<ApiVersion> {
+        let text = match value {
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.trim().to_owned(),
+            _ => return None,
+        };
+        let (major, minor) = match text.split_once('.') {
+            Some((major, minor)) => (major, minor),
+            None => (text.as_str(), "0"),
+        };
+        let number = |part: &str| {
+            (!part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+                .then(|| part.parse::<u32>().ok())
+                .flatten()
+        };
+        Some(ApiVersion::new(number(major)?, number(minor)?))
+    }
+
+    /// The same as a number (`major << 16 | minor`): what the SDK's
+    /// `kh2_api` export gives.
+    pub fn packed(self) -> u32 {
+        (self.major << 16) | (self.minor & 0xffff)
+    }
+
+    pub fn unpacked(n: u32) -> ApiVersion {
+        ApiVersion::new(n >> 16, n & 0xffff)
+    }
+
+    /// Why a mod made for this version cannot run on `host`; None when it
+    /// can.
+    pub fn refused_by(self, host: ApiVersion) -> Option<String> {
+        if self.major == 0 {
+            return Some(format!(
+                "\"api\" {self} is not a host API version (this game has {host})."
+            ));
+        }
+        if self.major > host.major || (self.major == host.major && self.minor > host.minor) {
+            return Some(format!(
+                "This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API \
+                 {self}, and this build has {host}. Update the game."
+            ));
+        }
+        if self.major < host.major {
+            return Some(format!(
+                "This mod was made for host API {self}, which this build no longer has (it has \
+                 {host}). Ask its author for a version built with the newer SDK."
+            ));
+        }
+        None
+    }
+}
+
+/// The host API this game offers (docs/modding/compatibility.md). Raise
+/// `minor` with each function, event or group added (and give each new
+/// function its version in `api::ADDED`); raise `major` only for a change
+/// that breaks a mod made before, which the stability rules forbid unless
+/// nothing else can be done.
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 0);
+
+/// The host API's major version (what `api_version` gives a mod; older code
+/// names it so).
+pub const API_VERSION: u32 = HOST_API.major;
 
 /// The host API's groups, one bit each. A mod lists the ones it uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -127,7 +212,7 @@ pub const MODULE_LIMIT: u64 = 64 << 20;
 pub struct CodeSpec {
     /// The module's path inside the mod.
     pub code: String,
-    pub api: u32,
+    pub api: ApiVersion,
     /// As written (shown, never checked: the terms are in the docs).
     pub license: String,
     pub source: String,
@@ -177,18 +262,33 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
         problems.push("\"code\" must name the mod's .wasm file.".to_owned());
     }
     let api = match map.get("api") {
-        Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as u32,
-        _ => 0,
+        None | Some(Value::Null) => {
+            problems.push(format!(
+                "\"api\" must say which host API the mod was made for (this game has {HOST_API}; write \"api\": \"{HOST_API}\")."
+            ));
+            ApiVersion::new(0, 0)
+        }
+        Some(v) => match ApiVersion::parse(v) {
+            Some(api) => {
+                if let Some(why) = api.refused_by(HOST_API) {
+                    problems.push(why);
+                }
+                if matches!(v, Value::Number(n) if !n.is_u64()) {
+                    warnings.push(format!(
+                        "\"api\" is best written as text, \"{api}\" (a number like 1.10 reads as 1.1)."
+                    ));
+                }
+                api
+            }
+            None => {
+                problems.push(format!(
+                    "\"api\" is {v}; it must be a host API version like \"{HOST_API}\" or {}.",
+                    HOST_API.major
+                ));
+                ApiVersion::new(0, 0)
+            }
+        },
     };
-    if api == 0 {
-        problems.push(format!(
-            "\"api\" must say which host API the mod was made for (this game has {API_VERSION})."
-        ));
-    } else if api > API_VERSION {
-        problems.push(format!(
-            "The mod was made for host API {api}; this game has API {API_VERSION}. A newer game is needed."
-        ));
-    }
     let mut permissions = 0;
     match map.get("permissions") {
         Some(Value::Array(list)) => {

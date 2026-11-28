@@ -82,6 +82,7 @@ you publish one.
 | [publishing.md](publishing.md) | Packing, the terms, where to post |
 | [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |
 | [code-mods-design.md](code-mods-design.md) | How it works inside the game, and why |
+| [compatibility.md](compatibility.md) | Format and API versions, what keeps a mod loading, the stability rules, the compatibility check |
 | [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
 | [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
 
@@ -383,8 +384,14 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | `kh2_tick` | `() -> ()` | Required. Every field tick, within `limits.tick_ms`. |
 | `kh2_init` | `() -> i32` | Optional. Once, before the first tick, on a worker thread, within `limits.init_s`. Return 0 to run; anything else keeps the mod off. |
 | `kh2_stop` | `() -> ()` | Optional. When the game closes normally, within 100 ms. |
+| `kh2_api` | `() -> i32` | Optional. The host API version the module was built for, `major << 16 \| minor` (1.0 is `0x10000`). Checked as `mod.json`'s `"api"` is, before `kh2_init`. |
 
-The SDK's `export_mod!(Type)` makes all three from `impl Mod for Type`.
+The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
+
+This page is host API **1.0**. Functions added later are marked with the version they
+came in; one with no mark has been there since 1.0. Within a major version no function is
+removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
+does with a mod made for another version.
 
 During `kh2_init` there is no field yet: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
@@ -402,7 +409,9 @@ permission. A mod with `"needs"` gets `needs` automatically.
 ### Core (no permission)
 
 #### `api_version() -> i32`
-The host API version: `1`. SDK: `kh2mod::api_version()`.
+The host API's major version: `1`. SDK: `kh2mod::api_version()`. (The minor version is
+not given at run time: the game will not start a mod that imports a function it lacks.
+The SDK's own version is `kh2mod::API`.)
 
 #### `log(level: i32, ptr: i32, len: i32)`
 Writes a line to the game's log as `[mod <name>] <level>: <text>`. Levels: 0 debug,
@@ -1239,7 +1248,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for. This game offers `1`. A mod asking for a version the game does not have is not run (the Mods screen says so). |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.0. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -1390,6 +1399,227 @@ Named here so no one looks for them; each would be a later API version:
 
 ---
 
+# Compatibility and versioning
+
+<!-- docs/modding/compatibility.md -->
+
+## Compatibility and versioning
+
+A mod made today should keep loading after the game changes. This page says how each
+kind of mod is versioned, what the game does with an older or a newer one, and the rules
+the game (and Mythril Studio) keep so that holds.
+
+| Format | Where it is | Version field | Current | Oldest read | Defined in |
+| --- | --- | --- | --- | --- | --- |
+| Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.0** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
+| KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
+
+### The mod format (`format_version`)
+
+A mod of this game is one folder: `mod.json`, the `files/` it puts in place of the game's,
+the `create/` recipes Mythril Studio writes, and a code mod's `.wasm`. Handed out it is a
+`.kh2mod` (a ZIP of that folder); in Mythril Studio it is a `.mspproj` (the same ZIP, with
+the Studio's save points kept under a dot name, which exports leave out). All three are one
+format with one version, written in `mod.json`:
+
+```json
+{
+  "format_version": 1,
+  "name": "My Mod",
+  ...
+}
+```
+
+What the game does with it:
+
+- **No `format_version`**: the mod is format 1, the format every mod had before the field
+  existed. Every mod made before 2026-11-27 is read exactly as before.
+- **An older format** (once there is more than one): brought up to the current format as it
+  is read, one step a version. The steps are in one place, `migrate_manifest` and
+  `migrate_recipe` in `source/data/src/mod_format.rs`; Mythril Studio uses the same
+  functions, so the game and the Studio never disagree on what an old mod means.
+- **A newer format** than the build reads: the mod is refused whole and the Mods screen
+  says *"This mod needs a newer Kingdom Hearts II Re:Written (mod format N; this build
+  reads format M)."* It is never half read. Mythril Studio refuses to open such a project
+  for the same reason (saving it would drop what it does not understand).
+- **Older than the oldest read** (`OLDEST_MOD_FORMAT`): refused with a message that the mod
+  is too old for this build. Nothing is dropped while a migration step can still be
+  written for it; today the oldest is 1, so nothing is refused for age.
+- **`format_version` that is not a whole number of 1 or more**: refused, with what was
+  written and what is expected.
+- **Keys the game does not know**: ignored. A mod made for a newer game whose format did
+  not change, or one with notes of its own, loads. Mythril Studio keeps such keys when it
+  saves a `mod.json`. The Studio's own keys (`screenshots`, `tags`, `dependencies`,
+  `visibility`, `changelog`; `STUDIO_KEYS`) are of this kind: the game never reads them.
+
+Version 1 is `name`, `author`, `version`, `description`, `logo`, `enabled_by_default`, the
+code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`), the
+`files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`) and the
+`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables).
+[mod.schema.json](mod.schema.json) lists every key.
+
+#### When the format changes
+
+The mod format version goes up only when something a mod already says would be read
+differently: a key renamed or given another meaning, a recipe field changed, the folder
+layout changed. Adding a new optional key does **not** need a new version: older mods do
+not have it, and older games ignore it.
+
+For a change that does need one:
+
+1. Raise `MOD_FORMAT` in `source/data/src/mod_format.rs`.
+2. Add the step from the version before to `migrate_manifest` (keys of `mod.json`) and, if
+   recipes changed, to `migrate_recipe`. A step changes only what that version changed.
+3. Keep `OLDEST_MOD_FORMAT` where it is unless a step truly cannot be written.
+4. Add a sample in the old format under `modding/samples/load/` and run the check below.
+5. Update this page's table.
+
+### Code mods: the host API version (`api`)
+
+The host API (the functions of module `kh2` a code mod imports) has a version
+`major.minor`. This game has **1.0**. A mod says the version it was made for in `mod.json`:
+
+```json
+"api": 1          // the same as "1.0"; what every code mod so far says
+"api": "1.2"      // a mod that uses something added in 1.2
+```
+
+Write a minor version as text (`"1.2"`); a number with a fraction (`1.2`) is read too, but
+`1.10` as a number is 1.1, so the game warns about it. The SDK (`modding/sdk`) has the
+version it was built against in `kh2mod::API_MAJOR`, `kh2mod::API_MINOR` and `kh2mod::API`,
+and its `export_mod!` exports it from the module as `kh2_api`, so the game checks the
+module itself as well as `mod.json`.
+
+The game runs a mod when the **major versions are the same** and the mod's **minor is at
+most the game's**. Otherwise the mod's files still load and its code does not run, and the
+Mods screen says why:
+
+- made for a newer API: *"This mod needs a newer Kingdom Hearts II Re:Written: it was
+  made for host API 1.3, and this build has 1.0. Update the game."*
+- made for an older major version: the mod must be rebuilt with the newer SDK.
+
+Before a module is started, every import is checked:
+
+- a function the game does not have is named: *"It uses the host function
+  "model_show" (and 2 more: ...), which this game's host API 1.0 does not have."* This is
+  never a WebAssembly link error.
+- a function imported with other arguments or results than the game's is named, with both
+  signatures written out.
+- a function of a permission group `mod.json` does not list is named, with its group.
+- an unknown permission group in `"permissions"` is a warning, not a failure (it is a
+  group of a newer game).
+
+#### The stability rules
+
+These are what make a code mod built today run on every later 1.x game:
+
+1. **Never remove or change a host function within a major version.** Its name, its
+   arguments, its result and what it does stay. A function that needs to change gets a new
+   function under a new name (`player_hp2`, `camera_set_ex`), and the old one stays.
+2. **Each addition raises the minor version.** A new function, event kind, permission
+   group or `mod.json` key is added under a new name and comes with `HOST_API.minor + 1`
+   (`source/code_mods/src/spec.rs`), its entry in `api::ADDED` with that minor
+   (`source/code_mods/src/api.rs`), the SDK's `API_MINOR`, the [API
+   reference](api-reference.md) and this page.
+3. **Deprecate before removing.** A function to be retired is marked deprecated in the API
+   reference and the SDK (Rust `#[deprecated]`) for at least one minor version, and it
+   keeps working; it is removed only in the next major version.
+4. **A major version is the last resort**, for a change nothing else can make. It needs a
+   new SDK major version, and every code mod must be rebuilt. The game may keep the old
+   major's functions linked beside the new ones for as long as that is possible.
+5. Return codes, event numbers, key and button numbers and the `Snapshot` units are part of
+   the API: they keep their meaning within a major version. New codes and numbers may be
+   added; a mod must treat an event kind it does not know as nothing to do.
+
+A function's `since` (`code_mods::since`) gives the version it came in; the compatibility
+check below warns when a mod uses a function newer than the `api` it names.
+
+### OpenKH mods (`mod.yml`)
+
+OpenKH Mods Manager mods are read in their own format, as OpenKH's patcher reads them
+(`OpenKh.Patcher`, commit `41ac7b5fc542e92aa56b6b9b89973360877a5d96`). They carry no
+version, and this game adds none to them: a mod made for OpenKH loads as it is.
+
+The reading is tolerant: an unknown key in `mod.yml` is ignored, and an asset this game
+cannot apply is left out with a note on the Mods screen (how many and why), not the whole
+mod. Only a `mod.yml` that cannot be read at all, or a mod for another game, is refused.
+
+| OpenKH feature | Here |
+| --- | --- |
+| `title`, `originalAuthor`, `description`, `icon.png` / `preview.png` | shown on the Mods screen |
+| `copy` (also of a `remastered/` picture), `multi` names | applied |
+| `binarc` / `bar`: entries replaced or added by name and type, or by index | applied |
+| `kh2msg`, in the International encoding | applied |
+| `listpatch` (every list type), `synthpatch`, `spawnpoint` | applied |
+| `areadatascript`, `bdscript` | applied |
+| `imgd`, `imgz`, `fac` (PNG or IMGD sources) | applied |
+| a source of `type: internal` | applied (the game's own file in another's place) |
+| a method the patcher does not know | applied as `copy`, as OpenKH does |
+| `platform: ps2` assets, assets for another `game` | skipped, as OpenKH skips them on PC |
+| `collectionOptional` assets | off (collection options are not offered) |
+| `dependencies` | listed on the Mods screen; not fetched |
+| Japanese and Turkish message text | refused when its file is read (an install without Japanese never reads it) |
+| `bbsarc`, `kh1ardresource` (other games' methods) | left out, with a note |
+| `raw/` files | left out, with a note |
+| `scripts/` (Lua), `dlls/`, `dll/`, `.dll` | never run: left out, with a note |
+| YAML anchors, aliases, tags, several documents in one file | not read: the mod is refused with the line named |
+
+### PC patches (`.kh2pcpatch`)
+
+KHPCPatchManager's patches are read as that tool writes them; files for another game in a
+patch are counted and left out. They carry no version.
+
+### Checking that mods still load
+
+`mod_compat_check` reads mods as the game does, with no game install and no play, and
+prints one line a mod: `OK`, `WARN` (it loads, with notes) or `FAIL`, and why. A folder mod
+is also packed as a `.kh2mod` and as a `.mspproj` and read again; a code mod's module is
+compiled and linked as the game does, without running it.
+
+```powershell
+cargo run -p main --example mod_compat_check --locked
+```
+
+With no argument it checks `modding/samples`: under `load/` each sample must load, under
+`refuse/` each must be refused (and is `OK` when it is, with the message shown). Give it
+other folders or mod files to check those instead, e.g. the game's `mods` folder. It exits
+with 1 when anything turned out other than expected. Run it after a change to how mods are
+read.
+
+| Sample | Shows |
+| --- | --- |
+| `load/kh2mod-current` | a data mod in format 1, with a recipe, a Studio key and an unknown key |
+| `load/kh2mod-v1-unversioned` | the same written before `format_version`: read as format 1 |
+| `load/openkh-mod` | an OpenKH mod with an unknown key, an other-game method and a Lua script: loads with a note |
+| `load/code-mod` | a code mod for host API `"1.0"`, exporting `kh2_api` as the SDK does |
+| `load/code-mod-v1-integer-api` | a code mod as first written: `"api": 1`, no `kh2_api` |
+| `refuse/kh2mod-future-format` | `format_version` 99: refused, a newer game needed |
+| `refuse/code-mod-future-api` | `"api": "2.0"`: refused, a newer game needed |
+| `refuse/code-mod-missing-import` | imports a function no game has: refused, the function named |
+| `refuse/code-mod-wrong-signature` | imports `tick_count` with the wrong result: refused, both signatures shown |
+
+The samples are synthetic: no game data. The code mods' `mod.wasm` files are a few dozen
+bytes written by `modding/samples/make_wasm.py` (their text form is in its comments).
+
+### What can still break a mod
+
+- **A game file a mod replaces changes in a Steam update.** A `files/` replacement or an
+  OpenKH edit is made against the game's own file; if Square Enix changes that file, the
+  mod may no longer fit it. The game falls back to its own file for a replacement it
+  cannot read, and says so.
+- **Recipes name the game's own attacks, animations and rows** (`"like": "ground-5"`). Those
+  names are kept, but a recipe that names a number of the game's own depends on that
+  number meaning the same thing.
+- **A code mod's behaviour**, not its loading: the API keeps its functions, but a mod that
+  relies on the exact timing of the game's own systems (the frame an attack starts, the
+  order events arrive in a tick) may act differently after the game's simulation is made
+  closer to the original.
+- **Mods that rely on a bug** of the rewrite stop working when the bug is fixed.
+
+---
+
 # Source files
 
 ## mod.json JSON Schema
@@ -1399,41 +1629,97 @@ Named here so no one looks for them; each would be a later API version:
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "kh2rw-mod.schema.json",
   "title": "mod.json of a Kingdom Hearts II Re:Written mod",
-  "description": "Every field a .kh2mod's mod.json can have (docs/mods.md for data mods, docs/modding for code mods). Fields the game does not know are ignored.",
+  "description": "Every field a .kh2mod's mod.json can have (docs/mods.md for data mods, docs/modding for code mods). Fields the game does not know are ignored. Versioning: docs/modding/compatibility.md.",
   "type": "object",
   "properties": {
-    "name": { "type": "string", "maxLength": 48, "description": "Shown in the Mods list. Recommended." },
-    "author": { "type": "string", "maxLength": 40 },
-    "version": { "type": ["string", "number"], "description": "Shown as 'Version ...'." },
-    "description": { "type": "string", "maxLength": 600, "description": "\\n starts a new line." },
-    "logo": { "type": "string", "description": "A PNG inside the mod; logo.png when left out." },
-    "enabled_by_default": { "type": "boolean", "default": true },
+    "format_version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "The mod format this mod.json is written in (docs/modding/compatibility.md). Left out: 1. A game that reads only older formats refuses the mod with a message; an older format is brought up to date as it is read. This game writes 1."
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 48,
+      "description": "Shown in the Mods list. Recommended."
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "version": {
+      "type": [
+        "string",
+        "number"
+      ],
+      "description": "Shown as 'Version ...'."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 600,
+      "description": "\\n starts a new line."
+    },
+    "logo": {
+      "type": "string",
+      "description": "A PNG inside the mod; logo.png when left out."
+    },
+    "enabled_by_default": {
+      "type": "boolean",
+      "default": true
+    },
     "code": {
       "type": "string",
       "description": "Path inside the mod of the WebAssembly module (wasm32-unknown-unknown). Makes this a code mod.",
-      "examples": ["mod.wasm"]
+      "examples": [
+        "mod.wasm"
+      ]
     },
     "api": {
-      "type": "integer",
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^[0-9]+(\\.[0-9]+)?$",
       "minimum": 1,
-      "description": "The host API version the code was built for. This game offers 1. Needed with \"code\"."
+      "description": "The host API version the code was built for: 1 (the same as \"1.0\") or \"MAJOR.MINOR\" as text. This game offers 1.0; it runs a mod with the same major version and a minor no higher than its own (docs/modding/compatibility.md). Needed with \"code\".",
+      "examples": [
+        1,
+        "1.0"
+      ]
     },
     "license": {
       "type": "string",
       "description": "SPDX id of the mod's open-source license (MOD-TERMS.md). Shown on the Mods screen; not checked.",
-      "examples": ["MIT", "Apache-2.0", "GPL-3.0-only"]
+      "examples": [
+        "MIT",
+        "Apache-2.0",
+        "GPL-3.0-only"
+      ]
     },
     "source": {
       "type": "string",
       "description": "Where the mod's source code is published. Shown on the Mods screen; not checked.",
-      "examples": ["https://github.com/someone/my-mod"]
+      "examples": [
+        "https://github.com/someone/my-mod"
+      ]
     },
     "permissions": {
       "type": "array",
       "description": "The host API groups the code uses. A module importing a function of an unlisted group is not run.",
       "uniqueItems": true,
       "items": {
-        "enum": ["input", "player", "control", "camera", "hud", "sound", "world", "enemies", "needs", "cache"]
+        "enum": [
+          "input",
+          "player",
+          "control",
+          "camera",
+          "hud",
+          "sound",
+          "world",
+          "enemies",
+          "needs",
+          "cache"
+        ]
       }
     },
     "needs": {
@@ -1441,12 +1727,29 @@ Named here so no one looks for them; each would be a later API version:
       "description": "Files the player supplies themselves (their own legally obtained copy). Chosen once on the Mods screen, read-only.",
       "items": {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$" },
-          "title": { "type": "string", "maxLength": 80 },
-          "kind": { "enum": ["file", "folder"], "default": "file" },
-          "why": { "type": "string", "maxLength": 200 }
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,40}$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "default": "file"
+          },
+          "why": {
+            "type": "string",
+            "maxLength": 200
+          }
         },
         "additionalProperties": false
       }
@@ -1455,16 +1758,81 @@ Named here so no one looks for them; each would be a later API version:
       "type": "object",
       "description": "Raises the defaults, up to the ceilings.",
       "properties": {
-        "memory_mb": { "type": "integer", "minimum": 1, "maximum": 2048, "default": 256 },
-        "tick_ms": { "type": "integer", "minimum": 1, "maximum": 50, "default": 16 },
-        "init_s": { "type": "integer", "minimum": 1, "maximum": 300, "default": 60 },
-        "cache_mb": { "type": "integer", "minimum": 1, "maximum": 8192, "default": 512 }
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2048,
+          "default": 256
+        },
+        "tick_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 16
+        },
+        "init_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 60
+        },
+        "cache_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 512
+        }
       },
       "additionalProperties": false
+    },
+    "screenshots": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Mythril Studio's Share page: pictures inside the mod. Not read by the game."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Mythril Studio's Share page. Not read by the game."
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Mythril Studio's Share page: other mods this one needs. Not read by the game."
+    },
+    "visibility": {
+      "enum": [
+        "public",
+        "private"
+      ],
+      "description": "Mythril Studio's Share page. Not read by the game."
+    },
+    "changelog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Mythril Studio's change notes, newest first. Not read by the game."
     }
   },
   "dependentRequired": {
-    "code": ["api"]
+    "code": [
+      "api"
+    ]
   }
 }
 ```
@@ -1547,11 +1915,27 @@ pub trait Mod: Sized + 'static {
     fn stop(&mut self) {}
 }
 
+/// The host API version this SDK is built against (docs/modding/compatibility.md).
+/// Write it as the mod's `mod.json` `"api"`: `1` (which is 1.0, and what
+/// games from before minor versions read too) or `"1.N"` once a mod uses
+/// something added in 1.N. A game whose host API has the same major version
+/// and the same or a higher minor runs the mod.
+pub const API_MAJOR: u32 = 1;
+pub const API_MINOR: u32 = 0;
+/// `API_MAJOR.API_MINOR` as `mod.json` takes it.
+pub const API: &str = "1.0";
+
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
-/// logs any panic before the mod stops.
+/// logs any panic before the mod stops. It also exports `kh2_api`, the
+/// host API version this SDK was built against, which the game checks
+/// beside `mod.json`'s `"api"`.
 #[macro_export]
 macro_rules! export_mod {
     ($t:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_api() -> i32 {
+            (($crate::API_MAJOR << 16) | $crate::API_MINOR) as i32
+        }
         ::std::thread_local! {
             static __KH2MOD_STATE: ::core::cell::RefCell<::core::option::Option<$t>> =
                 const { ::core::cell::RefCell::new(::core::option::Option::None) };
@@ -1594,7 +1978,9 @@ pub fn __panic_to_log() {
     std::panic::set_hook(Box::new(|info| log::error(&format!("panic: {info}"))));
 }
 
-/// The host API version the game offers (1).
+/// The host API's major version the game offers (1). The minor version is
+/// not given at run time: a function the game lacks keeps the mod from
+/// starting, with its name on the Mods screen.
 pub fn api_version() -> i32 {
     sys::api_version()
 }

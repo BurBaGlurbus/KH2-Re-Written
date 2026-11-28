@@ -122,6 +122,14 @@
 !/modding/examples/*/Cargo.toml
 !/modding/examples/*/mod.json
 !/modding/examples/*/src/**/*.rs
+# The compatibility samples (docs/modding/compatibility.md): synthetic mods
+# written here, no game data; the modules come from make_wasm.py.
+!/modding/samples/make_wasm.py
+!/modding/samples/**/mod.json
+!/modding/samples/**/mod.yml
+!/modding/samples/**/mod.wasm
+!/modding/samples/*/*/files/**
+!/modding/samples/*/*/create/**/*.json
 /target/
 /.local/
 /private/

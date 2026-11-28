@@ -1,7 +1,8 @@
 //! Code mods: WebAssembly programs carried in a `.kh2mod` and run in a
-//! sandbox (docs/modding/code-mods-design.md). A mod sees only host API v1
-//! (`api`): the tick's snapshot in, requests out. It has no file system, no
-//! network, no clock and no other program; a trap, an overrun of its time
+//! sandbox (docs/modding/code-mods-design.md). A mod sees only the host API
+//! (`api`, version `HOST_API`; docs/modding/compatibility.md): the tick's
+//! snapshot in, requests out. It has no file system, no network, no clock
+//! and no other program; a trap, an overrun of its time
 //! or its memory turns it off for the session and the game goes on.
 //!
 //! The game makes a [`Snapshot`] each field tick, hands it to
@@ -14,10 +15,12 @@ pub mod collision;
 pub mod frame;
 mod spec;
 
-pub use api::{FUNCTIONS, group_of};
+pub use api::{ADDED, FUNCTIONS, group_of, since};
 pub use collision::Collision;
 pub use frame::{Requests, Snapshot};
-pub use spec::{API_VERSION, CodeSpec, Group, Limits, MODULE_LIMIT, Need, read};
+pub use spec::{
+    API_VERSION, ApiVersion, CodeSpec, Group, HOST_API, Limits, MODULE_LIMIT, Need, read,
+};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -229,6 +232,24 @@ fn engine() -> &'static Engine {
 /// Why a module cannot run with the permissions it lists (checked before
 /// it is instantiated).
 pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
+    // Every function the host lacks, named at once (a mod built for a
+    // newer game often uses several).
+    let missing: Vec<&str> = module
+        .imports()
+        .filter(|i| i.module() == "kh2" && api::group_of(i.name()).is_none())
+        .map(|i| i.name())
+        .collect();
+    if let Some(first) = missing.first() {
+        let more = match missing.len() {
+            1 => String::new(),
+            n => format!(" (and {} more: {})", n - 1, missing[1..].join(", ")),
+        };
+        return Err(format!(
+            "It uses the host function \"{first}\"{more}, which this game's host API {HOST_API} \
+             does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update \
+             the game), or the name is misspelt."
+        ));
+    }
     for import in module.imports() {
         let (m, name) = (import.module(), import.name());
         if WASM_BINDGEN.contains(&m) && import.ty().func().is_some() {
@@ -243,7 +264,7 @@ pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
         match api::group_of(name) {
             None => {
                 return Err(format!(
-                    "It uses \"{name}\", which host API {API_VERSION} does not have."
+                    "It uses \"{name}\", which host API {HOST_API} does not have."
                 ));
             }
             Some(g) if !spec.allows(g) => {
@@ -295,7 +316,9 @@ fn describe(e: &wasmtime::Error) -> String {
     text.lines().take(8).collect::<Vec<_>>().join(" / ")
 }
 
-fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> {
+/// A mod's module compiled, checked, linked and instantiated, its `kh2_init`
+/// not yet run: the store, the instance and its tick and stop.
+fn prepare(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Prepared, String> {
     let ModStart {
         name,
         wasm,
@@ -352,11 +375,25 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
     store.limiter(|h| &mut h.limits);
     store.epoch_deadline_trap();
     store.set_epoch_deadline(spec.limits.init_s as u64 * 1000 * EPOCHS_PER_MS);
+    check_signatures(&linker, &mut store, &module)?;
     let instance = linker
         .instantiate(&mut store, &module)
         .map_err(|e| format!("It could not start: {}", describe(&e)))?;
     if instance.get_memory(&mut store, "memory").is_none() {
         return Err("It exports no \"memory\".".to_owned());
+    }
+    // The API its SDK was built for, when the SDK says (`kh2_api`, which
+    // the SDK's `export_mod!` adds): checked as the mod.json's `"api"` is.
+    if let Ok(built) = instance.get_typed_func::<(), i32>(&mut store, "kh2_api") {
+        let built = built
+            .call(&mut store, ())
+            .map_err(|e| format!("kh2_api: {}", describe(&e)))?;
+        let built = ApiVersion::unpacked(built as u32);
+        if let Some(why) = built.refused_by(HOST_API) {
+            return Err(format!(
+                "Its code was built with the SDK for host API {built}. {why}"
+            ));
+        }
     }
     let tick = instance
         .get_typed_func::<(), ()>(&mut store, "kh2_tick")
@@ -366,6 +403,99 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
     let stop = instance
         .get_typed_func::<(), ()>(&mut store, "kh2_stop")
         .ok();
+    Ok((store, instance, tick, stop))
+}
+
+/// Each `kh2` function the module imports, against the host's own: one
+/// taking or giving other values is named (a mod built for another major
+/// version of the API), not left to the linker's message.
+fn check_signatures(
+    linker: &Linker<Host>,
+    store: &mut Store<Host>,
+    module: &Module,
+) -> Result<(), String> {
+    for import in module.imports() {
+        let (m, name) = (import.module(), import.name());
+        let (true, Some(wanted)) = (m == "kh2", import.ty().func().cloned()) else {
+            continue;
+        };
+        let Some(func) = linker
+            .get(&mut *store, m, name)
+            .ok()
+            .and_then(|e| e.into_func())
+        else {
+            continue;
+        };
+        let have = func.ty(&*store);
+        if !wasmtime::FuncType::eq(&wanted, &have) {
+            return Err(format!(
+                "It uses the host function \"{name}\" as {wanted}, but this game's host API \
+                 {HOST_API} has it as {have}. Rebuild the mod with the SDK for host API \
+                 {HOST_API}."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What `check` found of a code mod: whether it would start, what it
+/// imports, and the API its SDK says it was built for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub imports: usize,
+    pub built_for: Option<ApiVersion>,
+    /// Host functions it uses that came in after the API its `mod.json`
+    /// names, with their version: the mod should name that version, or a
+    /// game between the two refuses it only when it links.
+    pub newer_than_asked: Vec<(String, ApiVersion)>,
+}
+
+/// Compiles and links a code mod's module as the game does, without
+/// running its `kh2_init` or a tick: why it would not start, else what was
+/// found (a compatibility check; `main`'s `mod_compat_check`).
+pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
+    let start = ModStart {
+        id: "check".into(),
+        name: "check".into(),
+        wasm: wasm.to_vec(),
+        spec: spec.clone(),
+        cache: std::env::temp_dir().join("kh2rw-mod-check-cache"),
+        needs: Vec::new(),
+    };
+    let (mut store, instance, ..) = prepare(start, Arc::new(Mutex::new(Stream::default())))?;
+    let built_for = instance
+        .get_typed_func::<(), i32>(&mut store, "kh2_api")
+        .ok()
+        .and_then(|f| f.call(&mut store, ()).ok())
+        .map(|n| ApiVersion::unpacked(n as u32));
+    let (imports, newer_than_asked) = match Module::new(engine(), wasm) {
+        Ok(m) => (
+            m.imports().len(),
+            m.imports()
+                .filter(|i| i.module() == "kh2")
+                .filter_map(|i| Some((i.name().to_owned(), since(i.name())?)))
+                .filter(|(_, v)| *v > spec.api)
+                .collect(),
+        ),
+        Err(_) => (0, Vec::new()),
+    };
+    Ok(Checked {
+        imports,
+        built_for,
+        newer_than_asked,
+    })
+}
+
+type Prepared = (
+    Store<Host>,
+    wasmtime::Instance,
+    TypedFunc<(), ()>,
+    Option<TypedFunc<(), ()>>,
+);
+
+fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> {
+    let tick_ms = start.spec.limits.tick_ms;
+    let (mut store, instance, tick, stop) = prepare(start, stream)?;
     if let Ok(init) = instance.get_typed_func::<(), i32>(&mut store, "kh2_init") {
         match init.call(&mut store, ()) {
             Ok(0) => {}
@@ -377,7 +507,7 @@ fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> 
         store,
         tick,
         stop,
-        tick_ms: spec.limits.tick_ms,
+        tick_ms,
         times: VecDeque::new(),
         total: (0, 0., 0.),
     })

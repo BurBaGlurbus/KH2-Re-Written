@@ -31,6 +31,7 @@ you publish one.
 | [publishing.md](publishing.md) | Packing, the terms, where to post |
 | [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |
 | [code-mods-design.md](code-mods-design.md) | How it works inside the game, and why |
+| [compatibility.md](compatibility.md) | Format and API versions, what keeps a mod loading, the stability rules, the compatibility check |
 | [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
 | [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
 

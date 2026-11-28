@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "name": "Sample: current format",
+  "author": "KH2 Re:Written samples",
+  "version": "1.0",
+  "description": "A data mod in the current mod format: one new file and one attack recipe. Carries a Studio key and a key no game knows, both ignored.",
+  "tags": ["sample"],
+  "a_key_from_the_future": { "ignored": true }
+}
