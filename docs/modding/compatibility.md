@@ -75,7 +75,7 @@ For a change that does need one:
 
 The host API (the functions of module `kh2` a code mod imports) has a version
 `major.minor`. This game has **1.1** (1.1 added `settings_get`, `settings_text`, the
-`settings` group and `mod.json` `"settings"`). A mod says the version it was made for in `mod.json`:
+`settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says

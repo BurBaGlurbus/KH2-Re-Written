@@ -1,4 +1,4 @@
-# T1072 — Code mods' settings pages in the camp menu
+# T1073 — Code mods' settings pages in the camp menu
 
 Owner Claude, 2026-11-28, requested by burba in the project thread (a Skating and an MW2 option in the field camp menu's Abilities screen, each with its own options); brief from the project's coordinator. Gate: none (a rewrite addition; the original has no mods); no gameplay gate moves. Prerequisites: code mods (T1064), mod format versions (T1071). Build: worktree branch `mod-settings-menu` from local `main` `985b7be7`, Rust toolchain pinned by the repo, Windows MSVC. Source: the selected install read through `ProbeSource` for the Keyblade list only; the menu runs used the test room's selected source.
 
@@ -33,6 +33,11 @@ Owner Claude, 2026-11-28, requested by burba in the project thread (a Skating an
 ## Verdict
 
 PASS at build, unit and game-run level for the settings pages.
+
+## Later on this branch
+
+- Host API 1.1 also has `mouse_delta(out)` (the mouse's motion since the last tick) and `mouse_capture(on)` (the window holds and hides the pointer while the field runs), for the Skate 3 mod's MW2 mode (bf6f02fb). Documented in `api-reference.md` and `compatibility.md`.
+- The record was T1072 at first; another thread's uncommitted record took that number, so this one is T1073.
 
 ## Next
 

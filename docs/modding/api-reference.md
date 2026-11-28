@@ -168,6 +168,16 @@ SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 ### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
 
+### `mouse_delta(out) -> i32` — 1.1
+Writes how far the mouse moved since the last tick, in window pixels (x right, y down;
+2 × `f32`), and returns 1. It counts motion while the pointer is held (below) too.
+SDK: `input::mouse_delta() -> (f32, f32)`.
+
+### `mouse_capture(on: i32)` — 1.1
+While on, the window holds the mouse and hides its pointer whenever the field runs (a
+menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
+mouse. SDK: `input::capture_mouse(on)`.
+
 ---
 
 ## Player (`player`)
@@ -585,6 +595,6 @@ work per tick. The Mods screen shows each mod's mean tick time.
 Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
 animating a shown model, spawning objects, the game's own motions, effects and sound
 effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position, running
+flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
 outside the field (title, world map, Gummi Ship, minigames), networking and talking
 between mods. A function for any of these would come with a later API version.
