@@ -235,12 +235,13 @@ impl Node {
 }
 
 /// The shared pictures of pages in a state: (the set, its environment, each
-/// node's image) and the picture.
+/// node's image), the picture and whether it has holes.
 type Pictures = Vec<(
     Weak<InspectionTextures>,
     usize,
     Vec<Option<u16>>,
     Handle<Image>,
+    bool,
 )>;
 
 /// The most pictures kept; the oldest goes first (a part showing it keeps it).
@@ -284,14 +285,32 @@ pub fn remaster_page(set: &InspectionTextures, environment: usize) -> Option<(u3
     (level.width == original.width * k && level.height == original.height * k).then_some((k, page))
 }
 
-/// The page of `environment` with each node's image on it, as (width,
-/// height, pixels).
+/// A page in a state: its size, its pixels, and whether a node's image has
+/// holes (the crown's empty image, a cut-out mouth).
+struct Picture {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    holes: bool,
+}
+
+/// Whether the rectangle has a pixel under half alpha.
+fn holes(rgba: &[u8], texture_width: u32, rect: [u32; 4]) -> bool {
+    let [x, y, width, height] = rect;
+    (0..height).any(|row| {
+        let from = (((y + row) * texture_width + x) * 4) as usize;
+        rgba.get(from..from + (width * 4) as usize)
+            .is_some_and(|line| line.as_chunks::<4>().0.iter().any(|p| p[3] < 0x80))
+    })
+}
+
+/// The page of `environment` with each node's image on it.
 fn picture(
     set: &InspectionTextures,
     environment: usize,
     nodes: &[Node],
     state: &[Option<u16>],
-) -> Option<(u32, u32, Vec<u8>)> {
+) -> Option<Picture> {
     let original = set
         .bind(environment, TextureMode::OriginalIndexed)
         .ok()?
@@ -301,51 +320,89 @@ fn picture(
         .iter()
         .map(|n| strip(set, &set.play[n.play].patch))
         .collect();
-    // The remaster's page and strips at one multiple; else the original page
-    // with the original images.
-    let k = strips.first().copied().flatten().map(|(k, _)| k);
+    // The remaster's strips at one multiple; else the original page with
+    // the original images.
+    let k = strips
+        .first()
+        .copied()
+        .flatten()
+        .map(|(k, _)| k)
+        .filter(|k| strips.iter().all(|s| s.is_some_and(|(sk, _)| sk == *k)));
+    let Some(k) = k else {
+        let mut rgba = original.pixels_rgba.clone();
+        let mut open = false;
+        for (node, image) in nodes.iter().zip(state) {
+            if let Some(image) = image {
+                let play = &set.play[node.play];
+                let patch = &play.patch;
+                patch.paint(&mut rgba, original.width, *image, &play.clut_rgba);
+                open |= holes(
+                    &rgba,
+                    original.width,
+                    [patch.x, patch.y, patch.width, patch.height],
+                );
+            }
+        }
+        return Some(Picture {
+            width: original.width,
+            height: original.height,
+            rgba,
+            holes: open,
+        });
+    };
+    // Under the strips, the remaster's page when it is at their multiple,
+    // else the original page brought to it.
+    let (width, height) = (original.width * k, original.height * k);
     let page = set
         .bind_hd_or_original(environment)
         .ok()
         .and_then(|b| b.image_index)
-        .map(|i| &set.images[i].levels[0]);
-    let hd = k.zip(page).filter(|(k, page)| {
-        strips.iter().all(|s| s.is_some_and(|(sk, _)| sk == *k))
-            && page.width == original.width * k
-            && page.height == original.height * k
-    });
-    let Some((k, page)) = hd else {
-        let mut rgba = original.pixels_rgba.clone();
-        for (node, image) in nodes.iter().zip(state) {
-            if let Some(image) = image {
-                let play = &set.play[node.play];
-                play.patch
-                    .paint(&mut rgba, original.width, *image, &play.clut_rgba);
+        .map(|i| &set.images[i].levels[0])
+        .filter(|page| page.width == width && page.height == height);
+    let mut rgba = match page {
+        Some(page) => page.pixels_rgba.clone(),
+        None => {
+            let mut rgba = vec![0u8; (width * height * 4) as usize];
+            for y in 0..height {
+                for x in 0..width {
+                    let from = (((y / k) * original.width + x / k) * 4) as usize;
+                    let to = ((y * width + x) * 4) as usize;
+                    if let (Some(s), Some(d)) = (
+                        original.pixels_rgba.get(from..from + 4),
+                        rgba.get_mut(to..to + 4),
+                    ) {
+                        d.copy_from_slice(s);
+                    }
+                }
             }
+            rgba
         }
-        return Some((original.width, original.height, rgba));
     };
-    let mut rgba = page.pixels_rgba.clone();
+    let mut open = false;
     for ((node, image), strip) in nodes.iter().zip(state).zip(&strips) {
         let (Some(image), Some((_, strip))) = (image, strip) else {
             continue;
         };
         let patch = &set.play[node.play].patch;
-        let strip = &set.images[*strip].levels[0];
-        let (width, height) = (patch.width * k, patch.height * k);
-        let row = (width * 4) as usize;
-        for y in 0..height {
-            let from = (((u32::from(*image) * height + y) * width) * 4) as usize;
-            let to = (((patch.y * k + y) * page.width + patch.x * k) * 4) as usize;
-            if let (Some(s), Some(d)) = (
-                strip.pixels_rgba.get(from..from + row),
-                rgba.get_mut(to..to + row),
-            ) {
-                d.copy_from_slice(s);
-            }
-        }
+        patch.paint_strip(
+            &mut rgba,
+            width,
+            *image,
+            &set.images[*strip].levels[0].pixels_rgba,
+            k,
+        );
+        open |= holes(
+            &rgba,
+            width,
+            [patch.x * k, patch.y * k, patch.width * k, patch.height * k],
+        );
     }
-    Some((page.width, page.height, rgba))
+    Some(Picture {
+        width,
+        height,
+        rgba,
+        holes: open,
+    })
 }
 
 /// Steps every page's nodes and gives its materials the page's picture when
@@ -402,31 +459,34 @@ pub fn animate(
                 .bind_hd_or_original(page.environment)
                 .ok()
                 .and_then(|b| b.image_index)
-                .map(|i| model_texture(&page.set, i, &mut images))
+                .map(|i| (model_texture(&page.set, i, &mut images), false))
         } else {
-            let known = pictures.iter().position(|(set, environment, s, _)| {
+            let known = pictures.iter().position(|(set, environment, s, ..)| {
                 *environment == page.environment
                     && *s == state
                     && set.upgrade().is_some_and(|s| Arc::ptr_eq(&s, &page.set))
             });
             match known {
-                Some(i) => Some(pictures[i].3.clone()),
-                None => picture(&page.set, page.environment, &page.nodes, &state).map(
-                    |(width, height, rgba)| {
-                        let handle =
-                            visual::room::static_rgba_image(width, height, rgba, &mut images);
-                        if pictures.len() >= PICTURES {
-                            pictures.remove(0);
-                        }
-                        pictures.push((
-                            Arc::downgrade(&page.set),
-                            page.environment,
-                            state.clone(),
-                            handle.clone(),
-                        ));
-                        handle
-                    },
-                ),
+                Some(i) => Some((pictures[i].3.clone(), pictures[i].4)),
+                None => picture(&page.set, page.environment, &page.nodes, &state).map(|made| {
+                    let handle = visual::room::static_rgba_image(
+                        made.width,
+                        made.height,
+                        made.rgba,
+                        &mut images,
+                    );
+                    if pictures.len() >= PICTURES {
+                        pictures.remove(0);
+                    }
+                    pictures.push((
+                        Arc::downgrade(&page.set),
+                        page.environment,
+                        state.clone(),
+                        handle.clone(),
+                        made.holes,
+                    ));
+                    (handle, made.holes)
+                }),
             }
         };
         if visual::env::is_set("KH2RW_FACE_LOG") {
@@ -437,10 +497,17 @@ pub fn animate(
             );
         }
         page.shown = state;
-        let Some(handle) = handle else { continue };
+        let Some((handle, holes)) = handle else {
+            continue;
+        };
         for material in &page.materials {
             if let Some(mut m) = materials.get_mut(material) {
                 m.base.base_color_texture = Some(handle.clone());
+                // An image with holes is cut out on a part drawn solid (the
+                // crown's empty image hides the crown).
+                if holes && matches!(m.base.alpha_mode, AlphaMode::Opaque) {
+                    m.base.alpha_mode = AlphaMode::Mask(0.5);
+                }
             }
         }
     }
