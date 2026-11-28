@@ -553,6 +553,30 @@ fn with_field_track(event: &str, a: &AreaRes) -> String {
     }
 }
 
+/// The programs of the room an event plays in, for the room's objects that
+/// stand in it (`--programs`): the jump's when the event is at the jump's
+/// place, this room's when it is here, none for an event somewhere else.
+fn event_programs(
+    event: &str,
+    a: &AreaRes,
+    jump: (u8, u8),
+    programs: [i16; 3],
+) -> Option<[i16; 3]> {
+    let mut parts = event.split(':');
+    let world = parts
+        .next()
+        .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code))?
+        as u8;
+    let area = parts.next().and_then(|n| n.parse::<u8>().ok())?;
+    if (world, area) == jump {
+        Some(programs)
+    } else if (world, area) == (a.current.world, a.current.area) {
+        Some(a.current.programs)
+    } else {
+        None
+    }
+}
+
 /// The image at the jump's place, and the event program, which starts the next
 /// field when it ends (`--then-room`).
 #[allow(clippy::too_many_arguments)]
@@ -642,6 +666,19 @@ fn start_event(
                     "--event".into(),
                     with_field_track(event, a),
                     "--party-save".into(),
+                ]
+                .into_iter()
+                .chain(
+                    event_programs(event, a, (world, number), programs)
+                        .into_iter()
+                        .flat_map(|p| {
+                            [
+                                "--programs".to_owned(),
+                                format!("{},{},{}", p[0], p[1], p[2]),
+                            ]
+                        }),
+                )
+                .chain([
                     if then_map {
                         "--then-map"
                     } else {
@@ -649,8 +686,7 @@ fn start_event(
                     }
                     .into(),
                     config.to_string_lossy().into_owned(),
-                ]
-                .into_iter()
+                ])
                 .chain(notice.into_iter().flat_map(|(old, mode)| {
                     [
                         "--party-notice".to_owned(),

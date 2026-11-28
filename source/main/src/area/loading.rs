@@ -221,6 +221,95 @@ impl AreaSource {
         self.last_pair = fork.last_pair;
     }
 
+    /// The room's objects an event plays among: the chests and save points
+    /// the area's scripts place under `request`'s programs (−1: the story
+    /// table's, as `load`). The exe keeps a room's objects drawn while an
+    /// event plays (FUN_1403baad0 only stops their update) unless the event
+    /// hides them (SeqHideObject 0x4D, FUN_1403bf7a0).
+    ///
+    /// `save` gives the story state the scripts test and the programs table.
+    /// Nothing else of the area is read: no map, no townspeople, no enemies.
+    pub fn scene_objects(
+        &mut self,
+        world: u8,
+        area: u8,
+        request: [i16; 3],
+        save: Option<&save::data::SaveData>,
+    ) -> Result<SceneObjects> {
+        if let Some(save) = save {
+            crate::test_room::game_save::apply_progress(&mut self.progress, save);
+        }
+        let code = progress::WORLDS
+            .get(world as usize)
+            .ok_or("world index outside the world table")?;
+        let name = format!("{code}{area:02}");
+        let ard_bytes = self
+            .library
+            .read(&format!("ard/{}/{name}.ard", self.language))?;
+        let ard_bar = bar::read_bar(&ard_bytes)?;
+        let entry = |kind: u16, name: u32| -> Option<&[u8]> {
+            ard_bar
+                .entries
+                .iter()
+                .find(|e| e.entry_type == kind && u32::from_le_bytes(e.name_bytes) == name)
+                .and_then(|e| ard_bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
+        };
+        let mut programs = self.progress.programs(world, area);
+        for (p, r) in programs.iter_mut().zip(request) {
+            if r != -1 {
+                *p = r;
+            }
+        }
+        let location = Location {
+            world,
+            area,
+            entrance: 0,
+            programs,
+        };
+        let scripts = ["map", "btl", "evt"].map(|n| entry(13, tag(n)));
+        let types: HashMap<u32, u8> = self
+            .objects
+            .iter()
+            .map(|o| (o.object_id, o.object_type))
+            .collect();
+        let mut game = Flags(&self.progress);
+        let setup = script::run(&location, scripts, &mut self.rng, &mut game)
+            .map_err(|e| format!("{name}: area scripts did not run: {e:?}"))?;
+        let mut state = Area::new(world, area, 0, setup, |n| {
+            entry(12, n).and_then(|d| ard::spawn_set(d).ok())
+        });
+        let spawns = state.activate(|id| types.get(&id).copied()).to_vec();
+        let points = self.save_points(&spawns);
+        let world_points = self.world_points(&spawns);
+        let mut pax =
+            |name: &str| data::object_effect::read_file_pax(&mut self.library, name).map(Arc::new);
+        let save_pax = (!points.is_empty())
+            .then(|| pax("obj/SAVE_POINT.a.us"))
+            .flatten();
+        let world_pax = world_points
+            .iter()
+            .any(|&w| w)
+            .then(|| pax("obj/WORLD_POINT.a.us"))
+            .flatten();
+        let save_points = points
+            .iter()
+            .zip(&world_points)
+            .filter_map(|(&(at, _), &world)| {
+                let (first, second) = if world {
+                    (&world_pax, &save_pax)
+                } else {
+                    (&save_pax, &world_pax)
+                };
+                Some((at, first.clone().or_else(|| second.clone())?))
+            })
+            .collect();
+        Ok(SceneObjects {
+            programs,
+            chests: self.chests(world, area, &spawns),
+            save_points,
+        })
+    }
+
     /// FUN_140152be0 (programs from the save table) then the area loader.
     /// `request` overrides the save table's programs where it is not −1
     /// (FUN_140152be0).
