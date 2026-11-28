@@ -97,6 +97,79 @@ struct ActorRuntime {
     /// it on.
     feet: Vec<data::motion_eval::Foot>,
     foot_ik: Vec<(f32, bool)>,
+    /// Its light rigs (0x4E) in record order: the first and last frame and
+    /// the rig (`Light`).
+    light_rigs: Vec<(f32, f32, [f32; 21])>,
+}
+
+/// An event object's light (0x4E, FUN_1402d8420 -> FUN_1401ac340): three
+/// lights and an ambient colour that shade the corners of a model with
+/// normals.
+///
+/// The record gives three positions in the y-down world and four colours.
+/// FUN_1401ac340 takes each position through the inverse of the object's
+/// matrix, negates y and z (the model's space) and normalises it: a
+/// direction from the object's origin, the same for every vertex. The lit
+/// vertex shaders (008, 015, 016, 021) turn a normal by its bone, take its
+/// dot with each direction, floor it at 0, and sum the lights' colours by
+/// those with the ambient colour added; that times the vertex colour and the
+/// model colour, saturated, times 1.992188 is the corner's colour.
+#[derive(Clone, Copy)]
+struct Light {
+    directions: [Vec3; 3],
+    colours: [Vec3; 3],
+    ambient: Vec3,
+}
+
+/// `KH2RW_NO_LIGHT_RIGS=1` draws every object unshaded (comparison aid).
+static NO_LIGHT_RIGS: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| visual::env::is_set("KH2RW_NO_LIGHT_RIGS"));
+
+/// The shaders' scale of a vertex colour (0x80 = 1.0); a lit corner's colour
+/// saturates there.
+const LIT_MAX: f32 = 1.992_188;
+
+impl Light {
+    /// The rig seen from an object placed by `root` (model space to scene).
+    fn new(rig: &[f32; 21], root: &Transform) -> Self {
+        let inverse = root.to_matrix().inverse();
+        let vec = |k: usize| Vec3::new(rig[k], rig[k + 1], rig[k + 2]);
+        Light {
+            directions: std::array::from_fn(|k| {
+                inverse
+                    .transform_point3(frame::scene_point(vec(k * 3).to_array()))
+                    .normalize_or_zero()
+            }),
+            colours: std::array::from_fn(|k| vec(9 + k * 3)),
+            ambient: vec(18),
+        }
+    }
+
+    /// A corner's colour from its normal in model space. The neutral vertex
+    /// and model colours leave the sum as it is, up to the shader's cap.
+    fn colour(&self, normal: Vec3) -> [f32; 4] {
+        let mut c = self.ambient;
+        for k in 0..3 {
+            c += self.colours[k] * normal.dot(self.directions[k]).max(0.);
+        }
+        let c = c.clamp(Vec3::ZERO, Vec3::splat(LIT_MAX));
+        [c.x, c.y, c.z, 1.]
+    }
+}
+
+/// The rig an object holds at `frame`: FUN_1402d8420 hands it the entry
+/// whose range holds the frame (the last such in the record), and nothing
+/// takes it back after the range, so the last one held stays.
+fn light_rig(rigs: &[(f32, f32, [f32; 21])], frame: f32) -> Option<&[f32; 21]> {
+    rigs.iter()
+        .rev()
+        .find(|r| r.0 <= frame && frame < r.1)
+        .or_else(|| {
+            rigs.iter()
+                .filter(|r| r.1 <= frame)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+        })
+        .map(|r| &r.2)
 }
 
 /// SeqIk (0x1C, FUN_1402d0ed0): an event object is made with its ground
@@ -1512,6 +1585,7 @@ fn present(
     // Bone matrices and root transforms for AttachEffect type 1.
     let mut bones: HashMap<usize, Vec<Mat4>> = HashMap::new();
     let mut placed: HashMap<usize, Transform> = HashMap::new();
+    let mut lights: HashMap<usize, Light> = HashMap::new();
     // Visible mesh groups per actor (SeqPart lists), where one applies.
     let mut visible_groups: HashMap<usize, Vec<i16>> = HashMap::new();
     // SeqAlpha (0x0E) per actor, 0..=1.
@@ -1714,6 +1788,10 @@ fn present(
             *transform = Transform::default();
         }
         placed.insert(root.0, *transform);
+        // Light (0x4E): the rig's lights as this object sees them.
+        if !*NO_LIGHT_RIGS && let Some(rig) = light_rig(&actor.light_rigs, frame) {
+            lights.insert(root.0, Light::new(rig, &transform));
+        }
     }
     // AttachEffect type 1 (FUN_1402d07d0 -> FUN_1403d9fe0): the child's
     // origin sits at the parent's bone; its own motion animates from there.
@@ -1815,8 +1893,34 @@ fn present(
             .iter()
             .map(|&i| pose[i as usize])
             .collect();
+        // A lit object's corners with normals take the rig's colour; a
+        // corner without one keeps the plain colour.
+        let normals = &event.actors[part.actor].model.parts[part.part].corner_normals;
+        let lit = lights
+            .get(&part.actor)
+            .filter(|_| !normals.is_empty())
+            .zip(bones.get(&part.actor))
+            .map(|(light, bones)| {
+                normals
+                    .iter()
+                    .map(|n| {
+                        let direction = Vec3::from_array(n.direction);
+                        if direction == Vec3::ZERO {
+                            return [1.; 4];
+                        }
+                        light.colour(
+                            bones
+                                .get(usize::from(n.bone))
+                                .map_or(direction, |m| m.transform_vector3(direction)),
+                        )
+                    })
+                    .collect::<Vec<[f32; 4]>>()
+            });
         if let Some(mut mesh) = meshes.get_mut(&handle.0) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            if let Some(colours) = lit {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+            }
         }
     }
     // The exe's camera output negates y and z (FUN_1402d3d40) into its
@@ -2462,6 +2566,17 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 })
                 .collect(),
             feet: a.feet,
+            light_rigs: loaded
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    data::event_script::Command::Lights(rigs) => Some(rigs),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|r| r.actor == a.id)
+                .map(|r| (f32::from(r.start), f32::from(r.end), r.data))
+                .collect(),
             texture_fades: fades_by_actor.remove(&a.id).unwrap_or_default(),
             motions: motions_by_actor.remove(&a.id).unwrap_or_default(),
             texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),

@@ -33,7 +33,22 @@ pub struct GeometryPart {
     /// Each strip entry's vertex colour (VPU header words 8 / 9, one per
     /// strip entry like the UVs; 0x80 = 1.0), white where a packet has none.
     pub colours: Vec<[u8; 4]>,
+    /// Each strip entry's normal, for a packet that has them (its header's
+    /// vertex offset is past the strips and colours; count and offset at
+    /// +0x40); empty otherwise.
+    #[serde(skip)]
+    pub normals: Vec<CornerNormal>,
     pub triangles: Vec<[VertexRef; 3]>,
+}
+
+/// A strip entry's normal: a direction in the space of one bone. The
+/// record's fourth word is four times the bone's place in the packet's
+/// matrix list (0, 4, 8... on the installed models, whose entries on one
+/// matrix carry 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerNormal {
+    pub direction: [f32; 3],
+    pub bone: u16,
 }
 #[derive(Debug, Serialize)]
 pub struct Geometry {
@@ -210,8 +225,22 @@ fn assemble_block(
                 assignments,
                 uv_bits: Vec::new(),
                 colours: Vec::new(),
+                normals: Vec::new(),
                 triangles: Vec::new(),
             };
+            if data.normal_bits.len() == data.strips.len() {
+                part.normals = data
+                    .normal_bits
+                    .iter()
+                    .map(|n| CornerNormal {
+                        direction: [n[0], n[1], n[2]].map(f32::from_bits),
+                        bone: matrices
+                            .get((n[3] / 4) as usize)
+                            .and_then(|&m| u16::try_from(m).ok())
+                            .unwrap_or(0),
+                    })
+                    .collect();
+            }
             for (strip_ordinal, &[u, v, index, flag]) in data.strips.iter().enumerate() {
                 if index < 0 || index as usize >= part.assignments.len() {
                     return Err(invalid("strip vertex index out of range"));

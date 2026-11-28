@@ -53,6 +53,22 @@ pub struct InspectionPart {
     /// Each corner's vertex colour (in `indices` order; 0x80 = 1.0).
     #[serde(skip)]
     pub corner_colours: Vec<[u8; 4]>,
+    /// Each corner's normal (in `indices` order) when the part's packets
+    /// carry normals, else empty. A corner from a packet without them, in a
+    /// part merged from several, has a direction of no length.
+    #[serde(skip)]
+    pub corner_normals: Vec<crate::model_geometry::CornerNormal>,
+}
+
+/// `corner_normals` brought to the length of `indices`.
+fn pad_normals(part: &mut InspectionPart) {
+    part.corner_normals.resize(
+        part.indices.len(),
+        crate::model_geometry::CornerNormal {
+            direction: [0.; 3],
+            bone: 0,
+        },
+    );
 }
 pub struct InspectionModel {
     pub index: String,
@@ -105,6 +121,15 @@ fn merge_by_texture(parts: &mut Vec<InspectionPart>, routes: &mut [UvRoutes]) {
         let key = part_key(routes, i);
         match first.iter().find(|(k, _)| *k == key).map(|f| f.1) {
             Some(into) => {
+                // Normals stay in step with the corners.
+                let lit =
+                    !parts[i].corner_normals.is_empty() || !parts[into].corner_normals.is_empty();
+                if lit {
+                    pad_normals(&mut parts[i]);
+                    pad_normals(&mut parts[into]);
+                }
+                let normals = std::mem::take(&mut parts[i].corner_normals);
+                parts[into].corner_normals.extend(normals);
                 let indices = std::mem::take(&mut parts[i].indices);
                 parts[into].indices.extend(indices);
                 let colours = std::mem::take(&mut parts[i].corner_colours);
@@ -186,6 +211,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
         let end = vertex_base + part.assignments.len();
         let mut indices = Vec::new();
         let mut corner_colours = Vec::new();
+        let mut corner_normals = Vec::new();
         let mut cross_part_corners = 0;
         for triangle in &part.triangles {
             for vertex in triangle {
@@ -193,6 +219,19 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
                     return Err(invalid("global triangle position out of range"));
                 }
                 indices.push(vertex.vertex_index as u32);
+                if !part.normals.is_empty() {
+                    corner_normals.push(
+                        vertex
+                            .uv_index
+                            .checked_sub(part.uv_base)
+                            .and_then(|i| part.normals.get(i))
+                            .copied()
+                            .unwrap_or(crate::model_geometry::CornerNormal {
+                                direction: [0.; 3],
+                                bone: 0,
+                            }),
+                    );
+                }
                 corner_colours.push(
                     vertex
                         .uv_index
@@ -219,6 +258,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
             cross_part_corners,
             mesh_group: 0,
             corner_colours,
+            corner_normals,
         });
         vertex_base = end;
     }
