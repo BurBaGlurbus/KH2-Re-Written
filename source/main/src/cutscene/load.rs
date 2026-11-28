@@ -529,7 +529,8 @@ pub fn load(
                 name_hash,
             }],
             &options,
-        )?;
+        )
+        .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
         let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
         let look = archive.as_deref().and_then(look_bone);
         let entries = archive
@@ -788,7 +789,7 @@ pub fn load(
             format!("{:?}", m.frame_window().ok()))).collect::<BTreeMap<_, _>>(),
         "voices": voices.len(),
         "music": music.keys().collect::<Vec<_>>(),
-        "party": party.as_ref().map(|p| [p.player, p.second, p.third, p.high, p.keyblade, p.weapons[0], p.weapons[1]]),
+        "party": party.as_ref().map(|p| [p.player, p.second, p.third, p.high, p.keyblade, p.weapons[0], p.weapons[1], p.guest_weapon]),
         "texture_ranges": texture_ranges.iter().map(|((a, n), r)| (format!("{a}:{n}"), r.len())).collect::<BTreeMap<_, _>>(),
         "ambient": ambient,
         "messages": message_ids,
@@ -828,8 +829,11 @@ pub fn load(
 /// members' (FUN_1403c32e0); 0x23c the high-detail Sora (FUN_140419290);
 /// see `Party`. Any other object, and
 /// a stand-in the table has nothing for, stays itself. 0x23d is the
-/// player's weapon and 0x23f / 0x240 the two members' (`Party`). 0x2c0 is
-/// not resolved here.
+/// player's weapon and 0x23f / 0x240 the two members' (`Party`); 0x2c0 is
+/// the weapon of object 0x65 (Hercules). 0x62a and 0x62b are objects 0x40b
+/// and 0x40c, swapped when `DAT_142ae7d40` is 0x40b [I: taken as not, its
+/// writer is not traced]. 0x319, 0x31a and 0x3ee (FUN_1403c3320) are in no
+/// installed event and stay themselves.
 fn stand_in(object: u16, party: &Party) -> u16 {
     let member = match object {
         0x236 | 0x23b => party.player,
@@ -839,6 +843,9 @@ fn stand_in(object: u16, party: &Party) -> u16 {
         0x23d => party.keyblade,
         0x23f => party.weapons[0],
         0x240 => party.weapons[1],
+        0x2c0 => party.guest_weapon,
+        0x62a => 0x40b,
+        0x62b => 0x40c,
         _ => 0,
     };
     if member != 0 { member } else { object }
@@ -861,6 +868,8 @@ struct Party {
     /// The second and third members' weapon objects (stand-ins 0x23f and
     /// 0x240: `memt` +0x12 / +0x14, their entries' weapon sets).
     weapons: [u16; 2],
+    /// Object 0x65's weapon object (stand-in 0x2c0), from its weapon set.
+    guest_weapon: u16,
 }
 
 /// The Kingdom Key's item id.
@@ -969,6 +978,7 @@ fn world_party(
         high,
         keyblade,
         weapons,
+        guest_weapon: weapon_object(0x65, None),
     })
 }
 

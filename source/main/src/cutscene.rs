@@ -62,6 +62,9 @@ struct ActorPart {
     actor: usize,
     part: usize,
 }
+/// A part drawn again in its model's second skin (`texture_fade`).
+#[derive(Component)]
+struct SecondSkin;
 #[derive(Component)]
 struct ActorRoot(usize);
 #[derive(Component)]
@@ -74,6 +77,9 @@ struct ActorRuntime {
     motions: HashMap<String, Arc<InterpolatedMotion>>,
     /// Each motion's texture animation ranges (`load::Loaded::texture_ranges`).
     texture_ranges: HashMap<String, Vec<load::TextureRange>>,
+    /// The actor's texture fades (0x21) in frame order: frame, from, to and
+    /// length in ticks.
+    texture_fades: Vec<[f32; 4]>,
     /// The object collision's look bone (event look-at, 0x36).
     look_bone: Option<usize>,
     /// Its map body (SeqBgcol 0x0C).
@@ -243,6 +249,29 @@ impl MusicCue {
     }
 }
 
+/// An actor's texture fade at `frame` (0x21 TexFade, FUN_1402d1700): the
+/// last record at or before the frame sets entity +0xaa4 to `from` and moves
+/// it to `to` over its length in ticks, two a frame (FUN_1403b7810: a length
+/// up to 2 counts as 1, none sets `to` at once). FUN_1403cc730 keeps it in
+/// 0..=1 and hands it to the model as a byte (+0x7e8). 0 before any record.
+///
+/// [I] What the model draws with the byte is not traced. By the data it is
+/// the share of the model's second skin: every actor the installed events
+/// fade that was checked (Hades' two models, the Dark Thorn, f_tr020) holds
+/// a texture container of two sets, and no other event actor checked does.
+fn texture_fade(fades: &[[f32; 4]], frame: f32) -> f32 {
+    let Some(&[start, from, to, length]) = fades.iter().rev().find(|f| f[0] <= frame) else {
+        return 0.;
+    };
+    let value = if length <= 0. {
+        to
+    } else {
+        let ticks = if length <= 2. { 1. } else { length };
+        from + (to - from) * ((frame - start) * 2. / ticks).min(1.)
+    };
+    value.clamp(0., 1.)
+}
+
 /// One of the two BGM slots under the event.
 #[derive(Clone, Copy, Debug, Default)]
 struct BgmSlot {
@@ -250,6 +279,9 @@ struct BgmSlot {
     playing: bool,
     /// The track's own level (`sound::Music::volume`).
     track: f32,
+    /// The level the last PlayBgm record left the slot at, which the BGM
+    /// manager keeps for the field (FUN_140155fa0, `DAT_140abad48`).
+    level: Option<u16>,
 }
 
 /// PlayBgm's levels by index (DAT_1405b8f90) and fade lengths by index
@@ -701,6 +733,8 @@ fn setup(
     // One image per (actor, texture environment), shared by its parts so a
     // texture animation repaints them all.
     let mut shared: HashMap<(usize, usize), (Handle<Image>, u32)> = HashMap::new();
+    // The same for a model's second skin.
+    let mut second_shared: HashMap<(usize, usize), Handle<Image>> = HashMap::new();
     for (ai, actor) in event.actors.iter().enumerate() {
         let root = commands
             .spawn((
@@ -737,8 +771,27 @@ fn setup(
                 .collect();
             let mut uvs = vec![[0., 0.]; part.indices.len()];
             let mut texture = None;
+            let mut second_texture = None;
             if let Some(set) = &model.textures {
                 let route = &model.texture_routes[0].parts[pi];
+                if let Some(second) = &set.second
+                    && !actor.texture_fades.is_empty()
+                    && let Ok(binding) = second.bind_hd_or_original(route.environment_ordinal)
+                    && let Some(image) = binding.image_index
+                {
+                    let level = &second.images[image].levels[0];
+                    let handle = second_shared
+                        .entry((ai, route.environment_ordinal))
+                        .or_insert_with(|| {
+                            rgba_image(
+                                level.width,
+                                level.height,
+                                level.pixels_rgba.clone(),
+                                &mut images,
+                            )
+                        });
+                    second_texture = Some(handle.clone());
+                }
                 uvs = route
                     .expanded_uv_bits
                     .iter()
@@ -789,9 +842,34 @@ fn setup(
                     .collect();
                 drawn = drawn.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, classes);
             }
+            let drawn = meshes.add(drawn);
+            // The model's second skin over the part, on the same mesh, shown
+            // by the actor's texture fades.
+            if let Some(image) = second_texture {
+                commands.spawn((
+                    ChildOf(root),
+                    Mesh3d(drawn.clone()),
+                    MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
+                        base_color: Color::WHITE.with_alpha(0.),
+                        base_color_texture: Some(image),
+                        unlit: true,
+                        cull_mode: None,
+                        alpha_mode: AlphaMode::Blend,
+                        depth_bias: 1.,
+                        ..default()
+                    })),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ActorPart {
+                        actor: ai,
+                        part: pi,
+                    },
+                    SecondSkin,
+                ));
+            }
             commands.spawn((
                 ChildOf(root),
-                Mesh3d(meshes.add(drawn)),
+                Mesh3d(drawn),
                 // As the room's actors: the area's fog, and the glow pass's
                 // stencil of 0 for a model (FUN_1401bb350), so actors do not
                 // bloom.
@@ -1241,6 +1319,7 @@ fn tick(
                                 }
                                 music_slots[s].playing = true;
                                 music_slots[s].track = volume;
+                                music_slots[s].level = Some(level);
                             }
                             _ => {}
                         }
@@ -1252,6 +1331,7 @@ fn tick(
                             let target = music_slots[s].track * f32::from(level) / 16383.;
                             m.fade(key, target, seconds, audio::FadeEnd::Hold);
                         }
+                        music_slots[s].level = Some(level);
                     }
                     BgmAction::Nothing => {}
                 }
@@ -1266,7 +1346,11 @@ fn tick(
     }
     // The field track goes on from where the room had it, and its place is
     // noted for the room that follows; a record that puts another track in
-    // slot 0 ends that (`crate::field_music`).
+    // slot 0 ends that (`crate::field_music`). So does one that leaves the
+    // track at level 0: the field then starts it from its top (FUN_140155980
+    // with a kept level of 0: FUN_1401dc2c0(0, 0x3000, 0x3000, 0, 0, 0)). A
+    // kept 0x1800 fades back to 0x3000 over 0x14 units there, which the room
+    // does not do: it starts at its full level.
     if let Some(track) = field_track.and_then(|t| u16::try_from(t).ok()) {
         let slot = music_slots[0];
         if slot.bgm == i16::try_from(track).ok() && slot.playing {
@@ -1282,6 +1366,8 @@ fn tick(
                         .log
                         .push(serde_json::json!({"event":"field_track","tick":tick,
                         "track":track,"resumed_at":at}));
+                } else if slot.level == Some(0) {
+                    crate::field_music::forget();
                 } else if let Some(seconds) = mixer.position_seconds(MUSIC_KEY) {
                     crate::field_music::note(track, seconds);
                 }
@@ -1312,6 +1398,7 @@ fn present(
             &Mesh3d,
             &MeshMaterial3d<FogMaterial>,
             &mut Visibility,
+            Has<SecondSkin>,
         ),
         Without<ActorRoot>,
     >,
@@ -1590,15 +1677,22 @@ fn present(
             caster.matrices.clone_from(b);
         }
     }
-    for (part, handle, material, mut visibility) in &mut parts {
+    for (part, handle, material, mut visibility, second) in &mut parts {
         // Entity +0x4db, 0x80 opaque: a fading actor draws blended.
-        let alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
+        let mut alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
+        // The second skin shows by the actor's texture fade.
+        let fade = if second {
+            texture_fade(&event.actors[part.actor].texture_fades, frame)
+        } else {
+            1.
+        };
+        alpha *= fade;
         if let Some(m) = materials.get(&material.0)
             && (m.base.base_color.alpha() - alpha).abs() > f32::EPSILON
             && let Some(mut m) = materials.get_mut(&material.0)
         {
             m.base.base_color.set_alpha(alpha);
-            m.base.alpha_mode = if alpha < 1. {
+            m.base.alpha_mode = if alpha < 1. || second {
                 AlphaMode::Blend
             } else if event.actors[part.actor].model.parts[part.part].source_is_opaque {
                 AlphaMode::Opaque
@@ -1609,8 +1703,13 @@ fn present(
         let group = event.actors[part.actor].model.parts[part.part].mesh_group as i16;
         *visibility = match visible_groups.get(&part.actor) {
             Some(list) if !list.contains(&group) => Visibility::Hidden,
+            _ if fade <= 0. => Visibility::Hidden,
             _ => Visibility::Inherited,
         };
+        // The second skin is on the first skin's mesh.
+        if second {
+            continue;
+        }
         let Some(pose) = poses.get(&part.actor) else {
             continue;
         };
@@ -2230,10 +2329,32 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     for ((actor, name), r) in loaded.texture_ranges {
         ranges_by_actor.entry(actor).or_default().insert(name, r);
     }
+    let mut fades_by_actor: HashMap<i16, Vec<[f32; 4]>> = HashMap::new();
+    for c in &loaded.commands {
+        if let data::event_script::Command::TextureFade {
+            frame,
+            actor,
+            from,
+            to,
+            duration,
+        } = c
+        {
+            fades_by_actor.entry(*actor).or_default().push([
+                f32::from(*frame),
+                *from,
+                *to,
+                *duration,
+            ]);
+        }
+    }
+    for list in fades_by_actor.values_mut() {
+        list.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    }
     let actors = loaded
         .actors
         .into_iter()
         .map(|a| ActorRuntime {
+            texture_fades: fades_by_actor.remove(&a.id).unwrap_or_default(),
             motions: motions_by_actor.remove(&a.id).unwrap_or_default(),
             texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),
             id: a.id,

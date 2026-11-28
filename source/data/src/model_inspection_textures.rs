@@ -145,6 +145,11 @@ pub struct InspectionTextures {
     /// Playable TEXA patches with the palette of the texture they paint.
     #[serde(skip)]
     pub play: Vec<TexturePlay>,
+    /// The second set of a texture container (`model_texture::sets`): the
+    /// model's other skin, with the same environments. An event's texture
+    /// fade (0x21) shows it over the first.
+    #[serde(skip)]
+    pub second: Option<std::sync::Arc<InspectionTextures>>,
 }
 /// A TEXA patch and the CLUT (256 RGBA entries) of its target environment.
 pub struct TexturePlay {
@@ -317,6 +322,94 @@ pub fn read_textures(
     modes: &[TextureMode],
     total_rgba: &mut usize,
 ) -> io::Result<InspectionTextures> {
+    let mut first = read_texture_set(
+        payload,
+        asset_offset,
+        texture_bar_ordinal,
+        replacements,
+        modes,
+        total_rgba,
+        0,
+    )?;
+    if texture_set_count(payload) > 1 {
+        first.second = read_texture_set(
+            payload,
+            asset_offset,
+            texture_bar_ordinal,
+            replacements,
+            modes,
+            total_rgba,
+            1,
+        )
+        .ok()
+        .map(std::sync::Arc::new);
+    }
+    Ok(first)
+}
+
+/// The sets a texture entry holds: 1 unless it is a container
+/// (`model_texture::sets`).
+pub fn texture_set_count(payload: &[u8]) -> usize {
+    crate::model_texture::sets(payload)
+        .ok()
+        .flatten()
+        .map_or(1, |sets| sets.len())
+}
+
+/// `read_textures` for set `set` of the entry: a container's set is read as
+/// a texture of its own, with the replacements made for its bytes.
+pub fn read_texture_set(
+    payload: &[u8],
+    asset_offset: usize,
+    texture_bar_ordinal: usize,
+    replacements: &[impl std::borrow::Borrow<ReplacementSample> + Sync],
+    modes: &[TextureMode],
+    total_rgba: &mut usize,
+    set: usize,
+) -> io::Result<InspectionTextures> {
+    let Some(sets) = crate::model_texture::sets(payload)? else {
+        if set != 0 {
+            return Err(invalid("texture set outside an ordinary entry"));
+        }
+        return read_one_set(
+            payload,
+            asset_offset,
+            texture_bar_ordinal,
+            replacements,
+            modes,
+            total_rgba,
+        );
+    };
+    let &(at, bytes) = sets
+        .get(set)
+        .ok_or_else(|| invalid("texture set outside its container"))?;
+    let start = asset_offset + at;
+    let inside: Vec<&ReplacementSample> = replacements
+        .iter()
+        .map(std::borrow::Borrow::borrow)
+        .filter(|r| {
+            let made_for = (r.metadata.original_asset_offset & 0x1fff_ffff) as usize;
+            (start..start + bytes.len()).contains(&made_for)
+        })
+        .collect();
+    read_one_set(
+        bytes,
+        start,
+        texture_bar_ordinal,
+        &inside,
+        modes,
+        total_rgba,
+    )
+}
+
+fn read_one_set(
+    payload: &[u8],
+    asset_offset: usize,
+    texture_bar_ordinal: usize,
+    replacements: &[impl std::borrow::Borrow<ReplacementSample> + Sync],
+    modes: &[TextureMode],
+    total_rgba: &mut usize,
+) -> io::Result<InspectionTextures> {
     let layout = crate::model_texture::read_layout(payload)?;
     if layout.images.is_empty() || layout.images.len() + replacements.len() > MAX_TEXTURES {
         return Err(invalid(&format!(
@@ -379,6 +472,7 @@ pub fn read_textures(
         images,
         links,
         play,
+        second: None,
     })
 }
 
