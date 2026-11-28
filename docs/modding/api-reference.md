@@ -31,8 +31,14 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | `kh2_tick` | `() -> ()` | Required. Every field tick, within `limits.tick_ms`. |
 | `kh2_init` | `() -> i32` | Optional. Once, before the first tick, on a worker thread, within `limits.init_s`. Return 0 to run; anything else keeps the mod off. |
 | `kh2_stop` | `() -> ()` | Optional. When the game closes normally, within 100 ms. |
+| `kh2_api` | `() -> i32` | Optional. The host API version the module was built for, `major << 16 \| minor` (1.0 is `0x10000`). Checked as `mod.json`'s `"api"` is, before `kh2_init`. |
 
-The SDK's `export_mod!(Type)` makes all three from `impl Mod for Type`.
+The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
+
+This page is host API **1.0**. Functions added later are marked with the version they
+came in; one with no mark has been there since 1.0. Within a major version no function is
+removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
+does with a mod made for another version.
 
 During `kh2_init` there is no field yet: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
@@ -50,7 +56,9 @@ permission. A mod with `"needs"` gets `needs` automatically.
 ## Core (no permission)
 
 ### `api_version() -> i32`
-The host API version: `1`. SDK: `kh2mod::api_version()`.
+The host API's major version: `1`. SDK: `kh2mod::api_version()`. (The minor version is
+not given at run time: the game will not start a mod that imports a function it lacks.
+The SDK's own version is `kh2mod::API`.)
 
 ### `log(level: i32, ptr: i32, len: i32)`
 Writes a line to the game's log as `[mod <name>] <level>: <text>`. Levels: 0 debug,

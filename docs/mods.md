@@ -77,6 +77,7 @@ Password-protected archives cannot be read, and neither can archives packed with
 
 ```json
 {
+  "format_version": 1,
   "name": "My Mod",
   "author": "Your name",
   "version": "1.0",
@@ -88,6 +89,7 @@ Password-protected archives cannot be read, and neither can archives packed with
 
 | Field | Needed | What it is |
 | --- | --- | --- |
+| `format_version` | no | The mod format the file is written in; this game writes and reads `1`. Left out, the mod is format 1. A mod in a newer format than the game reads is refused with a message saying a newer game is needed ([compatibility](modding/compatibility.md)). |
 | `name` | recommended | Shown in the list (up to 48 characters). Without it the mod's file name is shown, with a warning. |
 | `author` | no | Shown as "By ...". |
 | `version` | no | Shown as "Version ...". Text or a number. |
@@ -95,7 +97,7 @@ Password-protected archives cannot be read, and neither can archives packed with
 | `logo` | no | A PNG inside the mod. Left out, `logo.png` is used when it is there. |
 | `enabled_by_default` | no | `false` makes the mod start Off until the player turns it on. Default `true`. |
 
-Anything else in the file is ignored, so a later version of the game can add fields without breaking your mod.
+Anything else in the file is ignored, so a later version of the game can add fields without breaking your mod. How the formats are versioned, and what the game keeps working: [modding/compatibility.md](modding/compatibility.md).
 
 The logo is a PNG of any shape, at most 8 MB and 8192 pixels a side; it is shown in a square box, scaled to fit. 256 x 256 is plenty.
 

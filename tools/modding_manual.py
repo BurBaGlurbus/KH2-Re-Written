@@ -68,6 +68,7 @@ PAGES = [
     ("Testing and debugging", DOCS / "testing.md"),
     ("Publishing", DOCS / "publishing.md"),
     ("Design (how the game runs code mods)", DOCS / "code-mods-design.md"),
+    ("Compatibility and versioning", DOCS / "compatibility.md"),
 ]
 
 SOURCES = [
