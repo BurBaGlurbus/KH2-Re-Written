@@ -97,6 +97,24 @@ pub fn group_of(name: &str) -> Option<Group> {
     FUNCTIONS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)
 }
 
+/// The functions added after host API 1.0, with the minor version each
+/// came in (docs/modding/compatibility.md). A function not listed has been
+/// there since 1.0. A function is never taken out of `FUNCTIONS` or given
+/// other arguments within a major version: a change is a new function
+/// under a new name.
+pub const ADDED: &[(&str, u32)] = &[];
+
+/// The host API version `name` came in; None for a function the host has
+/// not got.
+pub fn since(name: &str) -> Option<crate::ApiVersion> {
+    group_of(name)?;
+    let minor = ADDED
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(0, |(_, minor)| *minor);
+    Some(crate::ApiVersion::new(crate::HOST_API.major, minor))
+}
+
 /// `tick_budget`: the longest one tick may ask for, and how many ticks
 /// apart two asks must be.
 pub const LONG_TICK_MS: u64 = 5000;
