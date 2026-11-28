@@ -1,5 +1,5 @@
 //! A code mod's part of `mod.json`: `code`, `api`, `license`, `source`,
-//! `permissions`, `needs` and `limits` (docs/modding/code-mods-design.md).
+//! `permissions`, `needs`, `limits` and `settings` (docs/modding/code-mods-design.md).
 
 use serde_json::{Map, Value};
 
@@ -85,7 +85,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 0);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 1);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -110,10 +110,12 @@ pub enum Group {
     Attack,
     /// The game's own models drawn in the field.
     Models,
+    /// Its own settings pages in the camp menu (`mod.json` `"settings"`).
+    Settings,
 }
 
 impl Group {
-    pub const LISTED: [Group; 12] = [
+    pub const LISTED: [Group; 13] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -126,6 +128,7 @@ impl Group {
         Group::Cache,
         Group::Attack,
         Group::Models,
+        Group::Settings,
     ];
 
     pub fn name(self) -> &'static str {
@@ -143,6 +146,7 @@ impl Group {
             Group::Cache => "cache",
             Group::Attack => "attack",
             Group::Models => "models",
+            Group::Settings => "settings",
         }
     }
 
@@ -162,6 +166,7 @@ impl Group {
             Group::Cache => "keep files in its own cache folder",
             Group::Attack => "hit the room's enemies with its own attacks",
             Group::Models => "show the game's own models in the field",
+            Group::Settings => "keep its own settings, which you change in the camp menu",
         }
     }
 
@@ -230,6 +235,8 @@ pub struct CodeSpec {
     pub permissions: u32,
     pub needs: Vec<Need>,
     pub limits: Limits,
+    /// Its settings pages (`"settings"`; crate::settings).
+    pub settings: Vec<crate::settings::Page>,
     /// Why the code cannot run (empty: it can). Its files still load.
     pub problems: Vec<String>,
 }
@@ -377,6 +384,12 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
         take("init_s", &mut limits.init_s, Limits::CEILING.init_s);
         take("cache_mb", &mut limits.cache_mb, Limits::CEILING.cache_mb);
     }
+    let settings = crate::settings::read(map.get("settings"), &mut problems);
+    if !settings.is_empty() && permissions & Group::Settings.bit() == 0 {
+        problems.push(
+            "It has \"settings\" pages, so its \"permissions\" must list \"settings\".".to_owned(),
+        );
+    }
     if !needs.is_empty() && permissions & Group::Needs.bit() == 0 {
         // A mod that asks for files reads them: the group goes with it.
         permissions |= Group::Needs.bit();
@@ -389,6 +402,7 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
         permissions,
         needs,
         limits,
+        settings,
         problems,
     })
 }

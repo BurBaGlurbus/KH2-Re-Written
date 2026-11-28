@@ -62,12 +62,13 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.0. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.1. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
 | `needs` | no | Files the player supplies (another game's disc image, say). Each is picked once on the Mods screen and handed to the mod read-only. |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
+| `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 
 The owner's choice (2026-11-27): a missing `license` or `source` does not stop a mod
 loading and shows no warning. The open-source and free rule lives in the
@@ -95,6 +96,7 @@ The mod reads it by offset and length; it never learns the path.
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
 | `models` | draw the game's own `obj/` models in the field, read their bounds |
+| `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
 
 ## Runtime choice: Wasmtime
 

@@ -151,4 +151,8 @@ unsafe extern "C" {
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
+
+    // settings
+    pub fn settings_get(id: *const u8, len: i32) -> i32;
+    pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

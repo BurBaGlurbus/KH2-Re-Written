@@ -259,6 +259,30 @@ pub struct DuelRow {
     pub locked: bool,
 }
 
+/// [Rewrite] A code mod's settings page (its `mod.json` `"settings"`): a
+/// row of the Abilities character list after the party and the forms, which
+/// opens a list in the Config screen's look. The camp hands back Left /
+/// Right / Decide as steps (`Data::mod_steps`); the caller applies them and
+/// updates `value`, and the camp redraws what changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModPage {
+    /// The caller's: which mod and which of its pages.
+    pub mod_id: String,
+    pub page: usize,
+    pub title: String,
+    /// Shown at the bottom on every row.
+    pub help: String,
+    pub rows: Vec<ModRow>,
+}
+
+/// One option: its title and its value as shown (On / Off, the choice, the
+/// number).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModRow {
+    pub title: String,
+    pub value: String,
+}
+
 /// Everything the camp shows besides its art.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
@@ -304,6 +328,11 @@ pub struct Data {
     /// DAT_140beec27: some journal entry is new (`JournalData::any_new`
     /// when the camp opens).
     pub journal_new: bool,
+    /// [Rewrite] The running code mods' settings pages (none: no rows).
+    pub mod_pages: Vec<ModPage>,
+    /// [Rewrite] Steps on a mod page's row: (page, row, forward), for the
+    /// caller to take.
+    pub mod_steps: Vec<(usize, usize, bool)>,
 }
 
 /// Cursor memory kept between camp openings (DAT_140beec30 / 7c).
@@ -744,6 +773,10 @@ pub struct Camp {
     pub keyboard_request: bool,
     /// The first Config row on screen (a caller page longer than 8).
     config_scroll: usize,
+    /// [Rewrite] The Config screen shows this mod settings page (opened
+    /// from the Abilities character list), and the rows it last drew.
+    mod_page: Option<usize>,
+    mod_seen: Vec<ModRow>,
     // Items.
     item_ui: items::Ui,
     // Abilities.
@@ -818,6 +851,8 @@ impl Camp {
             settings_open: false,
             keyboard_request: false,
             config_scroll: 0,
+            mod_page: None,
+            mod_seen: Vec::new(),
             item_ui: items::Ui::default(),
             ability_ui: abilities::Ui::default(),
             party_ui: party::Ui::with_models(party_models),
@@ -845,6 +880,7 @@ impl Camp {
         let pad = Pad { trig, repeat };
         let mut sounds = Vec::new();
         self.duel_refresh(seq);
+        self.mod_refresh(seq);
         if !self.exit {
             // FUN_1403249e0: the clock rebuilds every frame.
             let groups = time_groups(time_frames);

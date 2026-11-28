@@ -17,6 +17,7 @@ fn spec(permissions: &[Group], tick_ms: u32, memory_mb: u32) -> CodeSpec {
             memory_mb,
             ..Limits::DEFAULT
         },
+        settings: Vec::new(),
         problems: Vec::new(),
     }
 }
@@ -29,6 +30,7 @@ fn start(name: &str, wat: &str, spec: CodeSpec) -> ModStart {
         spec,
         cache: std::env::temp_dir().join(format!("kh2rw-code-mods-{}-{name}", std::process::id())),
         needs: Vec::new(),
+        settings_file: None,
     }
 }
 
@@ -411,4 +413,257 @@ fn faults_turn_only_that_mod_off() {
     rt.tick(&Arc::new(Snapshot::default()));
     assert!(matches!(rt.slots[4].status, Status::Running { .. }));
     assert_eq!(rt.requests().count(), 1);
+}
+
+/// A `mod.json` with settings pages, as the Skate 3 mod writes them.
+const SETTINGS_JSON: &str = r#"{
+  "code": "mod.wasm", "api": "1.1", "permissions": ["settings", "control"],
+  "settings": [
+    { "id": "skate", "title": "Skating", "help": "Riding.", "options": [
+      { "id": "enabled", "title": "Skating", "kind": "toggle", "default": 1 },
+      { "id": "board", "title": "Board", "kind": "choice", "default": 9,
+        "choices": [ { "title": "Drawn Keyblade", "value": "" },
+                     { "title": "Kingdom Key", "value": "W_EX010" } ] },
+      { "id": "ride_key", "kind": "choice", "default": 1, "choices": ["J", "K", "G"] },
+      { "id": "volume", "title": "Skate sounds", "kind": "number",
+        "min": 0, "max": 10, "step": 2, "default": 50 }
+    ]},
+    { "id": "mw2", "title": "MW2", "options": [
+      { "id": "fov", "kind": "number", "min": 65, "max": 90, "step": 5 }
+    ]}
+  ]
+}"#;
+
+fn read_spec(json: &str) -> CodeSpec {
+    let map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(json).expect("the test's mod.json is JSON");
+    let mut warnings = Vec::new();
+    read(&map, &mut warnings).expect("a code mod")
+}
+
+/// The pages and options are read, defaults brought into range (a choice's
+/// default past its last is its last, a number's past its max is the max,
+/// a number with none is its min); a choice's title stands in for a value.
+#[test]
+fn settings_parse_with_clamped_defaults() {
+    let spec = read_spec(SETTINGS_JSON);
+    assert!(spec.problems.is_empty(), "{:?}", spec.problems);
+    assert!(spec.allows(Group::Settings));
+    let pages = &spec.settings;
+    assert_eq!(pages.len(), 2);
+    assert_eq!(
+        (pages[0].title.as_str(), pages[0].help.as_str()),
+        ("Skating", "Riding.")
+    );
+    assert_eq!(pages[1].help, "");
+    let defaults: Vec<i32> = pages[0].options.iter().map(|o| o.default).collect();
+    assert_eq!(defaults, vec![1, 1, 1, 10]);
+    assert_eq!(pages[0].options[2].title, "ride_key");
+    assert_eq!(pages[1].options[0].default, 65);
+    let v = settings::Values::new(spec.settings.clone());
+    assert_eq!(v.get("skate.enabled"), Some(1));
+    assert_eq!(v.get("mw2.fov"), Some(65));
+    assert_eq!(v.get("skate.nope"), None);
+    assert_eq!(v.get("nope.enabled"), None);
+    assert_eq!(v.get("skate"), None);
+    assert_eq!(v.text("skate.board").as_deref(), Some("W_EX010"));
+    assert_eq!(v.text("skate.ride_key").as_deref(), Some("K"));
+    assert_eq!(v.text("skate.volume"), None);
+    let o = &pages[0].options;
+    assert_eq!(
+        (o[0].shown(1), o[0].shown(0)),
+        ("On".to_owned(), "Off".to_owned())
+    );
+    assert_eq!(o[1].shown(0), "Drawn Keyblade");
+    assert_eq!(o[3].shown(4), "4");
+}
+
+/// Bad pages and options are problems (the mod does not run), and pages
+/// need the "settings" permission.
+#[test]
+fn settings_problems() {
+    let bad = |settings: &str, permissions: &str| {
+        read_spec(&format!(
+            r#"{{"code": "m.wasm", "api": "1.1", "permissions": {permissions}, "settings": {settings}}}"#
+        ))
+        .problems
+    };
+    let ok = r#"[{"id": "a", "options": [{"id": "t", "kind": "toggle"}]}]"#;
+    assert!(bad(ok, r#"["settings"]"#).is_empty());
+    assert!(bad(ok, "[]")[0].contains("\"settings\""));
+    for (settings, says) in [
+        (r#"{"id": "a"}"#, "list of pages"),
+        (r#"[{"id": "A", "options": []}]"#, "page id"),
+        (r#"[{"id": "a"}]"#, "\"options\""),
+        (
+            r#"[{"id": "a", "options": [{"id": "t", "kind": "slider"}]}]"#,
+            "\"kind\"",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "t-1", "kind": "toggle"}]}]"#,
+            "setting id",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "t", "kind": "choice", "choices": []}]}]"#,
+            "1 to 32",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "n", "kind": "number", "min": -1, "max": 3}]}]"#,
+            "min",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "n", "kind": "number", "min": 1, "max": 3, "step": 0}]}]"#,
+            "step",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "t", "kind": "toggle"}, {"id": "t", "kind": "toggle"}]}]"#,
+            "twice",
+        ),
+        (
+            r#"[{"id": "a", "options": []}, {"id": "a", "options": []}]"#,
+            "twice",
+        ),
+        (
+            r#"[{"id": "a", "options": [{"id": "t", "kind": "toggle", "default": "on"}]}]"#,
+            "default",
+        ),
+    ] {
+        let p = bad(settings, r#"["settings"]"#);
+        assert!(p.iter().any(|p| p.contains(says)), "{settings}: {p:?}");
+    }
+    let pages: Vec<String> = (0..9)
+        .map(|i| format!(r#"{{"id": "p{i}", "options": []}}"#))
+        .collect();
+    assert!(bad(&format!("[{}]", pages.join(",")), r#"["settings"]"#)[0].contains("at most 8"));
+    let id = "a".repeat(25);
+    assert!(
+        !bad(
+            &format!(r#"[{{"id": "{id}", "options": []}}]"#),
+            r#"["settings"]"#
+        )
+        .is_empty()
+    );
+}
+
+/// Steps: a toggle flips, a choice wraps both ways, a number moves by its
+/// step and stops at its ends; `set` clamps.
+#[test]
+fn settings_steps_and_clamping() {
+    let mut v = settings::Values::new(read_spec(SETTINGS_JSON).settings);
+    assert_eq!(v.step(0, 0, true), Some(0));
+    assert_eq!(v.step(0, 0, false), Some(1));
+    assert_eq!(v.step(0, 2, true), Some(2));
+    assert_eq!(v.step(0, 2, true), Some(0));
+    assert_eq!(v.step(0, 2, false), Some(2));
+    assert_eq!(v.step(0, 3, true), Some(10));
+    assert_eq!(v.step(0, 3, false), Some(8));
+    assert!(v.set(0, 3, -5));
+    assert_eq!(v.get("skate.volume"), Some(0));
+    assert_eq!(v.step(0, 3, false), Some(0));
+    assert!(!v.set(0, 3, 0), "no change");
+    assert!(v.set(1, 0, 1000));
+    assert_eq!(v.get("mw2.fov"), Some(90));
+    assert!(!v.set(5, 0, 1), "no such page");
+}
+
+/// Values are kept in their file and read back; a value for an option the
+/// mod no longer has, one out of range or of the wrong type is left at the
+/// default, as is everything when the file is not JSON.
+#[test]
+fn settings_kept_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("kh2rw-mod-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("mod-settings").join("skate3.json");
+    let pages = read_spec(SETTINGS_JSON).settings;
+    let mut v = settings::Values::kept(pages.clone(), file.clone());
+    assert_eq!(v.get("skate.board"), Some(1), "no file yet: defaults");
+    v.set(0, 1, 0);
+    v.set(0, 3, 4);
+    v.set(1, 0, 80);
+    let back = settings::Values::kept(pages.clone(), file.clone());
+    assert_eq!(back, v);
+    assert_eq!(back.text("skate.board").as_deref(), Some(""));
+    std::fs::write(
+        &file,
+        r#"{"skate.board": 7, "skate.volume": "4", "skate.gone": 1, "mw2.fov": 70, "skate.enabled": 0}"#,
+    )
+    .unwrap();
+    let stale = settings::Values::kept(pages.clone(), file.clone());
+    assert_eq!(stale.get("skate.board"), Some(1));
+    assert_eq!(stale.get("skate.volume"), Some(10));
+    assert_eq!(stale.get("mw2.fov"), Some(70));
+    assert_eq!(stale.get("skate.enabled"), Some(0));
+    std::fs::write(&file, "not json").unwrap();
+    let broken = settings::Values::kept(pages.clone(), file.clone());
+    assert_eq!(broken.get("mw2.fov"), Some(65));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `settings_get` and `settings_text` from a mod: values, a choice's text
+/// cut to the room given with its full length returned, -1 for what is not
+/// there; a change from the menu shows on the next tick. Without the
+/// "settings" permission the mod does not start.
+#[test]
+fn settings_get_and_text_from_a_mod() {
+    let wat = r#"(module
+      (import "kh2" "settings_get" (func $get (param i32 i32) (result i32)))
+      (import "kh2" "settings_text" (func $text (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (import "kh2" "hud_text" (func $draw (param f32 f32 f32 i32 f32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "skate.volume")
+      (data (i32.const 120) "skate.board")
+      (data (i32.const 140) "skate.nope")
+      (data (i32.const 160) "skate.enabled")
+      (func (export "kh2_tick") (local $n i32) (local $bits i32)
+        (call $hp (call $get (i32.const 100) (i32.const 12)))
+        (local.set $n (call $text (i32.const 120) (i32.const 11) (i32.const 200) (i32.const 4)))
+        (drop (call $draw (f32.const 0) (f32.const 0) (f32.const 10)
+          (i32.const -1) (f32.const 0) (i32.const 0) (i32.const 200) (i32.const 4)))
+        (local.set $bits (local.get $n))
+        (if (i32.eq (call $get (i32.const 140) (i32.const 10)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 0x100)))))
+        (if (i32.eq (call $text (i32.const 100) (i32.const 12) (i32.const 200) (i32.const 4)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 0x200)))))
+        (if (i32.eq (call $get (i32.const 100) (i32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 0x400)))))
+        (if (i32.eq (call $get (i32.const 160) (i32.const 13)) (i32.const 1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 0x800)))))
+        (call $mp (local.get $bits))))"#;
+    let mut with = spec(&[Group::Settings, Group::Control, Group::Hud], 16, 16);
+    with.settings = read_spec(SETTINGS_JSON).settings;
+    let mut without = spec(&[Group::Control, Group::Hud], 16, 16);
+    without.settings = with.settings.clone();
+    let mut rt = Runtime::start(vec![
+        start("settings", wat, with),
+        start("no-permission", wat, without),
+    ]);
+    started(&mut rt);
+    match &rt.slots[1].status {
+        Status::Off(why) => assert!(why.contains("\"settings\" group"), "{why}"),
+        s => panic!("the mod without the permission must be off: {s:?}"),
+    }
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // "W_EX010" is 7 bytes; 4 of them fit.
+    assert_eq!((r.hp, r.mp), (Some(10), Some(7 | 0xf00)));
+    let drawn = r.hud.iter().find_map(|h| match h {
+        frame::HudDraw::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(drawn.as_deref(), Some("W_EX"));
+    // The camp menu changes them: the next tick sees it.
+    {
+        let mut v = rt.slots[0].settings.lock().unwrap();
+        v.set(0, 3, 6);
+        v.set(0, 1, 0);
+        v.set(0, 0, 0);
+    }
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.mp), (Some(6), Some(0x700)));
 }

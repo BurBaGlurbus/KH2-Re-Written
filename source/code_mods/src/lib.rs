@@ -13,6 +13,7 @@ mod api;
 mod cache;
 pub mod collision;
 pub mod frame;
+pub mod settings;
 mod spec;
 
 pub use api::{ADDED, FUNCTIONS, group_of, since};
@@ -94,6 +95,8 @@ pub struct Host {
     next_budget: Option<u32>,
     long_tick_at: Option<u64>,
     init_ms: u64,
+    /// Its settings' values, shared with its slot (the camp menu sets them).
+    settings: Arc<Mutex<settings::Values>>,
 }
 
 impl Host {
@@ -165,6 +168,8 @@ pub struct ModStart {
     pub cache: PathBuf,
     /// Each need's chosen file or folder (None: not chosen yet).
     pub needs: Vec<(Need, Option<PathBuf>)>,
+    /// The file its settings' values are kept in (None: not kept).
+    pub settings_file: Option<PathBuf>,
 }
 
 struct Running {
@@ -188,6 +193,8 @@ pub struct Slot {
     pub name: String,
     pub status: Status,
     pub stream: Arc<Mutex<Stream>>,
+    /// Its settings pages and values (the camp menu's rows for it).
+    pub settings: Arc<Mutex<settings::Values>>,
     state: State,
 }
 
@@ -318,7 +325,11 @@ fn describe(e: &wasmtime::Error) -> String {
 
 /// A mod's module compiled, checked, linked and instantiated, its `kh2_init`
 /// not yet run: the store, the instance and its tick and stop.
-fn prepare(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Prepared, String> {
+fn prepare(
+    start: ModStart,
+    stream: Arc<Mutex<Stream>>,
+    settings: Arc<Mutex<settings::Values>>,
+) -> Result<Prepared, String> {
     let ModStart {
         name,
         wasm,
@@ -370,6 +381,7 @@ fn prepare(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Prepared, Stri
         next_budget: None,
         long_tick_at: None,
         init_ms: spec.limits.init_s as u64 * 1000,
+        settings,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -461,8 +473,11 @@ pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
         spec: spec.clone(),
         cache: std::env::temp_dir().join("kh2rw-mod-check-cache"),
         needs: Vec::new(),
+        settings_file: None,
     };
-    let (mut store, instance, ..) = prepare(start, Arc::new(Mutex::new(Stream::default())))?;
+    let values = Arc::new(Mutex::new(settings::Values::new(spec.settings.clone())));
+    let (mut store, instance, ..) =
+        prepare(start, Arc::new(Mutex::new(Stream::default())), values)?;
     let built_for = instance
         .get_typed_func::<(), i32>(&mut store, "kh2_api")
         .ok()
@@ -493,9 +508,13 @@ type Prepared = (
     Option<TypedFunc<(), ()>>,
 );
 
-fn load(start: ModStart, stream: Arc<Mutex<Stream>>) -> Result<Running, String> {
+fn load(
+    start: ModStart,
+    stream: Arc<Mutex<Stream>>,
+    settings: Arc<Mutex<settings::Values>>,
+) -> Result<Running, String> {
     let tick_ms = start.spec.limits.tick_ms;
-    let (mut store, instance, tick, stop) = prepare(start, stream)?;
+    let (mut store, instance, tick, stop) = prepare(start, stream, settings)?;
     if let Ok(init) = instance.get_typed_func::<(), i32>(&mut store, "kh2_init") {
         match init.call(&mut store, ()) {
             Ok(0) => {}
@@ -521,12 +540,18 @@ impl Runtime {
             .map(|m| {
                 let (id, name) = (m.id.clone(), m.name.clone());
                 let stream = Arc::new(Mutex::new(Stream::default()));
+                let pages = m.spec.settings.clone();
+                let values = match &m.settings_file {
+                    Some(file) => settings::Values::kept(pages, file.clone()),
+                    None => settings::Values::new(pages),
+                };
+                let settings = Arc::new(Mutex::new(values));
                 let (send, receive) = mpsc::channel();
-                let given = stream.clone();
+                let (given, shared) = (stream.clone(), settings.clone());
                 let spawned = std::thread::Builder::new()
                     .name(format!("code mod {name}"))
                     .spawn(move || {
-                        let _ = send.send(load(m, given));
+                        let _ = send.send(load(m, given, shared));
                     });
                 let (state, status) = match spawned {
                     Ok(_) => (State::Starting(receive), Status::Starting),
@@ -540,6 +565,7 @@ impl Runtime {
                     name,
                     status,
                     stream,
+                    settings,
                     state,
                 }
             })
