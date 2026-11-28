@@ -248,7 +248,7 @@ const PICTURES: usize = 96;
 
 /// A node's strip in the set: a replacement of the patch's width at a whole
 /// multiple and its images below one another.
-fn strip(set: &InspectionTextures, patch: &Patch) -> Option<(u32, usize)> {
+pub fn strip(set: &InspectionTextures, patch: &Patch) -> Option<(u32, usize)> {
     let count = patch.images.len() as u32;
     set.images.iter().enumerate().find_map(|(i, image)| {
         if !matches!(image.identity, ImageIdentity::Replacement { .. }) {
@@ -259,6 +259,29 @@ fn strip(set: &InspectionTextures, patch: &Patch) -> Option<(u32, usize)> {
         (k > 1 && level.width == patch.width * k && level.height == patch.height * k * count)
             .then_some((k, i))
     })
+}
+
+/// The remaster's page of an animated environment: its multiple of the
+/// original and its image in the set, when the page's replacement and every
+/// node's strip are at that one multiple.
+pub fn remaster_page(set: &InspectionTextures, environment: usize) -> Option<(u32, usize)> {
+    let original = set
+        .bind(environment, TextureMode::OriginalIndexed)
+        .ok()?
+        .image_index?;
+    let original = &set.images[original].levels[0];
+    let mut nodes = set
+        .play
+        .iter()
+        .filter(|p| p.patch.environment == environment)
+        .map(|p| strip(set, &p.patch));
+    let (k, _) = nodes.next()??;
+    if !nodes.all(|s| s.is_some_and(|(sk, _)| sk == k)) {
+        return None;
+    }
+    let page = set.bind_hd_or_original(environment).ok()?.image_index?;
+    let level = &set.images[page].levels[0];
+    (level.width == original.width * k && level.height == original.height * k).then_some((k, page))
 }
 
 /// The page of `environment` with each node's image on it, as (width,

@@ -30,6 +30,12 @@ struct PatchState {
     own: Option<Vec<u8>>,
     /// The animation playing and the event frame it became current at.
     current: Option<(usize, f32)>,
+    /// The texture's multiple of the original (the remaster's page) and the
+    /// node's strip in the set at that multiple; 1 and none on the original.
+    scale: u32,
+    strip: Option<usize>,
+    /// What the node's random durations are drawn from.
+    seed: u64,
 }
 
 #[derive(Resource)]
@@ -79,7 +85,15 @@ impl Texa {
                     .enumerate()
                     .filter_map(|(play, p)| {
                         let (image, texture_width) = shared.get(&(ai, p.patch.environment))?;
+                        use crate::test_room::face_animation::{remaster_page, strip};
+                        let (scale, strip) = match remaster_page(set, p.patch.environment) {
+                            Some((k, _)) => (k, strip(set, &p.patch).map(|(_, i)| i)),
+                            None => (1, None),
+                        };
                         Some(PatchState {
+                            scale,
+                            strip,
+                            seed: (ai as u64) << 32 | play as u64,
                             play,
                             image: image.clone(),
                             texture_width: *texture_width,
@@ -111,11 +125,11 @@ pub fn animate(
         };
         for state in patches.iter_mut().filter(|s| s.own.is_none()) {
             if let Some(data) = images.get(&state.image).and_then(|i| i.data.as_ref()) {
-                state.own = Some(
-                    set.play[state.play]
-                        .patch
-                        .copy_texture(data, state.texture_width),
-                );
+                state.own = Some(set.play[state.play].patch.copy_texture_at(
+                    data,
+                    state.texture_width,
+                    state.scale,
+                ));
             }
         }
     }
@@ -173,7 +187,9 @@ pub fn animate(
                 }
             };
             let ticks = (frame - started) * TICKS_PER_FRAME;
-            let Some(shown) = patch.shown_at(animation, ticks) else {
+            // Each start of an animation draws its own durations.
+            let seed = state.seed ^ (animation as u64) << 16 ^ u64::from(started.to_bits()) << 40;
+            let Some(shown) = patch.shown_at_seeded(animation, ticks, seed) else {
                 continue;
             };
             if state.shown == Some(shown) {
@@ -192,12 +208,21 @@ pub fn animate(
             if let Some(mut target) = images.get_mut(&state.image)
                 && let Some(data) = target.data.as_mut()
             {
-                match (shown, &state.own) {
-                    (Shown::Image(i), _) => {
+                match (shown, &state.own, state.strip) {
+                    (Shown::Image(i), _, Some(strip)) => patch.paint_strip(
+                        data,
+                        state.texture_width,
+                        i,
+                        &set.images[strip].levels[0].pixels_rgba,
+                        state.scale,
+                    ),
+                    (Shown::Image(i), _, None) => {
                         patch.paint(data, state.texture_width, i, &play.clut_rgba)
                     }
-                    (Shown::Texture, Some(own)) => patch.restore(data, state.texture_width, own),
-                    (Shown::Texture, None) => {}
+                    (Shown::Texture, Some(own), _) => {
+                        patch.restore_at(data, state.texture_width, own, state.scale)
+                    }
+                    (Shown::Texture, None, _) => {}
                 }
             }
         }

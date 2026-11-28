@@ -797,20 +797,28 @@ fn setup(
                     .iter()
                     .map(|uv| uv.map(f32::from_bits))
                     .collect();
-                // An environment with texture animation (eyes, mouth)
-                // keeps its original: the patches are painted in its pixels.
+                // An environment with texture animation (eyes, mouth) is
+                // painted in its pixels: the remaster's page when its strips
+                // fit it (`face_animation::remaster_page`), else the
+                // original.
                 let animated = set
                     .play
                     .iter()
                     .any(|p| p.patch.environment == route.environment_ordinal);
-                let binding = if animated {
-                    set.bind(route.environment_ordinal, TextureMode::OriginalIndexed)
+                let image = if animated {
+                    crate::test_room::face_animation::remaster_page(set, route.environment_ordinal)
+                        .map(|(_, image)| image)
+                        .or_else(|| {
+                            set.bind(route.environment_ordinal, TextureMode::OriginalIndexed)
+                                .ok()
+                                .and_then(|b| b.image_index)
+                        })
                 } else {
                     set.bind_hd_or_original(route.environment_ordinal)
+                        .ok()
+                        .and_then(|b| b.image_index)
                 };
-                if let Ok(binding) = binding
-                    && let Some(image) = binding.image_index
-                {
+                if let Some(image) = image {
                     let level = &set.images[image].levels[0];
                     let (handle, _) = shared
                         .entry((ai, route.environment_ordinal))

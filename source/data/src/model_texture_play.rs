@@ -187,17 +187,44 @@ impl Patch {
     }
 
     /// What an animation shows `ticks` after it started: a patch image, or
-    /// the texture's own pixels for a record that carries none.
+    /// the texture's own pixels for a record that carries none. Random
+    /// durations take their midpoint.
     pub fn shown_at(&self, animation: usize, ticks: f32) -> Option<Shown> {
+        self.shown_with(animation, ticks, |r, _| {
+            (r.min_ticks as f32 + r.max_ticks as f32) / 2.
+        })
+    }
+
+    /// `shown_at` with each record's duration drawn from its range: the
+    /// same `seed` gives the same durations at any `ticks`, so a time can be
+    /// asked in any order. (The exe draws from the CRT `rand` as it plays.)
+    pub fn shown_at_seeded(&self, animation: usize, ticks: f32, seed: u64) -> Option<Shown> {
+        self.shown_with(animation, ticks, |r, step| {
+            let (low, high) = (r.min_ticks.min(r.max_ticks), r.min_ticks.max(r.max_ticks));
+            // splitmix64 of the seed and the step.
+            let mut z = seed.wrapping_add(step.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            (u64::from(low) + z % (u64::from(high - low) + 1)) as f32
+        })
+    }
+
+    fn shown_with(
+        &self,
+        animation: usize,
+        ticks: f32,
+        mut duration: impl FnMut(&Record, u64) -> f32,
+    ) -> Option<Shown> {
         let records = self.animations.get(animation)?;
         let (mut index, mut t) = (0usize, 0f32);
         let mut shown = None;
         let mut idle_steps = 0usize;
-        for _ in 0..1_000_000 {
+        for step in 0..1_000_000u64 {
             let r = records.get(index)?;
             match r.control {
                 0 | 1 => {
-                    let d = (r.min_ticks as f32 + r.max_ticks as f32) / 2.;
+                    let d = duration(r, step);
                     shown = Some(if r.control == 0 {
                         Shown::Image(r.image)
                     } else {
@@ -238,10 +265,15 @@ impl Patch {
     /// row by row: the texture's own pixels there, kept so `restore` can put
     /// them back.
     pub fn copy_texture(&self, rgba: &[u8], texture_width: u32) -> Vec<u8> {
-        let line = (self.width * 4) as usize;
-        let mut out = Vec::with_capacity(line * self.height as usize);
-        for row in 0..self.height {
-            let from = (((self.y + row) * texture_width + self.x) * 4) as usize;
+        self.copy_texture_at(rgba, texture_width, 1)
+    }
+
+    /// `copy_texture` on a texture `scale` times the original's size.
+    pub fn copy_texture_at(&self, rgba: &[u8], texture_width: u32, scale: u32) -> Vec<u8> {
+        let line = (self.width * scale * 4) as usize;
+        let mut out = Vec::with_capacity(line * (self.height * scale) as usize);
+        for row in 0..self.height * scale {
+            let from = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
             match rgba.get(from..from + line) {
                 Some(pixels) => out.extend_from_slice(pixels),
                 None => out.resize(out.len() + line, 0),
@@ -252,9 +284,38 @@ impl Patch {
 
     /// Puts `copy_texture`'s pixels back.
     pub fn restore(&self, rgba: &mut [u8], texture_width: u32, own: &[u8]) {
-        let line = (self.width * 4) as usize;
-        for row in 0..self.height {
-            let to = (((self.y + row) * texture_width + self.x) * 4) as usize;
+        self.restore_at(rgba, texture_width, own, 1);
+    }
+
+    /// Paints image `image` of a strip: the patch's images below one
+    /// another, each `scale` times the patch, onto a texture `scale` times
+    /// the original's size (the remaster's form of a node's images).
+    pub fn paint_strip(
+        &self,
+        rgba: &mut [u8],
+        texture_width: u32,
+        image: u16,
+        strip: &[u8],
+        scale: u32,
+    ) {
+        let (width, height) = (self.width * scale, self.height * scale);
+        let line = (width * 4) as usize;
+        for row in 0..height {
+            let from = ((u32::from(image) * height + row) * width * 4) as usize;
+            let to = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
+            if let (Some(dst), Some(src)) =
+                (rgba.get_mut(to..to + line), strip.get(from..from + line))
+            {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
+
+    /// `restore` for `copy_texture_at`'s pixels.
+    pub fn restore_at(&self, rgba: &mut [u8], texture_width: u32, own: &[u8], scale: u32) {
+        let line = (self.width * scale * 4) as usize;
+        for row in 0..self.height * scale {
+            let to = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
             let from = row as usize * line;
             if let (Some(dst), Some(src)) =
                 (rgba.get_mut(to..to + line), own.get(from..from + line))
