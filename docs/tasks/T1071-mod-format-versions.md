@@ -25,7 +25,8 @@ No format change breaks an existing mod: a mod with no `format_version` is forma
 | `mod_compat_check` on `modding/samples` | PASS: 25 reads (each folder mod also as `.kh2mod` and `.mspproj`), 0 not as expected |
 | `mod_compat_check` on `hud-counter` rebuilt with the new SDK | PASS: links, `kh2_api` reads 1.0 |
 | `mod_compat_check` on the owner's mods folder and built mods | 7 load as before (OpenKH mods with notes for their Lua and DLL parts); **Skate 3 Riding FAIL**: it imports `model_show`, `model_bounds`, `attack_sphere` (and `hud_hide`, `player_hide_weapon`, `player_weapon_model` in its newer build) and lists groups `attack` and `models`, which are on branch `mod-api-models-attacks` (T1065) and not on `main`. The check names them; on `main` before this change it was refused too, with the first name only. |
-| Mythril Studio `cargo check` (kh2create, studio) against this branch | see the run note in the commit |
+| Mythril Studio `cargo check --workspace --all-targets` against this branch (its branch `005cccf`, with the owner's one-line `bus` fix) | PASS |
+| Mythril Studio `project_file::tests::a_project_file_round_trips` | PASS |
 | Full test suite | NOT RUN (project rule: only the tests that cover the change) |
 | Game run with mods | NOT RUN (the loading path is the same function the check calls) |
 
