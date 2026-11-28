@@ -15,6 +15,8 @@ Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\researc
 
 Runs: `%USERPROFILE%\kh2-issues-out\cutsound-t980\obj-tt09` (with `--programs 335,0,0`), `obj-tt09-0` (without), `obj-tt09-compare.jpg`.
 
+> **Corrected by [T999](T999-event-field-objects-removed.md):** the conclusion below that a room's objects stay drawn during an event unless a record hides them holds for the chests only. An event that takes the field over removes every object of class 2000 and up as it starts (FUN_1403bf8f0), the save points among them, and 0x4D hides the objects under 2000 (the chests), not a save point.
+
 ## What the exe does
 
 - **0x4D (FUN_1402da660):** `show == 0` calls FUN_1403bf7a0(2000): every object of the list `DAT_142a171c8` whose +0x6c8 bit 5 is clear and whose class value (vtable +0x70) is under 2000 gets +0x124 bit 7; otherwise FUN_1403bf9d0(2000) clears it. Only this record calls either.

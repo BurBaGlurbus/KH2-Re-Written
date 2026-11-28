@@ -248,6 +248,7 @@ fn run_entry(
         );
     }
     let name = event.filter(|_| !skip).map(|(name, _)| event_name(name));
+    let kept = entry.event.is_some_and(|(_, mode)| !takes_field(mode));
     // The jump is read when the event ends (FUN_1403ac750 case 9), after the
     // entry's flag: FUN_1403a46e0's redirect sees it.
     let jump = resolve(a);
@@ -309,6 +310,7 @@ fn run_entry(
             notice,
             Some(resume),
             false,
+            kept,
         );
         return true;
     }
@@ -344,6 +346,7 @@ fn run_entry(
                     notice,
                     None,
                     true,
+                    kept,
                 );
             }
             None => {
@@ -378,6 +381,7 @@ fn run_entry(
                 notice,
                 None,
                 false,
+                kept,
             );
         }
         // No event: the jump as a gate's (FUN_1403a46e0 → FUN_140152990).
@@ -554,8 +558,10 @@ fn with_field_track(event: &str, a: &AreaRes) -> String {
 }
 
 /// The programs of the room an event plays in, for the room's objects that
-/// stand in it (`--programs`): the jump's when the event is at the jump's
-/// place, this room's when it is here, none for an event somewhere else.
+/// stand in it (`--programs`): this room's own when the event is here (the
+/// entry's event starts in the room as it is, FUN_1403ac350; its jump is
+/// read when the event ends), the jump's for an event at the jump's place,
+/// none for an event somewhere else.
 fn event_programs(
     event: &str,
     a: &AreaRes,
@@ -568,10 +574,10 @@ fn event_programs(
         .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code))?
         as u8;
     let area = parts.next().and_then(|n| n.parse::<u8>().ok())?;
-    if (world, area) == jump {
-        Some(programs)
-    } else if (world, area) == (a.current.world, a.current.area) {
+    if (world, area) == (a.current.world, a.current.area) {
         Some(a.current.programs)
+    } else if (world, area) == jump {
+        Some(programs)
     } else {
         None
     }
@@ -590,6 +596,9 @@ fn start_event(
     notice: Option<([u8; 4], i16)>,
     resume: Option<String>,
     then_map: bool,
+    // The event plays over the running field (`takes_field` false): the
+    // room's save points stay in it (`--field-kept`).
+    kept: bool,
 ) {
     let mut image = game_save::capture(game, c, Some(a));
     // The last fight's jump to es program 51 (eh20 evt 74, signal 7): the
@@ -678,6 +687,7 @@ fn start_event(
                             ]
                         }),
                 )
+                .chain(kept.then(|| "--field-kept".to_owned()))
                 .chain([
                     if then_map {
                         "--then-map"

@@ -73,10 +73,25 @@ struct EventCamera;
 #[derive(Component)]
 struct RoomObject;
 
+/// An object's class value (its vtable +0x70, FUN_1403b44a0) is the layer
+/// its model file was loaded at: by objentry type from the table at
+/// 1405c8500 (FUN_1403e0660), 1080 for a chest (type 10), 1090 for field
+/// objects (8, 13, 23), 2100 for a save point (7), a shop point (20) and a
+/// puzzle piece (24), 2300 and up for the player, the party, townspeople
+/// and enemies.
+///
+/// An event that takes the field over (`evtp` flags bit 0) removes every
+/// object of layer 2000 and up once its fade is done (FUN_1403ac750 state 1
+/// -> FUN_1403bf8f0(2000): vtable +0x48, FUN_1403b45c0) and unloads their
+/// files (FUN_14039cca0(2000)); the ones under 2000 are put back where they
+/// were made and start their `event` act when they have one. So such a
+/// scene has the room's chests and none of its save points.
+///
 /// SeqHideObject (0x4D, FUN_1402da660): a record hides the room's objects
 /// (FUN_1403bf7a0: every object under class 2000 that is not an event
-/// actor) or shows them again (FUN_1403bf9d0); they show until one hides
-/// them. The last record at or before `frame` holds.
+/// actor: the chests, not a save point) or shows them again
+/// (FUN_1403bf9d0); they show until one hides them. The last record at or
+/// before `frame` holds.
 fn room_objects_shown(records: &[(f32, bool)], frame: f32) -> bool {
     records
         .iter()
@@ -2436,6 +2451,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut theater = None;
     let mut cutscenes = None;
     let mut programs: Option<[i16; 3]> = None;
+    let mut field_kept = false;
     let mut party_save = false;
     let mut theater_queue = None;
     let mut ending = false;
@@ -2477,6 +2493,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     Some([p.next()??, p.next()??, p.next()??])
                 })
             }
+            // The event plays over the running field (`evtp` flags bit 0
+            // clear): the room keeps its save points too.
+            Some("--field-kept") => field_kept = true,
             Some("--ending") => ending = true,
             Some("--journal") => {
                 journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
@@ -2579,9 +2598,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                         crate::chests::ChestState::Closed
                     };
                 }
+                // An event that takes the field over removes the room's
+                // save points as it starts (`RoomObject`).
+                if !field_kept {
+                    objects.save_points.clear();
+                }
                 println!(
                     "{}",
                     serde_json::json!({"event":"event_room_objects","programs":objects.programs,
+                    "field_kept":field_kept,
                     "chests":objects.chests.len(),"save_points":objects.save_points.len()})
                 );
                 loaded.paxes.points = objects.save_points;
