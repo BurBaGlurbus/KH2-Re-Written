@@ -1,0 +1,10 @@
+{
+  "name": "Sample Swing",
+  "for": "sora",
+  "animation": "ground-5",
+  "like": "ground-5",
+  "when": { "air": false, "finisher": false },
+  "hits": [
+    { "frames": [15, 23], "like": "ground-5", "power": 200 }
+  ]
+}

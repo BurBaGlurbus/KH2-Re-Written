@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "name": "Sample: code mod with a wrong signature",
+  "description": "Imports tick_count as giving an i32 where the host gives an i64: refused, with both written out.",
+  "code": "mod.wasm",
+  "api": "1.0",
+  "license": "Apache-2.0",
+  "source": "modding/samples"
+}
