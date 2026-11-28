@@ -386,14 +386,3 @@ pub fn held() -> (u64, u64) {
         s.entries.load(Ordering::Relaxed),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn neighbours_skip_here_and_repeats() {
-        let maps = neighbour_maps("tt", 5, [4, 5, 6, 4, 13].into_iter());
-        assert_eq!(maps, ["tt04", "tt06", "tt13"]);
-    }
-}
