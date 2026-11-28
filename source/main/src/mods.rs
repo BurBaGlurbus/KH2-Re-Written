@@ -23,7 +23,7 @@
 //! runs (captures, tours) load no mods unless `KH2RW_MODS_DIR` names a
 //! folder, so evidence runs stay on the installed files.
 use data::mod_files::{Change, ModFiles, Source, Target};
-use data::zip_archive;
+use data::{mod_format, zip_archive};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -41,6 +41,9 @@ pub mod screen;
 pub const FOLDER: &str = "mods";
 /// A packed mod's file extension.
 pub const EXTENSION: &str = "kh2mod";
+/// A Mythril Studio project's extension: the same ZIP of a mod folder, with
+/// the Studio's save points under a dot name (`data::mod_format`).
+pub const PROJECT_EXTENSION: &str = "mspproj";
 /// A mod's description file.
 pub const MANIFEST: &str = "mod.json";
 /// A mod's replacement files.
@@ -105,6 +108,10 @@ pub struct Mod {
     pub packed: bool,
     /// An OpenKH mod (`mod.yml`).
     pub openkh: bool,
+    /// The mod format its `mod.json` was written in
+    /// (`data::mod_format`; 1 when it names none, and for OpenKH mods and
+    /// PC patches, whose formats are other tools').
+    pub format: u32,
     pub name: String,
     pub author: String,
     pub version: String,
@@ -309,6 +316,36 @@ fn find<'a>(contents: &'a Contents, path: &str) -> Option<&'a Source> {
         .map(|(_, source)| source)
 }
 
+/// `contents` (a mod of format `from`) with each recipe under `create/`
+/// brought up to the current format (`mod_format::migrate_recipe`). A
+/// recipe that cannot be read or brought up is kept as it is: its reader
+/// then says what is wrong with it.
+fn migrate_recipes(from: u32, contents: &Contents) -> Contents {
+    contents
+        .iter()
+        .map(|(path, source)| {
+            let lower = path.to_ascii_lowercase();
+            if !(lower.starts_with("create/") && lower.ends_with(".json")) {
+                return (path.clone(), source.clone());
+            }
+            let migrated = source
+                .read(MANIFEST_LIMIT * 64)
+                .ok()
+                .and_then(|text| mod_format::migrate_recipe(from, path, &text).ok());
+            match migrated {
+                Some(bytes) => (
+                    path.clone(),
+                    Source::Made {
+                        name: format!("{} (from mod format {from})", source.describe()),
+                        bytes: std::sync::Arc::new(bytes),
+                    },
+                ),
+                None => (path.clone(), source.clone()),
+            }
+        })
+        .collect()
+}
+
 /// The mods folder's contents: the mods in name order (the order that
 /// settles which mod keeps a file two of them replace), then what could not
 /// be read as one. A missing folder is empty.
@@ -334,34 +371,44 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
     found.truncate(MAX_MODS);
     let mut entries: Vec<Entry> = found
         .into_iter()
-        .filter_map(|(id, path, is_dir)| {
-            let is = |ext: &str| {
-                path.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-            };
-            if is_dir {
-                Some(read_folder(id, &path))
-            } else if is(EXTENSION) || is("zip") {
-                // A `.zip` that holds a mod is the same thing by another
-                // name.
-                Some(read_packed(id, &path))
-            } else if is(pcpatch::EXTENSION) {
-                Some(pcpatch::read(id, &path))
-            } else if is("7z") || is("rar") {
-                Some(Entry::Broken {
-                    id,
-                    why: format!(
-                        "This kind of archive cannot be read. Unpack it and put the folder (or a .{EXTENSION}) here."
-                    ),
-                })
-            } else {
-                None
-            }
-        })
+        .filter_map(|(id, path, is_dir)| read_entry(id, &path, is_dir, false))
         .collect();
     // A stable sort: each group keeps its name order.
     entries.sort_by_key(|e| matches!(e, Entry::Broken { .. }));
     entries
+}
+
+/// The mod at `path` (a folder, a `.kh2mod` or `.zip`, a `.kh2pcpatch`)
+/// read as the mods folder reads it, by its file or folder name; a Mythril
+/// Studio project (`.mspproj`, the same ZIP) is read too, as a compatibility
+/// check does. None for a file that is no kind of mod.
+pub fn read_path(path: &Path) -> Option<Entry> {
+    let id = path.file_name()?.to_string_lossy().into_owned();
+    read_entry(id, path, path.is_dir(), true)
+}
+
+fn read_entry(id: String, path: &Path, is_dir: bool, projects: bool) -> Option<Entry> {
+    let is = |ext: &str| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    if is_dir {
+        Some(read_folder(id, path))
+    } else if is(EXTENSION) || is("zip") || (projects && is(PROJECT_EXTENSION)) {
+        // A `.zip` that holds a mod is the same thing by another name.
+        Some(read_packed(id, path))
+    } else if is(pcpatch::EXTENSION) {
+        Some(pcpatch::read(id, path))
+    } else if is("7z") || is("rar") {
+        Some(Entry::Broken {
+            id,
+            why: format!(
+                "This kind of archive cannot be read. Unpack it and put the folder (or a .{EXTENSION}) here."
+            ),
+        })
+    } else {
+        None
+    }
 }
 
 /// The folder holding `mod.json`: `dir`, or its one subfolder that has it
@@ -525,15 +572,24 @@ fn read_mod(
         Ok(b) => b,
         Err(e) => return broken(format!("{MANIFEST} could not be read: {e}.")),
     };
-    // Notepad's UTF-8 mark is not part of the text.
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let value: serde_json::Value = match serde_json::from_slice(text) {
-        Ok(v) => v,
-        Err(e) => return broken(format!("{MANIFEST} has a mistake: {e}.")),
+    let mut map = match mod_format::read_manifest(&bytes) {
+        Ok(map) => map,
+        Err(why) => return broken(why),
     };
-    let Some(map) = value.as_object() else {
-        return broken(format!("{MANIFEST} must be one {{ ... }} block."));
+    // Its format: a newer one than this build reads is refused whole, an
+    // older one brought up to date (`data::mod_format`, the one place).
+    let format = match mod_format::migrate_manifest(&mut map) {
+        Ok(format) => format,
+        Err(why) => return broken(why.to_string()),
     };
+    let migrated;
+    let contents = if mod_format::recipes_need_migration(format) {
+        migrated = migrate_recipes(format, contents);
+        &migrated
+    } else {
+        contents
+    };
+    let map = &map;
     let mut warnings = Vec::new();
     let mut field = |key: &str, limit: usize, lines: bool| -> String {
         match map.get(key) {
@@ -630,6 +686,7 @@ fn read_mod(
         place,
         packed,
         openkh: false,
+        format,
         name,
         author,
         version,
