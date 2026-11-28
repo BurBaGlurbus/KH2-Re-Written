@@ -60,6 +60,7 @@ pub mod enemy_script;
 pub mod enemy_target;
 pub mod enemy_tour;
 pub mod extension;
+pub mod face_animation;
 pub use extension::{RoomExtension, RoomHooks, RoomSet, hooks};
 pub mod fighter;
 pub use fighter::{Fighter, Vitals};

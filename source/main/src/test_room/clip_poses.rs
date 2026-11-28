@@ -93,6 +93,9 @@ pub struct ClipPoses {
     /// The same for slot 1's Keyblade (a form's second), gated by its own
     /// bank (`form_blade_sound`).
     pub sounds2: Vec<(u32, u32)>,
+    /// The actor motion's range trigger 0x17: (start, end, texture animation
+    /// number), in clip ticks (`face_animation`).
+    pub faces: Vec<(u32, u32, u16)>,
 }
 
 impl ClipPoses {

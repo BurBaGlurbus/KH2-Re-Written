@@ -346,6 +346,8 @@ pub(super) fn spawn_parts(
     // material: writes to a model's materials (fades, tints) go to all its
     // parts alike.
     let mut shared: HashMap<MaterialKey, Handle<FogMaterial>> = HashMap::new();
+    // The pages with texture animation (`face_animation`).
+    let mut faces = super::face_animation::Spawning::default();
     for (ordinal, part) in model.parts.iter().enumerate() {
         // A shade that answers None leaves the part out of this pass.
         let alpha = match shade {
@@ -443,13 +445,20 @@ pub(super) fn spawn_parts(
         let mut entity = commands.spawn((
             ChildOf(parent),
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material),
+            MeshMaterial3d(material.clone()),
             Transform::default(),
         ));
         if let Parts::Skinned(_) = &vertices {
             entity.insert(visual::skin::SkinnedPart(parent));
         }
+        if let Some(set) = &model.textures {
+            let environment = model.texture_routes[0].parts[ordinal].environment_ordinal;
+            faces.part(set, environment, entity.id(), &material);
+        }
         spawned.push((ordinal, Some(entity.id())));
+    }
+    if let Some(set) = &model.textures {
+        faces.finish(commands, set, parent);
     }
     spawned
 }

@@ -673,8 +673,27 @@ fn build_clip(
             );
         }
     }
+    // The faces the motion asks for (range trigger 0x17).
+    let faces = selected
+        .triggers
+        .iter()
+        .flat_map(|t| &t.records.ranges)
+        .filter(|r| r.trigger == 0x17)
+        .filter_map(|r| {
+            Some((
+                r.start_frame.max(0) as u32,
+                if r.end_frame < 0 {
+                    end
+                } else {
+                    r.end_frame as u32
+                },
+                *r.parameters.first()? as u16,
+            ))
+        })
+        .collect();
     Ok((
         ClipPoses {
+            faces,
             frames,
             frame_bones,
             motion: has_joints.then(|| Arc::new(selected.motion.clone())),

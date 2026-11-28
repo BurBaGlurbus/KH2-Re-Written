@@ -2935,6 +2935,13 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 Update,
                 (
                     outfit::crown.after(drive_room::present),
+                    (
+                        super::face_animation::sora_asks,
+                        super::face_animation::animate,
+                    )
+                        .chain()
+                        .after(drive_room::present)
+                        .before(RoomSet::Finish),
                     super::user_look::present
                         .after(RoomSet::Present)
                         .before(RoomSet::Finish),
