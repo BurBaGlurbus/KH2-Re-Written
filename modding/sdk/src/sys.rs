@@ -27,6 +27,8 @@ unsafe extern "C" {
     pub fn bind(name: *const u8, len: i32, key: i32, button: i32) -> i32;
     pub safe fn binding_down(handle: i32) -> i32;
     pub safe fn binding_pressed(handle: i32) -> i32;
+    pub fn mouse_delta(out: *mut f32) -> i32;
+    pub safe fn mouse_capture(on: i32);
 
     // player
     pub safe fn player_present() -> i32;

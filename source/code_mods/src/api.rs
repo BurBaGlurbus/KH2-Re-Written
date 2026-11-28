@@ -33,6 +33,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("bind", Group::Input),
     ("binding_down", Group::Input),
     ("binding_pressed", Group::Input),
+    ("mouse_delta", Group::Input),
+    ("mouse_capture", Group::Input),
     ("player_present", Group::Player),
     ("player_position", Group::Player),
     ("player_yaw", Group::Player),
@@ -110,7 +112,12 @@ pub fn group_of(name: &str) -> Option<Group> {
 /// there since 1.0. A function is never taken out of `FUNCTIONS` or given
 /// other arguments within a major version: a change is a new function
 /// under a new name.
-pub const ADDED: &[(&str, u32)] = &[("settings_get", 1), ("settings_text", 1)];
+pub const ADDED: &[(&str, u32)] = &[
+    ("settings_get", 1),
+    ("settings_text", 1),
+    ("mouse_delta", 1),
+    ("mouse_capture", 1),
+];
 
 /// The host API version `name` came in; None for a function the host has
 /// not got.
@@ -356,6 +363,15 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     })?;
     linker.func_wrap(m, "binding_pressed", move |c: C<'_>, h: i32| {
         flag(binding(&c, h).1)
+    })?;
+
+    linker.func_wrap(m, "mouse_delta", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let d = c.data().snapshot.mouse;
+        write_f32s(&mut c, out, &d, "mouse_delta")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.capture_mouse = on != 0;
     })?;
 
     // Player.

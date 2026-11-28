@@ -306,6 +306,9 @@ pub struct Snapshot {
     /// by name: their bounds in their own space (min x, y, z, max x, y, z),
     /// or None when the game has no such model. Not here yet: being read.
     pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
+    /// The mouse's motion since the last tick, in window pixels (x right,
+    /// y down).
+    pub mouse: [f32; 2],
 }
 
 impl Snapshot {
@@ -449,6 +452,9 @@ pub struct Requests {
     /// `hud` bits hidden.
     pub hide_hud: u32,
     pub hide_weapon: bool,
+    /// The mouse is held in the window and its pointer hidden (while the
+    /// field runs).
+    pub capture_mouse: bool,
     pub camera: Option<CameraOverride>,
     pub pose: Option<Arc<Vec<[f32; 16]>>>,
 

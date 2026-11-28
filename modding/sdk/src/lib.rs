@@ -319,6 +319,21 @@ pub mod input {
         R2,
     }
 
+    /// How far the mouse moved since the last tick, in window pixels (x
+    /// right, y down). Host API 1.1.
+    pub fn mouse_delta() -> (f32, f32) {
+        let mut d = [0f32; 2];
+        // SAFETY: two writable floats.
+        unsafe { crate::sys::mouse_delta(d.as_mut_ptr()) };
+        (d[0], d[1])
+    }
+
+    /// Holds the mouse in the window and hides its pointer while the field
+    /// runs (menus get it back), until `capture_mouse(false)`. Host API 1.1.
+    pub fn capture_mouse(on: bool) {
+        crate::sys::mouse_capture(on as i32)
+    }
+
     /// Held this tick.
     pub fn key_down(k: Key) -> bool {
         crate::sys::key_down(k as i32) != 0
